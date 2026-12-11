@@ -1,0 +1,35 @@
+error[P0200]: expected `u32`, found `u8`
+ --> app/main.prvb:5:47
+  |
+5 | fn mixed(a: u32, b: u8, c: u32) -> bool { a < b < c }
+  |                                           - the other operand
+  |                                               ^ this is `u8`
+help: convert it with `as u32`; every `u8` is a `u32`
+  |
+5 | fn mixed(a: u32, b: u8, c: u32) -> bool { a < b as u32 < c }
+
+error[P0206]: `<` is not defined for `Point`
+ --> app/main.prvb:6:53
+  |
+6 | fn points(a: Point, b: Point, c: Point) -> bool { a < b <= c }
+  |                                                     ^ `<` on `Point`
+  |
+  = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
+help: implement `PartialOrd` for `Point`
+
+error[P0213]: `===` is an operator of the logic, not of runtime code
+ --> app/main.prvb:7:47
+  |
+7 | fn strict(a: u32, b: u32, c: u32) -> bool { a === b < c }
+  |                                               ^^^ in runtime code
+  |
+  = `===` and `!==` are written in contracts and proofs; at run time, `==` compares values
+help: write `==`
+
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:8:44
+  |
+8 | fn result(a: u32, b: u32, c: u32) -> u32 { a < b < c }
+  |                                      --- the function returns `u32`
+  |                                            ^^^^^^^^^ this is `bool`
+

@@ -16,9 +16,32 @@ pub const NAMED_STD: Code = Code(110);
 pub const BODY_TO_COME: Code = Code(111);
 
 pub const INTERFACE_MEMBER: Code = Code(112);
+pub const GLOB_IMPORT: Code = Code(113);
 
 pub const UNDECIDED_QUALIFIER: Code = Code(114);
 pub const TRUSTED_DECLARATION: Code = Code(115);
+pub const MISPLACED_DEFAULT: Code = Code(116);
+pub const PATTERN_BINDINGS: Code = Code(119);
+pub const MISPLACED_CONDITION_NAME: Code = Code(120);
+
+/// Module specs (RFC 0051), one code per rule of chapter 51.
+pub const SPEC_ITEMS: Code = Code(121);
+pub const SPEC_CLOSED: Code = Code(122);
+pub const SPEC_FINAL: Code = Code(123);
+pub const SPEC_RESTATE: Code = Code(124);
+/// P0120 is RFC 0042's misplaced condition name.
+pub const SPEC_PAIRING: Code = Code(125);
+pub const SPEC_PRIVATE: Code = Code(126);
+pub const SPEC_COMPLETE: Code = Code(127);
+/// A crate with a module that has no implementation is built, tested, run
+/// or used as a dependency (`mod.spec.complete`).
+pub const INCOMPLETE_CRATE: Code = Code(128);
+
+/// The warnings of this crate (`Wnnnn`), which reject nothing.
+pub const UNUSED_IMPORT: Code = Code::warning(1);
+/// A module whose spec has open items and no implementation
+/// (`mod.spec.complete`).
+pub const INCOMPLETE_MODULE: Code = Code::warning(6);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -35,6 +58,20 @@ pub const ALL: &[Code] = &[
     NAMED_STD,
     BODY_TO_COME,
     INTERFACE_MEMBER,
+    GLOB_IMPORT,
     UNDECIDED_QUALIFIER,
     TRUSTED_DECLARATION,
+    PATTERN_BINDINGS,
+    MISPLACED_DEFAULT,
+    SPEC_PAIRING,
+    SPEC_ITEMS,
+    SPEC_CLOSED,
+    SPEC_FINAL,
+    SPEC_RESTATE,
+    SPEC_PRIVATE,
+    SPEC_COMPLETE,
+    INCOMPLETE_CRATE,
+    MISPLACED_CONDITION_NAME,
+    UNUSED_IMPORT,
+    INCOMPLETE_MODULE,
 ];

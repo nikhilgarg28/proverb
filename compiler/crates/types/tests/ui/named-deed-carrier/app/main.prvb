@@ -1,0 +1,14 @@
+use std::perm::{Asset, Charter, Deed};
+
+fn forward<R: ?Discard + Charter, key: Asset<R>, value: R>(
+    input: Deed<R>(key, value)
+) -> (result: u32, returned: Deed<R>(key, value)) {
+    (42, input)
+}
+
+fn relay<R: ?Discard + Charter, key: Asset<R>, value: R>(
+    input: Deed<R>(key, value)
+) -> u32 {
+    let (result, retained) = forward<R, key, value>(input);
+    result
+}

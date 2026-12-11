@@ -1,20 +1,20 @@
 // Lifetimes (chapter 10 of the specification).
 //
-use std::class::{Copy, Logical};
+use std::marker::{Copy, Logical};
 use std::logical::{False, sym};
 use std::mem::Ptr;
-use std::perm::{Loc, Resource, Token};
+use std::perm::{Asset, Charter, Deed};
 
 // The key's representation is private. Freshness belongs to the rule New.
 #[derive(Logical, Copy)]
-pub struct Lifetime { location: Loc<State> }
+pub struct Lifetime { asset: Asset<State> }
 
 #[derive(Copy)]
 pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
 pub struct RefMut<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
-// A sealed view of the exclusive Token contribution for this lifetime.
+// A sealed view of the exclusive Deed stake for this lifetime.
 pub perm Alive(k: Lifetime);
 
 trusted "Read copies the referent while its lifetime is alive"
@@ -63,14 +63,14 @@ trusted "End consumes the capability before the exclusive place is restored"
 fn end_mutable<k: Lifetime, T: ?Discard>(place: &T)
     needs(alive: Alive(k)) gives(@Dead(k));
 
-// Only the resource step End introduces this proposition.
+// Only the permission step End introduces this proposition.
 pub prop Dead(k: Lifetime);
 
 // Remaining declarations: Lent, Scope and the remaining rules of life.rules.
 
-// The resource used to track a lifetime.
-// Empty is the identity. A live contribution is exclusive. Ended
-// contributions can coexist, and incompatible combinations yield Conflict.
+// The charter used to track a lifetime.
+// Empty is the identity. A live stake is exclusive. Ended
+// stakes can coexist, and incompatible combinations yield Conflict.
 #[derive(Logical, Copy)]
 enum State {
     Empty,
@@ -106,38 +106,38 @@ impl State {
 
     // The identity and absorbing element of join.
     logic fn empty_left(b: State) -> @(State::join(State::Empty, b) === b) {
-        unfold!(State::join(State::Empty, b))
+        prove!(State::join(State::Empty, b) === unfold!(State::join(State::Empty, b)))
     }
     logic fn empty_right(a: State) -> @(State::join(a, State::Empty) === a) {
         State::cases(a, |candidate: State| State::join(candidate, State::Empty) === candidate,
-            unfold!(State::join(State::Empty, State::Empty)),
-            unfold!(State::join(State::Live, State::Empty)),
-            unfold!(State::join(State::Ended, State::Empty)),
-            unfold!(State::join(State::Conflict, State::Empty)),
+            prove!(State::join(State::Empty, State::Empty) === unfold!(State::join(State::Empty, State::Empty))),
+            prove!(State::join(State::Live, State::Empty) === unfold!(State::join(State::Live, State::Empty))),
+            prove!(State::join(State::Ended, State::Empty) === unfold!(State::join(State::Ended, State::Empty))),
+            prove!(State::join(State::Conflict, State::Empty) === unfold!(State::join(State::Conflict, State::Empty))),
         )
     }
     logic fn conflict_left(b: State) -> @(State::join(State::Conflict, b) === State::Conflict) {
-        unfold!(State::join(State::Conflict, b))
+        prove!(State::join(State::Conflict, b) === unfold!(State::join(State::Conflict, b)))
     }
     logic fn conflict_right(a: State) -> @(State::join(a, State::Conflict) === State::Conflict) {
         State::cases(a, |candidate: State| State::join(candidate, State::Conflict) === State::Conflict,
-            unfold!(State::join(State::Empty, State::Conflict)),
-            unfold!(State::join(State::Live, State::Conflict)),
-            unfold!(State::join(State::Ended, State::Conflict)),
-            unfold!(State::join(State::Conflict, State::Conflict)),
+            prove!(State::join(State::Empty, State::Conflict) === unfold!(State::join(State::Empty, State::Conflict))),
+            prove!(State::join(State::Live, State::Conflict) === unfold!(State::join(State::Live, State::Conflict))),
+            prove!(State::join(State::Ended, State::Conflict) === unfold!(State::join(State::Ended, State::Conflict))),
+            prove!(State::join(State::Conflict, State::Conflict) === unfold!(State::join(State::Conflict, State::Conflict))),
         )
     }
     logic fn live_live() -> @(State::join(State::Live, State::Live) === State::Conflict) {
-        unfold!(State::join(State::Live, State::Live))
+        prove!(State::join(State::Live, State::Live) === unfold!(State::join(State::Live, State::Live)))
     }
     logic fn live_ended() -> @(State::join(State::Live, State::Ended) === State::Conflict) {
-        unfold!(State::join(State::Live, State::Ended))
+        prove!(State::join(State::Live, State::Ended) === unfold!(State::join(State::Live, State::Ended)))
     }
     logic fn ended_live() -> @(State::join(State::Ended, State::Live) === State::Conflict) {
-        unfold!(State::join(State::Ended, State::Live))
+        prove!(State::join(State::Ended, State::Live) === unfold!(State::join(State::Ended, State::Live)))
     }
     logic fn ended_ended() -> @(State::join(State::Ended, State::Ended) === State::Ended) {
-        unfold!(State::join(State::Ended, State::Ended))
+        prove!(State::join(State::Ended, State::Ended) === unfold!(State::join(State::Ended, State::Ended)))
     }
 
     // These two rows exchange the arguments of every finite join.
@@ -396,7 +396,7 @@ impl State {
         )
     }
 
-    // A valid live contribution can only coexist with the empty frame.
+    // A valid live stake can only coexist with the empty frame.
     logic fn end_with_frame(f: State, live: @(State::valid(State::join(State::Live, f))))
         -> @(State::valid(State::join(State::Ended, f))) {
         match f {
@@ -405,7 +405,7 @@ impl State {
                 rewrite State::join(State::Ended, State::Empty) => State::Ended
                     using State::empty_right(State::Ended);
                 rewrite State::valid(State::Ended) => (0 === 0)
-                    using unfold!(State::valid(State::Ended));
+                    using prove!(State::valid(State::Ended) === unfold!(State::valid(State::Ended)));
                 _
             },
             arm: State::Live => {
@@ -413,7 +413,7 @@ impl State {
                 rewrite State::join(State::Live, State::Live) => State::Conflict
                     using State::live_live();
                 rewrite State::valid(State::Conflict) => False
-                    using unfold!(State::valid(State::Conflict));
+                    using prove!(State::valid(State::Conflict) === unfold!(State::valid(State::Conflict)));
                 let impossible: @False = live;
                 match impossible {}
             },
@@ -422,7 +422,7 @@ impl State {
                 rewrite State::join(State::Live, State::Ended) => State::Conflict
                     using State::live_ended();
                 rewrite State::valid(State::Conflict) => False
-                    using unfold!(State::valid(State::Conflict));
+                    using prove!(State::valid(State::Conflict) === unfold!(State::valid(State::Conflict)));
                 let impossible: @False = live;
                 match impossible {}
             },
@@ -431,7 +431,7 @@ impl State {
                 rewrite State::join(State::Live, State::Conflict) => State::Conflict
                     using State::conflict_right(State::Live);
                 rewrite State::valid(State::Conflict) => False
-                    using unfold!(State::valid(State::Conflict));
+                    using prove!(State::valid(State::Conflict) === unfold!(State::valid(State::Conflict)));
                 let impossible: @False = live;
                 match impossible {}
             },
@@ -443,12 +443,12 @@ impl State {
     }
     logic fn valid_live() -> @(State::valid(State::Live)) {
         rewrite State::valid(State::Live) => (0 === 0)
-            using unfold!(State::valid(State::Live));
+            using prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
         _
     }
 }
 
-impl Resource for State {
+impl Charter for State {
     logic fn join(a: Self, b: Self) -> Self {
         match a {
             State::Empty => b,
@@ -512,7 +512,7 @@ impl Resource for State {
     }
     logic fn unit(a: Self) -> @(Self::join(a, Self::empty()) === a) {
         rewrite State::empty() => State::Empty
-            using unfold!(State::empty());
+            using prove!(State::empty() === unfold!(State::empty()));
         State::empty_right(a)
     }
     logic fn valid_part(a: Self, b: Self, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) {
@@ -520,19 +520,19 @@ impl Resource for State {
             arm: State::Empty => {
                 rewrite a => State::Empty using arm;
                 rewrite State::valid(State::Empty) => (0 === 0)
-                    using unfold!(State::valid(State::Empty));
+                    using prove!(State::valid(State::Empty) === unfold!(State::valid(State::Empty)));
                 _
             },
             arm: State::Live => {
                 rewrite a => State::Live using arm;
                 rewrite State::valid(State::Live) => (0 === 0)
-                    using unfold!(State::valid(State::Live));
+                    using prove!(State::valid(State::Live) === unfold!(State::valid(State::Live)));
                 _
             },
             arm: State::Ended => {
                 rewrite a => State::Ended using arm;
                 rewrite State::valid(State::Ended) => (0 === 0)
-                    using unfold!(State::valid(State::Ended));
+                    using prove!(State::valid(State::Ended) === unfold!(State::valid(State::Ended)));
                 _
             },
             arm: State::Conflict => {
@@ -540,7 +540,7 @@ impl Resource for State {
                 rewrite State::join(State::Conflict, b) => State::Conflict
                     using State::conflict_left(b);
                 rewrite State::valid(State::Conflict) => False
-                    using unfold!(State::valid(State::Conflict));
+                    using prove!(State::valid(State::Conflict) === unfold!(State::valid(State::Conflict)));
                 let impossible: @False = v;
                 match impossible {}
             },
@@ -548,34 +548,34 @@ impl Resource for State {
     }
     logic fn valid_empty() -> @(Self::valid(Self::empty())) {
         rewrite State::empty() => State::Empty
-            using unfold!(State::empty());
+            using prove!(State::empty() === unfold!(State::empty()));
         rewrite State::valid(State::Empty) => (0 === 0)
-            using unfold!(State::valid(State::Empty));
+            using prove!(State::valid(State::Empty) === unfold!(State::valid(State::Empty)));
         _
     }
 }
 
 
-logic fn new_live() -> (key: Lifetime, live: Token<State>(key.location, State::Live)) {
-    let (location, token) = Token<State>::create(State::Live, State::valid_live());
-    let key = Lifetime { location };
-    let projection = prove(key.location === location);
-    prove(location === key.location) by sym(projection);
-    let live: Token<State>(key.location, State::Live) = token;
+logic fn new_live() -> (key: Lifetime, live: Deed<State>(key.asset, State::Live)) {
+    let (asset, deed) = Deed<State>::create(State::Live, State::valid_live());
+    let key = Lifetime { asset };
+    let projection = prove(key.asset === asset);
+    prove(asset === key.asset) by sym(projection);
+    let live: Deed<State>(key.asset, State::Live) = deed;
     (key, live)
 }
 
-logic fn end_live(key: Lifetime, live: Token<State>(key.location, State::Live))
-    -> Token<State>(key.location, State::Ended)
+logic fn end_live(key: Lifetime, live: Deed<State>(key.asset, State::Live))
+    -> Deed<State>(key.asset, State::Ended)
 {
-    Token<State>::update(live, State::Ended, State::end_frame())
+    Deed<State>::update(live, State::Ended, State::end_frame())
 }
 
 trusted "End certifies death at the lifetime's issued resource location"
-logic fn certify_death(key: Lifetime, ended: Token<State>(key.location, State::Ended))
+logic fn certify_death(key: Lifetime, ended: Deed<State>(key.asset, State::Ended))
     -> @Dead(key);
 
-logic fn end_with_proof(key: Lifetime, live: Token<State>(key.location, State::Live))
+logic fn end_with_proof(key: Lifetime, live: Deed<State>(key.asset, State::Live))
     -> @Dead(key)
 {
     let ended = end_live(key, live);

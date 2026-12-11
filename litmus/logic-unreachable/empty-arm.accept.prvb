@@ -1,0 +1,29 @@
+//~ question: Is `unreachable(_)` accepted in a logic fn arm the facts rule out?
+//~ spec: logic.unreachable.logic
+//~ rfc: 0055
+
+#[derive(Logical)]
+pub enum Stack {
+    Empty,
+    Push(Nat, Stack),
+}
+
+pub logic fn size(s: Stack) -> Nat {
+    match s {
+        Stack::Empty => 0,
+        Stack::Push(_, rest) => size(rest) + 1,
+    }
+}
+
+// the Empty arm has `0 < size(Empty)`, and `size(Empty)` opens to `0`
+pub logic fn top(s: Stack) -> Nat
+    needs(@(0 < size(s)))
+{
+    match s {
+        Stack::Empty => {
+            let zero = prove!(size(Stack::Empty) === unfold!(size(Stack::Empty)));
+            unreachable(_)
+        }
+        Stack::Push(x, _) => x,
+    }
+}

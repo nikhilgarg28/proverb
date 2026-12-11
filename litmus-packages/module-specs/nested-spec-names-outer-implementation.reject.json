@@ -1,0 +1,16 @@
+{
+  "question": "Is a nested spec rejected when it names a constant of the enclosing module's implementation?",
+  "spec": [
+    "mod.spec.closed"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod outer {\n    pub spec mod inner {\n        pub const W: usize = super::HIDDEN;\n    }\n}\nimpl mod outer {\n    const HIDDEN: usize = 8;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`HIDDEN` is declared in the implementation"
+  }
+}

@@ -1,0 +1,18 @@
+error[P0022]: an associated type is fixed only in a bound
+ --> type-bindings.prvb:6:19
+  |
+6 | struct S { v: Vec<N = u8> }
+  |                   ^ not in a bound
+
+error[P0022]: the type arguments come before the associated types they fix
+ --> type-bindings.prvb:7:23
+  |
+7 | fn late<T: Tr<N = u8, u32>>(t: T) {}
+  |                       ^^^ after an associated type
+
+error[P0022]: an associated type is fixed only in a bound
+ --> type-bindings.prvb:8:21
+  |
+8 | fn nested<T: Tr<Vec<Item = u8>>>(t: T) {}
+  |                     ^^^^ not in a bound
+

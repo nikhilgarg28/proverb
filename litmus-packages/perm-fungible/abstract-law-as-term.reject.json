@@ -7,10 +7,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::perm::Fungible;\nlogic fn compare_proofs<T: Fungible>(a: &T, b: &T) -> Prop { T::same(&a, &b) === T::same(&a, &b) }\n"
+    "app/src/lib.prvb": "use std::perm::Fungible;\nlogic fn compare_proofs<T: Fungible>(a: &T, b: &T) -> Prop { T::same(a, b) === T::same(a, b) }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a resource step is not a pure term"
+    "contains": "a permission step is not a pure term"
   }
 }

@@ -1,0 +1,71 @@
+error[P0225]: `Nat` does not satisfy `Sum<bool>` required by `sum`
+  --> app/main.prvb:12:29
+   |
+12 | fn sum_bool(x: u32) needs(@(x + true > 0)) {}
+   |                             ^^^^^^^^ missing `Nat: Sum<bool>`
+  ::: std/logical/mod.prvb:73:14
+   |
+73 |     logic fn sum(a: Self, b: Rhs) -> Output;
+   |              --- the signature requires `Nat: Sum<bool>`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0200]: expected `<Nat as Sum<bool>>::Output`, found `{integer}`
+  --> app/main.prvb:12:40
+   |
+12 | fn sum_bool(x: u32) needs(@(x + true > 0)) {}
+   |                             -------- the other operand
+   |                                        ^ this is `{integer}`
+
+error[P0200]: expected `Prop`, found `Nat`
+  --> app/main.prvb:14:38
+   |
+14 | fn not_a_proposition(x: u32) needs(@(x + 1)) {}
+   |                                    -------- a proposition is a `Prop`
+   |                                      ^^^^^ this is `Nat`
+
+error[P0200]: expected `@(..)`, found `{integer}`
+  --> app/main.prvb:17:30
+   |
+17 |     let k = prove!(x > 0) by 3;
+   |                              ^ this is `{integer}`
+   |                              - `by` gives a proof
+
+error[P0206]: `!` is not defined for `u8`
+  --> app/main.prvb:26:33
+   |
+26 | fn no_complement(b: u8) gives(@(!b === 0)) {}
+   |                                 ^ `!` on `u8`
+   |
+   = in logical code, `!` negates a proposition and complements an `Int`; a `Nat` has no complement
+
+error[P0225]: `<Self as Model>::M` does not satisfy `Sum<<Rhs as Model>::M>` required by `sum`
+  --> app/main.prvb:30:54
+   |
+30 |     fn add(self, rhs: Rhs) -> (r: u32) gives(@(r === self + rhs));
+   |                                                      ^^^^^^^^^^ missing `<Self as Model>::M: Sum<<Rhs as Model>::M>`
+  ::: std/logical/mod.prvb:73:14
+   |
+73 |     logic fn sum(a: Self, b: Rhs) -> Output;
+   |              --- the signature requires `<Self as Model>::M: Sum<<Rhs as Model>::M>`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0225]: `<Self as Model>::M` does not satisfy `Negation` required by `negation`
+   --> app/main.prvb:33:44
+    |
+ 33 |     fn neg(self) -> (r: u32) gives(@(r === -self));
+    |                                            ^^^^^ missing `<Self as Model>::M: Negation`
+   ::: std/logical/mod.prvb:103:14
+    |
+103 |     logic fn negation(a: Self) -> Output;
+    |              -------- the signature requires `<Self as Model>::M: Negation`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+warning[W0002]: the parameter `x` is never used
+  --> app/main.prvb:37:14
+   |
+37 | fn trivially(x: u32, t: @true) needs(f: @false) {}
+   |              ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+37 | fn trivially(_x: u32, t: @true) needs(f: @false) {}
+

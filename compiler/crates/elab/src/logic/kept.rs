@@ -2,7 +2,7 @@
 //! assignment. Stored proof values themselves retain their original captures.
 use super::*;
 
-/// Locate the immediate declaration containing a simple binding token. This
+/// Locate the immediate declaration containing a simple binding deed. This
 /// walks its enclosing syntax, not every statement in the file or function.
 pub(super) fn template<'a>(resolved: &'a Resolved, file: FileId, token: u32) -> Option<Node<'a>> {
     let tree = &resolved.world.file(file).parsed.tree;
@@ -65,14 +65,14 @@ pub(super) fn assignment<'a>(
 
 impl Context<'_> {
     pub(super) fn assign_kept(&mut self, statement: Node<'_>) -> Result<Option<(Term, Term)>> {
-        let Some((token, annotation, expression)) = assignment(self.resolved, self.file, statement)
+        let Some((deed, annotation, expression)) = assignment(self.resolved, self.file, statement)
         else {
             return Ok(None);
         };
         let Some(position) = self
             .local_values
             .iter()
-            .rposition(|(name, _, _)| *name == token)
+            .rposition(|(name, _, _)| *name == deed)
         else {
             return Err(unsupported(
                 statement,
@@ -83,7 +83,7 @@ impl Context<'_> {
         let proof = self.logical_value(expression, &proposition, annotation)?;
         // Replacing the existing binding, rather than appending an inner-scope
         // value, is what explicitly exports an update to an outer proof binding.
-        self.local_values[position] = (token, proof.clone(), self.parameters.len());
+        self.local_values[position] = (deed, proof.clone(), self.parameters.len());
         Ok(Some((proposition, proof)))
     }
 }

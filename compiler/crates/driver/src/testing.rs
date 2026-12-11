@@ -6,7 +6,7 @@ use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Failure, Loaded, PackageInput, Result};
 use crate::timings::Timings;
-use proverb_resolve::{PackageId, Resolved};
+use proverb_resolve::Resolved;
 use proverb_syntax::{Kind, Node, Span, parse_module};
 use proverb_types::Checked;
 use std::io::Read;
@@ -131,6 +131,21 @@ pub fn wrapper_failure(
     Some(failure)
 }
 
+/// `#[test(ignore)]` or `#[test(ignore = "reason")]` (`test.selection`).
+fn ignored_test(item: Node<'_>, text: &str) -> bool {
+    item.children()
+        .filter(|child| child.kind() == Kind::Attr)
+        .filter(|attr| {
+            attr.child(Kind::Ident)
+                .is_some_and(|n| n.text(text) == "test")
+        })
+        .any(|attr| {
+            attr.children()
+                .filter(|t| t.kind() == Kind::Ident)
+                .any(|t| t.text(text) == "ignore")
+        })
+}
+
 fn has_attr(item: Node<'_>, text: &str, name: &str) -> bool {
     item.children().any(|child| {
         child.kind() == Kind::Attr
@@ -147,7 +162,7 @@ pub fn discovery_key(resolved: &Resolved, wrappers: &ReportWrappers) -> [u8; 32]
     let mut key = blake3::Hasher::new();
     let world = &resolved.world;
     for (i, file) in world.files.iter().enumerate() {
-        if world.module(file.module).package != PackageId(0) {
+        if world.module(file.module).package != world.root_package() {
             continue;
         }
         for item in file
@@ -188,7 +203,7 @@ pub fn discover(
         .files
         .iter()
         .enumerate()
-        .filter(|(_, f)| world.module(f.module).package == PackageId(0))
+        .filter(|(_, f)| world.module(f.module).package == world.root_package())
     {
         for node in file
             .parsed
@@ -246,7 +261,7 @@ pub fn discover(
             tests.push(Test {
                 name,
                 bridge: report.name.clone(),
-                ignored: has_attr(node, &file.text, "ignore"),
+                ignored: ignored_test(node, &file.text),
             });
         }
     }
@@ -624,8 +639,15 @@ fn check<'p>(
     options: &Options,
     timings: &mut Timings,
 ) -> Result<proverb_erase::Checked<'p>> {
+    let crate::pipeline::Core::Legacy(program) = &loaded.core else {
+        return Err(Failure::new(
+            900,
+            "tests are not supported on the chapter 13 path yet",
+            "Test without --chapter13.",
+        ));
+    };
     loaded
-        .checked(&loaded.program, options.threads, timings)
+        .checked(program, options.threads, timings)
         .map_err(|e| {
             loaded
                 .report_index_obligation(&e.message, options.json)
@@ -653,7 +675,11 @@ fn run_target(
     flags: &HarnessOptions,
     timings: &mut Timings,
 ) -> Result<bool> {
-    let scratch = Scratch::new(&directory.join("target/test/harness"))?;
+    let target = match &options.manifest {
+        Some(manifest) => crate::manifest::target_root(manifest)?,
+        None => directory.join("target"),
+    };
+    let scratch = Scratch::new(&target.join("test/harness"))?;
     struct Cleanup<'a>(&'a Path);
     impl Drop for Cleanup<'_> {
         fn drop(&mut self) {

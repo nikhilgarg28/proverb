@@ -1,0 +1,13 @@
+{
+  "question": "May a bound fix an associated type to a parameter the implementing type names?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait P {}\nstruct Pair<A, B> { a: A, b: B }\nimpl<X, I: Source<Item = X>> P for Pair<I, X> {}\n"
+  }
+}

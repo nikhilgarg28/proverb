@@ -7,7 +7,6 @@
 //! inference variables are resolved.
 
 use proverb_resolve::ItemId;
-use std::collections::HashMap;
 
 #[derive(
     Clone,
@@ -140,9 +139,17 @@ pub enum Std {
     Ptr,
     /// The canonical standard lifetime capability, with one logical key.
     Alive,
-    /// The primitive token's carrier. Its value indices are checked by the
-    /// typed resource checker in elaboration.
-    Token,
+    /// The primitive deed's carrier. Its value indices are checked by the
+    /// typed charter checker in elaboration.
+    Deed,
+    /// The root permissions (`perm.root`), declared by rule in `std::perm`
+    /// (`mod.std.builtin`).
+    Abort,
+    Heap,
+    Globals,
+    /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), logical,
+    /// distinct from its model `ModelOf<T>`.
+    Snap,
 }
 
 impl Std {
@@ -150,13 +157,18 @@ impl Std {
         match self {
             Std::Ptr => "Ptr",
             Std::Alive => "Alive",
-            Std::Token => "Token",
+            Std::Deed => "Deed",
+            Std::Abort => "Abort",
+            Std::Heap => "Heap",
+            Std::Globals => "Globals",
+            Std::Snap => "Snap",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Alive | Std::Token => 1,
+            Std::Ptr | Std::Alive | Std::Deed | Std::Snap => 1,
+            Std::Abort | Std::Heap | Std::Globals => 0,
         }
     }
 }
@@ -198,50 +210,41 @@ pub enum Kind {
     /// A type that could not be found; an error has been reported. It
     /// agrees with every type, so that one mistake is reported once.
     Error,
-    /// A local immutable logical binder used by an erased resource call.
+    /// A local immutable logical binder used by an erased permission step call.
     LocalIndex(u32, ItemId),
+    /// The logical natural numbers (`types.logical`).
+    Nat,
+    /// The logical integers; written `Int`.
+    LogicInt,
+    /// The type of propositions.
+    Prop,
+    /// `@P`, a proof. The proposition is outside type identity: whether two
+    /// propositions are the same is the kernel's question, so every proof
+    /// type agrees with every other here.
+    Proof,
+    /// `A -> B`, a logical function.
+    Arrow(Ty, Ty),
 }
 
-/// A hash for the compiler's own tables: a multiply and a rotate a word,
-/// as rustc's `FxHasher`. Its input is never chosen against it.
-#[derive(Default, Clone, Copy)]
-pub struct FastHasher(u64);
-
-impl std::hash::Hasher for FastHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0u8; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.add(u64::from_le_bytes(word));
-        }
-    }
-    fn write_u8(&mut self, n: u8) {
-        self.add(n as u64);
-    }
-    fn write_u32(&mut self, n: u32) {
-        self.add(n as u64);
-    }
-    fn write_u64(&mut self, n: u64) {
-        self.add(n);
-    }
-    fn write_usize(&mut self, n: usize) {
-        self.add(n as u64);
-    }
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-impl FastHasher {
-    #[inline]
-    fn add(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+impl Kind {
+    /// A type with no runtime values: the logical numbers, propositions,
+    /// proofs, logical functions and snapshots.
+    pub fn logical(self) -> bool {
+        matches!(
+            self,
+            Kind::Nat
+                | Kind::LogicInt
+                | Kind::Prop
+                | Kind::Proof
+                | Kind::Arrow(..)
+                | Kind::Std(Std::Snap, _)
+        )
     }
 }
 
-pub type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
+pub use proverb_syntax::hash::{FastHasher, FastMap};
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Interner {
     kinds: Vec<Kind>,
     #[serde(skip)]
@@ -341,9 +344,33 @@ impl Interner {
                     list(l)
                 }
                 Kind::Array(ty, _) | Kind::Slice(ty) => in_scope(ty, i),
+                Kind::Arrow(a, b) => in_scope(a, i) && in_scope(b, i),
                 _ => true,
             }
         })
+    }
+
+    /// Rewrite every declaration a standalone arena names, and the member
+    /// token of each associated type with it; none if `f` fails for one.
+    /// Stored results name declarations by identity (RFC 0056), so the
+    /// arena is rewritten on the way out and on the way in. The arena's
+    /// lookup tables are dropped: it is only read after this.
+    pub(crate) fn map_items(
+        &mut self,
+        f: &mut impl FnMut(ItemId, Option<&mut u32>) -> Option<ItemId>,
+    ) -> Option<()> {
+        self.map.clear();
+        self.list_map.clear();
+        for kind in &mut self.kinds {
+            match kind {
+                Kind::Adt(id, _) | Kind::ScopedIndex(_, id) | Kind::LocalIndex(_, id) => {
+                    *id = f(*id, None)?;
+                }
+                Kind::Associated(id, token, _) => *id = f(*id, Some(token))?,
+                _ => {}
+            }
+        }
+        Some(())
     }
 }
 
@@ -450,6 +477,10 @@ pub(crate) fn import_type(
         Kind::Tuple(l) => Kind::Tuple(list(into, from, l, memo)),
         Kind::Array(e, n) => Kind::Array(import_type(into, from, e, memo), n),
         Kind::Slice(e) => Kind::Slice(import_type(into, from, e, memo)),
+        Kind::Arrow(a, b) => Kind::Arrow(
+            import_type(into, from, a, memo),
+            import_type(into, from, b, memo),
+        ),
         Kind::Adt(id, l) => Kind::Adt(id, list(into, from, l, memo)),
         Kind::Std(s, l) => Kind::Std(s, list(into, from, l, memo)),
         Kind::Associated(id, m, l) => Kind::Associated(id, m, list(into, from, l, memo)),
@@ -504,6 +535,11 @@ pub trait Store {
             Kind::Slice(e) => {
                 let e = self.subst(e, args);
                 self.mk(Kind::Slice(e))
+            }
+            Kind::Arrow(a, b) => {
+                let a = self.subst(a, args);
+                let b = self.subst(b, args);
+                self.mk(Kind::Arrow(a, b))
             }
             Kind::Adt(id, l) => {
                 let l = each(self, l);

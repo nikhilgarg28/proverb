@@ -1,0 +1,16 @@
+{
+  "question": "Is a trusted member of an impl block the spec does not declare rejected?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub struct S {}\n}\nimpl mod m {\n    impl S { trusted \"undeclared trust\" fn f() -> u32 { 0 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "declare the trusted function `f` in the spec"
+  }
+}

@@ -580,7 +580,7 @@ fn rust(request: &Value) -> Result<Value, String> {
         let locals=s.locals.iter().map(|(n,c)|json!({"name":n,"type":c.ty,"value":c.value,"readable":c.readable,"exclusive_parent":c.exclusive_parent.as_deref()})).collect::<Vec<_>>();
         let models=s.models.iter().map(|(n,t)|json!([n,t])).collect::<Vec<_>>();
         let facts=p.source.facts.iter().map(|f|{
-            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::EntryRequirement=>"requirement",control::Origin::CallGuarantee=>"call",control::Origin::ResourceProof(_)=>"resource",control::Origin::ResourceSnapshotRange=>"resourceRange",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::NamedValue(id)=>json!({"kind":"namedValue","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
+            let origin=match &f.origin{FactOrigin::Runtime{origin,..}=>json!({"kind":"runtime","category":match origin {control::Origin::EntryRequirement=>"requirement",control::Origin::CallGuarantee=>"call",control::Origin::CharterProof(_)=>"charter",control::Origin::CharterSnapshotRange=>"charterRange",control::Origin::ComparisonFacts=>"comparison",control::Origin::BranchGuard(_)=>"guard",control::Origin::EnumGuard(_)=>"enumGuard",_=>"invalid"}}),FactOrigin::JoinValue(site,name)=>json!({"kind":"joinValue","site":site,"name":name}),FactOrigin::Named(id)=>json!({"kind":"named","id":id}),FactOrigin::NamedValue(id)=>json!({"kind":"namedValue","id":id}),FactOrigin::Anonymous(id)=>json!({"kind":"anonymous","id":id})};
             json!({"origin":origin,"owner":f.owner,"type":f.ty,"proof":f.proof})
         }).collect::<Vec<_>>();
         let rewrites=p.source.rewrites.iter().map(|r|json!({"id":r.id,"owner":r.owner,"model":r.model,"left":r.left,"right":r.right,"proof":r.proof})).collect::<Vec<_>>();
@@ -670,9 +670,9 @@ fn persistent(seed: usize) -> (Value, bool) {
     (r, valid)
 }
 
-fn resource_continuations() -> [(Value, bool); 2] {
+fn charter_continuations() -> [(Value, bool); 2] {
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../litmus-core/a-resource-proof-retains-its-captured-value-after-assignment.accept.json"
+        "../../../litmus-core/a-charter-proof-retains-its-captured-value-after-assignment.accept.json"
     )).unwrap();
     let program = &fixture["program"];
     let function = &program["fns"][0];
@@ -779,7 +779,7 @@ pub fn compare(root: &Path, count: usize) -> bool {
             }
         }
         requests.extend(conditional_cases());
-        requests.extend(resource_continuations());
+        requests.extend(charter_continuations());
         requests.extend((0..3).map(generic));
         requests.extend((0..count / 2).map(common));
         requests.extend((0..count / 2).map(persistent));

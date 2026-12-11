@@ -1,0 +1,14 @@
+//~ exit 42
+// A contract may call a logic fn with `needs`; the proof is left to the
+// search, here from the left side of `&&` (Dafny's rule) and from an
+// earlier `needs` entry.
+logic fn pred(n: Nat) -> Nat needs(@(1 <= n)) { n }
+
+fn first(x: u32) -> u32 needs(@(1 <= x && pred(x) <= x)) { x }
+
+fn second(x: u32) -> u32 needs(h: @(1 <= x), @(pred(x) <= x)) { x }
+
+fn main() -> u32 {
+    let a = first(21);
+    second(42)
+}

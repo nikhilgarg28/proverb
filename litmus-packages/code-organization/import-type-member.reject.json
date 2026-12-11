@@ -1,0 +1,16 @@
+{
+  "question": "Is an import of a type's associated function rejected, although an import of an enum's variant is accepted?",
+  "spec": [
+    "mod.use.forms"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "mod a { pub struct Thing {} impl Thing { pub fn new() -> Thing { Thing {} } } }\nuse crate::a::Thing::new;\nfn f() -> a::Thing { new() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot resolve new"
+  }
+}

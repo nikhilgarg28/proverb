@@ -1,0 +1,515 @@
+{
+  "path": 0,
+  "paths": [
+    "bound_indices::Proved"
+  ],
+  "file": 31,
+  "node": 98,
+  "tys": [],
+  "terms": [],
+  "kind": {
+    "struct": {
+      "type_params": [],
+      "indices": [],
+      "fields": [],
+      "tuple": false,
+      "logical": false,
+      "copy": false,
+      "linear": false,
+      "drops": false,
+      "drop": null
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "bound_indices::Sure",
+    "bound_indices::Sure::weaken"
+  ],
+  "file": 31,
+  "node": 1,
+  "tys": [
+    "prop"
+  ],
+  "terms": [],
+  "kind": {
+    "trait": {
+      "type_params": [],
+      "supertraits": [],
+      "assocs": [
+        "Bound"
+      ],
+      "members": [
+        [
+          "weaken",
+          1
+        ]
+      ],
+      "assoc_decls": [
+        {
+          "name": "Bound",
+          "indices": [
+            [
+              "p",
+              0
+            ]
+          ],
+          "copy": false,
+          "maybe_linear": false,
+          "bounds": []
+        }
+      ]
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "bound_indices::impl#bde8c088",
+    "bound_indices::Sure",
+    "bound_indices::Proved",
+    "bound_indices::impl#bde8c088::weaken"
+  ],
+  "file": 31,
+  "node": 106,
+  "tys": [
+    {
+      "adt": {
+        "path": 2,
+        "args": [],
+        "indices": []
+      }
+    },
+    "prop",
+    {
+      "proof": 0
+    }
+  ],
+  "terms": [
+    {
+      "node": 134,
+      "ty": 1,
+      "role": "prop",
+      "kind": {
+        "local": 0
+      }
+    }
+  ],
+  "kind": {
+    "impl": {
+      "type_params": [],
+      "trait": {
+        "trait": 1,
+        "args": []
+      },
+      "self_ty": 0,
+      "assoc_tys": [],
+      "members": [
+        [
+          "weaken",
+          3
+        ]
+      ],
+      "assoc_values": [
+        {
+          "name": "Bound",
+          "indices": [
+            0
+          ],
+          "locals": [
+            {
+              "name": "p",
+              "ty": 1,
+              "mutable": false,
+              "node": 123
+            }
+          ],
+          "value": 2
+        }
+      ]
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "bound_indices::Sure::weaken",
+    "bound_indices::Sure"
+  ],
+  "file": 31,
+  "node": 23,
+  "tys": [
+    "prop",
+    {
+      "param": "Self"
+    },
+    {
+      "assoc": {
+        "trait": 1,
+        "name": "Bound",
+        "args": [
+          1
+        ]
+      }
+    },
+    {
+      "assoc": {
+        "trait": 1,
+        "name": "Bound",
+        "args": [
+          1
+        ],
+        "indices": [
+          0
+        ]
+      }
+    },
+    {
+      "proof": 1
+    },
+    {
+      "assoc": {
+        "trait": 1,
+        "name": "Bound",
+        "args": [
+          1
+        ],
+        "indices": [
+          2
+        ]
+      }
+    }
+  ],
+  "terms": [
+    {
+      "node": 60,
+      "ty": 0,
+      "role": "prop",
+      "kind": {
+        "local": 0
+      }
+    },
+    {
+      "node": 72,
+      "ty": 0,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "implies",
+          "args": [
+            {
+              "node": 73,
+              "ty": 0,
+              "role": "prop",
+              "kind": {
+                "local": 0
+              }
+            },
+            {
+              "node": 77,
+              "ty": 0,
+              "role": "prop",
+              "kind": {
+                "local": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "node": 92,
+      "ty": 0,
+      "role": "prop",
+      "kind": {
+        "local": 1
+      }
+    }
+  ],
+  "kind": {
+    "logicFn": {
+      "type_params": [
+        {
+          "name": "Self",
+          "bounds": [
+            {
+              "trait": 1,
+              "args": []
+            }
+          ],
+          "default": null,
+          "maybe_linear": true,
+          "copy": false
+        }
+      ],
+      "generic": [
+        [
+          0,
+          null
+        ],
+        [
+          1,
+          null
+        ]
+      ],
+      "params": [
+        {
+          "local": 2,
+          "mode": "val",
+          "ty": 3
+        },
+        {
+          "local": 3,
+          "mode": "val",
+          "ty": 4
+        }
+      ],
+      "needs": [],
+      "ret": 5,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "p",
+          "ty": 0,
+          "mutable": false,
+          "node": 30
+        },
+        {
+          "name": "q",
+          "ty": 0,
+          "mutable": false,
+          "node": 39
+        },
+        {
+          "name": "b",
+          "ty": 3,
+          "mutable": false,
+          "node": 50
+        },
+        {
+          "name": "h",
+          "ty": 4,
+          "mutable": false,
+          "node": 66
+        }
+      ],
+      "body": null
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "bound_indices::impl#bde8c088::weaken"
+  ],
+  "file": 31,
+  "node": 138,
+  "tys": [
+    "prop",
+    {
+      "proof": 0
+    },
+    {
+      "proof": 1
+    },
+    {
+      "proof": 2
+    },
+    {
+      "proof": 3
+    }
+  ],
+  "terms": [
+    {
+      "node": 169,
+      "ty": 0,
+      "role": "prop",
+      "kind": {
+        "local": 0
+      }
+    },
+    {
+      "node": 180,
+      "ty": 0,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "implies",
+          "args": [
+            {
+              "node": 181,
+              "ty": 0,
+              "role": "prop",
+              "kind": {
+                "local": 0
+              }
+            },
+            {
+              "node": 185,
+              "ty": 0,
+              "role": "prop",
+              "kind": {
+                "local": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "node": 194,
+      "ty": 0,
+      "role": "prop",
+      "kind": {
+        "local": 1
+      }
+    },
+    {
+      "node": 200,
+      "ty": 0,
+      "role": "prop",
+      "kind": "hole"
+    }
+  ],
+  "kind": {
+    "logicFn": {
+      "type_params": [],
+      "generic": [
+        [
+          0,
+          null
+        ],
+        [
+          1,
+          null
+        ]
+      ],
+      "params": [
+        {
+          "local": 2,
+          "mode": "val",
+          "ty": 1
+        },
+        {
+          "local": 3,
+          "mode": "val",
+          "ty": 2
+        }
+      ],
+      "needs": [],
+      "ret": 3,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "p",
+          "ty": 0,
+          "mutable": false,
+          "node": 145
+        },
+        {
+          "name": "q",
+          "ty": 0,
+          "mutable": false,
+          "node": 154
+        },
+        {
+          "name": "b",
+          "ty": 1,
+          "mutable": false,
+          "node": 165
+        },
+        {
+          "name": "h",
+          "ty": 2,
+          "mutable": false,
+          "node": 174
+        }
+      ],
+      "body": {
+        "node": 197,
+        "ty": 4,
+        "stmts": [],
+        "tail": {
+          "node": 200,
+          "ty": 4,
+          "role": "proof",
+          "kind": {
+            "applyProof": {
+              "proof": {
+                "node": 201,
+                "ty": 2,
+                "role": "proof",
+                "kind": {
+                  "local": 3
+                }
+              },
+              "args": [
+                {
+                  "node": 206,
+                  "ty": 1,
+                  "role": "proof",
+                  "kind": {
+                    "local": 2
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "bound_indices::main"
+  ],
+  "file": 31,
+  "node": 212,
+  "tys": [
+    {
+      "tuple": []
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [],
+      "needs": [],
+      "ret": 0,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [],
+      "body": {
+        "node": 218,
+        "ty": 0,
+        "stmts": [],
+        "tail": null
+      }
+    }
+  }
+}

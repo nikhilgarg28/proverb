@@ -1,0 +1,10 @@
+//~ question: Are facts reached through atoms the goal does not name?
+//~ spec: logic.hole.linear.facts
+//~ rfc: 0047
+
+logic fn len(n: Nat) -> Nat { n }
+
+logic fn chain(i: Nat, j: Nat, k: Nat, a: @(i < j), b: @(j + 1 <= k), c: @(k <= len(3)))
+    -> @(i + 2 <= len(3)) { _ }
+
+fn main() {}

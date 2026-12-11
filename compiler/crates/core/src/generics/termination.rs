@@ -489,8 +489,8 @@ mod tests {
     fn associated_class_can_reenter_implementation_prerequisites() {
         let mut p = empty();
         p.generics.traits.push(TraitDecl {
-            resource: false,
-            resource_location: None,
+            charter: false,
+            charter_asset: None,
             logical_interface: None,
             logical_models: vec![],
             logical_self_snapshot: false,

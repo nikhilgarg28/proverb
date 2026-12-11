@@ -1,0 +1,16 @@
+{
+  "question": "Is a restated function rejected when the implementation marks it trusted and the spec does not?",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn zero() -> (r: u32) gives(@(r === 0));\n}\nimpl mod m {\n    trusted \"believe me\" fn zero() -> (r: u32) gives(@(r === 0)) { 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the signature of `zero` differs from the spec"
+  }
+}

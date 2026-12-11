@@ -1,0 +1,17 @@
+{
+  "question": "May an implementation be bounded on an associated type?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait P {}\nstruct Wrap<T> { value: T }\nimpl<I: Source> P for Wrap<I> where I::Item: P {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "associated type"
+  }
+}
