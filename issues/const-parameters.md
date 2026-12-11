@@ -24,7 +24,7 @@ brings both in line with the evaluator built for macros.
 | C5 | When is a function the compiler cannot run found? | (a) before evaluation, over all the code the constant expression reaches; (b) when an evaluation arrives at it | (a): the verdict does not depend on inputs and arrives before the run is paid for. Its cost is `untaken-branch.reject`. A run can still stop on a false `trusted` fact, which is its own error | Decided (a), 2026-12-11 |
 | C6 | How is a declaration with a const parameter compiled as a shared body? | (a) the value is passed as an argument, and no code is selected by it at compile time; (b) such declarations are always specialized | (a): one meaning under both strategies, as `gen.compile` requires | Decided (a), 2026-12-11 |
 | C7 | Where is a type too large for the target rejected, when its size depends on a parameter? | (a) when the program is compiled, at the use that gives the values, through the declarations those values reach, under both strategies (`types.layout.fits`); (b) under sharing, when the shared body computes the layout, by ending the process; (c) where a body forms the type, as a proof obligation met from the types in the header or from `needs`, so that uses stay signature-only | (a): a development build must not accept what a release build rejects, and (c) applied to type parameters asks for a size fact in every generic body that holds a `(T, T)`. The cost of (a): a use's verdict depends on a record of the types that bodies it reaches form, in other packages too, so `mod.check` and `gen.compile` get an exception and RFC 0056 a new kind of dependency. The same gap exists today for type parameters | Decided (a), 2026-12-11 |
-| C8 | What bounds does one evaluation have? | (a) those of macro code, per constant expression: ten million steps, 256 MiB, 512 nested calls, with bytes counted as the locals of the calls in progress; (b) other numbers, or a build option | (a) | Open. The owner fixed the definition of a step on 2026-12-10; the definition of bytes is the macros thread's and is not yet confirmed |
+| C8 | What bounds does one evaluation have? | (a) those of macro code, per constant expression: ten million steps, 256 MiB, 512 nested calls, with bytes counted as the locals of the calls in progress; (b) other numbers, or a build option | (a) | Decided (a), 2026-12-11. The owner fixed the definition of a step on 2026-12-10. The definition of bytes is the macros thread's; its dependence on the compiler's layout of values was shown to the owner with this decision |
 | C9 | If macros adopt staging, is a `comptime` parameter the same kind of binder as a const parameter? | (a) yes, with one stated difference: a function with a `comptime` parameter is always expanded and may select code by it; (b) two unrelated features | (a) | Waits for the owner's choice on macros; blocks nothing in RFC 0058 |
 | C10 | Does the compiler evaluate float arithmetic? | (a) no, a float constant stays a literal; (b) yes | (a), until `floating-point-runtime-semantics` is decided | Open |
 | C11 | Are associated constants of traits part of this RFC? | (a) no; (b) yes, with `T::NAME` as a third form of const argument | (a) | Open |
@@ -176,3 +176,11 @@ reaches no body written inside an implementation.
 
 The owner decided C5 (a): a function the compiler cannot run is found
 before evaluation, over all the code a constant expression reaches.
+
+### 2026-12-11, C8
+
+The owner decided C8 (a): one evaluation has the bounds of macro code,
+ten million steps, 256 MiB and 512 nested calls, fixed, with no option
+to raise them. The owner was told that the count of bytes depends on the
+compiler's layout of values and can differ between compiler versions
+near the limit.

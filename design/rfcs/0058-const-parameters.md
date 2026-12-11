@@ -697,16 +697,15 @@ filled at startup.
 ## Unresolved questions
 
 Decisions are in [const-parameters](../../issues/const-parameters.md).
-C1 to C7, C12 and C13 are decided. Open, each with its recommendation
-there: C8 (the bounds and the definition of bytes; blocks
-`const.eval.bounds`), C9 (`comptime` parameters; waits for the macros
+C1 to C8, C12 and C13 are decided. Open, each with its recommendation
+there: C9 (`comptime` parameters; waits for the macros
 decision; blocks nothing here), C10 (no float arithmetic), C11 (no
 associated constants of traits).
 
 Known to be loose: the bound on bytes counts sizes that depend on how
 the compiler lays out its erased code, so the same constant could pass
-on one compiler version and fail on the next near the limit. C8 carries
-it.
+on one compiler version and fail on the next near the limit. The owner
+was shown this when deciding C8 and kept the bound.
 
 Left open on purpose: a call that writes some generic arguments and not
 others (question 6 of `generic-argument-expressions`), and a function
