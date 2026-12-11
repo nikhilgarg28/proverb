@@ -434,7 +434,9 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Val
   | .arrayRepeat o => do
     let .array _ n := dest | stuck "a repeated array assigned to a non-array"
     let v := (← operand P fr o).1
-    spend (n * scalars v)
+    -- One step per element at least, so that a long array of values
+    -- holding no scalar is not free to make.
+    spend (n * max 1 (scalars v))
     pure (.array (Array.replicate n v))
   | .range p lo hi => do
     let (r, t) ← placeOf P fr p
@@ -663,5 +665,16 @@ private def spin : IProgram := {
     body := some (.block [.loop 0 (.block []), .ret (.u32 0)]) }] }
 
 #guard render (run spin) == "over the bound on steps"
+
+/-- A long array of values holding no scalar costs a step per element, so
+making one meets the bound on steps before it is made. -/
+private def units : IProgram := {
+  statics := [], structs := [], enums := [],
+  functions := [{
+    name := "main", cAbi := false, params := [], result := .u32,
+    locals := [("a", .array .unit 1073741824)],
+    body := some (.block [.assign ⟨.local 0, []⟩ (.arrayRepeat .unit), .ret (.u32 0)]) }] }
+
+#guard render (run units) == "over the bound on steps"
 
 end Proverb.CoreSpec.TreeRun

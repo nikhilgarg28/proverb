@@ -87,6 +87,19 @@ fn a_function_that_calls_itself_without_end_meets_a_bound() {
 }
 
 #[test]
+fn a_long_array_of_values_holding_no_scalar_costs_a_step_per_element() {
+    let p = program(
+        vec![Type::Unit, Type::Array(TypeId(1), 1 << 30)],
+        vec![2],
+        vec![
+            Stmt::Assign(local(0), Value::ArrayRepeat(Operand::Unit)),
+            Stmt::Return(Operand::U32(0)),
+        ],
+    );
+    assert_eq!(run_main(&p, Budget::default()), "over the bound on steps");
+}
+
+#[test]
 fn a_loop_that_never_ends_meets_the_bound_on_steps() {
     let mut p = program(vec![], vec![], vec![]);
     // The body: an empty block, a loop of it, a return, and the block of

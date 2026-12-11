@@ -703,7 +703,9 @@ impl<'p, 'h> Machine<'p, 'h> {
                     return stuck("a repeated array assigned to a non-array");
                 };
                 let v = self.operand(fr, o)?.0;
-                self.spend(n.saturating_mul(scalars(&v)))?;
+                // One step per element at least, so that a long array of
+                // values holding no scalar is not free to make.
+                self.spend(n.saturating_mul(scalars(&v).max(1)))?;
                 Ok(Val::Array(vec![v; n as usize]))
             }
             Value::Range(p, lo, hi) => {
