@@ -121,6 +121,7 @@ def kty : KTy → String
   | .root .heap => "Heap"
   | .root .globals => "Globals"
   | .none => "none"
+  | .defined A v => kty A ++ " := " ++ term v
 
 /-- A kernel term, as a term of the logic. -/
 def kterm (t : ProofKernel.Term) : String := term (embed t)

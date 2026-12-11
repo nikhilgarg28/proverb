@@ -998,14 +998,26 @@ fn reach(
     Ok(taken)
 }
 
-/// A `Nat` atom's own facts: an integer snapshot's bound and
-/// `to_nat(a - b) + b = a` where `b <= a`.
+/// A `Nat` atom's own facts: an integer snapshot's bound,
+/// `to_nat(a - b) + b = a` where `b <= a`, and the model of a defined
+/// variable (`core.ctx`) equal to that of its value, one definition at a
+/// time (`Eq.refl`: the kernel unfolds the definition).
 fn nat_facts(
     k: &c::kernel::Kernel<'_>,
     l: &[(String, c::LogicalTy)],
     a: &c::Tm,
     taken: &mut Vec<Fact>,
 ) {
+    if let Some(("PSigma.fst", args)) = spine(a)
+        && let [_, _, c::Tm::Var { x }] = args.as_slice()
+        && matches!(
+            c::kernel::lookup(l, x.as_str()),
+            Some(c::LogicalTy::Defined { .. })
+        )
+        && let Some(value) = k.reduce_head(l, a)
+    {
+        eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
+    }
     if let Some(("PSigma.fst", args)) = spine(a)
         && let [ty, fam, r] = args.as_slice()
         && let Some(bound) = unsigned_range_bound(fam)

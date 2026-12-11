@@ -110,6 +110,8 @@ inductive KTy where
   /-- A root permission type (`perm.root`). -/
   | root (r : RootPerm)
   | none
+  /-- A defined variable's type and value, `v : A := t` (`core.ctx`). -/
+  | defined (type : KTy) (value : KTm)
   deriving DecidableEq, Inhabited
 
 def KTms.toList : KTms → List KTm
@@ -247,17 +249,20 @@ def KTy.subst (σ : List (String × KTm)) : KTy → KTy
   | .perm n is => .perm n (is.subst σ)
   | .root r => .root r
   | .none => .none
+  | .defined A v => .defined (A.subst σ) (v.subst σ)
 
 def KTy.fill (σ : List (Nat × KTm)) : KTy → KTy
   | .ty A => .ty (A.fill σ)
   | .snap s => .snap (s.fill σ)
   | .perm n is => .perm n (is.fill σ)
+  | .defined A v => .defined (A.fill σ) (v.fill σ)
   | t => t
 
 def KTy.holes : KTy → List (Nat × Option String)
   | .ty A => A.holes
   | .snap s => s.holes
   | .perm _ is => is.holes
+  | .defined A v => A.holes ++ v.holes
   | _ => []
 
 def KTy.anyVar (p : String → Bool) : KTy → Bool
@@ -266,6 +271,7 @@ def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .perm _ is => is.anyVar p
   | .root _ => false
   | .none => false
+  | .defined A v => A.anyVar p || v.anyVar p
 
 /-! ## Kernel vocabulary -/
 
@@ -376,7 +382,8 @@ result knows the comparison or its negation.
 A proved `+`, `*` or `<<` on unsigned operands, which owes that its exact
 result `e` is below `2^W`, gives the snapshot of `e` itself: its fit,
 `e <= 2^W - 1`, comes from the proof parameter `pf` through the prelude's
-`Nat.ble` lemmas (`Nat.ble (e + 1) 2^W` computes to `Nat.ble e (2^W - 1)`).
+`Nat.ble` lemmas (`Nat.ble (e + 1) 2^W` computes to `Nat.ble e (2^W - 1)`),
+with `e` bound once by a `let` that the kernel unfolds.
 Other operations' results stay fresh variables.
 
 A shift is stated with the power the program names (`Lang.pow`, the
@@ -386,13 +393,15 @@ result stays a fresh variable. -/
 def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy KTm KTy))
     (proofs : List String) : Option KTm :=
   let two (p : String) (n : KTm) : KTm := apps (c p) [.nat 2, n]
-  -- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`.
+  -- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
+  -- `e` bound once by a `let` (its fit mentions it twice more): `pf` has
+  -- no loose bound variables.
   let fitting (w : Nat) (e : KTm) (pf : KTm) : KTm :=
     let (domain, range) := intParts w false
     let lim := 2 ^ w
-    let fits := apps (c "Nat.ble.sound") [e, .nat (lim - 1),
-      apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, pf]]
-    apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits]
+    let fits := apps (c "Nat.ble.sound") [.bound 0, .nat (lim - 1),
+      apps (c "Nat.ble.complete") [.app (c "Nat.succ") (.bound 0), .nat lim, pf]]
+    .letE (c "Nat") e (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, .bound 0, fits])
   let exactly (w : Nat) (e : KTm) (pf : String) : KTm := fitting w e (.var pf)
   -- `s mod 2^W`, which fits by `Nat.mod_lt` at `1 <= 2^W`, decided.
   let wrapped (w : Nat) (s : KTm) : KTm :=
@@ -1188,7 +1197,7 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     | _ => throw "a bound variable that is not a described runtime value"
   | .var x =>
     match L.lookup x with
-    | some (.snap s) => pure s
+    | some (.snap s) | some (.defined (.snap s) _) => pure s
     | _ => throw s!"{x} is not a described runtime value"
   | .field t f => do
     let .record _ fs ← shapeOf L bound t | throw s!"a field {f} of a value that is not a struct"
@@ -1294,16 +1303,39 @@ def lowerTy (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (name
   | .perm n _ => throw s!"the permission type {n} is not a type of the kernel"
   | .root _ => throw "a root permission type is not a type of the kernel"
   | .none => throw "a type that is not represented in the kernel logic"
+  | .defined A _ => lowerTy inds L names bound A
+
+/-- A telescope entry: a domain, and the value of a defined variable. -/
+abbrev Entry := KTerm × Option KTerm
+
+/-- The closed term binding the telescope around `t`: a `fun` for each
+variable, a `let` for each defined one. -/
+def closeLam (es : List Entry) (t : KTerm) : KTerm :=
+  es.foldr (fun (A, v) b => match v with
+    | some v => .letE A v b
+    | none => .lam A b) t
+
+/-- The closed type binding the telescope around `T`: a `Pi` for each
+variable, a `let` for each defined one. -/
+def closePi (es : List Entry) (T : KTerm) : KTerm :=
+  es.foldr (fun (A, v) b => match v with
+    | some v => .letE A v b
+    | none => .pi A b) T
 
 /-- The context as a telescope: the names bound, outermost first, and the
-type of each under those before it. A variable of a permission type or of
+type of each under those before it, with a defined variable's value where
+it lowers. A variable of a permission type or of
 an unrepresented type is not bound, so a term that mentions it is
 rejected. -/
-def telescope (inds : List ProofKernel.Inductive) (L : List (String × KTy)) : List String × List KTerm :=
+def telescope (inds : List ProofKernel.Inductive) (L : List (String × KTy)) : List String × List Entry :=
   L.foldl (fun (names, types) (x, A) =>
-    match lowerTy inds L names [] A with
-    | .ok T => (names ++ [x], types ++ [T])
-    | .error _ => (names, types)) ([], [])
+    let value : Option KTerm := match A with
+      | .defined _ v => (lower inds L names [] v).toOption
+      | _ => none
+    match lowerTy inds L names [] A, A, value with
+    | .ok T, .defined _ _, some v => (names ++ [x], types ++ [(T, some v)])
+    | .ok T, _, _ => (names ++ [x], types ++ [(T, none)])
+    | .error _, _, _ => (names, types)) ([], [])
 
 /-- `L |- t : A`, by the kernel. -/
 def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except String Unit := do
@@ -1313,25 +1345,49 @@ def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except 
   let type ← lowerTy P.inductives L names [] A
   ProofKernel.check P.env
     { inductives := P.inductives, definitions := P.definitions
-      term := types.foldr .lam term
-      type := types.foldr .pi type }
+      term := closeLam types term
+      type := closePi types type }
+
+/-- `t` with its free variables at or above `cutoff` raised by `n`. -/
+def shiftFrom (n cutoff : Nat) (t : KTerm) : KTerm :=
+  let rec go (depth : Nat) : KTerm → KTerm
+    | .bound i => .bound (if i < depth then i else i + n)
+    | .app f a => .app (go depth f) (go depth a)
+    | .lam d b => .lam (go depth d) (go (depth + 1) b)
+    | .pi d b => .pi (go depth d) (go (depth + 1) b)
+    | .letE d v b => .letE (go depth d) (go depth v) (go (depth + 1) b)
+    | t => t
+  go cutoff t
+
+/-- The type the kernel infers for `t` under the telescope, as a term under
+it. The type inferred for the closed term binds each variable by a `Pi`,
+and a defined one by a `let` or not at all (its value put in its place):
+a type that does not bind a defined variable is weakened past it. -/
+def inferUnder (P : Program) (types : List Entry) (t : KTerm) : Except String KTerm := do
+  let mut type ← ProofKernel.infer P.env P.definitions (closeLam types t) P.inductives
+  let mut missing : List Bool := []
+  for (_, v) in types do
+    match v, type with
+    | none, .pi _ body => type := body; missing := missing ++ [false]
+    | some _, .letE _ _ body => type := body; missing := missing ++ [false]
+    | some _, _ => missing := missing ++ [true]
+    | none, _ => throw "the inferred telescope differs"
+  let mut inner := 0
+  for m in missing.reverse do
+    if m then type := shiftFrom 1 inner type
+    inner := inner + 1
+  pure type
 
 /-- Two terms under the telescope are equal for the kernel: `a` is given
 its inferred type, and `Eq.refl a` is checked at `a = b`. -/
-def sameTerm (P : Program) (types : List KTerm) (a b : KTerm) : Except String Unit := do
+def sameTerm (P : Program) (types : List Entry) (a b : KTerm) : Except String Unit := do
   if a == b then return
-  let under (t : KTerm) : Except String KTerm := do
-    let mut type ← ProofKernel.infer P.env P.definitions (types.foldr .lam t) P.inductives
-    for _ in types do
-      let .pi _ body := type | throw "the inferred telescope differs"
-      type := body
-    pure type
-  let A ← under a
-  let .sort u ← under A | throw "the type of an index is not in a universe"
+  let A ← inferUnder P types a
+  let .sort u ← inferUnder P types A | throw "the type of an index is not in a universe"
   ProofKernel.check P.env
     { inductives := P.inductives, definitions := P.definitions
-      term := types.foldr .lam (kapps (kc "Eq.refl" [u]) [A, a])
-      type := types.foldr .pi (kapps (kc "Eq" [u]) [A, a, b]) }
+      term := closeLam types (kapps (kc "Eq.refl" [u]) [A, a])
+      type := closePi types (kapps (kc "Eq" [u]) [A, a, b]) }
 
 /-- Two logical types are equal (`core.check.call`, `core.check.step`):
 permission types of one name whose indices the kernel converts pairwise,
@@ -1353,8 +1409,8 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
     let b ← lowerTy P.inductives L names [] B
     ProofKernel.check P.env
       { inductives := P.inductives, definitions := P.definitions
-        term := types.foldr .lam (.lam a (.bound 0))
-        type := types.foldr .pi (.pi a (RuntimeModel.shift 1 b)) }
+        term := closeLam types (.lam a (.bound 0))
+        type := closePi types (.pi a (RuntimeModel.shift 1 b)) }
 
 def accepted : Except String Unit → Bool
   | .ok _ => true
@@ -1450,6 +1506,7 @@ def logic (P : Program) : Logic KTm KTy where
     | _, _ => .none
   falseProp := .ty (c "False")
   primValue := primValue (P.lang.pow.map LangPow.name)
+  defined := .defined
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
   inBounds i n := .ty (natLt i n)
   rangeIn lo hi n := .ty (andProp (natLe lo hi) (natLe hi n))
