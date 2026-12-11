@@ -62,6 +62,9 @@ pub struct Generic {
     /// call's inference does not fix it (`gen.param.default.call`).
     #[serde(default)]
     pub in_contract: bool,
+    /// `T: Closed`: its argument mentions no open name (`gen.any.closed`)
+    #[serde(default)]
+    pub closed: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1293,6 +1296,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         binding: Option<u32>,
     ) -> Ty {
         if let Some(decl) = binding {
+            // a logical binder of a trait value type around (`gen.any.type`)
+            if let Some((depth, i, hidden)) = self.binder(decl)
+                && hidden.is_none_or(|h| matches!(self.interner.kind(h), Kind::HiddenValue(_)))
+            {
+                return self.mk(Kind::BoundVar(depth, i));
+            }
             if let Some(&(scope, opaque)) = self.scoped_indices.and_then(|keys| keys.get(&decl))
                 && opaque == expected
             {
@@ -2310,6 +2319,7 @@ pub(crate) fn read_generics(
                 .collect(),
             default: generic_default(p).map(|d| d.index()),
             in_contract: false,
+            closed: false,
         };
         if p.kind() == K::GenericParam
             && let Some(bounds) = p.child(K::Bounds)
@@ -2335,6 +2345,8 @@ pub(crate) fn read_generics(
                             generic.copy = true;
                         } else if std == "Logical" {
                             generic.logical = true;
+                        } else if std == "Closed" {
+                            generic.closed = true;
                         }
                     }
                     Some(Def::Item(t)) if trait_logical(reader, t, &mut Vec::new()) => {
@@ -2342,8 +2354,20 @@ pub(crate) fn read_generics(
                     }
                     Some(d) if logical_bound(reader, d) => {
                         generic.kind = GenericKind::Logical;
+                        // `Closed` is a class: it leaves the index type alone
+                        let others = bounds
+                            .children()
+                            .filter(|b| b.kind() == K::Bound)
+                            .filter(|b| {
+                                let def = b
+                                    .child(K::PathType)
+                                    .and_then(last_segment)
+                                    .and_then(|t| reader.def(file, t.index()));
+                                std_name(def).is_none_or(|(n, _, _)| n != "Closed")
+                            })
+                            .count();
                         if !question
-                            && generic.bound_nodes.len() == 1
+                            && others == 1
                             && last_args(path).is_none()
                             && path.child(K::ValueArgs).is_none()
                         {
@@ -2374,6 +2398,7 @@ pub(crate) fn self_generic() -> Generic {
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
+        closed: false,
     }
 }
 
@@ -3127,6 +3152,7 @@ fn collect_file(
             bound_nodes: vec![],
             default: None,
             in_contract: false,
+            closed: false,
         }];
         outer.extend(generics.clone());
         let self_ty = sigs.interner.mk(Kind::Param(0));
@@ -3155,6 +3181,23 @@ fn collect_file(
                     arguments: arguments.clone(),
                 }),
             );
+            // a trait's method has one member table entry, so its own
+            // parameters are not specialized: none is `Closed`
+            // (`gen.any.closed`)
+            for g in sigs.fns[fid.0 as usize].generics[outer.len()..].iter().filter(|g| g.closed) {
+                let name = reader.node(item.file, g.decl);
+                sigs.diags.push((
+                    item.file,
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        "a trait method's parameter cannot be bounded `Closed`",
+                        name.span(),
+                        format!("`{}` is bounded `Closed`", g.name),
+                    )
+                    .note("a trait method is called through a trait value's member table, which holds one body for every argument")
+                    .help(format!("remove `Closed` from the bound of `{}`", g.name)),
+                ));
+            }
             let f = &mut sigs.fns[fid.0 as usize];
             f.trait_owner = Some(id);
             f.vis = item.vis;
@@ -3785,6 +3828,7 @@ fn function(
                     bound_nodes: Vec::new(),
                     default: None,
                     in_contract: false,
+                    closed: false,
                 });
             }
         }

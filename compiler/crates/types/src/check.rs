@@ -2880,6 +2880,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 continue;
             }
+            self.closed_arguments(span, callee, arguments);
             let required: Vec<_> = callee
                 .bounds
                 .iter()
@@ -8403,6 +8404,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     bound_nodes: Vec::new(),
                     default: None,
                     in_contract: false,
+                    closed: false,
                 });
                 let Some(entries) = entries else { continue };
                 for e in self.tys.list(entries).to_vec() {
@@ -8430,6 +8432,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         _ => {}
                     }
                 }
+            }
+            // what may be hidden at all comes first
+            if self.closed_witnesses(span, any, binders, &witnesses) {
+                continue;
             }
             let applications: Vec<TraitApplication> =
                 required.iter().map(|(_, a)| a.clone()).collect();
@@ -8476,6 +8482,172 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .help("hide a type whose associated type is the one required"),
                 );
             }
+        }
+    }
+
+    /// The open names `t` mentions (`gen.any.closed`), each once, in the
+    /// order met: a type parameter, `Self` of a trait or a const
+    /// parameter not bounded `Closed` (`true`), or a logical parameter not
+    /// bounded `Closed`, a scope's key or a logical local (`false`). A
+    /// trait value type's own binders are not names of the context.
+    fn open_names(&mut self, t: Ty, out: &mut Vec<(Ty, bool)>) {
+        let t = self.final_type(t);
+        let list = |s: &Self, l: List| s.tys.list(l).to_vec();
+        match self.kind(t) {
+            Kind::Param(i) => {
+                let Some(g) = self.f.generics.get(i as usize) else {
+                    return;
+                };
+                if !g.closed && !out.iter().any(|(n, _)| *n == t) {
+                    out.push((t, g.kind != crate::items::GenericKind::Logical));
+                }
+            }
+            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
+                if !out.iter().any(|(n, _)| *n == t) {
+                    out.push((t, false));
+                }
+            }
+            Kind::Tuple(l)
+            | Kind::Adt(_, l)
+            | Kind::Std(_, l)
+            | Kind::Associated(_, _, l)
+            | Kind::Hidden(l, _)
+            | Kind::Trait(_, l) => {
+                for p in list(self, l) {
+                    self.open_names(p, out);
+                }
+            }
+            Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) => self.open_names(e, out),
+            Kind::Arrow(a, b) | Kind::Equal(a, b) => {
+                self.open_names(a, out);
+                self.open_names(b, out);
+            }
+            Kind::Any(l, b) => {
+                for p in list(self, l) {
+                    self.open_names(p, out);
+                }
+                self.open_names(b, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// A logical name as the program writes it: a scope's key by the
+    /// name its `using` gives it.
+    fn index_name(&mut self, t: Ty) -> String {
+        if let Kind::ScopedIndex(key, _) = self.kind(t)
+            && let Some(decl) = self
+                .named_scope_keys
+                .iter()
+                .find(|(_, (k, _))| *k == key)
+                .map(|(d, _)| *d)
+        {
+            return self.cx.reader.node(self.file, decl).text(self.text).to_string();
+        }
+        self.show(t)
+    }
+
+    /// What a witness may hide (`gen.any.closed`, `gen.any.keys`): a type
+    /// witness mentions no open type parameter, and every open logical
+    /// name it mentions is mentioned by the trait value type; a logical
+    /// witness is closed.
+    fn closed_witnesses(&mut self, span: Span, any: Ty, binders: List, witnesses: &[Ty]) -> bool {
+        let before = self.diags.len();
+        let mut visible = Vec::new();
+        self.open_names(any, &mut visible);
+        let hidden: Vec<Ty> = self.tys.list(binders).to_vec();
+        for (i, (&h, &w)) in hidden.iter().zip(witnesses).enumerate() {
+            let name = binder_name(0, i as u32);
+            let mut open = Vec::new();
+            self.open_names(w, &mut open);
+            if matches!(self.kind(h), Kind::HiddenValue(_)) {
+                if !open.is_empty() {
+                    let shown = self.index_name(w);
+                    self.report(
+                        Diagnostic::new(
+                            codes::GENERIC_REQUIREMENT,
+                            format!("`{shown}` is not closed, so it cannot be hidden"),
+                            span,
+                            format!("`{shown}` is hidden as `{name}`"),
+                        )
+                        .note("a trait value may hide a logical value only when it names nothing of the context it is built in")
+                        .help("hide a value that mentions no parameter or key of this context, or keep it in the trait value type"),
+                    );
+                }
+                continue;
+            }
+            if let Some(&(p, _)) = open.iter().find(|(_, ty)| *ty) {
+                let (shown, param) = (self.show(w), self.show(p));
+                let help = if param == "Self" {
+                    "build the trait value in an implementation, where `Self` is the implementing type".to_string()
+                } else {
+                    format!("bound `{param}` by `Closed`, so that each caller gives a type that names nothing of its context")
+                };
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("`{shown}` is not `Closed`"),
+                        span,
+                        format!("`{shown}` is hidden as `{name}`"),
+                    )
+                    .note(format!("`{shown}` mentions `{param}`, which stands for a type the caller chooses; a trait value hides only closed types"))
+                    .help(help),
+                );
+                continue;
+            }
+            for (k, _) in open {
+                if visible.contains(&(k, false)) {
+                    continue;
+                }
+                let (shown, key, any_shown) = (self.show(w), self.index_name(k), self.show(any));
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("`{shown}` mentions `{key}`, which the trait value type does not"),
+                        span,
+                        format!("`{shown}` is hidden as `{name}`"),
+                    )
+                    .note(format!("hiding `{shown}` in `{any_shown}` would hide `{key}`, so its scope could not be checked"))
+                    .help(format!("name `{key}` in the trait value type, for example through an associated type such as `Needs = Alive({key})`")),
+                );
+                break;
+            }
+        }
+        self.diags.len() > before
+    }
+
+    /// Each argument for a parameter bounded `Closed` mentions no open
+    /// name (`gen.any.closed`).
+    fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty]) {
+        for (g, &a) in callee.generics.iter().zip(arguments) {
+            if !g.closed {
+                continue;
+            }
+            let mut open = Vec::new();
+            self.open_names(a, &mut open);
+            let Some(&(p, _)) = open.first() else {
+                continue;
+            };
+            let shown = if open.len() == 1 && p == self.final_type(a) {
+                self.index_name(p)
+            } else {
+                self.show(a)
+            };
+            let param = self.index_name(p);
+            let d = Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("`{shown}` is not `Closed`, and `{}` requires it", callee.name),
+                span,
+                format!("`{shown}` is given for `{}`", g.name),
+            )
+            .note(format!("`{shown}` mentions `{param}`, which names something of this context"));
+            let d = if g.decl == u32::MAX {
+                d
+            } else {
+                let at = self.cx.reader.node(callee.file, g.decl).span();
+                self.point(d, callee.file, at, format!("`{}` is bounded `Closed` here", g.name))
+            };
+            self.report(d.help("give an argument that mentions no parameter or key of this context"));
         }
     }
 
