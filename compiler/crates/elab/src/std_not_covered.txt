@@ -40,13 +40,13 @@ fn std::lifetime::certify_death	typed trees: a type of the standard library's pe
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
 fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
-fn std::ops::Index::index	typed trees: an accessor
-fn std::ops::IndexMut::index_mut	typed trees: an accessor
+fn std::ops::Index::index	elaboration: an accessor is not supported yet
+fn std::ops::IndexMut::index_mut	elaboration: an accessor is not supported yet
 fn std::ops::impl#ab6868c8::weaken	uses: it uses `std::ops::impl#ab6868c8`, which is not covered
 fn std::ops::impl#ab6868c8::fail	the chapter 13 checker: std::ops::impl#ab6868c8::fail does not have the signature of std::ops::Assurance::fail
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
-fn std::option::Option::get	typed trees: an accessor
+fn std::option::Option::get	elaboration: an accessor is not supported yet
 fn std::option::impl#c52c4bda::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::perm::impl#732b7a33::create	typed trees: a type this stage does not check yet
 fn std::perm::impl#732b7a33::validate	typed trees: a type of the standard library's permissions
