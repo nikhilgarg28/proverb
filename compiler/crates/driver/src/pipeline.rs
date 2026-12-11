@@ -164,7 +164,7 @@ fn root_main<'r>(
     resolved: &'r proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
 ) -> Option<(proverb_types::FnId, &'r proverb_resolve::Item)> {
-    let root = resolved.world.packages[0].root;
+    let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
     let (id, item) = resolved.world.items.iter().enumerate().find(|(_, i)| {
         i.module == root && i.name == "main" && i.kind == proverb_resolve::ItemKind::Fn
     })?;
