@@ -1,15 +1,15 @@
 {
-  "question": "Is `Any` rejected with an argument that is not a binder form?",
+  "question": "Is `Any` rejected with an argument that is not of the form?",
   "spec": [
     "syntax.any.type"
   ],
   "rfc": "0057",
   "entry": "app",
   "files": {
-    "app/main.prvb": "struct Box<T> { t: T }\n\nfn show(d: &Any<Box<u32>>) -> u32 {\n    0\n}\n"
+    "app/main.prvb": "struct Box<T> { t: T }\nfn show(d: &Any<Box<u32>>) -> u32 {\n    0\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`Any` takes one binder form, `|S: B| Body`"
+    "contains": "`Any` is written `Any<|S: B| -> Body>`"
   }
 }

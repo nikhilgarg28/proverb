@@ -1,0 +1,15 @@
+{
+  "question": "Is an entry with no name rejected under `Any`?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Box<T> { t: T }\ntype AnyThing = Any<|Show| -> Box<u8>>;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a hidden type is written `name: bounds`"
+  }
+}
