@@ -118,7 +118,8 @@ fn erase_source(text: &str, prelude: &c::Program) -> Result<c::Program, (&'stati
     let checked = Checked13::filling(&mut joined, &proverb_elab::from_typed::FactSearch)
         .map_err(|e| ("the chapter 13 checker", e.to_string()))?;
     for (policy, _, _, _) in compared_policies() {
-        erase_with(&checked, policy, 1).map_err(|e| (stage(policy), e.to_string()))?;
+        erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1)
+            .map_err(|e| (stage(policy), e.to_string()))?;
     }
     for b in &mut p.bodies {
         if let Some(f) = checked.program().bodies.iter().find(|f| f.0 == b.0) {

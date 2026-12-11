@@ -335,10 +335,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Char(n) => format!("UINT32_C({n})"),
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
                 // A witness in a member table.
-                Operand::SizeOf(t) if p.zero_sized(t) => "UINT64_C(0)".into(),
-                Operand::AlignOf(t) if p.zero_sized(t) => "UINT64_C(1)".into(),
-                Operand::SizeOf(t) => format!("((uint64_t)sizeof({}))", c_type(t)),
-                Operand::AlignOf(t) => format!("((uint64_t)_Alignof({}))", c_type(t)),
+                Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
                 _ => unreachable!("verified static initializer"),
             })
         };
