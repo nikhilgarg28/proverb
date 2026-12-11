@@ -393,8 +393,8 @@ proof obligation where a body forms a type, discharged from the types in
 the declaration's header or from `needs`. For const parameters alone
 that would be bearable. For type parameters it is not: every generic
 body that holds a `(T, T)` would need a stated size fact. One rule for
-both kinds of parameter is why the walk is recommended. The options are
-in decision C7. The same gap exists for type parameters without this
+both kinds of parameter is why the walk was recommended, and the owner
+chose it (2026-12-11, decision C7). The same gap exists for type parameters without this
 RFC (`[T; 4]` with `T` a large array), and the rule closes both.
 
 Still to check when the core is built: that the kernel's `size_of` of an
@@ -692,10 +692,8 @@ filled at startup.
 ## Unresolved questions
 
 Decisions are in [const-parameters](../../issues/const-parameters.md).
-C1 to C4 and C6 are decided. Open, each with its recommendation there:
-C5 (reach checked before running; blocks `const.eval.code`), C7 (where a type too
-large for the target is rejected; blocks `types.layout.fits` and the
-erasure build), C8 (the bounds and the definition of bytes; blocks
+C1 to C4, C6 and C7 are decided. Open, each with its recommendation
+there: C5 (reach checked before running; blocks `const.eval.code`), C8 (the bounds and the definition of bytes; blocks
 `const.eval.bounds`), C9 (`comptime` parameters; waits for the macros
 decision; blocks nothing here), C10 (no float arithmetic), C11 (no
 associated constants of traits), C12 (const arguments choose
