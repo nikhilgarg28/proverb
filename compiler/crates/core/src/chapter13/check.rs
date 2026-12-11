@@ -3355,12 +3355,20 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// Each implementation is the unique one for its type and trait arguments,
 /// gives every associated type, and names for each runtime member a function
 /// whose signature is the member's (`Kernel.Program.implsOk`).
-fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
+/// The trait and implementation rules (`core.check.trait`), except for
+/// what a library checked when it was built: a default body or an
+/// implementation whose functions are all the library's (`checked`). An
+/// implementation of the program's own is still checked against every
+/// other, the library's included, for overlap.
+fn impls_ok(k: &Kernel<'_>, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
     let p = k.program;
     // A default body is a function over `Self: I` and the trait's
     // parameters, then the member's own, with the member's signature.
     for t in &p.traits {
         for (m, f) in &t.defaults {
+            if checked(f) {
+                continue;
+            }
             (|| -> Chk<()> {
                 let Some(msig) = lookup(&t.members, m.as_str()) else {
                     fail!(
@@ -3416,6 +3424,9 @@ fn impls_ok(k: &Kernel<'_>) -> Chk<()> {
         .map_err(|e| e.or_decl(&t.name))?;
     }
     for i in &p.impls {
+        if !i.members.is_empty() && i.members.iter().all(|(_, f)| checked(f)) {
+            continue;
+        }
         let owner = i
             .members
             .first()
@@ -4512,8 +4523,10 @@ pub fn check_program_with(p: &Program, search: Option<&dyn Search>) -> Chk<super
 
 /// `check_program_with` on a program that adds declarations to a library
 /// already checked with its own (`core.syntax.decls`): the bodies of the
-/// functions `checked` names are not checked again. Admission, the
-/// implementations and every other body are.
+/// functions `checked` names, the default bodies they are, and the
+/// implementations whose functions they all are, are not checked again.
+/// Admission, the program's own implementations (against every other,
+/// for overlap) and every other body are.
 pub fn check_program_after(
     p: &Program,
     checked: &dyn Fn(&str) -> bool,
@@ -4599,7 +4612,7 @@ fn check_program_bodies(
         erased_bodies.push((name.as_str(), body));
     }
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    impls_ok(&k)?;
+    impls_ok(&k, checked)?;
     for (name, (sig, body)) in &p.erased_fns {
         if let Some(body) = body
             && !checked(name)
