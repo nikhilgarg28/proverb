@@ -41,7 +41,7 @@
 //! unfold to.
 
 use crate::bytes::{Bytes, pad16, u32_at};
-use std::collections::HashMap;
+use crate::fx::FxMap as HashMap;
 use std::sync::Arc;
 
 /// A term: the number of its node.
