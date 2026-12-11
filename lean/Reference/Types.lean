@@ -300,6 +300,10 @@ structure Generic where
   logical : Bool := false
   /-- bounded `Closed` (`gen.any.closed`) -/
   closed : Bool := false
+  /-- a hidden type taken apart (`gen.any.destructure`): its bound's
+  classes, which it has no bound nodes to write -/
+  copyClass : Bool := false
+  maybeLinear : Bool := false
   deriving Inhabited
 
 /-- Source visibility, read independently of the resolver. -/
