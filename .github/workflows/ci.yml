@@ -79,12 +79,18 @@ jobs:
       - name: The model's litmus and random programs
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: lake build litmus && ./.lake/build/bin/litmus
+      - name: The chapter 13 checker over the proof kernel
+        working-directory: ${{ steps.validation.outputs.root }}/lean
+        run: lake env lean --run CoreSpecKernelTests.lean
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
           lake build export
           ./.lake/build/bin/export litmus ../litmus-core
           git diff --exit-code -- ../litmus-core
+          rm -rf ../litmus-chapter13
+          ./.lake/build/bin/export chapter13 ../litmus-chapter13
+          test -z "$(git status --porcelain -- ../litmus-chapter13)"
       - name: The compiler's core checker against the model
         working-directory: ${{ steps.validation.outputs.root }}/compiler
         run: cargo xtask diff-core --fuzz 20000
@@ -106,12 +112,13 @@ jobs:
           cargo xtask diff-proof-plan --fuzz 2000
           cargo xtask diff-proof-control --fuzz 2000
           cargo xtask diff-source-fact-scope --fuzz 2000
-      - name: The compiler's name resolution and type checking against their Lean references
+      - name: The compiler's lexer, parser, name resolution and type checking against their Lean references
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build reference)
           (cd lean && lake build Reference.TypeDecisionsTests Reference.GenericCallsTests && lake env lean Reference/LetDivergenceTests.lean)
           cd compiler
+          cargo xtask lean-compare parse
           cargo xtask lean-compare configuration
           cargo xtask lean-compare resolve
           cargo xtask lean-compare types

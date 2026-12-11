@@ -17,9 +17,11 @@ pub mod names;
 pub mod organization;
 pub mod package;
 mod resolve;
+mod specs;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
+    lang_attr,
 };
 pub use resolve::{Def, Local, LocalKind, Use, to_come};
 
@@ -55,12 +57,37 @@ pub struct FileNames {
     pub uses: Vec<Use>,
     /// the file's errors, syntax errors included, in the order of the text
     pub diags: Vec<Diagnostic>,
+    /// the names a glob of the module would have supplied, by glob: they
+    /// are named in the glob's error
+    glob_names: Vec<(usize, String)>,
+    /// the module-level import entries the file used, by leaf (U1)
+    used_imports: Vec<usize>,
+    /// each name found through a module-level import: its token and the
+    /// import's leaf (`mod.spec.closed`)
+    import_uses: Vec<(u32, usize)>,
+    /// the file's block-level trait imports nothing named
+    trait_imports: Vec<TraitImport>,
+}
+
+/// An import of a trait that no name used (U1): it is used if a method call
+/// in its scope goes through the trait, which only type checking knows.
+/// Otherwise its warning is reported.
+#[derive(Clone)]
+pub struct TraitImport {
+    pub file: FileId,
+    /// the block it is imported in; none for a module-level import, whose
+    /// scope is every file of the module
+    pub within: Option<Span>,
+    pub trait_id: ItemId,
+    pub warning: Diagnostic,
 }
 
 pub struct Resolved {
     pub world: World,
     /// one per file of `world.files`
     pub files: Vec<FileNames>,
+    /// the trait imports no name used, for type checking to judge (U1)
+    pub trait_imports: Vec<TraitImport>,
 }
 
 /// Run `work(i)` for each `i` below `n` on `threads` threads (0: as many
@@ -189,12 +216,50 @@ fn resolve_world(mut world: World, threads: usize) -> Resolved {
     for (file, d) in across {
         files[file.0 as usize].diags.push(d);
     }
+    // each glob is one error, offering the named import of what its
+    // module uses from there (`mod.use.glob`)
+    for (i, glob) in world.imports.globs.iter().enumerate() {
+        let mut used: Vec<String> = Vec::new();
+        for &f in &world.module(glob.module).files {
+            for (g, name) in &files[f.0 as usize].glob_names {
+                if *g == i && !used.contains(name) {
+                    used.push(name.clone());
+                }
+            }
+        }
+        let used: Vec<&str> = used.iter().map(String::as_str).collect();
+        let d = glob.error(&used);
+        files[glob.file.0 as usize].diags.push(d);
+    }
     exposure::report(&world, &mut files);
+    specs::report(&world, &mut files);
+    // U1: each module-level entry that nothing used, read or named
+    let mut used = std::mem::take(&mut world.imports.read);
+    for f in &files {
+        for &origin in &f.used_imports {
+            used[origin] = true;
+        }
+    }
+    let mut trait_imports = Vec::new();
+    let notes = std::mem::take(&mut world.imports.notes);
+    for (note, used) in notes.into_iter().zip(used) {
+        if let Some(note) = note.filter(|n| !used && !world.beside_std(n.file)) {
+            let diags = &mut files[note.file.0 as usize].diags;
+            note.report(&world, None, diags, &mut trait_imports);
+        }
+    }
+    for f in &mut files {
+        trait_imports.append(&mut f.trait_imports);
+    }
     for (names, file) in files.iter_mut().zip(&world.files) {
         names.diags.extend(file.parsed.diags.iter().cloned());
         names.diags.sort_by_key(|d| d.primary.span.start);
     }
-    Resolved { world, files }
+    Resolved {
+        world,
+        files,
+        trait_imports,
+    }
 }
 
 fn legacy_std_files() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
@@ -216,10 +281,45 @@ pub fn organized_standard(target: proverb_target::Target) -> organization::Organ
                 .map(|(path, text)| (path.to_string(), text.to_string()))
                 .collect();
             proverb_std::specialize(&mut files, target);
-            organization::read_embedded_standard(files, &Default::default())
+            organization::read_embedded_standard("std".into(), files, &Default::default())
                 .expect("the compiler embeds a complete standard module tree")
         })
         .clone()
+}
+
+/// The standard library read from the source directory `directory`, in
+/// place of the one the compiler was built with, specialized for `target`.
+pub fn organized_standard_at(
+    directory: &std::path::Path,
+    target: proverb_target::Target,
+) -> std::io::Result<organization::OrganizedCrate> {
+    fn walk(
+        root: &std::path::Path,
+        directory: &std::path::Path,
+        files: &mut Vec<(String, String)>,
+    ) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                walk(root, &path, files)?;
+            } else if path.extension().is_some_and(|e| e == "prvb") {
+                let relative = path.strip_prefix(root).expect("walked under the root");
+                let relative = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                files.push((relative, std::fs::read_to_string(&path)?));
+            }
+        }
+        Ok(())
+    }
+    let directory = directory.canonicalize()?;
+    let mut files = Vec::new();
+    walk(&directory, &directory, &mut files)?;
+    files.sort();
+    proverb_std::specialize(&mut files, target);
+    organization::read_embedded_standard(directory, files, &Default::default())
 }
 
 /// The standard library the compiler was built with (`mod.std`).
@@ -293,6 +393,57 @@ impl Resolved {
         }
     }
 
+    /// The traits a module's own imports bring into scope for methods.
+    pub fn module_traits(&self, module: ModuleId) -> Option<&HashSet<ItemId>> {
+        self.world.imports.method_traits.get(&module)
+    }
+
+    /// Whether `at` is in a spec outside every function body, where
+    /// nothing may resolve to what an implementation declares or imports
+    /// (`mod.spec.closed`, RFC 0051).
+    pub fn in_spec_signature(&self, file: FileId, at: Span) -> bool {
+        specs::in_spec_signature(&self.world, file, at)
+    }
+
+    /// Whether a member a trait supplies is out of reach of a spec of the
+    /// module: the trait is `"declared"` inside an implementation, or
+    /// `"imported"` only by imports written inside one (`mod.spec.closed`).
+    pub fn implementation_trait(&self, module: ModuleId, trait_id: ItemId) -> Option<&'static str> {
+        specs::implementation_trait(&self.world, module, trait_id)
+    }
+
+    /// `mod.spec.private` for the `impl` blocks written inside an
+    /// implementation and declared by no spec, each given with whether its
+    /// implementing type, as type checking reads it, has as its outermost
+    /// constructor a type declared inside an implementation.
+    pub fn private_impls(&self, blocks: &[(FileId, u32, bool)]) -> Vec<(FileId, Diagnostic)> {
+        specs::private_impls(&self.world, &self.files, blocks)
+    }
+
+    /// The outermost modules whose spec has an open item and that have no
+    /// implementation (`mod.spec.complete`): where each is declared, and its
+    /// name. A crate that has one is not built, tested or run.
+    pub fn incomplete_modules(&self) -> Vec<(FileId, Span, String)> {
+        specs::incomplete_modules(&self.world)
+    }
+
+    /// Whether a file is written inside an implementation (`mod.spec`).
+    pub fn inside_implementation(&self, file: FileId) -> bool {
+        specs::inside_implementation(&self.world, file)
+    }
+
+    /// For a field of an open struct of a spec: whether the spec lists it.
+    /// `None` for any other struct (`mod.spec.fields`).
+    pub fn listed_in_spec(&self, item: ItemId, field: &str) -> Option<bool> {
+        let &(file, node) = self.world.spec_declarations.get(&item)?;
+        let f = self.world.file(file);
+        Some(
+            package::fields_of(f.parsed.tree.node(node), &f.text)
+                .iter()
+                .any(|(name, _)| *name == field),
+        )
+    }
+
     pub fn trait_in_scope(&self, file: FileId, at: Span, trait_id: ItemId) -> bool {
         let world = &self.world;
         let module = world.file(file).module;
@@ -328,8 +479,22 @@ impl Resolved {
         out
     }
 
+    /// The errors: diagnostics that reject the program.
     pub fn errors(&self) -> usize {
-        self.files.iter().map(|f| f.diags.len()).sum()
+        self.files
+            .iter()
+            .flat_map(|f| &f.diags)
+            .filter(|d| !d.is_warning())
+            .count()
+    }
+
+    /// The warnings, which reject nothing.
+    pub fn warnings(&self) -> usize {
+        self.files
+            .iter()
+            .flat_map(|f| &f.diags)
+            .filter(|d| d.is_warning())
+            .count()
     }
 
     /// Every use and what it names, one to a line: for tests and for

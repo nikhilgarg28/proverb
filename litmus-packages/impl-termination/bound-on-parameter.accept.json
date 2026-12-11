@@ -1,0 +1,13 @@
+{
+  "question": "May an implementation be bounded on its own type parameter?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Same { fn same(&self, other: &Self) -> bool; }\nstruct Wrap<T> { v: T }\nimpl<T: Same> Same for Wrap<T> {\n    fn same(&self, other: &Wrap<T>) -> bool { self.v.same(&other.v) }\n}\n"
+  }
+}

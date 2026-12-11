@@ -3,6 +3,15 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct TypeId(pub usize);
+
+/// The bytes of the slot stack (W5 of issues/witness-table-dictionaries.md).
+/// There is one per program until the language has threads; with threads
+/// and fibers it is one per thread or fiber.
+pub const SLOT_STACK_BYTES: u64 = 8 << 20;
+
+/// The alignment of the slot stack's base, and the largest alignment a slot
+/// may ask for.
+pub const SLOT_ALIGN: u64 = 16;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Type {
     U32,
@@ -82,18 +91,77 @@ pub struct Program {
     pub enums: Vec<Enum>,
     pub functions: Vec<Function>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum Place {
-    Static(usize),
-    StaticElement(usize, Index),
-    Local(LocalId),
-    Field(LocalId, usize),
-    Deref(LocalId),
-    DerefField(LocalId, usize),
-    Element(LocalId, Index),
-    DerefElement(LocalId, Index),
+/// A place is a root followed by projections, applied left to right:
+/// `x.f[i]` is `Local(x)` then `Field(f)`, then `Element(i)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct Place {
+    pub root: Root,
+    pub path: Vec<Proj>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum Root {
+    Local(LocalId),
+    Static(usize),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum Proj {
+    /// The pointee of a pointer.
+    Deref,
+    Field(usize),
+    /// An element of an array or slice.
+    Element(Index),
+    /// A field of one variant's payload. Core proved the enum holds that variant.
+    Payload {
+        variant: usize,
+        field: usize,
+    },
+}
+impl Place {
+    pub fn local(l: LocalId) -> Self {
+        Place {
+            root: Root::Local(l),
+            path: Vec::new(),
+        }
+    }
+    pub fn static_(s: usize) -> Self {
+        Place {
+            root: Root::Static(s),
+            path: Vec::new(),
+        }
+    }
+    pub fn then(mut self, p: Proj) -> Self {
+        self.path.push(p);
+        self
+    }
+    pub fn deref(self) -> Self {
+        self.then(Proj::Deref)
+    }
+    pub fn field(self, f: usize) -> Self {
+        self.then(Proj::Field(f))
+    }
+    pub fn element(self, i: Index) -> Self {
+        self.then(Proj::Element(i))
+    }
+    /// The local this place is a bare name for, if it has no projections.
+    pub fn as_local(&self) -> Option<LocalId> {
+        match (self.root, self.path.is_empty()) {
+            (Root::Local(l), true) => Some(l),
+            _ => None,
+        }
+    }
+    /// The place one projection shorter, and that projection.
+    pub fn split_last(&self) -> Option<(Place, Proj)> {
+        let (last, rest) = self.path.split_last()?;
+        Some((
+            Place {
+                root: self.root,
+                path: rest.to_vec(),
+            },
+            *last,
+        ))
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Operand {
     Function(usize),
     Read(Place),
@@ -106,8 +174,13 @@ pub enum Operand {
     Bool(bool),
     Char(u32),
     Unit,
+    /// The size in bytes of a concrete type, as a `u64`, by the backends'
+    /// layout rule (`proverb_codegen::native_layout`).
+    SizeOf(TypeId),
+    /// The alignment in bytes of a concrete type, as a `u64`.
+    AlignOf(TypeId),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Arg {
     Value(Operand),
     Shared(Place),
@@ -128,11 +201,52 @@ pub enum Op {
     Eq,
     Lt,
     Ne,
+    Le,
+    Gt,
+    Ge,
+}
+impl Op {
+    pub fn is_comparison(self) -> bool {
+        matches!(self, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge)
+    }
+}
+/// How an integer operation meets a result its type cannot hold
+/// (`issues/ir-primitive-modes.md`). Comparisons and bitwise operations
+/// cannot overflow and carry `Checked`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum Overflow {
+    /// Abort when the mathematical result does not fit, or does not exist.
+    Checked,
+    /// Core proved the checked operation would not abort: no test.
+    Proved,
+    /// The mathematical result modulo `2^width`; division by zero aborts.
+    Wrapping,
+    /// Not the result but a `bool`: whether the mathematical result does
+    /// not fit (the test `Checked` aborts on). Only `+ - * <<`, negation
+    /// and conversion take it. An overflowing chapter 13 operation is the
+    /// pair of its `Wrapping` and its `Flag` operation.
+    Flag,
+}
+/// A count of the bits of an unsigned integer, as a `u32`
+/// (`ops.int.bit-methods`): its one bits, or the zero bits above its highest
+/// or below its lowest one bit (the width, for zero).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum CountOp {
+    Ones,
+    LeadingZeros,
+    TrailingZeros,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Value {
     Use(Operand),
-    Prim(Op, Operand, Operand),
+    /// A count of the bits of an unsigned integer operand, a `u32`.
+    Count(CountOp, Operand),
+    Prim(Op, Overflow, Operand, Operand),
+    /// Bitwise complement of an integer; logical not of a `bool`.
+    Not(Operand),
+    Neg(Overflow, Operand),
+    /// An integer converted to the integer type given.
+    Convert(Overflow, Operand, TypeId),
     CharConversion(Operand),
     FloatBitConversion(Operand),
     Call(usize, Vec<Arg>),
@@ -143,6 +257,18 @@ pub enum Value {
     /// Internal layout adapter: object pointers only, never function pointers.
     /// Erasure introduces this after the original generic body was checked.
     PointerCast(Operand, TypeId),
+    /// A pointer plus a number of bytes (a `u64`), as a pointer of the
+    /// destination's type: how a shared generic body reaches a field whose
+    /// offset it computes from witnesses.
+    Offset(Operand, Operand),
+    /// A slot of the slot stack of a size and an alignment (both `u64`,
+    /// the alignment at most [`SLOT_ALIGN`]), as a pointer of the
+    /// destination's type: storage for a value whose size a shared generic
+    /// body knows only from a witness. Aborts when the stack is full.
+    Slot(Operand, Operand),
+    /// The slot stack's top, a `u64`, to be given back by
+    /// [`Stmt::SlotRelease`].
+    SlotMark,
     Array(Vec<Operand>),
     ArrayRepeat(Operand),
     Range(Place, Index, Index),
@@ -178,9 +304,119 @@ pub enum Stmt {
     End(LocalId),
     Assert(Operand),
     Store(LocalId, Operand),
+    /// Copy a number of bytes (a `u64`) from the second pointer to the
+    /// first; the ranges do not overlap. How a shared generic body moves a
+    /// value whose size it knows only from a witness.
+    CopyBytes(Operand, Operand, Operand),
+    /// Free every slot made since the mark (a `u64` from
+    /// [`Value::SlotMark`]) was taken.
+    SlotRelease(Operand),
+}
+
+impl Stmt {
+    /// Every operand the statement reads directly (not those of the
+    /// statements it contains, nor indices and places).
+    pub fn operands(&self) -> Vec<&Operand> {
+        fn args(args: &[Arg]) -> impl Iterator<Item = &Operand> {
+            args.iter().filter_map(|a| match a {
+                Arg::Value(o) => Some(o),
+                _ => None,
+            })
+        }
+        match self {
+            Stmt::Assign(_, v) => match v {
+                Value::Use(o)
+                | Value::Count(_, o)
+                | Value::Not(o)
+                | Value::Neg(_, o)
+                | Value::Convert(_, o, _)
+                | Value::CharConversion(o)
+                | Value::FloatBitConversion(o)
+                | Value::PointerCast(o, _)
+                | Value::ArrayRepeat(o) => vec![o],
+                Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => vec![a, b],
+                Value::Call(_, a) => args(a).collect(),
+                Value::CallPtr(o, a) => {
+                    let mut out = vec![o];
+                    out.extend(args(a));
+                    out
+                }
+                Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
+                    os.iter().collect()
+                }
+                Value::Address(_)
+                | Value::Load(_)
+                | Value::Range(..)
+                | Value::Len(..)
+                | Value::SlotMark => vec![],
+            },
+            Stmt::If(o, ..)
+            | Stmt::Case(o, _)
+            | Stmt::Return(o)
+            | Stmt::Assert(o)
+            | Stmt::Store(_, o) => {
+                vec![o]
+            }
+            Stmt::CopyBytes(a, b, n) => vec![a, b, n],
+            Stmt::SlotRelease(o) => vec![o],
+            Stmt::Block(_)
+            | Stmt::CasePlace(..)
+            | Stmt::CaseMove(..)
+            | Stmt::CaseShared(..)
+            | Stmt::Loop(..)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::Unreachable
+            | Stmt::Abort
+            | Stmt::End(_) => vec![],
+        }
+    }
 }
 
 impl Program {
+    /// Whether a function makes or frees slots of the slot stack.
+    pub fn uses_slot_stack(&self) -> bool {
+        self.functions.iter().any(|f| {
+            f.statements.iter().any(|s| {
+                matches!(
+                    s,
+                    Stmt::Assign(_, Value::Slot(..) | Value::SlotMark) | Stmt::SlotRelease(_)
+                )
+            })
+        })
+    }
+}
+
+impl Program {
+    /// The type of a root in function `f`.
+    pub fn root_ty(&self, f: &Function, r: Root) -> TypeId {
+        match r {
+            Root::Local(l) => f.locals[l.0].ty,
+            Root::Static(s) => self.statics[s].ty,
+        }
+    }
+    /// The type reached by one projection from a value of type `ty`, or `None`
+    /// when the projection does not apply to that type.
+    pub fn project(&self, ty: TypeId, p: Proj) -> Option<TypeId> {
+        match (&self.types[ty.0], p) {
+            (Type::Pointer(t), Proj::Deref) => Some(*t),
+            (Type::Struct(s), Proj::Field(i)) => self.structs[*s].fields.get(i).map(|f| f.ty),
+            (Type::Array(t, _) | Type::Slice(t), Proj::Element(_)) => Some(*t),
+            (Type::Enum(e), Proj::Payload { variant, field }) => self.enums[*e]
+                .variants
+                .get(variant)?
+                .fields
+                .get(field)
+                .copied(),
+            _ => None,
+        }
+    }
+    /// The type of a well-formed place; the verifier checks well-formedness.
+    pub fn place_ty(&self, f: &Function, p: &Place) -> TypeId {
+        p.path.iter().fold(self.root_ty(f, p.root), |t, &proj| {
+            self.project(t, proj).expect("verified place")
+        })
+    }
     /// Payload size is zero recursively; ownership and effects remain in core.
     pub fn zero_sized(&self, ty: TypeId) -> bool {
         fn visit(p: &Program, t: TypeId, path: &mut Vec<TypeId>) -> bool {
@@ -203,11 +439,31 @@ impl Program {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Index {
     Local(LocalId),
     Deref(LocalId),
     Literal(u64),
+}
+
+impl Operand {
+    pub fn as_place(&self) -> Option<&Place> {
+        match self {
+            Operand::Read(p) => Some(p),
+            _ => None,
+        }
+    }
+}
+
+impl Index {
+    /// The index read from place `p`, where the index forms can name it.
+    pub fn of_place(p: &Place) -> Option<Index> {
+        match (p.root, p.path.as_slice()) {
+            (Root::Local(l), []) => Some(Index::Local(l)),
+            (Root::Local(l), [Proj::Deref]) => Some(Index::Deref(l)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

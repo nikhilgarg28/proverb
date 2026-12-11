@@ -1,0 +1,17 @@
+{
+  "question": "Is a reserved word rejected as a name?",
+  "spec": [
+    "syntax.lex.names"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn interface() {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`interface` is a reserved word",
+    "stage": "syntax"
+  }
+}

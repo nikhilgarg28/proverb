@@ -1,0 +1,6 @@
+#!/usr/bin/env proverb
+---toml
+[package]
+---
+fn main() {}
+---proverb

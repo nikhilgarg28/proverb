@@ -1,1 +1,10 @@
+warning[W0003]: `y` is never used
+  --> app/main.prvb:30:9
+   |
+30 |     let y = between(7);
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+30 |     let _y = between(7);
+
 the core checker accepts the program

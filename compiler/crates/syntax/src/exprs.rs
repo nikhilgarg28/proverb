@@ -4,6 +4,7 @@ use crate::codes;
 use crate::diag::{Diagnostic, Span};
 use crate::items::ITEM_START;
 use crate::kind::Kind::{self, *};
+use crate::lex::Tok;
 use crate::parser::{Closed, P};
 
 /// How tightly an operator holds what is to its left and to its right.
@@ -28,6 +29,21 @@ enum Class {
 }
 
 const PREFIX: u8 = 29;
+
+/// Which way a comparison points, for chains (`ops.compare.chain`).
+#[derive(Clone, Copy, PartialEq)]
+enum Direction {
+    Up,
+    Down,
+    Equal,
+    Unequal,
+}
+
+impl Direction {
+    fn ordered(self) -> bool {
+        matches!(self, Direction::Up | Direction::Down)
+    }
+}
 
 impl P<'_> {
     /// The operator at the current token, if one is there.
@@ -74,9 +90,41 @@ impl P<'_> {
 
     pub(crate) fn at_expr_start(&self) -> bool {
         self.at_any(&[
-            Ident, Int, Float, Str, Char, Underscore, LParen, LBrace, LBracket, Minus, Bang, Star,
-            Amp, Pipe, DotDot, True, False, If, Match, While, Loop, For, Return, Break, Continue,
-            Move, Forall, Exists, Prove, Unfold, Using, SelfLower, SelfUpper, Lt,
+            Ident,
+            Int,
+            Float,
+            Str,
+            FormatStart,
+            Char,
+            Underscore,
+            LParen,
+            LBrace,
+            LBracket,
+            Minus,
+            Bang,
+            Star,
+            Amp,
+            Pipe,
+            DotDot,
+            True,
+            False,
+            If,
+            Match,
+            While,
+            Loop,
+            For,
+            Return,
+            Break,
+            Continue,
+            Move,
+            Forall,
+            Exists,
+            Prove,
+            Unfold,
+            Using,
+            SelfLower,
+            SelfUpper,
+            Lt,
         ]) || (self.explicit_modules
             && (self.at_attribute() || self.at(ColonColon) && self.nth(1) == Ident))
     }
@@ -99,12 +147,53 @@ impl P<'_> {
         self.no_struct = before;
     }
 
+    /// The condition of `if` or `while`: links joined by `&&`, each a
+    /// Boolean expression or `let p = e` (`ops.match.if-let`).
+    fn condition(&mut self) {
+        let before = std::mem::replace(&mut self.no_struct, true);
+        self.link = true;
+        self.expr();
+        self.link = false;
+        self.no_struct = before;
+    }
+
+    /// `let p = e` in a condition. The expression holds no `&&` or `||`
+    /// outside brackets. Read where it may not stand too, and reported.
+    fn let_link(&mut self, link: bool) -> Closed {
+        if !link {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a `let` here is not a link of a condition",
+                    p.tok(0).span(),
+                    "not a link",
+                )
+                .note(
+                    "`let p = e` stands in the condition of `if` or `while`, \
+                     alone or joined to other links by `&&`, never in brackets or after `!`",
+                )
+            });
+        }
+        let m = self.open();
+        self.bump();
+        self.pat_top();
+        // `let p # (st) = e` names the proofs its value's call gives
+        // (`ops.for.place`)
+        if self.eat(Hash) {
+            self.entry_names();
+        }
+        self.expect(Eq, "`=` and the value to match");
+        // above `&&`, so that `&&` and `||` end the value
+        self.expr_bp(13);
+        self.close(m, LetExpr)
+    }
+
     /// An expression inside brackets of its own, where `{` after a path is
     /// a struct literal again.
     pub(crate) fn expr_in_brackets(&mut self) {
-        let before = std::mem::replace(&mut self.no_struct, false);
+        let before = self.enter_brackets();
         self.expr();
-        self.no_struct = before;
+        self.leave_brackets(before);
     }
 
     fn expr_bp(&mut self, min: u8) -> Option<Closed> {
@@ -114,13 +203,44 @@ impl P<'_> {
             self.expr_bp(min);
             return Some(self.close(attributed, AttributedForm));
         }
-        let mut lhs = self.prefix_expr()?;
-        let mut compared: Option<Span> = None;
+        // a range is not a bound of a range (`ops.precedence.chain`)
+        let mut ranged = self.at_any(&[DotDot, DotDotEq]).then(|| self.op_span(1));
+        // a `let` link stands at the top of a condition, or after `&&` there
+        let link = std::mem::replace(&mut self.link, false);
+        let mut has_let = self.at(Let);
+        let mut lhs = if has_let {
+            self.let_link(link)
+        } else {
+            match self.prefix_expr() {
+                Some(lhs) => lhs,
+                None => {
+                    self.had_let = false;
+                    return None;
+                }
+            }
+        };
         while let Some(op) = self.infix() {
-            if op.left < min {
+            if op.left < min || (op.class == Class::Cast && self.no_cast) {
                 break;
             }
-            let op_span = Span::new(self.tok(0).start, self.tok(op.tokens - 1).end);
+            let and = op.class == Class::Other && self.at(Amp) && op.tokens == 2;
+            if !and && (has_let || self.nth(op.tokens) == Let) {
+                let span = self.op_span(op.tokens);
+                let text = self.text_at(span).to_string();
+                self.report(|_| {
+                    Diagnostic::new(
+                        codes::EXPECTED,
+                        format!("a `let` is not an operand of `{text}`"),
+                        span,
+                        "here",
+                    )
+                    .note("the links of a condition are joined by `&&` alone")
+                    .help("put the `let` in a condition of its own, or write a `match`")
+                });
+            }
+            if !and {
+                has_let = false;
+            }
             let m = self.open_before(lhs);
             match op.class {
                 Class::Cast => {
@@ -130,6 +250,20 @@ impl P<'_> {
                     continue;
                 }
                 Class::Range => {
+                    let span = self.op_span(1);
+                    if let Some(first) = ranged {
+                        self.report(|_| {
+                            Diagnostic::new(
+                                codes::CHAINED_RANGE,
+                                "a range cannot be a bound of another range",
+                                span,
+                                "the second range",
+                            )
+                            .also(first, "the first range")
+                            .help("put the range that is a bound in parentheses")
+                        });
+                    }
+                    ranged = Some(span);
                     self.bump();
                     // `a..` has no right side
                     if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
@@ -138,47 +272,184 @@ impl P<'_> {
                     lhs = self.close(m, RangeExpr);
                     continue;
                 }
-                _ => {}
+                Class::Compare => {
+                    lhs = self.comparisons(m, op, min);
+                    ranged = None;
+                    continue;
+                }
+                Class::Assign | Class::Other => {}
             }
-            if op.class == Class::Compare {
-                if let Some(first) = compared {
-                    self.report(|p| {
-                        let one = &p.text[first.start as usize..first.end as usize];
-                        let two = &p.text[op_span.start as usize..op_span.end as usize];
-                        Diagnostic::new(
-                            codes::CHAINED_COMPARISON,
-                            "a comparison cannot be compared again",
-                            op_span,
-                            "the second comparison",
-                        )
-                        .also(first, "the first comparison")
-                        .note(format!(
-                            "`a {one} b {two} c` would compare the `bool` that `a {one} b` gives with `c`"
-                        ))
-                        .help(format!(
-                            "to compare both pairs, join two comparisons: `a {one} b && b {two} c`"
-                        ))
+            ranged = None;
+            let plain_assign = op.class == Class::Assign && self.at(Eq);
+            self.bump_n(op.tokens);
+            self.link = link && and;
+            let rhs = self.expr_bp(op.right);
+            has_let |= and && self.had_let;
+            if op.class == Class::Assign {
+                // `x = e by p` proves `e`; `x += e by p` proves the `+=`
+                // (`ops.by.target`)
+                if plain_assign
+                    && let Some(rhs) = rhs
+                    && self.at_word(0, "by")
+                {
+                    self.by_suffix(rhs, true);
+                }
+                lhs = self.close(m, AssignExpr);
+                if self.at_word(0, "by") {
+                    lhs = self.by_suffix(lhs, true);
+                }
+                continue;
+            }
+            lhs = self.close(m, BinExpr);
+        }
+        // `e by p` where an expression ends (`ops.by.where`)
+        if min == 0 && self.at_word(0, "by") {
+            let head = self.no_struct;
+            if head {
+                let span = self.tok(0).span();
+                self.report(|_| {
+                    Diagnostic::new(
+                        codes::PROOF_ENDS,
+                        "in the head of `if`, `while`, `for` or `match`, `e by p` is in parentheses",
+                        span,
+                        "a proof in the head",
+                    )
+                    .help("write `(e by p)`")
+                });
+            }
+            // in a head, the body's `{` comes next
+            lhs = self.by_suffix(lhs, !head);
+        }
+        self.had_let = has_let;
+        Some(lhs)
+    }
+
+    /// `by p` after `target`, the proof of its outermost operation
+    /// (`ops.by`): `p` is a postfix expression, `_`, `compute` or `linear`.
+    /// Nothing but `;`, `,` or a closing bracket follows it, where `ends`.
+    fn by_suffix(&mut self, target: Closed, ends: bool) -> Closed {
+        let m = self.open_before(target);
+        self.bump(); // by
+        if self.at_any(&[Minus, Bang, Star, Amp, DotDot, DotDotEq, Move, Pipe]) {
+            self.expected("a proof after `by`: a name, a call, or a proof in parentheses");
+        } else {
+            let start = self.pos;
+            let procedure = self.at_procedure();
+            let proof = self.postfix_expr();
+            self.procedure(procedure, start, proof);
+        }
+        let done = self.close(m, ByExpr);
+        if ends && !self.at_any(&[Semi, Comma, RParen, RBracket, RBrace, Eof]) {
+            let span = self.tok(0).span();
+            let found = self.found();
+            self.report(|_| {
+                Diagnostic::new(
+                    codes::PROOF_ENDS,
+                    format!("`e by p` ends the expression, but {found} follows it"),
+                    span,
+                    "after the proof",
+                )
+                .note("`by p` proves the outermost operation of the expression before it")
+                .help("put `e by p` in parentheses to use its value: `(a + b by h) > c`")
+            });
+        }
+        done
+    }
+
+    /// Whether the proof after `by` starts with the name of a procedure,
+    /// `compute` or `linear` (`logic.prove`).
+    fn at_procedure(&self) -> bool {
+        self.at_word(0, "compute") || self.at_word(0, "linear")
+    }
+
+    /// A proof that is a procedure's name alone, one word with nothing
+    /// after it, is a `ComputeProof`.
+    fn procedure(&mut self, procedure: bool, start: usize, proof: Option<Closed>) {
+        if procedure
+            && self.pos == start + 1
+            && let Some(proof) = proof
+        {
+            let p = self.open_before(proof);
+            self.close(p, ComputeProof);
+        }
+    }
+
+    /// The span of the operator of `tokens` tokens at the current token.
+    fn op_span(&self, tokens: usize) -> Span {
+        Span::new(self.tok(0).start, self.tok(tokens - 1).end)
+    }
+
+    /// A comparison, or a chain of them in one direction
+    /// (`ops.compare.chain`): `a < b` is a `BinExpr`, and `0 <= i < n` one
+    /// `ChainExpr` of its operands and operators in order. A chain that
+    /// mixes `<` with `>`, or holds `!=` or `!==`, is reported, and read as
+    /// a chain all the same.
+    fn comparisons(&mut self, m: crate::parser::Open, first: Infix, min: u8) -> Closed {
+        let mut ops: Vec<(Direction, Span)> = Vec::new();
+        let mut op = first;
+        loop {
+            let span = self.op_span(op.tokens);
+            let direction = self.direction();
+            if let Some(&(earlier, earlier_span)) = ops.first() {
+                let wrong = if direction == Direction::Unequal {
+                    Some(span)
+                } else if ops.len() == 1 && earlier == Direction::Unequal {
+                    Some(earlier_span)
+                } else {
+                    let set = ops.iter().map(|(d, _)| *d).find(|d| d.ordered());
+                    set.filter(|d| direction.ordered() && *d != direction)
+                        .map(|_| span)
+                };
+                if let Some(at) = wrong {
+                    let text = |s: Span| self.text[s.start as usize..s.end as usize].to_string();
+                    let message = if self.text_at(at).starts_with('!') {
+                        format!("`{}` does not chain", self.text_at(at))
+                    } else {
+                        let other = ops
+                            .iter()
+                            .find(|(d, _)| d.ordered() && *d != direction)
+                            .map(|(_, s)| text(*s))
+                            .unwrap_or_default();
+                        format!("`{}` and `{}` cannot be in one chain", other, text(span))
+                    };
+                    let reading = ops
+                        .iter()
+                        .map(|(_, s)| text(*s))
+                        .chain([text(span)])
+                        .collect::<Vec<_>>();
+                    self.report(|_| {
+                        Diagnostic::new(codes::CHAINED_COMPARISON, message, at, "here")
+                            .note("comparisons chain only in one direction: `<`, `<=` and `==`, or `>`, `>=` and `==`")
+                            .help(format!(
+                                "join the comparisons with `&&`: `a {} b && b {} c`",
+                                reading[0], reading[1]
+                            ))
                     });
                 }
-                compared = Some(op_span);
-            } else {
-                compared = None;
             }
+            ops.push((direction, span));
             self.bump_n(op.tokens);
-            if self.expr_bp(op.right).is_none() {
-                // the right side is missing; it has been reported
-            }
-            let kind = if op.class == Class::Assign {
-                AssignExpr
-            } else {
-                BinExpr
-            };
-            lhs = self.close(m, kind);
-            if op.class != Class::Compare {
-                compared = None;
+            self.expr_bp(op.right);
+            match self.infix() {
+                Some(next) if next.class == Class::Compare && next.left >= min => op = next,
+                _ => break,
             }
         }
-        Some(lhs)
+        self.close(m, if ops.len() == 1 { BinExpr } else { ChainExpr })
+    }
+
+    fn text_at(&self, s: Span) -> &str {
+        &self.text[s.start as usize..s.end as usize]
+    }
+
+    /// The direction of the comparison at the current token.
+    fn direction(&self) -> Direction {
+        match self.nth(0) {
+            Lt => Direction::Up,
+            Gt => Direction::Down,
+            EqEq | EqEqEq => Direction::Equal,
+            _ => Direction::Unequal,
+        }
     }
 
     fn prefix_expr(&mut self) -> Option<Closed> {
@@ -237,7 +508,19 @@ impl P<'_> {
             }
             Break => {
                 self.bump();
-                if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
+                if self.at(Hash) && matches!(self.nth(1), LParen | LBrace) {
+                    // `break # (p)`: the loop's `gives` entries alone
+                    // (`ops.loop.gives`); `break v # (p)` reads as the
+                    // value with its entries
+                    let w = self.open();
+                    self.bump();
+                    if self.at(LBrace) {
+                        self.named_permissions(false);
+                    } else {
+                        self.args(Args);
+                    }
+                    self.close(w, WithPerms);
+                } else if self.at_expr_start() && !(self.no_struct && self.at(LBrace)) {
                     self.expr();
                 }
                 BreakExpr
@@ -378,8 +661,11 @@ impl P<'_> {
 
     pub(crate) fn literal(&mut self) {
         let m = self.open();
-        self.eat(Minus);
-        self.bump();
+        if self.eat(Minus) && !self.at_any(&[Int, Float]) {
+            self.expected("a number after `-`");
+        } else {
+            self.bump();
+        }
         self.close(m, Lit);
     }
 
@@ -394,72 +680,11 @@ impl P<'_> {
                 self.bump();
                 Hole
             }
-            Ident
-                if self.nth(1) == Bang && matches!(self.text_of(0), "snap" | "final" | "model") =>
-            {
-                let form = match self.text_of(0) {
-                    "snap" => SnapExpr,
-                    "final" => FinalExpr,
-                    _ => ModelExpr,
-                };
-                self.bump_n(2);
-                if self.expect(LParen, "`(` before the captured place") {
-                    self.expr_in_brackets();
-                    self.expect(RParen, "`)` after the captured place");
-                }
-                form
+            FormatStart => {
+                self.abandon(m);
+                return Some(self.format_literal());
             }
-            Ident if self.nth(1) == Bang && self.at_word(0, "assume") => {
-                self.bump_n(2);
-                if self.expect(LParen, "`(` before the assumed proposition") {
-                    self.expr_in_brackets();
-                    self.expect(RParen, "`)` after the assumed proposition");
-                }
-                AssumeExpr
-            }
-            Ident if self.at_word(0, "cfg") && self.nth(1) == Bang => {
-                self.bump();
-                self.bump();
-                if self.expect(LParen, "`(` and a configuration predicate") {
-                    let start = self.prev_end();
-                    let mut end = start;
-                    let mut depth = 1;
-                    while depth > 0 && !self.at(Eof) {
-                        match self.nth(0) {
-                            LParen => depth += 1,
-                            RParen => {
-                                depth -= 1;
-                                end = self.tok(0).start;
-                            }
-                            _ => {}
-                        }
-                        self.bump();
-                    }
-                    if depth > 0 {
-                        self.expected("`)` after the configuration predicate");
-                    } else if let Err(message) = crate::configuration::parse_cfg_arguments(
-                        &self.text[start as usize..end as usize],
-                    ) {
-                        self.report(|_| {
-                            Diagnostic::new(
-                                codes::BAD_CONFIGURATION,
-                                message,
-                                Span::new(start, end),
-                                "invalid configuration predicate",
-                            )
-                        });
-                    }
-                }
-                CfgExpr
-            }
-            Ident if self.nth(1) == Bang && self.at_word(0, "abort") => {
-                self.bump();
-                self.bump();
-                if self.expect(LParen, "`(` after `abort!`") {
-                    self.expect(RParen, "`)` because `abort!()` takes no arguments");
-                }
-                AbortExpr
-            }
+            Ident if self.nth(1) == Bang => self.bang_form(),
             ColonColon if self.explicit_modules && self.nth(1) == Ident => {
                 self.bump();
                 return Some(self.path_expr(m));
@@ -470,12 +695,18 @@ impl P<'_> {
                 QualifiedExpr
             }
             LParen => {
-                // `()`, `(e)` or `(a, b)`
+                // `()`, `(e)`, `(a, b)`, or `(h: c)`, a named condition
+                // (`logic.facts.flow.named`); where one may stand is a
+                // later stage's to check
                 let open = self.tok(0);
                 self.bump();
-                let no_struct = std::mem::replace(&mut self.no_struct, false);
+                let no_struct = self.enter_brackets();
                 let mut kind = TupleExpr;
-                if !self.at(RParen) {
+                if matches!(self.nth(0), Ident | Underscore) && self.nth(1) == Colon {
+                    self.bump_n(2);
+                    self.expr();
+                    kind = NamedCond;
+                } else if !self.at(RParen) {
                     self.expr();
                     kind = if self.at(Comma) { TupleExpr } else { ParenExpr };
                     while self.eat(Comma) {
@@ -491,14 +722,14 @@ impl P<'_> {
                     }
                     self.unclosed(open, "the parentheses");
                 }
-                self.no_struct = no_struct;
+                self.leave_brackets(no_struct);
                 kind
             }
             LBracket => {
                 // `[a, b]` or `[a; n]`
                 let open = self.tok(0);
                 self.bump();
-                let no_struct = std::mem::replace(&mut self.no_struct, false);
+                let no_struct = self.enter_brackets();
                 let mut kind = ArrayExpr;
                 if !self.at(RBracket) {
                     self.expr();
@@ -517,7 +748,7 @@ impl P<'_> {
                 if !self.eat(RBracket) {
                     self.unclosed(open, "the array");
                 }
-                self.no_struct = no_struct;
+                self.leave_brackets(no_struct);
                 kind
             }
             LBrace => {
@@ -540,26 +771,66 @@ impl P<'_> {
             }
             While => {
                 self.bump();
-                self.head_expr();
+                // `while h: c` names the condition (`ops.loop.named`), and
+                // `while h: let p = e` the fact of its `let`
+                // (`ops.match.named.let`)
+                if self.at(Ident) && self.nth(1) == Colon {
+                    self.bump_n(2);
+                }
+                self.condition();
+                self.loop_gives();
                 self.body("the body of the loop");
+                self.loop_else();
                 WhileExpr
             }
             Loop => {
                 self.bump();
+                self.loop_gives();
                 self.body("the body of the loop");
+                if self.at(Else) {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a `loop` has no exit where a condition is false, so it takes no `else`",
+                            p.tok(0).span(),
+                            "an `else` after a `loop`",
+                        )
+                        .help("give the value with `break`, or loop with `while` or `for`")
+                    });
+                    self.loop_else();
+                }
                 LoopExpr
             }
             For => {
                 self.bump();
-                self.pat();
+                self.pat_top();
+                // `for x # (st) in ..` names each step's proof
+                // (`ops.for.place`)
+                if self.eat(Hash) {
+                    self.entry_names();
+                }
                 self.expect(In, "`in` and what to go through");
                 self.head_expr();
+                self.loop_gives();
                 self.body("the body of the loop");
+                self.loop_else();
                 ForExpr
             }
             Using => {
                 self.using_head();
-                self.body("the body of the scope");
+                if self.at(Semi) {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a `using` has a body: the scope lasts for its block",
+                            p.tok(0).span(),
+                            "expected `{` and the body",
+                        )
+                        .help("write `using scope as pattern { .. }` around the statements that need it")
+                    });
+                } else {
+                    self.body("the body of the scope");
+                }
                 UsingExpr
             }
             Continue => {
@@ -585,15 +856,9 @@ impl P<'_> {
                 if self.at_word(0, "by") {
                     self.bump();
                     let start = self.pos;
-                    let compute = self.at_word(0, "compute");
+                    let procedure = self.at_procedure();
                     let witness = self.expr_bp(0);
-                    if compute
-                        && self.pos == start + 1
-                        && let Some(witness) = witness
-                    {
-                        let procedure = self.open_before(witness);
-                        self.close(procedure, ComputeProof);
-                    }
+                    self.procedure(procedure, start, witness);
                 }
                 ProveExpr
             }
@@ -606,12 +871,108 @@ impl P<'_> {
         Some(self.close(m, kind))
     }
 
-    /// `using pattern = scope`, up to but not including `;` or the body.
+    /// `(predicate)` of `cfg!`, with the current token the `(`.
+    pub(crate) fn cfg_arguments(&mut self) {
+        self.bump();
+        let start = self.prev_end();
+        let mut end = start;
+        let mut depth = 1;
+        while depth > 0 && !self.at(Eof) {
+            match self.nth(0) {
+                LParen => depth += 1,
+                RParen => {
+                    depth -= 1;
+                    end = self.tok(0).start;
+                }
+                _ => {}
+            }
+            self.bump();
+        }
+        if depth > 0 {
+            self.expected("`)` after the configuration predicate");
+        } else if let Err(message) =
+            crate::configuration::parse_cfg_arguments(&self.text[start as usize..end as usize])
+        {
+            self.report(|_| {
+                Diagnostic::new(
+                    codes::BAD_CONFIGURATION,
+                    message,
+                    Span::new(start, end),
+                    "invalid configuration predicate",
+                )
+            });
+        }
+    }
+
+    /// `using [<K>] HEAD [as PAT]`, up to the body (`ops.using`).
     fn using_head(&mut self) {
         self.bump();
-        self.pat();
-        if self.expect(Eq, "`=` and the scope to enter") {
-            self.head_expr();
+        // `<K>`: the key's names. A `<` that does not close after a
+        // pattern starts a qualified path in the head.
+        if self.at(Lt) {
+            let saved = self.save();
+            let key = self.open();
+            self.bump();
+            self.pat();
+            if self.errors_since(&saved) || !self.eat(Gt) {
+                self.restore(saved);
+            } else {
+                self.close(key, UsingKey);
+            }
+        }
+        // `=` and a top-level `as` end the head (`ops.using.as`)
+        let before = (self.no_struct, self.no_cast);
+        (self.no_struct, self.no_cast) = (true, true);
+        self.expr_bp(3);
+        if self.at(Eq) {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a `using` names what it enters with `as`, after the scope",
+                    p.tok(0).span(),
+                    "not `=`",
+                )
+                .help("write `using scope as pattern { .. }`")
+            });
+            self.bump();
+            self.expr();
+        } else if self.eat(As) {
+            self.pat();
+        }
+        (self.no_struct, self.no_cast) = before;
+    }
+
+    /// After `#`: the names of the permissions and proofs a call (or a
+    /// loop, or each step of one) gives (`fn.contract.explicit`).
+    fn entry_names(&mut self) {
+        let b = self.open();
+        if self.at(LBrace) {
+            self.named_permissions(true);
+        } else if self.at(LParen) {
+            self.list_here(
+                RParen,
+                "the names",
+                |p| p.at_any(&[Ident, Underscore]),
+                P::bump,
+            );
+        } else if !self.eat(Ident) && !self.eat(Underscore) {
+            self.expected("a name, or names in parentheses, after `#`");
+        }
+        self.close(b, PermBinds);
+    }
+
+    /// A loop's `gives(..)` before its body (`ops.loop.gives`).
+    fn loop_gives(&mut self) {
+        if self.at_word(0, "gives") && self.nth(1) == LParen {
+            self.contract();
+        }
+    }
+
+    /// The `else` block of `while` or `for`: the code of the exit where
+    /// the condition is false (`ops.loop.gives`).
+    fn loop_else(&mut self) {
+        if self.eat(Else) {
+            self.body("the code of the loop's exit");
         }
     }
 
@@ -631,9 +992,15 @@ impl P<'_> {
         }
     }
 
+    /// `if c { a } else { b }`, and `if h: c` that names the proof of its
+    /// test (`ops.match.named`, `ops.match.named.let`).
     fn if_expr(&mut self) {
         self.bump();
-        self.head_expr();
+        let named = (self.at(Ident) && self.nth(1) == Colon).then(|| self.op_span(2));
+        if named.is_some() {
+            self.bump_n(2);
+        }
+        self.condition();
         self.body("what to do when it holds");
         if self.eat(Else) {
             if self.at(If) {
@@ -649,7 +1016,7 @@ impl P<'_> {
     fn match_arms(&mut self) {
         let open = self.tok(0);
         self.bump();
-        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        let no_struct = self.enter_brackets();
         loop {
             if self.eat(RBrace) {
                 break;
@@ -671,7 +1038,7 @@ impl P<'_> {
             if self.at(Ident) && self.nth(1) == Colon {
                 self.bump_n(2);
             }
-            self.pat();
+            self.pat_top();
             if self.eat(If) {
                 self.expr();
             }
@@ -714,7 +1081,7 @@ impl P<'_> {
                 self.expect_after(Comma, "after the arm");
             }
         }
-        self.no_struct = no_struct;
+        self.leave_brackets(no_struct);
     }
 
     /// `move |x, y: T| -> R body`
@@ -775,19 +1142,11 @@ impl P<'_> {
                     break;
                 }
             }
-            if self.nth(1) == Bang
-                && matches!(
-                    self.text_of(0),
-                    "assume" | "prove" | "snap" | "final" | "model"
-                )
-            {
-                let message = match self.text_of(0) {
-                    "prove" => "the proof expression `prove!` cannot be qualified",
-                    "snap" => "the snapshot expression `snap!` cannot be qualified",
-                    "model" => "the model expression `model!` cannot be qualified",
-                    "final" => "the final-value expression `final!` cannot be qualified",
-                    _ => "the proof expression `assume!` cannot be qualified",
-                };
+            if self.nth(1) == Bang && crate::builtin::is_builtin(self.text_of(0)) {
+                let message = format!(
+                    "the built-in form `{}!` cannot be qualified",
+                    self.text_of(0)
+                );
                 self.report(|p| {
                     Diagnostic::new(
                         codes::EXPECTED,
@@ -840,13 +1199,125 @@ impl P<'_> {
     /// it reads as type arguments and one of `after` follows the `>`, as in
     /// `size_of<T>()`. Otherwise it is a comparison, and nothing is taken.
     fn try_generic_args(&mut self, after: &[Kind]) -> bool {
+        use crate::parser::{GenericTables, SCAN_AT, SCAN_UNKNOWN};
+        let toks = self.toks;
+        let tables = self.generic.get_or_insert_with(|| GenericTables::new(toks));
+        let pos = self.pos;
+        let mut scan = tables.scan[pos];
+        if scan == SCAN_UNKNOWN {
+            scan = Self::scan_generic_args(toks, tables, pos);
+        }
+        // the scan finds where the arguments could close; they are tried
+        // only if one of `after` follows there
+        let follows = scan >= SCAN_AT
+            && toks
+                .get((scan - SCAN_AT) as usize + 1)
+                .is_some_and(|t| after.contains(&t.kind));
+        let bit = 1u8 << u8::from(after.contains(&ColonColon));
+        if !follows || tables.failed[pos] & bit != 0 {
+            return false;
+        }
         let saved = self.save();
         self.generic_args();
         if self.errors_since(&saved) || !self.at_any(after) {
             self.restore(saved);
+            // inside the brackets the outer state is set aside, so the
+            // outcome depends on the position alone
+            if let Some(tables) = self.generic.as_mut() {
+                tables.failed[pos] |= bit;
+            }
             return false;
         }
         true
+    }
+
+    /// Where the `>` is that could close type arguments opened by this
+    /// `<`, or `None` if the tokens cannot be type arguments. The scan
+    /// steps over each bracketed group at once and stops at the first token
+    /// that no type argument holds outside brackets there, such as a name
+    /// right after a name, `&` after a name, `+`, `==` or `;`. Every list
+    /// `generic_args` takes without error passes, so the scan only spares
+    /// tries that would fail.
+    ///
+    /// The scan from a `<` inside the one scanned decides that `<` too,
+    /// since it sees the same tokens from the same state; each is recorded,
+    /// so no token outside a group is scanned twice and the parse stays
+    /// linear however the `<` are arranged.
+    fn scan_generic_args(
+        toks: &[Tok],
+        tables: &mut crate::parser::GenericTables,
+        start: usize,
+    ) -> u32 {
+        use crate::parser::{NO_PAIR, SCAN_AT, SCAN_NONE};
+        let mut open: Vec<usize> = Vec::new();
+        // whether the tokens so far end a type, so that only what may
+        // follow a type can come next; after `|`, which opens or closes the
+        // parameters of a closure type, either may come
+        let mut ended = Some(false);
+        let mut i = start;
+        while let Some(t) = toks.get(i) {
+            let ok = match t.kind {
+                Lt => {
+                    open.push(i);
+                    ended = Some(false);
+                    true
+                }
+                Gt => match open.pop() {
+                    Some(at) => {
+                        tables.scan[at] = i as u32 + SCAN_AT;
+                        ended = Some(true);
+                        if open.is_empty() {
+                            break;
+                        }
+                        true
+                    }
+                    None => false,
+                },
+                LParen | LBracket | LBrace => {
+                    let pair = tables.pairs[i];
+                    let after_hash = i > 0 && toks[i - 1].kind == Hash;
+                    // a type may take value arguments, `P(a, b)`, but no
+                    // `[` or `{` after it
+                    if pair == NO_PAIR || (ended == Some(true) && t.kind != LParen) {
+                        false
+                    } else {
+                        i = pair as usize;
+                        // an attribute comes before the type it marks
+                        ended = Some(!after_hash);
+                        true
+                    }
+                }
+                Comma | ColonColon | Arrow | As | Colon => {
+                    let ok = ended != Some(false) || t.kind == ColonColon;
+                    ended = Some(false);
+                    ok
+                }
+                Pipe => {
+                    ended = None;
+                    true
+                }
+                Ident | SelfUpper | SelfLower | Int | Float | Str | Char | True | False | Bang => {
+                    let ok = ended != Some(true);
+                    ended = Some(true);
+                    ok
+                }
+                Amp | Mut | At | Fn | Extern | Hash | Prove | Minus => {
+                    let ok = ended != Some(true);
+                    ended = Some(false);
+                    ok
+                }
+                _ => false,
+            };
+            if !ok {
+                break;
+            }
+            i += 1;
+        }
+        // what is still open cannot close before the scan stopped
+        for at in open {
+            tables.scan[at] = SCAN_NONE;
+        }
+        tables.scan[start]
     }
 
     /// `{ statements }`, with the current token the `{`.
@@ -854,7 +1325,7 @@ impl P<'_> {
         let m = self.open();
         let open = self.tok(0);
         self.bump();
-        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        let no_struct = self.enter_brackets();
         loop {
             if self.eat(RBrace) {
                 break;
@@ -896,12 +1367,15 @@ impl P<'_> {
                 self.close(e, Error);
             }
         }
-        self.no_struct = no_struct;
+        self.leave_brackets(no_struct);
         self.close(m, Block)
     }
 
     fn at_stmt_start(&self) -> bool {
-        self.at_any(&[Let, Rewrite]) || self.at_item_in_block() || self.at_expr_start()
+        self.at_any(&[Let, Rewrite])
+            || (self.at(Ident) && self.nth(1) == Colon && self.nth(2) == Let)
+            || self.at_item_in_block()
+            || self.at_expr_start()
     }
 
     fn stmt(&mut self) {
@@ -913,50 +1387,66 @@ impl P<'_> {
             return;
         }
         let m = self.open();
+        let attributed = self.at_attribute();
         self.attributes();
+        // `h: let p = e else { .. };` names the fact of the `let`
+        // (`ops.match.named.let`)
+        let named =
+            (self.at(Ident) && self.nth(1) == Colon && self.nth(2) == Let).then(|| self.op_span(2));
+        if named.is_some() {
+            self.bump_n(2);
+        }
         match self.nth(0) {
             Let => {
                 self.bump();
-                self.pat();
+                self.pat_top();
                 if self.eat(Hash) {
-                    // the names of the permissions and proofs a call gives
-                    let b = self.open();
-                    if self.at(LBrace) {
-                        self.named_permissions(true);
-                    } else if self.at(LParen) {
-                        self.list_here(
-                            RParen,
-                            "the names",
-                            |p| p.at_any(&[Ident, Underscore]),
-                            P::bump,
-                        );
-                    } else if !self.eat(Ident) && !self.eat(Underscore) {
-                        self.expected("a name, or names in parentheses, after `#`");
-                    }
-                    self.close(b, PermBinds);
+                    self.entry_names();
                 }
                 if self.eat(Colon) {
                     self.ty();
                 }
                 if self.eat(Eq) {
                     self.expr();
+                    // `let p = e else { .. };` (`ops.match.let-else`)
+                    if self.at(Else) {
+                        if self.pos > 0 && self.tok_before().kind == RBrace {
+                            self.report(|p| {
+                                Diagnostic::new(
+                                    codes::EXPECTED,
+                                    "the value of a `let .. else` cannot end with `}`",
+                                    p.tok(0).span(),
+                                    "read as the `else` of what comes before",
+                                )
+                                .help("put the value in parentheses")
+                            });
+                        }
+                        self.bump();
+                        self.body("what to do when the pattern does not match");
+                    } else if let Some(span) = named {
+                        self.report(|_| {
+                            Diagnostic::new(
+                                codes::EXPECTED,
+                                "only a `let .. else` can be named",
+                                span,
+                                "a name for a `let` with no `else`",
+                            )
+                            .help("remove the name")
+                        });
+                    }
+                } else if let Some(span) = named {
+                    self.report(|_| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "only a `let .. else` can be named",
+                            span,
+                            "a name for a `let` with no value",
+                        )
+                        .help("remove the name")
+                    });
                 }
                 self.end_of_stmt("after a `let`");
                 self.close(m, LetStmt);
-            }
-            Using => {
-                self.using_head();
-                if self.at(LBrace) {
-                    // the block form: the scope lasts for the block
-                    self.block();
-                    let scope = self.close(m, UsingExpr);
-                    let stmt = self.open_before(scope);
-                    self.eat(Semi);
-                    self.close(stmt, ExprStmt);
-                } else {
-                    self.end_of_stmt("after a `using`");
-                    self.close(m, UsingStmt);
-                }
             }
             Rewrite => {
                 self.bump();
@@ -980,6 +1470,11 @@ impl P<'_> {
                     self.end_of_stmt("after a statement");
                 }
                 self.close(m, ExprStmt);
+            }
+            _ if attributed => {
+                // attributes with no statement after them
+                self.expected("a statement after the attributes");
+                self.close(m, Error);
             }
             _ => self.abandon(m),
         }

@@ -1,0 +1,32 @@
+//~ exit 3
+// A trait's logic member with `Prop` parameters, called with them left
+// to infer: from the proof arguments, or, in a `needs` entry, from the
+// proposition that entry wants (`elab.hole`). A generic logic fn's body
+// may leave a proof to find.
+pub trait Assure {
+    logic fn bound(p: Prop) -> Prop;
+    logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q));
+    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> !;
+}
+pub struct Proved {}
+impl Assure for Proved {
+    logic fn bound(p: Prop) -> Prop { p }
+    logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q)) {
+        h(b)
+    }
+    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! { match h(b) {} }
+}
+logic fn widen<A: Assure, p: Prop>(b: @(A::bound(p))) -> @(A::bound(p || false)) {
+    A::weaken(b, prove!(p ==> (p || false)))
+}
+fn stop<A: Assure>(b: @(A::bound(1 == 2))) -> ! { A::fail(b, prove!(!(1 == 2))) }
+logic fn small(a: Nat) -> Prop { a < 10 }
+logic fn tiny(a: Nat) -> Prop { a < 10 }
+fn inner<A: Assure>(x: u32) -> u32 needs(b: @(A::bound(tiny(x)))) { x }
+fn outer<A: Assure>(x: u32) -> u32 needs(b: @(A::bound(small(x)))) {
+    let e1 = prove!(small(x) === unfold!(small(x)));
+    let e2 = prove!(tiny(x) === unfold!(tiny(x)));
+    inner<A>(x) # {b: A::weaken(b, _)}
+}
+// Checked, not called: a caller outside `Proved` cannot open its `bound`.
+fn main() -> u32 { 3 }

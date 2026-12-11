@@ -1,10 +1,29 @@
 // An iterator states the permission required to take a step.
 use std::option::Option;
+use std::logical::ModelOf;
 
+// The trait `for` steps through (`gen.std.iter`, `ops.for.iter`,
+// `ops.for.place`, RFC 0040). `step` states what one call of `next` does,
+// over models: the iterator before, what `next` returned, and the iterator
+// after. `within(origin, now)` states what stays true of the iterator from
+// where a loop started it; its two laws tie it to `step`, so a loop knows
+// `within(start, it)` at every step (`gen.std.iter.within`, RFC 0041). An
+// implementation may restate these signatures with its own `step` and
+// `within` written out, and a call that selects it sees them
+// (`gen.trait.contract.restate`).
+#[attr(Lang { item: "iterator" })]
 pub trait Iterator {
     type Item;
     type Needs;
-    fn next(&mut self) -> Option<Self::Item> needs(&Self::Needs);
+    logic fn step(before: ModelOf<Self>, item: ModelOf<Option<Self::Item>>, after: ModelOf<Self>) -> Prop;
+    logic fn within(origin: ModelOf<Self>, now: ModelOf<Self>) -> Prop;
+    logic fn within_start(o: ModelOf<Self>) -> @(Self::within(o, o));
+    logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<Self::Item>>,
+        a: ModelOf<Self>, w: @(Self::within(o, b)), s: @(Self::step(b, item, a)))
+        -> @(Self::within(o, a));
+    fn next(&mut self) -> (item: Option<Self::Item>)
+        needs(&Self::Needs)
+        gives(@(Self::step(self, item, final!(self))));
 }
 
 pub trait Consume {

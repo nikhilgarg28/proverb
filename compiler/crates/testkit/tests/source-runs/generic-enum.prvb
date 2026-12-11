@@ -1,0 +1,16 @@
+// A generic enum and a generic function over it.
+enum Maybe<T> { Nothing, Just(T) }
+
+fn or_else<T>(m: Maybe<T>, d: T) -> T {
+    match m {
+        Maybe::Nothing => d,
+        Maybe::Just(x) => x,
+    }
+}
+
+fn main() -> u32 {
+    let a = or_else(Maybe::Just(21u32), 1u32);
+    let b: Maybe<u32> = Maybe::Nothing;
+    let c = or_else(b, a);
+    c
+}

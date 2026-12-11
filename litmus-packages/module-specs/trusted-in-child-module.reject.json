@@ -1,0 +1,16 @@
+{
+  "question": "Is a trusted function rejected when a child module of an implementation writes it?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn zero() -> (r: u32) gives(@(r === 0));\n}\nimpl mod m {\n    mod h { pub(super) trusted \"believe me\" fn z() -> (r: u32) gives(@(r === 0)) { 0 } }\n    fn zero() -> (r: u32) gives(@(r === 0)) { h::z() }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "declare the trusted function `z` in the spec"
+  }
+}

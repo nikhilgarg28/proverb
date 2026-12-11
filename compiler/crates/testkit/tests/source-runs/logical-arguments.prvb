@@ -1,0 +1,11 @@
+//~ exit 7
+// A call of a fn with a generic logical parameter leaves it out: the
+// call finds it from its proof argument's proposition.
+fn keep<q: Prop>(b: @q, x: u32) -> u32 { x }
+
+fn pass<p: Prop>(h: @p, x: u32) -> u32 { keep(h, x) }
+
+fn main() -> u32 {
+    let h: @(true) = prove!(true);
+    pass(h, 7)
+}

@@ -1,0 +1,15 @@
+use std::perm::{Asset, Deed};
+logic fn from_contract<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
+    needs(deed: &mut Deed<R>(key, R::empty())) {
+    Deed<R>::validate(&deed)
+}
+logic fn pass_through<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
+    needs(&mut Deed<R>(key, R::empty())) {
+    from_contract<R, key>()
+}
+fn main() -> u32 {
+    let (key, mut deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let validity = pass_through<Piece, key>();
+    let afterwards = Deed<Piece>::validate(&deed);
+    42
+}

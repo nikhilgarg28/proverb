@@ -1,0 +1,46 @@
+pub trait Assurance {
+    type Token: ?Discard;
+    type Bound<p: Prop>;
+}
+
+pub struct Proved {}
+
+impl Assurance for Proved {
+    type Token = ();
+    type Bound<p: Prop> = @p;
+}
+
+// accepted: the index term is a proposition over the parameters
+fn direct<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x < 10}>) { x }
+
+// rejected: the index term is a number, not a proposition
+fn number<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x}>) { x }
+
+// rejected: `Token` takes no index terms
+fn token<A: Assurance>(x: u32) -> u32 needs(&A::Token<{x < 10}>) { x }
+
+// rejected: `Bound` takes one index term
+fn two<A: Assurance>(x: u32) -> u32 needs(bound: A::Bound<{x < 10}, {x < 5}>) { x }
+
+// rejected: `Token` takes no index terms
+fn param<A: Assurance>(t: &A::Token<{true}>) {}
+
+// accepted: a logical parameter is a proposition
+fn param_prop<A: Assurance, p: Prop>(x: u32) -> u32 needs(bound: A::Bound<{p}>) { x }
+
+// rejected: `n` is a number
+fn param_number<A: Assurance, n: Nat>(x: u32) -> u32 needs(bound: A::Bound<{n}>) { x }
+
+pub trait Own {
+    type Bound<p: Prop>;
+    // accepted: a bare name, in the trait that declares the member
+    fn bare<p: Prop>(b: Self::Bound<p>);
+    // rejected: `n` is a number
+    fn bare_number<n: Nat>(b: Self::Bound<n>);
+}
+
+// a logical parameter is a value of its type in logical code
+logic fn nat_param<n: Nat>() -> Nat { n + 1 }
+logic fn wrong_param<n: Nat>() -> Prop { n }
+
+fn main() {}

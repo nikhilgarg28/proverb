@@ -1,12 +1,10 @@
 logic fn reflexive(n: Nat) -> @(n === n) { _ }
 logic fn impossible(n: Nat) -> @(n === n + 1) { _ }
 logic fn value_hole(n: Nat) -> Nat { _ }
-logic fn discarded_result(n: Nat) -> Nat { n; }
 fn ratio(a: u32, b: u32) -> u32 { a / b }
 
 fn unpromised(n: u32) { prove(n === 0); }
 
-logic fn wrong_generic<A: Logical + Copy>(value: A) -> A { 42 }
 logic fn mixed_arguments<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }
 logic fn model(n: Nat) -> Nat { n }
 fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); 7 }

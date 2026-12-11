@@ -1,0 +1,16 @@
+//~ question: Is `unreachable(_)` rejected in a logic fn arm the facts do not rule out?
+//~ spec: logic.unreachable.logic
+//~ rfc: 0055
+
+#[derive(Logical)]
+pub enum Stack {
+    Empty,
+    Push(Nat, Stack),
+}
+
+pub logic fn top(s: Stack) -> Nat {
+    match s {
+        Stack::Empty => unreachable(_), //~ error[P0312]: cannot prove False
+        Stack::Push(x, _) => x,
+    }
+}

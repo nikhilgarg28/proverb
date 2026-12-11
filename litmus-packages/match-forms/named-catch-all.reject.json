@@ -1,0 +1,16 @@
+{
+  "question": "Is a name on an arm whose pattern cannot fail rejected?",
+  "spec": [
+    "ops.match.named"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(m: Option<u32>) -> u32 {\n    match m {\n        Some(x) => x,\n        h: _ => 0,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "this arm's pattern cannot fail"
+  }
+}

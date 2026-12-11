@@ -31,6 +31,8 @@ inductive SelectionError where
   | unknown (option : Atom)
   | badPlacement
   | invalidTest
+  /-- `cfg.placement` (RFC 0050 C1′): a gate inside a signature -/
+  | signatureGate
   deriving BEq, Repr, Lean.FromJson, Lean.ToJson
 
 /-- Traverse every operand before evaluating the Boolean operation. In
@@ -43,11 +45,17 @@ def evaluate (c : Configuration) : Predicate → Except SelectionError Bool
   | .all ps => (·.all id) <$> ps.mapM (evaluate c)
   | .any ps => (·.any id) <$> ps.mapM (evaluate c)
 
+/-- Whether a test is ignored: `#[test]`, `#[test(ignore)]` or
+`#[test(ignore = "reason")]` (`test.selection`). -/
+inductive Ignore where
+  | no
+  | yes (reason : Option String)
+  deriving BEq, Repr, Inhabited
+
 inductive Attribute where
   | cfg (condition : Predicate)
   | cfgAttr (condition : Predicate) (attrs : List Attribute)
-  | test
-  | ignore (reason : Option String)
+  | test (ignore : Ignore)
   | path (file : String)
   deriving BEq, Repr, Inhabited
 
@@ -59,15 +67,34 @@ inductive Position where
   | logicalFunction
   | foreignFunction
   | item
+  /-- a field of a declaration -/
   | field
   | variant
   | parameter
+  | genericParameter
+  | traitMember
+  /-- an element of a tuple or function type outside a body -/
+  | typeElement
+  /-- a field of a struct literal, in a body -/
+  | literalField
   | statement
   | expression
   | patternField
   | matchArm
   | contract
   deriving BEq, Repr
+
+/-- The positions inside a signature, where configuration cannot gate:
+a declaration that is selected is the one written. -/
+def Position.inSignature : Position → Bool
+  | .field | .variant | .parameter | .genericParameter | .traitMember | .typeElement => true
+  | _ => false
+
+/-- Whether an attribute is or supplies a `cfg`, whatever its condition. -/
+def Attribute.gates : Attribute → Bool
+  | .cfg _ => true
+  | .cfgAttr _ attrs => attrs.attach.any fun ⟨a, _⟩ => a.gates
+  | _ => false
 
 structure FunctionShape where
   genericParameters : Nat := 0
@@ -76,7 +103,7 @@ structure FunctionShape where
   terminates : Bool := false
   deriving Repr
 
-/-- Expand attributes in source order. Walk nested cfg_attr even when it
+/-- Expand attributes in source order. Walk a nested `cfg_attr` even when it
 contributes no attributes, so disabled forms cannot hide invalid predicates. -/
 def expand (c : Configuration) : Attribute → Except SelectionError (List Attribute)
   | .cfg p => do
@@ -95,12 +122,15 @@ structure Selection where
 
 def selectAttributes (c : Configuration) (pos : Position) (attrs : List Attribute) :
     Except SelectionError Selection := do
+  let written := attrs
   let attrs := (← attrs.mapM (expand c)).flatten
+  if pos.inSignature && written.any (·.gates) then
+    throw .signatureGate
   if pos == .contract && attrs.any (fun a => match a with | .cfg _ => true | _ => false) then
     throw .badPlacement
   let flags ← attrs.mapM fun a => match a with
     | .cfg p => evaluate c p
-    | .test => evaluate c (.atom (.flag "test"))
+    | .test _ => evaluate c (.atom (.flag "test"))
     | _ => pure true
   return ⟨attrs, flags.all id⟩
 
@@ -113,7 +143,7 @@ def selectSlot (optional : Bool) (included : Bool) : Except SelectionError Bool 
 marker implies cfg(test) before this judgment; private tests are discoverable. -/
 def discoverTest (pos : Position) (shape : FunctionShape) (selected : Selection) :
     Except SelectionError Bool :=
-  if !selected.included || !selected.attrs.contains .test then .ok false
+  if !selected.included || !selected.attrs.any (· matches .test _) then .ok false
   else if pos == .function && shape.genericParameters == 0 &&
       shape.ordinaryParameters == 0 && !shape.needsHarnessInput && shape.terminates then .ok true
   else .error .invalidTest

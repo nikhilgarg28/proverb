@@ -1,5 +1,5 @@
-core-semantics/resource-empty.accept.prvb: P0105 P0105 P0105 P0105 P0105 True P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
-core-semantics/resource-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
+core-semantics/charter-empty.accept.prvb: P0105 P0105 P0105 P0105 P0105 True P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
+core-semantics/charter-no-valid-value.reject.prvb: P0105 P0105 P0105 P0105 P0105 False P0105 P0105 join P0105 P0105 P0105 P0105 empty P0105 P0105 valid
 fn-closure/closure-needs-kept.reject.prvb: Io
 fn-closure/for-filter-captures-ref.accept.prvb: User Id
 gen-trait/interface-keyword.reject.prvb: P0017
@@ -45,9 +45,10 @@ ops-assert/assert-is-ordinary-code.accept.prvb: abort
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-try/try-past-linear.reject.prvb: Error step redeem
-ops-union/union-known-variant.accept.prvb: Empty Full
+ops-union/union-known-variant.accept.prvb: Full Empty
 ops-union/union-unknown-variant.reject.prvb: Full
-ops-using/using-token-ended.reject.prvb: end
+ops-using/using-deed-ended.reject.prvb: end
+perm-record/struct-with-indices.reject.prvb: P0017
 types-class/class-after-colon.reject.prvb: P0017
 types-class/use-handle-after-remove.reject.prvb: ArenaId Arena
 values-alias/alias-per-iteration.accept.prvb: Cell

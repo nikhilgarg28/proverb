@@ -1,0 +1,28 @@
+error[P0010]: a struct with no fields is written `struct Name {}`
+ --> tuple-structs.prvb:1:13
+  |
+1 | struct Empty();
+  |             ^^ an empty list of fields
+
+error[P0010]: a tuple struct has no body in braces
+ --> tuple-structs.prvb:2:24
+  |
+2 | struct Both(u16, bool) { x: u32 }
+  |                        ^ a body after the positional fields
+help: end the declaration with `;`, or give every field a name in braces and no list
+
+error[P0010]: expected `;` after the tuple struct's fields, found `fn`
+ --> tuple-structs.prvb:3:23
+  |
+3 | struct Open(u16, bool)
+  |                       ^ `;` belongs here
+help: add `;`
+  |
+3 | struct Open(u16, bool);
+
+error[P0010]: `..` appears at most once in a pattern
+ --> tuple-structs.prvb:4:30
+  |
+4 | fn f(p: P) { let P(a, .., b, ..) = p; }
+  |                              ^^ a second `..`
+

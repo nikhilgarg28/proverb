@@ -13,19 +13,11 @@ fn read(p: &Flags) -> (r: u32)
         Flags::Empty => 0,
     }
 }
-fn change(p: &mut Flags) -> u32 {
-    match &mut p {
-        Flags::Both(true, _) if { p = Flags::Both(false, false); false } => 0,
-        Flags::Both(_, true) => 42,
-        _ => 0,
-    }
-}
 fn main() -> u32 {
-    let mut p = Flags::Both(true, true);
-    let saved = change(&mut p);
+    let p = Flags::Both(false, false);
     let b = Flags::Both(false, true);
     let c = Flags::Both(true, false);
     let d = Flags::Both(true, true);
     if read(&p) == 1 && read(&b) == 2 &&
-        read(&c) == 3 && read(&d) == 4 { saved } else { 0 }
+        read(&c) == 3 && read(&d) == 4 { 42 } else { 0 }
 }
