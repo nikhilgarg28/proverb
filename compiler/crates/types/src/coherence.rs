@@ -32,6 +32,11 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Prop => ("Prop".into(), vec![]),
         Kind::Proof => ("@".into(), vec![]),
         Kind::Arrow(a, b) => ("arrow".into(), vec![a, b]),
+        Kind::FnPtr(l, r, ext) => (
+            format!("fn:{ext}"),
+            (0..i.len(l)).map(|n| i.at(l, n)).chain([r]).collect(),
+        ),
+        Kind::Lent(t, m) => (format!("lent:{m}"), vec![t]),
         Kind::Std(s, l) => (
             format!("std:{s:?}"),
             (0..i.len(l)).map(|n| i.at(l, n)).collect(),

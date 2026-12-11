@@ -113,6 +113,8 @@ impl Reason<'_> {
             Reason::Plain => format!("`{want}` is expected because of this"),
             Reason::Returns => format!("the function returns `{want}`"),
             Reason::Annotated => format!("annotated as `{want}`"),
+            // a function pointer's parameters have no names
+            Reason::Param("") => format!("the parameter is `{want}`"),
             Reason::Param(name) => format!("the parameter `{name}` is `{want}`"),
             Reason::Field(name) => format!("the field `{name}` is `{want}`"),
             Reason::FirstBranch => format!("the first branch is `{want}`"),
@@ -1109,6 +1111,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let b = self.zonk(b);
                 self.mk(Kind::Arrow(a, b))
             }
+            Kind::FnPtr(l, r, ext) => {
+                let l = each(self, l);
+                let r = self.zonk(r);
+                self.mk(Kind::FnPtr(l, r, ext))
+            }
+            Kind::Lent(t, m) => {
+                let t = self.zonk(t);
+                self.mk(Kind::Lent(t, m))
+            }
             Kind::Adt(id, l) => {
                 let l = each(self, l);
                 self.mk(Kind::Adt(id, l))
@@ -1158,9 +1169,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Associated(_, _, l)
             | Kind::Hidden(l, _)
             | Kind::Trait(_, l) => self.tys.list(l).iter().any(|t| self.occurs(v, *t)),
-            Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) => self.occurs(v, e),
+            Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => {
+                self.occurs(v, e)
+            }
             Kind::Arrow(a, b) | Kind::Equal(a, b) => self.occurs(v, a) || self.occurs(v, b),
-            Kind::Any(l, b) => {
+            Kind::Any(l, b) | Kind::FnPtr(l, b, _) => {
                 self.tys.list(l).iter().any(|t| self.occurs(v, *t)) || self.occurs(v, b)
             }
             _ => false,
@@ -1240,8 +1253,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
                     (0..store.len(l)).any(|i| contains(cx, store.at(l, i)))
                 }
-                Kind::Array(t, _) | Kind::Slice(t) => contains(cx, t),
+                Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => contains(cx, t),
                 Kind::Arrow(a, b) => contains(cx, a) || contains(cx, b),
+                Kind::FnPtr(l, r, _) => {
+                    (0..store.len(l)).any(|i| contains(cx, store.at(l, i))) || contains(cx, r)
+                }
                 _ => false,
             }
         }
@@ -1301,6 +1317,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let a = self.equalities_applied(a);
                 Kind::Arrow(a, self.equalities_applied(b))
             }
+            Kind::FnPtr(l, r, ext) => {
+                let l = each(self, l);
+                Kind::FnPtr(l, self.equalities_applied(r), ext)
+            }
+            Kind::Lent(e, m) => Kind::Lent(self.equalities_applied(e), m),
             _ => return t,
         };
         let out = self.mk(k);
@@ -1378,6 +1399,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Kind::Trait(i, x), Kind::Trait(j, y)) if i == j => self.unify_lists(x, y),
             (Kind::HiddenValue(x), Kind::HiddenValue(y)) => self.unify(x, y),
             (Kind::Equal(x, y), Kind::Equal(z, w)) => self.unify(x, z) && self.unify(y, w),
+            // `fn.pointer.extern`: nothing converts between the two
+            (Kind::FnPtr(x, a, e), Kind::FnPtr(y, b, f)) if e == f => {
+                self.unify_lists(x, y) && self.unify(a, b)
+            }
+            (Kind::Lent(x, m), Kind::Lent(y, n)) if m == n => self.unify(x, y),
             (Kind::Associated(i, m, _), Kind::Associated(j, n, _)) if i == j && m == n => {
                 // Outputs are not injective: never infer a receiver or trait
                 // argument by unifying two associated results backwards.
@@ -1453,6 +1479,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Proof => "@(..)".to_string(),
             Kind::Arrow(a, b) => {
                 format!("{} -> {}", self.show_at(a, level), self.show_at(b, level))
+            }
+            Kind::FnPtr(l, r, ext) => {
+                let ret = match self.kind(r) {
+                    Kind::Tuple(u) if self.tys.list(u).is_empty() => String::new(),
+                    _ => format!(" -> {}", self.show_at(r, level)),
+                };
+                let ext = if ext { "extern " } else { "" };
+                format!("{ext}fn({}){ret}", list(self, l).join(", "))
+            }
+            Kind::Lent(t, m) => {
+                let amp = if m { "&mut " } else { "&" };
+                format!("{amp}{}", self.show_at(t, level))
             }
             Kind::Associated(id, member, l) => {
                 let tr = self.cx.reader.item(id);
@@ -1650,8 +1688,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
                 self.tys.list(l).iter().any(|&t| self.contains_ty(t, part))
             }
-            Kind::Array(e, _) | Kind::Slice(e) => self.contains_ty(e, part),
+            Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => self.contains_ty(e, part),
             Kind::Arrow(a, b) => self.contains_ty(a, part) || self.contains_ty(b, part),
+            Kind::FnPtr(l, r, _) => {
+                self.tys.list(l).iter().any(|&t| self.contains_ty(t, part))
+                    || self.contains_ty(r, part)
+            }
             _ => false,
         }
     }
@@ -2314,6 +2356,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Nat => (10, 0),
             Kind::LogicInt => (11, 0),
             Kind::Prop => (12, 0),
+            Kind::FnPtr(_, _, ext) => (13, ext as u64),
             _ => return None,
         })
     }
@@ -2874,7 +2917,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     comparison_calls.push((node, member, vec![receiver]));
                 }
             } else {
-                let what = if ordered {
+                let what = if matches!(self.kind(self.shallow(ty)), Kind::FnPtr(..)) {
+                    "function pointers are not compared"
+                } else if ordered {
                     "ordering is defined on numbers and characters, and on types that implement `PartialOrd`"
                 } else {
                     "equality is defined on primitive types, and on types that implement `PartialEq`"
@@ -3566,9 +3611,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .list(args)
                     .iter()
                     .any(|&t| escapes(f, t, destination, returning)),
-                Kind::Array(t, _) | Kind::Slice(t) => escapes(f, t, destination, returning),
+                Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => {
+                    escapes(f, t, destination, returning)
+                }
                 Kind::Arrow(a, b) => {
                     escapes(f, a, destination, returning) || escapes(f, b, destination, returning)
+                }
+                Kind::FnPtr(l, r, _) => {
+                    f.tys
+                        .list(l)
+                        .iter()
+                        .any(|&t| escapes(f, t, destination, returning))
+                        || escapes(f, r, destination, returning)
                 }
                 _ => false,
             }
@@ -4419,6 +4473,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::WhileExpr => self.while_expr(n, exp),
             K::ForExpr => self.for_expr(n, exp),
             K::RefExpr if result && self.f.ret_mode != Mode::Val => self.returned_borrow(n, exp),
+            // `[a, b]` where an array is expected: each element where its
+            // element type is expected
+            K::ArrayExpr
+                if let Some(e) = exp
+                    && let Kind::Array(elem, _) = self.kind(self.shallow(e.ty)) =>
+            {
+                let t = self.array_literal(n, Some((elem, e)));
+                self.expect(n, t, Some(e));
+                t
+            }
+            K::PathExpr if self.names_function_pointer(n, exp) => {
+                self.function_pointer(n, exp.expect("expected"))
+            }
             K::Lit => {
                 let t = self.lit(n);
                 self.expect(n, t, exp);
@@ -4640,24 +4707,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let l = self.tys.mk_list(&parts);
                 self.mk(Kind::Tuple(l))
             }
-            K::ArrayExpr => {
-                let elems = exprs(n);
-                let elem = self.fresh(VarKind::Any);
-                let mut first: Option<Span> = None;
-                for e in &elems {
-                    let exp = Exp {
-                        ty: elem,
-                        why: first.map(|s| Why {
-                            file: self.file,
-                            span: s,
-                            reason: Reason::Said("the first element"),
-                        }),
-                    };
-                    self.check(*e, Some(&exp));
-                    first.get_or_insert(e.span());
-                }
-                self.mk(Kind::Array(elem, Some(elems.len() as u64)))
-            }
+            K::ArrayExpr => self.array_literal(n, None),
             K::RepeatExpr => {
                 let parts = exprs(n);
                 let elem = match parts.first() {
@@ -5317,7 +5367,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn call_types(&mut self, n: Node<'r>, f: &FnSig) -> Vec<Ty> {
-        let mut arguments = self.instantiate(f);
         let written = if n.kind() == K::MethodCall {
             n.child(K::GenericArgs)
         } else {
@@ -5329,6 +5378,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             })
         };
+        self.generic_arguments(n, f, written)
+    }
+
+    /// The generic arguments of a use of `f` at `n`: those `written`, and
+    /// fresh ones, or defaults, for the rest.
+    fn generic_arguments(&mut self, n: Node<'r>, f: &FnSig, written: Option<Node<'r>>) -> Vec<Ty> {
+        let mut arguments = self.instantiate(f);
         let Some(written) = written else {
             self.call_defaults(n, f, &mut arguments, 0);
             return arguments;
@@ -5441,8 +5497,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
                     tys.list(l).iter().any(|&t| occurs(tys, t, i))
                 }
-                Kind::Array(e, _) | Kind::Slice(e) => occurs(tys, e, i),
+                Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => occurs(tys, e, i),
                 Kind::Arrow(a, b) => occurs(tys, a, i) || occurs(tys, b, i),
+                Kind::FnPtr(l, r, _) => {
+                    tys.list(l).iter().any(|&t| occurs(tys, t, i)) || occurs(tys, r, i)
+                }
                 _ => false,
             }
         }
@@ -6111,6 +6170,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return f;
         }
+        if let Kind::FnPtr(params, ret, ext) = self.kind(self.shallow(t)) {
+            return self.call_pointer(callee, at, args, (params, ret, ext));
+        }
         if matches!(
             self.tys.kind(t),
             Kind::Int(_)
@@ -6573,11 +6635,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) {
         let mut d = Diagnostic::new(
             codes::WRONG_MODE,
-            format!(
-                "`{fname}` takes `{pname}` {}, and the argument is passed {}",
-                mode.written(),
-                written.written()
-            ),
+            if pname.is_empty() {
+                format!(
+                    "`{fname}` takes this argument {}, and it is passed {}",
+                    mode.written(),
+                    written.written()
+                )
+            } else {
+                format!(
+                    "`{fname}` takes `{pname}` {}, and the argument is passed {}",
+                    mode.written(),
+                    written.written()
+                )
+            },
             arg.span(),
             format!("passed {}", written.written()),
         );
@@ -7645,6 +7715,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // logical values are compared in the logic, not at run time
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
+            // function pointers are not compared (`fn.pointer.limits`)
+            Kind::FnPtr(..) | Kind::Lent(..) => false,
             // a trait value implements no comparison (`gen.any.no-impl`)
             Kind::Any(..)
             | Kind::Hidden(..)
@@ -8605,12 +8677,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.open_names(p, out);
                 }
             }
-            Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) => self.open_names(e, out),
+            Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => {
+                self.open_names(e, out)
+            }
             Kind::Arrow(a, b) | Kind::Equal(a, b) => {
                 self.open_names(a, out);
                 self.open_names(b, out);
             }
-            Kind::Any(l, b) => {
+            Kind::Any(l, b) | Kind::FnPtr(l, b, _) => {
                 for p in list(self, l) {
                     self.open_names(p, out);
                 }
@@ -9751,6 +9825,212 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return;
         }
+    }
+
+    /// `[a, b, ..]`: its elements of one type, the expected element type
+    /// when an array is expected.
+    fn array_literal(&mut self, n: Node<'r>, expected: Option<(Ty, &Exp<'r>)>) -> Ty {
+        let elems = exprs(n);
+        let elem = match expected {
+            Some((elem, _)) => elem,
+            None => self.fresh(VarKind::Any),
+        };
+        let mut first: Option<Span> = None;
+        for e in &elems {
+            let why = match (first, expected) {
+                (Some(s), None) => Some(Why {
+                    file: self.file,
+                    span: s,
+                    reason: Reason::Said("the first element"),
+                }),
+                (_, Some((_, whole))) => whole.why.clone(),
+                (None, None) => None,
+            };
+            let exp = Exp { ty: elem, why };
+            self.check(*e, Some(&exp));
+            first.get_or_insert(e.span());
+        }
+        self.mk(Kind::Array(elem, Some(elems.len() as u64)))
+    }
+
+    /// Whether `n` names a function where a function pointer is expected
+    /// (`fn.pointer.from`).
+    fn names_function_pointer(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> bool {
+        let Some(exp) = exp else {
+            return false;
+        };
+        let t = self.shallow(exp.ty);
+        if !matches!(self.kind(t), Kind::FnPtr(..)) {
+            return false;
+        }
+        let Some(last) = last_segment(n) else {
+            return false;
+        };
+        matches!(
+            self.cx.reader.def(self.file, last.index()),
+            Some(Def::Item(id)) if self.cx.sigs.fn_of_item.contains_key(&id)
+        )
+    }
+
+    /// The name of a function where a function pointer is expected: its
+    /// address, at the type its signature gives (`fn.pointer.from`,
+    /// `fn.pointer.extern`, `trust.abi.pointer`).
+    fn function_pointer(&mut self, n: Node<'r>, exp: &Exp<'r>) -> Ty {
+        let last = last_segment(n).expect("a named function");
+        let Some(Def::Item(id)) = self.cx.reader.def(self.file, last.index()) else {
+            return self.unknown();
+        };
+        let sigs = self.cx.sigs;
+        let fid = sigs.fn_of_item[&id];
+        let f = &sigs.fns[fid.0 as usize];
+        let Kind::FnPtr(_, _, ext) = self.kind(self.shallow(exp.ty)) else {
+            return self.unknown();
+        };
+        let decl = self.cx.reader.node(f.file, f.node);
+        let foreign = decl.child(K::Extern).is_some();
+        if foreign != ext {
+            let d = if ext {
+                Diagnostic::new(
+                    codes::MISMATCH,
+                    format!("`{}` is an ordinary function, and an ordinary function is not an extern function pointer", f.name),
+                    last.span(),
+                    "an ordinary function",
+                )
+                .note("C calls a callback with the C ABI, so a callback is an `extern fn`")
+                .help("pass an `extern fn` that calls this function")
+            } else {
+                Diagnostic::new(
+                    codes::MISMATCH,
+                    format!("`{}` is an extern function, and the pointer expected here is not", f.name),
+                    last.span(),
+                    "an extern function",
+                )
+                .note("`extern fn(..)` and `fn(..)` are different types, and nothing converts between them")
+                .help("expect an `extern fn(..)` here")
+            };
+            let d = self.point(d, f.file, f.name_span, "declared here".to_string());
+            self.report(d);
+            return self.error_ty();
+        }
+        let why = if f.logic {
+            Some("is a logic function")
+        } else if f.owner.is_some() || f.trait_owner.is_some() {
+            Some("is a member, and only a function declared on its own gives an address here")
+        } else if decl.child(K::Needs).is_some() {
+            Some("has a needs block")
+        } else if decl.child(K::Gives).is_some() {
+            Some("has a gives block")
+        } else if f.ret_mode != Mode::Val {
+            Some("returns a place, not a value")
+        } else if f.generics.iter().any(|g| g.kind != GenericKind::Type) {
+            Some("has a logical or const parameter, which a pointer cannot leave open")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            let d = Diagnostic::new(
+                codes::FN_POINTER,
+                format!("`{}` {why}, so it has no function pointer", f.name),
+                last.span(),
+                "its address is taken here",
+            )
+            .note("a function pointer has no contract, so a call through it could not meet one")
+            .help("pass a function with no contract, or call this one directly");
+            let d = self.point(d, f.file, f.name_span, "declared here".to_string());
+            self.report(d);
+            return self.error_ty();
+        }
+        // `gen.any.fn-address`
+        self.function_address(n);
+        let targs = self.generic_arguments(n, f, crate::items::last_args(n));
+        let mut params = Vec::with_capacity(f.params.len());
+        for p in &f.params {
+            let ty = self.tys.subst(p.ty, &targs);
+            params.push(match p.mode {
+                Mode::Val => ty,
+                Mode::Shr => self.mk(Kind::Lent(ty, false)),
+                Mode::Mut => self.mk(Kind::Lent(ty, true)),
+            });
+        }
+        let l = self.tys.mk_list(&params);
+        let ret = self.tys.subst(f.ret, &targs);
+        let t = self.mk(Kind::FnPtr(l, ret, ext));
+        self.expect(n, t, Some(exp));
+        // the use's generic arguments and what meets their bounds, for
+        // the stages after this one, as for a call
+        self.calls.push((n.index(), fid, targs));
+        t
+    }
+
+    /// `f(a1, .., an)` through a function pointer (`fn.pointer.call`): the
+    /// arguments at the parameters' types and modes, and the result.
+    fn call_pointer(
+        &mut self,
+        callee: Node<'r>,
+        at: Node<'r>,
+        args: &[Node<'r>],
+        (params, ret, ext): (List, Ty, bool),
+    ) -> Ty {
+        if self.logic {
+            self.report(
+                Diagnostic::new(
+                    codes::NO_OPERATOR,
+                    "a function pointer is not called in logical code",
+                    callee.span(),
+                    "called here",
+                )
+                .note("a function pointer has no contract and no model, so the logic knows nothing of what it returns"),
+            );
+            self.unchecked_args(args);
+            return self.error_ty();
+        }
+        // `trust.abi.call`
+        if ext
+            && self
+                .cx
+                .reader
+                .node(self.f.file, self.f.node)
+                .child(K::TrustedNote)
+                .is_none()
+        {
+            self.report(
+                Diagnostic::new(
+                    codes::UNTRUSTED_FOREIGN,
+                    "a C function is called through an `extern fn` pointer outside a trusted function",
+                    callee.span(),
+                    "called here",
+                )
+                .note("Proverb cannot check what C code does; a trusted function says why the call keeps its contract")
+                .help("call it inside a function declared `trusted \"..\"`"),
+            );
+        }
+        let params = self.tys.list(params).to_vec();
+        let name = at.text(self.text).to_string();
+        if args.len() != params.len() {
+            let given = args.len();
+            self.report(Diagnostic::new(
+                codes::WRONG_COUNT,
+                format!(
+                    "`{name}` takes {} argument{}, and {given} {} given",
+                    params.len(),
+                    if params.len() == 1 { "" } else { "s" },
+                    if given == 1 { "is" } else { "are" }
+                ),
+                callee.span(),
+                format!("{given} given"),
+            ));
+        }
+        let span = callee.span();
+        for (&a, &p) in args.iter().zip(&params) {
+            let (mode, ty) = match self.kind(p) {
+                Kind::Lent(t, true) => (Mode::Mut, t),
+                Kind::Lent(t, false) => (Mode::Shr, t),
+                _ => (Mode::Val, p),
+            };
+            self.check_parameter_argument(a, &name, ("", mode, ty, span, self.file));
+        }
+        self.unchecked_args(args.get(params.len()..).unwrap_or_default());
+        ret
     }
 
     /// The destructure that introduced `t`, when `t` is exactly such a
