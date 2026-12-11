@@ -882,6 +882,19 @@ impl<'a> Emit<'a> {
                     indices: Vec::new(),
                 }
             }
+            // a tuple's model is the tuple of its components' models
+            // (`types.logical.model.structural`)
+            Kind::Tuple(l) if !self.view.list(l).is_empty() => {
+                let parts = self.view.list(l).to_vec();
+                let mut models = Vec::with_capacity(parts.len());
+                for p in parts {
+                    models.push(match self.model_ty(at, p)? {
+                        Some(m) => m,
+                        None => self.ty(at, p)?,
+                    });
+                }
+                t::Ty::Tuple(models)
+            }
             // a model is its own model
             Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),
             // a parameter's, a projection's and a run-time struct's or

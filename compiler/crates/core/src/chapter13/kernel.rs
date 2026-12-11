@@ -2154,6 +2154,29 @@ impl<'p> Kernel<'p> {
                 },
                 u => self.model_of_ty_fuel(fuel - 1, &u),
             },
+            // a tuple's is the tuple of its components' models, each a
+            // component's snapshot type where it has no model of its own;
+            // none where no component has one, the tuple then being seen by
+            // its snapshot type
+            Ty::Tuple { elems } if fuel > 0 => {
+                let ms: Vec<Option<Tm>> = elems
+                    .iter()
+                    .map(|u| self.model_of_ty_fuel(fuel - 1, u))
+                    .collect();
+                if ms.iter().all(Option::is_none) {
+                    return None;
+                }
+                let parts = elems
+                    .iter()
+                    .zip(ms)
+                    .map(|(u, m)| Shape::Scalar {
+                        r#type: Box::new(m.unwrap_or_else(|| self.image(u))),
+                    })
+                    .collect();
+                Some(Tm::ShapeTy {
+                    s: positional("()", parts),
+                })
+            }
             _ => None,
         }
     }
@@ -3379,6 +3402,55 @@ fn lower(
                 &lower(inds, l, names, bound, r)?,
                 &arms,
                 lower(inds, l, names, bound, t)?,
+            )?
+        }
+        // a tuple's model (`model_of_ty`): the tuple of its components'
+        // models, a component whose model type is its snapshot type kept
+        // as it is
+        Tm::Model { t: inner, r } if matches!(&**r, Tm::ShapeTy { s: Shape::Record { .. } }) => {
+            let Tm::ShapeTy {
+                s: s @ Shape::Record { fields, .. },
+            } = &**r
+            else {
+                unreachable!()
+            };
+            let Shape::Record { fields: sources, .. } = shape_of(l, bound, inner)? else {
+                return Err("the model of a tuple of a value that is not a tuple".into());
+            };
+            if sources.len() != fields.len() {
+                return Err("the model of a tuple with another number of components".into());
+            }
+            let mut values = Vec::with_capacity(fields.len());
+            for ((f, r), (_, source)) in fields.iter().zip(&sources) {
+                let Shape::Scalar { r#type } = r else {
+                    return Err("a tuple model component that is not a type".into());
+                };
+                let field = Tm::Field {
+                    t: inner.clone(),
+                    f: f.clone(),
+                };
+                values.push(
+                    if lower_shape(inds, l, names, bound, source)?
+                        == lower(inds, l, names, bound, r#type)?
+                    {
+                        field
+                    } else {
+                        Tm::Model {
+                            t: Box::new(field),
+                            r: r#type.clone(),
+                        }
+                    },
+                );
+            }
+            lower(
+                inds,
+                l,
+                names,
+                bound,
+                &Tm::Record {
+                    s: s.clone(),
+                    values,
+                },
             )?
         }
         Tm::Model { t: inner, r } => {

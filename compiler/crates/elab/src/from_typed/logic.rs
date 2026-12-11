@@ -437,7 +437,7 @@ impl Types<'_> {
             t::Ty::Bool => Sort::Bool,
             t::Ty::Prop => Sort::Prop,
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } => Sort::Other(ty),
-            t::Ty::Tuple(ts) if ts.is_empty() => Sort::Other(ty),
+            t::Ty::Tuple(_) => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -478,6 +478,22 @@ impl Types<'_> {
                 x: self.model_var(n),
             }),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(k::unit_ty()),
+            // a tuple of models, as Core's model of a tuple
+            // (`Kernel::model_of_ty`): the positional record of its
+            // components' models
+            t::Ty::Tuple(ts) => {
+                let parts = ts
+                    .iter()
+                    .map(|u| {
+                        Ok(c::Shape::Scalar {
+                            r#type: Box::new(self.model_type(node, *u)?),
+                        })
+                    })
+                    .collect::<R<Vec<_>>>()?;
+                Ok(c::Tm::ShapeTy {
+                    s: k::positional("()", parts),
+                })
+            }
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
             t::Ty::Arrow { param, ret } => Ok(pi(
                 self.logical_type(node, *param)?,
@@ -2173,6 +2189,11 @@ impl Types<'_> {
                 },
                 at,
             ),
+            // a tuple's model is its components' (`Kernel::model_of_ty`)
+            t::Ty::Tuple(ts) if !ts.is_empty() => c::Tm::Model {
+                t: Box::new(at),
+                r: Box::new(self.model_type(node, ty)?),
+            },
             t::Ty::Adt { path, .. } if self.env.models.contains_key(self.d.path_of(*path)) => {
                 c::Tm::Model {
                     t: Box::new(at),
