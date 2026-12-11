@@ -16,7 +16,9 @@ impl Place {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
             Place::Loc { x } | Place::Stat { x } => p(x),
-            Place::Field { p: q, .. } | Place::Payload { p: q, .. } => q.mentions(p),
+            Place::Field { p: q, .. }
+            | Place::Payload { p: q, .. }
+            | Place::AnyPayload { p: q } => q.mentions(p),
             Place::Elem { p: q, index, proof } => {
                 q.mentions(p) || index.mentions(p) || proof.any_var(p)
             }
@@ -85,6 +87,7 @@ impl RVal {
                 elems.iter().any(|o| o.mentions(p))
             }
             RVal::Len { p: q } => q.mentions(p),
+            RVal::AnyMk { logical, o, .. } => terms(logical, p) || o.mentions(p),
         }
     }
 }
@@ -204,6 +207,15 @@ impl Stmt {
                 Stmt::Ret { o, gives } => return o.mentions(p) || largs(gives, p),
                 Stmt::RetPlaces { ps, gives } => {
                     return ps.iter().any(|q| q.mentions(p)) || largs(gives, p);
+                }
+                Stmt::OpenAny { p: q, body, .. } => return q.mentions(p) || body.mentions(p),
+                Stmt::AnyHold {
+                    logical, k, rest, ..
+                } => {
+                    if terms(logical, p) || p(k) {
+                        return true;
+                    }
+                    rest
                 }
                 Stmt::Absurd { t } => return t.any_var(p),
                 Stmt::Abort { k } => return p(k),
