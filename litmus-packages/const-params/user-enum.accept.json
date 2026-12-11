@@ -1,0 +1,13 @@
+{
+  "question": "May a const parameter have an enum type that derives `Literal` and `Structural`?",
+  "spec": [
+    "types.param.const",
+    "types.arg.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Model, PartialEq, Eq, Literal, Structural)]\nenum Level { Off, On(u8) }\nstruct Gate<const L: Level> {}\nfn f(g: Gate<{ Level::On(3) }>) {}\n"
+  }
+}

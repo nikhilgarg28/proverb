@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant expression that depends on a type parameter through `Self` rejected?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Wrap<T> { v: T }\nimpl<T> Wrap<T> {\n    fn size() -> usize {\n        const S: usize = size_of<Self>();\n        S\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a constant expression cannot use the generic parameter `T`"
+  }
+}

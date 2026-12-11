@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0058; every declaration with a const parameter past type checking; constants that call functions
-- **Rules:** `const.expr`, `const.eval`, `const.eval.code`, `const.eval.bounds`, `const.eval.value`, `const.eval.order`, `types.param.const`, `types.param.const.value`, `types.arg.const`, `types.arg.const.same`, `types.arg.const.infer`, `types.array`, `types.array.count`, `gen.const.once`, `gen.impl.const`, `gen.compile.const`, `core.syntax.const`, `core.check.const`
+- **Rules:** `const.expr`, `const.eval`, `const.eval.code`, `const.eval.supplied`, `const.eval.bounds`, `const.eval.value`, `const.eval.order`, `const.use`, `types.param.const`, `types.param.const.value`, `types.arg.const`, `types.arg.const.same`, `types.arg.const.infer`, `types.array`, `types.array.count`, `types.layout.fits`, `gen.const.once`, `gen.impl.const`, `gen.impl.coherence`, `gen.compile.const`, `mod.signature`, `mod.check`, `mod.declaration.complete`, `core.syntax.const`, `core.check.const`
 
 ## Scope
 
@@ -21,13 +21,14 @@ brings both in line with the evaluator built for macros.
 | C2 | May a type contain arithmetic on a const parameter? | (a) no: a const argument is a value or one parameter alone, and a relation is a proposition in `needs`; (b) yes, equal when provably equal; (c) yes, equal when written alike | (a) | Decided (a), 2026-12-11 |
 | C3 | What may a proof know of a constant that a function computed? | (a) its value only, as if the literal were written; (b) its value and what the function's `gives` says, which trusts the evaluator | (a): no new trust, and a `trusted` lemma remains for a user who wants (b) in one place | Decided (a), 2026-12-11 |
 | C4 | What types may a const parameter have? | (a) any type that is `Literal` and `Structural` and mentions no generic parameter; (b) integers, `bool` and `char` only | (a): RFC 0052 defined the two classes for this, and a list would be a special case | Decided (a), 2026-12-11 |
-| C5 | When is a function the compiler cannot run found? | (a) before evaluation, over all the code the constant expression reaches; (b) when an evaluation arrives at it | (a): the verdict does not depend on inputs, and a stuck run is then a compiler defect. Its cost is `untaken-branch.reject` | Open |
+| C5 | When is a function the compiler cannot run found? | (a) before evaluation, over all the code the constant expression reaches; (b) when an evaluation arrives at it | (a): the verdict does not depend on inputs and arrives before the run is paid for. Its cost is `untaken-branch.reject`. A run can still stop on a false `trusted` fact, which is its own error | Open |
 | C6 | How is a declaration with a const parameter compiled as a shared body? | (a) the value is passed as an argument, and no code is selected by it at compile time; (b) such declarations are always specialized | (a): one meaning under both strategies, as `gen.compile` requires | Open |
-| C7 | Where is an instance whose layout is too large for the target rejected? | (a) when the program is compiled, at the concrete use that leads to it, under both strategies; (b) under sharing, when the shared body computes the layout, by ending the process | (a): a development build must not accept what a release build rejects. The same question exists today for type parameters | Open |
+| C7 | Where is a type too large for the target rejected, when its size depends on a parameter? | (a) when the program is compiled, at the use that gives the values, through the declarations those values reach, under both strategies (`types.layout.fits`); (b) under sharing, when the shared body computes the layout, by ending the process; (c) nowhere special: the fit is a fact the declaration states in `needs` | (a): a development build must not accept what a release build rejects, and (c) puts a size proof in most signatures that have an array. The cost of (a) is a walk at uses over per-declaration records, once per instance. The same gap exists today for type parameters | Open |
 | C8 | What bounds does one evaluation have? | (a) those of macro code, per constant expression: ten million steps, 256 MiB, 512 nested calls, with bytes counted as the locals of the calls in progress; (b) other numbers, or a build option | (a) | Open. The owner fixed the definition of a step on 2026-12-10; the definition of bytes is the macros thread's and is not yet confirmed |
 | C9 | If macros adopt staging, is a `comptime` parameter the same kind of binder as a const parameter? | (a) yes, with one stated difference: a function with a `comptime` parameter is always expanded and may select code by it; (b) two unrelated features | (a) | Waits for the owner's choice on macros; blocks nothing in RFC 0058 |
 | C10 | Does the compiler evaluate float arithmetic? | (a) no, a float constant stays a literal; (b) yes | (a), until `floating-point-runtime-semantics` is decided | Open |
 | C11 | Are associated constants of traits part of this RFC? | (a) no; (b) yes, with `T::NAME` as a third form of const argument | (a) | Open |
+| C12 | Do const arguments take part in finding an implementation? | (a) yes: `Tag<1>` and `Tag<2>` may have different implementations, every const parameter of an implementation occurs in its head, and values never add up to a parameter; (b) no, as RFC 0044's chapter says today: an implementation's head may give a const position only a parameter | (a): `impl From<[u8; 4]> for Ipv4` needs it, and RFC 0044's termination argument is unchanged. It changes one sentence of an accepted RFC, which only the owner can do | Open |
 
 ## Log
 
@@ -55,3 +56,40 @@ and nothing else; the evaluator is not trusted.
 
 The owner decided C4 (a): a const parameter may have any type that is
 `Literal` and `Structural` and mentions no generic parameter.
+
+### 2026-12-11, independent review
+
+A fresh session reviewed the draft and found it not ready to propose:
+three high findings and nine medium. The draft was revised for each.
+
+- A shared body's layout arithmetic could wrap for a large const
+  argument, and no rule bounded a type's size. `types.layout.fits` was
+  added and C7 restated with a third option.
+- "The evaluator is not trusted" was incomplete. `const.eval.value` now
+  says the core checks the evaluated value as a constant term, and
+  `const.eval` gives an evaluation that stops on a false `trusted` fact
+  its own error. C5's reason was corrected to match.
+- `mod.signature`, `mod.check`, `mod.declaration.complete` and
+  `gen.impl.coherence` contradicted the draft and were not listed as
+  revised. They are now, with text. RFC 0056 needs two more kinds of
+  recorded dependency.
+- `const.eval.order` now defines what a constant expression needs.
+- Conflicts with RFC 0052 were removed: the type a position requires is
+  unchanged, a `static` is named only to form a handle, `str` and slices
+  are not const parameter types, and `types.static.form` is not widened.
+  The draft's claim that `static SLOT: Slot<u32> = Slot::new(0)` becomes
+  accepted was wrong and was removed.
+- Const arguments choosing implementations contradicts a sentence of RFC
+  0044. It is now decision C12.
+- `const.eval.supplied` was split out of `const.eval.code` and lists
+  `size_of`, `align_of` and `Static<T>::get`.
+- A constant expression may not depend on a generic parameter through
+  the code it reaches (`Self`).
+- Cases that tested two things, or the wrong rule, were rewritten, and
+  missing boundaries added. There are 81.
+
+Not resolved by the revision, and carried in the RFC: the bound on bytes
+depends on the compiler's layout of erased code (C8); whether the
+kernel's `size_of` of an array is the product the layout arithmetic
+computes is to be checked when the core is built; a generic function that
+a constant reaches is compiled twice in a development build.

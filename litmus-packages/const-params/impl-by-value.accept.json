@@ -1,7 +1,8 @@
 {
   "question": "May two implementations of one trait differ only in a const argument?",
   "spec": [
-    "gen.impl.const"
+    "gen.impl.const",
+    "gen.impl.coherence"
   ],
   "rfc": "0058",
   "entry": "app",

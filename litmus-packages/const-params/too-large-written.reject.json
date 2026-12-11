@@ -1,0 +1,16 @@
+{
+  "question": "Is an array type whose written length makes it too large rejected where it is written?",
+  "spec": [
+    "types.layout.fits"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const BIG: usize = usize::MAX / 8 + 2;\nstruct Huge { a: [u64; BIG] }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is too large for the target"
+  }
+}

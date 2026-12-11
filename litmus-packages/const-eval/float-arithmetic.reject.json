@@ -1,7 +1,7 @@
 {
   "question": "Is a constant expression that reaches float arithmetic rejected?",
   "spec": [
-    "const.eval.code"
+    "const.eval.supplied"
   ],
   "rfc": "0058",
   "entry": "app",

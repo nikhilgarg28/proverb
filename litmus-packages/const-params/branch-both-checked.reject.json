@@ -1,7 +1,7 @@
 {
   "question": "Are both sides of a branch on a const parameter checked for every value, though each use takes one?",
   "spec": [
-    "gen.compile.const"
+    "gen.const.once"
   ],
   "rfc": "0058",
   "entry": "app",

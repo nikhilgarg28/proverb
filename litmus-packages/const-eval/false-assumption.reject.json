@@ -1,0 +1,16 @@
+{
+  "question": "Is an evaluation that cannot go on, because a trusted fact is false, a compile error?",
+  "spec": [
+    "const.eval"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trusted \"every index is below four\"\nlogic fn low(i: usize) -> @(i < 4);\n\nfn at(i: usize) -> u8 {\n    let h = low(i);\n    [1u8, 2u8, 3u8, 4u8][i]\n}\nconst V: u8 = at(9);\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "an assumed fact is false"
+  }
+}

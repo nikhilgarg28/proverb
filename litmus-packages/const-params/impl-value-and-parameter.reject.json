@@ -1,7 +1,7 @@
 {
   "question": "Do an implementation for one value and one for every value overlap?",
   "spec": [
-    "gen.impl.const"
+    "gen.impl.coherence"
   ],
   "rfc": "0058",
   "entry": "app",

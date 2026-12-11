@@ -1,0 +1,12 @@
+{
+  "question": "Is the initializer of a `static mut` a constant expression that may call a function?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn start() -> u32 { 7 }\nstatic mut COUNT: u32 = start();\n"
+  }
+}

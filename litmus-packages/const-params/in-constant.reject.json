@@ -1,7 +1,7 @@
 {
   "question": "Is a constant expression that names a const parameter rejected?",
   "spec": [
-    "types.param.const.value"
+    "const.expr"
   ],
   "rfc": "0058",
   "entry": "app",

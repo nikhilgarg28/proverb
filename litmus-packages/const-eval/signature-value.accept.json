@@ -1,0 +1,15 @@
+{
+  "question": "Does a dependent see the value of a constant that another package computes with a private function?",
+  "spec": [
+    "mod.signature",
+    "mod.declaration.complete"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+    "app/src/lib.prvb": "fn f() -> [u8; 8] { dep::zeros() }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+    "dep/src/lib.prvb": "pub const WIDTH: usize = width();\nfn width() -> usize { 8 }\npub fn zeros() -> [u8; WIDTH] { [0u8; WIDTH] }\n"
+  }
+}

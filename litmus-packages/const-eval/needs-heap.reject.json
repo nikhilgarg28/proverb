@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn fresh() -> u32 needs(&mut Heap) { 0 }\nconst X: u32 = fresh();\n"
+    "app/src/lib.prvb": "fn fresh() -> u32 needs(&Heap) { 0 }\nconst X: u32 = fresh();\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

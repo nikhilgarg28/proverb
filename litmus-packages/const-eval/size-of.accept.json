@@ -1,0 +1,12 @@
+{
+  "question": "May a constant expression ask the size and alignment of a type?",
+  "spec": [
+    "const.eval.supplied"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Pair { a: u32, b: u32 }\nconst BYTES: usize = size_of<Pair>() + align_of<Pair>();\n"
+  }
+}

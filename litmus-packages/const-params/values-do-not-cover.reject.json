@@ -1,0 +1,16 @@
+{
+  "question": "Do implementations for every value of a `bool` parameter fail to cover the parameter?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Flag<const B: bool> {}\ntrait Name { fn name(&self) -> u32; }\nimpl Name for Flag<true> { fn name(&self) -> u32 { 1 } }\nimpl Name for Flag<false> { fn name(&self) -> u32 { 0 } }\nfn g<const B: bool>(x: &Flag<B>) -> u32 { x.name() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Flag<B>` does not implement `Name`"
+  }
+}

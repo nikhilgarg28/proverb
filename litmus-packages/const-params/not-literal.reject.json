@@ -1,0 +1,16 @@
+{
+  "question": "Is a const parameter of a type that is `Structural` and not `Literal` rejected?",
+  "spec": [
+    "types.param.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Model, PartialEq, Eq, Structural)]\nstruct P { a: u8 }\nstruct Q<const X: P> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`P` is not `Literal`"
+  }
+}

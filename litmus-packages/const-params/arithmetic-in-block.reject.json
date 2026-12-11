@@ -1,16 +1,17 @@
 {
   "question": "Is a braced const argument that computes with a const parameter rejected?",
   "spec": [
+    "const.expr",
     "types.arg.const"
   ],
   "rfc": "0058",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn id<const N: usize>(a: [u8; N]) -> [u8; N] { a }\n\nfn again<const N: usize>(a: [u8; N + 1]) {\n    let p = id<{ N + 1 }>(a);\n}\n"
+    "app/src/lib.prvb": "fn width<const K: usize>() -> usize { K }\nfn again<const N: usize>() -> usize { width<{ N + 1 }>() }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a const parameter is written alone"
+    "contains": "a constant expression cannot use the const parameter `N`"
   }
 }

@@ -1,0 +1,12 @@
+{
+  "question": "May a constant expression name a static to form a `Static` handle?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "static TABLE: [u32; 4] = [1, 2, 3, 4];\nconst H: Static<[u32; 4]> = TABLE;\n"
+  }
+}
