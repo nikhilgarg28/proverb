@@ -1,0 +1,12 @@
+{
+  "question": "May an implementation implement a trait it declares itself for a public type of the spec?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub struct Id { pub n: u32 }\n}\nimpl mod m {\n    trait Rank { fn rank(&self) -> u32; }\n    impl Rank for Id { fn rank(&self) -> u32 { self.n } }\n}\n"
+  }
+}

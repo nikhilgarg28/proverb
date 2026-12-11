@@ -3434,6 +3434,12 @@ impl super::Env {
         // its name (`mod.names.struct`).
         let mut ctors = BTreeMap::new();
         let mut owners = vec![];
+        // the models these declarations add; the others' are settled
+        let new: BTreeSet<String> = decls
+            .iter()
+            .map(|d| d.path_of(d.path).to_string())
+            .filter(|p| self.models.contains_key(p))
+            .collect();
         for d in decls {
             let tys = Types { env: self, d };
             if let Some(Ok(cs)) = tys.model_ctors() {
@@ -3442,7 +3448,8 @@ impl super::Env {
                 owners.push((path, d));
             }
         }
-        self.models.retain(|p, _| ctors.contains_key(p));
+        self.models
+            .retain(|p, _| !new.contains(p) || ctors.contains_key(p));
         for (p, cs) in &ctors {
             if let Some(a) = self.models.get_mut(p) {
                 a.ctors = cs.clone();
@@ -3498,7 +3505,8 @@ impl super::Env {
             .filter(|p| recursive.contains(*p) || recursive.iter().any(|r| reaches(p, r)))
             .cloned()
             .collect();
-        self.models.retain(|p, _| !bad.contains(p));
+        self.models
+            .retain(|p, _| !new.contains(p) || !bad.contains(p));
         let mut inductives = vec![];
         for (path, d) in owners {
             let Some(a) = self.models.get(&path) else {
@@ -3510,8 +3518,9 @@ impl super::Env {
             }
         }
         self.models
-            .retain(|p, _| inductives.iter().any(|(q, _)| q == p));
-        self.model_inductives = inductives.into_iter().map(|(_, i)| i).collect();
+            .retain(|p, _| !new.contains(p) || inductives.iter().any(|(q, _)| q == p));
+        self.model_inductives
+            .extend(inductives.into_iter().map(|(_, i)| i));
     }
 }
 

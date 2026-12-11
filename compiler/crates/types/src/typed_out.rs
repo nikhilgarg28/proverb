@@ -90,15 +90,18 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
     if let Some(owner) = f.owner {
         return format!("{}::{}", impl_path(resolved, sigs, owner), f.name);
     }
-    // A function declared in a block: its file and node make it unique.
+    // A function declared in a block: its identity tells it apart.
     let file = &resolved.world.file(f.file);
     let module = resolved.world.module(file.module).path.join("::");
-    format!("{module}::{}#{}", f.name, f.node)
+    format!(
+        "{module}::{}#{}",
+        f.name,
+        sigs.identities.mark(f.file, f.node)
+    )
 }
 
 /// An implementation block: inherent ones are named by their type, trait
-/// implementations by their module and their position among the module's
-/// implementation blocks.
+/// implementations by their module and their identity's mark.
 pub fn impl_path(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> String {
     let imp = &sigs.impls[id.0 as usize];
     let file = resolved.world.file(imp.file);
@@ -108,13 +111,10 @@ pub fn impl_path(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
     {
         return item_path(resolved, adt);
     }
-    let position = sigs
-        .impls
-        .iter()
-        .filter(|other| resolved.world.file(other.file).module == file.module)
-        .position(|other| other.file == imp.file && other.node == imp.node)
-        .unwrap_or(0);
-    format!("{module}::impl#{position}")
+    format!(
+        "{module}::impl#{}",
+        sigs.identities.module_mark(imp.file, imp.node)
+    )
 }
 
 /// The typed tree of a runtime function with a checked body, or of one
@@ -1576,9 +1576,7 @@ impl<'a> Emit<'a> {
 
     /// The value of a constant a pattern names (`ops.pat.const`).
     fn constant(&mut self, at: Node<'a>, id: ItemId) -> R<t::Lit> {
-        let reader = crate::items::Reader {
-            resolved: self.resolved,
-        };
+        let reader = crate::items::Reader::new(self.resolved);
         Ok(match crate::check::const_value(&reader, id) {
             Some(ConstValue::Int(v)) => t::Lit::Int(v.to_string()),
             Some(ConstValue::Char(c)) => t::Lit::Char(c as u32),

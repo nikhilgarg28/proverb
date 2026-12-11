@@ -32,14 +32,16 @@ mod logic;
 mod opening;
 mod ranges;
 mod search;
+mod unused;
 
 use ranges::Values;
 pub use search::FactSearch;
+pub use unused::{UNUSED_NEED, unused_entries};
 #[cfg(test)]
 mod tests;
 
 /// A runtime member of a trait, by the path of its declaration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Member {
     pub r#trait: String,
     pub name: String,
@@ -50,14 +52,14 @@ pub struct Member {
 }
 
 /// A struct's fields in declaration order, with whether each is logical.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StructFields {
     pub fields: Vec<(String, bool)>,
 }
 
 /// What elaborating one declaration may know of the others: built once
 /// from their headers before any body is elaborated, and frozen.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Env {
     /// The width of `usize` and `isize` on the target.
     pub pointer_width: u32,
@@ -118,6 +120,9 @@ pub struct Env {
     /// Each logic fn's type parameters with their bounds' traits, in
     /// order, by its path: what a call passes before its arguments.
     pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    /// Each trait's associated types, by its path: what a `where` bound
+    /// naming it hides (`gen.trait.where`).
+    pub trait_assocs: BTreeMap<String, Vec<String>>,
 }
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
@@ -125,7 +130,7 @@ pub struct Env {
 /// parameters and its associated types (named as Core names a bound's,
 /// `Self::I::N`), with one field per member, its type a function type
 /// over those.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Interface {
     pub name: String,
     pub params: Vec<String>,
@@ -146,7 +151,7 @@ pub struct Interface {
 /// parameters, in its interface: an implementation meets it at its own
 /// receiver and arguments, and its witness carries the witness that meets
 /// it, so a bound `T: I` carries it too (logged design, agent 3).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Where {
     /// The model of `X` and of `J`'s arguments, over the interface's
     /// parameters.
@@ -191,7 +196,7 @@ impl Interface {
 /// A logical struct or enum (`core.decl.inductive`): its type parameters
 /// and, per constructor (`mk` for a struct, else each variant), its fields
 /// in order with their types, which name the parameters as variables.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicalAdt {
     /// The inductive type's name: the declaration's path for a logical
     /// struct or enum, `T.model` for the model of a runtime one
@@ -249,7 +254,12 @@ pub fn drop_sig() -> c::FnSig {
 impl Env {
     /// The view of a set of declarations.
     pub fn of(pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
-        let mut env = Env {
+        Env::empty(pointer_width).with(decls)
+    }
+
+    /// The view of no declarations.
+    pub fn empty(pointer_width: u32) -> Env {
+        Env {
             pointer_width,
             members: BTreeMap::new(),
             structs: BTreeMap::new(),
@@ -272,7 +282,17 @@ impl Env {
             witnesses: BTreeMap::new(),
             fn_proofs: BTreeMap::new(),
             logic_generics: BTreeMap::new(),
-        };
+            trait_assocs: BTreeMap::new(),
+        }
+    }
+
+    /// This view with `decls` added: the view of this one's declarations
+    /// and `decls` together, where none of this one's names one of
+    /// `decls` (a library's view, extended with a program's own
+    /// declarations). Only `decls` are visited, so a program does not
+    /// rebuild its library's view.
+    pub fn with(self, decls: &[t::TypedDecl]) -> Env {
+        let mut env = self;
         for d in decls {
             let path = d.path_of(d.path).to_string();
             if let t::DeclKind::Fn(f) = &d.kind
@@ -314,6 +334,9 @@ impl Env {
                 }
                 t::DeclKind::Perm(_) => {
                     env.perms.insert(path);
+                }
+                t::DeclKind::Trait(tr) => {
+                    env.trait_assocs.insert(path, tr.assocs.clone());
                 }
                 t::DeclKind::Struct(s) if s.logical => {
                     env.logical_adts
@@ -458,7 +481,7 @@ impl Env {
                 fn_proofs.insert(d.path_of(d.path).to_string(), (generics, props));
             }
         }
-        env.fn_proofs = fn_proofs;
+        env.fn_proofs.extend(fn_proofs);
         for d in decls {
             let path = d.path_of(d.path).to_string();
             match &d.kind {
@@ -498,7 +521,8 @@ impl Env {
                 _ => {}
             }
         }
-        env.adts = adts;
+        env.adts.0.extend(adts.0);
+        env.adts.1.extend(adts.1);
         // A logic fn that does not lower keeps none, and its own
         // elaboration reports why. A logic fn is lowered after the logic
         // fns its declaration names, so a call meets the callee's
@@ -607,7 +631,7 @@ fn logic_fns_in_dependency_order(decls: &[t::TypedDecl]) -> Vec<(&t::TypedDecl, 
 
 /// A logic fn's definition in Core terms: its type, its value, and the
 /// holes its value leaves to the search (`elab.hole`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicDef {
     pub ty: c::Tm,
     pub value: c::Tm,
@@ -718,6 +742,27 @@ pub struct ElabFn {
     /// The proofs its contract leaves to the search (`elab.hole`), found
     /// once the logic fns it may unfold are admitted.
     pub sig_holes: Vec<holes::Hole>,
+    /// The `needs` entries and named proofs no source names (RFC 0050 U2).
+    pub unwritten: Vec<Unwritten>,
+}
+
+/// A `needs` entry or a named proof that no source names: its name in the
+/// core program and its declaring token. It is unused unless a proof that
+/// the search finds names it, which the checked body shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unwritten {
+    pub core: String,
+    /// its name in the source
+    pub name: String,
+    pub node: t::NodeId,
+    pub kind: UnwrittenKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnwrittenKind {
+    Need,
+    Param,
+    Local,
 }
 
 /// A function whose contract leaves proofs to the search, of the file
@@ -744,6 +789,22 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     match &d.kind {
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
+            let unwritten = f
+                .unwritten
+                .iter()
+                .map(|l| Unwritten {
+                    core: names[l.0 as usize].clone(),
+                    name: f.locals[l.0 as usize].name.clone(),
+                    node: f.locals[l.0 as usize].node,
+                    kind: if f.needs.iter().any(|n| n.local == *l) {
+                        UnwrittenKind::Need
+                    } else if f.params.iter().any(|p| p.local == *l) {
+                        UnwrittenKind::Param
+                    } else {
+                        UnwrittenKind::Local
+                    },
+                })
+                .collect();
             let (mut sig, sig_holes) = tys.sig(f, &names)?;
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
@@ -789,6 +850,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 origins,
                 prims,
                 sig_holes,
+                unwritten,
             })))
         }
         // A trait's logical member is a field of its interface.
@@ -902,6 +964,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                             .iter()
                             .map(|a| tys.ty(d.node, *a))
                             .collect::<R<_>>()?,
+                        // index parameters: not yet in the typed tree
+                        indices: vec![],
                     })
                 })
                 .collect::<R<Vec<_>>>()?;
@@ -922,6 +986,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
+                indices: vec![],
                 assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
                 members: vec![],
                 defaults: vec![],
@@ -965,6 +1030,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // in its witness.
             Ok(Elaborated::Impl(c::Impl {
                 type_params: tys.ty_params(d.node, &i.type_params)?,
+                indices: vec![],
+                trait_indices: vec![],
                 ty: tys.ty(d.node, i.self_ty)?,
                 r#trait,
                 witness,
@@ -1006,8 +1073,8 @@ fn build_interface(
         let j = d.path_of(w.bound.r#trait);
         let (field, js) = match env.interfaces.get(j) {
             Some(ji) => (true, ji.assocs.clone()),
-            None => match by_path.get(j).map(|jd| &jd.kind) {
-                Some(t::DeclKind::Trait(jt)) if j != MODEL => (false, jt.assocs.clone()),
+            None => match env.trait_assocs.get(j) {
+                Some(js) if j != MODEL => (false, js.clone()),
                 _ => return None,
             },
         };
@@ -1105,6 +1172,8 @@ pub struct FnOrigins {
     pub file: u32,
     pub decl: t::NodeId,
     pub origins: Origins,
+    /// What the body may leave unused (RFC 0050 U2).
+    pub unwritten: Vec<Unwritten>,
 }
 
 /// Check a program, filling each body's holes and current values by
@@ -1195,6 +1264,7 @@ fn elaborate_program_over(
                     origins: o,
                     prims: ps,
                     sig_holes,
+                    unwritten,
                 } = *f;
                 if !sig_holes.is_empty() {
                     sigs.push(PendingSig {
@@ -1209,6 +1279,7 @@ fn elaborate_program_over(
                     file: d.file,
                     decl: d.node,
                     origins: o,
+                    unwritten,
                 });
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));
@@ -1341,7 +1412,11 @@ pub(crate) fn fill_definitions(
     .linked_after(base);
     search.fns.clear();
     search.bodies.clear();
-    let mut k = c::kernel::Kernel::new(&search);
+    // the base's definitions are checked (the prelude, or a library
+    // checked when it was built, whose proofs it does not keep), and the
+    // checker admits the program again on its own
+    let base_names: BTreeSet<&str> = base.definitions.iter().map(|d| d.name.as_str()).collect();
+    let mut k = c::kernel::Kernel::new_after(&search, &|n| base_names.contains(n));
     let names: BTreeSet<String> = p
         .definitions
         .iter()
@@ -2111,6 +2186,7 @@ impl Types<'_> {
                         Ok(c::Bound {
                             r#trait: self.path(b.r#trait),
                             args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+                            indices: vec![],
                         })
                     })
                     .collect::<R<Vec<_>>>()?;
@@ -4630,6 +4706,7 @@ impl<'a> Body<'a> {
                         r#trait: m.r#trait.clone(),
                         args: args.to_vec(),
                         m: m.name.clone(),
+                        indices: vec![],
                     },
                     types: own.to_vec(),
                     indices,

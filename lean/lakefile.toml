@@ -46,3 +46,183 @@ root = "SourceFactScopeMain"
 [[lean_exe]]
 name = "proof-loop"
 root = "ProofLoopMain"
+
+# The model's tests. `python3 run-tests.py` builds and runs them all.
+
+# Executable roots some tests import (they use their adapters).
+[[lean_lib]]
+name = "ExeRoots"
+roots = ["Export", "ReferenceMain"]
+
+# Tests whose checks run as the module is elaborated: building them is
+# running them, and lake rebuilds one only when it or an import changed.
+[[lean_lib]]
+name = "ElabTests"
+roots = ["ProofPlanAdapterTests", "ProofControlAdapterTests", "SourceFactScopeTests", "SourceFactScopeAdapterTests", "SourceFactScopeGenericTests", "ProofLoopAdapterTests", "PropositionFixedPointTests", "IntegerSnapshotTests", "Reference.LetDivergenceTests", "Reference.TypeDecisionsTests", "Reference.GenericCallsTests"]
+
+# Tests with a `main`, compiled rather than interpreted (`lean --run`).
+# Every executable named `test-*` is one; run-tests.py finds them here.
+
+[[lean_exe]]
+name = "test-core-spec-kernel"
+root = "CoreSpecKernelTests"
+
+[[lean_exe]]
+name = "test-typed-postcondition-plan"
+root = "TypedPostconditionPlanTests"
+
+[[lean_exe]]
+name = "test-proof-control"
+root = "ProofControlTests"
+
+[[lean_exe]]
+name = "test-proof-join"
+root = "ProofJoinTests"
+
+[[lean_exe]]
+name = "test-proof-captured"
+root = "ProofCapturedTests"
+
+[[lean_exe]]
+name = "test-proof-conditional-export"
+root = "ProofConditionalExportTests"
+
+[[lean_exe]]
+name = "test-typed-requirement"
+root = "TypedRequirementTests"
+
+[[lean_exe]]
+name = "test-proof-signed-model"
+root = "ProofSignedModelTests"
+
+[[lean_exe]]
+name = "test-runtime-model"
+root = "RuntimeModelTests"
+
+[[lean_exe]]
+name = "test-runtime-model-core"
+root = "RuntimeModelCoreTests"
+
+[[lean_exe]]
+name = "test-aggregate-model"
+root = "AggregateModelTests"
+
+[[lean_exe]]
+name = "test-enum-model"
+root = "EnumModelTests"
+
+[[lean_exe]]
+name = "test-enum-model-core"
+root = "EnumModelCoreTests"
+
+[[lean_exe]]
+name = "test-enum-branch"
+root = "EnumBranchTests"
+
+[[lean_exe]]
+name = "test-enum-match"
+root = "EnumMatchTests"
+
+[[lean_exe]]
+name = "test-enum-match-core"
+root = "EnumMatchCoreTests"
+
+[[lean_exe]]
+name = "test-borrowed-case"
+root = "BorrowedCaseTests"
+
+[[lean_exe]]
+name = "test-enum-match-guard"
+root = "EnumMatchGuardTests"
+
+[[lean_exe]]
+name = "test-enum-loop"
+root = "EnumLoopTests"
+
+[[lean_exe]]
+name = "test-enum-loop-guard"
+root = "EnumLoopGuardTests"
+
+[[lean_exe]]
+name = "test-enum-arm-transport"
+root = "EnumArmTransportTests"
+
+[[lean_exe]]
+name = "test-enum-join"
+root = "EnumJoinTests"
+
+[[lean_exe]]
+name = "test-proof-context"
+root = "ProofContextTests"
+
+[[lean_exe]]
+name = "test-proof-loop"
+root = "ProofLoopTests"
+
+[[lean_exe]]
+name = "test-proof-loop-trace"
+root = "ProofLoopTraceTests"
+
+[[lean_exe]]
+name = "test-proof-loop-source"
+root = "ProofLoopSourceTests"
+
+[[lean_exe]]
+name = "test-proof-loop-carry"
+root = "ProofLoopCarryTests"
+
+[[lean_exe]]
+name = "test-proof-loop-exit"
+root = "ProofLoopExitTests"
+
+[[lean_exe]]
+name = "test-proof-loop-head"
+root = "ProofLoopHeadTests"
+
+[[lean_exe]]
+name = "test-proof-loop-shared-exit"
+root = "ProofLoopSharedExitTests"
+
+[[lean_exe]]
+name = "test-proof-loop-condition"
+root = "ProofLoopConditionTests"
+
+[[lean_exe]]
+name = "test-logical-if"
+root = "LogicalIfTests"
+
+[[lean_exe]]
+name = "test-logical-enum"
+root = "LogicalEnumTests"
+
+[[lean_exe]]
+name = "test-logical-forall"
+root = "LogicalForallTests"
+
+[[lean_exe]]
+name = "test-logical-default-totality"
+root = "LogicalDefaultTotalityTests"
+
+[[lean_exe]]
+name = "test-logical-default-cycles"
+root = "LogicalDefaultCyclesTests"
+
+[[lean_exe]]
+name = "test-logical-helper-cycles"
+root = "LogicalHelperCyclesTests"
+
+[[lean_exe]]
+name = "test-generic-overwrite"
+root = "GenericOverwriteTests"
+
+[[lean_exe]]
+name = "test-explicit-model"
+root = "ExplicitModelTests"
+
+[[lean_exe]]
+name = "test-prop-cases"
+root = "PropCasesTests"
+
+[[lean_exe]]
+name = "test-trait-values"
+root = "TraitValueTests"

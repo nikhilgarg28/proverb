@@ -90,79 +90,81 @@ std/lifetime/lifetime.prvb:
   578:40 live: Deed<State>
   581:9 ended: Deed<State>
 std/logical/mod.prvb:
-  22:18 b: Nat
-  22:26 e: Nat
-  25:19 n: Nat
-  28:22 b: Int
-  28:30 e: Nat
-  37:22 a: Nat
-  37:30 b: Nat
-  38:21 a: Nat
-  38:29 b: Nat
-  39:22 a: Nat
-  39:30 b: Nat
-  42:22 a: Nat
-  42:30 w: Nat
-  45:18 a: Nat
-  45:26 n: Nat
-  47:18 a: Nat
-  47:26 n: Nat
-  55:27 a: Int
-  55:35 w: Nat
-  151:36 a: A
-  153:42 a: Nat
-  154:42 a: Int
-  155:42 a: Nat
-  159:52 a: Nat
-  159:60 b: Nat
-  160:66 a: Nat
-  160:74 b: Nat
-  161:60 a: Nat
-  161:68 b: Nat
-  162:62 a: Nat
-  162:70 b: Nat
-  163:64 a: Nat
-  163:72 b: Nat
-  164:70 a: Nat
-  164:78 b: Nat
-  165:56 a: Nat
-  165:64 b: Nat
-  166:85 a: Nat
-  166:93 b: Nat
-  168:65 a: Nat
-  168:73 n: Nat
-  170:67 a: Nat
-  170:75 n: Nat
-  173:52 a: Int
-  173:60 b: Int
-  174:66 a: Int
-  174:74 b: Int
-  175:60 a: Int
-  175:68 b: Int
-  176:62 a: Int
-  176:70 b: Int
-  177:64 a: Int
-  177:72 b: Int
-  178:62 a: Int
-  179:70 a: Int
-  179:78 b: Int
-  180:56 a: Int
-  180:64 b: Int
-  181:85 a: Int
-  181:93 b: Int
-  182:70 a: Int
-  182:78 n: Nat
-  183:72 a: Int
-  183:80 n: Nat
-  185:66 a: Int
-  199:21 l: List<T>
-  202:23 rest: List<T>
-  208:21 l: List<T>
-  208:33 i: Nat
-  214:17 z: @(..)
-  217:20 x: T
-  217:23 rest: List<T>
-  219:17 e: @(..)
+  23:18 b: Nat
+  23:26 e: Nat
+  26:19 n: Nat
+  29:22 b: Int
+  29:30 e: Nat
+  38:22 a: Nat
+  38:30 b: Nat
+  39:21 a: Nat
+  39:29 b: Nat
+  40:22 a: Nat
+  40:30 b: Nat
+  43:22 a: Nat
+  43:30 w: Nat
+  46:18 a: Nat
+  46:26 n: Nat
+  48:18 a: Nat
+  48:26 n: Nat
+  50:18 n: Nat
+  50:26 i: Nat
+  56:27 a: Int
+  56:35 w: Nat
+  152:36 a: A
+  154:42 a: Nat
+  155:42 a: Int
+  156:42 a: Nat
+  160:52 a: Nat
+  160:60 b: Nat
+  161:66 a: Nat
+  161:74 b: Nat
+  162:60 a: Nat
+  162:68 b: Nat
+  163:62 a: Nat
+  163:70 b: Nat
+  164:64 a: Nat
+  164:72 b: Nat
+  165:70 a: Nat
+  165:78 b: Nat
+  166:56 a: Nat
+  166:64 b: Nat
+  167:85 a: Nat
+  167:93 b: Nat
+  169:65 a: Nat
+  169:73 n: Nat
+  171:67 a: Nat
+  171:75 n: Nat
+  174:52 a: Int
+  174:60 b: Int
+  175:66 a: Int
+  175:74 b: Int
+  176:60 a: Int
+  176:68 b: Int
+  177:62 a: Int
+  177:70 b: Int
+  178:64 a: Int
+  178:72 b: Int
+  179:62 a: Int
+  180:70 a: Int
+  180:78 b: Int
+  181:56 a: Int
+  181:64 b: Int
+  182:85 a: Int
+  182:93 b: Int
+  183:70 a: Int
+  183:78 n: Nat
+  184:72 a: Int
+  184:80 n: Nat
+  186:66 a: Int
+  200:21 l: List<T>
+  203:23 rest: List<T>
+  209:21 l: List<T>
+  209:33 i: Nat
+  215:17 z: @(..)
+  218:20 x: T
+  218:23 rest: List<T>
+  220:17 e: @(..)
 std/mem/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T
@@ -195,187 +197,187 @@ std/ops/range.prvb:
   42:62 item: <Option<u8> as Model>::M
   43:9 a: <Range<u8> as Model>::M
   43:27 w: @(..)
-  44:9 s: @(..)
-  50:18 self: Range<u8>, held by `&mut`
-  50:28 item: Option<u8>
-  59:12 h: @(..)
-  60:17 i: u8
-  79:19 b: <Range<u16> as Model>::M
-  79:37 item: <Option<u16> as Model>::M
-  79:65 a: <Range<u16> as Model>::M
-  86:21 o: <Range<u16> as Model>::M
-  86:39 n: <Range<u16> as Model>::M
-  89:27 o: <Range<u16> as Model>::M
-  90:26 o: <Range<u16> as Model>::M
-  90:44 b: <Range<u16> as Model>::M
-  90:62 item: <Option<u16> as Model>::M
-  91:9 a: <Range<u16> as Model>::M
-  91:27 w: @(..)
-  92:9 s: @(..)
-  98:18 self: Range<u16>, held by `&mut`
-  98:28 item: Option<u16>
-  107:12 h: @(..)
-  108:17 i: u16
-  127:19 b: <Range<u32> as Model>::M
-  127:37 item: <Option<u32> as Model>::M
-  127:65 a: <Range<u32> as Model>::M
-  134:21 o: <Range<u32> as Model>::M
-  134:39 n: <Range<u32> as Model>::M
-  137:27 o: <Range<u32> as Model>::M
-  138:26 o: <Range<u32> as Model>::M
-  138:44 b: <Range<u32> as Model>::M
-  138:62 item: <Option<u32> as Model>::M
-  139:9 a: <Range<u32> as Model>::M
-  139:27 w: @(..)
-  140:9 s: @(..)
-  146:18 self: Range<u32>, held by `&mut`
-  146:28 item: Option<u32>
-  155:12 h: @(..)
-  156:17 i: u32
-  175:19 b: <Range<u64> as Model>::M
-  175:37 item: <Option<u64> as Model>::M
-  175:65 a: <Range<u64> as Model>::M
-  182:21 o: <Range<u64> as Model>::M
-  182:39 n: <Range<u64> as Model>::M
-  185:27 o: <Range<u64> as Model>::M
-  186:26 o: <Range<u64> as Model>::M
-  186:44 b: <Range<u64> as Model>::M
-  186:62 item: <Option<u64> as Model>::M
-  187:9 a: <Range<u64> as Model>::M
-  187:27 w: @(..)
-  188:9 s: @(..)
-  194:18 self: Range<u64>, held by `&mut`
-  194:28 item: Option<u64>
-  203:12 h: @(..)
-  204:17 i: u64
-  223:19 b: <Range<u128> as Model>::M
-  223:37 item: <Option<u128> as Model>::M
-  223:66 a: <Range<u128> as Model>::M
-  230:21 o: <Range<u128> as Model>::M
-  230:39 n: <Range<u128> as Model>::M
-  233:27 o: <Range<u128> as Model>::M
-  234:26 o: <Range<u128> as Model>::M
-  234:44 b: <Range<u128> as Model>::M
-  234:62 item: <Option<u128> as Model>::M
-  235:9 a: <Range<u128> as Model>::M
-  235:27 w: @(..)
-  236:9 s: @(..)
-  242:18 self: Range<u128>, held by `&mut`
-  242:28 item: Option<u128>
-  251:12 h: @(..)
-  252:17 i: u128
-  271:19 b: <Range<usize> as Model>::M
-  271:37 item: <Option<usize> as Model>::M
-  271:67 a: <Range<usize> as Model>::M
-  278:21 o: <Range<usize> as Model>::M
-  278:39 n: <Range<usize> as Model>::M
-  281:27 o: <Range<usize> as Model>::M
-  282:26 o: <Range<usize> as Model>::M
-  282:44 b: <Range<usize> as Model>::M
-  282:62 item: <Option<usize> as Model>::M
-  283:9 a: <Range<usize> as Model>::M
-  283:27 w: @(..)
-  284:9 s: @(..)
-  290:18 self: Range<usize>, held by `&mut`
-  290:28 item: Option<usize>
-  299:12 h: @(..)
-  300:17 i: usize
-  319:19 b: <Range<i8> as Model>::M
-  319:37 item: <Option<i8> as Model>::M
-  319:64 a: <Range<i8> as Model>::M
-  326:21 o: <Range<i8> as Model>::M
-  326:39 n: <Range<i8> as Model>::M
-  329:27 o: <Range<i8> as Model>::M
-  330:26 o: <Range<i8> as Model>::M
-  330:44 b: <Range<i8> as Model>::M
-  330:62 item: <Option<i8> as Model>::M
-  331:9 a: <Range<i8> as Model>::M
-  331:27 w: @(..)
-  332:9 s: @(..)
-  338:18 self: Range<i8>, held by `&mut`
-  338:28 item: Option<i8>
-  347:12 h: @(..)
-  348:17 i: i8
-  367:19 b: <Range<i16> as Model>::M
-  367:37 item: <Option<i16> as Model>::M
-  367:65 a: <Range<i16> as Model>::M
-  374:21 o: <Range<i16> as Model>::M
-  374:39 n: <Range<i16> as Model>::M
-  377:27 o: <Range<i16> as Model>::M
-  378:26 o: <Range<i16> as Model>::M
-  378:44 b: <Range<i16> as Model>::M
-  378:62 item: <Option<i16> as Model>::M
-  379:9 a: <Range<i16> as Model>::M
-  379:27 w: @(..)
-  380:9 s: @(..)
-  386:18 self: Range<i16>, held by `&mut`
-  386:28 item: Option<i16>
-  395:12 h: @(..)
-  396:17 i: i16
-  415:19 b: <Range<i32> as Model>::M
-  415:37 item: <Option<i32> as Model>::M
-  415:65 a: <Range<i32> as Model>::M
-  422:21 o: <Range<i32> as Model>::M
-  422:39 n: <Range<i32> as Model>::M
-  425:27 o: <Range<i32> as Model>::M
-  426:26 o: <Range<i32> as Model>::M
-  426:44 b: <Range<i32> as Model>::M
-  426:62 item: <Option<i32> as Model>::M
-  427:9 a: <Range<i32> as Model>::M
-  427:27 w: @(..)
-  428:9 s: @(..)
-  434:18 self: Range<i32>, held by `&mut`
-  434:28 item: Option<i32>
-  443:12 h: @(..)
-  444:17 i: i32
-  463:19 b: <Range<i64> as Model>::M
-  463:37 item: <Option<i64> as Model>::M
-  463:65 a: <Range<i64> as Model>::M
-  470:21 o: <Range<i64> as Model>::M
-  470:39 n: <Range<i64> as Model>::M
-  473:27 o: <Range<i64> as Model>::M
-  474:26 o: <Range<i64> as Model>::M
-  474:44 b: <Range<i64> as Model>::M
-  474:62 item: <Option<i64> as Model>::M
-  475:9 a: <Range<i64> as Model>::M
-  475:27 w: @(..)
-  476:9 s: @(..)
-  482:18 self: Range<i64>, held by `&mut`
-  482:28 item: Option<i64>
-  491:12 h: @(..)
-  492:17 i: i64
-  511:19 b: <Range<i128> as Model>::M
-  511:37 item: <Option<i128> as Model>::M
-  511:66 a: <Range<i128> as Model>::M
-  518:21 o: <Range<i128> as Model>::M
-  518:39 n: <Range<i128> as Model>::M
-  521:27 o: <Range<i128> as Model>::M
-  522:26 o: <Range<i128> as Model>::M
-  522:44 b: <Range<i128> as Model>::M
-  522:62 item: <Option<i128> as Model>::M
-  523:9 a: <Range<i128> as Model>::M
-  523:27 w: @(..)
-  524:9 s: @(..)
-  530:18 self: Range<i128>, held by `&mut`
-  530:28 item: Option<i128>
-  539:12 h: @(..)
-  540:17 i: i128
-  559:19 b: <Range<isize> as Model>::M
-  559:37 item: <Option<isize> as Model>::M
-  559:67 a: <Range<isize> as Model>::M
-  566:21 o: <Range<isize> as Model>::M
-  566:39 n: <Range<isize> as Model>::M
-  569:27 o: <Range<isize> as Model>::M
-  570:26 o: <Range<isize> as Model>::M
-  570:44 b: <Range<isize> as Model>::M
-  570:62 item: <Option<isize> as Model>::M
-  571:9 a: <Range<isize> as Model>::M
-  571:27 w: @(..)
-  572:9 s: @(..)
-  578:18 self: Range<isize>, held by `&mut`
-  578:28 item: Option<isize>
-  587:12 h: @(..)
-  588:17 i: isize
+  43:62 s: @(..)
+  45:18 self: Range<u8>, held by `&mut`
+  45:28 item: Option<u8>
+  49:12 h: @(..)
+  50:17 i: u8
+  69:19 b: <Range<u16> as Model>::M
+  69:37 item: <Option<u16> as Model>::M
+  69:65 a: <Range<u16> as Model>::M
+  76:21 o: <Range<u16> as Model>::M
+  76:39 n: <Range<u16> as Model>::M
+  79:27 o: <Range<u16> as Model>::M
+  80:26 o: <Range<u16> as Model>::M
+  80:44 b: <Range<u16> as Model>::M
+  80:62 item: <Option<u16> as Model>::M
+  81:9 a: <Range<u16> as Model>::M
+  81:27 w: @(..)
+  81:62 s: @(..)
+  83:18 self: Range<u16>, held by `&mut`
+  83:28 item: Option<u16>
+  87:12 h: @(..)
+  88:17 i: u16
+  107:19 b: <Range<u32> as Model>::M
+  107:37 item: <Option<u32> as Model>::M
+  107:65 a: <Range<u32> as Model>::M
+  114:21 o: <Range<u32> as Model>::M
+  114:39 n: <Range<u32> as Model>::M
+  117:27 o: <Range<u32> as Model>::M
+  118:26 o: <Range<u32> as Model>::M
+  118:44 b: <Range<u32> as Model>::M
+  118:62 item: <Option<u32> as Model>::M
+  119:9 a: <Range<u32> as Model>::M
+  119:27 w: @(..)
+  119:62 s: @(..)
+  121:18 self: Range<u32>, held by `&mut`
+  121:28 item: Option<u32>
+  125:12 h: @(..)
+  126:17 i: u32
+  145:19 b: <Range<u64> as Model>::M
+  145:37 item: <Option<u64> as Model>::M
+  145:65 a: <Range<u64> as Model>::M
+  152:21 o: <Range<u64> as Model>::M
+  152:39 n: <Range<u64> as Model>::M
+  155:27 o: <Range<u64> as Model>::M
+  156:26 o: <Range<u64> as Model>::M
+  156:44 b: <Range<u64> as Model>::M
+  156:62 item: <Option<u64> as Model>::M
+  157:9 a: <Range<u64> as Model>::M
+  157:27 w: @(..)
+  157:62 s: @(..)
+  159:18 self: Range<u64>, held by `&mut`
+  159:28 item: Option<u64>
+  163:12 h: @(..)
+  164:17 i: u64
+  183:19 b: <Range<u128> as Model>::M
+  183:37 item: <Option<u128> as Model>::M
+  183:66 a: <Range<u128> as Model>::M
+  190:21 o: <Range<u128> as Model>::M
+  190:39 n: <Range<u128> as Model>::M
+  193:27 o: <Range<u128> as Model>::M
+  194:26 o: <Range<u128> as Model>::M
+  194:44 b: <Range<u128> as Model>::M
+  194:62 item: <Option<u128> as Model>::M
+  195:9 a: <Range<u128> as Model>::M
+  195:27 w: @(..)
+  195:62 s: @(..)
+  197:18 self: Range<u128>, held by `&mut`
+  197:28 item: Option<u128>
+  201:12 h: @(..)
+  202:17 i: u128
+  221:19 b: <Range<usize> as Model>::M
+  221:37 item: <Option<usize> as Model>::M
+  221:67 a: <Range<usize> as Model>::M
+  228:21 o: <Range<usize> as Model>::M
+  228:39 n: <Range<usize> as Model>::M
+  231:27 o: <Range<usize> as Model>::M
+  232:26 o: <Range<usize> as Model>::M
+  232:44 b: <Range<usize> as Model>::M
+  232:62 item: <Option<usize> as Model>::M
+  233:9 a: <Range<usize> as Model>::M
+  233:27 w: @(..)
+  233:62 s: @(..)
+  235:18 self: Range<usize>, held by `&mut`
+  235:28 item: Option<usize>
+  239:12 h: @(..)
+  240:17 i: usize
+  259:19 b: <Range<i8> as Model>::M
+  259:37 item: <Option<i8> as Model>::M
+  259:64 a: <Range<i8> as Model>::M
+  266:21 o: <Range<i8> as Model>::M
+  266:39 n: <Range<i8> as Model>::M
+  269:27 o: <Range<i8> as Model>::M
+  270:26 o: <Range<i8> as Model>::M
+  270:44 b: <Range<i8> as Model>::M
+  270:62 item: <Option<i8> as Model>::M
+  271:9 a: <Range<i8> as Model>::M
+  271:27 w: @(..)
+  271:62 s: @(..)
+  273:18 self: Range<i8>, held by `&mut`
+  273:28 item: Option<i8>
+  277:12 h: @(..)
+  278:17 i: i8
+  297:19 b: <Range<i16> as Model>::M
+  297:37 item: <Option<i16> as Model>::M
+  297:65 a: <Range<i16> as Model>::M
+  304:21 o: <Range<i16> as Model>::M
+  304:39 n: <Range<i16> as Model>::M
+  307:27 o: <Range<i16> as Model>::M
+  308:26 o: <Range<i16> as Model>::M
+  308:44 b: <Range<i16> as Model>::M
+  308:62 item: <Option<i16> as Model>::M
+  309:9 a: <Range<i16> as Model>::M
+  309:27 w: @(..)
+  309:62 s: @(..)
+  311:18 self: Range<i16>, held by `&mut`
+  311:28 item: Option<i16>
+  315:12 h: @(..)
+  316:17 i: i16
+  335:19 b: <Range<i32> as Model>::M
+  335:37 item: <Option<i32> as Model>::M
+  335:65 a: <Range<i32> as Model>::M
+  342:21 o: <Range<i32> as Model>::M
+  342:39 n: <Range<i32> as Model>::M
+  345:27 o: <Range<i32> as Model>::M
+  346:26 o: <Range<i32> as Model>::M
+  346:44 b: <Range<i32> as Model>::M
+  346:62 item: <Option<i32> as Model>::M
+  347:9 a: <Range<i32> as Model>::M
+  347:27 w: @(..)
+  347:62 s: @(..)
+  349:18 self: Range<i32>, held by `&mut`
+  349:28 item: Option<i32>
+  353:12 h: @(..)
+  354:17 i: i32
+  373:19 b: <Range<i64> as Model>::M
+  373:37 item: <Option<i64> as Model>::M
+  373:65 a: <Range<i64> as Model>::M
+  380:21 o: <Range<i64> as Model>::M
+  380:39 n: <Range<i64> as Model>::M
+  383:27 o: <Range<i64> as Model>::M
+  384:26 o: <Range<i64> as Model>::M
+  384:44 b: <Range<i64> as Model>::M
+  384:62 item: <Option<i64> as Model>::M
+  385:9 a: <Range<i64> as Model>::M
+  385:27 w: @(..)
+  385:62 s: @(..)
+  387:18 self: Range<i64>, held by `&mut`
+  387:28 item: Option<i64>
+  391:12 h: @(..)
+  392:17 i: i64
+  411:19 b: <Range<i128> as Model>::M
+  411:37 item: <Option<i128> as Model>::M
+  411:66 a: <Range<i128> as Model>::M
+  418:21 o: <Range<i128> as Model>::M
+  418:39 n: <Range<i128> as Model>::M
+  421:27 o: <Range<i128> as Model>::M
+  422:26 o: <Range<i128> as Model>::M
+  422:44 b: <Range<i128> as Model>::M
+  422:62 item: <Option<i128> as Model>::M
+  423:9 a: <Range<i128> as Model>::M
+  423:27 w: @(..)
+  423:62 s: @(..)
+  425:18 self: Range<i128>, held by `&mut`
+  425:28 item: Option<i128>
+  429:12 h: @(..)
+  430:17 i: i128
+  449:19 b: <Range<isize> as Model>::M
+  449:37 item: <Option<isize> as Model>::M
+  449:67 a: <Range<isize> as Model>::M
+  456:21 o: <Range<isize> as Model>::M
+  456:39 n: <Range<isize> as Model>::M
+  459:27 o: <Range<isize> as Model>::M
+  460:26 o: <Range<isize> as Model>::M
+  460:44 b: <Range<isize> as Model>::M
+  460:62 item: <Option<isize> as Model>::M
+  461:9 a: <Range<isize> as Model>::M
+  461:27 w: @(..)
+  461:62 s: @(..)
+  463:18 self: Range<isize>, held by `&mut`
+  463:28 item: Option<isize>
+  467:12 h: @(..)
+  468:17 i: isize
 std/option/option.prvb:
   11:21 self: Option<T>, held by `&`
   11:31 r: bool
@@ -525,49 +527,50 @@ std/prim/i128.prvb:
   455:26 self: i128
   455:36 r: i128
   456:26 bound: @(..)
-  459:13 value: @(..)
-  469:28 a: Int
-  469:36 b: Int
-  472:35 a: Int
-  472:43 b: Int
-  475:28 a: Int
-  475:36 b: Int
-  478:35 a: Int
-  478:43 b: Int
-  481:28 a: Int
-  481:36 b: Int
-  484:35 a: Int
-  484:43 b: Int
-  487:28 a: Int
-  487:36 b: Int
-  490:35 a: Int
-  490:43 b: Int
-  493:28 a: Int
-  493:36 b: Int
-  496:35 a: Int
-  496:43 b: Int
-  499:28 a: Int
-  499:36 b: Nat
-  502:35 a: Int
-  502:43 b: Nat
-  505:28 a: Int
-  505:36 b: Nat
-  508:35 a: Int
-  508:43 b: Nat
-  511:31 a: Int
-  511:39 b: Int
-  514:38 a: Int
-  514:46 b: Int
-  517:30 a: Int
-  517:38 b: Int
-  520:37 a: Int
-  520:45 b: Int
-  523:31 a: Int
-  523:39 b: Int
-  526:38 a: Int
-  526:46 b: Int
-  529:28 a: Int
-  532:31 a: Int
+  459:13 ok: @(..)
+  460:13 value: @(..)
+  470:28 a: Int
+  470:36 b: Int
+  473:35 a: Int
+  473:43 b: Int
+  476:28 a: Int
+  476:36 b: Int
+  479:35 a: Int
+  479:43 b: Int
+  482:28 a: Int
+  482:36 b: Int
+  485:35 a: Int
+  485:43 b: Int
+  488:28 a: Int
+  488:36 b: Int
+  491:35 a: Int
+  491:43 b: Int
+  494:28 a: Int
+  494:36 b: Int
+  497:35 a: Int
+  497:43 b: Int
+  500:28 a: Int
+  500:36 b: Nat
+  503:35 a: Int
+  503:43 b: Nat
+  506:28 a: Int
+  506:36 b: Nat
+  509:35 a: Int
+  509:43 b: Nat
+  512:31 a: Int
+  512:39 b: Int
+  515:38 a: Int
+  515:46 b: Int
+  518:30 a: Int
+  518:38 b: Int
+  521:37 a: Int
+  521:45 b: Int
+  524:31 a: Int
+  524:39 b: Int
+  527:38 a: Int
+  527:46 b: Int
+  530:28 a: Int
+  533:31 a: Int
 std/prim/i16.prvb:
   191:12 self: i16, held by `&`
   191:18 other: i16, held by `&`
@@ -689,49 +692,50 @@ std/prim/i16.prvb:
   455:26 self: i16
   455:36 r: i16
   456:26 bound: @(..)
-  459:13 value: @(..)
-  469:28 a: Int
-  469:36 b: Int
-  472:35 a: Int
-  472:43 b: Int
-  475:28 a: Int
-  475:36 b: Int
-  478:35 a: Int
-  478:43 b: Int
-  481:28 a: Int
-  481:36 b: Int
-  484:35 a: Int
-  484:43 b: Int
-  487:28 a: Int
-  487:36 b: Int
-  490:35 a: Int
-  490:43 b: Int
-  493:28 a: Int
-  493:36 b: Int
-  496:35 a: Int
-  496:43 b: Int
-  499:28 a: Int
-  499:36 b: Nat
-  502:35 a: Int
-  502:43 b: Nat
-  505:28 a: Int
-  505:36 b: Nat
-  508:35 a: Int
-  508:43 b: Nat
-  511:31 a: Int
-  511:39 b: Int
-  514:38 a: Int
-  514:46 b: Int
-  517:30 a: Int
-  517:38 b: Int
-  520:37 a: Int
-  520:45 b: Int
-  523:31 a: Int
-  523:39 b: Int
-  526:38 a: Int
-  526:46 b: Int
-  529:28 a: Int
-  532:31 a: Int
+  459:13 ok: @(..)
+  460:13 value: @(..)
+  470:28 a: Int
+  470:36 b: Int
+  473:35 a: Int
+  473:43 b: Int
+  476:28 a: Int
+  476:36 b: Int
+  479:35 a: Int
+  479:43 b: Int
+  482:28 a: Int
+  482:36 b: Int
+  485:35 a: Int
+  485:43 b: Int
+  488:28 a: Int
+  488:36 b: Int
+  491:35 a: Int
+  491:43 b: Int
+  494:28 a: Int
+  494:36 b: Int
+  497:35 a: Int
+  497:43 b: Int
+  500:28 a: Int
+  500:36 b: Nat
+  503:35 a: Int
+  503:43 b: Nat
+  506:28 a: Int
+  506:36 b: Nat
+  509:35 a: Int
+  509:43 b: Nat
+  512:31 a: Int
+  512:39 b: Int
+  515:38 a: Int
+  515:46 b: Int
+  518:30 a: Int
+  518:38 b: Int
+  521:37 a: Int
+  521:45 b: Int
+  524:31 a: Int
+  524:39 b: Int
+  527:38 a: Int
+  527:46 b: Int
+  530:28 a: Int
+  533:31 a: Int
 std/prim/i32.prvb:
   191:12 self: i32, held by `&`
   191:18 other: i32, held by `&`
@@ -853,49 +857,50 @@ std/prim/i32.prvb:
   455:26 self: i32
   455:36 r: i32
   456:26 bound: @(..)
-  459:13 value: @(..)
-  469:28 a: Int
-  469:36 b: Int
-  472:35 a: Int
-  472:43 b: Int
-  475:28 a: Int
-  475:36 b: Int
-  478:35 a: Int
-  478:43 b: Int
-  481:28 a: Int
-  481:36 b: Int
-  484:35 a: Int
-  484:43 b: Int
-  487:28 a: Int
-  487:36 b: Int
-  490:35 a: Int
-  490:43 b: Int
-  493:28 a: Int
-  493:36 b: Int
-  496:35 a: Int
-  496:43 b: Int
-  499:28 a: Int
-  499:36 b: Nat
-  502:35 a: Int
-  502:43 b: Nat
-  505:28 a: Int
-  505:36 b: Nat
-  508:35 a: Int
-  508:43 b: Nat
-  511:31 a: Int
-  511:39 b: Int
-  514:38 a: Int
-  514:46 b: Int
-  517:30 a: Int
-  517:38 b: Int
-  520:37 a: Int
-  520:45 b: Int
-  523:31 a: Int
-  523:39 b: Int
-  526:38 a: Int
-  526:46 b: Int
-  529:28 a: Int
-  532:31 a: Int
+  459:13 ok: @(..)
+  460:13 value: @(..)
+  470:28 a: Int
+  470:36 b: Int
+  473:35 a: Int
+  473:43 b: Int
+  476:28 a: Int
+  476:36 b: Int
+  479:35 a: Int
+  479:43 b: Int
+  482:28 a: Int
+  482:36 b: Int
+  485:35 a: Int
+  485:43 b: Int
+  488:28 a: Int
+  488:36 b: Int
+  491:35 a: Int
+  491:43 b: Int
+  494:28 a: Int
+  494:36 b: Int
+  497:35 a: Int
+  497:43 b: Int
+  500:28 a: Int
+  500:36 b: Nat
+  503:35 a: Int
+  503:43 b: Nat
+  506:28 a: Int
+  506:36 b: Nat
+  509:35 a: Int
+  509:43 b: Nat
+  512:31 a: Int
+  512:39 b: Int
+  515:38 a: Int
+  515:46 b: Int
+  518:30 a: Int
+  518:38 b: Int
+  521:37 a: Int
+  521:45 b: Int
+  524:31 a: Int
+  524:39 b: Int
+  527:38 a: Int
+  527:46 b: Int
+  530:28 a: Int
+  533:31 a: Int
 std/prim/i64.prvb:
   191:12 self: i64, held by `&`
   191:18 other: i64, held by `&`
@@ -1017,49 +1022,50 @@ std/prim/i64.prvb:
   455:26 self: i64
   455:36 r: i64
   456:26 bound: @(..)
-  459:13 value: @(..)
-  469:28 a: Int
-  469:36 b: Int
-  472:35 a: Int
-  472:43 b: Int
-  475:28 a: Int
-  475:36 b: Int
-  478:35 a: Int
-  478:43 b: Int
-  481:28 a: Int
-  481:36 b: Int
-  484:35 a: Int
-  484:43 b: Int
-  487:28 a: Int
-  487:36 b: Int
-  490:35 a: Int
-  490:43 b: Int
-  493:28 a: Int
-  493:36 b: Int
-  496:35 a: Int
-  496:43 b: Int
-  499:28 a: Int
-  499:36 b: Nat
-  502:35 a: Int
-  502:43 b: Nat
-  505:28 a: Int
-  505:36 b: Nat
-  508:35 a: Int
-  508:43 b: Nat
-  511:31 a: Int
-  511:39 b: Int
-  514:38 a: Int
-  514:46 b: Int
-  517:30 a: Int
-  517:38 b: Int
-  520:37 a: Int
-  520:45 b: Int
-  523:31 a: Int
-  523:39 b: Int
-  526:38 a: Int
-  526:46 b: Int
-  529:28 a: Int
-  532:31 a: Int
+  459:13 ok: @(..)
+  460:13 value: @(..)
+  470:28 a: Int
+  470:36 b: Int
+  473:35 a: Int
+  473:43 b: Int
+  476:28 a: Int
+  476:36 b: Int
+  479:35 a: Int
+  479:43 b: Int
+  482:28 a: Int
+  482:36 b: Int
+  485:35 a: Int
+  485:43 b: Int
+  488:28 a: Int
+  488:36 b: Int
+  491:35 a: Int
+  491:43 b: Int
+  494:28 a: Int
+  494:36 b: Int
+  497:35 a: Int
+  497:43 b: Int
+  500:28 a: Int
+  500:36 b: Nat
+  503:35 a: Int
+  503:43 b: Nat
+  506:28 a: Int
+  506:36 b: Nat
+  509:35 a: Int
+  509:43 b: Nat
+  512:31 a: Int
+  512:39 b: Int
+  515:38 a: Int
+  515:46 b: Int
+  518:30 a: Int
+  518:38 b: Int
+  521:37 a: Int
+  521:45 b: Int
+  524:31 a: Int
+  524:39 b: Int
+  527:38 a: Int
+  527:46 b: Int
+  530:28 a: Int
+  533:31 a: Int
 std/prim/i8.prvb:
   191:12 self: i8, held by `&`
   191:18 other: i8, held by `&`
@@ -1181,49 +1187,50 @@ std/prim/i8.prvb:
   455:26 self: i8
   455:36 r: i8
   456:26 bound: @(..)
-  459:13 value: @(..)
-  469:28 a: Int
-  469:36 b: Int
-  472:35 a: Int
-  472:43 b: Int
-  475:28 a: Int
-  475:36 b: Int
-  478:35 a: Int
-  478:43 b: Int
-  481:28 a: Int
-  481:36 b: Int
-  484:35 a: Int
-  484:43 b: Int
-  487:28 a: Int
-  487:36 b: Int
-  490:35 a: Int
-  490:43 b: Int
-  493:28 a: Int
-  493:36 b: Int
-  496:35 a: Int
-  496:43 b: Int
-  499:28 a: Int
-  499:36 b: Nat
-  502:35 a: Int
-  502:43 b: Nat
-  505:28 a: Int
-  505:36 b: Nat
-  508:35 a: Int
-  508:43 b: Nat
-  511:31 a: Int
-  511:39 b: Int
-  514:38 a: Int
-  514:46 b: Int
-  517:30 a: Int
-  517:38 b: Int
-  520:37 a: Int
-  520:45 b: Int
-  523:31 a: Int
-  523:39 b: Int
-  526:38 a: Int
-  526:46 b: Int
-  529:28 a: Int
-  532:31 a: Int
+  459:13 ok: @(..)
+  460:13 value: @(..)
+  470:28 a: Int
+  470:36 b: Int
+  473:35 a: Int
+  473:43 b: Int
+  476:28 a: Int
+  476:36 b: Int
+  479:35 a: Int
+  479:43 b: Int
+  482:28 a: Int
+  482:36 b: Int
+  485:35 a: Int
+  485:43 b: Int
+  488:28 a: Int
+  488:36 b: Int
+  491:35 a: Int
+  491:43 b: Int
+  494:28 a: Int
+  494:36 b: Int
+  497:35 a: Int
+  497:43 b: Int
+  500:28 a: Int
+  500:36 b: Nat
+  503:35 a: Int
+  503:43 b: Nat
+  506:28 a: Int
+  506:36 b: Nat
+  509:35 a: Int
+  509:43 b: Nat
+  512:31 a: Int
+  512:39 b: Int
+  515:38 a: Int
+  515:46 b: Int
+  518:30 a: Int
+  518:38 b: Int
+  521:37 a: Int
+  521:45 b: Int
+  524:31 a: Int
+  524:39 b: Int
+  527:38 a: Int
+  527:46 b: Int
+  530:28 a: Int
+  533:31 a: Int
 std/prim/isize.prvb:
   191:12 self: isize, held by `&`
   191:18 other: isize, held by `&`
@@ -1345,49 +1352,50 @@ std/prim/isize.prvb:
   455:26 self: isize
   455:36 r: isize
   456:26 bound: @(..)
-  459:13 value: @(..)
-  469:28 a: Int
-  469:36 b: Int
-  472:35 a: Int
-  472:43 b: Int
-  475:28 a: Int
-  475:36 b: Int
-  478:35 a: Int
-  478:43 b: Int
-  481:28 a: Int
-  481:36 b: Int
-  484:35 a: Int
-  484:43 b: Int
-  487:28 a: Int
-  487:36 b: Int
-  490:35 a: Int
-  490:43 b: Int
-  493:28 a: Int
-  493:36 b: Int
-  496:35 a: Int
-  496:43 b: Int
-  499:28 a: Int
-  499:36 b: Nat
-  502:35 a: Int
-  502:43 b: Nat
-  505:28 a: Int
-  505:36 b: Nat
-  508:35 a: Int
-  508:43 b: Nat
-  511:31 a: Int
-  511:39 b: Int
-  514:38 a: Int
-  514:46 b: Int
-  517:30 a: Int
-  517:38 b: Int
-  520:37 a: Int
-  520:45 b: Int
-  523:31 a: Int
-  523:39 b: Int
-  526:38 a: Int
-  526:46 b: Int
-  529:28 a: Int
-  532:31 a: Int
+  459:13 ok: @(..)
+  460:13 value: @(..)
+  470:28 a: Int
+  470:36 b: Int
+  473:35 a: Int
+  473:43 b: Int
+  476:28 a: Int
+  476:36 b: Int
+  479:35 a: Int
+  479:43 b: Int
+  482:28 a: Int
+  482:36 b: Int
+  485:35 a: Int
+  485:43 b: Int
+  488:28 a: Int
+  488:36 b: Int
+  491:35 a: Int
+  491:43 b: Int
+  494:28 a: Int
+  494:36 b: Int
+  497:35 a: Int
+  497:43 b: Int
+  500:28 a: Int
+  500:36 b: Nat
+  503:35 a: Int
+  503:43 b: Nat
+  506:28 a: Int
+  506:36 b: Nat
+  509:35 a: Int
+  509:43 b: Nat
+  512:31 a: Int
+  512:39 b: Int
+  515:38 a: Int
+  515:46 b: Int
+  518:30 a: Int
+  518:38 b: Int
+  521:37 a: Int
+  521:45 b: Int
+  524:31 a: Int
+  524:39 b: Int
+  527:38 a: Int
+  527:46 b: Int
+  530:28 a: Int
+  533:31 a: Int
 std/prim/u128.prvb:
   163:12 self: u128, held by `&`
   163:18 other: u128, held by `&`
@@ -1508,48 +1516,49 @@ std/prim/u128.prvb:
   419:26 self: u128
   419:36 r: u128
   420:26 bound: @(..)
-  423:13 value: @(..)
-  433:28 a: Nat
-  433:36 b: Nat
-  436:35 a: Nat
-  436:43 b: Nat
-  439:28 a: Nat
-  439:36 b: Nat
-  442:35 a: Nat
-  442:43 b: Nat
-  445:28 a: Nat
-  445:36 b: Nat
-  448:35 a: Nat
-  448:43 b: Nat
-  451:28 a: Nat
-  451:36 b: Nat
-  454:35 a: Nat
-  454:43 b: Nat
-  457:28 a: Nat
-  457:36 b: Nat
-  460:35 a: Nat
-  460:43 b: Nat
-  463:28 a: Nat
-  463:36 b: Nat
-  466:35 a: Nat
-  466:43 b: Nat
-  469:28 a: Nat
-  469:36 b: Nat
-  472:35 a: Nat
-  472:43 b: Nat
-  475:31 a: Nat
-  475:39 b: Nat
-  478:38 a: Nat
-  478:46 b: Nat
-  481:30 a: Nat
-  481:38 b: Nat
-  484:37 a: Nat
-  484:45 b: Nat
-  487:31 a: Nat
-  487:39 b: Nat
-  490:38 a: Nat
-  490:46 b: Nat
-  493:31 a: Nat
+  423:13 ok: @(..)
+  424:13 value: @(..)
+  434:28 a: Nat
+  434:36 b: Nat
+  437:35 a: Nat
+  437:43 b: Nat
+  440:28 a: Nat
+  440:36 b: Nat
+  443:35 a: Nat
+  443:43 b: Nat
+  446:28 a: Nat
+  446:36 b: Nat
+  449:35 a: Nat
+  449:43 b: Nat
+  452:28 a: Nat
+  452:36 b: Nat
+  455:35 a: Nat
+  455:43 b: Nat
+  458:28 a: Nat
+  458:36 b: Nat
+  461:35 a: Nat
+  461:43 b: Nat
+  464:28 a: Nat
+  464:36 b: Nat
+  467:35 a: Nat
+  467:43 b: Nat
+  470:28 a: Nat
+  470:36 b: Nat
+  473:35 a: Nat
+  473:43 b: Nat
+  476:31 a: Nat
+  476:39 b: Nat
+  479:38 a: Nat
+  479:46 b: Nat
+  482:30 a: Nat
+  482:38 b: Nat
+  485:37 a: Nat
+  485:45 b: Nat
+  488:31 a: Nat
+  488:39 b: Nat
+  491:38 a: Nat
+  491:46 b: Nat
+  494:31 a: Nat
 std/prim/u16.prvb:
   163:12 self: u16, held by `&`
   163:18 other: u16, held by `&`
@@ -1670,48 +1679,49 @@ std/prim/u16.prvb:
   419:26 self: u16
   419:36 r: u16
   420:26 bound: @(..)
-  423:13 value: @(..)
-  433:28 a: Nat
-  433:36 b: Nat
-  436:35 a: Nat
-  436:43 b: Nat
-  439:28 a: Nat
-  439:36 b: Nat
-  442:35 a: Nat
-  442:43 b: Nat
-  445:28 a: Nat
-  445:36 b: Nat
-  448:35 a: Nat
-  448:43 b: Nat
-  451:28 a: Nat
-  451:36 b: Nat
-  454:35 a: Nat
-  454:43 b: Nat
-  457:28 a: Nat
-  457:36 b: Nat
-  460:35 a: Nat
-  460:43 b: Nat
-  463:28 a: Nat
-  463:36 b: Nat
-  466:35 a: Nat
-  466:43 b: Nat
-  469:28 a: Nat
-  469:36 b: Nat
-  472:35 a: Nat
-  472:43 b: Nat
-  475:31 a: Nat
-  475:39 b: Nat
-  478:38 a: Nat
-  478:46 b: Nat
-  481:30 a: Nat
-  481:38 b: Nat
-  484:37 a: Nat
-  484:45 b: Nat
-  487:31 a: Nat
-  487:39 b: Nat
-  490:38 a: Nat
-  490:46 b: Nat
-  493:31 a: Nat
+  423:13 ok: @(..)
+  424:13 value: @(..)
+  434:28 a: Nat
+  434:36 b: Nat
+  437:35 a: Nat
+  437:43 b: Nat
+  440:28 a: Nat
+  440:36 b: Nat
+  443:35 a: Nat
+  443:43 b: Nat
+  446:28 a: Nat
+  446:36 b: Nat
+  449:35 a: Nat
+  449:43 b: Nat
+  452:28 a: Nat
+  452:36 b: Nat
+  455:35 a: Nat
+  455:43 b: Nat
+  458:28 a: Nat
+  458:36 b: Nat
+  461:35 a: Nat
+  461:43 b: Nat
+  464:28 a: Nat
+  464:36 b: Nat
+  467:35 a: Nat
+  467:43 b: Nat
+  470:28 a: Nat
+  470:36 b: Nat
+  473:35 a: Nat
+  473:43 b: Nat
+  476:31 a: Nat
+  476:39 b: Nat
+  479:38 a: Nat
+  479:46 b: Nat
+  482:30 a: Nat
+  482:38 b: Nat
+  485:37 a: Nat
+  485:45 b: Nat
+  488:31 a: Nat
+  488:39 b: Nat
+  491:38 a: Nat
+  491:46 b: Nat
+  494:31 a: Nat
 std/prim/u32.prvb:
   163:12 self: u32, held by `&`
   163:18 other: u32, held by `&`
@@ -1832,48 +1842,49 @@ std/prim/u32.prvb:
   419:26 self: u32
   419:36 r: u32
   420:26 bound: @(..)
-  423:13 value: @(..)
-  433:28 a: Nat
-  433:36 b: Nat
-  436:35 a: Nat
-  436:43 b: Nat
-  439:28 a: Nat
-  439:36 b: Nat
-  442:35 a: Nat
-  442:43 b: Nat
-  445:28 a: Nat
-  445:36 b: Nat
-  448:35 a: Nat
-  448:43 b: Nat
-  451:28 a: Nat
-  451:36 b: Nat
-  454:35 a: Nat
-  454:43 b: Nat
-  457:28 a: Nat
-  457:36 b: Nat
-  460:35 a: Nat
-  460:43 b: Nat
-  463:28 a: Nat
-  463:36 b: Nat
-  466:35 a: Nat
-  466:43 b: Nat
-  469:28 a: Nat
-  469:36 b: Nat
-  472:35 a: Nat
-  472:43 b: Nat
-  475:31 a: Nat
-  475:39 b: Nat
-  478:38 a: Nat
-  478:46 b: Nat
-  481:30 a: Nat
-  481:38 b: Nat
-  484:37 a: Nat
-  484:45 b: Nat
-  487:31 a: Nat
-  487:39 b: Nat
-  490:38 a: Nat
-  490:46 b: Nat
-  493:31 a: Nat
+  423:13 ok: @(..)
+  424:13 value: @(..)
+  434:28 a: Nat
+  434:36 b: Nat
+  437:35 a: Nat
+  437:43 b: Nat
+  440:28 a: Nat
+  440:36 b: Nat
+  443:35 a: Nat
+  443:43 b: Nat
+  446:28 a: Nat
+  446:36 b: Nat
+  449:35 a: Nat
+  449:43 b: Nat
+  452:28 a: Nat
+  452:36 b: Nat
+  455:35 a: Nat
+  455:43 b: Nat
+  458:28 a: Nat
+  458:36 b: Nat
+  461:35 a: Nat
+  461:43 b: Nat
+  464:28 a: Nat
+  464:36 b: Nat
+  467:35 a: Nat
+  467:43 b: Nat
+  470:28 a: Nat
+  470:36 b: Nat
+  473:35 a: Nat
+  473:43 b: Nat
+  476:31 a: Nat
+  476:39 b: Nat
+  479:38 a: Nat
+  479:46 b: Nat
+  482:30 a: Nat
+  482:38 b: Nat
+  485:37 a: Nat
+  485:45 b: Nat
+  488:31 a: Nat
+  488:39 b: Nat
+  491:38 a: Nat
+  491:46 b: Nat
+  494:31 a: Nat
 std/prim/u64.prvb:
   163:12 self: u64, held by `&`
   163:18 other: u64, held by `&`
@@ -1994,48 +2005,49 @@ std/prim/u64.prvb:
   419:26 self: u64
   419:36 r: u64
   420:26 bound: @(..)
-  423:13 value: @(..)
-  433:28 a: Nat
-  433:36 b: Nat
-  436:35 a: Nat
-  436:43 b: Nat
-  439:28 a: Nat
-  439:36 b: Nat
-  442:35 a: Nat
-  442:43 b: Nat
-  445:28 a: Nat
-  445:36 b: Nat
-  448:35 a: Nat
-  448:43 b: Nat
-  451:28 a: Nat
-  451:36 b: Nat
-  454:35 a: Nat
-  454:43 b: Nat
-  457:28 a: Nat
-  457:36 b: Nat
-  460:35 a: Nat
-  460:43 b: Nat
-  463:28 a: Nat
-  463:36 b: Nat
-  466:35 a: Nat
-  466:43 b: Nat
-  469:28 a: Nat
-  469:36 b: Nat
-  472:35 a: Nat
-  472:43 b: Nat
-  475:31 a: Nat
-  475:39 b: Nat
-  478:38 a: Nat
-  478:46 b: Nat
-  481:30 a: Nat
-  481:38 b: Nat
-  484:37 a: Nat
-  484:45 b: Nat
-  487:31 a: Nat
-  487:39 b: Nat
-  490:38 a: Nat
-  490:46 b: Nat
-  493:31 a: Nat
+  423:13 ok: @(..)
+  424:13 value: @(..)
+  434:28 a: Nat
+  434:36 b: Nat
+  437:35 a: Nat
+  437:43 b: Nat
+  440:28 a: Nat
+  440:36 b: Nat
+  443:35 a: Nat
+  443:43 b: Nat
+  446:28 a: Nat
+  446:36 b: Nat
+  449:35 a: Nat
+  449:43 b: Nat
+  452:28 a: Nat
+  452:36 b: Nat
+  455:35 a: Nat
+  455:43 b: Nat
+  458:28 a: Nat
+  458:36 b: Nat
+  461:35 a: Nat
+  461:43 b: Nat
+  464:28 a: Nat
+  464:36 b: Nat
+  467:35 a: Nat
+  467:43 b: Nat
+  470:28 a: Nat
+  470:36 b: Nat
+  473:35 a: Nat
+  473:43 b: Nat
+  476:31 a: Nat
+  476:39 b: Nat
+  479:38 a: Nat
+  479:46 b: Nat
+  482:30 a: Nat
+  482:38 b: Nat
+  485:37 a: Nat
+  485:45 b: Nat
+  488:31 a: Nat
+  488:39 b: Nat
+  491:38 a: Nat
+  491:46 b: Nat
+  494:31 a: Nat
 std/prim/u8.prvb:
   163:12 self: u8, held by `&`
   163:18 other: u8, held by `&`
@@ -2156,48 +2168,49 @@ std/prim/u8.prvb:
   419:26 self: u8
   419:36 r: u8
   420:26 bound: @(..)
-  423:13 value: @(..)
-  433:28 a: Nat
-  433:36 b: Nat
-  436:35 a: Nat
-  436:43 b: Nat
-  439:28 a: Nat
-  439:36 b: Nat
-  442:35 a: Nat
-  442:43 b: Nat
-  445:28 a: Nat
-  445:36 b: Nat
-  448:35 a: Nat
-  448:43 b: Nat
-  451:28 a: Nat
-  451:36 b: Nat
-  454:35 a: Nat
-  454:43 b: Nat
-  457:28 a: Nat
-  457:36 b: Nat
-  460:35 a: Nat
-  460:43 b: Nat
-  463:28 a: Nat
-  463:36 b: Nat
-  466:35 a: Nat
-  466:43 b: Nat
-  469:28 a: Nat
-  469:36 b: Nat
-  472:35 a: Nat
-  472:43 b: Nat
-  475:31 a: Nat
-  475:39 b: Nat
-  478:38 a: Nat
-  478:46 b: Nat
-  481:30 a: Nat
-  481:38 b: Nat
-  484:37 a: Nat
-  484:45 b: Nat
-  487:31 a: Nat
-  487:39 b: Nat
-  490:38 a: Nat
-  490:46 b: Nat
-  493:31 a: Nat
+  423:13 ok: @(..)
+  424:13 value: @(..)
+  434:28 a: Nat
+  434:36 b: Nat
+  437:35 a: Nat
+  437:43 b: Nat
+  440:28 a: Nat
+  440:36 b: Nat
+  443:35 a: Nat
+  443:43 b: Nat
+  446:28 a: Nat
+  446:36 b: Nat
+  449:35 a: Nat
+  449:43 b: Nat
+  452:28 a: Nat
+  452:36 b: Nat
+  455:35 a: Nat
+  455:43 b: Nat
+  458:28 a: Nat
+  458:36 b: Nat
+  461:35 a: Nat
+  461:43 b: Nat
+  464:28 a: Nat
+  464:36 b: Nat
+  467:35 a: Nat
+  467:43 b: Nat
+  470:28 a: Nat
+  470:36 b: Nat
+  473:35 a: Nat
+  473:43 b: Nat
+  476:31 a: Nat
+  476:39 b: Nat
+  479:38 a: Nat
+  479:46 b: Nat
+  482:30 a: Nat
+  482:38 b: Nat
+  485:37 a: Nat
+  485:45 b: Nat
+  488:31 a: Nat
+  488:39 b: Nat
+  491:38 a: Nat
+  491:46 b: Nat
+  494:31 a: Nat
 std/prim/usize.prvb:
   163:12 self: usize, held by `&`
   163:18 other: usize, held by `&`
@@ -2318,48 +2331,49 @@ std/prim/usize.prvb:
   419:26 self: usize
   419:36 r: usize
   420:26 bound: @(..)
-  423:13 value: @(..)
-  433:28 a: Nat
-  433:36 b: Nat
-  436:35 a: Nat
-  436:43 b: Nat
-  439:28 a: Nat
-  439:36 b: Nat
-  442:35 a: Nat
-  442:43 b: Nat
-  445:28 a: Nat
-  445:36 b: Nat
-  448:35 a: Nat
-  448:43 b: Nat
-  451:28 a: Nat
-  451:36 b: Nat
-  454:35 a: Nat
-  454:43 b: Nat
-  457:28 a: Nat
-  457:36 b: Nat
-  460:35 a: Nat
-  460:43 b: Nat
-  463:28 a: Nat
-  463:36 b: Nat
-  466:35 a: Nat
-  466:43 b: Nat
-  469:28 a: Nat
-  469:36 b: Nat
-  472:35 a: Nat
-  472:43 b: Nat
-  475:31 a: Nat
-  475:39 b: Nat
-  478:38 a: Nat
-  478:46 b: Nat
-  481:30 a: Nat
-  481:38 b: Nat
-  484:37 a: Nat
-  484:45 b: Nat
-  487:31 a: Nat
-  487:39 b: Nat
-  490:38 a: Nat
-  490:46 b: Nat
-  493:31 a: Nat
+  423:13 ok: @(..)
+  424:13 value: @(..)
+  434:28 a: Nat
+  434:36 b: Nat
+  437:35 a: Nat
+  437:43 b: Nat
+  440:28 a: Nat
+  440:36 b: Nat
+  443:35 a: Nat
+  443:43 b: Nat
+  446:28 a: Nat
+  446:36 b: Nat
+  449:35 a: Nat
+  449:43 b: Nat
+  452:28 a: Nat
+  452:36 b: Nat
+  455:35 a: Nat
+  455:43 b: Nat
+  458:28 a: Nat
+  458:36 b: Nat
+  461:35 a: Nat
+  461:43 b: Nat
+  464:28 a: Nat
+  464:36 b: Nat
+  467:35 a: Nat
+  467:43 b: Nat
+  470:28 a: Nat
+  470:36 b: Nat
+  473:35 a: Nat
+  473:43 b: Nat
+  476:31 a: Nat
+  476:39 b: Nat
+  479:38 a: Nat
+  479:46 b: Nat
+  482:30 a: Nat
+  482:38 b: Nat
+  485:37 a: Nat
+  485:45 b: Nat
+  488:31 a: Nat
+  488:39 b: Nat
+  491:38 a: Nat
+  491:46 b: Nat
+  494:31 a: Nat
 std/result/result.prvb:
   12:19 self: Result<T, E>, held by `&`
   12:29 r: bool

@@ -11,6 +11,10 @@ A <path> to a .prvb file is a single-file package: its manifest is the
 file's `---proverb` frontmatter, and its lock and build output are kept in
 the per-user cache (PROVERB_CACHE_DIR, or the platform's cache directory).
 
+Results of checking each item are kept in target/ within a size budget:
+PROVERB_CACHE_BUDGET (bytes, or with a K, M or G suffix; default 2G).
+Over it, the least recently used results are removed.
+
   --profile dev|release       optimization profile (default: dev)
   --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
                               other hosts default to C
@@ -41,6 +45,7 @@ the per-user cache (PROVERB_CACHE_DIR, or the platform's cache directory).
   --trust-report <path>        write assumptions from admitted Core as JSON
   --json                      render compiler diagnostics as JSON
   --deny-warnings             fail the build when the source has warnings
+  --verify-incremental        check every reused result against a fresh one
   -h, --help                  show this help
 
 With no source path, search from the current directory for Proverb.toml.
@@ -145,6 +150,9 @@ pub struct Options {
     pub json: bool,
     /// Warnings fail the build, for continuous integration (RFC 0050 W1).
     pub deny_warnings: bool,
+    /// Every reused per-item result is computed again and compared
+    /// (RFC 0056).
+    pub verify_incremental: bool,
 }
 impl Options {
     pub fn parse(mode: Mode, raw: &[String]) -> Result<Self, String> {
@@ -196,6 +204,7 @@ impl Options {
             trust_report: None,
             json: false,
             deny_warnings: false,
+            verify_incremental: false,
         };
         let mut backend = None;
         let mut i = 0;
@@ -302,6 +311,7 @@ impl Options {
                 "--timings" => result.timings = true,
                 "--json" => result.json = true,
                 "--deny-warnings" => result.deny_warnings = true,
+                "--verify-incremental" => result.verify_incremental = true,
                 "--" if mode == Mode::Run && !result.paths.is_empty() => {
                     return Err("program arguments after `--` are not supported yet".into());
                 }

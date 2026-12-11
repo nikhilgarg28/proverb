@@ -229,8 +229,17 @@ Checking uses four contexts.
 |---|---|---|
 | `D` | Names to global declarations | Types, functions with signatures, logic declarations, traits, implementations, statics |
 | `G` | Locals and held names to a type and a *content*; the holds in force | The symbolic store |
-| `L` | Logical variables to logical types | With usage: a permission variable is used at most once, a linear one exactly once |
+| `L` | Logical variables to logical types, some also to a value | With usage: a permission variable is used at most once, a linear one exactly once |
 | `J` | Join points and loops to their signatures | |
+
+A logical variable that `L` maps to a value as well, written `v : A := t`,
+is *defined*: the kernel checks every judgement under `L` with `v` standing
+for `t` (a `let`, which it unfolds by zeta reduction), so a term that
+mentions `v` is convertible to the same term with `t` in its place. The
+checker adds one for each primitive operation's result
+([core.check.prim](#checking-statements)), so that later terms and proofs
+name the result instead of restating its value, and the size of a term
+stays linear in the number of operations it depends on.
 
 r[core.ctx.content]
 The content of a place is one of:
@@ -732,13 +741,13 @@ r[core.check.prim]
 Each primitive operation has a signature in `D` like a function. No
 primitive tests at run time or aborts (`ops.no-test`). A proved operation
 has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`), and its
-result's content is the mathematical result. A wrapping operation has none
+result's value is the mathematical result. A wrapping operation has none
 and gives the result modulo `2^W`; an overflowing one has none and gives
 that result with a `bool` that says whether it differs from the
 mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
 mode; division and remainder are only proved, since a zero divisor has no
 wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
-exact. A comparison's result's content is its decider applied to the
+exact. A comparison's result's value is its decider applied to the
 operands' models, a `Bool` that is `true` exactly when the comparison
 holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
@@ -755,7 +764,10 @@ or `<<` on unsigned operands gives the snapshot of the result modulo `2^W`
 `Nat.mod_lt`; an overflowing one gives that snapshot paired with whether it
 differs from the mathematical result (`2^W <= x + y`, or `x < y` for `-`).
 A primitive operation's declaration has no `gives`: what it gives is this
-content. The results of other operations are fresh variables for now.
+value. Its result's content is a fresh variable `r`, defined in `L` as that
+value (`r : Snap T := t`, [core.ctx](#contexts)): the value mentions the
+operands' contents, and the next operation mentions `r`, never the value
+again. The results of other operations are fresh variables for now.
 
 The type of a proved operation's proof parameter is the obligation the
 core states for the operation from its operand types, the proposition of
@@ -833,7 +845,18 @@ taking the type it matches and each of their bounds holding there; every
 `a` occurs in the head. Two implementations of one trait whose heads unify,
 with their parameters renamed apart, are rejected, so at most one applies.
 Each function an implementation names takes `a..` first, as declared, and
-then the member's own parameters. A trait's supertraits are implemented for every type
+then the member's own parameters. A trait may take logical indices
+(`I<U..; t..>`), and so may an implementation (`impl<a..; i..>`); a call
+names the trait's indices with the trait (`I<T, U..; t..>::m`). An
+implementation is selected by types alone: its head's indices take no part
+in matching or in the overlap test. Each of `i..` occurs alone at an index
+position of its head, receiver, arguments or the trait's indices, and takes
+the term at the first such position where the head stands; every other index
+position of the head must then be that same term, or the implementation
+does not apply. A bound's indices are the trait's indices it brings; a
+receiver that is a type parameter implements `I` only at the indices of a
+bound it has. Each function an implementation names takes `i..` first among
+its logical parameters. A trait's supertraits are implemented for every type
 that implements it: an implementation of `I` for `T` is accepted only where
 each supertrait of `I` holds for `T` under the implementation's own
 parameters and bounds, and no trait is its own supertrait. A member with a
@@ -864,7 +887,13 @@ entries before it, so an implementation may state its contract with logic
 fns unfolded ([gen.trait.contract](07-generics.md)). A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
-its receiver, arguments and associated types. The kernel checks logical calls
+its receiver, arguments and associated types. The trait's indices are not
+among the interface's arguments: a logical member whose type mentions them
+takes them as its first arguments, so a witness serves every index of its
+uses. An implementation's index that only its receiver's or arguments'
+indices fix, not the trait's, is therefore not available to its logical
+members, since a model type carries no indices: a witness that mentions
+one is rejected. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 The interface and its witnesses exist only in the core: a program never

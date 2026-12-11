@@ -37,7 +37,7 @@ use super::holes::map_free;
 use super::search::abstract_var;
 
 /// A logic fn lowered to fuel recursion, over its binders.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fuel {
     /// Each binder's type (logical parameters, parameters, `needs`
     /// proofs), over those before it.

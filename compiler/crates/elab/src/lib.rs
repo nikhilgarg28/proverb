@@ -124,7 +124,12 @@ struct OrdinaryPermissions {
 
 /// The core name of a declaration; `modules` holds each module's path,
 /// written once.
-fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
+fn item_name(
+    resolved: &Resolved,
+    identities: &proverb_types::identity::Identities,
+    modules: &[String],
+    id: ItemId,
+) -> String {
     let w = &resolved.world;
     let item = w.item(id);
     let first_root = w.packages.first().map(|p| p.root);
@@ -133,8 +138,9 @@ fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
     } else {
         format!("{}::{}", modules[item.module.0 as usize], item.name)
     };
-    // File-private helpers can share a spelling. Keep the resolved
-    // declaration identity after module and file scopes have been erased.
+    // File-private helpers can share a spelling. Keep the declaration's
+    // identity after module and file scopes have been erased: its mark
+    // stays when other declarations come and go (RFC 0056).
     let competing = w
         .module(item.module)
         .names
@@ -144,9 +150,42 @@ fn item_name(resolved: &Resolved, modules: &[String], id: ItemId) -> String {
                 .any(|other| *other != id && w.item(*other).kind == item.kind)
         });
     if competing {
-        format!("{name}#{}", id.0)
+        format!("{name}#{}", identities.mark(item.file, item.node))
     } else {
         name
+    }
+}
+
+/// Functions whose names are spelled alike (members of two trait
+/// implementations for one type) each take their declaration's mark, and
+/// any two functions left with one name are a compiler fault: one Core
+/// name is one declaration.
+fn distinct_function_names(fns: &mut HashMap<FnId, String>, sigs: &proverb_types::Sigs) {
+    let mut by_name: HashMap<&str, Vec<FnId>> = HashMap::default();
+    for (id, name) in fns.iter() {
+        by_name.entry(name.as_str()).or_default().push(*id);
+    }
+    let shared: Vec<FnId> = by_name
+        .into_values()
+        .filter(|ids| ids.len() > 1)
+        .flatten()
+        .collect();
+    for id in shared {
+        let f = &sigs.fns[id.0 as usize];
+        let mark = sigs.identities.mark(f.file, f.node);
+        if let Some(name) = fns.get_mut(&id) {
+            name.push('#');
+            name.push_str(&mark);
+        }
+    }
+    let mut seen: HashMap<&str, FnId> = HashMap::default();
+    for (id, name) in fns.iter() {
+        if let Some(other) = seen.insert(name.as_str(), *id) {
+            panic!(
+                "functions {} and {} share the Core name `{name}`",
+                other.0, id.0
+            );
+        }
     }
 }
 
@@ -284,7 +323,7 @@ fn has_proof_inputs(f: &proverb_types::FnSig) -> bool {
 /// `checked` kept, on `threads` threads (0: as many as the machine has).
 /// `checked` must come from `check_with_locals`.
 pub fn elaborate(resolved: &Resolved, checked: &Checked, threads: usize) -> Elaborated {
-    run(resolved, checked, threads, None).0
+    run(resolved, checked, threads, None, false).0
 }
 
 /// Replay individual lowering results. Integration of declarations,
@@ -294,13 +333,25 @@ pub fn elaborate_with_cache(
     checked: &Checked,
     threads: usize,
     cache: &dyn SourceCache,
+    verify: bool,
 ) -> (Elaborated, SourceReuse) {
-    run(resolved, checked, threads, Some(cache))
+    run(resolved, checked, threads, Some(cache), verify)
 }
 
 pub struct SourceReuse {
     pub bodies: Reuse,
     pub proofs: Reuse,
+    /// With verification (`--verify-incremental`, RFC 0056): each function
+    /// whose reused lowered body differs from the one lowered afresh.
+    pub differs: Vec<FnId>,
+}
+
+/// What became of a lowered body with source artifact reuse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lowered {
+    Reused,
+    Computed,
+    Differs,
 }
 
 /// The driver inventories imported assumptions even when the selected source
@@ -342,6 +393,7 @@ fn run(
     checked: &Checked,
     threads: usize,
     cache: Option<&dyn SourceCache>,
+    verify: bool,
 ) -> (Elaborated, SourceReuse) {
     let sigs = &checked.sigs;
     let mut diags = Vec::new();
@@ -390,6 +442,9 @@ fn run(
     let emit_function = |i: usize| {
         (!unlowered_std(sigs.fns[i].file) || source_std.functions[i])
             && !unused_imports.contains(&FnId(i as u32))
+            // a spec's open declaration: the module's function is the
+            // implementation's copy (RFC 0051)
+            && sigs.fns[i].restated_by.is_none()
     };
     let mut adts: Vec<(&ItemId, &proverb_types::AdtSig)> = sigs.adts.iter().collect();
     adts.sort_by_key(|(id, _)| id.0);
@@ -489,14 +544,16 @@ fn run(
         }
         names
             .items
-            .insert(**id, item_name(resolved, &modules, **id));
+            .insert(**id, item_name(resolved, &sigs.identities, &modules, **id));
     }
     for (&id, tr) in &sigs.traits {
         if !unlowered_std(tr.file)
             || source_std.traits.contains(&id)
             || source_std.logical_traits.contains(&id)
         {
-            names.items.insert(id, item_name(resolved, &modules, id));
+            names
+                .items
+                .insert(id, item_name(resolved, &sigs.identities, &modules, id));
         }
     }
     let item_of_fn: HashMap<FnId, ItemId> = sigs.fn_of_item.iter().map(|(i, f)| (*f, *i)).collect();
@@ -622,12 +679,20 @@ fn run(
             }
         }
         let name = if let Some(tr) = f.trait_owner {
-            format!("{}::{}", item_name(resolved, &modules, tr), f.name)
+            format!(
+                "{}::{}",
+                item_name(resolved, &sigs.identities, &modules, tr),
+                f.name
+            )
         } else {
             match f.owner {
                 Some(o) => match sigs.interner.global_kind(sigs.impls[o.0 as usize].self_ty) {
                     Kind::Adt(id, _) => {
-                        format!("{}::{}", item_name(resolved, &modules, id), f.name)
+                        format!(
+                            "{}::{}",
+                            item_name(resolved, &sigs.identities, &modules, id),
+                            f.name
+                        )
                     }
                     Kind::Int(t) => format!("{}::{}", t.name(), f.name),
                     Kind::Bool => format!("bool::{}", f.name),
@@ -639,21 +704,31 @@ fn run(
                             "{}::{}#{}",
                             resolved.world.file(f.file).path,
                             f.name,
-                            f.node
+                            sigs.identities.mark(f.file, f.node)
                         )
                     },
-                    |item| item_name(resolved, &modules, *item),
+                    |item| item_name(resolved, &sigs.identities, &modules, *item),
                 ),
             }
         };
         let name = if f.owner.is_some() && f.permission_step && names.deed_steps.contains(&id.0) {
             // An erased associated function lowers to a checked Core
             // function. Its declaration remains distinct across impls.
-            format!("{name}#{}", id.0)
+            format!("{name}#{}", sigs.identities.mark(f.file, f.node))
         } else {
             name
         };
         names.fns.insert(id, name);
+    }
+    distinct_function_names(&mut names.fns, sigs);
+    let mut seen: HashMap<&str, ItemId> = HashMap::default();
+    for (id, name) in &names.items {
+        if let Some(other) = seen.insert(name.as_str(), *id) {
+            panic!(
+                "items {} and {} share the Core name `{name}`",
+                other.0, id.0
+            );
+        }
     }
 
     let binding = |wanted| {
@@ -1116,7 +1191,23 @@ fn run(
             }
         }
     }
-    let local_names = cache.map(|_| replay::local_names(checked, &names));
+    // RFC 0056: a lowered body is filed by its text and the keys its
+    // typed body and its lowering read, as of this build
+    let current = cache.and_then(|_| checked.current(resolved));
+    let tables = current
+        .as_ref()
+        .map(|_| replay::names_revision(resolved, checked, &names));
+    // the functions declared in blocks, by file, in node order
+    let mut local_fns: HashMap<FileId, Vec<(u32, FnId)>> = HashMap::default();
+    if current.is_some() {
+        for &g in sigs.local_fns.unrecorded().values() {
+            let d = &sigs.fns.unrecorded()[g.0 as usize];
+            local_fns.entry(d.file).or_default().push((d.node, g));
+        }
+        for list in local_fns.values_mut() {
+            list.sort_unstable_by_key(|(node, g)| (*node, g.0));
+        }
+    }
     let lowered = proverb_resolve::in_parallel(sigs.fns.len(), threads, |i| {
         let f = &sigs.fns[i];
         let Some(typed) = typed_contracts[i] else {
@@ -1142,29 +1233,122 @@ fn run(
                 None,
             );
         };
-        let cached = cache.zip(local_names).and_then(|(cache, local_names)| {
-            let revision = checked.revisions.get(i).copied().flatten()?;
+        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+        let cached = (|| {
+            let cache = cache?;
+            let current = current.as_ref()?;
+            let tables = tables?;
+            let typed_keys = checked.body_keys(id)?;
+            let identities = &sigs.identities;
+            let content = checked.content(id)?;
+            // functions declared inside the body, which lowering names
+            let in_file = local_fns
+                .get(&f.file)
+                .map_or(&[][..], |list| list.as_slice());
+            let start = in_file.partition_point(|(node, _)| *node < decl.index());
+            let end = in_file.partition_point(|(node, _)| *node < decl.end_index());
+            let mut nested: Vec<String> = in_file[start..end]
+                .iter()
+                .filter_map(|(_, g)| names.fns.get(g).cloned())
+                .collect();
+            nested.sort_unstable();
             Some((
                 cache,
-                replay::lowered_key(revision, local_names, id, body, &names),
+                current,
+                tables,
+                typed_keys,
+                content,
+                nested,
+                identities.file(f.file),
+                identities.of(f.file, f.node)?,
             ))
-        });
-        let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-        if let Some((cache, key)) = cached
-            && let Some(wire) = cache.read("lowered-body", f.file.0 as usize, i, key)
-            && let Some((previous_typed, lowered)) = replay::decode_lowered(&wire, decl)
-            && previous_typed == typed
-        {
-            return (Some(Ok(lowered)), Some(true));
+        })();
+        let mut lists: Vec<Vec<proverb_types::keys::Key>> = Vec::new();
+        if let Some((cache, current, tables, _, content, nested, archive, slot)) = &cached {
+            lists = cache
+                .read("lowered-body", *archive, *slot, replay::lists_at(*content))
+                .and_then(|wire| proverb_types::keys::decode_lists(&wire))
+                .unwrap_or_default();
+            for list in &lists {
+                let Some(revision) =
+                    replay::lowered_revision(current, list, &names, nested, *tables)
+                else {
+                    continue;
+                };
+                let Some(wire) = cache.read(
+                    "lowered-body",
+                    *archive,
+                    *slot,
+                    replay::entry_at(*content, revision),
+                ) else {
+                    continue;
+                };
+                let decoded = match replay::decode_lowered(&wire, decl) {
+                    Ok(decoded) => decoded,
+                    // a stored body that cannot be read back is a bug to
+                    // report, not a quiet miss
+                    Err(_) if verify => {
+                        let fresh = lower::function(resolved, checked, &names, id, f, body, typed);
+                        return (Some(fresh), Some(Lowered::Differs));
+                    }
+                    Err(_) => None,
+                };
+                if let Some((previous_typed, lowered)) = decoded
+                    && previous_typed == typed
+                {
+                    if verify {
+                        // the same bytes as a fresh lowering, or a reported
+                        // difference
+                        let fresh = lower::function(resolved, checked, &names, id, f, body, typed);
+                        let same = fresh
+                            .as_ref()
+                            .ok()
+                            .and_then(|fresh| replay::encode_lowered(typed, fresh, decl))
+                            == replay::encode_lowered(typed, &lowered, decl);
+                        if !same {
+                            return (Some(fresh), Some(Lowered::Differs));
+                        }
+                    }
+                    return (Some(Ok(lowered)), Some(Lowered::Reused));
+                }
+            }
         }
-        let lowered = lower::function(resolved, checked, &names, id, f, body, typed);
-        if let Some((cache, key)) = cached
+        let (lowered, deps) = proverb_types::record::scoped(|| {
+            lower::function(resolved, checked, &names, id, f, body, typed)
+        });
+        if let Some((cache, current, tables, typed_keys, content, nested, archive, slot)) = &cached
             && let Ok(lowered) = &lowered
+            && let Some(mut keys) = current.keys(&deps, f.file, decl)
             && let Some(wire) = replay::encode_lowered(typed, lowered, decl)
         {
-            cache.write("lowered-body", f.file.0 as usize, i, key, wire);
+            keys.extend_from_slice(typed_keys);
+            keys.sort_unstable();
+            keys.dedup();
+            if let Some(revision) =
+                replay::lowered_revision(current, &keys, &names, nested, *tables)
+            {
+                if !lists.contains(&keys) {
+                    lists.push(keys);
+                    if let Some(bytes) = proverb_types::keys::encode_lists(&lists) {
+                        cache.write(
+                            "lowered-body",
+                            *archive,
+                            *slot,
+                            replay::lists_at(*content),
+                            bytes,
+                        );
+                    }
+                }
+                cache.write(
+                    "lowered-body",
+                    *archive,
+                    *slot,
+                    replay::entry_at(*content, revision),
+                    wire,
+                );
+            }
         }
-        (Some(lowered), cached.map(|_| false))
+        (Some(lowered), cached.as_ref().map(|_| Lowered::Computed))
     });
     let mut trait_members: HashMap<ItemId, Vec<proverb_core::GenericFnDecl>> = HashMap::default();
     let mut impl_members: HashMap<proverb_types::ImplId, Vec<proverb_core::GenericFnDecl>> =
@@ -1173,11 +1357,15 @@ fn run(
     let mut source_scopes = Vec::new();
     let mut charter_sites = Vec::new();
     let mut reuse = Reuse::default();
+    let mut differs = Vec::new();
     let mut uses_guard_storage = false;
     for (i, (f, (r, status))) in sigs.fns.iter().zip(lowered).enumerate() {
-        if let Some(hit) = status {
-            reuse.reused += usize::from(hit);
-            reuse.recomputed += usize::from(!hit);
+        if let Some(status) = status {
+            reuse.reused += usize::from(status != Lowered::Computed);
+            reuse.recomputed += usize::from(status == Lowered::Computed);
+            if status == Lowered::Differs {
+                differs.push(FnId(i as u32));
+            }
         }
         match r {
             Some(Ok(lowered)) => {
@@ -1736,7 +1924,7 @@ fn run(
                 },
             });
     }
-    let mut proof_cache = cache.map(replay::ProofCache::new);
+    let mut proof_cache = cache.map(|cache| replay::ProofCache::new(cache, current.as_ref()));
     logic::elaborate(
         resolved,
         checked,
@@ -1860,9 +2048,14 @@ fn run(
             continue;
         };
         match markers.strip_scoped(body) {
+            // code with no scope to check is not kept: its statements
+            // move to the body rather than being copied
+            Ok(code) if !code.has_scopes() || code.root_scope_is_redundant() => {
+                definition.body = Some(code.into_erased());
+            }
             Ok(code) => {
                 definition.body = Some(code.erase());
-                if code.has_scopes() && !code.root_scope_is_redundant() {
+                {
                     let key = format!("$source declaration {}", id.0);
                     scoped_sources.push((key.clone(), f.file, f.node));
                     fact_scopes.push(proverb_core::source_fact_scope::ScopedFunction {
@@ -1898,6 +2091,7 @@ fn run(
         SourceReuse {
             bodies: reuse,
             proofs: proof_cache.map(|cache| cache.reuse).unwrap_or_default(),
+            differs,
         },
     )
 }

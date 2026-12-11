@@ -1,0 +1,16 @@
+{
+  "question": "May a restating impl block write again a member the declared impl writes with its body?",
+  "spec": [
+    "mod.spec.final"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub trait Area { fn area(&self) -> u32; fn half(&self) -> u32; }\n    pub struct Sq { pub side: u32 }\n    impl Area for Sq { fn area(&self) -> u32; fn half(&self) -> u32 { 1 } }\n}\nimpl mod m {\n    impl Area for Sq { fn area(&self) -> u32 { self.side } fn half(&self) -> u32 { 2 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`half` is complete in the spec"
+  }
+}
