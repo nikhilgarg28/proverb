@@ -201,7 +201,7 @@ values-alias/alias-shared-root-changed.reject.prvb:9 P0307: reported
 values-alias/alias-twice.reject.prvb:8 P0307: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: wrong: reported on line 4
 values-element/assign-linear-element.reject.prvb:8 P0311: not yet: a compound or non-plain indexed assignment
-values-element/fact-about-old-version.reject.prvb:10 P0312: reported
+values-element/fact-about-old-version.reject.prvb:10 P0312: not yet: this runtime body in a typed postcondition
 values-element/move-out-of-element.reject.prvb:7 P0314: not yet: moving an array or slice element
 values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: core rejects

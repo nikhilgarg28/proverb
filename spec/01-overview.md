@@ -71,8 +71,8 @@ a === b                              // logical equality
 _                                    // a hole: the checker finds the proof
 f(x) # (h, deed)                      // pass proofs or permissions explicitly
 let y # deed = f(x)                   // bind returned ones explicitly
-final(x)                             // the value a `&mut` parameter has on return
-snap(x)  model(x)                    // capture a place's snapshot or model
+final!(x)                            // the value a `&mut` parameter has on return
+snap!(x)  model!(x)                  // capture a place's snapshot or model
 ```
 
 The three modes are: unmarked (by value), `&` (read-only borrow), `&mut`
