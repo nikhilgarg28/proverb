@@ -112,6 +112,13 @@ impl Dependency {
 #[derive(Default)]
 pub(crate) struct CheckedPrograms(std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>);
 
+impl Clone for CheckedPrograms {
+    fn clone(&self) -> Self {
+        let seen = self.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        CheckedPrograms(std::sync::Mutex::new(seen))
+    }
+}
+
 struct Builder<'a, 'r, S> {
     reader: &'a Reader<'r>,
     sigs: &'a Sigs,

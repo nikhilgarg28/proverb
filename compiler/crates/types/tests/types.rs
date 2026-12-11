@@ -470,3 +470,70 @@ fn generic_call_requirements_are_checked_with_and_without_body_retention() {
         }
     }
 }
+
+/// What type checking finds, written out: errors, every type found, and
+/// the signatures.
+fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked) -> Vec<u8> {
+    let mut out = checked.render(resolved);
+    out += &checked.dump(resolved);
+    for body in checked.bodies.iter().flatten() {
+        let mut exprs: Vec<_> = body.exprs.iter().collect();
+        exprs.sort();
+        out += &format!("{exprs:?}\n");
+    }
+    let mut bytes = out.into_bytes();
+    bytes.extend(postcard::to_allocvec(&checked.sigs).unwrap());
+    bytes
+}
+
+/// A program checked after the standard library's prefix (its resolution,
+/// identities and signatures found alone) is checked as it is with the
+/// library: every test package and litmus program.
+#[test]
+fn checking_beside_the_prefix_is_checking_with_the_library() {
+    let target = proverb_target::Target::host();
+    let std = proverb_resolve::StdPrefix::new(target, 1);
+    let prefix = proverb_types::TypesPrefix::new(&std, 1);
+    let mut cases: Vec<(String, Vec<PackageSource>)> = sorted(&here().join("tests/ui"))
+        .into_iter()
+        .map(|case| {
+            let sources = sorted(&case)
+                .into_iter()
+                .filter(|p| p.is_dir())
+                .map(|dir| PackageSource::read(&dir).unwrap())
+                .collect();
+            (case.display().to_string(), sources)
+        })
+        .collect();
+    for path in litmus() {
+        let text = fs::read_to_string(&path).unwrap();
+        cases.push((
+            path.display().to_string(),
+            PackageSource::from_example(&text),
+        ));
+    }
+    proverb_resolve::in_parallel(cases.len(), 0, |i| {
+        let (name, sources) = &cases[i];
+        if sources.iter().any(|s| s.standard) {
+            return;
+        }
+        let whole = resolve(sources.clone());
+        let a = found(&whole, &beside_std(&whole, 1, true));
+        let parsed = parse_all(sources, 1);
+        let resolved = proverb_resolve::resolve_beside(&std, sources.clone(), parsed, 1);
+        let checked = proverb_types::check_beside_prefix(&prefix, &resolved, 1, true, target);
+        let b = found(&resolved, &checked);
+        if let Some(at) = a.iter().zip(&b).position(|(x, y)| x != y) {
+            let around = |bytes: &[u8]| {
+                String::from_utf8_lossy(&bytes[at.saturating_sub(300)..(at + 100).min(bytes.len())])
+                    .into_owned()
+            };
+            panic!(
+                "{name}: differs at byte {at}:\n{}\n----\n{}",
+                around(&a),
+                around(&b)
+            );
+        }
+        assert_eq!(a.len(), b.len(), "{name}: lengths differ");
+    });
+}
