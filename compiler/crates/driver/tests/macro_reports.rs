@@ -130,7 +130,7 @@ fn a_macro_whose_code_does_not_end_is_reported_at_the_use() {
     );
     let stderr = report(&dir);
     let expected = "\
-error[P0906]: the macro `spin` gives no code here: its code takes more than ten million steps
+error[P0907]: the macro `spin` gives no code here: its code takes more than ten million steps
  --> main.prvb:9:20
   |
 9 | fn main() -> u32 { spin!(1u32, 2u32) }
@@ -158,7 +158,7 @@ fn every_use_whose_macro_aborts_is_reported() {
     let stderr = report(&dir);
     assert_eq!(
         stderr
-            .matches("error[P0906]: the macro `bits` gives no code here: its code aborts")
+            .matches("error[P0907]: the macro `bits` gives no code here: its code aborts")
             .count(),
         2,
         "{stderr}"

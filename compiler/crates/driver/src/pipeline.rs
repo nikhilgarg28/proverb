@@ -639,7 +639,7 @@ pub fn load(
                         };
                         let name = stopped.name.rsplit("::").next().unwrap_or(&stopped.name);
                         let d = Diagnostic::new(
-                            Code(906),
+                            Code(907),
                             format!(
                                 "the macro `{name}` gives no code here: its code {}",
                                 stopped.how
