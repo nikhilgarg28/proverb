@@ -781,7 +781,6 @@ fn configurations_share_the_items_they_select_alike() {
 #[test]
 fn cli_diagnostic_pages_are_executable_examples() {
     let w = Workspace::new();
-    let mut std_built = false;
     for page in [
         "P0023", "P0113", "P0121", "P0122", "P0123", "P0124", "P0125", "P0126", "P0127", "P0128",
         "P0251", "P0252", "P0253", "W0001", "W0002", "W0003", "W0004", "W0005", "W0006", "P0902",
@@ -814,21 +813,9 @@ fn cli_diagnostic_pages_are_executable_examples() {
                 args.push("--json");
             }
             // the chapter 13 path links the toolchain's checked standard
-            // library, built once for these examples by this compiler
+            // library, which the first such example makes for this compiler
             let out = if args.contains(&"--chapter13") {
-                let sysroot = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pages-sysroot");
-                if !std::mem::replace(&mut std_built, true) {
-                    success(
-                        w.command(&["std", "build"])
-                            .env("PROVERB_SYSROOT", &sysroot)
-                            .output()
-                            .unwrap(),
-                    );
-                }
-                w.command(&args)
-                    .env("PROVERB_SYSROOT", &sysroot)
-                    .output()
-                    .unwrap()
+                w.command(&args).output().unwrap()
             } else {
                 w.run(&args)
             };
