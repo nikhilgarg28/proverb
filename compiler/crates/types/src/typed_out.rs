@@ -1284,7 +1284,8 @@ impl<'a> Emit<'a> {
 
     /// `rewrite t => u using p;` (`logic.rewrite`): its parts are logical.
     fn rewrite_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
-        let parts: Vec<Node<'a>> = s.children().filter(|c| is_expr(c.kind())).collect();
+        // the parts as type checking read them
+        let parts = crate::check::exprs(s);
         let [from, to, ref proof @ ..] = parts[..] else {
             return unsupported(s, "a rewrite with a side missing");
         };
