@@ -2500,7 +2500,8 @@ impl<'p> Kernel<'p> {
 
     /// A value of the type may be discarded (`types.class.discard`):
     /// nothing in it is declared `!Discard`, is a linear permission, or is
-    /// a type parameter marked `?Discard` (`Kernel.isDiscardF`).
+    /// a type parameter marked `?Discard` (`Kernel.isDiscardF`). A type with
+    /// a `Drop` implementation is `Discard` whatever its fields are.
     fn discard(&self, fuel: u32, t: &Ty) -> bool {
         let Some(n) = fuel.checked_sub(1) else {
             return false;
@@ -2520,12 +2521,17 @@ impl<'p> Kernel<'p> {
                 };
                 if let Some(d) = self.program.structs.iter().find(|d| d.name == name) {
                     let s = sigma(&d.type_params);
-                    !d.linear && d.fields.iter().all(|f| discard(&f.1.subst(&s, &[])))
+                    // A type with a `Drop` implementation is `Discard` whatever
+                    // its fields are (`values.drop.discharges`).
+                    !d.linear
+                        && (d.drop.is_some()
+                            || d.fields.iter().all(|f| discard(&f.1.subst(&s, &[]))))
                 } else if let Some(d) = self.program.enums.iter().find(|d| d.name == name) {
                     let s = sigma(&d.type_params);
-                    d.variants
-                        .iter()
-                        .all(|v| v.1.iter().all(|u| discard(&u.subst(&s, &[]))))
+                    d.drop.is_some()
+                        || d.variants
+                            .iter()
+                            .all(|v| v.1.iter().all(|u| discard(&u.subst(&s, &[]))))
                 } else {
                     false
                 }
