@@ -1,7 +1,7 @@
 //! The typed trees handed to elaboration (`proverb-typed`).
 
 use proverb_resolve::{PackageSource, resolve};
-use proverb_types::{check_with_locals, typed_out};
+use proverb_types::{check_beside_checked_std, check_with_locals, typed_out};
 use std::fs;
 use std::path::PathBuf;
 
@@ -26,7 +26,8 @@ fn typed_trees_are_as_recorded() {
         // A file is a package of one module, as a script is (RFC 0026).
         let resolved = resolve(vec![PackageSource::read(&case).unwrap()]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let checked = check_with_locals(&resolved, 1);
+        // the library's own trees are `std_coverage_is_as_recorded`'s
+        let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         let mut out = String::new();
         for (_, tree) in typed_out::emit_all(&resolved, &checked) {
@@ -76,7 +77,7 @@ fn litmus_coverage_is_as_recorded() {
         if resolved.errors() > 0 {
             continue;
         }
-        let checked = check_with_locals(&resolved, 1);
+        let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
         if checked.errors() > 0 {
             continue;
         }
