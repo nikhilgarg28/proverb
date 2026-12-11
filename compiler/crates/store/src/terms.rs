@@ -584,10 +584,87 @@ impl Frozen {
     }
 }
 
-/// A store: what a frozen store under it holds, and what it adds.
+/// What a store may sit over: a frozen store read from a file, or a store
+/// sealed in memory (itself over a base, so stores layer: a library's file,
+/// a program's terms, one declaration's).
+trait Base: Send + Sync {
+    /// How many nodes, names and lists it holds, its own base's included.
+    fn counts(&self) -> (u32, u32, u32);
+    fn base_node(&self, i: u32) -> Node;
+    fn base_name(&self, i: u32) -> &str;
+    fn base_list(&self, i: u32) -> Vec<u32>;
+    fn base_find_node(&self, n: &Node) -> Option<u32>;
+    fn base_find_name(&self, s: &str) -> Option<u32>;
+    fn base_find_list(&self, items: &[u32]) -> Option<u32>;
+}
+
+impl Base for Frozen {
+    fn counts(&self) -> (u32, u32, u32) {
+        (self.len(), self.names(), self.lists())
+    }
+    fn base_node(&self, i: u32) -> Node {
+        self.node(i)
+    }
+    fn base_name(&self, i: u32) -> &str {
+        self.name(i)
+    }
+    fn base_list(&self, i: u32) -> Vec<u32> {
+        self.list(i)
+    }
+    fn base_find_node(&self, n: &Node) -> Option<u32> {
+        self.find_node(n)
+    }
+    fn base_find_name(&self, s: &str) -> Option<u32> {
+        self.find_name(s)
+    }
+    fn base_find_list(&self, items: &[u32]) -> Option<u32> {
+        self.find_list(items)
+    }
+}
+
+impl Base for Store {
+    fn counts(&self) -> (u32, u32, u32) {
+        (
+            self.counts.0 + self.nodes.len() as u32,
+            self.counts.1 + self.names.len() as u32,
+            self.counts.2 + self.lists.len() as u32,
+        )
+    }
+    fn base_node(&self, i: u32) -> Node {
+        self.node(Id(i))
+    }
+    fn base_name(&self, i: u32) -> &str {
+        self.name(Sym(i))
+    }
+    fn base_list(&self, i: u32) -> Vec<u32> {
+        self.items(List(i))
+    }
+    fn base_find_node(&self, n: &Node) -> Option<u32> {
+        self.base
+            .as_ref()
+            .and_then(|b| b.base_find_node(n))
+            .or_else(|| self.index.get(n).copied())
+    }
+    fn base_find_name(&self, s: &str) -> Option<u32> {
+        self.base
+            .as_ref()
+            .and_then(|b| b.base_find_name(s))
+            .or_else(|| self.name_index.get(s).copied())
+    }
+    fn base_find_list(&self, items: &[u32]) -> Option<u32> {
+        self.base
+            .as_ref()
+            .and_then(|b| b.base_find_list(items))
+            .or_else(|| self.list_index.get(items).copied())
+    }
+}
+
+/// A store: what the store under it holds, and what it adds.
 #[derive(Default)]
 pub struct Store {
-    base: Option<Arc<Frozen>>,
+    base: Option<Arc<dyn Base>>,
+    /// The base's counts of nodes, names and lists.
+    counts: (u32, u32, u32),
     nodes: Vec<Node>,
     index: HashMap<Node, u32>,
     names: Vec<Box<str>>,
@@ -601,18 +678,27 @@ impl Store {
         Store::default()
     }
 
-    /// An empty store over `base`.
+    /// An empty store over the frozen store `base`.
     pub fn over(base: Arc<Frozen>) -> Store {
         Store {
+            counts: base.counts(),
+            base: Some(base),
+            ..Store::default()
+        }
+    }
+
+    /// An empty store over `base`, sealed: what `base` holds keeps its
+    /// ids, and what this store adds is numbered after them.
+    pub fn over_sealed(base: Arc<Store>) -> Store {
+        Store {
+            counts: Base::counts(&*base),
             base: Some(base),
             ..Store::default()
         }
     }
 
     fn base_counts(&self) -> (u32, u32, u32) {
-        self.base
-            .as_ref()
-            .map_or((0, 0, 0), |b| (b.len(), b.names(), b.lists()))
+        self.counts
     }
 
     /// How many nodes the store holds, with its base's.
@@ -626,7 +712,7 @@ impl Store {
 
     /// The interned name `s`.
     pub fn sym(&mut self, s: &str) -> Sym {
-        if let Some(i) = self.base.as_ref().and_then(|b| b.find_name(s)) {
+        if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_name(s)) {
             return Sym(i);
         }
         if let Some(&i) = self.name_index.get(s) {
@@ -641,14 +727,14 @@ impl Store {
     pub fn name(&self, s: Sym) -> &str {
         let (_, base, _) = self.base_counts();
         match &self.base {
-            Some(b) if s.0 < base => b.name(s.0),
+            Some(b) if s.0 < base => b.base_name(s.0),
             _ => &self.names[(s.0 - base) as usize],
         }
     }
 
     /// The interned list `items`.
     pub fn list(&mut self, items: &[u32]) -> List {
-        if let Some(i) = self.base.as_ref().and_then(|b| b.find_list(items)) {
+        if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_list(items)) {
             return List(i);
         }
         if let Some(&i) = self.list_index.get(items) {
@@ -663,7 +749,7 @@ impl Store {
     pub fn items(&self, l: List) -> Vec<u32> {
         let (_, _, base) = self.base_counts();
         match &self.base {
-            Some(b) if l.0 < base => b.list(l.0),
+            Some(b) if l.0 < base => b.base_list(l.0),
             _ => self.lists[(l.0 - base) as usize].to_vec(),
         }
     }
@@ -718,7 +804,7 @@ impl Store {
         assert!(self.fits(&n, false), "a part of a term from another store");
         debug_assert!(self.fits(&n, true), "a part of a term of the wrong sort");
         let (base, _, _) = self.base_counts();
-        if let Some(i) = self.base.as_ref().and_then(|b| b.find_node(&n)) {
+        if let Some(i) = self.base.as_ref().and_then(|b| b.base_find_node(&n)) {
             return Id(i);
         }
         if let Some(&i) = self.index.get(&n) {
@@ -747,7 +833,7 @@ impl Store {
     pub fn node(&self, id: Id) -> Node {
         let (base, _, _) = self.base_counts();
         match &self.base {
-            Some(b) if id.0 < base => b.node(id.0),
+            Some(b) if id.0 < base => b.base_node(id.0),
             _ => self.nodes[(id.0 - base) as usize],
         }
     }
@@ -1000,6 +1086,33 @@ mod tests {
         let b = z.write();
         let n = b.len();
         assert!(Frozen::open(Bytes::from(b), 0..n).is_err());
+    }
+
+    #[test]
+    fn stores_layer_over_sealed_stores() {
+        let mut lib = Store::new();
+        let nat = lib.constant("Nat", &[]);
+        let bytes = lib.write();
+        let n = bytes.len();
+        let f = Arc::new(Frozen::open(Bytes::from(bytes), 0..n).unwrap());
+        let mut program = Store::over(f);
+        let a = sample(&mut program);
+        assert_eq!(program.constant("Nat", &[]), nat);
+        let program = Arc::new(program);
+        let mut decl = Store::over_sealed(program.clone());
+        // what either layer below holds keeps its id
+        assert_eq!(sample(&mut decl), a);
+        assert_eq!(decl.constant("Nat", &[]), nat);
+        assert_eq!(decl.len(), program.len());
+        let x = decl.nat("99");
+        assert_eq!(x.0, program.len());
+        assert_eq!(decl.view(a), program.view(a));
+        // the whole chain writes as one store
+        let mut flat = Store::new();
+        flat.constant("Nat", &[]);
+        sample(&mut flat);
+        flat.nat("99");
+        assert_eq!(decl.write(), flat.write());
     }
 
     #[test]
