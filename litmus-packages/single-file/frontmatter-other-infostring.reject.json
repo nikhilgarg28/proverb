@@ -1,0 +1,18 @@
+{
+  "question": "Is a fence whose infostring is not proverb an error?",
+  "spec": [
+    "pkg.script.frontmatter"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/cargo.prvb": "---cargo\n[dependencies]\n---\nfn main() {}\n"
+  },
+  "error": {
+    "path": "tools/cargo.prvb",
+    "contains": "frontmatter"
+  },
+  "unparsed": {
+    "tools/cargo.prvb": "RFC 0026 frontmatter is not parsed yet; this is paper source."
+  }
+}

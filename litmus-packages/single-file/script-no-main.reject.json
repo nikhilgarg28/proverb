@@ -1,0 +1,15 @@
+{
+  "question": "Must a script declare main?",
+  "spec": [
+    "pkg.script"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/helpers.prvb": "pub fn double(x: u32) -> u32 { x }\n"
+  },
+  "error": {
+    "path": "tools/helpers.prvb",
+    "contains": "a script needs `fn main`"
+  }
+}

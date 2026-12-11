@@ -1,0 +1,15 @@
+{
+  "question": "Is a script whose file stem is not a valid package name, and which declares none, rejected?",
+  "spec": [
+    "pkg.script"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/2fa.prvb": "fn main() {}\n"
+  },
+  "error": {
+    "path": "tools/2fa.prvb",
+    "contains": "not a valid package name"
+  }
+}

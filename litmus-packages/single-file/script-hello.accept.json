@@ -1,0 +1,14 @@
+{
+  "question": "Is a .prvb file named by a command a package of its own, with no Proverb.toml?",
+  "spec": [
+    "pkg.script",
+    "pkg.script.lock",
+    "pkg.root",
+    "pkg.source"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/hello.prvb": "fn main() {\n    let x = 1u32;\n}\n"
+  }
+}

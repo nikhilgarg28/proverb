@@ -1,0 +1,15 @@
+{
+  "question": "May a script whose file stem is not a valid package name declare its name in its frontmatter?",
+  "spec": [
+    "pkg.script",
+    "pkg.script.manifest"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/2fa.prvb": "---proverb\n[package]\nname = \"two_factor\"\n---\n\nfn main() {}\n"
+  },
+  "unparsed": {
+    "tools/2fa.prvb": "RFC 0026 frontmatter is not parsed yet; this is paper source."
+  }
+}

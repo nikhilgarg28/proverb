@@ -1,0 +1,18 @@
+{
+  "question": "Is a target table such as [lib] rejected in a script's frontmatter?",
+  "spec": [
+    "pkg.script.manifest"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/lib.prvb": "---proverb\n[lib]\npath = \"lib.prvb\"\n---\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "tools/lib.prvb",
+    "contains": "`lib`"
+  },
+  "unparsed": {
+    "tools/lib.prvb": "RFC 0026 frontmatter is not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "question": "Is a module loaded from another file an error in a script?",
+  "spec": [
+    "pkg.script.modules"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/main.prvb": "mod util;\n\nfn main() {\n    let x = util::value();\n}\n",
+    "tools/util/mod.prvb": "pub fn value() -> u32 { 1u32 }\n"
+  },
+  "error": {
+    "path": "tools/main.prvb",
+    "contains": "a script is one file"
+  },
+  "unparsed": {
+    "tools/main.prvb": "RFC 0026 script mode, where `mod` is a declaration, is not implemented; this is paper source."
+  }
+}

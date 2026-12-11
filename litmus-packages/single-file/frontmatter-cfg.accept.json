@@ -1,0 +1,14 @@
+{
+  "question": "May a script declare its own cfg options in its frontmatter?",
+  "spec": [
+    "pkg.script.manifest"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/fast.prvb": "---proverb\n[cfg]\nflags = [\"fast\"]\n---\n\n#[cfg(fast)]\nfn speed() -> u32 { 2u32 }\n#[cfg(not(fast))]\nfn speed() -> u32 { 1u32 }\n\nfn main() {\n    let s = speed();\n}\n"
+  },
+  "unparsed": {
+    "tools/fast.prvb": "RFC 0026 frontmatter is not parsed yet; this is paper source."
+  }
+}

@@ -3,6 +3,16 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-09
+
+### Single-file packages (RFC 0026)
+
+- A `.prvb` file named by a command is a package of its own: one
+  executable crate whose root is that file, with `fn main`, and an
+  optional manifest in a `---proverb` block at its top. Modules are inline.
+- The compiler's loose-source mode and `--loose` are removed.
+- The owner accepted the RFC on PR #130 (2026-12-09).
+
 ## 2026-12-05
 
 ### Local proof assumptions (proposed RFC 0011)

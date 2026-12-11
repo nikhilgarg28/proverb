@@ -29,7 +29,12 @@ A case is `litmus-packages/<topic>/<name>.<accept|reject|open>.json`.
 - `rfc` identifies the proposal that introduced the case. The RFC lists
   the case in its Rules table. Its status determines whether this is a
   proposed or decided outcome.
-- `entry` names the package directory the future runner checks.
+- `entry` names the package directory the future runner checks. In a case whose `rfc` is
+  `0026` ([single-file packages](../design/rfcs/0026-single-file-packages.md)),
+  an entry directory without its own Proverb.toml names the one `.prvb`
+  file directly in it, which is checked as a
+  script, as `proverb check <file>` would; other files sit in
+  subdirectories.
 - `files` is a virtual tree. Paths are relative, with `/` separators and
   no empty, `.` or `..` components. All contents are strings. Every source
   ending in `.prvb` must parse unless explicitly marked below. Files are

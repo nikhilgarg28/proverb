@@ -1,0 +1,18 @@
+{
+  "question": "Is a frontmatter fence after the start of the file an error?",
+  "spec": [
+    "pkg.script.frontmatter"
+  ],
+  "rfc": "0026",
+  "entry": "tools",
+  "files": {
+    "tools/late.prvb": "fn main() {}\n---proverb\n[dependencies]\n---\n"
+  },
+  "error": {
+    "path": "tools/late.prvb",
+    "contains": "frontmatter"
+  },
+  "unparsed": {
+    "tools/late.prvb": "RFC 0026 frontmatter is not parsed yet; this is paper source."
+  }
+}

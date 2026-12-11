@@ -1,0 +1,19 @@
+{
+  "question": "Is a file inside a package, named by a command, a script that does not see that package?",
+  "spec": [
+    "pkg.script",
+    "pkg.root",
+    "pkg.source"
+  ],
+  "rfc": "0026",
+  "entry": "app/tools",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn value() -> u32 { 1u32 }\n",
+    "app/tools/gen.prvb": "fn main() {\n    let x = app::value();\n}\n"
+  },
+  "error": {
+    "path": "app/tools/gen.prvb",
+    "contains": "`app`"
+  }
+}
