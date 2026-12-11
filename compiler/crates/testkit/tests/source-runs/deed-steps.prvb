@@ -1,0 +1,16 @@
+//~ exit 0
+// A permission step (`fn.erase`) calls the deed rules as steps
+// (`perm.rules`): `split` gives two deeds, which `join` takes back. Each
+// deed's Core type comes from the binding that introduced it, and the
+// rules' generic arguments are found from the deeds passed.
+use std::perm::{Asset, Charter, Deed};
+
+logic fn roundtrip<C: Charter, x: Asset<C>, a: C, b: C>(d: Deed<C>(x, C::join(a, b)))
+    -> Deed<C>(x, C::join(a, b))
+{
+    let (l, r) = Deed<C>::split(a, b, d);
+    let left = l;
+    Deed<C>::join(left, r)
+}
+
+fn main() {}

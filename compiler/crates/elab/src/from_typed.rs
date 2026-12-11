@@ -32,6 +32,8 @@ mod logic;
 mod opening;
 mod ranges;
 mod search;
+mod steps;
+pub use steps::PermStep;
 mod unused;
 
 use ranges::Values;
@@ -141,6 +143,10 @@ pub struct Env {
     /// (`perm.asset`).
     #[serde(default)]
     pub opened: BTreeSet<String>,
+    /// Each permission step, by its path: what a call of it passes
+    /// (`fn.erase`).
+    #[serde(default)]
+    pub steps: BTreeMap<String, PermStep>,
 }
 
 /// The Core declaration a std language item names, if it binds one.
@@ -315,6 +321,7 @@ impl Env {
             interfaces: BTreeMap::new(),
             bound,
             opened: BTreeSet::new(),
+            steps: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
             witnesses: BTreeMap::new(),
@@ -350,6 +357,21 @@ impl Env {
                 && f.attrs.lang.as_deref() == Some(UNREACHABLE)
             {
                 env.unreachable_fns.insert(path.clone());
+            }
+            // a permission step's type parameters and bounds, which a call
+            // passes as a logic fn's
+            if let t::DeclKind::Fn(f) = &d.kind
+                && f.attrs.erased
+            {
+                let generics = f
+                    .type_params
+                    .iter()
+                    .map(|q| {
+                        let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                        (q.name.clone(), bounds.collect())
+                    })
+                    .collect();
+                env.logic_generics.insert(path.clone(), generics);
             }
             match &d.kind {
                 t::DeclKind::Fn(f) if !f.gives.is_empty() => {
@@ -524,6 +546,26 @@ impl Env {
                 break;
             }
             env.witnesses.extend(found);
+        }
+        // What a call of each permission step passes.
+        for d in decls {
+            let t::DeclKind::Fn(f) = &d.kind else {
+                continue;
+            };
+            if !f.attrs.erased {
+                continue;
+            }
+            let path = d.path_of(d.path).to_string();
+            let (bound, callee) = match f.attrs.lang.as_deref() {
+                Some(l) if l.starts_with("deed.") => {
+                    (true, format!("Deed::{}", &l["deed.".len()..]))
+                }
+                _ => (false, path.clone()),
+            };
+            let names = local_names(f);
+            if let Ok(step) = (Types { env: &env, d }).step(f, &names, bound, callee) {
+                env.steps.insert(path, step);
+            }
         }
         // What a call infers a run-time fn's generic logical arguments from.
         let mut fn_proofs = BTreeMap::new();
@@ -921,6 +963,11 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
             let (body, origins, prims) = match &f.body {
+                Some(b) if f.attrs.erased => (
+                    Some(tys.step_body(f, &names, &sig, b)?),
+                    Origins::default(),
+                    BTreeMap::new(),
+                ),
                 Some(b) => {
                     let scope = sig.type_params.clone();
                     let body = Body::new(
@@ -2469,8 +2516,24 @@ impl Types<'_> {
     /// signature never names, as Core's rules do: nothing at a call could
     /// give them.
     fn step_sig(&self, f: &t::FnDecl, names: &[String], bound: bool) -> R<c::FnSig> {
+        Ok(self.step(f, names, bound, String::new())?.sig)
+    }
+
+    /// [`Self::step_sig`] with where a call finds each generic argument
+    /// and each parameter's place in it, as `callee` names the step.
+    pub(super) fn step(
+        &self,
+        f: &t::FnDecl,
+        names: &[String],
+        bound: bool,
+        callee: String,
+    ) -> R<steps::PermStep> {
+        use steps::Gen;
         let node = self.d.node;
+        // each type parameter's model, then each bound's witness, as a
+        // call's `generic_args` gives them
         let mut generic = vec![];
+        let mut from = vec![];
         for q in &f.type_params {
             generic.push((
                 self.model_var(&q.name),
@@ -2478,6 +2541,9 @@ impl Types<'_> {
                     r#type: c::Tm::Sort { u: 1 },
                 },
             ));
+            from.push(Gen::Type(from.len()));
+        }
+        for q in &f.type_params {
             for b in &q.bounds {
                 let tr = self.d.path_of(b.r#trait);
                 let Some(iface) = self.env.interfaces.get(tr) else {
@@ -2497,6 +2563,7 @@ impl Types<'_> {
                         ),
                     },
                 ));
+                from.push(Gen::Type(from.len()));
             }
         }
         let (proofs, values) = proof_params(self.d, f);
@@ -2505,7 +2572,7 @@ impl Types<'_> {
         let mut logical = contract_locals(self.d, f);
         logical.extend(values.iter().map(|p| p.local));
         let modeled: Vec<t::LocalId> = vec![];
-        for (x, default) in &f.generic {
+        for (k, (x, default)) in f.generic.iter().enumerate() {
             if default.is_some() {
                 return unsupported(node, "a default for a generic logical parameter");
             }
@@ -2516,12 +2583,15 @@ impl Types<'_> {
                     r#type: self.logical_type(l.node, l.ty)?,
                 },
             ));
+            from.push(Gen::Logical(k));
         }
         let mut needs = vec![];
+        let mut slots: BTreeMap<t::LocalId, steps::Slot> = BTreeMap::new();
         for p in &values {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
             if perm {
+                slots.insert(p.local, steps::Slot::Need(needs.len()));
                 needs.push(c::NeedsParam {
                     name: names[p.local.0 as usize].clone(),
                     mode: mode(p.mode),
@@ -2535,12 +2605,16 @@ impl Types<'_> {
                     "a permission step taking a logical value by reference",
                 );
             } else {
-                generic.push((names[p.local.0 as usize].clone(), ty));
+                let x = names[p.local.0 as usize].clone();
+                slots.insert(p.local, steps::Slot::Generic(Some(x.clone())));
+                generic.push((x, ty));
+                from.push(Gen::Param);
             }
         }
         for p in &proofs {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
+            slots.insert(p.local, steps::Slot::Need(needs.len()));
             needs.push(c::NeedsParam {
                 name: names[p.local.0 as usize].clone(),
                 mode: mode(p.mode),
@@ -2583,28 +2657,52 @@ impl Types<'_> {
                 || needs.iter().any(|n| lt(&n.ty))
                 || gives.iter().any(|(_, t)| lt(t))
         };
+        let keep: Vec<bool> = generic.iter().map(|(x, _)| !bound || named(x)).collect();
         let kept: Vec<(String, c::LogicalTy)> = generic
             .iter()
-            .filter(|(x, _)| !bound || named(x))
-            .cloned()
+            .zip(&keep)
+            .filter(|(_, k)| **k)
+            .map(|(g, _)| g.clone())
             .collect();
-        Ok(c::FnSig {
-            type_params: vec![],
-            generic: kept,
-            params: vec![],
-            needs,
-            ret: c::FnResult::Owned {
-                ty: c::Ty::Tuple { elems: vec![] },
+        let from: Vec<Gen> = from
+            .into_iter()
+            .zip(&keep)
+            .filter(|(_, k)| **k)
+            .map(|(g, _)| g)
+            .collect();
+        let params = f
+            .params
+            .iter()
+            .map(|p| match slots.get(&p.local) {
+                Some(steps::Slot::Generic(Some(x))) if kept.iter().any(|(y, _)| y == x) => {
+                    steps::Slot::Generic(Some(x.clone()))
+                }
+                Some(steps::Slot::Need(i)) => steps::Slot::Need(*i),
+                _ => steps::Slot::Generic(None),
+            })
+            .collect();
+        Ok(steps::PermStep {
+            callee,
+            from,
+            params,
+            sig: c::FnSig {
+                type_params: vec![],
+                generic: kept,
+                params: vec![],
+                needs,
+                ret: c::FnResult::Owned {
+                    ty: c::Ty::Tuple { elems: vec![] },
+                },
+                result: "result".into(),
+                gives,
+                scope_enter: false,
+                scope_exit: false,
+                c_abi: false,
+                drop_def: false,
+                erased: true,
+                intrinsic: None,
+                closed: vec![],
             },
-            result: "result".into(),
-            gives,
-            scope_enter: false,
-            scope_exit: false,
-            c_abi: false,
-            drop_def: false,
-            erased: true,
-            intrinsic: None,
-            closed: vec![],
         })
     }
 
