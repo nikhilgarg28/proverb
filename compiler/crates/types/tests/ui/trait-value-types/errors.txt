@@ -1,0 +1,90 @@
+warning[W0002]: the parameter `v` is never used
+  --> app/main.prvb:21:13
+   |
+21 | pub fn take(v: Any<|S: Show| -> Holder<S>>) -> u32 {
+   |             ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+21 | pub fn take(_v: Any<|S: Show| -> Holder<S>>) -> u32 {
+
+error[P0200]: expected `Any<|S: Show| -> Holder<S>>`, found `Any<|S: Show| -> (Holder<S>, u32)>`
+  --> app/main.prvb:30:10
+   |
+21 | pub fn take(v: Any<|S: Show| -> Holder<S>>) -> u32 {
+   |                --------------------------- the parameter `v` is `Any<|S: Show| -> Holder<S>>`
+...
+30 |     take(v)
+   |          ^ this is `Any<|S: Show| -> (Holder<S>, u32)>`
+
+warning[W0002]: the parameter `v` is never used
+  --> app/main.prvb:33:14
+   |
+33 | pub fn fixed(v: Any<|S: Source<Item = u32>| -> Holder<S>>) -> u32 {
+   |              ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+33 | pub fn fixed(_v: Any<|S: Source<Item = u32>| -> Holder<S>>) -> u32 {
+
+warning[W0002]: the parameter `v` is never used
+  --> app/main.prvb:37:15
+   |
+37 | pub fn nested(v: Any<|S: Show| -> Holder<Any<|T: Source<Item = S>| -> Holder<T>>>>) -> u32 {
+   |               ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+37 | pub fn nested(_v: Any<|S: Show| -> Holder<Any<|T: Source<Item = S>| -> Holder<T>>>>) -> u32 {
+
+warning[W0002]: the parameter `v` is never used
+  --> app/main.prvb:41:19
+   |
+41 | pub fn projection(v: Any<|S: Source| -> Holder<S::Item>>) -> u32 {
+   |                   ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+41 | pub fn projection(_v: Any<|S: Source| -> Holder<S::Item>>) -> u32 {
+
+error[P0254]: `S` occurs only inside a projection in the body
+  --> app/main.prvb:41:41
+   |
+41 | pub fn projection(v: Any<|S: Source| -> Holder<S::Item>>) -> u32 {
+   |                                         ^^^^^^^^^^^^^^^ the body
+   |
+   = a trait value is a value of its body with each hidden type replaced; a type the body does not hold could be anything, so its implementations could not be found
+help: make the body hold `S`, as in `Box<S>`
+
+warning[W0002]: the parameter `v` is never used
+  --> app/main.prvb:45:15
+   |
+45 | pub fn absent(v: Any<|S: Source, T: Show| -> Holder<S>>) -> u32 {
+   |               ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+45 | pub fn absent(_v: Any<|S: Source, T: Show| -> Holder<S>>) -> u32 {
+
+error[P0254]: `T` does not occur in the body
+  --> app/main.prvb:45:46
+   |
+45 | pub fn absent(v: Any<|S: Source, T: Show| -> Holder<S>>) -> u32 {
+   |                                              ^^^^^^^^^ the body
+   |
+   = a trait value is a value of its body with each hidden type replaced; a type the body does not hold could be anything, so its implementations could not be found
+help: make the body hold `T`, as in `Box<T>`
+
+warning[W0002]: the parameter `v` is never used
+  --> app/main.prvb:49:14
+   |
+49 | pub fn twice(v: Any<|S: Into<u32> + Into<u64>| -> Holder<S>>) -> u32 {
+   |              ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+49 | pub fn twice(_v: Any<|S: Into<u32> + Into<u64>| -> Holder<S>>) -> u32 {
+
+error[P0254]: the bound of `S` names `Into` twice
+  --> app/main.prvb:49:22
+   |
+49 | pub fn twice(v: Any<|S: Into<u32> + Into<u64>| -> Holder<S>>) -> u32 {
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^ one trait, two times
+   |
+   = a hidden type's bound names each trait once, so each trait has one member table
+help: declare a trait with each use of `Into` as a supertrait, and bound `S` by it
+

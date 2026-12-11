@@ -1,0 +1,51 @@
+// Trait value types (`gen.any.type`): one type up to renaming its
+// binders, each trait once in a bound, each binder in the body outside a
+// projection.
+pub trait Show {
+    fn show(&self) -> u32;
+}
+
+pub trait Source {
+    type Item;
+    fn next(&mut self) -> Self::Item;
+}
+
+pub trait Into<T> {
+    fn into(self) -> T;
+}
+
+pub struct Holder<T> {
+    t: T,
+}
+
+pub fn take(v: Any<|S: Show| -> Holder<S>>) -> u32 {
+    0
+}
+
+pub fn renamed(v: Any<|T: Show| -> Holder<T>>) -> u32 {
+    take(v)
+}
+
+pub fn other_body(v: Any<|T: Show| -> (Holder<T>, u32)>) -> u32 {
+    take(v)
+}
+
+pub fn fixed(v: Any<|S: Source<Item = u32>| -> Holder<S>>) -> u32 {
+    0
+}
+
+pub fn nested(v: Any<|S: Show| -> Holder<Any<|T: Source<Item = S>| -> Holder<T>>>>) -> u32 {
+    0
+}
+
+pub fn projection(v: Any<|S: Source| -> Holder<S::Item>>) -> u32 {
+    0
+}
+
+pub fn absent(v: Any<|S: Source, T: Show| -> Holder<S>>) -> u32 {
+    0
+}
+
+pub fn twice(v: Any<|S: Into<u32> + Into<u64>| -> Holder<S>>) -> u32 {
+    0
+}
