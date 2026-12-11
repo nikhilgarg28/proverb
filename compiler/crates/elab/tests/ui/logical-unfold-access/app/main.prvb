@@ -1,0 +1,4 @@
+// `unfold!` of a logic fn the declaration may not open (`logic.unfold.access`).
+struct Secret {}
+impl Secret { logic fn value(n: Nat) -> Nat { n } }
+logic fn not_an_impl(n: Nat) -> @(Secret::value(n) === n) { rewrite Secret::value(n) => (n) using prove!(Secret::value(n) === unfold!(Secret::value(n))); _ }

@@ -1,0 +1,20 @@
+// Functions of the logic (`A -> B`), logical closures and their
+// application, and `rewrite` (`logic.rewrite`).
+#[derive(Logical)]
+enum S { A, B }
+
+logic fn cases(a: S, pr: S -> Prop, x: @(pr(S::A)), y: @(pr(S::B))) -> @(pr(a)) {
+    match a {
+        h: S::A => { rewrite a => S::A using h; x },
+        h: S::B => { rewrite a => S::B using h; y },
+    }
+}
+
+logic fn refl(a: S) -> @(a === a) {
+    cases(a, |c: S| c === c, prove!(S::A === S::A), prove!(S::B === S::B))
+}
+
+logic fn through(a: S, b: S, h: @(a === b)) -> @(b === a) {
+    rewrite a => b;
+    _
+}

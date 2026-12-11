@@ -16,6 +16,9 @@ pub const MOVED_FROM_SHARED: Code = Code(308);
 pub const ALIAS_NOT_WHOLE: Code = Code(309);
 pub const USED_MOVED: Code = Code(310);
 pub const PROOF_NOT_FOUND: Code = Code(312);
+// P0319 is retired: type checking reports an opening its declaration may
+// not make as P0250 first. The old logical path still names it until it
+// is deleted.
 pub const UNFOLD_ACCESS: Code = Code(319);
 pub const DISCARD_REQUIRED: Code = Code(320);
 pub const UNDETERMINED_NEED: Code = Code(321);
@@ -37,7 +40,6 @@ pub const ALL: &[Code] = &[
     ALIAS_NOT_WHOLE,
     USED_MOVED,
     PROOF_NOT_FOUND,
-    UNFOLD_ACCESS,
     DISCARD_REQUIRED,
     UNDETERMINED_NEED,
     PERMISSION_ON_ONE_PATH,

@@ -7,13 +7,10 @@ fn unpromised(n: u32) { prove(n === 0); }
 
 logic fn mixed_arguments<A: Logical + Copy, B: Logical + Copy>(f: A -> B, x: B) -> B { f(x) }
 logic fn model(n: Nat) -> Nat { n }
-fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); 7 }
-fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n = 7; n }
+fn broken_promise(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); 7 }
+fn stale_promise(mut n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n = 7; n }
 fn guarded_promise(n: u32) -> (r: u32) gives(@(r === model(n)) if 42) { n }
 
-struct Secret {}
-impl Secret { logic fn value(n: Nat) -> Nat { n } }
-logic fn not_an_impl(n: Nat) -> @(Secret::value(n) === n) { rewrite Secret::value(n) => (n) using unfold!(Secret::value(n)); _ }
 logic fn recursive_rewrite(n: Nat, h: @(n === n + 1)) -> @(n === n) {
     rewrite n => n + 1 using h;
     _
