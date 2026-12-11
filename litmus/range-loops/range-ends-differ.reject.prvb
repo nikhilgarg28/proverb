@@ -1,0 +1,8 @@
+//~ question: Must the two ends of `a..b` have one type?
+//~ spec: ops.range
+//~ rfc: 0041
+
+fn mixed() -> u32 {
+    let r = 3u32..7u64; //~ error[P0200]: expected `u32`
+    r.start
+}

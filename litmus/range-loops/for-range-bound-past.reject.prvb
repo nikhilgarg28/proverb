@@ -1,0 +1,13 @@
+//~ question: Is a fact the range loop does not give rejected, as `i + 1 < 8`?
+//~ spec: gen.std.iter.within
+//~ rfc: 0041
+
+fn pairs(v: &[u32; 8]) -> u32 {
+    let mut s = 0u32;
+    for i in 0usize..8usize {
+        let j = i + 1;
+        s = s.wrapping_add(v[j]);       //~ error[P0312]: cannot prove this index is in bounds
+    }
+    s
+}
+//~ if-run: the last step reads past the end of `v`
