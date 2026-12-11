@@ -49,6 +49,10 @@ pub struct Member {
     /// first so many of a call's types are the trait's, the rest the
     /// member's own.
     pub trait_arity: usize,
+    /// The number of the trait's index parameters (`types.logical.opaque`):
+    /// the first so many of a call's logical arguments are the trait's.
+    #[serde(default)]
+    pub trait_indices: usize,
 }
 
 /// A struct's fields in declaration order, with whether each is logical.
@@ -356,7 +360,7 @@ impl Env {
                     env.logical_adts
                         .insert(path.clone(), LogicalAdt::of(&path, &e.type_params));
                 }
-                t::DeclKind::Struct(s) if s.indices.is_empty() => {
+                t::DeclKind::Struct(s) if s.indices.iter().all(|i| i.opaque) => {
                     let name = format!("{path}.model");
                     env.models
                         .insert(path, LogicalAdt::of(&name, &s.type_params));
@@ -396,6 +400,7 @@ impl Env {
                             r#trait: d.path_of(d.path).to_string(),
                             name: name.clone(),
                             trait_arity: 1 + tr.type_params.len(),
+                            trait_indices: tr.indices.len(),
                         },
                     );
                 }
@@ -917,7 +922,9 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         }
         t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {
-            if !s.indices.is_empty() {
+            // an index is opaque (`types.logical.opaque`): Core keys the
+            // struct's type by it, outside its fields' values
+            if s.indices.iter().any(|i| !i.opaque) {
                 return unsupported(d.node, "a struct with indices");
             }
             let fields = s
@@ -930,7 +937,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 model,
                 name,
                 type_params: tys.ty_params(d.node, &s.type_params)?,
-                indices: vec![],
+                indices: s.indices.iter().map(|i| i.name.clone()).collect(),
                 plain: !s.linear && !s.drops,
                 linear: s.linear,
                 copy: s.copy,
@@ -977,8 +984,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                             .iter()
                             .map(|a| tys.ty(d.node, *a))
                             .collect::<R<_>>()?,
-                        // index parameters: not yet in the typed tree
-                        indices: vec![],
+                        indices: tys.index_tms(d.node, &b.indices)?,
                     })
                 })
                 .collect::<R<Vec<_>>>()?;
@@ -999,7 +1005,18 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 name,
                 interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
-                indices: vec![],
+                indices: tr
+                    .indices
+                    .iter()
+                    .map(|x| {
+                        Ok((
+                            x.name.clone(),
+                            c::LogicalTy::Ty {
+                                r#type: tys.logical_type(d.node, x.ty)?,
+                            },
+                        ))
+                    })
+                    .collect::<R<_>>()?,
                 assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
                 members: vec![],
                 defaults: vec![],
@@ -1043,8 +1060,19 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // in its witness.
             Ok(Elaborated::Impl(c::Impl {
                 type_params: tys.ty_params(d.node, &i.type_params)?,
-                indices: vec![],
-                trait_indices: vec![],
+                indices: i
+                    .indices
+                    .iter()
+                    .map(|x| {
+                        Ok((
+                            x.name.clone(),
+                            c::LogicalTy::Ty {
+                                r#type: tys.logical_type(d.node, x.ty)?,
+                            },
+                        ))
+                    })
+                    .collect::<R<_>>()?,
+                trait_indices: tys.index_tms(d.node, &tr.indices)?,
                 ty: tys.ty(d.node, i.self_ty)?,
                 r#trait,
                 witness,
@@ -1262,6 +1290,12 @@ fn elaborate_program_over(
                 return unsupported(d.node, "a trait member without its trait's types");
             }
             sig.type_params.drain(..m.trait_arity);
+            // the trait's indices are the trait's binders, not the member's
+            // (`core.check.trait`)
+            if sig.generic.len() < m.trait_indices {
+                return unsupported(d.node, "a trait member without its trait's indices");
+            }
+            sig.generic.drain(..m.trait_indices);
             member_sigs.insert(path.clone(), sig);
             if f.body.is_none() {
                 continue;
@@ -2073,6 +2107,28 @@ impl Types<'_> {
         }
     }
 
+    /// An index term of a type: a logical parameter of the declaration
+    /// (`types.logical.opaque`), by its Core name.
+    fn index_tm(&self, node: t::NodeId, id: t::TermId) -> R<c::Tm> {
+        let t::ExprKind::Local(l) = self.d.term(id).kind else {
+            return unsupported(node, "an index term that is not a parameter");
+        };
+        let name = match &self.d.kind {
+            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => {
+                local_names(f).swap_remove(l.0 as usize)
+            }
+            t::DeclKind::Struct(s) => s.locals[l.0 as usize].name.clone(),
+            t::DeclKind::Impl(i) => i.locals[l.0 as usize].name.clone(),
+            t::DeclKind::Trait(tr) => tr.locals[l.0 as usize].name.clone(),
+            _ => return unsupported(node, "an index term outside a parameter's scope"),
+        };
+        Ok(c::Tm::Var { x: name })
+    }
+
+    fn index_tms(&self, node: t::NodeId, ids: &[t::TermId]) -> R<Vec<c::Tm>> {
+        ids.iter().map(|i| self.index_tm(node, *i)).collect()
+    }
+
     fn ty(&self, node: t::NodeId, id: t::TyId) -> R<c::Ty> {
         let tys =
             |ids: &[t::TyId]| -> R<Vec<c::Ty>> { ids.iter().map(|i| self.ty(node, *i)).collect() };
@@ -2119,16 +2175,16 @@ impl Types<'_> {
                 args,
                 indices,
             } => {
-                if !indices.is_empty() {
-                    return unsupported(node, "a type with indices");
-                }
                 if self.env.perms.contains(self.d.path_of(*path)) {
                     return unsupported(node, "a permission type");
                 }
                 c::Ty::Named {
                     name: self.path(*path),
                     args: tys(args)?,
-                    indices: vec![],
+                    indices: indices
+                        .iter()
+                        .map(|i| self.index_tm(node, *i))
+                        .collect::<R<_>>()?,
                 }
             }
             t::Ty::Param(x) => c::Ty::Param { name: x.clone() },
@@ -2199,7 +2255,7 @@ impl Types<'_> {
                         Ok(c::Bound {
                             r#trait: self.path(b.r#trait),
                             args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
-                            indices: vec![],
+                            indices: self.index_tms(node, &b.indices)?,
                         })
                     })
                     .collect::<R<Vec<_>>>()?;
@@ -3336,7 +3392,11 @@ impl<'a> Body<'a> {
                 .enumerate()
                 .map(|(i, u)| (i.to_string(), u.clone()))
                 .collect()),
-            c::Ty::Named { name, args, .. } => {
+            c::Ty::Named {
+                name,
+                args,
+                indices,
+            } => {
                 let Some(d) = self.tys.env.adts.0.iter().find(|d| d.name == *name) else {
                     return unsupported(self.at, "dropping a value of this type");
                 };
@@ -3346,9 +3406,15 @@ impl<'a> Body<'a> {
                     .map(|q| q.name.clone())
                     .zip(args.iter().cloned())
                     .collect();
+                let at: Vec<(String, c::Tm)> = d
+                    .indices
+                    .iter()
+                    .cloned()
+                    .zip(indices.iter().cloned())
+                    .collect();
                 Ok(d.fields
                     .iter()
-                    .map(|(f, u)| (f.clone(), u.subst(&sigma, &[])))
+                    .map(|(f, u)| (f.clone(), u.subst(&sigma, &at)))
                     .collect())
             }
             _ => unsupported(self.at, "dropping a value of this type"),
@@ -4814,15 +4880,20 @@ impl<'a> Body<'a> {
                     return unsupported(node, "a trait member call without its trait's types");
                 }
                 let (args, own) = types.split_at(m.trait_arity);
+                if indices.len() < m.trait_indices {
+                    return unsupported(node, "a trait member call without its trait's indices");
+                }
+                let mut indices = indices;
+                let own_indices = indices.split_off(m.trait_indices);
                 c::Target {
                     callee: c::Callee::Member {
                         r#trait: m.r#trait.clone(),
                         args: args.to_vec(),
                         m: m.name.clone(),
-                        indices: vec![],
+                        indices,
                     },
                     types: own.to_vec(),
-                    indices,
+                    indices: own_indices,
                 }
             }
             None => c::Target {

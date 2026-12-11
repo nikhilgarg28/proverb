@@ -1682,6 +1682,8 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            indices: vec![],
+            locals: vec![],
             type_params: vec![],
             wheres: vec![],
             supertraits: vec![],
@@ -1709,6 +1711,7 @@ fn a_trait_and_its_implementation_reach_core() {
             type_params: vec![t::TyParam {
                 name: "Self".into(),
                 bounds: vec![t::TraitRef {
+                    indices: vec![],
                     r#trait: size_trait,
                     args: vec![],
                     bindings: vec![],
@@ -1750,10 +1753,13 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
+            indices: vec![],
+            locals: vec![],
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
             r#trait: Some(t::TraitRef {
+                indices: vec![],
                 r#trait: size_trait,
                 args: vec![],
                 bindings: vec![],
@@ -2293,9 +2299,12 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            indices: vec![],
+            locals: vec![],
             type_params: vec![],
             wheres: vec![],
             supertraits: vec![t::TraitRef {
+                indices: vec![],
                 r#trait: model,
                 args: vec![],
                 bindings: vec![],
@@ -2317,10 +2326,13 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
+            indices: vec![],
+            locals: vec![],
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
             r#trait: Some(t::TraitRef {
+                indices: vec![],
                 r#trait: eqish,
                 args: vec![],
                 bindings: vec![],

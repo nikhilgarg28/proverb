@@ -3303,14 +3303,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let fresh = self.fresh_args(imp.generics.len());
             let head = imp.application()?;
             let receiver = self.tys.subst(head.receiver, &fresh);
-            if !self.unify(receiver, goal.receiver) || head.arguments.len() != goal.arguments.len()
-            {
+            // a bound written with logical arguments (`T: Tagged<a>`) holds
+            // them in place; an implementation's head keeps them apart,
+            // outside selection, and they fix its index parameters
+            let (types, indices) = split_logical(sigs, goal);
+            if !self.unify(receiver, goal.receiver) || head.arguments.len() != types.len() {
                 return None;
             }
-            for (a, b) in head.arguments.iter().zip(&goal.arguments) {
+            for (a, b) in head.arguments.iter().zip(&types) {
                 let a = self.tys.subst(*a, &fresh);
                 if !self.unify(a, *b) {
                     return None;
+                }
+            }
+            if indices.len() == imp.interface_indices.len() {
+                for (a, b) in imp.interface_indices.iter().zip(&indices) {
+                    let a = self.tys.subst(*a, &fresh);
+                    self.unify(a, *b);
                 }
             }
             let args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
@@ -10573,4 +10582,28 @@ fn binder_name(level: u32, i: u32) -> String {
     } else {
         format!("{base}{level}")
     }
+}
+
+/// A bound's type arguments and, apart, its logical ones, when it holds
+/// an argument for every parameter of its trait (`T: Tagged<a>`); else its
+/// arguments are all type arguments.
+fn split_logical(sigs: &Sigs, b: &TraitApplication) -> (Vec<Ty>, Vec<Ty>) {
+    let generics = sigs
+        .traits
+        .get(&b.interface)
+        .map_or(&[][..], |tr| &tr.generics[..]);
+    if generics.len() != b.arguments.len()
+        || !generics.iter().any(|g| g.kind == GenericKind::Logical)
+    {
+        return (b.arguments.clone(), Vec::new());
+    }
+    let (mut types, mut indices) = (Vec::new(), Vec::new());
+    for (g, &a) in generics.iter().zip(&b.arguments) {
+        if g.kind == GenericKind::Logical {
+            indices.push(a);
+        } else {
+            types.push(a);
+        }
+    }
+    (types, indices)
 }
