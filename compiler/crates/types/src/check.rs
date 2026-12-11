@@ -2168,29 +2168,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
     /// parameter's type.
     fn prop_arguments(&mut self, path: Node<'r>, prop: ItemId) {
-        let params = {
-            let mut lower = self.type_lowerer();
-            crate::items::prop_parameters(&mut lower, prop)
+        let item = self.cx.reader.item(prop);
+        let file = item.file;
+        let decl = self.cx.reader.tree(file).node(item.node);
+        let params: Vec<(Span, Ty)> = match (
+            crate::items::prop_parameters(decl),
+            self.cx.sigs.props.get(&prop),
+        ) {
+            (Some(names), Some(tys)) => names
+                .iter()
+                .zip(tys)
+                .map(|(&(name, _), &ty)| (name.span(), ty))
+                .collect(),
+            _ => Vec::new(),
         };
         let Some(args) = path.child(K::ValueArgs) else {
             return;
         };
         let terms: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
         for (i, &term) in terms.iter().enumerate() {
-            let exp =
-                params
-                    .get(i)
-                    .filter(|_| params.len() == terms.len())
-                    .map(|&(file, span, ty)| Exp {
-                        ty,
-                        why: Some(Why {
-                            file,
-                            span,
-                            reason: Reason::Param(
-                                &self.cx.reader.text(file)[span.start as usize..span.end as usize],
-                            ),
-                        }),
-                    });
+            let exp = params
+                .get(i)
+                .filter(|_| params.len() == terms.len())
+                .map(|&(span, ty)| Exp {
+                    ty,
+                    why: Some(Why {
+                        file,
+                        span,
+                        reason: Reason::Param(
+                            &self.cx.reader.text(file)[span.start as usize..span.end as usize],
+                        ),
+                    }),
+                });
             self.logical(|s| s.check(term, exp.as_ref()));
         }
     }

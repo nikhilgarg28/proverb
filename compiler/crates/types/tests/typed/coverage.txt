@@ -13,6 +13,7 @@ trees: 380
 1: a borrow of a value that is not a place
 1: a call of a runtime function in logical code
 1: a permission this stage did not type
+1: a proposition with its ways to prove it
 1: an assignment to something that is not a local or field
 1: an index of a value that is not a place
 1: an index that is not a parameter in scope

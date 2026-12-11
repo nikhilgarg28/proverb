@@ -1840,6 +1840,8 @@ impl Types<'_> {
                 Ok(f)
             }
             K::Unfold { call } => self.unfold(call, s),
+            // the Core form of a declared proposition is not settled
+            K::PropApp { .. } => unsupported(e.node, "a declared proposition"),
             K::Final(x) => self.final_value(e, *x, s),
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;

@@ -4136,6 +4136,38 @@ fn is_pattern(k: K) -> bool {
 ///
 /// `fields` is what checking found in the logical code of a struct's field
 /// types, if it has any.
+/// The typed tree of a declared proposition with no ways to prove it,
+/// `prop Dead(k: Lifetime);` (`logic.prop.decl`): its parameters, each at
+/// its type.
+pub fn emit_prop(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDecl> {
+    let it = resolved.world.item(item);
+    let decl = resolved.world.file(it.file).parsed.tree.node(it.node);
+    let (Some(names), Some(tys)) = (crate::items::prop_parameters(decl), sigs.props.get(&item))
+    else {
+        return unsupported(decl, "a proposition with type parameters");
+    };
+    // `prop P(..) { Name(..) => { .. } }`: a proposition with its ways to
+    // prove it
+    if decl.children().any(|c| c.kind() == K::LBrace) {
+        return unsupported(decl, "a proposition with its ways to prove it");
+    }
+    let empty = Body::default();
+    let mut e = Emit::new(resolved, sigs, &empty, &[], it.file);
+    let path = e.path(item_path(resolved, item));
+    let mut params = Vec::new();
+    for (&(name, _), &ty) in names.iter().zip(tys) {
+        params.push(t::LogicalParam {
+            name: e.text[name.span().start as usize..name.span().end as usize].to_string(),
+            ty: e.ty(name, ty)?,
+            default: None,
+            // a proposition is not represented: its parameters only type
+            // its arguments
+            opaque: false,
+        });
+    }
+    Ok(e.finish(path, it.file, it.node, t::DeclKind::Prop { params }))
+}
+
 pub fn emit_adt(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -4351,6 +4383,18 @@ fn emit_where(
                 emit_impl(resolved, sigs, &checked.associated[i], id),
             ));
         }
+    }
+    let mut props: Vec<ItemId> = (0..world.items.len() as u32)
+        .map(ItemId)
+        .filter(|&id| world.item(id).kind == ItemKind::Prop && wanted(world.item(id).file))
+        .collect();
+    props.sort_by_key(|id| id.0);
+    for id in props {
+        out.push((
+            world.item(id).file.0,
+            format!("prop {}", item_path(resolved, id)),
+            emit_prop(resolved, sigs, id),
+        ));
     }
     let empty = Body::default();
     for (i, f) in sigs.fns.iter().enumerate() {
