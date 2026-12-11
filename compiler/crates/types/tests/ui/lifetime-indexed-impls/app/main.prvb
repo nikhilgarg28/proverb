@@ -1,4 +1,4 @@
-use std::lifetime::{Lifetime, Ref};
+use std::lifetime::{Alive, Lifetime, Ref};
 use std::mem::Ptr;
 
 pub trait Handler {
@@ -41,4 +41,40 @@ pub fn other<k: Lifetime, j: Lifetime>(h: Holder<Keep<k>>) -> u32 {
 pub fn read<k: Lifetime>(h: Keep<k>) -> Ref<k, u32> {
     let out: <Keep<k> as Handler>::Out = h.r;
     out
+}
+
+// an associated type whose value is a permission
+pub trait Guarded {
+    type Needs: ?Discard;
+    fn guarded(&mut self) -> u32;
+}
+
+impl<k: Lifetime> Guarded for Keep<k> {
+    type Needs = Alive(k);
+    fn guarded(&mut self) -> u32 {
+        self.n
+    }
+}
+
+pub fn guard<k: Lifetime, G: Guarded<Needs = Alive(k)>>(_g: Holder<G>) -> u32 {
+    0
+}
+
+// accepted: `<Keep<k> as Guarded>::Needs` is `Alive(k)`
+pub fn guarded<k: Lifetime>(h: Holder<Keep<k>>) -> u32 {
+    guard(h)
+}
+
+// rejected: it is not `Alive(j)`
+pub fn unguarded<k: Lifetime, j: Lifetime>(h: Holder<Keep<k>>) -> u32 {
+    guard<j, Keep<k>>(h)
+}
+
+pub trait Loose {
+    type Needs;
+}
+
+// rejected: `Alive(k)` is linear, and `Needs` may be discarded
+impl<k: Lifetime> Loose for Keep<k> {
+    type Needs = Alive(k);
 }
