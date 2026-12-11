@@ -760,6 +760,24 @@ impl World {
         self.in_std(self.file(file).module) && self.packages.len() > 1
     }
 
+    /// The package being compiled: the first that is not the standard
+    /// library, which is loaded first; the library when it is alone.
+    pub fn root_package(&self) -> PackageId {
+        (0..self.packages.len() as u32)
+            .map(PackageId)
+            .find(|p| self.std != Some(*p))
+            .unwrap_or(PackageId(0))
+    }
+
+    /// The first file of the package being compiled.
+    pub fn root_file(&self) -> FileId {
+        let root = self.root_package();
+        (0..self.files.len() as u32)
+            .map(FileId)
+            .find(|f| self.module(self.file(*f).module).package == root)
+            .unwrap_or(FileId(0))
+    }
+
     /// Whether a module is of the standard library.
     pub fn in_std(&self, module: ModuleId) -> bool {
         self.std == Some(self.module(module).package)

@@ -5649,7 +5649,7 @@ fn shared_scope_key_does_not_escape_and_held_place_cannot_change() {
         let resolved = resolve(PackageSource::from_example(text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
         let checked = proverb_types::check_with_locals(&resolved, 1);
-        let errors: Vec<_> = checked.files[0]
+        let errors: Vec<_> = checked.files[resolved.world.root_file().0 as usize]
             .diags
             .iter()
             .filter(|d| !d.is_warning())
