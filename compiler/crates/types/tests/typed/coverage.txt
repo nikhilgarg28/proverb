@@ -1,6 +1,6 @@
-trees: 356
-27: a type this stage does not check yet
+trees: 357
 26: a declaration with a logical or const parameter
+25: a type this stage does not check yet
 11: an operator on a type that is not primitive
 8: a call this stage did not resolve to a function
 5: a value whose model is not computed yet
@@ -10,12 +10,13 @@ trees: 356
 2: a call whose implementations this stage did not find
 2: a declaration with bounds on its parameters
 2: a permission field
+2: an `extern fn` pointer type
 2: this expression (ForExpr)
-2: this name as a value
 1: a call of a runtime function in logical code
 1: a permission this stage did not type
 1: an assignment to something that is not a local or field
 1: an index of a value that is not a place
 1: this expression (ClosureExpr)
 1: this expression (RangeExpr)
+1: this name as a value
 1: this statement

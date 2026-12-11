@@ -393,6 +393,29 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             )),
             Kind::Array(t, Some(n)) => core::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
             Kind::Slice(t) => core::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
+            Kind::FnPtr(l, r, ext) => {
+                let n = self.store.read_len(l);
+                let mut params = Vec::with_capacity(n);
+                for i in 0..n {
+                    let p = self.store.read_at(l, i);
+                    params.push(match self.store.read_kind(p) {
+                        Kind::Lent(p, m) if !ext => (
+                            if m { core::Mode::Mut } else { core::Mode::Shr },
+                            self.encode(p, trait_scope)?,
+                        ),
+                        Kind::Lent(..) => {
+                            return Err("source query contains a lent extern parameter".into());
+                        }
+                        _ => (core::Mode::Val, self.encode(p, trait_scope)?),
+                    });
+                }
+                let ret = Box::new(self.encode(r, trait_scope)?);
+                if ext {
+                    core::Ty::ExternFn(params.into_iter().map(|(_, p)| p).collect(), ret)
+                } else {
+                    core::Ty::FnPtr(params, ret)
+                }
+            }
             _ => return Err("source query contains an unresolved or unrepresented type".into()),
         })
     }
@@ -857,6 +880,27 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
         }
         core::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
         core::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
+        core::Ty::FnPtr(ps, r) => {
+            let mut params = Vec::with_capacity(ps.len());
+            for (m, p) in ps {
+                let p = decode(store, sigs, p, trait_scope)?;
+                params.push(match m {
+                    core::Mode::Val => p,
+                    core::Mode::Shr => store.mk(Kind::Lent(p, false)),
+                    core::Mode::Mut => store.mk(Kind::Lent(p, true)),
+                });
+            }
+            let l = store.mk_list(&params);
+            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, false)
+        }
+        core::Ty::ExternFn(ps, r) => {
+            let params = ps
+                .iter()
+                .map(|p| decode(store, sigs, p, trait_scope))
+                .collect::<Result<Vec<_>>>()?;
+            let l = store.mk_list(&params);
+            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, true)
+        }
         core::Ty::Ptr(t) => {
             let t = decode(store, sigs, t, trait_scope)?;
             Kind::Std(Std::Ptr, store.mk_list(&[t]))
@@ -969,8 +1013,12 @@ pub(crate) fn normalize(
             Kind::Associated(_, _, l) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
                 (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
             }
-            Kind::Array(t, _) | Kind::Slice(t) => rejected(sigs, store, t),
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => rejected(sigs, store, t),
             Kind::Arrow(a, b) => rejected(sigs, store, a) || rejected(sigs, store, b),
+            Kind::FnPtr(l, r, _) => {
+                (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
+                    || rejected(sigs, store, r)
+            }
             _ => false,
         }
     }
@@ -1632,7 +1680,6 @@ mod tests {
         let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }";
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
-            "impl Family for char { type Out=fn(); }",
             "perm Indexed(n: Nat) {} impl Family for char { type Out=Indexed(7); }",
             "struct Plain {} type Alias=Plain(7); impl Family for char { type Out=Alias; }",
             "trait Missing {} impl Family for char where char:Missing { type Out=u32; }",

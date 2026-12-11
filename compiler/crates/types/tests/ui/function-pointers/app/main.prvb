@@ -1,0 +1,39 @@
+// Function pointers (`fn.pointer`): a function's name where a pointer is
+// expected gives its address; a call through one knows only the types.
+fn half(x: u32) -> u32 { x / 2 }
+fn third(x: u32) -> u32 { x / 3 }
+fn shrink(x: &mut u32) { x = x / 4; }
+fn same<T>(x: T) -> T { x }
+fn checked(x: u32) -> u32 needs(@(x % 2 == 0)) { x / 2 }
+fn named(x: u32) -> (r: u32) gives(@(r === x)) { x }
+logic fn twice(n: Nat) -> Nat { n + n }
+extern fn callback(x: i32) -> i32 { x }
+
+fn apply(f: fn(u32) -> u32, x: u32) -> u32 { f(x) }
+fn bump(g: fn(&mut u32), x: u32) -> u32 {
+    let mut y = x;
+    g(&mut y);
+    y
+}
+fn table(i: usize, x: u32) -> u32 needs(@(i < 3)) {
+    let ops: [fn(u32) -> u32; 3] = [half, third, same];
+    ops[i](x)
+}
+trusted "calls only the supplied C callback"
+fn invoke(cb: extern fn(i32) -> i32) -> i32 { cb(7) }
+fn uses() -> i32 { invoke(callback) }
+
+// rejected: a contract, a logic function, a different signature
+fn contract() -> u32 { apply(checked, 2) }
+fn gives() -> u32 { apply(named, 2) }
+fn logical() -> u32 { apply(twice, 2) }
+fn signature() -> u32 { apply(shrink, 2) }
+// rejected: compared, called with the wrong count or mode
+fn compared(f: fn(u32) -> u32) -> bool { f == half }
+fn count(f: fn(u32) -> u32) -> u32 { f(1, 2) }
+fn mode(g: fn(&mut u32)) { let mut y = 1; g(y); }
+// rejected: C and ordinary pointers do not convert; a C pointer is called
+// only in trusted code
+fn ordinary() -> i32 { invoke(uses) }
+fn foreign() -> u32 { apply(callback, 1) }
+fn untrusted(cb: extern fn(i32) -> i32) -> i32 { cb(1) }
