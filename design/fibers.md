@@ -1042,11 +1042,16 @@ who calls `wake`. The table follows one message through both halves.
   on the cancelled path, where nobody took the waiter off.
 - **A woken task that leaves without taking what it was woken for passes the
   wake on.** Otherwise a value sits beside a sleeping waiter. So a wait takes
-  before it leaves. After a wake it tries to take, cancelled or not, and only
-  then unlinks, and it reports a cancellation only when nothing was there to
-  take. `recv` does this. In `select`, the source that loses keeps its value,
-  and its `unregister` wakes that source's next waiter, because a wake was
-  already spent on this task.
+  before it leaves. After a wake it tries to take, cancelled or not, and it
+  reports a cancellation only when nothing was there to take. A value that is
+  there wins over a cancellation, so a receive can still succeed after its
+  deadline has passed. `select` takes while it is still on both lists and only
+  then unregisters. The source that loses keeps its value, and its
+  `unregister` wakes that source's next waiter, because a wake was already
+  spent on this task. `recv` unlinks first and takes second. That order is
+  safe only because the channel belongs to one thread and nothing suspends
+  between the two steps. A receiver fed from another thread must take first,
+  as `select` does.
 - **Across threads, the register comes before the last check.** On one thread
   nothing can run between the check and the register, so the order in `recv`
   is safe. A source fed from another thread is different. An item can arrive
@@ -1729,8 +1734,9 @@ Implementation:
 - The wait protocol has no executable model. A small Lean or TLA+ model of the
   state word would check a wake before the register, a wake during a suspend,
   a repeated wake, a cancellation that arrives after a sender has picked the
-  receiver, a cancellation during `join` and both orders of io_uring's two
-  completions, before any code is written.
+  receiver, a source that gains a value while the loser of a `select`
+  unregisters from it, a cancellation during `join` and both orders of
+  io_uring's two completions, before any code is written.
 - No litmus cases exist for the open problems, and each candidate needs one
   case that must check beside one that must not. The first ones to write: a
   child that borrows across an early exit (P1). A `map` whose iterator and
