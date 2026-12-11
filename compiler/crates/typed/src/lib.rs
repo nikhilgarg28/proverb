@@ -85,6 +85,16 @@ pub enum Mode {
     Mut,
 }
 
+impl Mode {
+    pub fn val() -> Self {
+        Mode::Val
+    }
+
+    pub fn is_val(&self) -> bool {
+        *self == Mode::Val
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TyParam {
     pub name: String,
@@ -184,6 +194,10 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub needs: Vec<Need>,
     pub ret: TyId,
+    /// An accessor's result mode, `-> &T` or `-> &mut T` (`fn.accessor`):
+    /// its body yields a place. `val` for every other function.
+    #[serde(default = "Mode::val", skip_serializing_if = "Mode::is_val")]
+    pub ret_mode: Mode,
     /// The name of the result in `gives`, `-> (r: T)`.
     pub result: Option<LocalId>,
     /// The names of the result's parts, `-> (q: u32, rem: u32)`: the
@@ -1032,6 +1046,7 @@ mod tests {
                 params: vec![],
                 needs: vec![],
                 ret: unit,
+                ret_mode: Mode::Val,
                 result: None,
                 result_parts: Vec::new(),
                 gives: vec![],

@@ -22,7 +22,7 @@ use crate::ty::{Kind, Std, Ty, View};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 mod logic;
 
@@ -374,6 +374,9 @@ struct Emit<'a> {
     /// the tail `v # (p)` of the `else` block being emitted, with the
     /// loop's `gives`, and the entries it passes once emitted
     exit_tail: Option<(u32, Option<Node<'a>>)>,
+    /// In an accessor's body, the expressions whose place it yields: each
+    /// is emitted as the place, not read (`fn.accessor`).
+    yields: HashSet<u32>,
     exit_entries: Vec<t::Entry>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
@@ -478,6 +481,7 @@ impl<'a> Emit<'a> {
             loop_binds: None,
             loop_gives_nodes: Vec::new(),
             exit_tail: None,
+            yields: HashSet::default(),
             exit_entries: Vec::new(),
             equalities: &[],
         }
@@ -843,8 +847,14 @@ impl<'a> Emit<'a> {
                 ty,
             });
         }
-        if f.ret_mode != Mode::Val {
-            return unsupported(decl, "an accessor");
+        // an accessor's body yields a place: its tails and returns are
+        // places, not reads
+        let ret_mode = mode(f.ret_mode);
+        if ret_mode != t::Mode::Val
+            && let Some(block) = decl.child(K::Block)
+        {
+            yielded(block, &mut self.yields);
+            returned(block, &mut self.yields);
         }
         // a written result type: a proof type takes its proposition from it
         let written_ret = decl
@@ -886,6 +896,7 @@ impl<'a> Emit<'a> {
             params,
             needs,
             ret,
+            ret_mode,
             result,
             result_parts,
             gives,
@@ -1985,8 +1996,12 @@ impl<'a> Emit<'a> {
             return self.value(v);
         }
         let e = self.expr(n)?;
-        // a proof is not moved or copied, nor a proposition: each is a term
-        if !self.place_expr(n) || matches!(e.role, t::Role::Proof | t::Role::Prop) {
+        // a proof is not moved or copied, nor a proposition: each is a term;
+        // nor is the place an accessor yields
+        if self.yields.contains(&n.index())
+            || !self.place_expr(n)
+            || matches!(e.role, t::Role::Proof | t::Role::Prop)
+        {
             return Ok(e);
         }
         let ty = self.body.exprs.get(&n.index()).copied();
@@ -4043,9 +4058,11 @@ pub fn emit_adt(
     // its opaque indices (`types.logical.opaque`): locals first, which the
     // field types may name
     let indices = e.opaque_indices(decl, &adt.generics)?;
+    // each parameter with the bounds whose receiver it is (`Asset<C:
+    // Charter>`); a bound on another type has no place in a type's tree
     let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, false)?;
     if !wheres.is_empty() {
-        return unsupported(decl, "a declaration with bounds on types other than its parameters");
+        return unsupported(decl, "a type whose `where` bounds are on other types");
     }
     let kind = match adt.kind {
         crate::items::AdtKind::Struct => {
@@ -4288,5 +4305,66 @@ fn fully_named(p: &t::Pat) -> bool {
             rest: false,
         } => fields.iter().all(|(_, q)| fully_named(q)),
         _ => false,
+    }
+}
+
+/// The expressions whose value is the value of `n`: through blocks'
+/// tails, parentheses and the branches of `if` and `match`.
+fn yielded<'a>(n: Node<'a>, out: &mut HashSet<u32>) {
+    fn inner<'a>(n: Node<'a>) -> Option<Node<'a>> {
+        n.children().find(|c| !c.is_token())
+    }
+    match n.kind() {
+        K::Block => {
+            let Some(last) = n.children().filter(|c| !c.is_token()).last() else {
+                return;
+            };
+            match last.kind() {
+                K::ExprStmt if last.child(K::Semi).is_none() => {
+                    if let Some(e) = inner(last) {
+                        yielded(e, out);
+                    }
+                }
+                k if is_expr(k) => yielded(last, out),
+                _ => {}
+            }
+        }
+        K::ParenExpr => {
+            if let Some(e) = inner(n) {
+                yielded(e, out);
+            }
+        }
+        K::IfExpr => {
+            for c in n.children() {
+                if matches!(c.kind(), K::Block | K::IfExpr) {
+                    yielded(c, out);
+                }
+            }
+        }
+        K::MatchExpr => {
+            for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
+                if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
+                    yielded(body, out);
+                }
+            }
+        }
+        _ => {
+            out.insert(n.index());
+        }
+    }
+}
+
+/// The value of each `return` in `n`, outside closures: what it yields.
+fn returned(n: Node<'_>, out: &mut HashSet<u32>) {
+    for c in n.children() {
+        match c.kind() {
+            K::ClosureExpr => {}
+            K::ReturnExpr => {
+                if let Some(v) = c.children().find(|c| !c.is_token()) {
+                    yielded(v, out);
+                }
+            }
+            _ => returned(c, out),
+        }
     }
 }
