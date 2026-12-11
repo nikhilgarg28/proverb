@@ -6,7 +6,7 @@
   "rfc": "0057",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nfn show(d: &Any<Box<u32>>) -> u32 {\n    0\n}\n"
+    "app/main.prvb": "struct Box<T> { t: T }\n\nfn show(d: &Any<Box<u32>>) -> u32 {\n    0\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
