@@ -314,9 +314,10 @@ struct R<'w> {
 /// The errors that concern more than one file: a name declared twice in a
 /// module, and packages that use each other. Each with the file it is
 /// reported in.
-pub(crate) fn across_files(w: &World) -> Vec<(FileId, Diagnostic)> {
+/// `from`: the first module not already checked, as a prefix's are.
+pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for module in &w.modules {
+    for module in &w.modules[from..] {
         let mut names: Vec<_> = module.names.iter().collect();
         names.sort_by_key(|(n, _)| n.as_str());
         for (name, ids) in names {
