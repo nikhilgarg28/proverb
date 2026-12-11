@@ -144,7 +144,6 @@ fn std::lifetime::new_live	typed trees: a type of the standard library's permiss
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::certify_death	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_with_proof	typed trees: a type of the standard library's permissions
-fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::ops::Index::in_bounds	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index_value	uses: it uses `std::ops::Index`, which is not covered
 fn std::ops::Index::index	typed trees: an accessor
@@ -318,8 +317,6 @@ fn std::prim::impl#9ca77572::bitor_assign_ok_eq	uses: it uses `std::prim::impl#8
 fn std::prim::impl#9ca77572::bitxor_ok_eq	uses: it uses `std::prim::impl#0f3d167f`, which is not covered
 fn std::prim::impl#9ca77572::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#1f107c5c`, which is not covered
 fn std::prim::impl#9ca77572::not_value_eq	uses: it uses `std::prim::impl#bc4db232`, which is not covered
-fn std::prim::impl#bdadcb78::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#bdadcb78::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#bdadcb78::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#bdadcb78::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#bdadcb78::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -329,8 +326,6 @@ fn std::prim::impl#bdadcb78::from_ne_bytes	elaboration: the model of a value of 
 fn std::prim::impl#bdadcb78::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#24308430::not	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#ee640090::not_value_eq	uses: it uses `std::prim::impl#24308430`, which is not covered
-fn std::prim::impl#fc05e0b9::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#fc05e0b9::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#fc05e0b9::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#fc05e0b9::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#fc05e0b9::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -340,8 +335,6 @@ fn std::prim::impl#fc05e0b9::from_ne_bytes	elaboration: the model of a value of 
 fn std::prim::impl#fc05e0b9::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#429d8f65::not	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#a7c76978::not_value_eq	uses: it uses `std::prim::impl#429d8f65`, which is not covered
-fn std::prim::impl#f1eb9da1::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#f1eb9da1::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#f1eb9da1::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#f1eb9da1::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#f1eb9da1::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -351,8 +344,6 @@ fn std::prim::impl#f1eb9da1::from_ne_bytes	elaboration: the model of a value of 
 fn std::prim::impl#f1eb9da1::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#d5e49627::not	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#c6f3fe43::not_value_eq	uses: it uses `std::prim::impl#d5e49627`, which is not covered
-fn std::prim::impl#cc8a0676::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#cc8a0676::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#cc8a0676::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#cc8a0676::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cc8a0676::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -362,8 +353,6 @@ fn std::prim::impl#cc8a0676::from_ne_bytes	elaboration: the model of a value of 
 fn std::prim::impl#cc8a0676::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#ffe26440::not	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#9644a69c::not_value_eq	uses: it uses `std::prim::impl#ffe26440`, which is not covered
-fn std::prim::impl#3c1b1ee5::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#3c1b1ee5::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#3c1b1ee5::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#3c1b1ee5::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#3c1b1ee5::from_be_bytes	elaboration: the model of a value of this type is not supported yet
@@ -373,8 +362,6 @@ fn std::prim::impl#3c1b1ee5::from_ne_bytes	elaboration: the model of a value of 
 fn std::prim::impl#3c1b1ee5::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#f884e0ce::not	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#de4daee2::not_value_eq	uses: it uses `std::prim::impl#f884e0ce`, which is not covered
-fn std::prim::impl#68b25713::wrapping_sub	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#68b25713::overflowing_sub	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#68b25713::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::prim::impl#68b25713::from_le_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#68b25713::from_be_bytes	elaboration: the model of a value of this type is not supported yet
