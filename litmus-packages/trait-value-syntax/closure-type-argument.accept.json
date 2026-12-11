@@ -1,5 +1,5 @@
 {
-  "question": "Is `|u32| -> u32`, and `|x: u32|` before a comma or the closing `>`, still a closure's type as a type argument?",
+  "question": "Is a closure's type still a closure's type as the argument of a name other than `Any`?",
   "spec": [
     "syntax.any.type"
   ],
