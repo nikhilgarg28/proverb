@@ -1516,7 +1516,9 @@ def isPlain (P : Program) (t : Ty) : Bool := isPlainF P 64 t
 
 /-- A value of the type may be discarded (`types.class.discard`): nothing
 in it is declared `!Discard`, is a linear permission, or is a type
-parameter marked `?Discard`. -/
+parameter marked `?Discard`. A type with a `Drop` implementation is
+`Discard` whatever its fields are (`values.drop.discharges`): its `drop`
+consumes them. -/
 def isDiscardF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
   | n + 1, t =>
@@ -1532,10 +1534,10 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
         let σ := (d.typeParams.map (·.name)).zip args
-        !d.linear && d.fields.all fun f => isDiscardF P n (f.2.subst σ id id)
+        !d.linear && (d.drop.isSome || d.fields.all fun f => isDiscardF P n (f.2.subst σ id id))
       | none, some d =>
         let σ := (d.typeParams.map (·.name)).zip args
-        d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
+        d.drop.isSome || d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
       | none, none => false
     | _ => true
 
