@@ -11,6 +11,7 @@ impl Fungible for () {
     logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
+#[attr(Lang { item: "charter" })]
 pub trait Charter: Logical {
     logic fn join(a: Self, b: Self) -> Self;
     logic fn valid(a: Self) -> Prop;
@@ -26,8 +27,10 @@ pub trait Charter: Logical {
 }
 
 #[derive(Logical, Copy)]
+#[attr(Lang { item: "asset" })]
 pub struct Asset<C: ?Discard + Charter> { key: Nat }
 
+#[attr(Lang { item: "deed" })]
 pub perm Deed<C: ?Discard + Charter>(asset: Asset<C>, stake: C);
 
 impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Deed<C>(prior, old) {
