@@ -423,12 +423,16 @@ source: the primitive types of [types.primitive](02-types.md), in
 `Int`, `Seq`, `Set`, `Prop`, `Snap` and `Held`,
 in `std::logical`; and the root permissions `Abort`, `Heap` and `Globals`
 ([perm.root](18-proposed-fungible-contracts.md)), in `std::perm`, beside
-`Deed`, which are also in the prelude; and `Any`, the type former of trait
-values ([gen.any.type](23-trait-values.md)), in `std::any`, also in the
-prelude. For `mod.coherence` and `mod.method.own` that module is
+`Deed`, which are also in the prelude. For `mod.coherence` and `mod.method.own` that module is
 the one that declares them, and an `impl` block with no trait for one
 of the primitive types is written nowhere else. The names of the primitive
 types are usable in every file without an import, as the prelude's are.
+`Any`, the type former of trait values
+([gen.any.type](23-trait-values.md)), is declared by the specification in
+`std::any` and is in the prelude. Every path or import that reaches it
+there, such as `std::any::Any`, names the same declaration, and is "the
+prelude's `Any`" of `syntax.any.type` and `syntax.any.pattern`. No `impl`
+block names it ([gen.any.no-impl](23-trait-values.md)).
 
 r[mod.std.pending]
 In `std`, a function's body may be written `{ .. }`: the function is
