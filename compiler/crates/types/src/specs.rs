@@ -191,6 +191,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &mut Sigs) {
     fields(reader, sigs, &mut diags);
     private_impls(reader, sigs, &mut diags);
     incomplete_declarations(reader, sigs, &mut diags);
+    // a done file's are there already
+    diags.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(diags);
 }
 

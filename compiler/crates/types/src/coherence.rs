@@ -249,7 +249,9 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             continue;
         };
         let group = groups.entry(*trait_id).or_default();
+        // a done implementation's overlaps are with done ones, found then
         let candidates: Vec<usize> = match &parts[0] {
+            _ if sigs.done(imp.file) => Vec::new(),
             Pattern::Node(root, _) => group
                 .roots
                 .get(root)

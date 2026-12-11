@@ -358,6 +358,11 @@ pub type SelectedMethod = (FnId, Option<ImplId>);
 pub struct Sigs {
     #[serde(skip)]
     pub(crate) checked_programs: crate::queries::CheckedPrograms,
+    /// How many files, from the first, the passes over every declaration
+    /// have been through already: a prefix's (`TypesPrefix`). What those
+    /// passes find of a declaration there reads only declarations there.
+    #[serde(skip)]
+    pub(crate) done_files: u32,
     #[serde(skip)]
     pub(crate) invalid_associated_traits: std::collections::HashSet<ItemId>,
     /// The traits that require themselves (`core.check.trait.acyclic`):
@@ -430,6 +435,11 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// Whether the passes over every declaration have been through `file`.
+    pub(crate) fn done(&self, file: FileId) -> bool {
+        file.0 < self.done_files
+    }
+
     /// An erased record whose nominal head can be used by type queries.
     pub fn erased_permission_head(&self, resolved: &Resolved, id: ItemId) -> bool {
         if !self.erased_permission_record(resolved, id) {
@@ -2368,8 +2378,9 @@ pub(crate) fn collect_after(resolved: &Resolved, threads: usize, prefix: &Merged
     finish(sigs, resolved)
 }
 
-/// The merged signatures of a world's files before what is derived from
-/// them all, with how many files they cover.
+/// The signatures of a world's files, with what the passes over every
+/// declaration derive from them: what a program's files are collected
+/// after, and those passes skip (`Sigs::done`).
 #[derive(Clone)]
 pub struct Merged {
     sigs: Sigs,
@@ -2377,13 +2388,13 @@ pub struct Merged {
 }
 
 impl Merged {
-    /// The signatures of every file of `resolved`.
-    pub(crate) fn of(resolved: &Resolved, threads: usize) -> Merged {
-        let (sigs, _, _) = collect_merged(resolved, threads, None, false, None);
-        Merged {
-            sigs,
-            files: resolved.world.files.len(),
-        }
+    /// `sigs`, of every file of `resolved`, through those passes.
+    pub(crate) fn done(mut sigs: Sigs, resolved: &Resolved) -> Merged {
+        let files = resolved.world.files.len();
+        sigs.done_files = files as u32;
+        // what the passes' queries met: a program's are its own
+        sigs.checked_programs = Default::default();
+        Merged { sigs, files }
     }
 }
 
@@ -2401,7 +2412,15 @@ fn collect_merged(
     // the files the prefix has: the runs start after them
     let done = prefix.map_or(0, |p| p.files);
     let world = &resolved.world;
-    let heads = std::sync::Arc::new(crate::associated::HeadIndex::new(&Reader::new(resolved)));
+    // the prefix's heads, then those of the files after it
+    let heads = std::sync::Arc::new(match prefix {
+        Some(p) => {
+            let mut heads = (*p.sigs.short_heads).clone();
+            heads.extend(&Reader::new(resolved), done);
+            heads
+        }
+        None => crate::associated::HeadIndex::new(&Reader::new(resolved)),
+    });
     let aliases: crate::record::ItemTable<(FileId, u32)> = world
         .items
         .iter()
@@ -2511,6 +2530,9 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     ids.sort_by_key(|id| id.0);
     for id in ids {
         let (file, node) = sigs.aliases[&id];
+        if sigs.done(file) {
+            continue;
+        }
         let decl = reader.node(file, node);
         if decl.child(K::Extern).is_none() || decl.child(K::Generics).is_some() {
             continue;
@@ -2544,7 +2566,8 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             if sigs.adts.get(&item).is_some_and(|adt| adt.logical && adt.fields.iter().any(|field|
                 matches!(sigs.interner.global_kind(field.ty), Kind::Std(Std::Deed, _)))))
     };
-    for f in &mut sigs.fns {
+    let done = sigs.done_files;
+    for f in sigs.fns.iter_mut().filter(|f| f.file.0 >= done) {
         f.record_needs.retain(|need| has_deed_record(need.ty));
         f.record_gives.retain(|given| has_deed_record(given.ty));
         if !f.logic || f.permission_step {
@@ -3078,6 +3101,8 @@ fn merge(
     aliases: crate::record::ItemTable<(FileId, u32)>,
     file_of: impl Fn(ItemId) -> FileId,
 ) -> Sigs {
+    // what `out` starts with is indexed already
+    let indexed = out.impls.len();
     for part in parts {
         let fn_base = out.fns.len() as u32;
         let impl_base = out.impls.len() as u32;
@@ -3269,7 +3294,7 @@ fn merge(
         }
         out.diags.extend(part.diags);
     }
-    index_impls(&mut out);
+    index_impls_from(&mut out, indexed);
     out.aliases = aliases;
     out
 }
@@ -3282,7 +3307,13 @@ pub(crate) fn index_impls(out: &mut Sigs) {
     out.impls_of = Default::default();
     out.adt_methods = Default::default();
     out.primitive_methods = Default::default();
-    for (i, imp) in out.impls.iter().enumerate() {
+    index_impls_from(out, 0);
+}
+
+/// `index_impls` for the `impl`s from `from` on, after those before it,
+/// which are indexed already: each list keeps `impl` order.
+fn index_impls_from(out: &mut Sigs, from: usize) {
+    for (i, imp) in out.impls.iter().enumerate().skip(from) {
         if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
             out.impls_of_trait
                 .entry(*trait_id)
@@ -3293,7 +3324,7 @@ pub(crate) fn index_impls(out: &mut Sigs) {
             out.impls_of.entry(adt).or_default().push(ImplId(i as u32));
         }
     }
-    for (i, imp) in out.impls.iter().enumerate() {
+    for (i, imp) in out.impls.iter().enumerate().skip(from) {
         let head = out.interner.global_kind(imp.self_ty);
         // Associated operations on the Deed family dispatch by the
         // declaration; inference still checks the member's full signature.
