@@ -1,4 +1,4 @@
-trees: 379
+trees: 380
 26: a type this stage does not check yet
 11: an operator on a type that is not primitive
 8: a call this stage did not resolve to a function
@@ -13,7 +13,6 @@ trees: 379
 1: a borrow of a value that is not a place
 1: a call of a runtime function in logical code
 1: a permission this stage did not type
-1: a type of the standard library's permissions
 1: an assignment to something that is not a local or field
 1: an index of a value that is not a place
 1: an index that is not a parameter in scope

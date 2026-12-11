@@ -19,14 +19,14 @@ impl std::prim::impl#cc8a0676	uses: it uses `std::prim::impl#cc8a0676::rotate_le
 impl std::prim::impl#3c1b1ee5	uses: it uses `std::prim::impl#3c1b1ee5::rotate_left`, which is not covered
 impl std::prim::impl#68b25713	uses: it uses `std::prim::impl#68b25713::rotate_left`, which is not covered
 impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
-fn std::lifetime::read	typed trees: a type of the standard library's permissions
-fn std::lifetime::Ref::get	typed trees: a type of the standard library's permissions
-fn std::lifetime::Ref::deref	typed trees: a type of the standard library's permissions
+fn std::lifetime::read	typed trees: a call this stage did not resolve to a function
+fn std::lifetime::Ref::get	typed trees: a call this stage did not resolve to a function
+fn std::lifetime::Ref::deref	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::begin_shared	typed trees: a type parameter out of place
-fn std::lifetime::end_shared	typed trees: a type of the standard library's permissions
-fn std::lifetime::RefMut::deref_mut	typed trees: a type of the standard library's permissions
+fn std::lifetime::end_shared	typed trees: a proposition named by its declaration
+fn std::lifetime::RefMut::deref_mut	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
-fn std::lifetime::end_mutable	typed trees: a type of the standard library's permissions
+fn std::lifetime::end_mutable	typed trees: a proposition named by its declaration
 fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
 fn std::lifetime::new_live	typed trees: a type of the standard library's permissions
 fn std::lifetime::end_live	typed trees: a type of the standard library's permissions
