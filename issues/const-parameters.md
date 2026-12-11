@@ -28,7 +28,7 @@ brings both in line with the evaluator built for macros.
 | C9 | If macros adopt staging, is a `comptime` parameter the same kind of binder as a const parameter? | (a) yes, with one stated difference: a function with a `comptime` parameter is always expanded and may select code by it; (b) two unrelated features | (a) | Waits for the owner's choice on macros; blocks nothing in RFC 0058 |
 | C10 | Does the compiler evaluate float arithmetic? | (a) no, a float constant stays a literal; (b) yes | (a), until `floating-point-runtime-semantics` is decided | Open |
 | C11 | Are associated constants of traits part of this RFC? | (a) no; (b) yes, with `T::NAME` as a third form of const argument | (a) | Open |
-| C12 | Do const arguments take part in finding an implementation? | (a) yes: `Tag<1>` and `Tag<2>` may have different implementations, every const parameter of an implementation occurs in its head, and values never add up to a parameter; (b) no, as RFC 0044's chapter says today: an implementation's head may give a const position only a parameter | (a): `impl From<[u8; 4]> for Ipv4` needs it. Const arguments still count nothing in RFC 0044's measure, so what that RFC accepts and rejects does not change. It changes one clause of an accepted RFC, which only the owner can do | Open |
+| C12 | Do const arguments take part in finding an implementation? | (a) yes: `Tag<1>` and `Tag<2>` may have different implementations; (b) no, as RFC 0044 says: the head of an implementation gives a const position only a parameter | (a) was recommended, for `impl From<[u8; 4]> for Ipv4` | Decided (b), 2026-12-11 |
 | C13 | May a constant written in a spec (RFC 0051) run a function whose body is in the implementation? | (a) no: it reaches no body written inside an implementation; (b) yes: the value of a spec's constant may depend on the implementation | (a): RFC 0051 says a module's signature is its spec, and has the same rule for `unfold!` in a spec | Open |
 
 ## Log
@@ -150,3 +150,19 @@ when the program is compiled, at the use that gives the values, under
 both strategies. The owner was shown the cost with an example: the
 verdict on a call can depend on a type formed in the body of the
 function called, in another package.
+
+### 2026-12-11, C12
+
+The owner decided C12 (b), against the recommendation: a const value
+does not choose an implementation, and RFC 0044 is unchanged.
+`gen.impl.const` was rewritten: in the head of an `impl` block every
+const argument is a parameter of the block, written once.
+`gen.impl.coherence` now ignores const arguments, the item about
+implementation heads left `const.eval.order`, and `gen.compile.const`
+says without exception that a const value selects no code. Cases that
+chose an implementation by value were removed or turned into
+rejections. There are 97.
+
+One reading is this RFC's and not yet the owner's: the rule is applied
+to `impl` blocks without a trait as well, so that two inherent blocks
+for `Tag<1>` and `Tag<2>` cannot select a method by value. To confirm.

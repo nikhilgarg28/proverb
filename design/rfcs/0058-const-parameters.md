@@ -32,10 +32,9 @@ not change.
 
 This revises `const.expr`, `const.eval`, `const.use`,
 `types.param.const`, `types.array`, `gen.impl.coherence`, `gen.compile`,
-`mod.signature`, `mod.check` and `mod.declaration.complete`. It changes
-one clause of RFC 0044's chapter, adds one position to RFC 0052's
-`types.static.form` and one rule for the specs of RFC 0051, and adds the
-rules listed under [Rules](#rules). It moves
+`mod.signature`, `mod.check` and `mod.declaration.complete`. It adds one
+position to RFC 0052's `types.static.form` and one rule for the specs of
+RFC 0051, and adds the rules listed under [Rules](#rules). It moves
 forward two sections of the unnumbered proposal
 [compile-time.md](../compile-time.md), "Constants" and "Functions
 callable in a constant"; that record stays in place. It answers the first
@@ -51,8 +50,8 @@ accepted), 0044 (finding implementations; accepted), 0051 (module specs;
 accepted), 0056 (recorded dependencies; accepted), 0003 (`Abort`; a draft
 on main) and 0016 (macros; proposed). It changes no grammar.
 
-Nothing here is implemented. The 98 package cases are paper source: the
-repository check parses 96 of them, two wait for the parser of RFC 0051,
+Nothing here is implemented. The 97 package cases are paper source: the
+repository check parses 95 of them, two wait for the parser of RFC 0051,
 and nothing has run any of them. The evaluator
 exists on the macros build branch (PR 174) and is compared there with its
 Lean model and the backends; it has never evaluated a constant.
@@ -248,10 +247,9 @@ names, the headers of the declarations its code names, the bodies it
 reaches, the layouts it uses, and the constant expressions written in
 any of them. Only a cycle is forbidden. A contract counts:
 `fn len() -> (r: usize) gives(@(r <= B))` cannot compute `B`
-(`cycle-through-contract.reject`). So does the head of an implementation
-that a call might resolve to: choosing between `impl Name for Tag<1>`
-and `impl Name for Tag<K>` needs `K`
-(`cycle-through-candidate-head.reject`). The order is per declaration,
+(`cycle-through-contract.reject`). Finding an implementation never needs
+a value, since const arguments take no part in it. The order is per
+declaration,
 never per module, so two modules may each hold a constant that runs a
 function of the other.
 
@@ -320,7 +318,7 @@ It is not a logical index. The table shows the three kinds of parameter.
 | At run time | A witness, or nothing after specialization | The value | Nothing: erased |
 | Argument | A type | A value, or one const parameter | A variable or a named constant |
 | Two arguments are the same | Same type | Same parameter, or values for which `==` holds | A proof obligation |
-| Chooses an implementation | Yes | Yes | No |
+| Chooses an implementation | Yes | No | No |
 
 Its type may be any type that is `Literal` and `Structural`, has values
 of its own (so not `str` or a slice) and mentions no generic parameter
@@ -440,33 +438,34 @@ given `@(N == M)` is a library function, not a typing rule.
 ### Implementations
 
 ```
-impl Name for Tag<1> { .. }
-impl Name for Tag<2> { .. }                  // accepted
-impl<const N: u8> Name for Tag<N> { .. }     // rejected with either of the above
+impl<const N: usize> Name for [u8; N] { .. }     // accepted: for every N
+impl Name for Tag<1> { .. }                      // rejected: a value in the head
+impl From<[u8; 4]> for Ipv4 { .. }               // rejected: the same
+fn ipv4(b: [u8; 4]) -> Ipv4 { .. }               // accepted: a function may be for one value
 ```
 
-`Tag<1>` and `Tag<2>` are different types, so const arguments take part
-in finding an implementation, as type arguments do and logical arguments
-do not (`gen.impl.const`). `impl From<[u8; 4]> for Ipv4` has to be found
-by the 4. There is no specialization, so a value and a parameter in the
-same position overlap (`gen.impl.coherence`, revised to say how const
-arguments are compared).
+In the head of an `impl` block every const argument is a parameter of
+the block, written once (`gen.impl.const`). So a const value never
+chooses an implementation, and RFC 0044 stands word for word: it says
+that constant arguments take no part in the search. The owner chose
+this (2026-12-11, decision C12) over letting `Tag<1>` and `Tag<2>` have
+different implementations.
 
-This changes a sentence of RFC 0044, which is accepted: its chapter says
-that logical and constant arguments take no part in the search. For
-logical arguments that stands. For const arguments it cannot, and the
-change is decision C12. RFC 0044's measure is not touched: const
-arguments count nothing in the size of a type, as that chapter says, so
-`core.check.impl.founded` accepts and rejects exactly what it did, and
-the search ends for the reason it gives.
+What it gives: the value of a const argument selects no code anywhere
+in the language. Finding an implementation needs no constant to be
+evaluated, overlap is decided by types alone, and a shared body that
+holds a `Tag<N>` uses the same implementation a caller with `Tag<1>`
+does. What it costs: a trait cannot be implemented for an array of one
+length. `From<[u8; 4]> for Ipv4` becomes a function, or an
+implementation for every `N` whose members state `needs(@(N == 4))`
+where the trait's contract allows it.
 
-Two limits keep the search a lookup. Every const parameter of an
-implementation occurs in its head, so matching the head fixes it, at one
-value: `impl<const N: u8> Name for Pair<N, N>` is for `Pair<2, 2>` and
-not for `Pair<1, 2>`. And
-values do not add up to a parameter: implementations for `Flag<true>` and
-`Flag<false>` do not give `Flag<B>` one (`values-do-not-cover.reject`),
-since that would need a case split the shared body cannot make.
+The rule is written for every `impl` block, with a trait or without.
+The owner's decision was asked about trait implementations; applying it
+to inherent blocks is this RFC's reading, made so that
+`impl Tag<1> { fn f .. }` beside `impl Tag<2> { fn f .. }` cannot bring
+selection by value back through method lookup. It is noted in the issue
+for the owner to confirm.
 
 ### Compiled both ways
 
@@ -487,9 +486,9 @@ For this to hold, a const parameter must never be needed at compile time
 inside its declaration except to write types. That is the rule:
 `if N == 0 { .. } else { .. }` is an ordinary branch, both sides are
 checked for every `N`, and a specialized instance merely lets the
-optimizer drop one side. Which implementation `Tag<1>` has is settled at
-the use that writes the 1, outside any declaration that has `N`; inside
-one, `Tag<N>` has an implementation only if one exists for every `N`.
+optimizer drop one side. Implementations cannot bring selection back,
+because an implementation is the same for every value
+(`gen.impl.const`).
 
 The owner chose shared bodies (2026-12-11, decision C6) over always
 specializing declarations with const parameters. That alternative gives
@@ -558,7 +557,7 @@ is a package case, parsed and never run, except the two of
 | `const.eval.supplied` | `litmus-packages/const-eval/float-arithmetic.reject.json`, `litmus-packages/const-eval/float-literal.accept.json`, `litmus-packages/const-eval/float-moved.accept.json`, `litmus-packages/const-eval/size-of.accept.json`, `litmus-packages/const-eval/static-get.accept.json` |
 | `const.eval.bounds` | `litmus-packages/const-eval/too-deep.reject.json`, `litmus-packages/const-eval/too-many-steps.reject.json`, `litmus-packages/const-eval/within-bounds.accept.json`, `litmus-packages/const-eval/zero-sized-elements.reject.json` |
 | `const.eval.value` | `litmus-packages/const-eval/as-literal.accept.json`, `litmus-packages/const-eval/contract-not-known.reject.json`, `litmus-packages/const-eval/fact-by-lemma.accept.json`, `litmus-packages/const-eval/static-mut-not-literal.reject.json` |
-| `const.eval.order` | `litmus-packages/const-eval/cycle-through-body.reject.json`, `litmus-packages/const-eval/cycle-through-candidate-head.reject.json`, `litmus-packages/const-eval/cycle-through-contract.reject.json`, `litmus-packages/const-eval/cycle-through-impl-head.reject.json`, `litmus-packages/const-eval/cycle-through-layout.reject.json`, `litmus-packages/const-eval/cycle-through-static.reject.json`, `litmus-packages/const-eval/cycle-two-constants.reject.json`, `litmus-packages/const-eval/order.accept.json` |
+| `const.eval.order` | `litmus-packages/const-eval/cycle-through-body.reject.json`, `litmus-packages/const-eval/cycle-through-contract.reject.json`, `litmus-packages/const-eval/cycle-through-layout.reject.json`, `litmus-packages/const-eval/cycle-through-static.reject.json`, `litmus-packages/const-eval/cycle-two-constants.reject.json`, `litmus-packages/const-eval/order.accept.json` |
 | `types.param.const` | `litmus-packages/const-params/float-type.reject.json`, `litmus-packages/const-params/generic-type.reject.json`, `litmus-packages/const-params/kinds.accept.json`, `litmus-packages/const-params/not-literal.reject.json`, `litmus-packages/const-params/static-str.accept.json`, `litmus-packages/const-params/trait-parameter.accept.json`, `litmus-packages/const-params/unsized-type.reject.json`, `litmus-packages/const-params/user-enum.accept.json` |
 | `types.param.const.value` | `litmus-packages/const-params/assigned.reject.json`, `litmus-packages/const-params/value-in-code.accept.json` |
 | `core.syntax.const` | `litmus-packages/const-params/value-in-code.accept.json` |
@@ -569,8 +568,8 @@ is a package case, parsed and never run, except the two of
 | `types.array` | `litmus-packages/const-params/length-constant.accept.json`, `litmus-packages/const-params/length-not-usize.reject.json` |
 | `types.array.count` | `litmus-packages/const-params/count-not-usize.reject.json`, `litmus-packages/const-params/count-parameter.accept.json` |
 | `gen.const.once` | `litmus-packages/const-params/branch-both-checked.reject.json`, `litmus-packages/const-params/fact-stated.accept.json`, `litmus-packages/const-params/fact-unstated.reject.json`, `litmus-packages/const-params/too-large.reject.json`, `litmus-packages/const-params/use-fails-needs.reject.json` |
-| `gen.impl.const` | `litmus-packages/const-params/impl-by-value.accept.json`, `litmus-packages/const-params/impl-for-other-value.reject.json`, `litmus-packages/const-params/impl-found-by-value.accept.json`, `litmus-packages/const-params/impl-parameter-not-in-head.reject.json`, `litmus-packages/const-params/impl-repeated-parameter-differs.reject.json`, `litmus-packages/const-params/impl-repeated-parameter.accept.json`, `litmus-packages/const-params/trait-parameter.accept.json`, `litmus-packages/const-params/values-do-not-cover.reject.json` |
-| `gen.impl.coherence` | `litmus-packages/const-params/impl-by-value.accept.json`, `litmus-packages/const-params/impl-two-parameters.reject.json`, `litmus-packages/const-params/impl-value-and-parameter.reject.json` |
+| `gen.impl.const` | `litmus-packages/const-params/function-for-value.accept.json`, `litmus-packages/const-params/impl-for-array-length.reject.json`, `litmus-packages/const-params/impl-for-every-value.accept.json`, `litmus-packages/const-params/impl-for-value.reject.json`, `litmus-packages/const-params/impl-parameter-not-in-head.reject.json`, `litmus-packages/const-params/impl-repeated-parameter.reject.json`, `litmus-packages/const-params/inherent-impl-for-value.reject.json`, `litmus-packages/const-params/trait-parameter-value.reject.json`, `litmus-packages/const-params/trait-parameter.accept.json` |
+| `gen.impl.coherence` | `litmus-packages/const-params/impl-different-types.accept.json`, `litmus-packages/const-params/impl-two-parameters.reject.json` |
 | `gen.compile.const` | `litmus-packages/const-params/branch-on-parameter.accept.json` |
 | `mod.signature` | `litmus-packages/const-eval/signature-value-changed.reject.json`, `litmus-packages/const-eval/signature-value.accept.json` |
 | `mod.declaration.complete` | `litmus-packages/const-eval/signature-value-changed.reject.json`, `litmus-packages/const-eval/signature-value.accept.json` |
@@ -595,7 +594,7 @@ cases are under `const.eval.code` and `types.layout.fits`.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Const arguments join type identity and the search for implementations, which changes one clause of RFC 0044 (C12) and leaves its measure alone. A const parameter's type is `Literal + Structural`. A trait may take a const parameter. Associated constants of traits are not added: `T::LEN` as a const argument would be a third form of argument, neither a value nor a parameter, and is left out (C11). A parameter default (RFC 0027, not accepted) would be a constant expression |
+| Types and interfaces | Const arguments join type identity and take no part in the search for implementations, as RFC 0044 says (C12): the head of an `impl` block gives a const position only a parameter. A const parameter's type is `Literal + Structural`. A trait may take a const parameter. Associated constants of traits are not added: `T::LEN` as a const argument would be a third form of argument, neither a value nor a parameter, and is left out (C11). A parameter default (RFC 0027, not accepted) would be a constant expression |
 | Contracts, logic and proofs | A const parameter is a variable of its type's model in every contract of its declaration. A constant is its value's model, as `const.use` says today. No new proof form. A logical declaration takes no const parameter; the model of a type that has one takes the value as a logical parameter (`core.syntax.const`) |
 | Ownership and permissions | A constant expression holds `&Abort` and nothing else. A use of a const parameter copies the value, as a use of a constant does. The types of constants and statics are unchanged (`const.item`, `static.class`, RFC 0052). Every evaluated value has a `Literal` type and holds no permission or proof; a `static mut` of another type is written as a literal form |
 | Erasure and runtime behavior | Shared bodies gain one argument per const parameter and treat types that mention one as types of a size known at run time. A type too large for the target is rejected when the program is compiled, at the use that gives the values, under both strategies (`types.layout.fits`, C7); a shared body's layout arithmetic therefore never wraps. The evaluator computes for the target: today's evaluator assumes a 64-bit `usize` and must take the target's widths before it evaluates constants |
@@ -647,6 +646,11 @@ layout arithmetic would have to evaluate arbitrary expressions.
 `[T; N + 1]` and `[T; 1 + N]` are then different types with nothing a
 user can do about it.
 
+**Const values choose implementations.** `impl Name for Tag<1>` beside
+`impl Name for Tag<2>`, as in Rust. It needs a clause of RFC 0044
+changed, makes finding an implementation depend on evaluated constants,
+and lets a value select code. Rejected by the owner (2026-12-11).
+
 **Constants carry the contracts of their initializers.** Described
 under "What a constant means". Rejected by the owner (2026-12-11): it
 would put the evaluator in the trust model.
@@ -692,13 +696,11 @@ filled at startup.
 ## Unresolved questions
 
 Decisions are in [const-parameters](../../issues/const-parameters.md).
-C1 to C4, C6 and C7 are decided. Open, each with its recommendation
+C1 to C4, C6, C7 and C12 are decided. Open, each with its recommendation
 there: C5 (reach checked before running; blocks `const.eval.code`), C8 (the bounds and the definition of bytes; blocks
 `const.eval.bounds`), C9 (`comptime` parameters; waits for the macros
 decision; blocks nothing here), C10 (no float arithmetic), C11 (no
-associated constants of traits), C12 (const arguments choose
-implementations, changing a clause of RFC 0044; blocks
-`gen.impl.const`), C13 (a constant in a spec runs no body of an
+associated constants of traits), C13 (a constant in a spec runs no body of an
 implementation; blocks `const.eval.spec`).
 
 Known to be loose: the bound on bytes counts sizes that depend on how
@@ -730,7 +732,7 @@ comparison of the two:
    handle, which it has started.
 6. `std`: the array functions that take a length.
 
-Acceptance of the build: the 98 cases give their verdicts; the
+Acceptance of the build: the 97 cases give their verdicts; the
 declarations stopped at the typed tree for a const parameter compile and
 run under both strategies with equal results; no measured stage regresses
 past the gate without the label.

@@ -7,10 +7,9 @@ rules replace and follow `const.expr`, `const.eval` and `const.use` in
 chapter 3, the `types.` rules replace and follow `types.param.const` and
 `types.array` in chapter 2, the `gen.` rules join chapters 7 and 17, the
 `mod.` rules replace their namesakes in chapter 16, and the `core.` rules
-join chapter 13. It also changes one clause of RFC 0044's chapter
-(`gen.impl.const`), adds one position to RFC 0052's `types.static.form`
-(`types.arg.const`) and adds a rule for the specs of RFC 0051
-(`const.eval.spec`).
+join chapter 13. It also adds one position to RFC 0052's
+`types.static.form` (`types.arg.const`) and a rule for the specs of RFC
+0051 (`const.eval.spec`).
 
 The chapter uses `Literal`, `Structural` and `Static<T>` from RFC 0052,
 the root permission `Abort` from RFC 0003, and the grammar of RFC 0028.
@@ -190,15 +189,13 @@ What a constant expression needs is defined by what is written. It needs
 
 - the value of every constant its code names, and of every static its
   code forms a handle to;
-- the header of every declaration its code names: the declaration's
+- the header of every declaration its code names, and of every
+  implementation a call in its code is resolved to: the declaration's
   types, bounds and contract, without its body or initializer;
-- for each call in its code that is resolved through a trait, the head
-  of every implementation of that trait that matches the call's types
-  with const arguments left aside;
 - the body of every function it reaches (`const.eval.code`);
 - the layout of every type its code holds a value of or asks the size
   of;
-- the value of every constant expression written in any header, head or
+- the value of every constant expression written in any header or
   layout above, and whatever a body above needs.
 
 No constant expression needs its own value. Such a cycle is an error at
@@ -411,50 +408,35 @@ fn pick<const N: usize>(a: &[u8; N]) -> u8 { if N == 0 { 0 } else { a[1] } }  //
 ```
 
 r[gen.impl.const]
-Const arguments take part in finding an implementation. In the head of
-an implementation, a const argument that is a value applies to that
-value, and one that is a const parameter of the implementation applies to
-every value. A goal matches a head when one value for each const
-parameter of the implementation makes the head's const arguments the
-same as the goal's (`types.arg.const.same`). Every const parameter of an
-implementation occurs in its head. Values do not add up to every value:
-implementations for `Flag<true>` and `Flag<false>` do not make `Flag<B>`
-implement the trait.
-
-This revises one clause of RFC 0044's chapter, which says that constant
-arguments take no part in the search. They take part in matching. In the
-size of a type they still count nothing, as that chapter says, so its
-measure and `core.check.impl.founded` are unchanged.
+In the head of an `impl` block, with a trait or without one, every const
+argument is a const parameter of the block, and each parameter is
+written there exactly once. So const arguments take no part in finding
+an implementation or a member, as RFC 0044 says: what is found for a
+type is found for every value of its const arguments, and the value of a
+const argument never chooses code.
 
 ```
-struct Tag<const N: u8> {}
-struct Flag<const B: bool> {}
 trait Name { fn name(&self) -> u32; }
-impl Name for Tag<1> { .. }
-impl Name for Tag<2> { .. }                     // accept: no type has both
-impl Name for Flag<true> { .. }
-impl Name for Flag<false> { .. }
-fn f(t: &Tag<1>) -> u32 { t.name() }            // accept: the implementation for Tag<1>
-fn g<const B: bool>(x: &Flag<B>) -> u32 { x.name() }    // reject: gen.impl.const (no implementation for every B)
-impl<const N: u8> Name for u32 { .. }           // reject: gen.impl.const (N is not in the head)
+impl<const N: usize> Name for [u8; N] { .. }            // accept
+fn f(a: &[u8; 4]) -> u32 { a.name() }                   // accept: the one implementation, with N as 4
+fn g<const N: usize>(a: &[u8; N]) -> u32 { a.name() }   // accept: the same implementation
 
+struct Tag<const N: u8> {}
 struct Pair<const A: u8, const B: u8> {}
-impl<const N: u8> Name for Pair<N, N> { .. }
-fn same(p: &Pair<2, 2>) -> u32 { p.name() }     // accept: N is 2
-fn differ(p: &Pair<1, 2>) -> u32 { p.name() }   // reject: gen.impl.const (no one value for N)
+impl Name for Tag<1> { .. }                     // reject: gen.impl.const (a value in the head)
+impl Tag<1> { fn one(&self) -> u32 { 1 } }      // reject: gen.impl.const (the same, with no trait)
+impl<const N: u8> Name for Pair<N, N> { .. }    // reject: gen.impl.const (N is written twice)
+impl<const N: u8> Name for u32 { .. }           // reject: gen.impl.const (N is not in the head)
+fn one(t: &Tag<1>) -> u32 { 1 }                 // accept: a function may be for one value
 ```
 
-`gen.impl.coherence`, revised in three sentences: Implementations of
-one trait may not have overlapping receiver and ordinary trait-argument
-patterns, ignoring logical indices and comparing const arguments by
-`types.arg.const.same`. Two heads overlap when some type, with values for
-every const parameter, matches both. The frontend diagnoses overlap
-across the selected build graph before bodies are checked, except the
-bodies that constant expressions written in the heads reach.
+`gen.impl.coherence`, revised in one clause: Implementations of one
+trait may not have overlapping receiver and ordinary trait-argument
+patterns, ignoring logical indices and const arguments.
 
 ```
-impl Name for Tag<1> { .. }
-impl<const N: u8> Name for Tag<N> { .. }        // reject: gen.impl.coherence (Tag<1> has two)
+impl<const N: usize> Name for [u16; N] { .. }   // accept: `[u8; N]` and `[u16; N]` differ in a type
+impl<const M: usize> Name for [u8; M] { .. }    // reject: gen.impl.coherence (the name of the parameter separates nothing)
 ```
 
 r[gen.compile.const]
@@ -464,10 +446,9 @@ specialized instance has the value in the parameter's place. A shared
 body takes each const parameter as an argument of the parameter's type,
 and computes the layout of a type that mentions one from that argument,
 as it computes the layout of a type that mentions a type parameter from a
-witness. Inside the declaration the value of a const parameter selects no
-code when the program is compiled. Which implementation a use with a
-value finds is settled at that use (`gen.impl.const`), outside the
-declaration.
+witness. The value of a const argument selects no code when the program
+is compiled: a branch on one is an ordinary branch, and an
+implementation is the same for every value (`gen.impl.const`).
 
 ```
 fn last<const N: usize>(a: &[u8; N]) -> u8 needs(@(N > 0)) { a[N - 1] }
