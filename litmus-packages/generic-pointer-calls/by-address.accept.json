@@ -1,0 +1,11 @@
+{
+  "question": "May a generic function call a pointer that takes its type parameter only by `&`, without Closed?",
+  "spec": [
+    "fn.pointer.generic"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn each<T>(x: &T, f: fn(&T) -> u32) -> u32 {\n    f(x)\n}\n"
+  }
+}
