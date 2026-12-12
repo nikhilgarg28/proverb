@@ -49,9 +49,29 @@ pub struct Library {
     pub program: c::Program,
     /// Elaboration's view of the library's declarations.
     pub env: proverb_elab::from_typed::Env,
+    /// The library's logical declarations admitted once, in the top layer
+    /// of `store`: each check of a program after the library extends it
+    /// rather than admitting the library again. None when they are not
+    /// admitted, and each check then admits them itself.
+    pub kernel: Option<Arc<c::kernel::LibraryKernel>>,
 }
 
 impl Library {
+    /// The library of a program and view whose terms are in `st`, its
+    /// logical declarations admitted in a layer over `st`.
+    fn new(st: Store, program: c::Program, env: proverb_elab::from_typed::Env) -> Library {
+        let mut top = Store::over_sealed(Arc::new(st));
+        let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
+            .ok()
+            .map(Arc::new);
+        Library {
+            store: Arc::new(top),
+            program,
+            env,
+            kernel,
+        }
+    }
+
     /// A store for a build against the library: a layer over the
     /// library's, in which the library's terms keep their ids.
     pub fn new_store(&self) -> Store {
@@ -226,28 +246,7 @@ fn made(width: u32) -> Result<(Store, c::Program, proverb_elab::from_typed::Env)
     let program = proverb_elab::from_source::std_library(&mut st, &resolved, &checked, width)?
         .stored_library(&mut st)?;
     let env = proverb_elab::from_source::std_env(&mut st, &resolved, &checked, width)?;
-    Ok((st, program, env))
-}
-
-impl Library {
-    /// The library of `program` and `env`, whose terms are in `st`, with
-    /// only the terms they hold copied into a store of its own: what
-    /// elaborating and checking made on the way is left behind.
-    fn kept(
-        st: &Store,
-        mut program: c::Program,
-        mut env: proverb_elab::from_typed::Env,
-    ) -> Library {
-        let mut kept = c::new_store();
-        let mut m = c::ids::Moved::new(st, &mut kept);
-        program.ids(&mut m);
-        env.ids(&mut m);
-        Library {
-            store: Arc::new(kept),
-            program,
-            env,
-        }
-    }
+    Ok(Library::new(st, program, env))
 }
 
 /// Make the library and store it under this compiler's stamp, replacing
@@ -307,12 +306,11 @@ fn decode(bytes: Bytes, width: u32) -> Option<Library> {
         std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn_scoped(s, || {
-                c::terms::with_ids(&mut st, || {
-                    Some((
-                        postcard::from_bytes::<c::Program>(&bytes[program]).ok()?,
-                        postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()?,
-                    ))
-                })
+                let mut de = rmp_serde::Deserializer::from_read_ref(bytes);
+                de.set_max_depth(usize::MAX);
+                let mut st = c::new_store();
+                let read = c::terms::with_store(&mut st, || Read::deserialize(&mut de)).ok()?;
+                Some(Library::new(st, read.program, read.env))
             })
             .ok()?
             .join()

@@ -80,14 +80,19 @@ impl<'p> Checked13<'p> {
 
     /// [`Checked13::filling`] on a program after a library checked
     /// already: the bodies of the functions `checked` names are not
-    /// checked again (`core.syntax.decls`).
+    /// checked again (`core.syntax.decls`), and the library's logical
+    /// declarations come from its admitted environment when given.
     pub fn filling_after(
         st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
         checked: &dyn Fn(&str) -> bool,
         search: &dyn c::check::Search,
+        library: Option<&c::kernel::LibraryKernel>,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = c::check::check_program_after(st, program, checked, Some(search))?;
+        let fills = match library {
+            Some(l) => c::check::check_program_over(st, program, checked, Some(search), l)?,
+            None => c::check::check_program_after(st, program, checked, Some(search))?,
+        };
         *program = std::mem::take(program).filled(st, &fills);
         Ok(Checked13 { st, program })
     }
