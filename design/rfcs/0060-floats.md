@@ -101,7 +101,7 @@ rounds to an infinity is an error (`1e39f32`), as is a nonzero literal
 that rounds to zero (`1e-50f32`). A hexadecimal literal must be exact.
 There is no literal for an infinity or a NaN; the constants
 `INFINITY`, `NEG_INFINITY` and `NAN` are written with `from_bits`.
-F8 asks about the rounding of decimal literals.
+This is decision F8, decided as written.
 
 ### What a float means in a proof
 
