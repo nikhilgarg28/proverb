@@ -63,12 +63,13 @@ inductive CTy (Tm LT : Type) where
   | logical (ty : LT)
   /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
   type binder per entry of `binders`: its bound set, each bound a trait and
-  its arguments after the receiver, in trait declaration order, and whether
-  it is `?Discard`. One logical binder per entry of `logicals`. Binders have
+  its arguments after the receiver and its logical indices, in trait
+  declaration order, and whether it is `?Discard`. One logical binder per
+  entry of `logicals`. Binders have
   no names: `body` writes type binder `i` of the trait value type `d` levels
   out as `.param (anyBinder d i)`, and logical binder `j` as the logical
   variable `anyLogical d j` (`d = 0` for the innermost). -/
-  | any (binders : List (List (String × List (CTy Tm LT)) × Bool)) (logicals : List LT)
+  | any (binders : List (List (String × List (CTy Tm LT) × List Tm) × Bool)) (logicals : List LT)
       (body : CTy Tm LT)
   deriving Inhabited
 

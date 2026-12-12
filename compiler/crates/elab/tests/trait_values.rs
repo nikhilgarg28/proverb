@@ -12,6 +12,7 @@ use proverb_types::check_with_locals;
 use std::collections::BTreeSet;
 
 const DECLS: &str = "
+use std::lifetime::Lifetime;
 use std::mem::Ptr;
 
 trait Show {
@@ -55,11 +56,35 @@ fn eat<T: Show>(_o: Owned<T>) -> u32 {
 }
 
 type Kept = Any<|S: Show| -> Owned<S>>;
+
+trait Within<k: Lifetime> {
+    fn inside(&self) -> u32;
+}
+
+impl<k: Lifetime> Within<k> for Num {
+    fn inside(&self) -> u32 {
+        self.n
+    }
+}
+
+fn inside<k: Lifetime, T: Within<k>>(_h: &Holder<T>) -> u32 {
+    2
+}
 ";
 
 /// Functions the checker accepts, by name, and the statements their Core
 /// bodies must have.
 const ACCEPT: &[(&str, &str, &[&str])] = &[
+    (
+        "indexed",
+        "fn indexed<k: Lifetime>(h: Holder<Num>) -> u32 {
+            let x: Any<|S: Within<k>| -> Holder<S>> = Any(h);
+            match &x {
+                Any::<S>(b) => inside<k, S>(&b),
+            }
+        }",
+        &["Within<; k>", "inside<S; k>(&x@any)"],
+    ),
     (
         "make",
         "fn make(h: Holder<Num>) -> Shown {

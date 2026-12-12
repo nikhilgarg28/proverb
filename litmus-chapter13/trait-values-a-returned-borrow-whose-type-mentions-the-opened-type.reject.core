@@ -48,6 +48,10 @@ trait Other {
     fn other() -> (result: val u32);
 }
 
+trait Within {
+    interface := fun _: Sort 1 => Bool;
+}
+
 impl Val for u8 {
     witness := Bool.true;
     val = u8_val;
@@ -101,6 +105,10 @@ impl Named for u64 {
 impl Other for u8 {
     witness := Bool.true;
     other = u8_other;
+}
+
+impl Within for u8 {
+    witness := Bool.true;
 }
 
 #[intrinsic(drop)]

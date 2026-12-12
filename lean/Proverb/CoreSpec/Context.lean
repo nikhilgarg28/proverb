@@ -83,14 +83,14 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
   | t => t
 termination_by structural t => t
 def CTy.substBinders (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
-    List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
+    List (List (String × List (CTy Tm LT) × List Tm) × Bool) → List (List (String × List (CTy Tm LT) × List Tm) × Bool)
   | [] => []
   | (bs, d) :: rest => (substBounds types tm lt bs, d) :: substBinders types tm lt rest
 termination_by structural bs => bs
 def CTy.substBounds (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
-    List (String × List (CTy Tm LT)) → List (String × List (CTy Tm LT))
+    List (String × List (CTy Tm LT) × List Tm) → List (String × List (CTy Tm LT) × List Tm)
   | [] => []
-  | (i, args) :: rest => (i, substAll types tm lt args) :: substBounds types tm lt rest
+  | (i, args, is) :: rest => (i, substAll types tm lt args, is.map tm) :: substBounds types tm lt rest
 termination_by structural bs => bs
 def CTy.substAll (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT) :
     List (CTy Tm LT) → List (CTy Tm LT)
@@ -133,14 +133,16 @@ def CTy.instAll (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
   | t :: ts => instAny d tys tm lt t :: instAll d tys tm lt ts
 termination_by structural ts => ts
 def CTy.instBinders (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) :
-    List (List (String × List (CTy Tm LT)) × Bool) → List (List (String × List (CTy Tm LT)) × Bool)
+    List (List (String × List (CTy Tm LT) × List Tm) × Bool) →
+      List (List (String × List (CTy Tm LT) × List Tm) × Bool)
   | [] => []
   | (bs, m) :: rest => (instBounds d tys tm lt bs, m) :: instBinders d tys tm lt rest
 termination_by structural bs => bs
 def CTy.instBounds (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) :
-    List (String × List (CTy Tm LT)) → List (String × List (CTy Tm LT))
+    List (String × List (CTy Tm LT) × List Tm) → List (String × List (CTy Tm LT) × List Tm)
   | [] => []
-  | (i, args) :: rest => (i, instAll d tys tm lt args) :: instBounds d tys tm lt rest
+  | (i, args, is) :: rest =>
+    (i, instAll d tys tm lt args, is.map (tm d)) :: instBounds d tys tm lt rest
 termination_by structural bs => bs
 end
 
@@ -163,14 +165,14 @@ def CTy.mentionsAll (a : String) (tm : Tm → Bool) (lt : LT → Bool) : List (C
   | t :: ts => mentions a tm lt t || mentionsAll a tm lt ts
 termination_by structural ts => ts
 def CTy.mentionsBinders (a : String) (tm : Tm → Bool) (lt : LT → Bool) :
-    List (List (String × List (CTy Tm LT)) × Bool) → Bool
+    List (List (String × List (CTy Tm LT) × List Tm) × Bool) → Bool
   | [] => false
   | (bs, _) :: rest => mentionsBounds a tm lt bs || mentionsBinders a tm lt rest
 termination_by structural bs => bs
 def CTy.mentionsBounds (a : String) (tm : Tm → Bool) (lt : LT → Bool) :
-    List (String × List (CTy Tm LT)) → Bool
+    List (String × List (CTy Tm LT) × List Tm) → Bool
   | [] => false
-  | (_, args) :: rest => mentionsAll a tm lt args || mentionsBounds a tm lt rest
+  | (_, args, is) :: rest => mentionsAll a tm lt args || is.any tm || mentionsBounds a tm lt rest
 termination_by structural bs => bs
 end
 

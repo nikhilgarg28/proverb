@@ -310,9 +310,10 @@ def anyAt (Cs : List (CTy Tm LT)) (ts : List Tm) (body : CTy Tm LT) : CTy Tm LT 
   body.instAny 0 Cs (fun d => K.substTm (σ d)) (fun d => K.subst (σ d))
 
 /-- The bounds of a binder at the witnesses given. -/
-def boundsAt (Cs : List (CTy Tm LT)) (ts : List Tm) (bs : List (String × List (CTy Tm LT))) :
+def boundsAt (Cs : List (CTy Tm LT)) (ts : List Tm) (bs : List (String × List (CTy Tm LT) × List Tm)) :
     List (Bound Tm LT) :=
-  bs.map fun b => { trait := b.1, args := b.2.map (anyAt K Cs ts) }
+  let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
+  bs.map fun b => { trait := b.1, args := b.2.1.map (anyAt K Cs ts), indices := b.2.2.map (K.substTm σ) }
 
 /-- `core.any.witness` for a type witness `C` of a construction of type
 `T`: exactly a name bound by an enclosing `open`, whose open names (those
@@ -336,7 +337,7 @@ type with the binders named; each opened type in `L` as a type parameter
 with its binder's bounds; each opened logical name in `L` at its binder's
 type; every opened name recorded with the place's type. -/
 def openedState (S1 : State Tm LT) (T : CTy Tm LT)
-    (binders : List (List (String × List (CTy Tm LT)) × Bool)) (ls : List LT)
+    (binders : List (List (String × List (CTy Tm LT) × List Tm) × Bool)) (ls : List LT)
     (names lnames : List String) : State Tm LT :=
   let Cs := names.map CTy.param
   let ts := lnames.map K.var

@@ -137,10 +137,10 @@ def anyBinderAt? (x : String) : Option (Nat × Nat) :=
 its supertraits after it (`broughtAt`): the member tables its cell holds
 for the binder, in order (`core.any.dyn`). The bounds' arguments and the
 binder itself are written as in the type, `anyBinder 0 i`. -/
-def cellBounds (P : Kernel.Program) (bounds : List (String × List Kernel.Ty)) (i : Nat) :
+def cellBounds (P : Kernel.Program) (bounds : List (String × List Kernel.Ty × List Kernel.KTm)) (i : Nat) :
     List Kernel.Bound :=
   let q : Kernel.TyParam := { name := anyBinder 0 i
-                              bounds := bounds.map fun (I, args) => { trait := I, args } }
+                              bounds := bounds.map fun (I, args, indices) => { trait := I, args, indices } }
   broughtAt P q [] (.param q.name)
 
 /-- The runtime type of a closed, normalized core type. -/
@@ -168,7 +168,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
     | none => throw (unsupported "an unsubstituted type parameter")
   | .logical _ => pure .erased
   | .any bs _ body => do
-    let binders ← bs.mapM fun (bounds, _) => bounds.mapM fun (I, args) => do
+    let binders ← bs.mapM fun (bounds, _) => bounds.mapM fun (I, args, _) => do
       pure (I, ← args.mapM (rty P))
     let cell := (bs.zipIdx.map fun ((bounds, _), i) =>
       bytePtrR :: (cellBounds P bounds i).map fun b => RTy.ptr (.table b.trait)).flatten
@@ -193,7 +193,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .table _ | .record _ => panic! "a member table or a record is no type argument"
   | .hidden d i => .param (anyBinder d i)
   | .any bs _ body =>
-    .any (bs.map fun b => (b.map fun (I, as) => (I, as.map RTy.toTy), false)) [] body.toTy
+    .any (bs.map fun b => (b.map fun (I, as) => (I, as.map RTy.toTy, []), false)) [] body.toTy
 
 /-! ## The IR, as trees -/
 
@@ -775,7 +775,8 @@ partial def tyKey : Kernel.Ty → String
   | .param n => s!"param {n}"
   | .logical _ => "logical"
   | .any bs ls body =>
-    let b := bs.map fun (bounds, m) => s!"{m} (" ++ ", ".intercalate (bounds.map fun (I, as) =>
+    -- a bound's indices change nothing that is compiled
+    let b := bs.map fun (bounds, m) => s!"{m} (" ++ ", ".intercalate (bounds.map fun (I, as, _) =>
       I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
     s!"any ({", ".intercalate b}) {ls.length} ({tyKey body})"
 
@@ -1300,7 +1301,7 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
 opened as: each one's record (its size and alignment loaded from it) and
 member tables, as a shared body binds its type parameters'
 (`core.any.dyn`). -/
-def openCell (p : IPlace) (bs : List (List (String × List Kernel.Ty) × Bool)) (names : List String) :
+def openCell (p : IPlace) (bs : List (List (String × List Kernel.Ty × List Kernel.KTm) × Bool)) (names : List String) :
     FxM Unit := do
   let mut c := 0
   for (((bounds, _), name), i) in (bs.zip names).zipIdx do
@@ -3140,7 +3141,7 @@ def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Exce
 /-- The drop glue of a trait value type: its body's drop, at the witnesses
 in its cell, through their records (`gen.any.compile`). The binders stand
 for themselves, as a shared body's type parameters. -/
-def lowerAnyGlue (word : Nat) (inst : Instance) (bs : List (List (String × List Kernel.Ty) × Bool))
+def lowerAnyGlue (word : Nat) (inst : Instance) (bs : List (List (String × List Kernel.Ty × List Kernel.KTm) × Bool))
     (body : Kernel.Ty) : Except EraseError Lowered := do
   let [t] := inst.types | throw (EraseError.of (unsupported "drop glue of other than one type"))
   let go : LM (List (Nat × IMode)) := do

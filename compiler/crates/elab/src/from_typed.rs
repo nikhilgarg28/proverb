@@ -2655,7 +2655,11 @@ impl Types<'_> {
                                 "a trait value type that fixes an associated type",
                             );
                         }
-                        bounds.push((self.path(r.r#trait), self.tys(st, node, &r.args)?));
+                        bounds.push(c::AnyBound {
+                            r#trait: self.path(r.r#trait),
+                            args: self.tys(st, node, &r.args)?,
+                            indices: self.index_ids(st, node, &r.indices)?,
+                        });
                     }
                     out.push((bounds, b.maybe_linear));
                 }

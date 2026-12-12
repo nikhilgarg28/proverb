@@ -14,8 +14,8 @@
 use super::context::RProj;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program,
-    Shape, StructDecl, Tm, Ty, TyParam,
+    AnyBound, Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam,
+    PermRecord, Program, Shape, StructDecl, Tm, Ty, TyParam,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
@@ -632,7 +632,11 @@ impl Ty {
                 binders: binders
                     .iter()
                     .map(|(bounds, d)| {
-                        let bounds = bounds.iter().map(|(i, args)| (i.clone(), all(args)));
+                        let bounds = bounds.iter().map(|b| AnyBound {
+                            r#trait: b.r#trait.clone(),
+                            args: all(&b.args),
+                            indices: b.indices.clone(),
+                        });
                         (bounds.collect(), *d)
                     })
                     .collect(),
@@ -712,7 +716,11 @@ impl Ty {
                     .map(|(bounds, d)| {
                         let bounds = bounds
                             .iter()
-                            .map(|(i, args)| (i.clone(), all(st, args)))
+                            .map(|b| AnyBound {
+                                r#trait: b.r#trait.clone(),
+                                args: all(st, &b.args),
+                                indices: terms(st, &b.indices),
+                            })
                             .collect();
                         (bounds, *d)
                     })

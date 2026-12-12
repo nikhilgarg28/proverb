@@ -313,8 +313,8 @@ impl Cx<'_> {
                 let mut cell = vec![];
                 for (i, (bs, _)) in binders.iter().enumerate() {
                     let mut b = vec![];
-                    for (r#trait, args) in bs {
-                        b.push((r#trait.clone(), all(args)?));
+                    for bound in bs {
+                        b.push((bound.r#trait.clone(), all(&bound.args)?));
                     }
                     bounds.push(b);
                     cell.push(super::body::byte_ptr());

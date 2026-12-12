@@ -349,12 +349,15 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                     let bs: Vec<String> = maybe_linear
                         .then(|| "?Discard".to_string())
                         .into_iter()
-                        .chain(bounds.iter().map(|(i, args)| {
-                            if args.is_empty() {
-                                i.clone()
-                            } else {
-                                format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
-                            }
+                        .chain(bounds.iter().map(|b| {
+                            format!(
+                                "{}{}",
+                                b.r#trait,
+                                generics(
+                                    b.args.iter().map(|x| ty(st, x)).collect(),
+                                    b.indices.iter().map(|t| term(st, t)).collect()
+                                )
+                            )
                         }))
                         .collect();
                     let name = super::any_binder(0, i);

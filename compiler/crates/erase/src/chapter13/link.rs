@@ -298,7 +298,10 @@ fn to_ty(t: &RTy) -> Ty {
         RTy::Any { binders, body, .. } => Ty::Any {
             binders: binders
                 .iter()
-                .map(|b| (b.iter().map(|(i, a)| (i.clone(), all(a))).collect(), false))
+                .map(|b| {
+                    let bounds = b.iter().map(|(i, a)| c::AnyBound::new(i.clone(), all(a)));
+                    (bounds.collect(), false)
+                })
                 .collect(),
             logicals: vec![],
             body: Box::new(to_ty(body)),

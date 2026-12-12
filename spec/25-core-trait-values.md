@@ -14,8 +14,12 @@ The core type `Any<|I.., ..; A1, ..| T>` is a trait value type. It has one
 type binder for each bound set `I..` and one logical binder for each logical
 type `Aj`. Binders have no names in the type: `T` refers to a binder by its
 position, and mentions every type binder outside a projection. A bound set
-is a list of trait bounds, each with its associated type equalities (in the
-order the trait declares its associated types), and `?Discard` or not. A
+is a list of trait bounds, each with its arguments, its logical index terms
+(one for each logical index the trait declares, as in a type parameter's
+bound, [core.check.trait](13-core.md)) and its associated type equalities
+(in the order the trait declares its associated types), and `?Discard` or
+not. An index term may mention the function's logical variables and the
+trait value type's own logical binders. A
 bound set names each trait at most once, and its bounds are in the order of
 their traits' declarations: by package (packages ordered by their names in the
 manifest, which are unique in a build), then module path, then position in
@@ -207,7 +211,12 @@ is moved only by `put`, `take` and steps, never by `move` or `:=`. It is
 `Discard`, and linear otherwise. The kernel sees only its snapshot, which
 has the unit type, as the snapshot of a permission with no record has: a
 logical trait value holds no run-time data, and nothing about what it hides
-can be read from its snapshot. It is opened
+can be read from its snapshot. Its type as a variable of `L` is a
+permission type named by the trait value type with the parts
+[core.any.kernel](#statements) abstracts taken out, and with the logical
+index terms of its bounds taken out too, so that what it holds depends on
+them: a value hidden under `Within<; 1>` is not one hidden under
+`Within<; 2>`. It is opened
 through a place: a variable `k` of a logical trait value type is put in a
 place of that type by `put`; `open` opens the place; `take` moves the
 payload out of `p@any` into `L`. For these
@@ -226,7 +235,10 @@ every type, const and logical variable it mentions abstracted, in a fixed
 order (order of first occurrence in the printed type), and also every
 subterm of a bound argument or body that is not a binder position; the
 kernel type of a trait value type is that constant applied to what was
-abstracted. So `Any<|S: Show| -> Box<(X, S)>>` at `X = u32` and the closed
+abstracted. The constant does not depend on the logical index terms of the
+bounds: two run-time trait value types that differ only in them have the
+same kernel type, as the snapshot of a type parameter does not depend on
+its bounds. So `Any<|S: Show| -> Box<(X, S)>>` at `X = u32` and the closed
 `Any<|S: Show| -> Box<(u32, S)>>` have the same kernel type: the constant for
 `Any<|S: Show| -> Box<(_0, S)>>` applied to `u32`. It is the type of the snapshot and of the model of
 a run-time trait value ([gen.any.model](23-trait-values.md)); the snapshot
