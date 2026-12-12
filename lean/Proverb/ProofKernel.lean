@@ -55,6 +55,9 @@ structure Request where
   /-- Admitted in order, before the definitions. -/
   inductives : List Inductive := []
   definitions : List Definition := []
+  /-- Inductive types only the prelude builds or takes apart: their
+  constructors and recursor are admitted but may not be named. -/
+  reserved : List String := []
   term : Term
   type : Term
   deriving Repr, Inhabited, ToJson, FromJson
@@ -101,15 +104,17 @@ private def kernelError {α : Type} : Except Kernel.Exception α → Except Stri
   | .error _ => .error "Lean kernel rejected the declaration, term, or type"
 
 /-- The inductive types, each checked by Lean's kernel as it is added, with
-the names admission adds: the type, its constructors and `T.rec`. -/
-private def admittedInductives (initial : Environment) (inductives : List Inductive) :
-    Except String (Environment × List String) := do
+the names admission adds that may be named: the type, its constructors and
+`T.rec`, but of a reserved type only the type; and every name it adds. -/
+private def admittedInductives (initial : Environment) (inductives : List Inductive)
+    (reserved : List String) : Except String (Environment × List String × List String) := do
   let mut env := initial
   let mut known := []
+  let mut taken := []
   for i in inductives do
     let names := i.name :: (i.ctors.map (·.name))
     for n in names ++ [i.name ++ ".rec"] do
-      if known.contains n || primitives.contains n then
+      if taken.contains n || primitives.contains n then
         throw s!"duplicate logical definition {n}"
     for c in i.ctors do
       unless c.name.startsWith (i.name ++ ".") do
@@ -120,16 +125,17 @@ private def admittedInductives (initial : Environment) (inductives : List Induct
       pure { name := declName c.name, type := ← expression known' c.type : Constructor }
     let decl := Declaration.inductDecl [] i.params [{ name := declName i.name, type := ty, ctors }] false
     env ← kernelError (env.addDeclCore 0 0 decl none)
-    known := known ++ names ++ [i.name ++ ".rec"]
-  return (env, known)
+    taken := taken ++ names ++ [i.name ++ ".rec"]
+    known := known ++ (if reserved.contains i.name then [i.name] else names ++ [i.name ++ ".rec"])
+  return (env, known, taken)
 
 private def admitted (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
-    (named : Bool := false) : Except String (Environment × List String) := do
-  let (env0, known0) ← admittedInductives initial inductives
+    (named : Bool := false) (reserved : List String := []) : Except String (Environment × List String) := do
+  let (env0, known0, taken) ← admittedInductives initial inductives reserved
   let mut env := env0
   let mut known := known0
   for d in definitions do
-    if known.contains d.name || primitives.contains d.name then
+    if known.contains d.name || taken.contains d.name || primitives.contains d.name then
       throw s!"duplicate logical definition {d.name}"
     let ty ← expression known d.type
     let value ← expression known d.value
@@ -148,9 +154,9 @@ private def admitted (initial : Environment) (inductives : List Inductive) (defi
 
 /-- The program's logical types and definitions are admitted, in order; an
 error names the first definition that is not (`core.syntax.decls`). -/
-def admits (initial : Environment) (inductives : List Inductive) (definitions : List Definition) :
-    Except String Unit := do
-  let _ ← admitted initial inductives definitions (named := true)
+def admits (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
+    (reserved : List String := []) : Except String Unit := do
+  let _ ← admitted initial inductives definitions (named := true) (reserved := reserved)
   return ()
 
 private def numeral (u : Level) : Except String Nat := do
@@ -176,8 +182,8 @@ private partial def represented (known : List String) : Expr → Except String T
 /-- Native-kernel type inference for a checked closed term. This constructs a
 candidate type, never an unchecked declaration or a new proof assumption. -/
 def infer (initial : Environment) (definitions : List Definition) (term : Term)
-    (inductives : List Inductive := []) : Except String Term := do
-  let (env,known) ← admitted initial inductives definitions
+    (inductives : List Inductive := []) (reserved : List String := []) : Except String Term := do
+  let (env,known) ← admitted initial inductives definitions (reserved := reserved)
   let expression ← expression known term
   represented known (← kernelError (Kernel.check env {} expression))
 
@@ -185,7 +191,7 @@ def infer (initial : Environment) (definitions : List Definition) (term : Term)
 introduced by the comparison adapter. The environment is the same declaration
 sequence supplied to the Rust checker, plus the fixed logical prelude. -/
 def check (initial : Environment) (r : Request) : Except String Unit := do
-  let (env,known) ← admitted initial r.inductives r.definitions
+  let (env,known) ← admitted initial r.inductives r.definitions (reserved := r.reserved)
   let term ← expression known r.term
   let ty ← expression known r.type
   let tyType ← kernelError (Kernel.check env {} ty)

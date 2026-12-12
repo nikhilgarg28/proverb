@@ -19,6 +19,7 @@ use crate::intern::FxMap as HashMap;
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +71,10 @@ pub struct Request {
     pub inductives: Vec<Inductive>,
     #[serde(default)]
     pub definitions: Vec<Definition>,
+    /// Inductive types only the prelude builds or takes apart: their
+    /// constructors and recursor are admitted but may not be named.
+    #[serde(default)]
+    pub reserved: Vec<String>,
     pub term: Term,
     pub r#type: Term,
 }
@@ -211,6 +216,9 @@ struct Kernel {
     inductives: HashMap<String, inductive::Admitted>,
     inductive_types: HashMap<String, Id>,
     ctor_of: HashMap<String, (String, usize)>,
+    /// Reserved inductive types: their constructors and recursor may not
+    /// be named ([`CheckedLogicEnv::reserve`]).
+    reserved: HashSet<String>,
     primitive_types: HashMap<(String, Vec<u32>), Id>,
     // Successful inference only, under the full binder telescope and reduction
     // mode. Definition environments extend immutably; admitted names never change.
@@ -470,7 +478,10 @@ impl Kernel {
                     "ordinary definition {name} has no universe parameters"
                 ));
             }
-        } else if self.inductive_of(name).is_some() {
+        } else if let Some(t) = self.inductive_of(name) {
+            if t != name && self.reserved.contains(t) {
+                return Err(format!("unknown logical constant {name}"));
+            }
             let arity = usize::from(name.ends_with(".rec") && !self.inductives.contains_key(name));
             if levels != arity {
                 return Err(format!("wrong universe arity for {name}"));
@@ -1525,7 +1536,8 @@ impl Kernel {
 /// but the declarations and their bodies cannot be replaced after admission.
 pub struct CheckedLogicEnv {
     inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Arc<Definition>>>,
+    definitions: Arc<Vec<Definition>>,
+    reserved: Arc<Vec<String>>,
     kernel: Kernel,
     /// A checked telescope kept between calls ([`Self::set_telescope`]):
     /// a caller that checks many judgements under contexts sharing a
@@ -1538,7 +1550,8 @@ pub struct CheckedLogicEnv {
 /// of the caller's original request.
 pub struct CheckedTerm {
     inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Arc<Definition>>>,
+    definitions: Arc<Vec<Definition>>,
+    reserved: Arc<Vec<String>>,
     term: Term,
     ty: Term,
 }
@@ -1554,7 +1567,8 @@ impl CheckedTerm {
     pub fn request(&self) -> Request {
         Request {
             inductives: self.inductives.to_vec(),
-            definitions: self.definitions.iter().map(|d| (**d).clone()).collect(),
+            definitions: self.definitions.to_vec(),
+            reserved: self.reserved.to_vec(),
             term: self.term.clone(),
             r#type: self.ty.clone(),
         }
@@ -1673,55 +1687,19 @@ impl CheckedLogicEnv {
         std::mem::swap(&mut kernel.store, st);
         admitted?;
         Ok(Self {
-            inductives: Arc::new(inductives),
-            definitions: Arc::new(definitions.into_iter().map(Arc::new).collect()),
+            inductives: Arc::new(inductives.to_vec()),
+            definitions: Arc::new(definitions),
+            reserved: Arc::default(),
             kernel,
             telescope: Context::default(),
         })
     }
-    /// A copy of this environment to extend on its own: its declarations,
-    /// tables and caches, with no store of its own. An environment
-    /// admitted once (a library's) is forked by each use, which admits its
-    /// own declarations after it; nothing a fork admits reaches another.
-    /// The environment must not be in [`Self::with_store`].
-    pub fn fork(&self) -> Self {
-        let k = &self.kernel;
-        Self {
-            inductives: self.inductives.clone(),
-            definitions: self.definitions.clone(),
-            kernel: Kernel {
-                store: Store::default(),
-                names: k.names.clone(),
-                numerals: k.numerals.clone(),
-                contextual: k.contextual.clone(),
-                required_binders: k.required_binders.clone(),
-                definitions: k.definitions.clone(),
-                checked_defs: k.checked_defs.clone(),
-                inductives: k.inductives.clone(),
-                inductive_types: k.inductive_types.clone(),
-                ctor_of: k.ctor_of.clone(),
-                primitive_types: k.primitive_types.clone(),
-                contexts: k.contexts.clone(),
-                inferred: k.inferred.clone(),
-                normalized: k.normalized.clone(),
-                comparison_normalized: k.comparison_normalized.clone(),
-                preserve_definitions: k.preserve_definitions,
-                unfold_quotients: k.unfold_quotients,
-                shifted: k.shifted.clone(),
-                substituted: k.substituted.clone(),
-                lineage: k.lineage.clone(),
-                next_context: k.next_context,
-            },
-            telescope: Context::default(),
-        }
-    }
-    /// Admit one more inductive type (RFC 0031) after what is admitted. An
-    /// error leaves the environment not to be used again.
-    pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
-        self.own();
-        self.kernel.admit_inductive(&inductive)?;
-        Arc::make_mut(&mut self.inductives).push(inductive);
-        Ok(())
+    /// Reserve the admitted inductive types `names` to the prelude: their
+    /// constructors and recursor may not be named in what is checked or
+    /// admitted from now on (`core.check.bound`).
+    pub fn reserve(&mut self, names: &[String]) {
+        Arc::make_mut(&mut self.reserved).extend(names.iter().cloned());
+        self.kernel.reserved.extend(names.iter().cloned());
     }
     /// Consume this environment and admit one more definition without
     /// rechecking the unchanged prefix. Existing certificates keep their
@@ -1766,6 +1744,7 @@ impl CheckedLogicEnv {
         Ok(CheckedTerm {
             inductives: self.inductives.clone(),
             definitions: self.definitions.clone(),
+            reserved: self.reserved.clone(),
             term,
             ty: self.kernel.output(ty),
         })
@@ -2136,6 +2115,7 @@ impl CheckedLogicEnv {
         Ok(CheckedTerm {
             inductives: self.inductives.clone(),
             definitions: self.definitions.clone(),
+            reserved: self.reserved.clone(),
             term,
             ty,
         })
@@ -2243,8 +2223,11 @@ fn whnf_opaque(k: &mut Kernel, context: &mut Context, term: &Term) -> Result<Ter
 /// Check the entire environment and final judgement. Used for comparison;
 /// compiler integration retains the environment and checked judgement instead.
 pub fn check(request: &Request) -> Result<()> {
-    let mut env =
-        CheckedLogicEnv::with_inductives(&request.inductives, request.definitions.clone())?;
+    let mut env = CheckedLogicEnv::with_inductives(&request.inductives, vec![])?;
+    env.reserve(&request.reserved);
+    for d in &request.definitions {
+        env.admit(d.clone())?;
+    }
     env.check(request.term.clone(), request.r#type.clone())
         .map(|_| ())
 }

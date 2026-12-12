@@ -52,6 +52,7 @@ fn r(term: Term, r#type: Term) -> Request {
     Request {
         inductives: vec![],
         definitions: vec![],
+        reserved: vec![],
         term,
         r#type,
     }
@@ -1402,6 +1403,7 @@ pub fn requests(generated: usize) -> Vec<(String, Request, bool)> {
             Request {
                 inductives: vec![],
                 definitions,
+                reserved: vec![],
                 term,
                 r#type: ty,
             },
@@ -1460,6 +1462,7 @@ fn with(inductives: Vec<Inductive>, term: Term, r#type: Term) -> Request {
     Request {
         inductives,
         definitions: vec![],
+        reserved: vec![],
         term,
         r#type,
     }
