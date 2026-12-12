@@ -148,10 +148,9 @@ perm-record/declared.accept.prvb: 6 left out
 range-loops/for-range-bound-past.reject.prvb: 1 left out
 range-loops/for-range-bound.accept.prvb: 1 left out
 range-loops/not-restated.reject.prvb: P0200
-range-loops/range-ends-differ.reject.prvb: 1 left out
 range-loops/range-inclusive-value.reject.prvb: 1 left out
 range-loops/range-value.accept.prvb: 1 left out
-range-loops/restated-concrete.accept.prvb: 1 left out
+range-loops/restated-concrete.accept.prvb: 7 left out
 range-loops/restated-generic.reject.prvb: 3 left out
 range-loops/restated-stronger.reject.prvb: P0200
 range-loops/within-kept.accept.prvb: 6 left out

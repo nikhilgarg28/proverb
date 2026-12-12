@@ -1897,8 +1897,16 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let _ ← expr parts[0]! none
     return .unknown
   | "RangeExpr" =>
-    for p in parts do let _ ← expr p (some .unknown)
-    return .unknown
+    -- `a..b` is std's `Range { start: a, end: b }`, its ends of one type (`ops.range`)
+    match (← read).w.lang.get? "range", parts.toList, f.has n "DotDotEq" with
+    | some range, [a, b], false =>
+      let t ← fresh
+      let _ ← expr a (some t)
+      let _ ← expr b (some t)
+      return .adt range [t]
+    | _, _, _ =>
+      for p in parts do let _ ← expr p (some .unknown)
+      return .unknown
   | "QuantExpr" =>
     logical do
       if let some ps := f.child n "Params" then
