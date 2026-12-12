@@ -336,6 +336,17 @@ only the current rules; the history lives here.
 - The key is named by a binder before the head, `using<k>`. The keyword
   stays `using`, reserved; `with` is an ordinary name.
 - The owner accepted the RFC on PR #134 (2026-12-09).
+## 2026-12-09
+
+### Recursive and nested logical types ([RFC 0031](design/rfcs/0031-recursive-logical-types.md))
+
+- Accepted, not yet in force: a logical struct or enum may mention itself,
+  directly or nested through another logical type's parameter (a `Tree`
+  with `Seq<Tree>` children). Every logical type becomes an inductive
+  declaration of the kernel, with positivity checked and nested
+  occurrences turned into auxiliary mutual types. Logic fns over nested
+  types recurse by a measure (`size_by`); permissions, runtime fields and
+  recursive `perm` records stay out.
 
 ## 2026-12-05
 

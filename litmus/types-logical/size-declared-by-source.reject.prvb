@@ -1,0 +1,12 @@
+//~ question: May a source declaration on a logical enum be named `size_by`?
+//~ spec: types.logical.size
+//~ rfc: 0031
+
+#[derive(Logical)]
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
+
+impl<A: Logical> List<A> {
+    logic fn size_by(l: List<A>, s: A -> Nat) -> Nat { 0 } //~ error[P0219]: `size_by` is already given to `List` by the compiler
+}
+
+fn main() {}

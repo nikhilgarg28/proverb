@@ -53,6 +53,7 @@ predate numbered RFCs without changing their status.
 | [65-proposed-logical-twins](65-proposed-logical-twins.md) | Logical twins of native types: the prelude's `List` and `std`'s source declaration of it, bound declarations, reserved prelude types, array lengths in search, logical indexing (RFC 0065, proposed, built on the std branch) |
 | [57-proposed-trait-value-syntax](57-proposed-trait-value-syntax.md) | How trait values are written: the binder form as a type argument, names in the `Any` pattern (RFC 0057, accepted, not built) |
 | [32-proposed-using-blocks](32-proposed-using-blocks.md) | `using` blocks and tuples of scopes (RFC 0030, accepted, not built) |
+| [33-proposed-recursive-logical-types](33-proposed-recursive-logical-types.md) | Accepted by RFC 0031, not yet implemented: recursive and nested logical types |
 
 ## Conventions
 

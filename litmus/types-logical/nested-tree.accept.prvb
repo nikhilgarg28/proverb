@@ -1,0 +1,13 @@
+//~ question: May a logical enum mention itself inside another logical enum that uses its parameter positively?
+//~ spec: types.logical.recursive.nested, types.logical.recursive.mutual
+//~ rfc: 0031
+
+#[derive(Logical)]
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
+
+#[derive(Logical)]
+enum Tree<A: Logical> { Node(A, List<Tree<A>>) }
+
+logic fn leaf(x: Nat) -> Tree<Nat> { Tree::Node(x, List::Nil) }
+
+fn main() {}
