@@ -185,7 +185,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for LangPow, LangList, Lang
+deriving instance ToJson, FromJson for LangPow, Lang
 deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord, StaticDecl
 
 /-- A program without the kernel's environment. -/
