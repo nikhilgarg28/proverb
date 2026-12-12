@@ -278,16 +278,32 @@ impl PartialEq for f32 { .. }       // IEEE ==
 impl PartialOrd for f32 { .. }      // IEEE order; None when either is NaN
 // no Eq, no Ord, no Hash on f32
 
-pub struct Total<F>(F);             // model: the bits; order: IEEE totalOrder
+pub struct Total<F>(F);             // same layout as F; model: the bits
 impl Eq for Total<f32> {}  impl Ord for Total<f32> { .. }  impl Hash for Total<f32> { .. }
+impl Structural for Total<f32> { .. }
 ```
 
 `f32` implements `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` with no
-bound, so generic code over `T: Add` runs on floats. `x.total_cmp(&y)`
-is IEEE `totalOrder`: `-NaN < -inf < ... < -0.0 < +0.0 < ... < +inf < +NaN`,
-equal exactly when the bits are. Floats are not `Literal + Structural`
-const parameter types under RFC 0058 (`Structural` needs `Eq`). F4 asks
-about this story.
+bound, so generic code over `T: Add` runs on floats.
+
+`f32` cannot itself be `Eq`: a type has one `==` in the logic, its
+model's relation, and `PartialEq::eq` must agree with it. `a == b` on
+`f32` runs IEEE equality, so that relation is IEEE equality, which is not
+reflexive. A total order therefore needs a second type with another `==`,
+which is all `Total<F>` is.
+
+The order is IEEE `totalOrder`:
+`-NaN < -inf < ... < -0.0 < +0.0 < ... < +inf < +NaN`, equal exactly when
+the bits are, so `Total(0.0) != Total(-0.0)`. It is defined once in the
+logic, on bits (`Float.total_le_bits`, with the core's other bit-level
+definitions) and on `Ieee` (`Ieee::total_le`, where the one `Nan` sits
+above everything), with lemmas that each is a total order. `x.total_cmp(&y)`
+and `Total<f32>::cmp` run Rust's algorithm, written in Proverb: take the
+bits as a signed integer, flip the magnitude bits when the sign is set
+(`x ^ (((x >> 31) as u32) >> 1) as i32`), and compare the integers; the
+body is proved against `total_le_bits` once in std. `Hash` feeds the bits,
+which agrees with `Eq`. `Total<f32>` is `Structural` and `Literal`, so it
+may be a const parameter's type under RFC 0058; `f32` may not.
 
 ### Core
 
