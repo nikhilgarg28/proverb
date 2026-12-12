@@ -245,6 +245,12 @@ def boolOr : ProofKernel.Definition :=
   defn "Bool.or" (.pi "_" bool (.pi "_" bool bool)) <|
     .lam "a" bool <| .lam "b" bool (casesBool bool (.v "a") (.v "b") yes)
 
+/-- `a ^ b` on `bool` (`ops.int.bits`): `b` when `a` is false, else its
+negation. -/
+def boolXor : ProofKernel.Definition :=
+  defn "Bool.xor" (.pi "_" bool (.pi "_" bool bool)) <|
+    .lam "a" bool <| .lam "b" bool (casesBool bool (.v "a") (.v "b") (.app (.c "Bool.not") (.v "b")))
+
 /-- `Int` equality decided: the same constructor and equal naturals. -/
 def intBeq : ProofKernel.Definition :=
   let beq (a b : N) := ap (.c "Nat.beq") [a, b]
@@ -627,7 +633,7 @@ def fitsAll : List ProofKernel.Definition :=
 def definitions : List ProofKernel.Definition :=
   fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
    intLand, intLor, intXor, intLnot, intShl, intShr, intFdivNat, toBits,
-   boolNot, boolAnd, boolOr, intBeq, intOrder false, intOrder true,
+   boolNot, boolAnd, boolOr, boolXor, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
    natRefl "Nat.beq", natRefl "Nat.ble", beqComplete, bleStep, bleComplete, intBeqComplete,
    intOrderComplete false, intOrderComplete true,
