@@ -484,6 +484,9 @@ impl Types<'_> {
         Ok(match self.d.ty(ty) {
             t::Ty::Nat => Sort::Nat,
             t::Ty::IntLogic => Sort::Int,
+            // a run-time integer in logic, as `p.len()` gives, is its model
+            t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
+            t::Ty::Int(_) => Sort::Nat,
             t::Ty::Bool => Sort::Bool,
             t::Ty::Prop => Sort::Prop,
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } => Sort::Other(ty),
@@ -1254,6 +1257,30 @@ impl Types<'_> {
         Ok(project_field(path, &adt.params, fields, &[], &args, at, b))
     }
 
+    /// The function the callee `callee`, a logical member of a trait,
+    /// names (`core.check.trait`), as a function of the member's
+    /// arguments.
+    pub(super) fn member_fn(
+        &self,
+        node: t::NodeId,
+        callee: &t::Callee,
+        interface: Option<&str>,
+    ) -> R<c::TmTree> {
+        let path = self.d.path_of(callee.item);
+        let Some(m) = self.env.members.get(path) else {
+            return unsupported(node, "a logical member this stage did not lower");
+        };
+        let Some(iface) = self.env.interfaces.get(&m.r#trait) else {
+            return unsupported(node, "a logical member of a trait this stage did not lower");
+        };
+        Ok(self.member_at(node, m, iface, callee, interface)?.0)
+    }
+
+    /// The model of the value `at`, of `ty` (`logic.model`).
+    pub(super) fn model_at(&self, node: t::NodeId, ty: t::TyId, at: c::TmTree) -> R<c::TmTree> {
+        self.model_of(node, ty, at)
+    }
+
     /// The function a call of the logical member `m` names
     /// (`core.check.trait`): at a known implementation, the logic fn that
     /// implements it; through a bound `a: I`, that member of the bound's
@@ -2015,6 +2042,15 @@ impl Types<'_> {
                 }
                 self.construct(e, ctor, values)
             }
+            // a tuple in logic is a value of its model, the positional
+            // record `()` of its components (`Kernel::model_of_ty`)
+            K::Tuple(es) if !es.is_empty() => {
+                let c::TmTree::ShapeTy { s: shape } = self.logical_type(e.node, e.ty)? else {
+                    return unsupported(e.node, "this logical form");
+                };
+                let values = es.iter().map(|v| self.term(v, s)).collect::<R<Vec<_>>>()?;
+                Ok(c::TmTree::Record { s: shape, values })
+            }
             K::Variant { variant, fields } => {
                 let values = fields
                     .iter()
@@ -2083,6 +2119,26 @@ impl Types<'_> {
                 self.hole(e.node, goal, "", s)
             }
             K::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.0),
+            // `p.len()`: the number of elements of an array or a slice, a
+            // `Nat`, as Core states a slice's `len` (`core.check.len`)
+            K::Len { base } => {
+                // the typer reads the place as its model; its length is the
+                // run-time value's
+                let place = match &base.kind {
+                    K::Model(inner) => &**inner,
+                    _ => &**base,
+                };
+                match self.d.ty(place.ty) {
+                    t::Ty::Array { len, .. } => Ok(len_tm(len)),
+                    t::Ty::Slice(elem) => {
+                        let elem = *elem;
+                        let at = self.snapshot(place, s)?;
+                        let e_ty = self.snapshot_type(e.node, elem)?;
+                        Ok(t_::list_len(e_ty.clone(), t_::slice_list(e_ty, at)))
+                    }
+                    _ => unsupported(e.node, "the length of text in logic"),
+                }
+            }
             // A field of a logical local or binder read in logic is that
             // field: logic moves nothing.
             K::Use { place, .. } if self.rooted_in_binder(place, s) => self.term(place, s),
@@ -2281,12 +2337,13 @@ impl Types<'_> {
             t::Ty::Bool => Ok(t_::bool_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
-            // RFC 0031: std's list of the elements' snapshots, an array's
-            // with the proof of its length (`Kernel.shapeOfTy`)
+            // RFC 0031: the list of the elements' snapshots, with the proof
+            // of an array's length or that a slice's fits `usize`
+            // (`Kernel.shapeOfTy`)
             t::Ty::Array { elem, len } => {
                 Ok(t_::array_ty(self.snapshot_type(node, *elem)?, len_tm(len)))
             }
-            t::Ty::Slice(elem) => Ok(t_::list_ty(self.snapshot_type(node, *elem)?)),
+            t::Ty::Slice(elem) => Ok(t_::slice_ty(self.snapshot_type(node, *elem)?)),
             _ => unsupported(node, "the snapshot type of this type"),
         }
     }
@@ -2339,8 +2396,10 @@ impl Types<'_> {
                 },
                 at,
             ),
+            // `()` is its own model, as `bool` is (`Kernel::model_of_ty`)
+            t::Ty::Tuple(ts) if ts.is_empty() => at,
             // a tuple's model is its components' (`Kernel::model_of_ty`)
-            t::Ty::Tuple(ts) if !ts.is_empty() => c::TmTree::Model {
+            t::Ty::Tuple(_) => c::TmTree::Model {
                 t: Box::new(at),
                 r: Box::new(self.model_type(node, ty)?),
             },
@@ -2375,7 +2434,7 @@ impl Types<'_> {
                 let e = self.snapshot_type(node, *elem)?;
                 let list = match self.d.ty(ty) {
                     t::Ty::Array { len, .. } => t_::array_list(e.clone(), len_tm(len), at),
-                    _ => at,
+                    _ => t_::slice_list(e.clone(), at),
                 };
                 let m = self.model_type(node, *elem)?;
                 if m == e {
@@ -2513,6 +2572,8 @@ impl Types<'_> {
                 t: Box::new(self.snapshot(base, s)?),
                 f: field.clone(),
             }),
+            // a borrowed place's content is its referent's
+            K::Deref { base, via: None } => self.snapshot(base, s),
             _ => unsupported(e.node, "the model of this expression"),
         }
     }
@@ -3934,12 +3995,9 @@ impl Types<'_> {
                     return unsupported(node, "a shift with this count");
                 }
                 let (a, n) = (at(s, 0, result)?, at(s, 1, Sort::Nat)?);
-                // `2^n` by the standard library's power, as the core states
-                // a shift's result with it (`Lang.pow`).
-                let Some(pow) = self.env.pow_fn.as_deref() else {
-                    return unsupported(node, "a shift without the standard library's power");
-                };
-                let p = t_::apps(t_::c(pow, &[]), [t_::nat(2), n]);
+                // `2^n` by the prelude's `pow2`, as the core states a
+                // shift's result with it.
+                let p = t_::pow2_of(n);
                 match (op, result) {
                     (O::Shl, Sort::Nat) => t_::nat_op("Nat.mul", a, p),
                     (O::Shr, Sort::Nat) => t_::nat_op("Nat.div", a, p),

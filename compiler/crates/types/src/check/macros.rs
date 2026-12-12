@@ -192,7 +192,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .iter()
                     .copied()
                     .find(|c| !is_pattern_kind(c.kind()) && c.kind() != K::Block);
-                let elem = head.and_then(|h| self.in_macro_code(|cx| cx.for_item(h)));
+                let elem = head.and_then(|h| self.in_macro_code(|cx| cx.for_head(n, h)));
                 let before: Vec<u32> = self.locals.keys().copied().collect();
                 for p in parts.iter().copied().filter(|c| is_pattern_kind(c.kind())) {
                     let ty = elem.unwrap_or_else(|| self.unknown());

@@ -145,13 +145,12 @@ ops-using/using-in-loop.accept.prvb: 1 left out
 ops-using/using-key-escapes.reject.prvb: 1 left out
 ops-using/using-place-held.reject.prvb: 1 left out
 perm-record/declared.accept.prvb: 6 left out
-range-loops/for-range-bound-past.reject.prvb: 1 left out
-range-loops/for-range-bound.accept.prvb: 1 left out
+range-loops/for-range-bound-past.reject.prvb: 7 left out
+range-loops/for-range-bound.accept.prvb: 7 left out
 range-loops/not-restated.reject.prvb: P0200
-range-loops/range-ends-differ.reject.prvb: 1 left out
 range-loops/range-inclusive-value.reject.prvb: 1 left out
 range-loops/range-value.accept.prvb: 1 left out
-range-loops/restated-concrete.accept.prvb: 1 left out
+range-loops/restated-concrete.accept.prvb: 7 left out
 range-loops/restated-generic.reject.prvb: 3 left out
 range-loops/restated-stronger.reject.prvb: P0200
 range-loops/within-kept.accept.prvb: 6 left out
@@ -171,12 +170,12 @@ type-numeric/aggregate-equality.accept.prvb: 2 left out
 type-numeric/arithmetic-copies.accept.prvb: core accepts
 type-numeric/bool-order.accept.prvb: 1 left out
 type-numeric/bool-order.reject.prvb: 1 left out
-type-numeric/checked-shifts.accept.prvb: 4 left out
+type-numeric/checked-shifts.accept.prvb: 5 left out
 type-numeric/explicit-proof-field.accept.prvb: 2 left out
 type-numeric/false-proof-hole.reject.prvb: 2 left out
 type-numeric/integer-bytes.accept.prvb: 3 left out
-type-numeric/lexicographic.accept.prvb: 1 left out
-type-numeric/lexicographic.reject.prvb: 1 left out
+type-numeric/lexicographic.accept.prvb: 8 left out
+type-numeric/lexicographic.reject.prvb: 8 left out
 type-numeric/logical-division.accept.prvb: 2 left out
 type-numeric/logical-division.reject.prvb: 1 left out
 type-numeric/logical-result.accept.prvb: 1 left out
@@ -199,7 +198,7 @@ type-numeric/right-shift-families.accept.prvb: 3 left out
 type-numeric/rotate.accept.prvb: 3 left out
 type-numeric/rotate.reject.prvb: 1 left out
 type-numeric/rotation-max-count.accept.prvb: 3 left out
-type-numeric/shift-families.accept.prvb: 2 left out
+type-numeric/shift-families.accept.prvb: 3 left out
 type-numeric/shift-families.reject.prvb: 1 left out
 type-numeric/signed-division.accept.prvb: 2 left out
 type-numeric/signed-division.reject.prvb: core rejects
@@ -216,8 +215,8 @@ type-numeric/target-proof.reject.prvb: 1 left out
 type-numeric/target-type-identity.accept.prvb: 2 left out
 type-numeric/truncate.accept.prvb: 3 left out
 type-numeric/truncate.reject.prvb: 1 left out
-type-numeric/tuple-arity.accept.prvb: 1 left out
-type-numeric/unreached-unordered.accept.prvb: 1 left out
+type-numeric/tuple-arity.accept.prvb: 6 left out
+type-numeric/unreached-unordered.accept.prvb: 8 left out
 type-numeric/unsigned-negation.accept.prvb: 1 left out
 type-numeric/variant-order.accept.prvb: 7 left out
 type-numeric/zero-counts.accept.prvb: 3 left out

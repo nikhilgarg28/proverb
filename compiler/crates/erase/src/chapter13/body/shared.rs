@@ -1710,6 +1710,9 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         fx.param(x, *mode, t, &mut params)?;
     }
     let mut args = vec![];
+    // lent tuples passed whole: each copied into a tuple of its own and,
+    // where lent `&mut`, copied back after the call
+    let mut put_back = vec![];
     for t in &inst.types {
         let r = fx.static_record(t);
         args.push(Arg::Value(r));
@@ -1732,6 +1735,32 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
                 fx.byte_address(ptr)
             }
             Some(Bind::Erased(_)) => fx.no_bytes(),
+            // A lent tuple arrives one place per component; the shared body
+            // takes the address of one tuple (`shared`).
+            Some(Bind::Split(parts, _)) => {
+                let parts = parts.clone();
+                let rt = fx.rty(ct)?;
+                let RTy::Tuple(rts) = &rt else {
+                    return Err(unsupported("a lent tuple of a generic type, shared"));
+                };
+                let rts = rts.clone();
+                let whole = fx.temp(rt.clone());
+                let mut copied = vec![];
+                for (i, part) in parts.iter().enumerate() {
+                    let Some(part) = part else { continue };
+                    let field = Place::local(whole).then(Proj::Field(runtime_position(&rts, i)));
+                    fx.emit(Stmt::Assign(
+                        field.clone(),
+                        Value::Use(Operand::Read(part.clone())),
+                    ));
+                    copied.push((part.clone(), field));
+                }
+                if *mode == CMode::Mut {
+                    put_back.extend(copied);
+                }
+                let ptr = fx.address_of(Place::local(whole), rt);
+                fx.byte_address(ptr)
+            }
             _ => return Err(unsupported("a lent tuple of a generic type, shared")),
         };
         args.push(Arg::Value(a));
@@ -1790,6 +1819,9 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             }
         }
     };
+    for (part, field) in put_back {
+        fx.emit(Stmt::Assign(part, Value::Use(Operand::Read(field))));
+    }
     fx.emit(Stmt::Return(ret_value));
     let all = (0..fx.stmts.len()).map(StmtId).collect();
     let body = fx.emit(Stmt::Block(all));
@@ -1872,12 +1904,23 @@ pub(crate) fn lower_thunk(
         if !rt.is_runtime() {
             continue;
         }
-        let p = Place::local(fx.typed_pointer(l, rt)).deref();
-        args.push(match mode {
+        let lend = |p: Place| match mode {
             CMode::Val => Arg::Value(Operand::Read(p)),
             CMode::Shr => Arg::Shared(p),
             CMode::Mut => Arg::Mutable(p),
-        });
+        };
+        let p = Place::local(fx.typed_pointer(l, rt.clone())).deref();
+        match (mode, &rt) {
+            // a lent tuple is lent one component at a time (`Fx::param`)
+            (CMode::Shr | CMode::Mut, RTy::Tuple(rts)) if matches!(ct, Ty::Tuple { .. }) => {
+                for (i, r) in rts.iter().enumerate() {
+                    if r.is_runtime() {
+                        args.push(lend(p.clone().then(Proj::Field(runtime_position(rts, i)))));
+                    }
+                }
+            }
+            _ => args.push(lend(p)),
+        }
     }
     let FnResult::Owned { ty: ret } = &sig.ret else {
         return Err(unsupported(

@@ -2014,6 +2014,13 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       let result := Ty.slice t
       expect n result exp
       return result
+    -- a range index is a form of the index operation, not a `Range`
+    -- value (`ops.range`)
+    if f.kind i == "RangeExpr" then
+      for endpoint in f.nodes i do
+        let _ ← expr endpoint (some idx)
+      expect n t exp
+      return t
     let _ ← expr parts[1]! (some idx)
     expect n t exp
     return t
@@ -2037,8 +2044,17 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let _ ← expr parts[0]! none
     return .unknown
   | "RangeExpr" =>
-    for p in parts do let _ ← expr p (some .unknown)
-    return .unknown
+    -- `a..b` is std's `Range { start: a, end: b }`, its ends of one type (`ops.range`)
+    match (← read).w.lang.get? "range", parts.toList, f.has n "DotDotEq" with
+    | some range, [a, b], false =>
+      -- the end has the start's type, which a number nothing has fixed
+      -- keeps open, for a `for` loop's body to fix (`ops.for.iter`)
+      let t ← expr a none
+      let _ ← expr b (some t)
+      return .adt range [t]
+    | _, _, _ =>
+      for p in parts do let _ ← expr p (some .unknown)
+      return .unknown
   | "QuantExpr" =>
     logical do
       if let some ps := f.child n "Params" then
@@ -2609,6 +2625,42 @@ private partial def iterationProjection (receiver : Ty) (protocol member : Strin
         return Queries.protocolMember cx.w (← scope) (← bounds) (keyOf f decl) member receiver
   return .error "missing standard iteration protocol"
 
+/-- Give each number in `t` that nothing has fixed its default: `i32`, or
+`f64` (`types.primitive`). -/
+partial def settleNumbers (t : Ty) : B Unit := do
+  match ← shallow t with
+  | .var i =>
+    match (← get).vkinds[i]! with
+    | .int => discard <| unify (.var i) (.int "i32")
+    | .float => discard <| unify (.var i) (.float 64)
+    | .any => pure ()
+  | .tuple ps | .adt _ ps => for p in ps do settleNumbers p
+  | .array e _ | .slice e => settleNumbers e
+  | _ => pure ()
+
+/-- A `Range` whose ends nothing has fixed yet steps by its ends' type
+(`ops.range`: each integer type implements `Iterator` for a `Range` of it),
+which the loop's body or the default fixes later. -/
+partial def unsettledRange (r : Ty) : B (Option Ty) := do
+  let some k := (← read).w.lang.get? "range" | return none
+  match ← shallow r with
+  | .adt k' [t] =>
+    if k' != k then return none
+    match ← shallow t with
+    | .var i => return (if (← get).vkinds[i]! matches .int then some (.var i) else none)
+    | _ => return none
+  | _ => return none
+
+/-- What a `for` loop's call of `Iterator::next` returns, `Option` of the
+item, kept by the loop's `in` (`ops.for.iter`). -/
+partial def recordNext (n : Nat) (item : Ty) : B Unit := do
+  let f ← file
+  let w := (← read).w
+  let some inTok := f.child n "In" | return
+  let some key := w.lang.get? "iterator" | return
+  let some i := ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == "next") | return
+  if let .adt k _ := w.fns[i]!.ret then record inTok (.adt k [item])
+
 private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
   let receiver ← zonk receiver
   let .ok direct ← iterationProjection receiver "Iterator" "Item" | return .unknown
@@ -2620,6 +2672,43 @@ private partial def iterationItem (head : Nat) (receiver : Ty) : B Ty := do
   report "P0225" head
   return .error
 
+/-- The item a `for` loop's head `h` yields, its iterator's `next` call
+recorded at the loop `n` (`ops.for.iter`, `ops.for.place`). -/
+partial def forHead (n h : Nat) : B Ty := do
+  let f ← file
+  if f.kind h == "RefExpr" then
+    -- `for x in &mut it` steps the iterator `it` in place
+    -- (`ops.for.place`); any other borrowed head lends (`ops.for.lend`)
+    let t ← expr (f.nodes h)[0]! none
+    if f.has h "Mut" then
+      if let some item ← unsettledRange t then
+        recordNext n item
+        pure item
+      else
+      settleNumbers t
+      let r ← zonk t
+      match ← iterationProjection r "Iterator" "Item" with
+      | .ok (some item) =>
+        recordNext n item
+        pure item
+      | _ => pure .unknown
+    else pure .unknown
+  else
+    -- the iterator is chosen at the head: a number nothing has fixed
+    -- takes its default (`types.primitive`, `ops.range`), but for a
+    -- range's ends, which its item's uses may fix
+    let r ← expr h none
+    if let some item ← unsettledRange r then
+      recordNext n item
+      pure item
+    else
+    settleNumbers r
+    match ← iterationProjection (← zonk r) "Iterator" "Item" with
+    | .ok (some item) =>
+      recordNext n item
+      pure item
+    | _ => iterationItem h r
+
 partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let parts := f.nodes n
@@ -2630,19 +2719,7 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let body := rest[1]?
   let els := rest[2]?
   let elem ← match head with
-    | some h =>
-      if f.kind h == "RefExpr" then
-        -- `for x in &p` (`ops.for.lend`)
-        let _ ← expr (f.nodes h)[0]! none
-        pure .unknown
-      else if f.kind h == "RangeExpr" then
-        -- `ops.for`: over a range of integers
-        let v ← fresh .int
-        for e in f.nodes h do let _ ← expr e (some v)
-        record h .unknown
-        pure v
-      else
-        iterationItem h (← expr h none)
+    | some h => forHead n h
     | none => pure .unknown
   if let some p := pat then
     pattern p elem .val
@@ -2690,17 +2767,7 @@ partial def fill (n : Nat) (exp : Option Ty) : B Ty := do
     let head := parts.find? (fun c => !isPatternKind (f.kind c) && f.kind c != "Block")
     let elem ← match head with
       | none => pure .unknown
-      | some h => inMacroCode do
-        if f.kind h == "RefExpr" then
-          let _ ← expr (f.nodes h)[0]! none
-          pure .unknown
-        else if f.kind h == "RangeExpr" then
-          let v ← fresh .int
-          for e in f.nodes h do let _ ← expr e (some v)
-          record h .unknown
-          pure v
-        else
-          iterationItem h (← expr h none)
+      | some h => inMacroCode (forHead n h)
     let before := (← get).locals.fold (fun acc d _ => d :: acc) []
     for p in parts.filter (fun c => isPatternKind (f.kind c)) do
       let _ ← inMacroCode do
@@ -2948,7 +3015,8 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | .any .. | .hidden .. | .hiddenValue _ | .trait .. | .equal .. | .bound .. => return false
   -- function pointers are not compared (`fn.pointer.limits`)
   | .fnPtr .. | .lent .. => return false
-  | .tuple ts => ts.allM (hasComparison · names)
+  -- std ships tuple comparisons for `()` and 1 to 12 components only (gen.std.tuple-impl).
+  | .tuple ts => if ts.length > 12 then return false else ts.allM (hasComparison · names)
   | .array elem _ | .slice elem => hasComparison elem names
   | .adt k args =>
     if standardComparisonAggregate (← read).w k then args.allM (hasComparison · names)

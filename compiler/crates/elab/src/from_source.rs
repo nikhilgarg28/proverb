@@ -261,11 +261,17 @@ fn made(macros: &typed_out::Macros, m: &t::Macro, v: Value) -> Result<t::Made, S
             Err(format!("the code of `{}` yields a type, not code", m.path))
         }
         // a filler that places nothing, and one that repeats its body
-        Value::Template(name, parts) if t::Macro::is_nothing(&name) => parts
-            .into_iter()
-            .map(|p| made(macros, m, p))
-            .collect::<Result<_, _>>()
-            .map(t::Made::Seq),
+        // what `$for` placed so far and one more body: one sequence
+        Value::Template(name, parts) if t::Macro::is_nothing(&name) || t::Macro::is_seq(&name) => {
+            let mut seq = Vec::new();
+            for p in parts {
+                match made(macros, m, p)? {
+                    t::Made::Seq(items) => seq.extend(items),
+                    item => seq.push(item),
+                }
+            }
+            Ok(t::Made::Seq(seq))
+        }
         Value::Template(name, parts) => {
             // the macro's own template, or one of a function that builds
             // code which its code called

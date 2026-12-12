@@ -505,13 +505,11 @@ result `e` is below `2^W`, gives the snapshot of `e` itself: its fit,
 with `e` bound once by a `let` that the kernel unfolds.
 Other operations' results stay fresh variables.
 
-A shift is stated with the power the program names (`Lang.pow`, the
-standard library's `pow`, whose recursion equations `Program.check`
-checks), as `x * pow 2 n` and `x / pow 2 n`; with none named, a shift's
-result stays a fresh variable. -/
-def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy KTm KTy))
+A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
+`x / pow2 n`. -/
+def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy))
     (proofs : List String) : Option KTm :=
-  let two (p : String) (n : KTm) : KTm := apps (c p) [.nat 2, n]
+  let two (n : KTm) : KTm := .app (c "pow2") n
   -- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
   -- `e` bound once by a `let` (its fit mentions it twice more): `pf` has
   -- no loose bound variables.
@@ -563,7 +561,7 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
     if w != w' then none else
     some (exactly w (apps (c "Nat.mul") [intModel w false a, intModel w false b]) pf)
   | .arith .shl .proved, [(a, .int w false _), (n, .int wn false _)], [pf] =>
-    pow.map fun p => exactly w (apps (c "Nat.mul") [intModel w false a, two p (intModel wn false n)]) pf
+    some <| exactly w (apps (c "Nat.mul") [intModel w false a, two (intModel wn false n)]) pf
   -- `x - y`, `x / y` and `x % y` are at most `x`, so they fit as `x` does
   -- (`Nat.sub_le`, `Nat.div_le`, `Nat.mod_le`).
   | .arith .sub .proved, [(a, .int w false _), (b, .int w' false _)], [_] =>
@@ -585,8 +583,12 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
     some (signedExact w (apps (c "Int.mul") [intModel w true a, intModel w true b]) pf)
   | .arith .shl .proved, [(a, .int w true _), (n, .int wn false _)], [pf] =>
     if w == 0 then none else
-    pow.map fun p => signedExact w (apps (c "Int.mul")
-      [intModel w true a, .app (c "Int.ofNat") (two p (intModel wn false n))]) pf
+    some <| signedExact w (apps (c "Int.mul")
+      [intModel w true a, .app (c "Int.ofNat") (two (intModel wn false n))]) pf
+  -- On `bool`, `&`, `|` and `^` are `Bool.and`, `Bool.or` and `Bool.xor`.
+  | .arith .and .wrapping, [(a, .bool), (b, .bool)], _ => some (apps (c "Bool.and") [.var a, .var b])
+  | .arith .or .wrapping, [(a, .bool), (b, .bool)], _ => some (apps (c "Bool.or") [.var a, .var b])
+  | .arith .xor .wrapping, [(a, .bool), (b, .bool)], _ => some (apps (c "Bool.xor") [.var a, .var b])
   -- `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
   -- of the operands, below `2^W` as both operands are (`Nat.land_lt` and
   -- the rest).
@@ -598,12 +600,12 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
     if w != w' then none else some (bitwise w "Nat.xor" "Nat.xor_lt" a b)
   -- `x >> n` is `x / 2^n`, which fits as `x` does (`Nat.div_le`).
   | .arith .shr .wrapping, [(a, .int w false _), (n, .int wn false _)], _ =>
-    pow.map fun p =>
+    some <|
     let (domain, range) := intParts w false
     let x := intModel w false a
-    let e := apps (c "Nat.div") [x, two p (intModel wn false n)]
+    let e := apps (c "Nat.div") [x, two (intModel wn false n)]
     let fits := apps (c "Nat.le_trans") [e, x, .nat (2 ^ w - 1),
-      apps (c "Nat.div_le") [x, two p (intModel wn false n)],
+      apps (c "Nat.div_le") [x, two (intModel wn false n)],
       apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var a]]
     apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits]
   -- A wrapping operation's result is the mathematical one modulo `2^W`
@@ -622,7 +624,7 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
           apps (c "Nat.ble") [.app (c "Nat.succ") x, y])
       | .mul => if w != w' then none else
         let s := apps (c "Nat.mul") [x, y]; some (s, past s)
-      | .shl => pow.map fun p => let s := apps (c "Nat.mul") [x, two p y]; (s, past s)
+      | .shl => some <| let s := apps (c "Nat.mul") [x, two y]; (s, past s)
       | _ => none
     parts.map fun (s, over) =>
       let value := wrapped w s
@@ -637,7 +639,7 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
     if mode == .proved || w == 0 then none else
     -- `x & y`, `x | y` and `x ^ y` are the prelude's `Int.land`, `Int.lor`
     -- and `Int.xor` of the operands, and `x >> n` is the floor
-    -- `Int.fdivNat x (pow 2 n)`; each keeps the magnitude within the bound
+    -- `Int.fdivNat x (pow2 n)`; each keeps the magnitude within the bound
     -- the operands meet (`Int.land_fits` and the rest).
     let (domain, range) := intParts w true
     let snd (v : String) := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var v]
@@ -653,8 +655,8 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
     | .xor => bits "Int.xor" "Int.xor_fits"
     | .shr =>
       if sb || mode != .wrapping then none else
-      pow.map fun p =>
-        let q := two p (intModel w' false b)
+      some <|
+        let q := two (intModel w' false b)
         apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, apps (c "Int.fdivNat") [x, q],
           apps (c "Int.fdivNat_fits") [.nat (2 ^ (w - 1) - 1), q, x, snd a]]
     | _ =>
@@ -665,7 +667,7 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
       | .add, true => if w != w' then none else some (apps (c "Int.add") [x, y])
       | .sub, true => if w != w' then none else some (apps (c "Int.sub") [x, y])
       | .mul, true => if w != w' then none else some (apps (c "Int.mul") [x, y])
-      | .shl, false => pow.map fun p => apps (c "Int.mul") [x, .app (c "Int.ofNat") (two p y)]
+      | .shl, false => some <| apps (c "Int.mul") [x, .app (c "Int.ofNat") (two y)]
       | _, _ => none
     exact.map fun exact =>
       let (domain, range) := intParts w true
@@ -728,18 +730,17 @@ operands' models (`ops.by.prop`, RFC 0036), or `none` when it owes none:
 a conversion that cannot fail is not proved. `Int` order and arithmetic and
 powers of two are the prelude's definitions (`CoreSpec.Integers`); a shift's
 amount is unsigned, and its model is a `Nat`. A shift is stated with the
-power the program names (`Lang.pow`), and owes nothing statable without
-one. -/
-def primBound (pow : Option String) (i : Intrinsic) (ins : List (String × CTy KTm KTy))
+prelude's `pow2`. -/
+def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy))
     (ret : CTy KTm KTy) : Option KTm :=
   let pow2 (n : Nat) : KTm := .nat (2 ^ n)
-  let pow2Of (p : String) (n : KTm) : KTm := apps (c p) [.nat 2, n]
+  let pow2Of (n : KTm) : KTm := .app (c "pow2") n
   match i, ins, ret with
   | .arith .shl .proved, [(a, .int w false _), (n, .int wn false _)], _ =>
-    pow.map fun p => natLt (apps (c "Nat.mul") [intModel w false a, pow2Of p (intModel wn false n)]) (pow2 w)
+    some <| natLt (apps (c "Nat.mul") [intModel w false a, pow2Of (intModel wn false n)]) (pow2 w)
   | .arith .shl .proved, [(a, .int w true _), (n, .int wn false _)], _ =>
-    pow.map fun p => signedFits w (apps (c "Int.mul")
-      [intModel w true a, .app (c "Int.ofNat") (pow2Of p (intModel wn false n))])
+    some <| signedFits w (apps (c "Int.mul")
+      [intModel w true a, .app (c "Int.ofNat") (pow2Of (intModel wn false n))])
   | .arith op .proved, [(a, .int w false _), (b, .int w' false _)], _ =>
     if w != w' then none else
     let (x, y) := (intModel w false a, intModel w false b)
@@ -939,28 +940,9 @@ structure PermRecord where
   values : List (String × KTm) := []
   fields : List (String × KTy) := []
 
-/-- The standard library's `pow` (`Lang.pow`), which states shifts: the
-definition and two theorems, its recursion equations `pow b 0 = 1` and
-`pow b (e + 1) = b * pow b e`. The equations determine it, so the shift
-facts stated with it hold whatever its body. -/
-structure LangPow where
-  name : String
-  zero : String
-  succ : String
-  deriving Repr, Inhabited, DecidableEq
-
-/-- The definitions the core states facts with, which the program names
-(`core.check.prim`): elaboration sets them from the standard library's
-language items. -/
-structure Lang where
-  pow : Option LangPow := none
-  deriving Repr, Inhabited, DecidableEq
-
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
-  /-- The standard library definitions the core states facts with. -/
-  lang : Lang := {}
   /-- The logical inductive types (RFC 0031), admitted before the
   definitions. -/
   inductives : List ProofKernel.Inductive := []
@@ -1331,15 +1313,37 @@ def lenTm : Len → KTm
 def arrayRange (E n : KTm) : KTm :=
   .lam (listTy E) (apps (c "Eq" [1]) [c "Nat", listLen E (.bound 0), n])
 
-/-- The snapshot type of an array of `n` elements of snapshot type `E`: its
-list with the proof of its length, as an integer's snapshot is its value
+/-- A sequence's snapshot type: its list of elements of snapshot type `E`
+with the proof that `R` holds of it, as an integer's snapshot is its value
 with the proof of its range. -/
-def arrayTy (E n : KTm) : KTm :=
-  apps (c "PSigma" [1, 0]) [listTy E, arrayRange E n]
+def seqTy (E R : KTm) : KTm := apps (c "PSigma" [1, 0]) [listTy E, R]
+
+/-- The list of a sequence's snapshot `x`. -/
+def seqList (E R x : KTm) : KTm := apps (c "PSigma.fst" [1, 0]) [listTy E, R, x]
+
+/-- The proof a sequence's snapshot `x` carries, of `R` at its list. -/
+def seqProof (E R x : KTm) : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, R, x]
+
+/-- A sequence's snapshot from its list `l` and a proof `h` of `R l`. -/
+def seqMk (E R l h : KTm) : KTm := apps (c "PSigma.mk" [1, 0]) [listTy E, R, l, h]
+
+/-- The snapshot type of an array of `n` elements of snapshot type `E`: its
+list with the proof of its length. -/
+def arrayTy (E n : KTm) : KTm := seqTy E (arrayRange E n)
 
 /-- The list of an array's snapshot `x`. -/
-def arrayList (E n x : KTm) : KTm :=
-  apps (c "PSigma.fst" [1, 0]) [listTy E, arrayRange E n, x]
+def arrayList (E n x : KTm) : KTm := seqList E (arrayRange E n) x
+
+/-- The width of `usize` that snapshots are stated at (`Decls.usize`). -/
+def usizeWidth : Nat := 64
+
+/-- What a slice's snapshot proves of its list: its length fits `usize`
+(`core.check.len`), so that `len(&p)` has a `usize` content. -/
+def sliceRange (E : KTm) : KTm :=
+  .lam (listTy E) (.app (c (fitsName usizeWidth false)) (listLen E (.bound 0)))
+
+/-- The snapshot type of a slice of elements of snapshot type `E`. -/
+def sliceTy (E : KTm) : KTm := seqTy E (sliceRange E)
 
 /-- `f` applied to each element of `l : List E`, a `List M`, by the list's
 recursor. `E`, `M` and `f` are closed under the binders it adds. -/
@@ -1381,11 +1385,12 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
       if implementsTy P (.param a) I args then some (.scalar (.var (assocName a I N))) else none
     | .assoc .. => none
     | T => shapeOfTy P fuel T
-  -- RFC 0031: a slice's contents are a list of its elements' snapshots, an
-  -- array's that list with the proof of its length
+  -- RFC 0031: a slice's contents are a list of its elements' snapshots with
+  -- the proof that its length fits `usize`, an array's that list with the
+  -- proof of its length
   | fuel + 1, .slice T => do
     let s ← shapeOfTy P fuel T
-    some (.scalar (listTy (Shape.asType (some s))))
+    some (.scalar (sliceTy (Shape.asType (some s))))
   | fuel + 1, .array T n => do
     let s ← shapeOfTy P fuel T
     some (.scalar (arrayTy (Shape.asType (some s)) (lenTm n)))
@@ -1461,7 +1466,7 @@ def modelFnF (P : Program) : Nat → Ty → KTm
   | .param a => .var (modelFnName a)
   | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
   | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
-  | .slice U => seq U (.bound 0)
+  | .slice U => seq U (seqList (image P U) (sliceRange (image P U)) (.bound 0))
   | _ =>
     -- the binder's domain is the snapshot type as a shape, so that the
     -- model reads it (`KTm.shape?`)
@@ -1798,6 +1803,37 @@ def accepted : Except String Unit → Bool
 
 def isFinal (x : String) : Bool := x.startsWith (finalName "")
 
+/-- An array's or a slice's snapshot parts: the elements' snapshot type
+`E`, what its proof states of its list `R`, the same as a predicate of the
+list's length, and an array's length. -/
+def seqParts (P : Program) : Ty → Option (KTm × KTm × KTm × Option KTm)
+  | .array U n =>
+    let E := image P U
+    some (E, arrayRange E (lenTm n), .lam (c "Nat") (eq (c "Nat") (.bound 0) (lenTm n)), some (lenTm n))
+  | .slice U =>
+    let E := image P U
+    some (E, sliceRange E, c (fitsName usizeWidth false), none)
+  | _ => none
+
+/-- The part of a value at a field or a payload (`Logic.part`): a field of
+a struct value is that value's. -/
+def partOf : KTm → RProj KTm → KTm
+  | .record (.record _ fs) vs, .field f =>
+    match (fs.toList.zip vs.toList).find? (·.1.1 == f) with
+    | some e => e.2
+    | none => .unrepresented s!"no field {f}"
+  | t, .field f => .field t f
+  | _, .elem _ | _, .range _ _ => .unrepresented "an element of a sequence, read by elem"
+  | .variant (.enum _ variants) v ys, .payload w =>
+    match variants.toList.lookup v with
+    | some ps => if v == w then .record ps ys else .unrepresented "the payload of another variant"
+    | none => .unrepresented "the payload of a variant"
+  | _, .payload _ => .unrepresented "the payload of a value whose variant no case has bound"
+  | _, .any => .unrepresented "the payload of a trait value"
+
+/-- `usize`'s largest value. -/
+def usizeMax : Nat := 2 ^ usizeWidth - 1
+
 def logic (P : Program) : Logic KTm KTy where
   var := .var
   hasType L t A := accepted (check P L t A) = true
@@ -1840,26 +1876,61 @@ def logic (P : Program) : Logic KTm KTy where
     | .unit => c "PUnit.unit" [1]
     | .str _ => .unrepresented "a string"
   fnAddr _ := .unrepresented "a function pointer"
-  part
-    | .record (.record _ fs) vs, .field f =>
-      match (fs.toList.zip vs.toList).find? (·.1.1 == f) with
-      | some e => e.2
-      | none => .unrepresented s!"no field {f}"
-    | t, .field f => .field t f
-    | _, .elem _ | _, .range _ _ => .unrepresented "an element of a sequence"
-    | .variant (.enum _ variants) v ys, .payload w =>
-      match variants.toList.lookup v with
-      | some ps => if v == w then .record ps ys else .unrepresented "the payload of another variant"
-      | none => .unrepresented "the payload of a variant"
-    | _, .payload _ => .unrepresented "the payload of a value whose variant no case has bound"
-    | _, .any => .unrepresented "the payload of a trait value"
+  part := partOf
   withPart
-    | t, .field f, v => .setField t f v
-    | _, _, _ => .unrepresented "a sequence or a variant with a part replaced"
-  len _ := .unrepresented "the length of a sequence"
+    | _, t, .field f, g => .setField t f (g (partOf t (.field f)))
+    | T, t, .elem i, g =>
+      match seqParts P T with
+      | some (E, R, L, _) =>
+        let l := seqList E R t
+        let f := .lam E (g (.bound 0))
+        seqMk E R (apps (c "List.modify") [E, l, i, f])
+          (apps (c "List.modify_keeps") [E, L, l, i, f, seqProof E R t])
+      | none => .unrepresented "an element of a value that is not an array or a slice"
+    | _, _, _, _ => .unrepresented "a range or a variant with a part replaced"
+  len
+    | T@(.slice _), t =>
+      match seqParts P T with
+      | some (E, R, _, _) =>
+        let (domain, range) := intParts usizeWidth false
+        apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, listLen E (seqList E R t), seqProof E R t]
+      | none => .unrepresented "the length of text"
+    | _, _ => .unrepresented "the length of text"
+  count T t :=
+    match seqParts P T with
+    | some (E, R, _, _) => listLen E (seqList E R t)
+    | none => .unrepresented "the length of text"
   lenOf
     | .lit n => .nat n
     | .param n => .var n
+  elem T t i h :=
+    match seqParts P T with
+    | some (E, R, _, n) =>
+      let l := seqList E R t
+      -- an array's bound is its type's length, which its proof equates
+      -- with its list's
+      let h := match n with
+        | some n => apps (c "List.index_lt") [E, l, i, n, h, seqProof E R t]
+        | none => h
+      apps (c "List.get") [E, l, i, h]
+    | none => .unrepresented "an element of a value that is not an array or a slice"
+  range T t lo hi f :=
+    match seqParts P T with
+    | some (E, R, _, _) =>
+      let l := seqList E R t
+      let sub := apps (c "List.drop") [E, lo, apps (c "List.take") [E, hi, l]]
+      -- the range is at most `hi` long, and `hi` fits `usize`
+      seqMk E (sliceRange E) sub
+        (apps (c "Nat.le_trans") [listLen E sub, hi, .nat usizeMax, apps (c "List.range_le") [E, lo, hi, l], f])
+    | none => .unrepresented "a range of a value that is not an array or a slice"
+  indexFits w t :=
+    let (domain, range) := intParts w false
+    let fits := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, t]
+    if w == usizeWidth then fits
+    else
+      let max := 2 ^ w - 1
+      apps (c "Nat.le_trans") [apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, t], .nat max, .nat usizeMax,
+        fits, embed (numeralLe max usizeMax)]
   struct T fs :=
     match shapeOfTy P fuel T with
     | some (.record n shape) =>
@@ -1878,8 +1949,16 @@ def logic (P : Program) : Logic KTm KTy where
         .record (.record n shape) (.ofList ts)
       else .unrepresented "a tuple value of another length"
     | _ => .unrepresented "a tuple value"
-  array _ := .unrepresented "an array value"
-  repeated _ _ := .unrepresented "an array value"
+  array U ts :=
+    let E := image P U
+    let n := .nat ts.length
+    -- the kernel computes the length of the list it is given
+    seqMk E (arrayRange E n) (ts.foldr (fun x r => apps (c "List.Cons") [E, x, r]) (.app (c "List.Nil") E))
+      (refl (c "Nat") n)
+  repeated U t n :=
+    let E := image P U
+    seqMk E (arrayRange E (.nat n)) (apps (c "List.replicate") [E, .nat n, t])
+      (apps (c "List.length_replicate") [E, .nat n, t])
   isVariant t v := .ty (.isBool t (v == "true"))
   variantEq T t v ys :=
     match T, shapeOfTy P fuel T with
@@ -1888,7 +1967,7 @@ def logic (P : Program) : Logic KTm KTy where
       .ty (apps (.const "Eq" [1]) [.shapeTy (.enum n vs), t, .variant (.enum n vs) v (.ofList ys)])
     | _, _ => .none
   falseProp := .ty (c "False")
-  primValue := primValue (P.lang.pow.map LangPow.name)
+  primValue := primValue
   defined := .defined
   indexModel w t := apps (c "PSigma.fst" [1, 0]) [embed (intParts w false).1, embed (intParts w false).2, t]
   inBounds i n := .ty (natLt i n)
@@ -2592,24 +2671,6 @@ def Program.withAnyTypes (P : Program) : Program :=
     | _, _ => acc
   { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
 
-/-- The power the program names has type `Nat -> Nat -> Nat`, and its two
-theorems are its recursion equations (`core.check.prim`). -/
-def Program.langOk (P : Program) : Chk Unit := do
-  let some pw := P.lang.pow | pure ()
-  let nat := kc "Nat"
-  let pow (b e : KTerm) := kapps (kc pw.name) [b, e]
-  let eqN (a b : KTerm) := kapps (kc "Eq" [1]) [nat, a, b]
-  let claims : List (String × KTerm) :=
-    [(pw.name, .pi nat (.pi nat nat)),
-     (pw.zero, .pi nat (eqN (pow (.bound 0) (.nat "0")) (.nat "1"))),
-     (pw.succ, .pi nat (.pi nat (eqN (pow (.bound 1) (.app (kc "Nat.succ") (.bound 0)))
-        (kapps (kc "Nat.mul") [.bound 1, pow (.bound 1) (.bound 0)]))))]
-  for (name, type) in claims do
-    if let .error _ := ProofKernel.check P.env
-        { inductives := P.inductives, definitions := P.definitions, term := kc name, type } then
-      throw { decl := name, rule := "core.check.prim",
-              detail := "it is not the power the program names for shifts, or not one of its recursion equations" }
-
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
@@ -2620,7 +2681,6 @@ def Program.check (P : Program) : Chk Unit := do
   -- termination by form (RFC 0044) and finite types (RFC 0045)
   P.foundedOk
   P.finiteOk
-  P.langOk
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
@@ -2663,12 +2723,10 @@ def Program.check (P : Program) : Chk Unit := do
       if i.proved then
         let ins := sig.params.map fun (x, _, T) => (x, T)
         let some B := (match sig.ret with
-            | .owned r => primBound (P.lang.pow.map LangPow.name) i ins r
+            | .owned r => primBound i ins r
             | _ => none)
           | throw { decl := name, rule := "core.check.prim",
-                    detail := if i == .arith .shl .proved && P.lang.pow.isNone
-                      then "a shift's obligation is stated with the standard library's power, which the program does not name"
-                      else "the operation owes nothing to prove, so it is not written proved" }
+                    detail := "the operation owes nothing to prove, so it is not written proved" }
         let L := sig.params.map fun (x, _, T) => (x, (logic P).snap T)
         for q in sig.needs do
           unless accepted (convertible P L q.ty (.ty B)) do

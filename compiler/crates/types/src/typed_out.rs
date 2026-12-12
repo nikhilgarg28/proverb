@@ -2547,12 +2547,10 @@ impl<'a> Emit<'a> {
         let ty = self.code_ty(n, inner)?;
         let parts: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).collect();
         let kind = match n.children().nth(1).map(|w| w.kind()) {
-            Some(K::For) => {
-                return unsupported(
-                    n,
-                    "`$for` in code that runs, since `for` loops are not lowered yet",
-                );
-            }
+            // `{ let mut placed = nothing(); for p in head { placed =
+            // seq(placed, body) } placed }`: each body the loop reaches,
+            // in order
+            Some(K::For) => return self.for_made(n, ty, &parts),
             Some(K::If) => {
                 let [cond, then, rest @ ..] = parts.as_slice() else {
                     return unsupported(n, "a `$if` with a missing part");
@@ -2600,6 +2598,102 @@ impl<'a> Emit<'a> {
             _ => self.match_expr(n)?,
         };
         Ok(self.node_expr(n, ty, kind))
+    }
+
+    /// A `$for` in the macro's own code: a loop that adds the body it
+    /// chooses at each step to what the filler places (`macro.template.fill`).
+    fn for_made(&mut self, n: Node<'a>, ty: t::TyId, parts: &[Node<'a>]) -> R<t::Expr> {
+        let (Some(pat), Some(head), Some(body), Some(at)) = (
+            parts.iter().copied().find(|c| is_pattern(c.kind())),
+            parts
+                .iter()
+                .copied()
+                .find(|c| !is_pattern(c.kind()) && c.kind() != K::Block),
+            parts.iter().copied().rfind(|c| c.kind() == K::Block),
+            n.children().next(),
+        ) else {
+            return unsupported(n, "a `$for` with a missing part");
+        };
+        let call = |e: &mut Self, path: String, args: Vec<t::Expr>| {
+            let item = e.path(path);
+            e.node_expr(
+                n,
+                ty,
+                t::ExprKind::Call {
+                    callee: t::Callee {
+                        item,
+                        types: Vec::new(),
+                        logical: Vec::new(),
+                        impls: Vec::new(),
+                    },
+                    args,
+                    needs: Vec::new(),
+                },
+            )
+        };
+        // what is placed so far, a local of the macro's code
+        let placed = self.declare(at, "placed", ty, true);
+        let read = |e: &mut Self| {
+            let place = e.node_expr(n, ty, t::ExprKind::Local(placed));
+            e.node_expr(
+                n,
+                ty,
+                t::ExprKind::Use {
+                    mode: t::UseMode::Copy,
+                    place: Box::new(place),
+                },
+            )
+        };
+        let nothing = call(self, t::Macro::nothing_path(&self.run_path()), Vec::new());
+        let chosen = self.value(body)?;
+        let so_far = read(self);
+        let more = call(self, t::Macro::seq_path(&self.run_path()), vec![so_far, chosen]);
+        let unit = self.intern(t::Ty::Tuple(Vec::new()));
+        let target = self.node_expr(n, ty, t::ExprKind::Local(placed));
+        let assign = self.node_expr(
+            n,
+            unit,
+            t::ExprKind::Assign {
+                place: Box::new(target),
+                value: Box::new(more),
+            },
+        );
+        let step = t::Block {
+            node: t::NodeId(body.index()),
+            ty: unit,
+            stmts: vec![t::Stmt::Expr(assign)],
+            tail: None,
+        };
+        let lp = self.for_loop(n, pat, head, ForBody::Built(step))?;
+        let lp = self.node_expr(n, unit, lp);
+        let bind = t::Pat {
+            node: t::NodeId(at.index()),
+            ty,
+            kind: t::PatKind::Bind {
+                local: placed,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            },
+        };
+        let tail = read(self);
+        Ok(self.node_expr(
+            n,
+            ty,
+            t::ExprKind::Block(t::Block {
+                node: t::NodeId(n.index()),
+                ty,
+                stmts: vec![
+                    t::Stmt::Let {
+                        pat: bind,
+                        init: Some(nothing),
+                        els: None,
+                        name: None,
+                    },
+                    t::Stmt::Expr(lp),
+                ],
+                tail: Some(Box::new(tail)),
+            }),
+        ))
     }
 
     fn run_path(&self) -> String {
@@ -2909,6 +3003,7 @@ impl<'a> Emit<'a> {
                     }
                 }
             }
+            K::ForExpr => self.for_expr(n)?,
             K::LoopExpr => {
                 let gives = self.loop_gives(n)?;
                 let body = n.child(K::Block).unwrap();
@@ -2970,6 +3065,19 @@ impl<'a> Emit<'a> {
             K::BangExpr => self.macro_use(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
+            // `a..b` is std's `Range { start: a, end: b }` (`ops.range`)
+            K::RangeExpr => {
+                let (Some(start), Some(end)) = range_ends(n)? else {
+                    return unsupported(n, "a range with a missing end as a value");
+                };
+                t::ExprKind::Struct {
+                    fields: vec![
+                        ("start".to_string(), self.value(start)?),
+                        ("end".to_string(), self.value(end)?),
+                    ],
+                    base: None,
+                }
+            }
             K::CastExpr => {
                 let value = n.children().find(|c| !c.is_token()).unwrap();
                 t::ExprKind::Cast {
@@ -3162,6 +3270,176 @@ impl<'a> Emit<'a> {
             },
             name,
         })
+    }
+
+    /// `for pat in head { .. }` (`ops.for.iter`, `ops.for.place`): the
+    /// iterator, the loop's own local or the place of `&mut it`, stepped by
+    /// `let Some(pat) = Iterator::next(&mut it)` before each pass.
+    fn for_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let Some(pat_node) = n.children().find(|c| is_pattern(c.kind())) else {
+            return unsupported(n, "a `for` loop with no pattern");
+        };
+        let (Some(head_node), (_, Some(body), els)) =
+            (crate::check::first_expr(n), crate::check::loop_parts(n))
+        else {
+            return unsupported(n, "a `for` loop with no head or body");
+        };
+        self.for_loop(n, pat_node, head_node, ForBody::Written { body, els })
+    }
+
+    /// A `for` loop at `n`, whose children hold its `for` and `in` (by
+    /// which the typer kept the loop's iterator calls), of the pattern
+    /// `pat_node` and the head `head_node` (`ops.for.iter`); its body as
+    /// written, or one the caller built (a template's `$for`, which has no
+    /// `gives`, `else` or label).
+    pub(crate) fn for_loop(
+        &mut self,
+        n: Node<'a>,
+        pat_node: Node<'a>,
+        head_node: Node<'a>,
+        body: ForBody<'a>,
+    ) -> R<t::ExprKind> {
+        let (Some(for_tok), Some(in_tok)) = (n.child(K::For), n.child(K::In)) else {
+            return unsupported(n, "a `for` loop with no `for` or `in`");
+        };
+        let in_place = head_node.kind() == K::RefExpr && head_node.child(K::Mut).is_some();
+        let (head, iter) = if in_place {
+            let Some(inner) = head_node.children().find(|c| !c.is_token()) else {
+                return unsupported(head_node, "a borrow of nothing");
+            };
+            (self.expr(inner)?, None)
+        } else if head_node.kind() == K::RefExpr {
+            return unsupported(head_node, "a `for` loop over a lent collection");
+        } else {
+            let head = self.value(head_node)?;
+            let it = self.declare(for_tok, "it", head.ty, true);
+            (head, Some(it))
+        };
+        let iter_ty = head.ty;
+        let place = match iter {
+            Some(it) => self.node_expr(for_tok, iter_ty, t::ExprKind::Local(it)),
+            None => head.clone(),
+        };
+        // the step: `Iterator::next(&mut it)`, which the typer kept by the loop
+        let (sig, callee) = self.callee(n)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        let borrow = self.node_expr(
+            for_tok,
+            iter_ty,
+            t::ExprKind::Borrow {
+                mode: mode(Mode::Mut),
+                place: Box::new(place),
+            },
+        );
+        let item_ty = self.expr_ty(in_tok)?;
+        let next = self.node_expr(
+            in_tok,
+            item_ty,
+            t::ExprKind::Call {
+                callee,
+                args: vec![borrow],
+                needs,
+            },
+        );
+        let item = self.declare(in_tok, "item", item_ty, false);
+        let item_read = t::Expr {
+            node: t::NodeId(in_tok.index()),
+            ty: item_ty,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Use {
+                mode: t::UseMode::Move,
+                place: Box::new(self.node_expr(in_tok, item_ty, t::ExprKind::Local(item))),
+            },
+        };
+        let gives = match body {
+            ForBody::Written { .. } => self.loop_gives(n)?,
+            ForBody::Built(_) => vec![],
+        };
+        let pat = self.pattern(pat_node)?;
+        let step = t::Link::Let {
+            pat: t::Pat {
+                node: t::NodeId(pat_node.index()),
+                ty: item_ty,
+                kind: t::PatKind::Variant {
+                    variant: "Some".into(),
+                    fields: vec![pat],
+                },
+            },
+            value: item_read,
+        };
+        let within = self.for_within(n, pat_node)?;
+        let (body, els, else_entries) = match body {
+            ForBody::Written { body, els } => {
+                let body = self.loop_block(n, body)?;
+                let (els, else_entries) = self.loop_else(n, els)?;
+                (body, els, else_entries)
+            }
+            ForBody::Built(body) => (body, None, vec![]),
+        };
+        Ok(t::ExprKind::For {
+            label: None,
+            head: Box::new(head),
+            iter,
+            item,
+            next: Box::new(next),
+            step: Box::new(step),
+            gives,
+            body,
+            els,
+            else_entries,
+            within,
+        })
+    }
+
+    /// The `Iterator` members by which a `for` loop knows where its
+    /// iterator has been (`gen.std.iter.within`), which the typer kept by
+    /// the loop's pattern, `for` and `in`; and the names `# (st, w)`.
+    fn for_within(&mut self, n: Node<'a>, pat_node: Node<'a>) -> R<Option<Box<t::ForWithin>>> {
+        let (Some(for_tok), Some(in_tok)) = (n.child(K::For), n.child(K::In)) else {
+            return Ok(None);
+        };
+        let keyed = |k: Node<'_>| self.body.calls.contains_key(&k.index());
+        if !(keyed(pat_node) && keyed(for_tok) && keyed(in_tok)) {
+            return Ok(None);
+        }
+        let (_, within) = self.any_callee(pat_node)?;
+        let (_, start) = self.any_callee(for_tok)?;
+        let (_, step) = self.any_callee(in_tok)?;
+        // `# (st, w)`: proofs whose propositions the loop states
+        let mut names = n
+            .child(K::PermBinds)
+            .into_iter()
+            .flat_map(|b| b.children().filter(|t| t.kind() == K::Ident));
+        let name = |this: &mut Self, h: Option<Node<'a>>| {
+            h.map(|h| {
+                let hole = this.prop_hole(h);
+                this.proof_local(h, hole)
+            })
+        };
+        let (st, w) = (names.next(), names.next());
+        if let Some(extra) = names.next() {
+            return unsupported(extra, "a third name for a `for` loop's step");
+        }
+        let st = name(self, st);
+        let w = name(self, w);
+        Ok(Some(Box::new(t::ForWithin {
+            within,
+            start,
+            step,
+            st,
+            w,
+        })))
+    }
+
+    /// A proposition left for elaboration to state, at `n`.
+    fn prop_hole(&mut self, n: Node<'_>) -> t::Expr {
+        let ty = self.intern(t::Ty::Prop);
+        t::Expr {
+            node: t::NodeId(n.index()),
+            ty,
+            role: t::Role::Prop,
+            kind: t::ExprKind::Hole,
+        }
     }
 
     /// A loop's body, where its `break`s pass the entries of its `gives`.
@@ -5385,6 +5663,31 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
             let ret = e.code_ty(decl, unit)?;
             let kind = t::DeclKind::Fn(made_fn(Vec::new(), ret, Vec::new()));
             run.push(e.finish(own, f.file, f.node, kind));
+            // what a `$for` placed so far, followed by one more body
+            let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+            e.form = form();
+            let own = e.path(t::Macro::seq_path(&path));
+            let unit = e.intern(t::Ty::Tuple(Vec::new()));
+            let ret = e.code_ty(decl, unit)?;
+            let node = t::NodeId(f.node);
+            let locals: Vec<t::LocalDecl> = ["placed", "more"]
+                .iter()
+                .map(|name| t::LocalDecl {
+                    name: name.to_string(),
+                    ty: ret,
+                    mutable: false,
+                    node,
+                })
+                .collect();
+            let params = (0..2)
+                .map(|i| t::Param {
+                    local: t::LocalId(i),
+                    mode: t::Mode::Val,
+                    ty: ret,
+                })
+                .collect();
+            let kind = t::DeclKind::Fn(made_fn(params, ret, locals));
+            run.push(e.finish(own, f.file, f.node, kind));
         }
         Ok((run, shapes))
     };
@@ -5591,4 +5894,15 @@ fn returned(n: Node<'_>, out: &mut HashSet<u32>) {
             _ => returned(c, out),
         }
     }
+}
+
+/// The body of a `for` loop: as written, with its `else` block, or one the
+/// caller built (`for_loop`).
+pub(crate) enum ForBody<'a> {
+    Written {
+        body: Node<'a>,
+        els: Option<Node<'a>>,
+    },
+    /// built by a template's `$for`, in a macro's own code
+    Built(t::Block),
 }

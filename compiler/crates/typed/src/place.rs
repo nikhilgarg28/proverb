@@ -793,18 +793,48 @@ impl<'f> Placer<'f, '_> {
             }
             K::For {
                 label,
-                pat,
+                head,
                 iter,
+                item,
                 next,
+                step,
+                gives,
                 body,
+                els,
+                else_entries,
+                within,
             } => {
-                let iter = self.boxed(c, iter)?;
+                let head = self.boxed(c, head)?;
+                let iter = self.bind_opt(c, iter)?;
+                let item = self.bind(c, *item)?;
+                let next = self.boxed(c, next)?;
+                let step = match self.links(c, std::slice::from_ref(step.as_ref()))?.pop() {
+                    Some(step) => Box::new(step),
+                    None => return self.refuse("a loop with no step"),
+                };
+                let within = match within {
+                    Some(w) => Some(Box::new(ForWithin {
+                        within: self.callee(c, &w.within)?,
+                        start: self.callee(c, &w.start)?,
+                        step: self.callee(c, &w.step)?,
+                        st: self.bind_opt(c, &w.st)?,
+                        w: self.bind_opt(c, &w.w)?,
+                    })),
+                    None => None,
+                };
+                let gives = self.gives(c, gives)?;
                 K::For {
                     label: label.clone(),
-                    pat: self.pat(c, pat)?,
+                    head,
                     iter,
-                    next: self.callee(c, next)?,
+                    item,
+                    next,
+                    step,
+                    gives,
                     body: self.block(c, body)?,
+                    els: self.block_opt(c, els)?,
+                    else_entries: self.entries(c, else_entries)?,
+                    within,
                 }
             }
             K::Using {

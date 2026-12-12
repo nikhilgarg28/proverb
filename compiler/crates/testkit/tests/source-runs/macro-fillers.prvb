@@ -3,7 +3,8 @@
 // `$if` and `$match` is the macro's code, and runs; the bodies it chooses
 // are placed. `bump` places a statement or nothing, `choose` one arm,
 // `band` the first arm whose guard holds,
-// `tier` a branch of `$if .. else $if .. else`.
+// `tier` a branch of `$if .. else $if .. else`, `add_n` the body of
+// `$for` once per step of its loop.
 use std::macros::Expr;
 
 macro fn bump(a: Expr<u32>, on: bool) -> Expr<u32> {
@@ -20,6 +21,10 @@ macro fn band(k: u32) -> Expr<u32> {
 
 macro fn tier(a: Expr<u32>, n: u32) -> Expr<u32> {
     `$if n == 0u32 { $a } else $if n == 1u32 { 1u32 } else { 2u32 }`
+}
+
+macro fn add_n(a: Expr<u32>, n: u32) -> Expr<u32> {
+    `{ let mut v = $a; $for _i in 0u32..n { v = v + 1u32; } v }`
 }
 
 fn main() -> u32 {
@@ -46,6 +51,9 @@ fn main() -> u32 {
     }
     if band!(0u32) != 10u32 || band!(9u32) != 20u32 || band!(3u32) != 30u32 {
         return 8u32;
+    }
+    if add_n!(40u32, 3u32) != 43u32 || add_n!(5u32, 0u32) != 5u32 {
+        return 9u32;
     }
     43u32
 }

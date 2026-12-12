@@ -156,6 +156,12 @@ pub struct Env {
 
 /// The Core declaration a std language item names, if it binds one.
 impl Env {
+    /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
+    /// the standard library's power is known.
+    pub fn pow2_lemma(&self) -> Option<String> {
+        self.pow_fn.as_deref().map(pow2_lemma)
+    }
+
     /// The same view, all of it shared by its clones: a build extends a
     /// clone of the library's view with its own declarations, copying
     /// none of the library's ([`crate::layered`]).
@@ -1073,8 +1079,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
                 None if sig.intrinsic.is_some() && !sig.gives.is_empty() => {
-                    let (body, prims) =
-                        intrinsic_body(st, env.pow_fn.as_deref(), d.node, f, &mut sig)?;
+                    let (body, prims) = intrinsic_body(st, d.node, f, &mut sig)?;
                     (Some(body), Origins::default(), prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -1179,10 +1184,28 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if s.indices.iter().any(|i| !i.opaque) {
                 return unsupported(d.node, "a struct with indices");
             }
+            // A proof field's proposition reads its sibling fields: each
+            // a local of the declaration, after the indices, named as the
+            // field and standing for its snapshot (`core.check.unpack`).
+            let names: Vec<String> = s.locals.iter().map(|l| l.name.clone()).collect();
+            let local = |i: usize| t::LocalId(i as u32);
+            let indices: Vec<t::LocalId> =
+                (0..s.indices.len().min(names.len())).map(local).collect();
+            let siblings: Vec<t::LocalId> = (indices.len()..names.len()).map(local).collect();
             let fields = s
                 .fields
                 .iter()
-                .map(|f| Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?)))
+                .map(|f| {
+                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
+                        return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
+                    }
+                    let mut scope = logic::Scope::new(&indices, &siblings, &names);
+                    let (entry, perm) = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    if perm {
+                        return unsupported(d.node, "a permission field");
+                    }
+                    Ok((f.name.clone(), c::Ty::Logical { ty: entry.core(st) }))
+                })
                 .collect::<R<Vec<_>>>()?;
             let model = env.models.get(&name).map(|m| m.name.clone());
             Ok(Elaborated::Struct(c::StructDecl {
@@ -1923,9 +1946,11 @@ pub(crate) fn fill_definitions(
                         p.definitions.push(d);
                     }
                 }
-                // The power Core states shifts with: its recursion
-                // equations, from its equation, and the program names it
-                // (`Lang.pow`).
+                // The standard library's power (language item
+                // `logic.pow`): its recursion equations, from its equation,
+                // and from them `pow(2, n) = pow2(n)` ([`pow2_lemma`]), by
+                // which the search moves between the library's statements
+                // and Core's shifts, stated with the prelude's `pow2`.
                 if pow == Some(name.as_str()) {
                     let named = equation.then(|| pow_equations(&name)).and_then(|ds| {
                         ds.into_iter()
@@ -1943,11 +1968,6 @@ pub(crate) fn fill_definitions(
                     });
                     match named {
                         Some(ds) => {
-                            p.lang.pow = Some(c::LangPow {
-                                name: name.clone(),
-                                zero: ds[0].name.clone(),
-                                succ: ds[1].name.clone(),
-                            });
                             p.definitions.extend(ds);
                         }
                         None => failed.push((
@@ -2033,13 +2053,12 @@ pub(crate) fn fill_definitions(
     Ok(failed)
 }
 
-/// Why a logic fn is left out when the kernel does not admit it.
-/// The recursion equations of the power `f` (`Lang.pow`), by its equation
-/// `f.unfold`: `f.zero : forall b, f b 0 = 1`, by computation, and
-/// `f.succ : forall b e, f b (e + 1) = b * f b e`, where the body's
-/// recursive call is at `(e + 1) - 1` as a `Nat` (`Int.toNat` of
-/// `Int.subNatNat`), which is `e` by the prelude's `Int.toNat_subNatNat_add`.
-/// Each with its type and proof.
+/// The recursion equations of the power `f` (language item `logic.pow`),
+/// by its equation `f.unfold`: `f.zero : forall b, f b 0 = 1`, by
+/// computation, and `f.succ : forall b e, f b (e + 1) = b * f b e`, where
+/// the body's recursive call is at `(e + 1) - 1` as a `Nat` (`Int.toNat` of
+/// `Int.subNatNat`), which is `e` by the prelude's `Int.toNat_subNatNat_add`;
+/// then [`pow2_lemma`] from them. Each with its type and proof.
 fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
     use c::tree::{app, apps, c as k, eq, nat};
     let n = || k("Nat", &[]);
@@ -2107,6 +2126,42 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
             step,
         ],
     );
+    // `pow2_lemma`: `forall n, f 2 n = pow2 n` by recursion on `n`, from
+    // the two equations: `f 2 0 = 1`, which `pow2 0` computes to, and
+    // `f 2 (m + 1) = 2 * f 2 m = 2 * pow2 m`, which `pow2 (m + 1)` computes
+    // to.
+    let p2 = |e: c::TmTree| app(k("pow2", &[]), e);
+    let two = || nat(2);
+    let claim = |e: c::TmTree| eq(n(), pow(two(), e.clone()), p2(e));
+    let mul2 = |x: c::TmTree| apps(k("Nat.mul", &[]), [two(), x]);
+    // Under `m` (#1) and the claim at `m` (#0).
+    let step_body = apps(
+        k("lean.Eq.trans@1", &[]),
+        [
+            n(),
+            pow(two(), app(k("Nat.succ", &[]), b(1))),
+            mul2(pow(two(), b(1))),
+            mul2(p2(b(1))),
+            apps(k(&format!("{f}.succ"), &[]), [two(), b(1)]),
+            apps(
+                k("Eq.congrArg'", &[]),
+                [n(), n(), lam(mul2(b(0))), pow(two(), b(1)), p2(b(1)), b(0)],
+            ),
+        ],
+    );
+    let step = lam(c::TmTree::Lam {
+        domain: Box::new(claim(b(0))),
+        body: Box::new(step_body),
+    });
+    let by_recursion = lam(apps(
+        k("Nat.rec", &[0]),
+        [
+            lam(claim(b(0))),
+            app(k(&format!("{f}.zero"), &[]), two()),
+            step,
+            b(0),
+        ],
+    ));
     vec![
         (
             format!("{f}.zero"),
@@ -2118,7 +2173,17 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
             pi(pi(eq(n(), pow(b(1), se), times(b(1), b(0))))),
             lam(lam(succ)),
         ),
+        (pow2_lemma(f), pi(claim(b(0))), by_recursion),
     ]
+}
+
+/// The name of the theorem `forall n, pow(2, n) = pow2(n)` for the standard
+/// library's power `pow` (language item `logic.pow`), which elaboration
+/// proves from its recursion equations where the library defines it: the
+/// search's link between the library's statements, made with `pow`, and
+/// Core's shifts, stated with the prelude's `pow2`.
+pub fn pow2_lemma(pow: &str) -> String {
+    format!("{pow}.pow2")
 }
 
 fn not_admitted() -> Unsupported {
@@ -2255,13 +2320,12 @@ fn in_dependency_order(
 /// test), and their proof is a hole elaboration cannot fill yet.
 fn prim_sig(
     st: &mut Store,
-    pow: Option<&str>,
     op: t::PrimOp,
     ins: &[c::Ty],
     ret: &c::Ty,
 ) -> Option<(String, c::FnSig)> {
     let (key, i) = prim_op(op);
-    intrinsic_sig(st, pow, key, i, ins, ret)
+    intrinsic_sig(st, key, i, ins, ret)
 }
 
 /// `x as T` between integers (`ops.int.convert`): exact when every value
@@ -2270,16 +2334,9 @@ fn prim_sig(
 fn convert_sig(st: &mut Store, from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) = match intrinsic_sig(
-        st,
-        None,
-        "convert.proved",
-        mode(c::OpMode::Proved),
-        from,
-        to,
-    ) {
+    let (name, sig) = match intrinsic_sig(st, "convert.proved", mode(c::OpMode::Proved), from, to) {
         Some(x) => x,
-        None => intrinsic_sig(st, None, "convert", mode(c::OpMode::Wrapping), from, to)?,
+        None => intrinsic_sig(st, "convert", mode(c::OpMode::Wrapping), from, to)?,
     };
     // Named by the destination too: `$convert.u32.to.u8`.
     Some((format!("{name}.to.{}", c::print::ty(st, to)), sig))
@@ -2332,7 +2389,6 @@ fn prim_op(op: t::PrimOp) -> (&'static str, c::Intrinsic) {
 /// and the operand types, when Core admits it (`core.check.prim`).
 fn intrinsic_sig(
     st: &mut Store,
-    pow: Option<&str>,
     key: &str,
     i: c::Intrinsic,
     ins: &[c::Ty],
@@ -2355,7 +2411,7 @@ fn intrinsic_sig(
             name: "h".to_string(),
             mode: c::Mode::Val,
             ty: c::LogicalTy::Ty {
-                r#type: c::check::prim_bound(st, pow, i, &named, ret)?,
+                r#type: c::check::prim_bound(st, i, &named, ret)?,
             },
             perm: false,
             after: None,
@@ -3045,7 +3101,6 @@ impl Types<'_> {
 /// a bare operator's is (`$add.wrapping.u32.u32`).
 fn intrinsic_body(
     st: &mut Store,
-    pow: Option<&str>,
     node: t::NodeId,
     f: &t::FnDecl,
     sig: &mut c::FnSig,
@@ -3063,7 +3118,7 @@ fn intrinsic_body(
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
         return unsupported(node, "a primitive operation that returns a place");
     };
-    let Some((g, prim)) = intrinsic_sig(st, pow, key, i, &ins, ret) else {
+    let Some((g, prim)) = intrinsic_sig(st, key, i, &ins, ret) else {
         return unsupported(node, "a primitive operation of this signature");
     };
     if prim.needs.len() != sig.needs.len() {
@@ -3421,6 +3476,9 @@ enum Frame {
         /// `[(z, @False)]` for a loop no `break` leaves, so the code after
         /// it ends with `absurd z` (`core.check.absurd`); otherwise empty.
         exit_params: Vec<(String, c::LogicalTy)>,
+        /// What the loop carries round (`Carried`), and what it enters with.
+        params: Vec<(String, c::LogicalTy)>,
+        inits: Vec<c::LArg>,
         body: Closed,
     },
 }
@@ -3562,13 +3620,15 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     listed,
                     exit_listed,
                     exit_params,
+                    params,
+                    inits,
                     body: (b, bchain),
                 } => (
                     c::Stmt::Loop {
                         l,
                         listed,
-                        params: vec![],
-                        inits: vec![],
+                        params,
+                        inits,
                         exit_listed,
                         exit_params,
                         body: Box::new(b),
@@ -3651,6 +3711,59 @@ struct LoopCx {
     /// (`ops.loop.gives`), lowered at each exit so that each reads the
     /// current values there.
     gives: Vec<t::TermId>,
+    /// What each `continue` passes as the loop's carried terms
+    /// (`Carried`): the origin and the pass's `within` proof, once the
+    /// pass has made it.
+    carry: Vec<String>,
+}
+
+/// A `for` loop's parts (`t::ExprKind::For`).
+struct ForLoop<'e> {
+    label: &'e Option<String>,
+    head: &'e t::Expr,
+    iter: Option<t::LocalId>,
+    item: t::LocalId,
+    next: &'e t::Expr,
+    step: &'e t::Link,
+    gives: &'e [t::LoopGive],
+    body: &'e t::Block,
+    els: Option<&'e t::Block>,
+    else_entries: &'e [t::Entry],
+    within: Option<&'e t::ForWithin>,
+}
+
+/// What each pass of a `for` loop needs to make its `within` proof: the
+/// iterator's local, the loop's origin parameter it₁, `within`,
+/// `within_step`, the name of the iterator's value at the head, the
+/// carried proof's name and the user's name for the step.
+struct PassFacts {
+    it: String,
+    origin: String,
+    within: c::TmTree,
+    step: c::TmTree,
+    head: String,
+    param: String,
+    st: Option<t::LocalId>,
+}
+
+/// What a `for` loop carries from one pass to the next
+/// (`gen.std.iter.within`): its origin it₁, a parameter `origin` of the
+/// model type `model_ty` that every pass passes on unchanged, and a proof
+/// `param` of `within(it₁, it)`, `it` the model of the local `local`'s
+/// value at the head, which the head names `head`. The loop enters with
+/// `origin_init` and `init`; each `continue` passes the origin and its
+/// pass's proof (`LoopCx::carry`).
+struct Carried {
+    origin: String,
+    model_ty: c::TmTree,
+    origin_init: c::TmTree,
+    param: String,
+    within: c::TmTree,
+    local: String,
+    head: String,
+    node: t::NodeId,
+    ty: t::TyId,
+    init: c::TmTree,
 }
 
 /// How an arm ends when its code does not.
@@ -3678,6 +3791,9 @@ struct Body<'a> {
     /// do not: each path that reaches it with one whole drops it there
     /// (`values.open.join`, owner decision 2026-12-09).
     doomed: BTreeMap<String, Vec<String>>,
+    /// The depth each match being lowered ends to: an arm reached on one
+    /// path ends the binders of the arms reached on more than one too.
+    match_depths: Vec<usize>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
     /// The static each string literal of the body is (`text.lit.str`).
@@ -3743,6 +3859,20 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
 /// name does.
 fn is_temp(x: &str) -> bool {
     x.starts_with('$')
+}
+
+/// The local a place of fields is in, with the fields from it outward
+/// put in `out`; `None` for any other place.
+fn field_path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
+    match p {
+        c::Place::Loc { x } => Some(x),
+        c::Place::Field { p, f } => {
+            let x = field_path(p, out)?;
+            out.push(f);
+            Some(x)
+        }
+        _ => None,
+    }
 }
 
 fn root(p: &c::Place) -> Option<&str> {
@@ -3830,6 +3960,7 @@ impl<'a> Body<'a> {
             owned,
             scope,
             doomed: BTreeMap::new(),
+            match_depths: Vec::new(),
             prims: BTreeMap::new(),
             literals: Vec::new(),
             contract: contract_locals(tys.d, f),
@@ -4463,19 +4594,8 @@ impl<'a> Body<'a> {
     /// `unpack` where it is whole. Anything else the move breaks, Core
     /// rejects; the flow then only stops tracking the local.
     fn moved(&mut self, node: t::NodeId, p: &c::Place) -> R<()> {
-        fn path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
-            match p {
-                c::Place::Loc { x } => Some(x),
-                c::Place::Field { p, f } => {
-                    let x = path(p, out)?;
-                    out.push(f);
-                    Some(x)
-                }
-                _ => None,
-            }
-        }
         let mut fs = Vec::new();
-        let Some(x) = path(p, &mut fs).map(str::to_string) else {
+        let Some(x) = field_path(p, &mut fs).map(str::to_string) else {
             return unsupported(node, "moving out of this place");
         };
         let Some((last, inner)) = fs.split_last() else {
@@ -4483,7 +4603,11 @@ impl<'a> Body<'a> {
             self.seg.flow.open.remove(&x);
             return Ok(());
         };
-        if !self.owned.contains_key(&x) {
+        // an owned local, or a place lent to the body (a `&mut`
+        // parameter) the flow tracks
+        let tracked =
+            |fx: &Self| fx.seg.flow.whole.contains(&x) || fx.seg.flow.open.contains_key(&x);
+        if !self.owned.contains_key(&x) && !tracked(self) {
             return Ok(());
         }
         let mut at = c::Place::Loc { x: x.clone() };
@@ -4514,6 +4638,45 @@ impl<'a> Body<'a> {
             self.push(Frame::Unpack { p });
         }
         Ok(())
+    }
+
+    /// Open `p` (`values.open`): `unpack` it and each enclosing field
+    /// that is whole, recording them open, every field of `p` whole. A
+    /// place the flow does not track is only unpacked.
+    fn open_place(&mut self, p: &c::Place) {
+        let mut fs = Vec::new();
+        let x = field_path(p, &mut fs).map(str::to_string);
+        let Some(x) =
+            x.filter(|x| self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
+        else {
+            self.push(Frame::Unpack { p: p.clone() });
+            return;
+        };
+        let mut at = c::Place::Loc { x: x.clone() };
+        let mut unpacks = Vec::new();
+        if self.seg.flow.whole.remove(&x) {
+            self.seg.flow.open.insert(x.clone(), Opened::new());
+            unpacks.push(at.clone());
+        }
+        let mut open = self.seg.flow.open.get_mut(&x).expect("open");
+        for f in fs {
+            at = c::Place::Field {
+                p: Box::new(at),
+                f: f.to_string(),
+            };
+            let part = open.entry(f.to_string()).or_insert_with(|| {
+                unpacks.push(at.clone());
+                Part::Open(Opened::new())
+            });
+            match part {
+                Part::Open(next) => open = next,
+                // Core rejects opening what was moved out
+                Part::Moved => break,
+            }
+        }
+        for q in unpacks {
+            self.push(Frame::Unpack { p: q });
+        }
     }
 
     /// The drop of an enum value in `p` (`elab.table`, RFC 0034): a `case`
@@ -4922,6 +5085,34 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
+            K::For {
+                label,
+                head,
+                iter,
+                item,
+                next,
+                step,
+                gives,
+                body,
+                els,
+                else_entries,
+                within,
+            } => self.for_loop(
+                ForLoop {
+                    label,
+                    head,
+                    iter: *iter,
+                    item: *item,
+                    next,
+                    step,
+                    gives,
+                    body,
+                    els: els.as_ref(),
+                    else_entries,
+                    within: within.as_deref(),
+                },
+                dest,
+            ),
             K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
@@ -5115,7 +5306,15 @@ impl<'a> Body<'a> {
         self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
-        self.end_with(c::Stmt::Continue { l, args: vec![] }, vec![]);
+        let args = self.loops[i]
+            .carry
+            .clone()
+            .into_iter()
+            .map(|x| c::LArg::Term {
+                t: self.id(&c::TmTree::Var { x }),
+            })
+            .collect();
+        self.end_with(c::Stmt::Continue { l, args }, vec![]);
         Ok(())
     }
 
@@ -5210,6 +5409,12 @@ impl<'a> Body<'a> {
         {
             return self.if_matches(scrutinee, pat, guard.as_deref(), then, els, name, dest);
         }
+        if name.is_none()
+            && let Some(split) = short_circuit(cond, then, els)
+        {
+            let (first, then, els) = split;
+            return self.if_(first, &then, els.as_ref(), None, dest);
+        }
         let o = self.operand(cond)?;
         if self.ended() {
             return Ok(());
@@ -5298,11 +5503,211 @@ impl<'a> Body<'a> {
     /// A loop whose body `body` builds, on the path of the loop's own:
     /// the locals whole at its head are found by running it again until
     /// the arrivals agree with what it assumed.
+    /// `for x in e { b }` is `let mut it = e;` then a loop whose every pass
+    /// calls `it.next()` and runs `b` when it gives `Some(x)` (`ops.for.iter`);
+    /// the place form `&mut it` steps `it` itself (`ops.for.place`). The loop
+    /// knows where `it` has been from where it started: `within(it₁, it)`,
+    /// made by `within_start(it₁)` before the loop and carried round, each
+    /// pass making the next by `within_step` after its call of `next`
+    /// (`gen.std.iter.within`).
+    fn for_loop(&mut self, f: ForLoop<'_>, dest: Dest) -> R<()> {
+        let depth = self.seg.flow.scope.len();
+        let (node, ty) = (f.head.node, f.head.ty);
+        let it = match f.iter {
+            Some(it) => {
+                let x = self.local(it);
+                let core_ty = self.tys.ty(self.st, node, ty)?;
+                self.declare(x.clone(), core_ty);
+                self.expr_into(f.head, Dest::Place(c::Place::Loc { x: x.clone() }, node))?;
+                if self.ended() {
+                    return Ok(());
+                }
+                Some(x)
+            }
+            None => match self.place(f.head)? {
+                c::Place::Loc { x } => Some(x),
+                _ => None,
+            },
+        };
+        // it₁, `within(it₁, it₁)` and the functions the passes apply
+        let mut facts = None;
+        let mut carried = None;
+        if let Some(wi) = f.within {
+            let Some(it) = &it else {
+                return unsupported(node, "a `for` loop stepping a place that is not a local");
+            };
+            // a run-time body is in no trait member's signature
+            let within = self.tys.member_fn(node, &wi.within, None)?;
+            let start = self.tys.member_fn(node, &wi.start, None)?;
+            let step = self.tys.member_fn(node, &wi.step, None)?;
+            let model_ty = self.tys.model_type(node, ty)?;
+            // it₁: the model of the iterator's value before the loop, which
+            // the loop takes as a parameter that each pass passes on, so
+            // that every pass's `within` speaks of the same origin
+            let now = self.now(it);
+            let entry = self.tys.model_at(node, ty, now)?;
+            let now = self.now(it);
+            let entry_again = self.tys.model_at(node, ty, now)?;
+            let w0 = self.fresh("within");
+            self.let_fact(
+                w0.clone(),
+                &c::tree::apps(within.clone(), vec![entry.clone(), entry]),
+                &c::tree::apps(start, vec![entry_again]),
+            );
+            let now = self.now(it);
+            let origin_init = self.tys.model_at(node, ty, now)?;
+            let origin = self.fresh("origin");
+            // the iterator's value at the loop's head, which each pass
+            // steps from
+            let head = self.fresh("v");
+            let param = match wi.w {
+                Some(w) => {
+                    if !self.contract.contains(&w) {
+                        self.contract.push(w);
+                    }
+                    self.local(w)
+                }
+                None => self.fresh("within"),
+            };
+            if let Some(st) = wi.st
+                && !self.contract.contains(&st)
+            {
+                self.contract.push(st);
+            }
+            carried = Some(Carried {
+                origin: origin.clone(),
+                model_ty,
+                origin_init,
+                param: param.clone(),
+                within: within.clone(),
+                local: it.clone(),
+                head: head.clone(),
+                node,
+                ty,
+                init: c::TmTree::Var { x: w0 },
+            });
+            facts = Some(PassFacts {
+                it: it.clone(),
+                origin,
+                within,
+                step,
+                head,
+                param,
+                st: wi.st,
+            });
+        }
+        let into = if f.els.is_some() {
+            dest.clone()
+        } else {
+            Dest::Discard
+        };
+        self.loop_carrying(f.label, into, f.gives, carried, |fx, i| {
+            fx.for_pass(&f, facts.as_ref(), i)
+        })?;
+        if f.els.is_none() {
+            self.unit_into(dest);
+        }
+        if !self.ended() {
+            self.end_to(depth)?;
+        }
+        Ok(())
+    }
+
+    /// One pass of a `for` loop: it₀, `item = it.next()` with the step its
+    /// `gives` proves, `within(it₁, it)` by `within_step`, then the body on
+    /// `Some(x)` and the `else` block on `None`.
+    fn for_pass(&mut self, f: &ForLoop<'_>, facts: Option<&PassFacts>, i: usize) -> R<()> {
+        let (node, ty) = (f.head.node, f.head.ty);
+        // it₀: the iterator's value at the head, which the head names
+        let before = match facts {
+            Some(p) => {
+                let at = c::TmTree::Var { x: p.head.clone() };
+                Some(self.tys.model_at(node, ty, at)?)
+            }
+            None => None,
+        };
+        let x = self.local(f.item);
+        let item_ty = self.tys.ty(self.st, f.next.node, f.next.ty)?;
+        self.declare(x.clone(), item_ty);
+        let mut rv = self.rval(f.next)?;
+        let mut step_proof = None;
+        if let c::RVal::Call { binds, .. } = &mut rv {
+            if let (Some(st), Some(b)) = (facts.and_then(|p| p.st), binds.first_mut()) {
+                *b = self.names[st.0 as usize].clone();
+            }
+            step_proof = binds.first().cloned();
+        }
+        self.write_at(f.next.node, c::Place::Loc { x: x.clone() }, rv);
+        if self.ended() {
+            return Ok(());
+        }
+        if let (Some(p), Some(before)) = (facts, before) {
+            let Some(st) = step_proof else {
+                return unsupported(f.next.node, "an iterator whose `next` gives no step");
+            };
+            let now = self.now(&p.it);
+            let after = self.tys.model_at(node, ty, now)?;
+            let now = self.now(&p.it);
+            let after_again = self.tys.model_at(node, ty, now)?;
+            let now = self.now(&x);
+            let item = self.tys.model_at(f.next.node, f.next.ty, now)?;
+            let w = self.fresh("within");
+            let origin = c::TmTree::Var {
+                x: p.origin.clone(),
+            };
+            self.let_fact(
+                w.clone(),
+                &c::tree::apps(p.within.clone(), vec![origin.clone(), after]),
+                &c::tree::apps(
+                    p.step.clone(),
+                    vec![
+                        origin,
+                        before,
+                        item,
+                        after_again,
+                        c::TmTree::Var { x: p.param.clone() },
+                        c::TmTree::Var { x: st },
+                    ],
+                ),
+            );
+            self.loops[i].carry = vec![p.origin.clone(), w];
+        }
+        let ce = ChainEnd::While {
+            body: f.body,
+            i,
+            name: None,
+            els: f.els,
+            else_entries: f.else_entries,
+        };
+        self.chain(std::slice::from_ref(f.step), &ce, &mut vec![])
+    }
+
+    /// A term for the value `x` holds here, which the checker reads.
+    fn now(&mut self, x: &str) -> c::TmTree {
+        let id = self.next_id;
+        self.next_id += 1;
+        c::TmTree::Now {
+            id,
+            x: x.to_string(),
+        }
+    }
+
     fn loop_(
         &mut self,
         label: &Option<String>,
         dest: Dest,
         gives: &[t::LoopGive],
+        body: impl Fn(&mut Self, usize) -> R<()>,
+    ) -> R<()> {
+        self.loop_carrying(label, dest, gives, None, body)
+    }
+
+    fn loop_carrying(
+        &mut self,
+        label: &Option<String>,
+        dest: Dest,
+        gives: &[t::LoopGive],
+        carried: Option<Carried>,
         body: impl Fn(&mut Self, usize) -> R<()>,
     ) -> R<()> {
         // what the loop gives: its exit's parameters, which the code after
@@ -5341,6 +5746,7 @@ impl<'a> Body<'a> {
                 conts: vec![],
                 breaks: vec![],
                 gives: gives_terms.clone(),
+                carry: vec![],
             });
             let i = self.loops.len() - 1;
             let child = Seg::new(head.clone());
@@ -5359,11 +5765,16 @@ impl<'a> Body<'a> {
             head = next;
         };
         self.seg.written.extend(written.iter().cloned());
+        // the carried iterator's value at the head has the name its
+        // passes already use
         let listed: Vec<(String, String)> = base
             .scope
             .iter()
             .filter(|x| head.whole.contains(*x) && written.contains(*x))
-            .map(|x| (x.clone(), self.fresh("v")))
+            .map(|x| match &carried {
+                Some(cr) if *x == cr.local => (x.clone(), cr.head.clone()),
+                _ => (x.clone(), self.fresh("v")),
+            })
             .collect();
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written);
         // No `break` leaves the loop, so its exit takes a proof of `False`
@@ -5383,11 +5794,41 @@ impl<'a> Body<'a> {
                 (x, c::LogicalTy::Ty { r#type })
             })
             .collect();
+        // the carried proof's proposition, at the head's value of its local
+        // the origin, then `within(origin, it)` at the head's value of the
+        // iterator
+        let (params, inits) = match carried {
+            Some(cr) => {
+                if !listed.iter().any(|(x, _)| *x == cr.local) {
+                    return unsupported(cr.node, "a loop that does not step its iterator");
+                }
+                let m = self
+                    .tys
+                    .model_at(cr.node, cr.ty, c::TmTree::Var { x: cr.head })?;
+                let origin = c::TmTree::Var {
+                    x: cr.origin.clone(),
+                };
+                let within = self.id(&c::tree::apps(cr.within, vec![origin, m]));
+                let model_ty = self.id(&cr.model_ty);
+                let origin_init = self.id(&cr.origin_init);
+                let init = self.id(&cr.init);
+                (
+                    vec![
+                        (cr.origin, c::LogicalTy::Ty { r#type: model_ty }),
+                        (cr.param, c::LogicalTy::Ty { r#type: within }),
+                    ],
+                    vec![c::LArg::Term { t: origin_init }, c::LArg::Term { t: init }],
+                )
+            }
+            None => (vec![], vec![]),
+        };
         self.push(Frame::Loop {
             l,
             listed,
             exit_listed,
             exit_params,
+            params,
+            inits,
             body: stmt,
         });
         self.seg.flow = flow;
@@ -5661,17 +6102,19 @@ impl<'a> Body<'a> {
                 self.place(base)
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
-            // `a[i]` of a built-in array: the element place, its bound a
-            // hole the checker fills from the facts in scope
-            // (`core.check.element`). A slice's length waits on the model
-            // of sequences.
+            // `a[i]` of a built-in array or slice: the element place, its
+            // bound a hole the checker fills from the facts in scope
+            // (`core.check.element`).
             K::Index {
                 base,
                 index,
                 via: None,
             } => {
-                if !matches!(self.tys.d.ty(base.ty), t::Ty::Array { .. }) {
-                    return unsupported(e.node, "an index into a slice");
+                if !matches!(
+                    self.tys.d.ty(base.ty),
+                    t::Ty::Array { .. } | t::Ty::Slice(_)
+                ) {
+                    return unsupported(e.node, "an index into this type");
                 }
                 let p = self.place(base)?;
                 let index = self.operand(index)?;
@@ -5839,6 +6282,24 @@ impl<'a> Body<'a> {
                 }
                 let mut indices = indices;
                 let own_indices = indices.split_off(m.trait_indices);
+                // a call that selects a (non-generic) implementation calls
+                // its own fn, and so sees its signature as it wrote it
+                // (`gen.trait.contract.restate`)
+                if let Some(t::ImplRef::Impl { path, args, .. }) = callee.impls.first()
+                    && args.is_empty()
+                    && let Some(f) = self
+                        .tys
+                        .env
+                        .impl_members
+                        .get(self.tys.d.path_of(*path))
+                        .and_then(|ms| ms.get(&m.name))
+                {
+                    return Ok(c::Target {
+                        callee: c::Callee::Fn { g: f.clone() },
+                        types: own.to_vec(),
+                        indices: own_indices,
+                    });
+                }
                 c::Target {
                     callee: c::Callee::Member {
                         r#trait: m.r#trait.clone(),
@@ -5946,6 +6407,14 @@ impl<'a> Body<'a> {
                         None => {
                             return unsupported(node, "a permission the caller does not hold");
                         }
+                    }
+                }
+                // the unit permission holds nothing: its value
+                t::Entry::Perm { ty, .. }
+                    if matches!(self.tys.d.ty(*ty), t::Ty::Tuple(parts) if parts.is_empty()) =>
+                {
+                    c::LArg::Term {
+                        t: c::kernel::c(self.st, "PUnit.unit", &[1]),
                     }
                 }
                 t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
@@ -6212,8 +6681,7 @@ impl<'a> Body<'a> {
             K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
                 let ret = self.ty(e)?;
-                let Some(prim) = prim_sig(self.st, self.tys.env.pow_fn.as_deref(), *op, &ins, &ret)
-                else {
+                let Some(prim) = prim_sig(self.st, *op, &ins, &ret) else {
                     return unsupported(e.node, "this operator on these operands");
                 };
                 self.prim_call(prim, args, proof.as_deref())?
@@ -6233,7 +6701,6 @@ impl<'a> Body<'a> {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
-            K::For { .. } => return unsupported(e.node, "a `for` loop"),
             K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
             K::Index { .. } | K::IndexRange { .. } => {
@@ -6564,11 +7031,23 @@ impl<'a> Body<'a> {
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let mut exits = vec![];
+        // The binders of an arm reached on more than one path, declared
+        // inside the match: every arm ends them before the code after it.
+        let mut shared = vec![];
         for (i, a) in arms.iter().enumerate() {
-            if leaves[i] > 1 {
+            // an arm whose code is a literal or a local is copied at each
+            // path that reaches it, so each copy keeps that path's facts
+            // (as `short_circuit` copies such an arm)
+            let copied = a.guard.is_none()
+                && a.name.is_none()
+                && matches!(a.code, ArmCode::Expr(e) if plain_expr(e));
+            if leaves[i] > 1 && !copied {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
                     let ty = self.tys.ty(self.st, a.node, self.f_local_ty(x))?;
-                    self.declare(self.local(x), ty);
+                    let x = self.local(x);
+                    self.owned.insert(x.clone(), ty.clone());
+                    self.seg.flow.scope.push(x.clone());
+                    shared.push((x, ty));
                 }
                 exits.push(ArmExit::Join(self.fresh("j")));
             } else {
@@ -6577,7 +7056,8 @@ impl<'a> Body<'a> {
         }
         let inner = self.seg.flow.clone();
         let inner_depth = inner.scope.len();
-        let ((rest, written), ends) = self.with_drops(&end, &base.scope, |fx| {
+        self.match_depths.push(depth);
+        let r = self.with_drops(&end, &base.scope, |fx| {
             let mut arrivals = vec![];
             let mut written = BTreeSet::new();
 
@@ -6651,7 +7131,16 @@ impl<'a> Body<'a> {
                 .map(|(_, f)| f.clone())
                 .collect();
             Ok(((rest, written), ends))
-        })?;
+        });
+        self.match_depths.pop();
+        let ((mut rest, written), ends) = r?;
+        for (x, ty) in shared.into_iter().rev() {
+            rest.0 = c::Stmt::Var {
+                x,
+                ty,
+                rest: Box::new(rest.0),
+            };
+        }
         self.seg.written.extend(written.iter().cloned());
         self.seg.flow = inner;
         if ends.is_empty() {
@@ -7245,7 +7734,7 @@ impl<'a> Body<'a> {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
                         let Some((g, sig)) =
-                            prim_sig(self.st, None, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
+                            prim_sig(self.st, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
                         else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
@@ -7338,17 +7827,22 @@ impl<'a> Body<'a> {
                             })
                             .is_ok_and(|sub| {
                                 sub.iter().any(|r| {
-                                    r.cols
+                                    r.binds
                                         .iter()
-                                        .any(|c| binds.iter().any(|b| mentions(&c.place, b)))
-                                        || r.binds
-                                            .iter()
-                                            .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
+                                        .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
                                 })
                             });
                     plans.push((v, *n, binds, read));
                 }
                 let every = by_value && plans.iter().any(|p| p.3) && !self.plain(&ty);
+                // Where no arm moves the value, a case on its place tests it
+                // and keeps it whole for what the arms bind
+                // (`core.check.case`).
+                let operand = if by_value && !plans.iter().any(|p| p.3) {
+                    None
+                } else {
+                    operand
+                };
                 for (v, n, mut binds, read) in plans {
                     let moving = read || every;
                     let sub = if moving {
@@ -7474,9 +7968,7 @@ impl<'a> Body<'a> {
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
             } else if *how == Binding::Value {
-                if let c::Place::Loc { x } = place {
-                    self.seg.flow.whole.remove(x);
-                }
+                self.moved(arm.node, place)?;
                 c::Operand::Move { p: place.clone() }
             } else {
                 return unsupported(arm.node, "moving a value out of a matched place");
@@ -7502,7 +7994,8 @@ impl<'a> Body<'a> {
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
             match &exits[row.arm] {
                 ArmExit::Inline => {
-                    fx.arm_code(&arm.code, depth, depth, end, dest, arrivals)?;
+                    let outer = fx.match_depths.last().copied().unwrap_or(depth);
+                    fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
                 }
                 ArmExit::Join(j) => {
                     if !fx.ended() {
@@ -7621,7 +8114,7 @@ impl<'a> Body<'a> {
             }
             self.push(Frame::Destruct { p });
         } else {
-            self.push(Frame::Unpack { p });
+            self.open_place(&p);
         }
         self.at = at;
         Ok(())
@@ -8061,4 +8554,77 @@ fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
     }
     go(p, &mut out);
     out
+}
+
+/// `if a && b {T} else {E}` as `if a { if b {T} else {E} } else {E}`, and
+/// `if a || b {T} else {E}` as `if a {T} else { if b {T} else {E} }`, so
+/// each arm is reached by branches that give it the operands' facts
+/// (`logic.facts.flow`) instead of a joined Bool that forgets them. The arm
+/// reached twice is copied, so this applies only when that arm is a
+/// literal, a local or nothing.
+fn short_circuit<'e>(
+    cond: &'e t::Expr,
+    then: &t::Block,
+    els: Option<&t::Expr>,
+) -> Option<(&'e t::Expr, t::Block, Option<t::Expr>)> {
+    let t::ExprKind::If {
+        cond: first,
+        then: inner_then,
+        els: Some(inner_els),
+        name: None,
+    } = &cond.kind
+    else {
+        return None;
+    };
+    let lit = |e: &t::Expr| match &e.kind {
+        t::ExprKind::Lit(t::Lit::Bool(v)) => Some(*v),
+        _ => None,
+    };
+    fn only(b: &t::Block) -> Option<&t::Expr> {
+        match (&b.stmts[..], &b.tail) {
+            ([], Some(e)) => Some(e.as_ref()),
+            _ => None,
+        }
+    }
+    let nested = |second: &t::Expr| t::Expr {
+        node: cond.node,
+        ty: then.ty,
+        role: t::Role::Runtime,
+        kind: t::ExprKind::If {
+            cond: Box::new(second.clone()),
+            then: then.clone(),
+            els: els.map(|e| Box::new(e.clone())),
+            name: None,
+        },
+    };
+    let second = only(inner_then)?;
+    if lit(inner_els) == Some(false) && els.is_none_or(plain_expr) {
+        // `a && b`
+        let e = nested(second);
+        let block = t::Block {
+            node: then.node,
+            ty: then.ty,
+            stmts: vec![],
+            tail: Some(Box::new(e)),
+        };
+        return Some((first, block, els.cloned()));
+    }
+    if lit(second) == Some(true)
+        && then.stmts.is_empty()
+        && then.tail.as_deref().is_none_or(plain_expr)
+    {
+        // `a || b`
+        return Some((first, then.clone(), Some(nested(inner_els))));
+    }
+    None
+}
+
+/// Code that is a literal, a local or nothing: copied, it adds no work.
+fn plain_expr(e: &t::Expr) -> bool {
+    match &e.kind {
+        t::ExprKind::Lit(_) | t::ExprKind::Local(_) => true,
+        t::ExprKind::Use { place, .. } => matches!(place.kind, t::ExprKind::Local(_)),
+        t::ExprKind::Block(b) => b.stmts.is_empty() && b.tail.as_deref().is_none_or(plain_expr),
+        _ => false,
+    }
 }

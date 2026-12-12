@@ -58,16 +58,23 @@ def toy : Logic String LTy where
     | t, .range lo hi => t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
     | t, .payload v => t ++ "@" ++ v
     | t, .any => t ++ "@any"
-  withPart t _ v := t ++ "{" ++ v ++ "}"
-  len t := "len " ++ t
+  withPart _ t j g := t ++ "{" ++ g (match j with
+    | .field f => t ++ "." ++ f
+    | .elem i => t ++ "[" ++ i ++ "]"
+    | _ => t) ++ "}"
+  len _ t := "len " ++ t
+  count _ t := "len " ++ t
   lenOf
     | .lit n => toString n
     | .param n => n
+  elem _ t i _ := t ++ "[" ++ i ++ "]"
+  range _ t lo hi _ := t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
+  indexFits _ t := t ++ " fits"
   struct _ fs := "{" ++ ", ".intercalate (fs.map fun f => f.1 ++ " = " ++ f.2) ++ "}"
   variant _ v ts := v ++ "(" ++ ", ".intercalate ts ++ ")"
   tuple _ ts := "(" ++ ", ".intercalate ts ++ ")"
-  array ts := "[" ++ ", ".intercalate ts ++ "]"
-  repeated t n := "[" ++ t ++ "; " ++ toString n ++ "]"
+  array _ ts := "[" ++ ", ".intercalate ts ++ "]"
+  repeated _ t n := "[" ++ t ++ "; " ++ toString n ++ "]"
   isVariant t v := .prop (t ++ " is " ++ v)
   variantEq _ t v _ := .prop (t ++ " is " ++ v)
   falseProp := .prop "false"

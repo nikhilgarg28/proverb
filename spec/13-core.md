@@ -533,8 +533,10 @@ changes only by [core.check.call.part](#checking-statements).
 
 r[core.check.len]
 `len(&p)` is a primitive for `p` of type `[T]` or `str`, and its result's
-content is the length of `p`'s content. The length of an array is its type's
-`n`.
+content is the length of `p`'s content. A slice's content carries the proof
+that its length fits `usize` ([types.slice](02-types.md)), so that length
+is a `usize` value; a range's length is at most its upper bound, which is
+an unsigned value and so fits. The length of an array is its type's `n`.
 
 r[core.check.hold]
 `hold x = M p apart (us)` needs `p` whole and not used against a hold in
@@ -770,7 +772,8 @@ exact. A comparison's result's value is its decider applied to the
 operands' models, a `Bool` that is `true` exactly when the comparison
 holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
-`bool` is `Bool.not` of its operand, so each arm of a `case` on the result
+`bool` is `Bool.not` of its operand, and `&`, `|` and `^` on `bool` are
+`Bool.and`, `Bool.or` and the prelude's `Bool.xor` of theirs, so each arm of a `case` on the result
 knows the comparison's outcome; the prelude's reflection lemmas turn such a
 fact into the comparison or its negation. The prelude's lemmas are checked
 definitions like any other: some are written as terms, and others are

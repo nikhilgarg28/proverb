@@ -428,6 +428,12 @@ impl<'a> Emit<'a> {
                 kind
             }
             K::StructExpr => self.logic_struct(n)?,
+            K::TupleExpr => t::ExprKind::Tuple(
+                n.children()
+                    .filter(|c| !c.is_token())
+                    .map(|c| self.term(c))
+                    .collect::<R<Vec<_>>>()?,
+            ),
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
             K::MatchesExpr => self.matches_form(n)?,
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
@@ -909,9 +915,9 @@ impl<'a> Emit<'a> {
                     indices: Vec::new(),
                 }
             }
-            // a tuple's model is the tuple of its components' models
-            // (`types.logical.model.structural`)
-            Kind::Tuple(l) if !self.view.list(l).is_empty() => {
+            // a tuple's model is the tuple of its components' models, and
+            // `()` is its own (`types.logical.model.structural`)
+            Kind::Tuple(l) => {
                 let parts = self.view.list(l).to_vec();
                 let mut models = Vec::with_capacity(parts.len());
                 for p in parts {

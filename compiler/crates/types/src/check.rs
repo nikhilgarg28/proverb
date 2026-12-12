@@ -28,6 +28,9 @@ use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 
+/// The largest tuple std gives comparison impls (gen.std.tuple-impl).
+const MAX_COMPARABLE_TUPLE: usize = 12;
+
 /// A literal's suffix.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Suffix {
@@ -215,7 +218,7 @@ struct LoopCx<'r> {
 
 /// The parts of a loop after its head: its `gives`, its body and the
 /// `else` block of `while` or `for` (`ops.loop.gives`).
-fn loop_parts(n: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>, Option<Node<'_>>) {
+pub(crate) fn loop_parts(n: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>, Option<Node<'_>>) {
     let gives = n.child(K::Gives);
     let blocks: Vec<Node<'_>> = match n.kind() {
         K::WhileExpr => n
@@ -518,6 +521,8 @@ struct Fcx<'c, 'r> {
     macro_calls: Vec<u32>,
     /// checking the call of `f(..) # (..)`, which records its target
     contract_call: bool,
+    /// the iterator the `for` loop being checked steps (`ops.for.iter`)
+    for_iterator: Option<Ty>,
     /// the tails `v # (p)` of loops' `else` blocks about to be checked,
     /// with the loop's `gives` (`ops.loop.gives`)
     exit_tails: Vec<(u32, Option<Node<'r>>)>,
@@ -651,7 +656,7 @@ pub(super) fn binders(p: Node<'_>, out: &mut Vec<u32>) {
     }
 }
 
-fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
+pub(crate) fn first_expr(n: Node<'_>) -> Option<Node<'_>> {
     n.children().find(|c| is_expr(c.kind()))
 }
 
@@ -756,6 +761,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             calls: Vec::new(),
             macro_calls: Vec::new(),
             contract_call: false,
+            for_iterator: None,
             exit_tails: Vec::new(),
             call_input_indices: FastMap::default(),
             lends: FastMap::default(),
@@ -3123,6 +3129,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if callee.generics.is_empty()
                 || self.diags.iter().any(|(file, d)| {
                     *file == self.file
+                        && !d.is_warning()
                         && d.primary.span.start >= span.start
                         && d.primary.span.start < span.end
                 })
@@ -5058,17 +5065,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.unknown()
             }
-            K::RangeExpr => {
-                for e in exprs(n) {
-                    let t = self.check(e, None);
-                    self.absorb(t);
-                }
-                self.unknown()
-            }
+            K::RangeExpr => self.range_value(n),
             // logical code and closures: not this stage's
             K::ClosureExpr | K::QuantExpr | K::TakeExpr | K::Hole => self.unknown(),
             _ => self.unknown(),
         }
+    }
+
+    /// `a..b` as a value: std's `Range { start: a, end: b }`, its ends of
+    /// one type (`ops.range`). Other forms are not values yet.
+    fn range_value(&mut self, n: Node<'r>) -> Ty {
+        let ends = exprs(n);
+        let range = self.cx.reader.std().lang_item("range");
+        let (Some(range), [start, end], None) = (range, ends.as_slice(), n.child(K::DotDotEq))
+        else {
+            for e in ends {
+                let t = self.check(e, None);
+                self.absorb(t);
+            }
+            return self.unknown();
+        };
+        // the end has the start's type, which a number nothing has fixed
+        // keeps open, for a `for` loop's body to fix (`ops.for.iter`)
+        let item = self.check(*start, None);
+        let exp = Exp {
+            ty: item,
+            why: self.why(n.span(), Reason::Said("the ends of a range have one type")),
+        };
+        self.check(*end, Some(&exp));
+        let args = self.tys.mk_list(&[item]);
+        self.mk(Kind::Adt(range, args))
     }
 
     /// `while` (`ops.loop`, `ops.loop.named`).
@@ -5089,7 +5115,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `for` (`ops.for`).
     fn for_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
-        let elem = first_expr(n).and_then(|head| self.for_item(head));
+        let elem = first_expr(n).and_then(|head| self.for_head(n, head));
         for p in n.children().filter(|c| is_pattern(c.kind())) {
             let ty = elem.unwrap_or_else(|| self.unknown());
             self.pattern(p, ty, Mode::Val);
@@ -7179,44 +7205,65 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Method::Fn(fid, owner)
     }
 
-    fn for_item(&mut self, head: Node<'r>) -> Option<Ty> {
-        if head.kind() == K::RangeExpr {
-            let item = self.fresh(VarKind::Int);
-            let exp = Exp {
-                ty: item,
-                why: self.why(
-                    head.span(),
-                    Reason::Said("the ends of a range are integers of one type"),
-                ),
-            };
-            for end in exprs(head) {
-                self.check(end, Some(&exp));
-            }
-            if self.cx.locals {
-                let u = self.unknown();
-                self.exprs.push((head.index(), u));
-            }
-            return Some(item);
+    /// The item the head `head` of the `for` loop at `n` yields, with the
+    /// loop's calls of its iterator's members kept by `n`'s `for`, `in`
+    /// and pattern (`iterator_calls`); `n` is a `for` loop, or anything
+    /// with those children that lowers as one (a template's `$for`).
+    pub(crate) fn for_head(&mut self, n: Node<'r>, head: Node<'r>) -> Option<Ty> {
+        self.for_iterator = None;
+        let elem = self.for_item(head);
+        if let Some(iter) = self.for_iterator.take() {
+            self.iterator_calls(n, iter);
         }
-        if head.kind() == K::RefExpr {
-            // A borrowed head uses the iterator returned by the lending protocol.
+        elem
+    }
+
+    /// The item a `for` loop's head yields; the iterator it steps, when
+    /// the head is one, goes to `for_iterator` (`ops.for.iter`,
+    /// `ops.for.place`).
+    fn for_item(&mut self, head: Node<'r>) -> Option<Ty> {
+        // `for x in &mut it` steps the iterator `it` in place; any other
+        // borrowed head uses the lending protocol (`ops.for.lend`)
+        let place = head.kind() == K::RefExpr;
+        let receiver = if place {
             let value = self.check(first_expr(head)?, None);
             self.absorb(value);
-            return None;
+            head.child(K::Mut)?;
+            value
+        } else {
+            let value = self.check(head, None);
+            self.absorb(value);
+            value
+        };
+        // a range whose ends nothing has fixed yet steps by its ends' type
+        // (`ops.range`: each integer type implements `Iterator` for a
+        // `Range` of it), which the body's uses of the item or the default
+        // fix later; its calls are resolved when the body is done
+        if let Some(item) = self.unsettled_range(receiver) {
+            self.for_iterator = Some(receiver);
+            return Some(item);
         }
-        let receiver = self.check(head, None);
-        self.absorb(receiver);
+        // otherwise the iterator is chosen at the head: a number whose type
+        // nothing has fixed by then takes its default (`types.primitive`)
+        self.settle_numbers(receiver);
         let receiver = self.zonk(receiver);
-        if let Some(item) = crate::queries::iteration_item(
+        let found = crate::queries::iteration_item(
             &self.cx.reader,
             self.cx.sigs,
             &mut self.tys,
             &self.f,
             receiver,
-        )
-        .ok()?
-        {
-            return Some(item);
+        );
+        match found {
+            Ok(Some((item, false))) => {
+                self.for_iterator = Some(receiver);
+                return Some(item);
+            }
+            Ok(Some(_)) | Err(_) if place => return None,
+            Ok(Some((item, true))) => return Some(item),
+            Ok(None) if place => return None,
+            Err(_) => return None,
+            Ok(None) => {}
         }
         let shown = self.show(receiver);
         self.report(
@@ -7229,6 +7276,91 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .help("implement `std::iter::Iterator` or `std::iter::Consume` for the loop head"),
         );
         Some(self.error_ty())
+    }
+
+    /// The calls a `for` loop makes of its iterator's members, kept for
+    /// elaboration: `next` keyed by the loop, `within_start` by its `for`
+    /// and `within_step` by its `in` (`ops.for.iter`, `gen.std.iter.within`).
+    fn iterator_calls(&mut self, n: Node<'r>, iter: Ty) {
+        if !self.cx.locals {
+            return;
+        }
+        let Some(iterator) = self.cx.reader.resolved().world.lang_item("iterator") else {
+            return;
+        };
+        let Some(tr) = self.cx.sigs.traits.get(&iterator) else {
+            return;
+        };
+        let keys = [
+            ("next", Some(n)),
+            ("within_start", n.child(K::For)),
+            ("within_step", n.child(K::In)),
+            ("within", n.children().find(|c| is_pattern(c.kind()))),
+        ];
+        for (name, key) in keys {
+            let Some(key) = key else { continue };
+            if let Some(&fid) = tr
+                .methods
+                .iter()
+                .find(|f| self.cx.sigs.fns[f.0 as usize].name == name)
+            {
+                self.calls.push((key.index(), fid, vec![iter]));
+                // what `next` returns, `Option<Item>`, kept by the `in`
+                if name == "next"
+                    && let Some(at) = n.child(K::In)
+                {
+                    let ret = self.cx.sigs.fns[fid.0 as usize].ret;
+                    // resolved when the body is done, when the iterator's
+                    // type is
+                    let ret = self.tys.subst(ret, &[iter]);
+                    self.exprs.push((at.index(), ret));
+                }
+            }
+        }
+    }
+
+    /// The ends' type of `t`, a `Range` whose ends are a number nothing
+    /// has fixed yet.
+    fn unsettled_range(&mut self, t: Ty) -> Option<Ty> {
+        let t = self.shallow(t);
+        let Kind::Adt(id, l) = self.tys.kind(t) else {
+            return None;
+        };
+        if !self.cx.reader.resolved().world.is_lang(id, "range") {
+            return None;
+        }
+        let [end] = self.tys.list(l) else {
+            return None;
+        };
+        let end = self.shallow(*end);
+        match self.tys.kind(end) {
+            Kind::Var(i) if matches!(self.vars[i as usize].kind, VarKind::Int) => Some(end),
+            _ => None,
+        }
+    }
+
+    /// Give each number in `t` whose type nothing has fixed its default:
+    /// `i32`, or `f64` (`types.primitive`).
+    fn settle_numbers(&mut self, t: Ty) {
+        let t = self.shallow(t);
+        match self.tys.kind(t) {
+            Kind::Var(i) => {
+                let default = match self.vars[i as usize].kind {
+                    VarKind::Int => Kind::Int(IntTy::I32),
+                    VarKind::Float => Kind::Float(64),
+                    _ => return,
+                };
+                let d = self.mk(default);
+                self.unify(t, d);
+            }
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                for part in self.tys.list(l).to_vec() {
+                    self.settle_numbers(part);
+                }
+            }
+            Kind::Array(e, _) | Kind::Slice(e) => self.settle_numbers(e),
+            _ => {}
+        }
     }
 
     fn available_method_bounds(&mut self, receiver: Ty) -> Vec<TraitApplication> {
@@ -7708,8 +7840,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => {
                 self.absorb(bty);
-                let t = self.check(idx, None);
-                self.absorb(t);
+                // a range index is a form of the index operation, not a
+                // `Range` value (`ops.range`)
+                let parts = if idx.kind() == K::RangeExpr {
+                    exprs(idx)
+                } else {
+                    vec![idx]
+                };
+                for e in parts {
+                    let t = self.check(e, None);
+                    self.absorb(t);
+                }
                 self.unknown()
             }
         }
@@ -7880,12 +8021,62 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             ["PartialEq", "Eq"]
         };
-        if let Kind::Adt(id, args) = self.kind(t) {
-            let implementation = self.nominal_comparison(id, args, t, &interfaces, selected);
-            (implementation.is_some(), implementation)
-        } else {
-            (self.comparable_as(t, &interfaces, selected), None)
+        match self.kind(t) {
+            Kind::Adt(id, args) => {
+                let implementation = self.nominal_comparison(id, args, t, &interfaces, selected);
+                (implementation.is_some(), implementation)
+            }
+            // a tuple compares through std's implementation for its arity
+            // (`gen.std.tuple-impl`), once its components compare
+            Kind::Tuple(_) => {
+                if !self.comparable_as(t, &interfaces, selected) {
+                    return (false, None);
+                }
+                (true, self.tuple_comparison(t, &interfaces, selected))
+            }
+            _ => (self.comparable_as(t, &interfaces, selected), None),
         }
+    }
+
+    /// std's implementation of one of `interfaces` for the tuple `actual`
+    /// (`gen.std.tuple-impl`). `None` where std declares none, as a test
+    /// world without std does not.
+    fn tuple_comparison(
+        &mut self,
+        actual: Ty,
+        interfaces: &[&str],
+        selected: &mut Vec<ImplId>,
+    ) -> Option<ImplId> {
+        let actual = self.zonk(actual);
+        let sigs = self.cx.sigs;
+        let world = &self.cx.reader.resolved().world;
+        for interface in interfaces {
+            let Some(candidates) = world
+                .std_item("cmp", interface)
+                .and_then(|tr| sigs.impls_of_trait.get(&tr))
+            else {
+                continue;
+            };
+            for &id in candidates {
+                let head = sigs.impls[id.0 as usize].self_ty;
+                // the arity exactly, so an erroneous component cannot pick
+                // another arity's implementation
+                let same_arity = match (self.kind(head), self.kind(actual)) {
+                    (Kind::Tuple(h), Kind::Tuple(a)) => {
+                        self.tys.list(h).len() == self.tys.list(a).len()
+                    }
+                    _ => false,
+                };
+                if same_arity && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
+                {
+                    if self.cx.locals {
+                        selected.push(id);
+                    }
+                    return Some(id);
+                }
+            }
+        }
+        None
     }
 
     fn comparable_as(&mut self, t: Ty, interfaces: &[&str], selected: &mut Vec<ImplId>) -> bool {
@@ -7919,8 +8110,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             | Kind::Trait(..)
             | Kind::Equal(..)
             | Kind::BoundVar(..) => false,
-            Kind::Tuple(l) => (0..self.tys.list(l).len())
-                .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
+            // std ships tuple comparisons for `()` and 1 to 12 components
+            // only (gen.std.tuple-impl).
+            Kind::Tuple(l) => {
+                let len = self.tys.list(l).len();
+                len <= MAX_COMPARABLE_TUPLE
+                    && (0..len).all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected))
+            }
             Kind::Adt(id, args) => self
                 .nominal_comparison(id, args, t, interfaces, selected)
                 .is_some(),
@@ -8725,6 +8921,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .any(|w| matches!(self.kind(*w), Kind::Var(_) | Kind::Unknown | Kind::Error))
                 || self.diags.iter().any(|(file, d)| {
                     *file == self.file
+                        && !d.is_warning()
                         && d.primary.span.start >= span.start
                         && d.primary.span.start < span.end
                 })

@@ -1,0 +1,8 @@
+#[intrinsic(and wrapping)]
+fn op(a0: bool, a1: bool) -> (result: val bool);
+
+fn main() -> (result: val bool) {
+    var r: bool;
+    r := op(true, false);
+    return (copy r)
+}

@@ -42,13 +42,13 @@ pub const WIDTHS: [u32; 1] = [64];
 
 /// The checked standard library for one pointer width.
 pub struct Library {
-    /// The store of the library's terms, over the prelude's, with the
-    /// terms of its admitted declarations ([`Library::kernel`]) in a layer
-    /// above, sealed: a build's store is a layer over it
-    /// ([`Library::new_store`]).
-    pub store: Arc<Store>,
-    /// The library's own terms, without that layer: what is stored.
+    /// The store of the library's own terms, over the prelude's, sealed:
+    /// what is stored.
     terms: Arc<Store>,
+    /// `terms` with a layer over it in which [`Library::kernel`] admitted
+    /// the library's logical declarations, sealed: a build's store is a
+    /// layer over it ([`Library::new_store`]).
+    pub store: Arc<Store>,
     /// The library's Core program, checked, stored without its proofs.
     pub program: c::Program,
     /// Elaboration's view of the library's declarations.
@@ -61,23 +61,20 @@ pub struct Library {
 }
 
 impl Library {
-    /// The library of a program and view whose terms are in `terms`, its
-    /// logical declarations admitted in a layer over `terms`.
-    fn new(
-        terms: Arc<Store>,
-        mut program: c::Program,
-        mut env: proverb_elab::from_typed::Env,
-    ) -> Library {
+    /// The library of a program and view whose terms are in `st`, its
+    /// logical declarations admitted in a layer over `st`.
+    fn new(st: Store, mut program: c::Program, mut env: proverb_elab::from_typed::Env) -> Library {
         // shared by each build's view, not copied into it
         env.freeze();
         program.freeze();
+        let terms = Arc::new(st);
         let mut top = Store::over_sealed(terms.clone());
         let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
             .ok()
             .map(Arc::new);
         Library {
-            store: Arc::new(top),
             terms,
+            store: Arc::new(top),
             program,
             env,
             kernel,
@@ -97,7 +94,7 @@ impl Library {
     /// written as its id in that store ([`c::terms::with_ids`]).
     fn write(&self, width: u32) -> Result<Vec<u8>, postcard::Error> {
         let terms = self.terms.write();
-        let mut st = self.new_store();
+        let mut st = Store::over_sealed(self.terms.clone());
         let (program, env) = c::terms::with_ids(&mut st, || {
             Ok::<_, postcard::Error>((
                 postcard::to_allocvec(&self.program)?,
@@ -274,7 +271,7 @@ impl Library {
         let mut m = c::ids::Moved::new(st, &mut kept);
         program.ids(&mut m);
         env.ids(&mut m);
-        Library::new(Arc::new(kept), program, env)
+        Library::new(kept, program, env)
     }
 }
 
@@ -346,7 +343,7 @@ fn decode(bytes: Bytes, width: u32) -> Option<Library> {
             .join()
             .ok()?
     })?;
-    Some(Library::new(Arc::new(st), program, env))
+    Some(Library::new(st, program, env))
 }
 
 #[cfg(test)]
@@ -375,6 +372,7 @@ mod tests {
         let (mut st, program, env) = made(64).expect("the standard library is made");
         let library = Library::kept(&st, program.clone(), env.clone());
         assert!(library.terms.len() < st.len());
+        assert!(library.kernel.is_some(), "the library is admitted");
         std::thread::scope(|s| {
             std::thread::Builder::new()
                 .stack_size(1 << 30)

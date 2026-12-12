@@ -4,9 +4,7 @@ impl std::lifetime::RefMut	uses: it uses `std::lifetime::RefMut::deref_mut`, whi
 impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which is not covered
 impl std::ops::impl#8e4f0472	uses: it uses `std::ops::impl#8e4f0472::fail`, which is not covered
 impl std::ops::impl#73e98c17	elaboration: a logical member at a type without a model is not supported yet
-impl std::option::impl#9260271e	uses: it uses `std::option::impl#9260271e::cmp`, which is not covered
 impl std::perm::impl#81c122ed	typed trees: a declaration with a logical or const parameter
-impl std::result::impl#c2793da1	uses: it uses `std::result::impl#c2793da1::cmp`, which is not covered
 prop std::lifetime::Dead	elaboration: a declared proposition is not supported yet
 fn std::lifetime::read	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::Ref::get	typed trees: a call this stage did not resolve to a function
@@ -25,5 +23,3 @@ fn std::ops::impl#8e4f0472::weaken	uses: it uses `std::ops::impl#8e4f0472`, whic
 fn std::ops::impl#8e4f0472::fail	the chapter 13 checker: std::ops::impl#8e4f0472::fail does not have the signature of std::ops::Assurance::fail
 fn std::ops::impl#73e98c17::weaken	uses: it uses `std::ops::impl#73e98c17`, which is not covered
 fn std::ops::impl#73e98c17::fail	uses: it uses `std::ops::impl#73e98c17`, which is not covered
-fn std::option::impl#9260271e::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::result::impl#c2793da1::cmp	the chapter 13 checker: no fact in scope proves what the hole needs

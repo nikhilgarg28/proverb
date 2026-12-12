@@ -209,9 +209,9 @@ pub fn int_of_nat(n: Tm) -> Tm {
     app(c("Int.ofNat", &[]), n)
 }
 
-/// `pow 2 n`, with `pow` the power the program names (`Lang.pow`).
-pub fn pow2_of(pow: &str, n: Tm) -> Tm {
-    apps(c(pow, &[]), [nat(2), n])
+/// `pow2 n`, the prelude's `2^n`, which shifts are stated with.
+pub fn pow2_of(n: Tm) -> Tm {
+    app(c("pow2", &[]), n)
 }
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
@@ -277,6 +277,29 @@ pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
     apps(
         c("PSigma.fst", &[1, 0]),
         [list_ty(e.clone()), array_range(e, n), x],
+    )
+}
+
+/// What a slice's snapshot proves of its list: its length fits `usize`
+/// ([`super::kernel::slice_range`]).
+pub fn slice_range(e: Tm) -> Tm {
+    let fits = c(
+        &super::kernel::fits_name(super::kernel::USIZE_WIDTH, false),
+        &[],
+    );
+    lam(list_ty(e.clone()), app(fits, list_len(e, bound(0))))
+}
+
+/// The snapshot type of a slice of elements of snapshot type `E`.
+pub fn slice_ty(e: Tm) -> Tm {
+    apps(c("PSigma", &[1, 0]), [list_ty(e.clone()), slice_range(e)])
+}
+
+/// The list of a slice's snapshot `x`.
+pub fn slice_list(e: Tm, x: Tm) -> Tm {
+    apps(
+        c("PSigma.fst", &[1, 0]),
+        [list_ty(e.clone()), slice_range(e), x],
     )
 }
 

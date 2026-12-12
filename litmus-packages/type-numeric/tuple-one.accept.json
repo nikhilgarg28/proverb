@@ -1,0 +1,14 @@
+{
+  "question": "Does a 1-component tuple compare?",
+  "spec": [
+    "gen.std.tuple-impl",
+    "gen.std.equality",
+    "gen.std.ordering"
+  ],
+  "rfc": "0064",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "fn one() -> bool { (1u32,) == (1u32,) && (1u32,) < (2u32,) }\n"
+  }
+}
