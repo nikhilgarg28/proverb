@@ -1907,8 +1907,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     -- `a..b` is std's `Range { start: a, end: b }`, its ends of one type (`ops.range`)
     match (← read).w.lang.get? "range", parts.toList, f.has n "DotDotEq" with
     | some range, [a, b], false =>
-      let t ← fresh
-      let _ ← expr a (some t)
+      -- the end has the start's type, which a number nothing has fixed
+      -- keeps open, for a `for` loop's body to fix (`ops.for.iter`)
+      let t ← expr a none
       let _ ← expr b (some t)
       return .adt range [t]
     | _, _, _ =>

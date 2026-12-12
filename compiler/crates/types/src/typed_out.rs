@@ -2654,6 +2654,21 @@ impl<'a> Emit<'a> {
         else {
             return unsupported(n, "a `for` loop with no head or body");
         };
+        self.for_loop(n, pat_node, head_node, ForBody::Written { body, els })
+    }
+
+    /// A `for` loop at `n`, whose children hold its `for` and `in` (by
+    /// which the typer kept the loop's iterator calls), of the pattern
+    /// `pat_node` and the head `head_node` (`ops.for.iter`); its body as
+    /// written, or one the caller built (a template's `$for`, which has no
+    /// `gives`, `else` or label).
+    pub(crate) fn for_loop(
+        &mut self,
+        n: Node<'a>,
+        pat_node: Node<'a>,
+        head_node: Node<'a>,
+        body: ForBody<'a>,
+    ) -> R<t::ExprKind> {
         let (Some(for_tok), Some(in_tok)) = (n.child(K::For), n.child(K::In)) else {
             return unsupported(n, "a `for` loop with no `for` or `in`");
         };
@@ -2706,7 +2721,10 @@ impl<'a> Emit<'a> {
                 place: Box::new(self.node_expr(in_tok, item_ty, t::ExprKind::Local(item))),
             },
         };
-        let gives = self.loop_gives(n)?;
+        let gives = match body {
+            ForBody::Written { .. } => self.loop_gives(n)?,
+            ForBody::Built(_) => vec![],
+        };
         let pat = self.pattern(pat_node)?;
         let step = t::Link::Let {
             pat: t::Pat {
@@ -2720,8 +2738,14 @@ impl<'a> Emit<'a> {
             value: item_read,
         };
         let within = self.for_within(n, pat_node)?;
-        let body = self.loop_block(n, body)?;
-        let (els, else_entries) = self.loop_else(n, els)?;
+        let (body, els, else_entries) = match body {
+            ForBody::Written { body, els } => {
+                let body = self.loop_block(n, body)?;
+                let (els, else_entries) = self.loop_else(n, els)?;
+                (body, els, else_entries)
+            }
+            ForBody::Built(body) => (body, None, vec![]),
+        };
         Ok(t::ExprKind::For {
             label: None,
             head: Box::new(head),
@@ -4697,4 +4721,16 @@ fn returned(n: Node<'_>, out: &mut HashSet<u32>) {
             _ => returned(c, out),
         }
     }
+}
+
+/// The body of a `for` loop: as written, with its `else` block, or one the
+/// caller built (`for_loop`).
+pub(crate) enum ForBody<'a> {
+    Written {
+        body: Node<'a>,
+        els: Option<Node<'a>>,
+    },
+    /// built by a template's `$for` (the macros build), not yet here
+    #[allow(dead_code)]
+    Built(t::Block),
 }

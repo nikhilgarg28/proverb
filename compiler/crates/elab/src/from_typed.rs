@@ -3691,9 +3691,10 @@ struct LoopCx {
     /// (`ops.loop.gives`), lowered at each exit so that each reads the
     /// current values there.
     gives: Vec<t::TermId>,
-    /// The proof each `continue` passes as the loop's carried one
-    /// (`Carried`), once the pass has made it.
-    carry: Option<String>,
+    /// What each `continue` passes as the loop's carried terms
+    /// (`Carried`): the origin and the pass's `within` proof, once the
+    /// pass has made it.
+    carry: Vec<String>,
 }
 
 /// A `for` loop's parts (`t::ExprKind::For`).
@@ -3712,26 +3713,34 @@ struct ForLoop<'e> {
 }
 
 /// What each pass of a `for` loop needs to make its `within` proof: the
-/// iterator's local, it₁, `within`, `within_step`, the iterator's model
-/// type, the carried proof's name and the user's name for the step.
+/// iterator's local, the loop's origin parameter it₁, `within`,
+/// `within_step`, the name of the iterator's value at the head, the
+/// carried proof's name and the user's name for the step.
 struct PassFacts {
     it: String,
-    origin: c::TmTree,
+    origin: String,
     within: c::TmTree,
     step: c::TmTree,
-    model_ty: c::TmTree,
+    head: String,
     param: String,
     st: Option<t::LocalId>,
 }
 
-/// A proof a loop carries from one pass to the next (`gen.std.iter.within`):
-/// the head's parameter `param`, a proof of `prop` applied to the model of
-/// the value `local`, of `ty`, has at the head. The loop enters with `init`
-/// and each `continue` passes its pass's `LoopCx::carry`.
+/// What a `for` loop carries from one pass to the next
+/// (`gen.std.iter.within`): its origin it₁, a parameter `origin` of the
+/// model type `model_ty` that every pass passes on unchanged, and a proof
+/// `param` of `within(it₁, it)`, `it` the model of the local `local`'s
+/// value at the head, which the head names `head`. The loop enters with
+/// `origin_init` and `init`; each `continue` passes the origin and its
+/// pass's proof (`LoopCx::carry`).
 struct Carried {
+    origin: String,
+    model_ty: c::TmTree,
+    origin_init: c::TmTree,
     param: String,
-    prop: c::TmTree,
+    within: c::TmTree,
     local: String,
+    head: String,
     node: t::NodeId,
     ty: t::TyId,
     init: c::TmTree,
@@ -5269,12 +5278,14 @@ impl<'a> Body<'a> {
         self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
-        let args = match &self.loops[i].carry {
-            Some(x) => vec![c::LArg::Term {
-                t: c::tree::id(self.st, &c::TmTree::Var { x: x.clone() }),
-            }],
-            None => vec![],
-        };
+        let args = self.loops[i]
+            .carry
+            .clone()
+            .into_iter()
+            .map(|x| c::LArg::Term {
+                t: self.id(&c::TmTree::Var { x }),
+            })
+            .collect();
         self.end_with(c::Stmt::Continue { l, args }, vec![]);
         Ok(())
     }
@@ -5502,17 +5513,25 @@ impl<'a> Body<'a> {
             let start = self.tys.member_fn(node, &wi.start, None)?;
             let step = self.tys.member_fn(node, &wi.step, None)?;
             let model_ty = self.tys.model_type(node, ty)?;
+            // it₁: the model of the iterator's value before the loop, which
+            // the loop takes as a parameter that each pass passes on, so
+            // that every pass's `within` speaks of the same origin
             let now = self.now(it);
-            let value = self.tys.model_at(node, ty, now)?;
-            let o = self.fresh("origin");
-            self.let_fact(o.clone(), &model_ty, &value);
-            let origin = c::TmTree::Var { x: o };
+            let entry = self.tys.model_at(node, ty, now)?;
+            let now = self.now(it);
+            let entry_again = self.tys.model_at(node, ty, now)?;
             let w0 = self.fresh("within");
             self.let_fact(
                 w0.clone(),
-                &c::tree::apps(within.clone(), vec![origin.clone(), origin.clone()]),
-                &c::tree::apps(start, vec![origin.clone()]),
+                &c::tree::apps(within.clone(), vec![entry.clone(), entry]),
+                &c::tree::apps(start, vec![entry_again]),
             );
+            let now = self.now(it);
+            let origin_init = self.tys.model_at(node, ty, now)?;
+            let origin = self.fresh("origin");
+            // the iterator's value at the loop's head, which each pass
+            // steps from
+            let head = self.fresh("v");
             let param = match wi.w {
                 Some(w) => {
                     if !self.contract.contains(&w) {
@@ -5527,11 +5546,14 @@ impl<'a> Body<'a> {
             {
                 self.contract.push(st);
             }
-            let prop = c::tree::apps(within.clone(), vec![origin.clone()]);
             carried = Some(Carried {
+                origin: origin.clone(),
+                model_ty,
+                origin_init,
                 param: param.clone(),
-                prop,
+                within: within.clone(),
                 local: it.clone(),
+                head: head.clone(),
                 node,
                 ty,
                 init: c::TmTree::Var { x: w0 },
@@ -5541,7 +5563,7 @@ impl<'a> Body<'a> {
                 origin,
                 within,
                 step,
-                model_ty,
+                head,
                 param,
                 st: wi.st,
             });
@@ -5568,13 +5590,11 @@ impl<'a> Body<'a> {
     /// `Some(x)` and the `else` block on `None`.
     fn for_pass(&mut self, f: &ForLoop<'_>, facts: Option<&PassFacts>, i: usize) -> R<()> {
         let (node, ty) = (f.head.node, f.head.ty);
+        // it₀: the iterator's value at the head, which the head names
         let before = match facts {
             Some(p) => {
-                let now = self.now(&p.it);
-                let value = self.tys.model_at(node, ty, now)?;
-                let b = self.fresh("before");
-                self.let_fact(b.clone(), &p.model_ty, &value);
-                Some(c::TmTree::Var { x: b })
+                let at = c::TmTree::Var { x: p.head.clone() };
+                Some(self.tys.model_at(node, ty, at)?)
             }
             None => None,
         };
@@ -5604,13 +5624,16 @@ impl<'a> Body<'a> {
             let now = self.now(&x);
             let item = self.tys.model_at(f.next.node, f.next.ty, now)?;
             let w = self.fresh("within");
+            let origin = c::TmTree::Var {
+                x: p.origin.clone(),
+            };
             self.let_fact(
                 w.clone(),
-                &c::tree::apps(p.within.clone(), vec![p.origin.clone(), after]),
+                &c::tree::apps(p.within.clone(), vec![origin.clone(), after]),
                 &c::tree::apps(
                     p.step.clone(),
                     vec![
-                        p.origin.clone(),
+                        origin,
                         before,
                         item,
                         after_again,
@@ -5619,7 +5642,7 @@ impl<'a> Body<'a> {
                     ],
                 ),
             );
-            self.loops[i].carry = Some(w);
+            self.loops[i].carry = vec![p.origin.clone(), w];
         }
         let ce = ChainEnd::While {
             body: f.body,
@@ -5695,7 +5718,7 @@ impl<'a> Body<'a> {
                 conts: vec![],
                 breaks: vec![],
                 gives: gives_terms.clone(),
-                carry: None,
+                carry: vec![],
             });
             let i = self.loops.len() - 1;
             let child = Seg::new(head.clone());
@@ -5714,11 +5737,16 @@ impl<'a> Body<'a> {
             head = next;
         };
         self.seg.written.extend(written.iter().cloned());
+        // the carried iterator's value at the head has the name its
+        // passes already use
         let listed: Vec<(String, String)> = base
             .scope
             .iter()
             .filter(|x| head.whole.contains(*x) && written.contains(*x))
-            .map(|x| (x.clone(), self.fresh("v")))
+            .map(|x| match &carried {
+                Some(cr) if *x == cr.local => (x.clone(), cr.head.clone()),
+                _ => (x.clone(), self.fresh("v")),
+            })
             .collect();
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written);
         // No `break` leaves the loop, so its exit takes a proof of `False`
@@ -5739,19 +5767,29 @@ impl<'a> Body<'a> {
             })
             .collect();
         // the carried proof's proposition, at the head's value of its local
+        // the origin, then `within(origin, it)` at the head's value of the
+        // iterator
         let (params, inits) = match carried {
             Some(cr) => {
-                let Some((_, v)) = listed.iter().find(|(x, _)| *x == cr.local) else {
+                if !listed.iter().any(|(x, _)| *x == cr.local) {
                     return unsupported(cr.node, "a loop that does not step its iterator");
-                };
+                }
                 let m = self
                     .tys
-                    .model_at(cr.node, cr.ty, c::TmTree::Var { x: v.clone() })?;
-                let r#type = self.id(&c::tree::apps(cr.prop, vec![m]));
-                let t = self.id(&cr.init);
+                    .model_at(cr.node, cr.ty, c::TmTree::Var { x: cr.head })?;
+                let origin = c::TmTree::Var {
+                    x: cr.origin.clone(),
+                };
+                let within = self.id(&c::tree::apps(cr.within, vec![origin, m]));
+                let model_ty = self.id(&cr.model_ty);
+                let origin_init = self.id(&cr.origin_init);
+                let init = self.id(&cr.init);
                 (
-                    vec![(cr.param, c::LogicalTy::Ty { r#type })],
-                    vec![c::LArg::Term { t }],
+                    vec![
+                        (cr.origin, c::LogicalTy::Ty { r#type: model_ty }),
+                        (cr.param, c::LogicalTy::Ty { r#type: within }),
+                    ],
+                    vec![c::LArg::Term { t: origin_init }, c::LArg::Term { t: init }],
                 )
             }
             None => (vec![], vec![]),
