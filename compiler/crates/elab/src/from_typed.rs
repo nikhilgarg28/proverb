@@ -1178,10 +1178,28 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if s.indices.iter().any(|i| !i.opaque) {
                 return unsupported(d.node, "a struct with indices");
             }
+            // A proof field's proposition reads its sibling fields: each
+            // a local of the declaration, after the indices, named as the
+            // field and standing for its snapshot (`core.check.unpack`).
+            let names: Vec<String> = s.locals.iter().map(|l| l.name.clone()).collect();
+            let local = |i: usize| t::LocalId(i as u32);
+            let indices: Vec<t::LocalId> =
+                (0..s.indices.len().min(names.len())).map(local).collect();
+            let siblings: Vec<t::LocalId> = (indices.len()..names.len()).map(local).collect();
             let fields = s
                 .fields
                 .iter()
-                .map(|f| Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?)))
+                .map(|f| {
+                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
+                        return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
+                    }
+                    let mut scope = logic::Scope::new(&indices, &siblings, &names);
+                    let (entry, perm) = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    if perm {
+                        return unsupported(d.node, "a permission field");
+                    }
+                    Ok((f.name.clone(), c::Ty::Logical { ty: entry.core(st) }))
+                })
                 .collect::<R<Vec<_>>>()?;
             let model = env.models.get(&name).map(|m| m.name.clone());
             Ok(Elaborated::Struct(c::StructDecl {
