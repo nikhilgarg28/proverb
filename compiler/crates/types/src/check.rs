@@ -7829,12 +7829,55 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             ["PartialEq", "Eq"]
         };
-        if let Kind::Adt(id, args) = self.kind(t) {
-            let implementation = self.nominal_comparison(id, args, t, &interfaces, selected);
-            (implementation.is_some(), implementation)
-        } else {
-            (self.comparable_as(t, &interfaces, selected), None)
+        match self.kind(t) {
+            Kind::Adt(id, args) => {
+                let implementation = self.nominal_comparison(id, args, t, &interfaces, selected);
+                (implementation.is_some(), implementation)
+            }
+            // a tuple compares through std's implementation for its arity
+            // (`gen.std.tuple-impl`), once its components compare
+            Kind::Tuple(_) => {
+                if !self.comparable_as(t, &interfaces, selected) {
+                    return (false, None);
+                }
+                (true, self.tuple_comparison(t, &interfaces, selected))
+            }
+            _ => (self.comparable_as(t, &interfaces, selected), None),
         }
+    }
+
+    /// std's implementation of one of `interfaces` for the tuple `actual`
+    /// (`gen.std.tuple-impl`). `None` where std declares none, as a test
+    /// world without std does not.
+    fn tuple_comparison(
+        &mut self,
+        actual: Ty,
+        interfaces: &[&str],
+        selected: &mut Vec<ImplId>,
+    ) -> Option<ImplId> {
+        let actual = self.zonk(actual);
+        let sigs = self.cx.sigs;
+        let world = &self.cx.reader.resolved().world;
+        for interface in interfaces {
+            let Some(candidates) = world
+                .std_item("cmp", interface)
+                .and_then(|tr| sigs.impls_of_trait.get(&tr))
+            else {
+                continue;
+            };
+            for &id in candidates {
+                let head = sigs.impls[id.0 as usize].self_ty;
+                if matches!(self.kind(head), Kind::Tuple(_))
+                    && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
+                {
+                    if self.cx.locals {
+                        selected.push(id);
+                    }
+                    return Some(id);
+                }
+            }
+        }
+        None
     }
 
     fn comparable_as(&mut self, t: Ty, interfaces: &[&str], selected: &mut Vec<ImplId>) -> bool {

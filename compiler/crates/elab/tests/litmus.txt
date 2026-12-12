@@ -175,8 +175,8 @@ type-numeric/checked-shifts.accept.prvb: 4 left out
 type-numeric/explicit-proof-field.accept.prvb: 2 left out
 type-numeric/false-proof-hole.reject.prvb: 2 left out
 type-numeric/integer-bytes.accept.prvb: 3 left out
-type-numeric/lexicographic.accept.prvb: 1 left out
-type-numeric/lexicographic.reject.prvb: 1 left out
+type-numeric/lexicographic.accept.prvb: 8 left out
+type-numeric/lexicographic.reject.prvb: 8 left out
 type-numeric/logical-division.accept.prvb: 2 left out
 type-numeric/logical-division.reject.prvb: 1 left out
 type-numeric/logical-result.accept.prvb: 1 left out
@@ -216,8 +216,8 @@ type-numeric/target-proof.reject.prvb: 1 left out
 type-numeric/target-type-identity.accept.prvb: 2 left out
 type-numeric/truncate.accept.prvb: 3 left out
 type-numeric/truncate.reject.prvb: 1 left out
-type-numeric/tuple-arity.accept.prvb: 1 left out
-type-numeric/unreached-unordered.accept.prvb: 1 left out
+type-numeric/tuple-arity.accept.prvb: 6 left out
+type-numeric/unreached-unordered.accept.prvb: 8 left out
 type-numeric/unsigned-negation.accept.prvb: 1 left out
 type-numeric/variant-order.accept.prvb: 7 left out
 type-numeric/zero-counts.accept.prvb: 3 left out
