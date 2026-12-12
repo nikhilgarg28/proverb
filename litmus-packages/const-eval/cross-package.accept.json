@@ -1,0 +1,14 @@
+{
+  "question": "May a constant expression run a function of another package?",
+  "spec": [
+    "const.eval.code"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+    "app/src/lib.prvb": "const W: usize = dep::width();\nfn f(x: [u8; W]) -> [u8; 8] { x }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+    "dep/src/lib.prvb": "pub fn width() -> usize { 8 }\n"
+  }
+}

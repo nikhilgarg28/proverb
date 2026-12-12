@@ -1,0 +1,12 @@
+{
+  "question": "Do two implementations whose heads differ in a type, with a const parameter in each, not overlap?",
+  "spec": [
+    "gen.impl.coherence"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Name { fn name(&self) -> u32; }\nimpl<const N: usize> Name for [u8; N] { fn name(&self) -> u32 { 8 } }\nimpl<const N: usize> Name for [u16; N] { fn name(&self) -> u32 { 16 } }\n"
+  }
+}

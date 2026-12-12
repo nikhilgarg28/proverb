@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant rejected when the contract of a function it calls needs the constant?",
+  "spec": [
+    "const.eval.order"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const B: usize = len_b();\nfn len_b() -> (r: usize) gives(@(r <= B)) { 4 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "needs its own value"
+  }
+}

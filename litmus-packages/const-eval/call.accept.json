@@ -1,0 +1,12 @@
+{
+  "question": "May the initializer of a constant call a function?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn double(n: u32) -> (r: u32) needs(@(n < 1000)) gives(@(r === n * 2)) { n * 2 }\nconst D: u32 = double(21);\n"
+  }
+}

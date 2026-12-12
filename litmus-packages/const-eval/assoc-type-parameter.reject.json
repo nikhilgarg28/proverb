@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant named through a type parameter rejected?",
+  "spec": [
+    "const.assoc"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn top<T>() -> usize { T::MAX }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`T` has no constant `MAX`"
+  }
+}

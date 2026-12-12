@@ -1,0 +1,16 @@
+{
+  "question": "Is a const parameter of an implementation that its head does not mention rejected?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Name { fn name(&self) -> u32; }\nimpl<const N: u8> Name for u32 { fn name(&self) -> u32 { 0 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the const parameter `N` does not occur in"
+  }
+}

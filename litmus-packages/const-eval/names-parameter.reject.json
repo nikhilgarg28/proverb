@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant expression that names a parameter of the enclosing function rejected?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(n: usize) -> usize {\n    const K: usize = n;\n    K\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a constant expression cannot use the parameter `n`"
+  }
+}

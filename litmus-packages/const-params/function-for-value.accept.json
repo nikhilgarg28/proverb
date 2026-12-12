@@ -1,0 +1,12 @@
+{
+  "question": "May a function, unlike an implementation, be written for one value of a const argument?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Tag<const N: u8> {}\nfn one(t: &Tag<1>) -> u32 { 1 }\n"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is an assignment to a const parameter rejected?",
+  "spec": [
+    "types.param.const.value"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f<const N: usize>() {\n    N = 3;\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a const parameter is not a place"
+  }
+}

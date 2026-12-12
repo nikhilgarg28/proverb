@@ -1,0 +1,12 @@
+{
+  "question": "May a constant of an array type be indexed in runtime code?",
+  "spec": [
+    "const.compile"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const PRIMES: [u32; 4] = [2, 3, 5, 7];\nfn third() -> (r: u32) gives(@(r === 5)) { PRIMES[2] }\n"
+  }
+}

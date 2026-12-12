@@ -1,0 +1,13 @@
+{
+  "question": "Does a proof know the bits of a float constant that arithmetic computed, the same on every target?",
+  "spec": [
+    "ops.float.exact",
+    "const.eval.value"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn half(x: f32) -> f32 { x / 2.0 }\nconst Q: f32 = half(3.0);\nconst B: u32 = Q.to_bits();\nfn bits() -> (r: u32) gives(@(r === 1069547520)) { B }\n"
+  }
+}

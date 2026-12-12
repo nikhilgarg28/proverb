@@ -1,0 +1,16 @@
+{
+  "question": "Is an evaluation that never ends stopped at the bound on steps?",
+  "spec": [
+    "const.eval.bounds"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn spin() -> u32 {\n    let mut x = 0u32;\n    loop { x = x.wrapping_add(1); }\n}\nconst S: u32 = spin();\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "more than 10000000 steps"
+  }
+}

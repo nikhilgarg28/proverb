@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant expression that reaches an imported C function rejected?",
+  "spec": [
+    "const.eval.code"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use \"stdlib.h\" {\n    trusted \"C abs: the absolute value of an argument above INT_MIN\"\n    fn abs(x: c_int) -> c_int;\n}\n\nfn magnitude(x: c_int) -> c_int { abs(x) }\nconst M: c_int = magnitude(3);\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot be evaluated when the program is compiled"
+  }
+}

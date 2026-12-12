@@ -1,0 +1,13 @@
+{
+  "question": "Does a proof know the value of a constant declared in an implementation?",
+  "spec": [
+    "const.assoc",
+    "core.check.const.item"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Page {}\nimpl Page {\n    pub const SIZE: usize = 4096;\n}\nfn size() -> (r: usize) gives(@(r === 4096)) { Page::SIZE }\n"
+  }
+}

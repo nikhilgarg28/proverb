@@ -1,0 +1,12 @@
+{
+  "question": "Are a parameter alone, a literal, a constant and a block accepted as const arguments?",
+  "spec": [
+    "types.arg.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Ring<const N: usize> { buf: [u8; N], head: usize }\n\nfn id<const N: usize>(a: [u8; N]) -> [u8; N] { a }\n\nconst LIMIT: usize = 8;\nfn uses<const N: usize>(a: [u8; N], b: [u8; LIMIT * 2], c: Ring<4>, d: Ring<LIMIT>) {\n    let p = id<N>(a);\n    let q = id<{ LIMIT * 2 }>(b);\n}\n"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "May a contract and a body name `usize::MAX`?",
+  "spec": [
+    "const.assoc",
+    "const.assoc.target"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn add(a: usize, b: usize) -> (r: usize)\n    needs(@(a + b <= usize::MAX))\n    gives(@(r === a + b))\n{ a + b }\nfn maximum() -> usize { usize::MAX }\n"
+  }
+}

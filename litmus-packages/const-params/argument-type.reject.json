@@ -1,0 +1,16 @@
+{
+  "question": "Is a const argument of another type than its parameter rejected?",
+  "spec": [
+    "types.arg.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Tag<const N: u8> {}\nfn f(t: Tag<true>) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `u8`"
+  }
+}

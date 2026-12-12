@@ -1,0 +1,16 @@
+{
+  "question": "Are two const parameters different when they are proved equal?",
+  "spec": [
+    "types.arg.const.same"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn c<const N: usize, const M: usize>(x: [u8; N]) -> [u8; M] needs(@(N == M)) { x }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `[u8; M]`"
+  }
+}

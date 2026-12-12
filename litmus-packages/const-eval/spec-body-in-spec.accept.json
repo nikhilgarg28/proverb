@@ -1,0 +1,15 @@
+{
+  "question": "May a constant written in a spec run a function whose body is in the spec?",
+  "spec": [
+    "const.eval.spec"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "spec mod ring {\n    pub fn width() -> usize { 8 }\n    pub const W: usize = width();\n}\nimpl mod ring {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "the `spec mod` and `impl mod` items of RFC 0051 await the parser"
+  }
+}

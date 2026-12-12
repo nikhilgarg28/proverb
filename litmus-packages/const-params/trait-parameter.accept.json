@@ -1,0 +1,13 @@
+{
+  "question": "May a trait take a const parameter, with an implementation that passes its own parameter on?",
+  "spec": [
+    "types.param.const",
+    "gen.impl.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Width<const N: usize> { fn width(&self) -> usize; }\nimpl<const N: usize> Width<N> for u32 { fn width(&self) -> usize { N } }\n"
+  }
+}

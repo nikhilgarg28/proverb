@@ -1,0 +1,12 @@
+{
+  "question": "May a const argument be a tuple written in a block?",
+  "spec": [
+    "types.arg.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct At<const P: (u8, u8)> {}\nfn f(x: At<{ (1, 2) }>) {}\n"
+  }
+}

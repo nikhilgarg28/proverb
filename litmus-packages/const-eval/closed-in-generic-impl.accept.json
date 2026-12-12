@@ -1,0 +1,12 @@
+{
+  "question": "May a generic implementation hold a constant that depends on none of its parameters?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Wrap<T> { v: T }\nimpl<T> Wrap<T> {\n    fn four() -> usize {\n        const F: usize = 2 + 2;\n        F\n    }\n}\n"
+  }
+}

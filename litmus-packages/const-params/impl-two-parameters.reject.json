@@ -1,0 +1,16 @@
+{
+  "question": "Do two implementations that each take every value overlap?",
+  "spec": [
+    "gen.impl.coherence"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Tag<const N: u8> {}\ntrait Name { fn name(&self) -> u32; }\n\nimpl<const N: u8> Name for Tag<N> { fn name(&self) -> u32 { 0 } }\nimpl<const M: u8> Name for Tag<M> { fn name(&self) -> u32 { 1 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "overlap"
+  }
+}

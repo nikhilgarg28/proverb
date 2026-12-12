@@ -1,0 +1,16 @@
+{
+  "question": "Is a reached C function rejected even when the evaluation would not call it?",
+  "spec": [
+    "const.eval.code"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use \"stdlib.h\" {\n    trusted \"C abs: the absolute value of an argument above INT_MIN\"\n    fn abs(x: c_int) -> c_int;\n}\n\nfn pick(c: bool, x: c_int) -> c_int { if c { abs(x) } else { x } }\nconst Y: c_int = pick(false, 3);\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot be evaluated when the program is compiled"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is an implementation for an array of one written length rejected?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Ipv4 { a: u8, b: u8, c: u8, d: u8 }\ntrait FromBytes<T> { fn from_bytes(b: T) -> Self; }\nimpl FromBytes<[u8; 4]> for Ipv4 {\n    fn from_bytes(b: [u8; 4]) -> Ipv4 { Ipv4 { a: b[0], b: b[1], c: b[2], d: b[3] } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a const argument in the head of an implementation is a const parameter"
+  }
+}

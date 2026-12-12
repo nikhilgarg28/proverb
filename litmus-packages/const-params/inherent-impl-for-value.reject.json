@@ -1,0 +1,16 @@
+{
+  "question": "Is an `impl` block without a trait rejected when its head gives a const position a value?",
+  "spec": [
+    "gen.impl.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Tag<const N: u8> {}\nimpl Tag<1> { fn one(&self) -> u32 { 1 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a const argument in the head of an implementation is a const parameter"
+  }
+}

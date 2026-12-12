@@ -1,0 +1,17 @@
+{
+  "question": "Is a use rejected when its const argument makes a type of the declaration larger than the target allows?",
+  "spec": [
+    "types.layout.fits",
+    "gen.const.once"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn fill<const N: usize>() -> u64 {\n    let a = [0u64; N];\n    0\n}\nconst BIG: usize = usize::MAX / 8 + 2;\nfn too_big() -> u64 { fill<BIG>() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is too large for the target"
+  }
+}

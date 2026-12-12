@@ -1,0 +1,12 @@
+{
+  "question": "May a constant expression contain a `for`, whose calls of the iterator have bodies?",
+  "spec": [
+    "const.eval.code"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const S: u32 = {\n    let mut t = 0u32;\n    for i in 0..10 { t = t.wrapping_add(1); }\n    t\n};\n"
+  }
+}

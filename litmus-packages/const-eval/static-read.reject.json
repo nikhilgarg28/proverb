@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant expression that reads a static by its name rejected?",
+  "spec": [
+    "const.expr"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "static TABLE: [u32; 4] = [1, 2, 3, 4];\nconst FIRST: u32 = TABLE[0];\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a constant expression names a static only to form a `Static`"
+  }
+}

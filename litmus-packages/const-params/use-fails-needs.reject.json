@@ -1,0 +1,16 @@
+{
+  "question": "Is a use whose const argument does not meet the `needs` rejected at the use?",
+  "spec": [
+    "gen.const.once"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn head<const N: usize>(a: &[u32; N]) -> u32 needs(@(N > 0)) { a[0] }\nfn none(a: &[u32; 0]) -> u32 { head(a) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

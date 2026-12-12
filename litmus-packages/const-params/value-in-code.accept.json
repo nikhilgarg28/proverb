@@ -1,0 +1,14 @@
+{
+  "question": "Is a const parameter a value in runtime code and its model in a contract?",
+  "spec": [
+    "types.param.const.value",
+    "core.syntax.const",
+    "core.check.const"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Ring<const N: usize> { buf: [u8; N], head: usize }\n\nfn capacity<const N: usize>(r: &Ring<N>) -> (c: usize) gives(@(c === N)) { N }\n"
+  }
+}
