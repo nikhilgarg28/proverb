@@ -5892,6 +5892,24 @@ impl<'a> Body<'a> {
                 }
                 let mut indices = indices;
                 let own_indices = indices.split_off(m.trait_indices);
+                // a call that selects a (non-generic) implementation calls
+                // its own fn, and so sees its signature as it wrote it
+                // (`gen.trait.contract.restate`)
+                if let Some(t::ImplRef::Impl { path, args, .. }) = callee.impls.first()
+                    && args.is_empty()
+                    && let Some(f) = self
+                        .tys
+                        .env
+                        .impl_members
+                        .get(self.tys.d.path_of(*path))
+                        .and_then(|ms| ms.get(&m.name))
+                {
+                    return Ok(c::Target {
+                        callee: c::Callee::Fn { g: f.clone() },
+                        types: own.to_vec(),
+                        indices: own_indices,
+                    });
+                }
                 c::Target {
                     callee: c::Callee::Member {
                         r#trait: m.r#trait.clone(),
