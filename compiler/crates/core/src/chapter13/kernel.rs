@@ -2718,6 +2718,22 @@ impl<'p> Kernel<'p> {
         Some(embed_named(st, &w?, &names))
     }
 
+    /// `t` as the kernel reads it, written back: a tuple's model as the
+    /// tuple of its components' models, a type parameter's model as its
+    /// model function applied (`core.model`). `None` when the kernel does
+    /// not represent it. A proof-search convenience: it states a term the
+    /// way the facts in scope state it.
+    pub fn as_read(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
+        let inds = &self.program.inductives;
+        let (w, names) = self
+            .under(st, l, |l, names, env| {
+                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+                Ok((lowered, names.to_vec()))
+            })
+            .ok()?;
+        Some(embed_named(st, &w, &names))
+    }
+
     /// `t`, the definition `name` applied, with `name` unfolded once and
     /// its head then reduced as [`Self::reduce_head`] does: proof search
     /// reads a library definition through its body so. `None` when the
