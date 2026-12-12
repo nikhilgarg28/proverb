@@ -4,6 +4,10 @@ Repository/schema/syntax/expectation checks always run on the proposal tree.
 Only implementation regressions use the base corpus, in a separate worktree,
 when every changed path is design, documentation, or CI tooling. Any compiler,
 Lean, standard-library or core-fixture change keeps the full proposal corpus.
+
+Package fixtures are never swapped for the base's: a design pull request lists
+the fixtures the compiler does not meet yet in `litmus-packages/pending.txt`,
+and the replay checks every fixture against that ledger, in every run.
 """
 import argparse
 import json
@@ -11,7 +15,7 @@ import os
 from pathlib import Path
 import subprocess
 
-CORPORA = ('litmus', 'litmus-packages', 'diagnostics')
+CORPORA = ('litmus', 'diagnostics')
 DESIGN = ('spec/', 'design/', 'litmus/', 'litmus-packages/')
 ALLOWED = DESIGN + ('issues/', 'diagnostics/', 'examples/', '.github/')
 DOCUMENTS = {'AGENTS.md', 'README.md', 'CHANGELOG.md', 'QUESTIONS.md'}

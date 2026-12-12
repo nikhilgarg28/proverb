@@ -101,3 +101,60 @@ pub fn materialize(
     }
     Ok(destination.join(entry))
 }
+
+/// The fixtures `litmus-packages/pending.txt` lists: decided cases whose
+/// verdict the compiler does not reach yet, each with the reason (the RFC
+/// whose build will reach it). A line is `<topic>/<case>.json: <reason>`;
+/// blank lines and lines starting with `#` are ignored. Every listed case
+/// must exist and be decided (accept or reject), and be listed once.
+pub fn pending(corpus: &Path) -> Result<BTreeMap<String, String>, String> {
+    let path = corpus.join("pending.txt");
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = BTreeMap::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = |why: &str| format!("litmus-packages/pending.txt:{}: {why}", i + 1);
+        let Some((name, reason)) = line.split_once(": ") else {
+            return Err(at("expected `<topic>/<case>.json: <reason>`"));
+        };
+        if reason.trim().is_empty() {
+            return Err(at("the reason is empty"));
+        }
+        if !safe_path(name) || !corpus.join(name).is_file() {
+            return Err(at(&format!("`{name}` names no case")));
+        }
+        if !(name.ends_with(".accept.json") || name.ends_with(".reject.json")) {
+            return Err(at(&format!("`{name}` is not a decided case")));
+        }
+        if out.insert(name.to_string(), reason.to_string()).is_some() {
+            return Err(at(&format!("`{name}` is listed twice")));
+        }
+    }
+    Ok(out)
+}
+
+/// Compare what a replay observed with the ledger. `observed` maps each
+/// replayed case to `Ok(())` when the compiler gave its verdict and to the
+/// miss otherwise. A pending case must still miss: once it meets its
+/// verdict, the change that built it takes it off the list. Every other
+/// case must meet its verdict.
+pub fn reconcile(
+    pending: &BTreeMap<String, String>,
+    observed: &BTreeMap<String, Result<(), String>>,
+) -> Vec<String> {
+    observed
+        .iter()
+        .filter_map(
+            |(name, result)| match (pending.contains_key(name), result) {
+                (true, Ok(())) => Some(format!(
+                    "{name}: meets its verdict now; take it off litmus-packages/pending.txt"
+                )),
+                (false, Err(miss)) => Some(format!("{name}: {miss}")),
+                _ => None,
+            },
+        )
+        .collect()
+}
