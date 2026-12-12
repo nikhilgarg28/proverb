@@ -955,6 +955,9 @@ pub struct ElabFn {
     pub sig_holes: Vec<holes::Hole>,
     /// The `needs` entries and named proofs no source names (RFC 0050 U2).
     pub unwritten: Vec<Unwritten>,
+    /// A static of type `str` for each string literal of the body, a
+    /// constant place (`text.lit.str`, `core.check.static`).
+    pub literals: Vec<c::StaticDecl>,
 }
 
 /// A `needs` entry or a named proof that no source names: its name in the
@@ -1043,6 +1046,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
+            let mut literals = Vec::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) if f.attrs.erased => (
                     Some(tys.step_body(st, f, &names, &sig, b)?),
@@ -1051,7 +1055,8 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 ),
                 Some(b) => {
                     let body = Body::new(st, tys, f, names, &sig, d.node)?;
-                    let ((s, chain), prims) = body.run(b)?;
+                    let ((s, chain), prims, texts) = body.run(b)?;
+                    literals = texts;
                     (Some(s), Origins { chain }, prims)
                 }
                 // The language item "abort" is Core's `abort &k`, `k` its
@@ -1082,6 +1087,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 prims,
                 sig_holes,
                 unwritten,
+                literals,
             })))
         }
         // A trait's logical member is a field of its interface.
@@ -1620,6 +1626,7 @@ fn elaborate_program_over(
                     prims: ps,
                     sig_holes,
                     unwritten,
+                    literals,
                 } = *f;
                 if !sig_holes.is_empty() {
                     sigs.push(PendingSig {
@@ -1640,6 +1647,7 @@ fn elaborate_program_over(
                 if let Some(b) = body {
                     p.bodies.push((name.clone(), b));
                 }
+                p.statics.extend(literals);
                 p.fns.push((name, sig));
             }
             Elaborated::Struct(s) => p.structs.push(s),
@@ -3672,6 +3680,8 @@ struct Body<'a> {
     doomed: BTreeMap<String, Vec<String>>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
+    /// The static each string literal of the body is (`text.lit.str`).
+    literals: Vec<c::StaticDecl>,
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
     contract: Vec<t::LocalId>,
@@ -3821,6 +3831,7 @@ impl<'a> Body<'a> {
             scope,
             doomed: BTreeMap::new(),
             prims: BTreeMap::new(),
+            literals: Vec::new(),
             contract: contract_locals(tys.d, f),
             perms: f
                 .needs
@@ -3866,7 +3877,8 @@ impl<'a> Body<'a> {
         self.tys.env.classes(&self.scope).copy(t)
     }
 
-    fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>)> {
+    #[allow(clippy::type_complexity)]
+    fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>, Vec<c::StaticDecl>)> {
         for s in &b.stmts {
             self.stmt(s)?;
         }
@@ -3906,7 +3918,11 @@ impl<'a> Body<'a> {
             }
         }
         let tail = self.seg.tail.take().expect("a body ends");
-        Ok((close(mem::take(&mut self.seg.frames), tail), self.prims))
+        Ok((
+            close(mem::take(&mut self.seg.frames), tail),
+            self.prims,
+            self.literals,
+        ))
     }
 
     /// Return `o`, of type `ty`, after dropping every owned local in scope.
@@ -5619,6 +5635,21 @@ impl<'a> Body<'a> {
             K::Static(p) => Ok(c::Place::Stat {
                 x: self.tys.path(*p),
             }),
+            // a string literal is a constant place of type `str`: a static
+            // with no name in the source (`text.lit.str`)
+            K::Lit(t::Lit::Str(text)) => {
+                let owner = self.tys.d.path_of(self.tys.d.path);
+                let x = format!("{owner}::$text#{}", self.literals.len());
+                self.literals.push(c::StaticDecl {
+                    name: x.clone(),
+                    ty: c::Ty::Str,
+                    init: c::Const::Str {
+                        value: text.clone(),
+                    },
+                    mutable: false,
+                });
+                Ok(c::Place::Stat { x })
+            }
             K::Field { base, field } => Ok(c::Place::Field {
                 p: Box::new(self.place(base)?),
                 f: field.clone(),

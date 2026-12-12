@@ -1,0 +1,16 @@
+//~ exit 43
+// A string literal is a constant place of type `str` (`text.lit.str`):
+// written where a `&str` argument is expected, it is passed by `&`
+// (`text.lit.bare`). Core has it as a static with no name in the source
+// (`core.check.static`).
+fn count(s: &str) -> usize {
+    s.len()
+}
+
+fn main() -> u32 {
+    if count("hello") == 5usize && count("") == 0usize && count("héllo") == 6usize {
+        43u32
+    } else {
+        1u32
+    }
+}
