@@ -42,7 +42,7 @@ It revises the rules listed under [Rules](#rules). Decisions F1 to F13 of
 [issues/floats.md](../../issues/floats.md) were taken by the owner on
 2026-12-12 and the text states the chosen options; F14 (exact operations
 on targets without an instruction), raised by review, is open and the
-text states its recommendation.
+owner chose (a) the same day.
 
 Nothing here is implemented. What exists today, read on 2026-12-11 from
 the branches of the new pipeline:
@@ -510,7 +510,7 @@ is unchanged: the lemma `bits_round_trip` keeps its name.
 
 ## Unresolved questions
 
-F14 is open (see [Targets without an instruction](#targets-without-an-instruction)). Left to later RFCs, by
+None open in this RFC. Left to later RFCs, by
 decision: `f16`, `f128` and `bf16`
 ([float-extra-widths](../../issues/float-extra-widths.md)); correctly
 rounded elementary functions
