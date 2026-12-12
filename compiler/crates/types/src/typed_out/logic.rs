@@ -399,7 +399,21 @@ impl<'a> Emit<'a> {
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr if self.applies_function(n) => self.apply_function(n)?,
-            K::ClosureExpr => self.lambda(n)?,
+            K::ClosureExpr => {
+                let kind = self.lambda(n)?;
+                // a proof of a `forall` or an implication: which one,
+                // elaboration reads from where it stands
+                if self.is_proof(n) {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
                 t::ExprKind::Len {
@@ -455,6 +469,14 @@ impl<'a> Emit<'a> {
             .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
     }
 
+    /// Whether the typer typed `n` a proof.
+    fn is_proof(&self, n: Node<'a>) -> bool {
+        self.body
+            .exprs
+            .get(&n.index())
+            .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+    }
+
     /// Whether `n` applies a term of a logical function type.
     fn applies_function(&self, n: Node<'a>) -> bool {
         n.children()
@@ -500,7 +522,14 @@ impl<'a> Emit<'a> {
             let Some(local) = self.body.locals.get(&name.index()).copied() else {
                 return unsupported(name, "a binding this stage did not type");
             };
-            let ty = self.ty(name, local.ty)?;
+            // a hypothesis: its proposition is the binder's it stands for
+            let ty = if self.view.kind(local.ty) == Kind::Proof {
+                self.proof_from_callee(name)
+            } else if matches!(self.view.kind(local.ty), Kind::Var(_)) && self.is_proof(n) {
+                return unsupported(name, "a parameter of a proof by closure that nothing types");
+            } else {
+                self.ty(name, local.ty)?
+            };
             params.push((self.declare(name, name.text(self.text), ty, false), ty));
         }
         let Some(body) = n

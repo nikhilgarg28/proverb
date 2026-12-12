@@ -3909,6 +3909,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `|x: A, ..| e` in logic: a function of the logic, typed
     /// `A -> .. -> B`. What is expected gives the types not written.
+    /// `|x, h| ..` where a proof is expected: a proof of a `forall` or an
+    /// implication (`logic.prop.forall`). Which proposition it proves is
+    /// the logical checker's to find, from where the proof stands; a
+    /// parameter not written with its type takes the one its uses give.
+    fn proof_closure(&mut self, n: Node<'r>) -> Ty {
+        for p in n
+            .child(K::Params)
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|c| c.kind() == K::ClosureParam)
+        {
+            let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
+                Some(t) => self.lower(t),
+                None => self.fresh(VarKind::Any),
+            };
+            if let Some(pat) = p.children().find(|c| is_pattern(c.kind())) {
+                self.pattern(pat, ty, Mode::Val);
+            }
+        }
+        let proof = self.mk(Kind::Proof);
+        if let Some(body) = first_expr(n) {
+            let exp = Exp {
+                ty: proof,
+                why: self.why(
+                    body.span(),
+                    Reason::Said("the closure proves a proposition"),
+                ),
+            };
+            self.check(body, Some(&exp));
+        }
+        proof
+    }
+
     fn logic_closure(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let mut expected = exp.map(|e| e.ty);
         let mut params = Vec::new();
@@ -4632,12 +4665,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.expect(n, t, exp);
                 t
             }
-            // a closure where a proof is expected proves a `forall`: not yet
-            K::ClosureExpr
-                if self.logic && !exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) =>
-            {
-                self.logical(|s| s.logic_closure(n, exp))
+            // a closure where a proof is expected proves a `forall` or an
+            // implication, one parameter per binder (`logic.prop.forall`)
+            K::ClosureExpr if self.logic && exp.is_some_and(|e| self.kind(e.ty) == Kind::Proof) => {
+                self.logical(|s| s.proof_closure(n))
             }
+            K::ClosureExpr if self.logic => self.logical(|s| s.logic_closure(n, exp)),
             K::QuantExpr => {
                 let prop = self.mk(Kind::Prop);
                 self.logical(|s| {
