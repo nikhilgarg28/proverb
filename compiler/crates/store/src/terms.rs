@@ -176,6 +176,82 @@ impl Node {
     }
 }
 
+/// What a node's term holds, worked out once when the node is made: whether
+/// a Core variable, a hole or a capture occurs in it, and its loose bound
+/// range, one more than the greatest index of a bound variable that no
+/// binder inside the term binds (0 for a closed term). Walks that change
+/// only variables, holes, captures or loose bound variables skip a subterm
+/// that has none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Info(u32);
+
+impl Info {
+    const VAR: u32 = 1 << 31;
+    const HOLE: u32 = 1 << 30;
+    const NOW: u32 = 1 << 29;
+    const RANGE: u32 = (1 << 29) - 1;
+
+    /// Whether a Core variable occurs.
+    pub fn has_var(self) -> bool {
+        self.0 & Info::VAR != 0
+    }
+    /// Whether a hole occurs.
+    pub fn has_hole(self) -> bool {
+        self.0 & Info::HOLE != 0
+    }
+    /// Whether a capture (`now`) occurs.
+    pub fn has_now(self) -> bool {
+        self.0 & Info::NOW != 0
+    }
+    /// The loose bound range, capped at 2^29 - 1.
+    pub fn loose(self) -> u32 {
+        self.0 & Info::RANGE
+    }
+    /// Whether the term is closed: no loose bound variable.
+    pub fn closed(self) -> bool {
+        self.loose() == 0
+    }
+    fn join(self, o: Info) -> Info {
+        let flags = (self.0 | o.0) & !Info::RANGE;
+        Info(flags | self.loose().max(o.loose()))
+    }
+    /// Under one binder: its body's range, one less.
+    fn under(self) -> Info {
+        Info((self.0 & !Info::RANGE) | self.loose().saturating_sub(1))
+    }
+
+    /// The information of node `n`, from that of its children.
+    fn of(n: &Node, child: impl Fn(u32) -> Info, items: impl Fn(u32) -> Vec<u32>) -> Info {
+        let [a, b, c] = n.ops;
+        match n.tag {
+            tag::BOUND => Info(a.saturating_add(1).min(Info::RANGE)),
+            tag::VAR => Info(Info::VAR),
+            tag::HOLE => Info(Info::HOLE),
+            tag::NOW => Info(Info::NOW),
+            tag::LAM | tag::PI => child(a).join(child(b).under()),
+            tag::LET_E => child(a).join(child(b)).join(child(c).under()),
+            t => {
+                let Some(kinds) = ops(t) else {
+                    return Info::default();
+                };
+                let mut i = Info::default();
+                for (k, o) in kinds.iter().zip(n.ops) {
+                    match k {
+                        Op::Id(_) => i = i.join(child(o)),
+                        Op::Ids(_) => {
+                            for x in items(o) {
+                                i = i.join(child(x));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                i
+            }
+        }
+    }
+}
+
 /// A term's head, with its parts as ids, names and lists. The variants
 /// and fields are those of `proof_kernel::Term`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -331,6 +407,8 @@ pub struct Frozen {
     bytes: Bytes,
     start: usize,
     l: Layout,
+    /// Each node's [`Info`], worked out while the store is checked.
+    infos: Vec<Info>,
 }
 
 /// Whether `s` is a numeral as stored: decimal digits, as written.
@@ -486,8 +564,10 @@ impl Frozen {
             bytes: bytes.clone(),
             start,
             l,
+            infos: Vec::new(),
         };
         let l = &f.l;
+        let mut infos: Vec<Info> = Vec::with_capacity(l.nodes);
         // names: ends rise within the bytes, each is UTF-8
         let mut prev = 0;
         for i in 0..l.names {
@@ -544,6 +624,8 @@ impl Frozen {
             if n.tag == tag::CASES && f.list_range(n.ops[2]).is_empty() {
                 return Err("a case analysis has no type".into());
             }
+            let info = Info::of(&n, |c| infos[c as usize], |o| f.list(o));
+            infos.push(info);
         }
         // indexes: each entry in range, and each thing where inserting
         // everything in id order puts it: its probe passes only things made
@@ -580,6 +662,8 @@ impl Frozen {
                 }
             }
         }
+        let mut f = f;
+        f.infos = infos;
         Ok(f)
     }
 }
@@ -591,6 +675,7 @@ trait Base: Send + Sync {
     /// How many nodes, names and lists it holds, its own base's included.
     fn counts(&self) -> (u32, u32, u32);
     fn base_node(&self, i: u32) -> Node;
+    fn base_info(&self, i: u32) -> Info;
     fn base_name(&self, i: u32) -> &str;
     fn base_list(&self, i: u32) -> Vec<u32>;
     fn base_find_node(&self, n: &Node) -> Option<u32>;
@@ -604,6 +689,9 @@ impl Base for Frozen {
     }
     fn base_node(&self, i: u32) -> Node {
         self.node(i)
+    }
+    fn base_info(&self, i: u32) -> Info {
+        self.infos[i as usize]
     }
     fn base_name(&self, i: u32) -> &str {
         self.name(i)
@@ -632,6 +720,9 @@ impl Base for Store {
     }
     fn base_node(&self, i: u32) -> Node {
         self.node(Id(i))
+    }
+    fn base_info(&self, i: u32) -> Info {
+        self.info(Id(i))
     }
     fn base_name(&self, i: u32) -> &str {
         self.name(Sym(i))
@@ -666,6 +757,8 @@ pub struct Store {
     /// The base's counts of nodes, names and lists.
     counts: (u32, u32, u32),
     nodes: Vec<Node>,
+    /// Each added node's [`Info`].
+    infos: Vec<Info>,
     index: HashMap<Node, u32>,
     names: Vec<Box<str>>,
     name_index: HashMap<Box<str>, u32>,
@@ -811,7 +904,9 @@ impl Store {
             return Id(i);
         }
         let i = base + self.nodes.len() as u32;
+        let info = Info::of(&n, |c| self.info(Id(c)), |o| self.items(List(o)));
         self.nodes.push(n);
+        self.infos.push(info);
         self.index.insert(n, i);
         Id(i)
     }
@@ -827,6 +922,15 @@ impl Store {
     /// The head of `id` if it is a node of a kernel term's tag.
     pub fn kernel_view(&self, id: Id) -> Option<View> {
         View::of(self.node(id))
+    }
+
+    /// What the term `id` holds.
+    pub fn info(&self, id: Id) -> Info {
+        let (base, _, _) = self.base_counts();
+        match &self.base {
+            Some(b) if id.0 < base => b.base_info(id.0),
+            _ => self.infos[(id.0 - base) as usize],
+        }
     }
 
     /// The node of `id`.
@@ -869,6 +973,91 @@ impl Store {
         assert!(numeral(digits), "a numeral as stored: {digits:?}");
         let value = self.sym(digits);
         self.mk(View::Nat { value })
+    }
+
+    /// The term `id` rewritten bottom up: `leaf` is asked first of each
+    /// node, and gives its replacement or `None` to rebuild the node from
+    /// its rewritten parts. A node whose [`Info`] `keep` accepts is kept as
+    /// it is, without a look inside. Each node is rewritten once: `memo`
+    /// holds what each became, and may be kept across calls that rewrite
+    /// alike. Binders are not seen: `leaf` replaces by name or number, and
+    /// what it gives is put in place as it is.
+    pub fn rewrite(
+        &mut self,
+        id: Id,
+        keep: &dyn Fn(Info) -> bool,
+        leaf: &mut dyn FnMut(&mut Store, Node) -> Option<Id>,
+        memo: &mut HashMap<Id, Id>,
+    ) -> Id {
+        if keep(self.info(id)) {
+            return id;
+        }
+        if let Some(&r) = memo.get(&id) {
+            return r;
+        }
+        let n = self.node(id);
+        let r = match leaf(self, n) {
+            Some(r) => r,
+            None => {
+                let kinds = ops(n.tag).expect("a stored node");
+                let mut out = n;
+                for (k, o) in kinds.iter().zip(out.ops.iter_mut()) {
+                    match k {
+                        Op::Id(_) => *o = self.rewrite(Id(*o), keep, leaf, memo).0,
+                        Op::Ids(_) => {
+                            let items: Vec<u32> = self
+                                .items(List(*o))
+                                .into_iter()
+                                .map(|c| self.rewrite(Id(c), keep, leaf, memo).0)
+                                .collect();
+                            *o = self.list(&items).0;
+                        }
+                        _ => {}
+                    }
+                }
+                if out == n { id } else { self.mk_node(out) }
+            }
+        };
+        memo.insert(id, r);
+        r
+    }
+
+    /// Calls `f` on each child of `id`, left to right: the ids among its
+    /// operands and in its lists of ids.
+    pub fn children(&self, id: Id, f: &mut dyn FnMut(Id)) {
+        let n = self.node(id);
+        let kinds = ops(n.tag).expect("a stored node");
+        for (k, o) in kinds.iter().zip(n.ops) {
+            match k {
+                Op::Id(_) => f(Id(o)),
+                Op::Ids(_) => self.items(List(o)).into_iter().for_each(|c| f(Id(c))),
+                _ => {}
+            }
+        }
+    }
+
+    /// Calls `visit` on each node of `id` in order, parts left to right
+    /// before the node, as often as the node occurs in the term unfolded
+    /// to a tree, skipping a node whose [`Info`] `skip` accepts and
+    /// everything in it.
+    pub fn visit(&self, id: Id, skip: &dyn Fn(Info) -> bool, visit: &mut dyn FnMut(Id, Node)) {
+        if skip(self.info(id)) {
+            return;
+        }
+        let n = self.node(id);
+        let kinds = ops(n.tag).expect("a stored node");
+        for (k, o) in kinds.iter().zip(n.ops) {
+            match k {
+                Op::Id(_) => self.visit(Id(o), skip, visit),
+                Op::Ids(_) => {
+                    for c in self.items(List(o)) {
+                        self.visit(Id(c), skip, visit);
+                    }
+                }
+                _ => {}
+            }
+        }
+        visit(id, n);
     }
 
     /// The stored form of the whole store, its base's terms included, at
@@ -1034,6 +1223,37 @@ mod tests {
             tag: tag::FIELD,
             ops: [rec.0, x.0, 0],
         })
+    }
+
+    #[test]
+    fn infos_say_what_a_term_holds_and_read_back() {
+        let mut s = Store::new();
+        let a = sample(&mut s);
+        let c = core_sample(&mut s);
+        let nat = s.constant("Nat", &[]);
+        let b0 = s.bound(0);
+        let b2 = s.bound(2);
+        let open = s.app(b0, b2);
+        let under = s.lam(nat, open);
+        let hole = s.mk_node(Node {
+            tag: tag::HOLE,
+            ops: [3, 0, 0],
+        });
+        let with_hole = s.app(under, hole);
+        // closed, with nothing of Core
+        assert_eq!(s.info(a), Info::default());
+        assert!(s.info(c).has_var() && !s.info(c).has_hole() && s.info(c).closed());
+        assert_eq!(s.info(open).loose(), 3);
+        assert_eq!(s.info(under).loose(), 2);
+        assert!(s.info(with_hole).has_hole() && !s.info(with_hole).has_var());
+        assert_eq!(s.info(with_hole).loose(), 2);
+        // the frozen store works them out alike
+        let bytes = s.write();
+        let f = Arc::new(Frozen::open(Bytes::from(bytes.clone()), 0..bytes.len()).unwrap());
+        let over = Store::over(f);
+        for i in 0..s.len() {
+            assert_eq!(over.info(Id(i)), s.info(Id(i)), "node {i}");
+        }
     }
 
     #[test]
