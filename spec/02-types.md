@@ -141,8 +141,9 @@ r[types.logical.snapshot]
 `Snap<T>` is the snapshot type of the runtime type `T`: the logical image
 of a `T` with nothing left out. A struct, tuple or enum snapshots to its
 fields' snapshots, keeping variant tags and proof fields; a slice to a
-`List` of element snapshots, and an array `[T; N]` to that list with the
-proof that its length is `N` ([core.check.bound](13-core.md): `List` is the
+`List` of element snapshots with the proof that its length is below
+`2^W` for the target's pointer width `W`, and an array `[T; N]` to that
+list with the proof that its length is `N` ([core.check.bound](13-core.md): `List` is the
 twin Core's prelude declares and `std::logical` declares in source); a
 logical type to itself. The snapshot of
 a fixed-width integer is a bounded integer type: `Snap<u16>` is `Nat16`, the
