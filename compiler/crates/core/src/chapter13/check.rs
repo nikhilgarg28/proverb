@@ -4549,6 +4549,13 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         _ => same_scalar(r, a),
     };
     match (i, ins.as_slice()) {
+        // `&`, `|` and `^` on `bool` (`ops.int.bits`), exact
+        (I::Arith { op, mode }, [Ty::Bool, Ty::Bool]) => {
+            matches!(op, A::And | A::Or | A::Xor)
+                && mode == OpMode::Wrapping
+                && *r == Ty::Bool
+                && logicals == 0
+        }
         (I::Arith { op, mode }, [a, b]) => {
             int_of(a).is_some()
                 && result(mode, a, r)
@@ -4980,6 +4987,22 @@ fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) ->
             s: shape,
             values: vec![value, over],
         });
+    }
+    // On `bool`, `&`, `|` and `^` are `Bool.and`, `Bool.or` and `Bool.xor`.
+    if let (
+        I::Arith {
+            op: op @ (A::And | A::Or | A::Xor),
+            mode: Wrapping,
+        },
+        [(a, Ty::Bool), (b, Ty::Bool)],
+    ) = (i, ins)
+    {
+        let f = match op {
+            A::And => "Bool.and",
+            A::Or => "Bool.or",
+            _ => "Bool.xor",
+        };
+        return Some(apps(c(f, &[]), [super::tree::var(a), super::tree::var(b)]));
     }
     // `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
     // of the operands, below `2^W` as both operands are (`Nat.land_lt` and
