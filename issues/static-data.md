@@ -169,3 +169,10 @@ class, throughout; CHANGELOG on what `from_static` took; the rule on
 where a type parameter stands for an unsized type lists every position;
 the handle's own `get`/`as_ptr` shadow `T`'s; distinct statics are not
 proved to have distinct addresses.
+
+### 2026-12-12, owner on `as_ptr`
+
+The owner chose "only text and slices": `as_ptr` is defined for
+`Static<str>` (a `Ptr<u8>`) and `Static<[U]>` (a `Ptr<U>`), with no new
+sizedness mechanism. A sized case can come with a later RFC on
+sizedness without breaking these.
