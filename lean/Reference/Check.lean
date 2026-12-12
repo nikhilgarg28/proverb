@@ -211,6 +211,10 @@ structure BSt where
   from, its binder there, the block or arm it is in scope in, and whether
   that has ended (`gen.any.scope`) -/
   openedAt : Array (Nat × Ty × Nat × Nat × Bool) := #[]
+  /-- each opaque type of compile-time-only code: its parameter, the block
+  it is in scope in, and whether that has ended (`gen.some.let`,
+  `gen.some.identity`) -/
+  scopedAt : Array (Nat × Nat × Bool) := #[]
   /-- the innermost block, and the `match` arm whose pattern is being
   checked -/
   lexicalBlock : Option Nat := none
@@ -1834,9 +1838,14 @@ destructure introduced in it is in scope no longer, so neither its value
 nor a local declared outside it mentions the type. -/
 def endOpened (sc : Nat) (value : Ty) (at_ : Nat) : B Unit := do
   let ending := (← get).openedAt.filter fun (_, _, _, s, ended) => !ended && s == sc
+  -- and the opaque types of compile-time-only code made in it
+  let ends := ((← get).scopedAt.filter fun (_, s, ended) => !ended && s == sc).map
+    fun (i, s, e) => (i, Ty.error, 0, s, e)
+  let ending := ending ++ ends
   if ending.isEmpty then return
-  modify fun st => { st with openedAt := st.openedAt.map fun o@(i, a, b, s, _) =>
-    if s == sc then (i, a, b, s, true) else o }
+  modify fun st => { st with
+    openedAt := st.openedAt.map fun o@(i, a, b, s, _) => if s == sc then (i, a, b, s, true) else o
+    scopedAt := st.scopedAt.map fun o@(i, s, _) => if s == sc then (i, s, true) else o }
   if ← mentionsOpened ending value then report "P0254" at_
   let f ← file
   let next := f.elems[sc]!.next
@@ -1854,6 +1863,62 @@ def functionAddress (n : Nat) : B Unit := do
     if ← mentionsOpened (← get).openedAt t then
       report "P0254" a
       return
+
+/-- In compile-time-only code each of these opaque types ends with the
+block it is made in (`gen.some.let`): each value there may hide a type of
+its own. -/
+def scopeToBlock (params : Array Ty) : B Unit := do
+  if ← codeThatRuns then return
+  let some sc := (← get).lexicalBlock | return
+  for p in params do
+    if let .param i := p then
+      modify fun st => { st with scopedAt := st.scopedAt.push (i, sc, false) }
+
+/-- `t` with each opaque type of function `key` replaced by its type in
+`by_`, whatever its arguments. -/
+partial def opaquesAs (key : String) (by_ : Array Ty) : Ty → Ty
+  | t@(.opaqueTy g k as) =>
+    if g == key then (by_[k]?).getD t else .opaqueTy g k (as.map (opaquesAs key by_))
+  | .tuple ts => .tuple (ts.map (opaquesAs key by_))
+  | .adt k ts => .adt k (ts.map (opaquesAs key by_))
+  | .assoc k m ts => .assoc k m (ts.map (opaquesAs key by_))
+  | .array e n => .array (opaquesAs key by_ e) n
+  | .slice e => .slice (opaquesAs key by_ e)
+  | t => t
+
+/-- The result `t` of a call at `n` of the compile-time-only function `s`
+at `vs`: each opaque type of its `Some` result is a type of this call
+alone, in scope until the end of the block that holds the call, with its
+binder's bound at the call's arguments (`gen.some.identity`). -/
+def callOpaques (n : Nat) (s : FnSig) (vs : Array Ty) (t : Ty) : B Ty := do
+  let w := (← read).w
+  let key := keyOf w.files[s.file]! s.node
+  let f ← file
+  let first := (← scope).generics.size
+  let by_ := (Array.range s.opaques.size).map fun k => Ty.param (first + k)
+  for (o, k) in s.opaques.zipIdx do
+    let g : Generic := {
+      decl := f.elems.size + 1 + first + k
+      name := o.name
+      kind := .type
+      copyClass := o.copy
+      maybeLinear := o.maybeLinear
+      logical := o.logical }
+    modify fun st => { st with opened := st.opened.push g }
+  let fi := (← read).fi
+  for o in s.opaques do
+    for b in o.bounds do
+      let receiver := opaquesAs key by_ (b.receiver.subst vs)
+      let arguments := b.arguments.map fun a => opaquesAs key by_ (a.subst vs)
+      let app : TraitApplication := { key := b.key, receiver, arguments }
+      modify fun st => { st with openedBounds := st.openedBounds.push app }
+    for e in o.equalities do
+      let projection := opaquesAs key by_ (e.projection.subst vs)
+      let value := opaquesAs key by_ (e.value.subst vs)
+      let eq : Equality := { projection, value, file := fi, node := n }
+      modify fun st => { st with openedEqualities := st.openedEqualities.push eq }
+  scopeToBlock by_
+  return opaquesAs key by_ t
 
 /-- The `Some` types in `t`, in order. -/
 partial def somesIn : Ty → List Ty
@@ -1920,6 +1985,7 @@ def letSome (t : Ty) (n : Nat) : B (Option (Ty × Ty)) := do
         | _ => pure ()
     let entry := (n, some_, (Array.range binders.length).map fun i => (first + i, fresh_[i]!))
     modify fun st => { st with letSomes := st.letSomes.push entry }
+    scopeToBlock opened
     vars := vars ++ [fresh_]
     params := params ++ [opened]
   return some ((somesReplaced t vars).1, (somesReplaced t params).1)
@@ -3565,6 +3631,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
   args n ps
   if !s.generics.isEmpty then noteRequirement n s vs
   let t := s.ret.subst vs
+  let t ← if s.compileTime && !s.opaques.isEmpty then callOpaques n s vs t else pure t
   expect n t exp
   return t
 
@@ -5116,7 +5183,7 @@ def someTypes (w : World) (skipped : Nat → Bool) : Array (Nat × String × Nat
     let f := tf.src
     let mut allowed : Array Nat := #[]
     for n in [:f.elems.size] do
-      if f.kind n != "FnItem" || f.has n "Logic" then continue
+      if (f.kind n != "FnItem" && f.kind n != "MacroItem") || f.has n "Logic" then continue
       let traitMethod := match w.fnOf[keyOf tf n]? with
         | some i => w.fns[i]!.traitContext.isSome
         | none => false

@@ -165,6 +165,17 @@ struct Opened {
     pattern: u32,
 }
 
+/// An opaque type of compile-time-only code, in scope until the end of
+/// its block (`gen.some.let`, `gen.some.identity`).
+#[derive(Clone, Copy, Debug)]
+struct Scoped {
+    /// its parameter, `Param(index)`, in the extended scope
+    index: u32,
+    /// the block it is in scope in
+    scope: Span,
+    ended: bool,
+}
+
 /// What declared a local: for saying how to make it changeable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Origin {
@@ -629,6 +640,10 @@ struct Fcx<'c, 'r> {
     /// type, and for each binder its parameter in the extended scope and
     /// the variable its hidden type is found in.
     let_somes: Vec<LetSome>,
+    /// The opaque types of compile-time-only code that end with their
+    /// block (`gen.some.let`, `gen.some.identity`): each value there may
+    /// hide a type of its own.
+    scoped: Vec<Scoped>,
     tys: Types<'r>,
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
@@ -901,6 +916,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             hiding: Vec::new(),
             hiding_fn: None,
             let_somes: Vec::new(),
+            scoped: Vec::new(),
             tys: Types::new(&cx.sigs.interner),
             vars: Vec::new(),
             locals: FastMap::default(),
@@ -6935,7 +6951,124 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `f(..) # (..)`: its contract arguments are checked against it
             self.record_call(n, fid, targs.clone());
         }
-        self.tys.subst(f.ret, &targs)
+        let ret = self.tys.subst(f.ret, &targs);
+        if f.compile_time && !f.opaques.is_empty() {
+            return self.call_opaques(n, fid, &targs, ret);
+        }
+        ret
+    }
+
+    /// The result of a call of a compile-time-only function: each opaque
+    /// type of its `Some` result is a type of this call alone, in scope
+    /// until the end of the block that holds the call, with its binder's
+    /// bound at the call's arguments (`gen.some.identity`).
+    fn call_opaques(&mut self, n: Node<'r>, fid: FnId, targs: &[Ty], ret: Ty) -> Ty {
+        let sig = &self.cx.sigs.fns[fid.0 as usize];
+        // named by the call's line, which tells two calls apart
+        let line = self.text[..n.span().start as usize].matches('\n').count() + 1;
+        let first = self.f.generics.len() as u32;
+        let by: Vec<Ty> = (0..sig.opaques.len() as u32)
+            .map(|k| self.mk(Kind::Param(first + k)))
+            .collect();
+        for o in &sig.opaques {
+            self.f.to_mut().generics.push(crate::items::Generic {
+                decl: u32::MAX,
+                name: format!("{} of the call on line {line}", o.name),
+                kind: crate::items::GenericKind::Type,
+                opaque_index: None,
+                maybe_linear: o.maybe_linear,
+                copy: o.copy,
+                logical: o.logical,
+                bound_nodes: Vec::new(),
+                default: None,
+                in_contract: false,
+                closed: false,
+            });
+        }
+        for o in &sig.opaques {
+            for b in &o.bounds {
+                let receiver = self.tys.subst(b.receiver, targs);
+                let receiver = self.call_opaques_as(receiver, fid, &by);
+                let arguments = b
+                    .arguments
+                    .iter()
+                    .map(|&t| {
+                        let t = self.tys.subst(t, targs);
+                        self.call_opaques_as(t, fid, &by)
+                    })
+                    .collect();
+                self.f.to_mut().bounds.push(TraitApplication {
+                    interface: b.interface,
+                    receiver,
+                    arguments,
+                });
+            }
+            for e in &o.equalities {
+                let projection = self.tys.subst(e.projection, targs);
+                let projection = self.call_opaques_as(projection, fid, &by);
+                let value = self.tys.subst(e.value, targs);
+                let value = self.call_opaques_as(value, fid, &by);
+                self.f.to_mut().equalities.push(crate::items::Equality {
+                    projection,
+                    value,
+                    file: self.file,
+                    node: u32::MAX,
+                });
+            }
+        }
+        self.scope_to_block(&by);
+        self.call_opaques_as(ret, fid, &by)
+    }
+
+    /// `t` with each opaque type of `f` replaced by its type in `by`,
+    /// whatever its arguments.
+    fn call_opaques_as(&mut self, t: Ty, f: FnId, by: &[Ty]) -> Ty {
+        let each = |s: &mut Self, l: List| {
+            let parts: Vec<Ty> = s.tys.list(l).to_vec();
+            let parts: Vec<Ty> = parts
+                .into_iter()
+                .map(|p| s.call_opaques_as(p, f, by))
+                .collect();
+            s.tys.mk_list(&parts)
+        };
+        let k = match self.tys.kind(t) {
+            Kind::Opaque(g, k, _) if g == f => {
+                if let Some(&h) = by.get(k as usize) {
+                    return h;
+                }
+                return t;
+            }
+            Kind::Opaque(g, k, l) => Kind::Opaque(g, k, each(self, l)),
+            Kind::Tuple(l) => Kind::Tuple(each(self, l)),
+            Kind::Adt(i, l) => Kind::Adt(i, each(self, l)),
+            Kind::Std(s, l) => Kind::Std(s, each(self, l)),
+            Kind::Associated(i, m, l) => Kind::Associated(i, m, each(self, l)),
+            Kind::Array(e, n) => Kind::Array(self.call_opaques_as(e, f, by), n),
+            Kind::Slice(e) => Kind::Slice(self.call_opaques_as(e, f, by)),
+            _ => return t,
+        };
+        self.mk(k)
+    }
+
+    /// In compile-time-only code each of these opaque types ends with the
+    /// block it is made in (`gen.some.let`): each value there may hide a
+    /// type of its own.
+    fn scope_to_block(&mut self, params: &[Ty]) {
+        if self.code_that_runs() {
+            return;
+        }
+        let Some(scope) = self.lexical_block else {
+            return;
+        };
+        for &p in params {
+            if let Kind::Param(index) = self.kind(p) {
+                self.scoped.push(Scoped {
+                    index,
+                    scope,
+                    ended: false,
+                });
+            }
+        }
     }
 
     fn check_contract_arguments(&mut self, call: Node<'r>, target: FnId, types: &[Ty]) {
@@ -7719,6 +7852,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     })
                     .collect(),
             ));
+            self.scope_to_block(&opened);
             vars.push(fresh);
             params.push(opened);
         }
@@ -11190,32 +11324,55 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// destructure introduced in it is in scope no longer, so neither its
     /// value nor a local declared outside it mentions the type.
     fn end_opened(&mut self, scope: Span, value: Ty, at: Span) {
-        let ending: Vec<Opened> = self
+        // each ending type, and whether a destructure introduced it (else it
+        // is an opaque type of compile-time-only code)
+        let mut ending: Vec<(u32, bool)> = self
             .opened
             .iter()
             .filter(|o| !o.ended && o.scope == scope)
-            .copied()
+            .map(|o| (o.index, true))
             .collect();
+        ending.extend(
+            self.scoped
+                .iter()
+                .filter(|o| !o.ended && o.scope == scope)
+                .map(|o| (o.index, false)),
+        );
         if ending.is_empty() {
             return;
         }
         for o in self.opened.iter_mut().filter(|o| o.scope == scope) {
             o.ended = true;
         }
-        let mentions = |s: &mut Self, t: Ty| -> Option<Opened> {
+        for o in self.scoped.iter_mut().filter(|o| o.scope == scope) {
+            o.ended = true;
+        }
+        let mentions = |s: &mut Self, t: Ty| -> Option<(u32, bool)> {
             let mut names = Vec::new();
             s.open_names(t, &mut names);
-            ending.iter().copied().find(|o| {
+            ending.iter().copied().find(|&(index, _)| {
                 names
                     .iter()
-                    .any(|(n, _)| matches!(s.kind(*n), Kind::Param(i) if i == o.index))
+                    .any(|(n, _)| matches!(s.kind(*n), Kind::Param(i) if i == index))
             })
         };
-        if let Some(o) = mentions(self, value) {
+        let why = |opened: bool| {
+            if opened {
+                "a type a trait value hides is known only where it is taken apart"
+            } else {
+                "while the program is compiled each value may hide a type of its own, so a type a `Some` hides there ends with its block"
+            }
+        };
+        if let Some((index, opened)) = mentions(self, value) {
             let (name, shown) = (
-                self.f.generics[o.index as usize].name.clone(),
+                self.f.generics[index as usize].name.clone(),
                 self.show(value),
             );
+            let help = if opened {
+                "give the value a type that does not mention it, or build a trait value of it again"
+            } else {
+                "use the value inside the block"
+            };
             self.report(
                 Diagnostic::new(
                     codes::TRAIT_VALUE_TYPE,
@@ -11223,8 +11380,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     at,
                     format!("`{name}` ends here"),
                 )
-                .note("a type a trait value hides is known only where it is taken apart")
-                .help("give the value a type that does not mention it, or build a trait value of it again"),
+                .note(why(opened))
+                .help(help),
             );
         }
         let outside: Vec<(u32, String, Ty)> = self
@@ -11234,9 +11391,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .map(|(&d, l)| (d, l.name.clone(), l.ty))
             .collect();
         for (_, local, ty) in outside {
-            if let Some(o) = mentions(self, ty) {
-                let name = self.f.generics[o.index as usize].name.clone();
+            if let Some((index, opened)) = mentions(self, ty) {
+                let name = self.f.generics[index as usize].name.clone();
                 let shown = self.show(ty);
+                let help = if opened {
+                    format!(
+                        "keep the value of `{local}` inside the block, or build a trait value of it again"
+                    )
+                } else {
+                    format!("keep the value of `{local}` inside the block")
+                };
                 self.report(
                     Diagnostic::new(
                         codes::TRAIT_VALUE_TYPE,
@@ -11244,8 +11408,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         at,
                         format!("`{name}` ends here"),
                     )
-                    .note("a type a trait value hides is known only where it is taken apart, so nothing outside holds a value of it")
-                    .help(format!("keep the value of `{local}` inside the block, or build a trait value of it again")),
+                    .note(if opened {
+                        "a type a trait value hides is known only where it is taken apart, so nothing outside holds a value of it"
+                    } else {
+                        why(false)
+                    })
+                    .help(help),
                 );
             }
         }

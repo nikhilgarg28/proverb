@@ -1,0 +1,54 @@
+// `Some` in code that runs while the program is compiled
+// (`gen.some.identity`, `gen.some.let`): each call of a compile-time-only
+// function hides a type of its own, and that type, like a `let`'s there,
+// ends with the block that made it.
+use std::macros::Expr;
+
+trait Same {}
+impl Same for u32 {}
+
+fn pick(e: Expr<u32>) -> Some<|S: Same| -> Expr<S>> {
+    e
+}
+
+fn keep<T: Same>(x: Expr<T>) -> Expr<T> {
+    x
+}
+
+// accepted: a value used where it was made, at its bound
+macro fn used(e: Expr<u32>) -> Expr<u32> {
+    let g = pick(e);
+    let _h = keep(g);
+    e
+}
+
+// rejected: two calls hide two types
+macro fn mixed(e: Expr<u32>) -> Expr<u32> {
+    let mut a = pick(e);
+    let b = pick(e);
+    a = b;
+    let _a = a;
+    e
+}
+
+// rejected: a call's type leaves its block
+macro fn leaves(e: Expr<u32>) -> Expr<u32> {
+    let _out = {
+        let g = pick(e);
+        g
+    };
+    e
+}
+
+// rejected: a `let`'s type leaves its block
+macro fn let_leaves(e: Expr<u32>) -> Expr<u32> {
+    let _out = {
+        let g: Some<|S: Same| -> Expr<S>> = e;
+        g
+    };
+    e
+}
+
+fn main() -> u32 {
+    used!(1u32)
+}
