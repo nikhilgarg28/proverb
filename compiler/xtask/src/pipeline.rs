@@ -44,7 +44,10 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The program's elaboration, or the stage it stops at and why.
-fn elaborate_source(text: &str) -> Result<c::Program, (&'static str, String)> {
+fn elaborate_source(
+    st: &mut proverb_store::terms::Store,
+    text: &str,
+) -> Result<c::Program, (&'static str, String)> {
     let resolved = resolve(PackageSource::from_example(text));
     // The first error, which names what the stage refused.
     let first = |text: String| {
@@ -60,7 +63,7 @@ fn elaborate_source(text: &str) -> Result<c::Program, (&'static str, String)> {
     if checked.errors() > 0 {
         return Err(("type checking", first(checked.render(&resolved))));
     }
-    chapter13_program(&resolved, &checked, 64)
+    chapter13_program(st, &resolved, &checked, 64)
         .map(|(p, _)| p)
         .map_err(|s| {
             if s.stage != "typed trees" {
@@ -112,13 +115,18 @@ fn shape(why: &str) -> String {
 /// The program elaborated, checked with its holes filled and erased under
 /// every policy, or the stage it stops at and why. The program returned holds
 /// its bodies as checked.
-fn erase_source(text: &str, prelude: &c::Program) -> Result<c::Program, (&'static str, String)> {
-    let mut p = elaborate_source(text)?;
+fn erase_source(
+    st: &mut proverb_store::terms::Store,
+    text: &str,
+    prelude: &c::Program,
+) -> Result<c::Program, (&'static str, String)> {
+    let mut p = elaborate_source(st, text)?;
     let mut joined = p.clone().after(prelude);
-    let checked = Checked13::filling(&mut joined, &proverb_elab::from_typed::FactSearch)
+    let checked = Checked13::filling(st, &mut joined, &proverb_elab::from_typed::FactSearch)
         .map_err(|e| ("the chapter 13 checker", e.to_string()))?;
     for (policy, _, _, _) in compared_policies() {
-        erase_with(&checked, policy, 1).map_err(|e| (stage(policy), e.to_string()))?;
+        erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1)
+            .map_err(|e| (stage(policy), e.to_string()))?;
     }
     for b in &mut p.bodies {
         if let Some(f) = checked.program().bodies.iter().find(|f| f.0 == b.0) {
@@ -193,10 +201,13 @@ pub fn pipeline(root: &Path) -> bool {
         &root.join("compiler/crates/testkit/tests/source-runs"),
         &mut programs,
     );
+    // one store for every program: the fixtures are written from it
+    let st = &mut c::new_store();
     let prelude: c::Program = match fs::read_to_string(root.join("litmus-chapter13/prelude.json"))
         .map_err(|e| e.to_string())
-        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
-    {
+        .and_then(|t| {
+            c::terms::with_store(st, || serde_json::from_str(&t)).map_err(|e| e.to_string())
+        }) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: litmus-chapter13/prelude.json: {e}");
@@ -225,7 +236,7 @@ pub fn pipeline(root: &Path) -> bool {
             .unwrap_or(path)
             .to_string_lossy()
             .to_string();
-        let result = erase_source(&text, &prelude);
+        let result = erase_source(st, &text, &prelude);
         match result {
             Err((stage, why)) => {
                 // The programs written for this pipeline are expected to
@@ -252,7 +263,7 @@ pub fn pipeline(root: &Path) -> bool {
                         let mut out = vec![];
                         for (i, main) in entries.iter().enumerate() {
                             let name = format!("{rel} run {}", i + 1);
-                            let ran = erase_source(&format!("{text}\n{main}\n"), &prelude)
+                            let ran = erase_source(st, &format!("{text}\n{main}\n"), &prelude)
                                 .map_err(|(stage, why)| format!("{stage}: {why}"))
                                 .and_then(|p| {
                                     let entry = entry_of(&p).map_err(str::to_string)?;
@@ -277,11 +288,12 @@ pub fn pipeline(root: &Path) -> bool {
                         "{}.accept.json",
                         name.replace(['/', '.', ' '], "-")
                     ));
-                    let written = fs::write(&file, serde_json::to_string(&fixture).unwrap())
-                        .and_then(|_| match expect {
-                            Some(want) => fs::write(file.with_extension("expect"), want),
-                            None => Ok(()),
-                        });
+                    let json =
+                        c::terms::with_store(st, || serde_json::to_string(&fixture)).unwrap();
+                    let written = fs::write(&file, json).and_then(|_| match expect {
+                        Some(want) => fs::write(file.with_extension("expect"), want),
+                        None => Ok(()),
+                    });
                     if let Err(e) = written {
                         eprintln!("error: {}: {e}", file.display());
                         return false;

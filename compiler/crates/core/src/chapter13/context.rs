@@ -153,7 +153,11 @@ impl Content {
     /// The content with each whole component replaced by `name(p)`, where
     /// `p` is the component's path of field names from the place
     /// (`core.check.join`).
-    pub fn rename_leaves(&self, name: &dyn Fn(&[String]) -> Tm, path: &mut Vec<String>) -> Content {
+    pub fn rename_leaves(
+        &self,
+        name: &mut dyn FnMut(&[String]) -> Tm,
+        path: &mut Vec<String>,
+    ) -> Content {
         match self {
             Content::Whole(_) => Content::Whole(name(path)),
             Content::Opened(fs, ob) => Content::Opened(
@@ -369,7 +373,7 @@ impl State {
         self.payloads
             .iter()
             .find(|e| e.0.push(RProj::Payload(e.1.clone())).prefix_of(p))
-            .map(|e| (e.0.clone(), e.2.clone()))
+            .map(|e| (e.0.clone(), e.2))
     }
 
     /// A permission pinned to a hold by `enter`.

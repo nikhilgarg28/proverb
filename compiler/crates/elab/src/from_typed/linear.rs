@@ -21,7 +21,8 @@ use std::collections::BTreeMap;
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::kernel::apps;
+use proverb_core::chapter13::tree::apps;
+use proverb_store::terms::Store;
 
 /// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
 /// above what ordinary code needs.
@@ -44,7 +45,7 @@ pub(super) enum GaveUp {
     Cap(&'static str, usize),
     /// Products, quotients or remainders of non-numeral terms were read as
     /// atoms.
-    NonLinear(Vec<c::Tm>),
+    NonLinear(Vec<c::TmTree>),
     /// An elimination was inexact: refuting the case would need integer
     /// case splits.
     Inexact,
@@ -52,60 +53,60 @@ pub(super) enum GaveUp {
     NotImplied,
 }
 
-fn konst(name: &str) -> c::Tm {
-    c::kernel::c(name, &[])
+fn konst(name: &str) -> c::TmTree {
+    c::tree::c(name, &[])
 }
 
-fn nat_ty() -> c::Tm {
+fn nat_ty() -> c::TmTree {
     konst("Nat")
 }
 
-fn num(n: impl ToString) -> c::Tm {
-    c::Tm::Nat { n: n.to_string() }
+fn num(n: impl ToString) -> c::TmTree {
+    c::TmTree::Nat { n: n.to_string() }
 }
 
-fn var(x: &str) -> c::Tm {
-    c::Tm::Var { x: x.to_string() }
+fn var(x: &str) -> c::TmTree {
+    c::TmTree::Var { x: x.to_string() }
 }
 
-fn le(a: c::Tm, b: c::Tm) -> c::Tm {
+fn le(a: c::TmTree, b: c::TmTree) -> c::TmTree {
     apps(konst("Nat.le"), [a, b])
 }
 
-fn succ(a: c::Tm) -> c::Tm {
+fn succ(a: c::TmTree) -> c::TmTree {
     apps(konst("Nat.succ"), [a])
 }
 
-fn false_ty() -> c::Tm {
+fn false_ty() -> c::TmTree {
     konst("False")
 }
 
 /// `Eq.refl.{1} Bool b`: a decider's verdict, checked by computing.
-fn decided(b: bool) -> c::Tm {
+fn decided(b: bool) -> c::TmTree {
     apps(
-        c::kernel::c("Eq.refl", &[1]),
+        c::tree::c("Eq.refl", &[1]),
         [
-            c::kernel::bool_ty(),
+            c::tree::bool_ty(),
             konst(if b { "Bool.true" } else { "Bool.false" }),
         ],
     )
 }
 
-fn refl_nat(x: c::Tm) -> c::Tm {
-    apps(c::kernel::c("Eq.refl", &[1]), [nat_ty(), x])
+fn refl_nat(x: c::TmTree) -> c::TmTree {
+    apps(c::tree::c("Eq.refl", &[1]), [nat_ty(), x])
 }
 
 /// The head constant of `t` and its arguments.
-fn spine(t: &c::Tm) -> Option<(&str, Vec<&c::Tm>)> {
+fn spine(t: &c::TmTree) -> Option<(&str, Vec<&c::TmTree>)> {
     let mut args = Vec::new();
     let mut f = t;
-    while let c::Tm::App { f: g, a } = f {
+    while let c::TmTree::App { f: g, a } = f {
         args.push(&**a);
         f = g;
     }
     args.reverse();
     match f {
-        c::Tm::Const { name, .. } => Some((name, args)),
+        c::TmTree::Const { name, .. } => Some((name, args)),
         _ => None,
     }
 }
@@ -113,10 +114,10 @@ fn spine(t: &c::Tm) -> Option<(&str, Vec<&c::Tm>)> {
 /// The value of a numeral: a literal, or the value of an integer
 /// constant's snapshot, `PSigma.fst (PSigma.mk n p)`, which is `n` by a
 /// projection of a constructor (the kernel converts the two).
-fn numeral(t: &c::Tm) -> Option<Z> {
+fn numeral(t: &c::TmTree) -> Option<Z> {
     match t {
-        c::Tm::Nat { n } => n.parse().ok(),
-        c::Tm::Const { name, .. } if name == "Nat.zero" => Some(Z::zero()),
+        c::TmTree::Nat { n } => n.parse().ok(),
+        c::TmTree::Const { name, .. } if name == "Nat.zero" => Some(Z::zero()),
         _ => match spine(t)? {
             ("PSigma.fst", args) if args.len() == 3 => match spine(args[2])? {
                 ("PSigma.mk", inner) if inner.len() == 4 => numeral(inner[2]),
@@ -129,15 +130,15 @@ fn numeral(t: &c::Tm) -> Option<Z> {
     }
 }
 
-fn is_nat(t: &c::Tm) -> bool {
-    matches!(t, c::Tm::Const { name, levels } if name == "Nat" && levels.is_empty())
+fn is_nat(t: &c::TmTree) -> bool {
+    matches!(t, c::TmTree::Const { name, levels } if name == "Nat" && levels.is_empty())
 }
 
-fn is_int(t: &c::Tm) -> bool {
-    matches!(t, c::Tm::Const { name, levels } if name == "Int" && levels.is_empty())
+fn is_int(t: &c::TmTree) -> bool {
+    matches!(t, c::TmTree::Const { name, levels } if name == "Int" && levels.is_empty())
 }
 
-fn add(a: c::Tm, b: c::Tm) -> c::Tm {
+fn add(a: c::TmTree, b: c::TmTree) -> c::TmTree {
     apps(konst("Nat.add"), [a, b])
 }
 
@@ -145,7 +146,7 @@ fn add(a: c::Tm, b: c::Tm) -> c::Tm {
 /// `Lin.ineg x`. They stay as written, so that every statement is the
 /// lemmas' own: a part of a constructor or an integer constant's snapshot is
 /// read as its value ([`numeral`], [`int_part_value`]), never rewritten.
-fn int_parts(x: &c::Tm) -> (c::Tm, c::Tm) {
+fn int_parts(x: &c::TmTree) -> (c::TmTree, c::TmTree) {
     (
         apps(konst("Lin.ipos"), [x.clone()]),
         apps(konst("Lin.ineg"), [x.clone()]),
@@ -154,7 +155,7 @@ fn int_parts(x: &c::Tm) -> (c::Tm, c::Tm) {
 
 /// `x` itself, or the value of an integer constant's snapshot
 /// `PSigma.fst (PSigma.mk x p)`.
-fn int_value(x: &c::Tm) -> &c::Tm {
+fn int_value(x: &c::TmTree) -> &c::TmTree {
     match spine(x) {
         Some(("PSigma.fst", args))
             if args.len() == 3
@@ -170,7 +171,7 @@ fn int_value(x: &c::Tm) -> &c::Tm {
 
 /// A part of an `Int` constructor, `Lin.ipos (Int.ofNat a)` and the rest:
 /// the natural it is, which the kernel reaches by computing.
-fn int_part_value(t: &c::Tm) -> Option<c::Tm> {
+fn int_part_value(t: &c::TmTree) -> Option<c::TmTree> {
     let (part, args) = spine(t)?;
     let [x] = args.as_slice() else {
         return None;
@@ -189,13 +190,13 @@ fn int_part_value(t: &c::Tm) -> Option<c::Tm> {
 
 /// `pos a + neg b` and `pos b + neg a`: `a <= b` on `Int` is the first at
 /// most the second on `Nat` (`Lin.le_pn`), and so on for `<` and `=`.
-fn int_sides(a: &c::Tm, b: &c::Tm) -> (c::Tm, c::Tm) {
+fn int_sides(a: &c::TmTree, b: &c::TmTree) -> (c::TmTree, c::TmTree) {
     let ((pa, na), (pb, nb)) = (int_parts(a), int_parts(b));
     (add(pa, nb), add(pb, na))
 }
 
 /// An equation `s = t` on `Nat` as its two `<=` facts.
-fn eq_facts(s: c::Tm, t: c::Tm, e: c::Tm, out: &mut Vec<Fact>) {
+fn eq_facts(s: c::TmTree, t: c::TmTree, e: c::TmTree, out: &mut Vec<Fact>) {
     out.push(Fact::Le(
         s.clone(),
         t.clone(),
@@ -210,20 +211,20 @@ fn eq_facts(s: c::Tm, t: c::Tm, e: c::Tm, out: &mut Vec<Fact>) {
 
 /// `fun j : Nat => if j == i0 then v0 else if .. else default`, by
 /// `Bool.rec` on `Nat.beq`: the atoms (`env`) or coefficients of a row.
-fn table(entries: &[(usize, c::Tm)], default: c::Tm) -> c::Tm {
-    let motive = c::Tm::Lam {
-        domain: Box::new(c::kernel::bool_ty()),
+fn table(entries: &[(usize, c::TmTree)], default: c::TmTree) -> c::TmTree {
+    let motive = c::TmTree::Lam {
+        domain: Box::new(c::tree::bool_ty()),
         body: Box::new(nat_ty()),
     };
     let mut body = default;
     for (i, v) in entries.iter().rev() {
-        let test = apps(konst("Nat.beq"), [c::Tm::Bound { i: 0 }, num(i)]);
+        let test = apps(konst("Nat.beq"), [c::TmTree::Bound { i: 0 }, num(i)]);
         body = apps(
-            c::kernel::c("Bool.rec", &[1]),
+            c::tree::c("Bool.rec", &[1]),
             [motive.clone(), body, v.clone(), test],
         );
     }
-    c::Tm::Lam {
+    c::TmTree::Lam {
         domain: Box::new(nat_ty()),
         body: Box::new(body),
     }
@@ -233,25 +234,25 @@ fn table(entries: &[(usize, c::Tm)], default: c::Tm) -> c::Tm {
 /// and products with a numeral side.
 #[derive(Clone, Debug)]
 enum Expr {
-    Lit(c::Tm, Z),
-    Atom(c::Tm, usize),
-    Succ(c::Tm, Box<Expr>),
-    Add(c::Tm, c::Tm, Box<Expr>, Box<Expr>),
+    Lit(c::TmTree, Z),
+    Atom(c::TmTree, usize),
+    Succ(c::TmTree, Box<Expr>),
+    Add(c::TmTree, c::TmTree, Box<Expr>, Box<Expr>),
     /// `k * t`, or `t * k` when `right`.
-    Mul(c::Tm, Z, c::Tm, Box<Expr>, bool),
+    Mul(c::TmTree, Z, c::TmTree, Box<Expr>, bool),
 }
 
 /// The atoms read so far, and the non-linear terms read as atoms.
 #[derive(Default)]
 struct Atoms {
-    terms: Vec<c::Tm>,
-    nonlinear: Vec<c::Tm>,
+    terms: Vec<c::TmTree>,
+    nonlinear: Vec<c::TmTree>,
     /// The numerals written as terms other than literals.
-    numerals: Vec<c::Tm>,
+    numerals: Vec<c::TmTree>,
 }
 
 impl Atoms {
-    fn index(&mut self, t: &c::Tm) -> Result<usize, GaveUp> {
+    fn index(&mut self, t: &c::TmTree) -> Result<usize, GaveUp> {
         if let Some(i) = self.terms.iter().position(|a| a == t) {
             return Ok(i);
         }
@@ -262,9 +263,11 @@ impl Atoms {
         Ok(self.terms.len() - 1)
     }
 
-    fn read(&mut self, t: &c::Tm) -> Result<Expr, GaveUp> {
+    fn read(&mut self, t: &c::TmTree) -> Result<Expr, GaveUp> {
         if let Some(v) = numeral(t) {
-            if !matches!(t, c::Tm::Nat { .. } | c::Tm::Const { .. }) && !self.numerals.contains(t) {
+            if !matches!(t, c::TmTree::Nat { .. } | c::TmTree::Const { .. })
+                && !self.numerals.contains(t)
+            {
                 self.numerals.push(t.clone());
             }
             return Ok(Expr::Lit(t.clone(), v));
@@ -307,7 +310,7 @@ impl Atoms {
         }
     }
 
-    fn nonlinear(&mut self, t: &c::Tm) -> Result<Expr, GaveUp> {
+    fn nonlinear(&mut self, t: &c::TmTree) -> Result<Expr, GaveUp> {
         if !self.nonlinear.contains(t) {
             self.nonlinear.push(t.clone());
         }
@@ -358,17 +361,17 @@ struct Row {
 #[derive(Clone)]
 enum Fact {
     /// `s <= t` and its proof.
-    Le(c::Tm, c::Tm, c::Tm),
+    Le(c::TmTree, c::TmTree, c::TmTree),
     /// `!(s = t)` and its proof: a split.
-    Ne(c::Tm, c::Tm, c::Tm),
+    Ne(c::TmTree, c::TmTree, c::TmTree),
 }
 
 /// The certificate under construction: each row is a `let` whose value
 /// proves its canonical statement.
 struct Proof<'a> {
-    env: c::Tm,
+    env: c::TmTree,
     n: usize,
-    rows: Vec<(c::Tm, c::Tm)>,
+    rows: Vec<(c::TmTree, c::TmTree)>,
     prefix: &'a str,
 }
 
@@ -377,20 +380,20 @@ impl Proof<'_> {
         format!("{}r{id}", self.prefix)
     }
 
-    fn eval(&self, c: &c::Tm) -> c::Tm {
+    fn eval(&self, c: &c::TmTree) -> c::TmTree {
         apps(
             konst("Lin.eval"),
             [self.env.clone(), c.clone(), num(self.n)],
         )
     }
 
-    fn side(&self, c: &c::Tm, a: &c::Tm) -> c::Tm {
+    fn side(&self, c: &c::TmTree, a: &c::TmTree) -> c::TmTree {
         apps(konst("Nat.add"), [self.eval(c), a.clone()])
     }
 
     /// `t = Lin.eval env c n + a`: the coefficient and constant terms,
     /// and the proof, by the normal-form lemmas.
-    fn nf(&self, e: &Expr) -> (c::Tm, c::Tm, c::Tm) {
+    fn nf(&self, e: &Expr) -> (c::TmTree, c::TmTree, c::TmTree) {
         let (env, n) = (self.env.clone(), num(self.n));
         match e {
             Expr::Lit(t, _) => (
@@ -453,9 +456,9 @@ impl Proof<'_> {
     /// The canonical coefficient terms and constants of `e`, `r`:
     /// `Σ c x + a <= Σ d x + b` with `c`, `d` the positive and negative
     /// parts of `e` and `b - a = r`.
-    fn canonical(e: &[Z], r: &Z) -> (c::Tm, c::Tm, c::Tm, c::Tm) {
+    fn canonical(e: &[Z], r: &Z) -> (c::TmTree, c::TmTree, c::TmTree, c::TmTree) {
         let part = |pos: bool| {
-            let entries: Vec<(usize, c::Tm)> = e
+            let entries: Vec<(usize, c::TmTree)> = e
                 .iter()
                 .enumerate()
                 .filter(|(_, v)| {
@@ -477,13 +480,13 @@ impl Proof<'_> {
         (part(true), a, part(false), b)
     }
 
-    fn row_ty(&self, c: &c::Tm, a: &c::Tm, d: &c::Tm, b: &c::Tm) -> c::Tm {
+    fn row_ty(&self, c: &c::TmTree, a: &c::TmTree, d: &c::TmTree, b: &c::TmTree) -> c::TmTree {
         le(self.side(c, a), self.side(d, b))
     }
 
     /// A canonical row from a proof of `Σc + a <= Σd + b` whose
     /// difference is `e`, `r`, by `Lin.restate`.
-    fn restate(&mut self, proof: c::Tm, from: [c::Tm; 4], e: &[Z], r: Z) -> Row {
+    fn restate(&mut self, proof: c::TmTree, from: [c::TmTree; 4], e: &[Z], r: Z) -> Row {
         let (c2, a2, d2, b2) = Self::canonical(e, &r);
         let [c, a, d, b] = from;
         let value = apps(
@@ -507,7 +510,7 @@ impl Proof<'_> {
         self.push(value, [&c2, &a2, &d2, &b2], e, r)
     }
 
-    fn push(&mut self, value: c::Tm, statement: [&c::Tm; 4], e: &[Z], r: Z) -> Row {
+    fn push(&mut self, value: c::TmTree, statement: [&c::TmTree; 4], e: &[Z], r: Z) -> Row {
         let [c, a, d, b] = statement;
         let ty = self.row_ty(c, a, d, b);
         self.rows.push((ty, value));
@@ -519,7 +522,14 @@ impl Proof<'_> {
     }
 
     /// The row of a fact `l <= r`.
-    fn fact(&mut self, l: &Expr, r: &Expr, lt: &c::Tm, rt: &c::Tm, h: c::Tm) -> Option<Row> {
+    fn fact(
+        &mut self,
+        l: &Expr,
+        r: &Expr,
+        lt: &c::TmTree,
+        rt: &c::TmTree,
+        h: c::TmTree,
+    ) -> Option<Row> {
         let ((cl, kl), (cr, kr)) = (form(l, self.n)?, form(r, self.n)?);
         let e: Vec<Z> = cl.iter().zip(&cr).map(|(a, b)| a - b).collect();
         let rr = kr - kl;
@@ -545,13 +555,13 @@ impl Proof<'_> {
     }
 
     /// The canonical statement terms of a row.
-    fn terms(row: &Row) -> [c::Tm; 4] {
+    fn terms(row: &Row) -> [c::TmTree; 4] {
         let (c, a, d, b) = Self::canonical(&row.e, &row.r);
         [c, a, d, b]
     }
 
     /// `k * row`, as a proof and its statement terms.
-    fn scaled(&self, row: &Row, k: &Z) -> (c::Tm, [c::Tm; 4]) {
+    fn scaled(&self, row: &Row, k: &Z) -> (c::TmTree, [c::TmTree; 4]) {
         let [c, a, d, b] = Self::terms(row);
         let h = var(&self.name(row.id));
         if k.is_one() {
@@ -571,8 +581,8 @@ impl Proof<'_> {
                 h,
             ],
         );
-        let s = |t: c::Tm| apps(konst("Lin.scale"), [k.clone(), t]);
-        let m = |t: c::Tm| apps(konst("Nat.mul"), [k.clone(), t]);
+        let s = |t: c::TmTree| apps(konst("Lin.scale"), [k.clone(), t]);
+        let m = |t: c::TmTree| apps(konst("Nat.mul"), [k.clone(), t]);
         (proof, [s(c), m(a), s(d), m(b)])
     }
 
@@ -603,7 +613,7 @@ impl Proof<'_> {
                 py,
             ],
         );
-        let add = |s: &str, u: c::Tm, v: c::Tm| apps(konst(s), [u, v]);
+        let add = |s: &str, u: c::TmTree, v: c::TmTree| apps(konst(s), [u, v]);
         let from = [
             add("Lin.add", c, c2),
             add("Nat.add", a, a2),
@@ -649,7 +659,7 @@ impl Proof<'_> {
     }
 
     /// `False` from a row with no negative coefficient and `r < 0`.
-    fn farkas(&self, row: &Row) -> c::Tm {
+    fn farkas(&self, row: &Row) -> c::TmTree {
         let [c, a, d, b] = Self::terms(row);
         apps(
             konst("Lin.farkas"),
@@ -669,7 +679,7 @@ impl Proof<'_> {
 
     /// `body` under the `let`s of the rows it uses, each after those it
     /// uses.
-    fn close(&self, body: c::Tm) -> Option<c::Tm> {
+    fn close(&self, body: c::TmTree) -> Option<c::TmTree> {
         let mut out = body;
         for id in (0..self.rows.len()).rev() {
             let name = self.name(id);
@@ -677,7 +687,7 @@ impl Proof<'_> {
                 continue;
             }
             let (ty, value) = &self.rows[id];
-            out = c::Tm::LetE {
+            out = c::TmTree::LetE {
                 ty: Box::new(ty.clone()),
                 value: Box::new(value.clone()),
                 body: Box::new(super::search::abstract_var(&out, &name, 0)?),
@@ -687,7 +697,7 @@ impl Proof<'_> {
     }
 }
 
-fn mentions(t: &c::Tm, x: &str) -> bool {
+fn mentions(t: &c::TmTree, x: &str) -> bool {
     t.any_var(&|y| y == x)
 }
 
@@ -712,7 +722,7 @@ fn floor_div(a: &Z, g: &Z) -> Z {
 
 /// Refutes the rows: the `False` proof's body, under the rows' `let`s, or
 /// why not.
-fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::Tm, GaveUp> {
+fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::TmTree, GaveUp> {
     let mut inexact = false;
     let n = p.n;
     loop {
@@ -823,10 +833,10 @@ fn refute(p: &mut Proof<'_>, mut rows: Vec<Row>) -> Result<c::Tm, GaveUp> {
 
 /// The comparisons a fact states, over `Nat`: `s <= t` facts (with their
 /// proofs) and `!(s = t)`.
-fn comparisons(h: &c::Tm, prop: &c::Tm) -> Vec<Fact> {
+fn comparisons(h: &c::TmTree, prop: &c::TmTree) -> Vec<Fact> {
     let mut out = vec![];
     match prop {
-        c::Tm::Pi { domain, body } if matches!(&**body, c::Tm::Const { name, .. } if name == "False") =>
+        c::TmTree::Pi { domain, body } if matches!(&**body, c::TmTree::Const { name, .. } if name == "False") =>
         {
             match spine(domain) {
                 Some(("Nat.le", args)) if args.len() == 2 => {
@@ -886,10 +896,10 @@ fn comparisons(h: &c::Tm, prop: &c::Tm) -> Vec<Fact> {
 }
 
 /// The atoms a term mentions, read without adding them.
-fn atoms_of(t: &c::Tm, out: &mut Vec<c::Tm>) {
+fn atoms_of(t: &c::TmTree, out: &mut Vec<c::TmTree>) {
     let mut scratch = Atoms::default();
     if let Ok(e) = scratch.read(t) {
-        fn go(e: &Expr, out: &mut Vec<c::Tm>) {
+        fn go(e: &Expr, out: &mut Vec<c::TmTree>) {
             match e {
                 Expr::Lit(..) => {}
                 Expr::Atom(t, _) => {
@@ -908,7 +918,7 @@ fn atoms_of(t: &c::Tm, out: &mut Vec<c::Tm>) {
     }
 }
 
-fn fact_atoms(f: &Fact) -> Vec<c::Tm> {
+fn fact_atoms(f: &Fact) -> Vec<c::TmTree> {
     let mut out = vec![];
     match f {
         Fact::Le(s, t, _) | Fact::Ne(s, t, _) => {
@@ -925,13 +935,14 @@ fn fact_atoms(f: &Fact) -> Vec<c::Tm> {
 /// and the equations of an `Int` term's parts ([`int_facts`]).
 fn reach(
     k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
     l: &[(String, c::LogicalTy)],
     start: Vec<Fact>,
     candidates: Vec<Fact>,
 ) -> Result<Vec<Fact>, GaveUp> {
-    let mut reached: Vec<c::Tm> = vec![];
+    let mut reached: Vec<c::TmTree> = vec![];
     let mut taken: Vec<Fact> = vec![];
-    let note = |f: &Fact, reached: &mut Vec<c::Tm>| {
+    let note = |f: &Fact, reached: &mut Vec<c::TmTree>| {
         for a in fact_atoms(f) {
             if !reached.contains(&a) {
                 reached.push(a);
@@ -950,7 +961,7 @@ fn reach(
     }
     let mut rest = candidates;
     let mut done = 0;
-    let mut ints: Vec<c::Tm> = vec![];
+    let mut ints: Vec<c::TmTree> = vec![];
     loop {
         loop {
             let mut changed = false;
@@ -981,7 +992,7 @@ fn reach(
             let a = reached[done].clone();
             done += 1;
             let mut own = vec![];
-            nat_facts(k, l, &a, &mut own);
+            nat_facts(k, st, l, &a, &mut own);
             if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(&a)
                 && let [x] = args.as_slice()
                 && !ints.contains(x)
@@ -1004,28 +1015,29 @@ fn reach(
 /// time (`Eq.refl`: the kernel unfolds the definition).
 fn nat_facts(
     k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    a: &c::Tm,
+    a: &c::TmTree,
     taken: &mut Vec<Fact>,
 ) {
     if let Some(("PSigma.fst", args)) = spine(a)
-        && let [_, _, c::Tm::Var { x }] = args.as_slice()
+        && let [_, _, c::TmTree::Var { x }] = args.as_slice()
         && matches!(
             c::kernel::lookup(l, x.as_str()),
             Some(c::LogicalTy::Defined { .. })
         )
-        && let Some(value) = k.reduce_head(l, a)
+        && let Some(value) = super::search::reduce_head(k, st, l, a)
     {
         eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
     }
     if let Some(("PSigma.fst", args)) = spine(a)
         && let [ty, fam, r] = args.as_slice()
         && let Some(bound) = unsigned_range_bound(fam)
-        && let c::Tm::App { f, .. } = a
+        && let c::TmTree::App { f, .. } = a
         && let Some(levels) = head_levels(f)
     {
         let snd = apps(
-            c::kernel::c("PSigma.snd", &levels),
+            c::tree::c("PSigma.snd", &levels),
             [(*ty).clone(), (*fam).clone(), (*r).clone()],
         );
         taken.push(Fact::Le(a.clone(), bound, snd));
@@ -1034,7 +1046,7 @@ fn nat_facts(
         && let [d, h0] = args.as_slice()
         && let Some(("Int.subNatNat", ab)) = spine(d)
         && let [m, s] = ab.as_slice()
-        && let Some(h) = super::search::order_le(k, l, s, m)
+        && let Some(h) = super::search::order_le(k, st, l, s, m)
     {
         let sum = add(a.clone(), (*s).clone());
         let eq = apps(
@@ -1049,9 +1061,9 @@ fn nat_facts(
 /// difference's, negation's and multiple's by a numeral are equations of
 /// its operands' parts; `m - n` of naturals', of `m` and `n`; a signed
 /// snapshot's are its bound (`Lin.mag_pos`, `Lin.mag_neg`).
-fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
+fn int_facts(x: &c::TmTree, out: &mut Vec<Fact>) {
     let (px, nx) = int_parts(x);
-    let lit = |t: &c::Tm| match spine(int_value(t)) {
+    let lit = |t: &c::TmTree| match spine(int_value(t)) {
         Some(("Int.ofNat", a)) if a.len() == 1 && numeral(a[0]).is_some() => Some(a[0].clone()),
         _ => None,
     };
@@ -1092,7 +1104,7 @@ fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
                 (None, None) => return,
             };
             let (pt, nt) = int_parts(&t);
-            let mul = |u: c::Tm| apps(konst("Nat.mul"), [k.clone(), u]);
+            let mul = |u: c::TmTree| apps(konst("Nat.mul"), [k.clone(), u]);
             let (lp, ln) = if right {
                 ("Lin.mul_pos_r", "Lin.mul_neg_r")
             } else {
@@ -1114,11 +1126,11 @@ fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
             if args.len() == 3
                 && is_int(args[0])
                 && let Some(bound) = signed_range_bound(args[1])
-                && let c::Tm::App { f, .. } = x
+                && let c::TmTree::App { f, .. } = x
                 && let Some(levels) = head_levels(f) =>
         {
             let snd = apps(
-                c::kernel::c("PSigma.snd", &levels),
+                c::tree::c("PSigma.snd", &levels),
                 [args[0].clone(), args[1].clone(), args[2].clone()],
             );
             out.push(Fact::Le(
@@ -1140,24 +1152,26 @@ fn int_facts(x: &c::Tm, out: &mut Vec<Fact>) {
 }
 
 /// `fun n => n`.
-fn is_identity(t: &c::Tm) -> bool {
-    matches!(t, c::Tm::Lam { body, .. } if **body == c::Tm::Bound { i: 0 })
+fn is_identity(t: &c::TmTree) -> bool {
+    matches!(t, c::TmTree::Lam { body, .. } if **body == c::TmTree::Bound { i: 0 })
 }
 
 /// The bound `max` of an unsigned snapshot's range: the prelude's
 /// `uW.fits` (`c::kernel::fits_name`), `max = 2^W - 1`, or the range
 /// written out, `fun v => v <= max`.
-fn unsigned_range_bound(fam: &c::Tm) -> Option<c::Tm> {
+fn unsigned_range_bound(fam: &c::TmTree) -> Option<c::TmTree> {
     match fam {
-        c::Tm::Const { name, .. } => [8u32, 16, 32, 64, 128]
+        c::TmTree::Const { name, .. } => [8u32, 16, 32, 64, 128]
             .into_iter()
             .find(|w| *name == c::kernel::fits_name(*w, false))
-            .map(|w| c::Tm::Nat {
+            .map(|w| c::TmTree::Nat {
                 n: (u128::MAX >> (128 - w)).to_string(),
             }),
-        c::Tm::Lam { body, .. } => match spine(body) {
+        c::TmTree::Lam { body, .. } => match spine(body) {
             Some(("Nat.le", le_args)) => match le_args.as_slice() {
-                [c::Tm::Bound { i: 0 }, bound @ c::Tm::Nat { .. }] => Some((*bound).clone()),
+                [c::TmTree::Bound { i: 0 }, bound @ c::TmTree::Nat { .. }] => {
+                    Some((*bound).clone())
+                }
                 _ => None,
             },
             _ => None,
@@ -1169,22 +1183,22 @@ fn unsigned_range_bound(fam: &c::Tm) -> Option<c::Tm> {
 /// The bound `max` of a signed snapshot's range, on the magnitude: the
 /// prelude's `iW.fits`, `max = 2^(W-1) - 1`, or the range written out,
 /// `fun v => Int.rec (fun n => n) (fun n => n) v <= max`.
-fn signed_range_bound(fam: &c::Tm) -> Option<c::Tm> {
+fn signed_range_bound(fam: &c::TmTree) -> Option<c::TmTree> {
     match fam {
-        c::Tm::Const { name, .. } => [8u32, 16, 32, 64, 128]
+        c::TmTree::Const { name, .. } => [8u32, 16, 32, 64, 128]
             .into_iter()
             .find(|w| *name == c::kernel::fits_name(*w, true))
-            .map(|w| c::Tm::Nat {
+            .map(|w| c::TmTree::Nat {
                 n: (u128::MAX >> (129 - w)).to_string(),
             }),
-        c::Tm::Lam { body, .. } => {
+        c::TmTree::Lam { body, .. } => {
             let (_, le_args) = spine(body).filter(|(h, _)| *h == "Nat.le")?;
-            let [mag, bound @ c::Tm::Nat { .. }] = le_args.as_slice() else {
+            let [mag, bound @ c::TmTree::Nat { .. }] = le_args.as_slice() else {
                 return None;
             };
             let (_, rec_args) = spine(mag).filter(|(h, _)| *h == "Int.rec")?;
             match rec_args.as_slice() {
-                [_, on, neg, c::Tm::Bound { i: 0 }] if is_identity(on) && is_identity(neg) => {
+                [_, on, neg, c::TmTree::Bound { i: 0 }] if is_identity(on) && is_identity(neg) => {
                     Some((*bound).clone())
                 }
                 _ => None,
@@ -1194,19 +1208,19 @@ fn signed_range_bound(fam: &c::Tm) -> Option<c::Tm> {
     }
 }
 
-fn head_levels(t: &c::Tm) -> Option<Vec<u32>> {
+fn head_levels(t: &c::TmTree) -> Option<Vec<u32>> {
     let mut f = t;
-    while let c::Tm::App { f: g, .. } = f {
+    while let c::TmTree::App { f: g, .. } = f {
         f = g;
     }
     match f {
-        c::Tm::Const { levels, .. } => Some(levels.clone()),
+        c::TmTree::Const { levels, .. } => Some(levels.clone()),
         _ => None,
     }
 }
 
 /// `Nat.sub a b` subterms of the facts' terms.
-fn subtractions(t: &c::Tm, out: &mut Vec<(c::Tm, c::Tm)>) {
+fn subtractions(t: &c::TmTree, out: &mut Vec<(c::TmTree, c::TmTree)>) {
     if let Some(("Nat.sub", args)) = spine(t)
         && let [a, b] = args.as_slice()
     {
@@ -1215,7 +1229,7 @@ fn subtractions(t: &c::Tm, out: &mut Vec<(c::Tm, c::Tm)>) {
             out.push(p);
         }
     }
-    if let c::Tm::App { f, a } = t {
+    if let c::TmTree::App { f, a } = t {
         subtractions(f, out);
         subtractions(a, out);
     }
@@ -1223,7 +1237,7 @@ fn subtractions(t: &c::Tm, out: &mut Vec<(c::Tm, c::Tm)>) {
 
 /// `False` from the facts, splitting on `!=` facts and `Nat` subtractions
 /// (at most `SPLITS` deep).
-fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
+fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
     // A `!=` fact splits first; then a subtraction not yet split.
     if let Some(i) = facts.iter().position(|f| matches!(f, Fact::Ne(..))) {
         let Fact::Ne(s, t, h) = facts[i].clone() else {
@@ -1234,20 +1248,22 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::Tm, Ga
         }
         let mut rest = facts;
         rest.remove(i);
-        let branch =
-            |cmp: (c::Tm, c::Tm), rest: &[Fact], fresh: &mut usize| -> Result<c::Tm, GaveUp> {
-                *fresh += 1;
-                let x = format!("$lin.h{fresh}");
-                let mut fs = rest.to_vec();
-                fs.push(Fact::Le(cmp.0.clone(), cmp.1.clone(), var(&x)));
-                let body = cases(fs, splits + 1, fresh)?;
-                Ok(c::Tm::Lam {
-                    domain: Box::new(le(cmp.0, cmp.1)),
-                    body: Box::new(
-                        super::search::abstract_var(&body, &x, 0).ok_or(GaveUp::NotImplied)?,
-                    ),
-                })
-            };
+        let branch = |cmp: (c::TmTree, c::TmTree),
+                      rest: &[Fact],
+                      fresh: &mut usize|
+         -> Result<c::TmTree, GaveUp> {
+            *fresh += 1;
+            let x = format!("$lin.h{fresh}");
+            let mut fs = rest.to_vec();
+            fs.push(Fact::Le(cmp.0.clone(), cmp.1.clone(), var(&x)));
+            let body = cases(fs, splits + 1, fresh)?;
+            Ok(c::TmTree::Lam {
+                domain: Box::new(le(cmp.0, cmp.1)),
+                body: Box::new(
+                    super::search::abstract_var(&body, &x, 0).ok_or(GaveUp::NotImplied)?,
+                ),
+            })
+        };
         let k1 = branch((succ(s.clone()), t.clone()), &rest, fresh)?;
         let k2 = branch((succ(t.clone()), s.clone()), &rest, fresh)?;
         return Ok(apps(konst("Lin.split_ne"), [s, t, h, k1, k2]));
@@ -1295,7 +1311,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::Tm, Ga
             let k1 = lam2(
                 le(b.clone(), a.clone()),
                 &h1,
-                c::kernel::eq(nat_ty(), sum, a.clone()),
+                c::tree::eq(nat_ty(), sum, a.clone()),
                 &e1,
                 body,
             )
@@ -1313,7 +1329,7 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::Tm, Ga
             let k2 = lam2(
                 le(succ(a.clone()), b.clone()),
                 &h2,
-                c::kernel::eq(nat_ty(), diff, num(0)),
+                c::tree::eq(nat_ty(), diff, num(0)),
                 &e2,
                 body,
             )
@@ -1326,19 +1342,19 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::Tm, Ga
 }
 
 /// `fun (x : A) (y : B) => body`.
-fn lam2(a: c::Tm, x: &str, b: c::Tm, y: &str, body: c::Tm) -> Option<c::Tm> {
-    let inner = c::Tm::Lam {
+fn lam2(a: c::TmTree, x: &str, b: c::TmTree, y: &str, body: c::TmTree) -> Option<c::TmTree> {
+    let inner = c::TmTree::Lam {
         domain: Box::new(b),
         body: Box::new(super::search::abstract_var(&body, y, 0)?),
     };
-    Some(c::Tm::Lam {
+    Some(c::TmTree::Lam {
         domain: Box::new(a.clone()),
         body: Box::new(super::search::abstract_var(&inner, x, 0)?),
     })
 }
 
 /// `False` from the `<=` facts of one case, with each atom's `0 <=` row.
-fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
+fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::TmTree, GaveUp> {
     let mut atoms = Atoms::default();
     let mut read = vec![];
     for f in &facts {
@@ -1353,7 +1369,7 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
         }
     }
     let n = atoms.terms.len();
-    let entries: Vec<(usize, c::Tm)> = atoms.terms.iter().cloned().enumerate().collect();
+    let entries: Vec<(usize, c::TmTree)> = atoms.terms.iter().cloned().enumerate().collect();
     *fresh += 1;
     let env_name = format!("$lin.env{fresh}");
     let prefix = format!("$lin.{fresh}.");
@@ -1393,8 +1409,8 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
     })?;
     let body = p.close(body).ok_or(GaveUp::NotImplied)?;
     let env = table(&entries, num(0));
-    let body = c::Tm::LetE {
-        ty: Box::new(c::Tm::Pi {
+    let body = c::TmTree::LetE {
+        ty: Box::new(c::TmTree::Pi {
             domain: Box::new(nat_ty()),
             body: Box::new(nat_ty()),
         }),
@@ -1408,8 +1424,8 @@ fn one_case(facts: Vec<Fact>, fresh: &mut usize) -> Result<c::Tm, GaveUp> {
 /// they split, written once: a `let` of it over `body`, which names it
 /// everywhere else. Every row and lemma restates its terms, so without
 /// this a certificate repeats each of them once per mention.
-fn share(mut body: c::Tm, atoms: &Atoms) -> c::Tm {
-    let mut shared: Vec<(c::Tm, c::Tm)> = vec![];
+fn share(mut body: c::TmTree, atoms: &Atoms) -> c::TmTree {
+    let mut shared: Vec<(c::TmTree, c::TmTree)> = vec![];
     for t in atoms.terms.iter().chain(&atoms.numerals) {
         if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(t)
             && let [x] = args[..]
@@ -1438,7 +1454,7 @@ fn share(mut body: c::Tm, atoms: &Atoms) -> c::Tm {
         if named == body {
             continue;
         }
-        body = c::Tm::LetE {
+        body = c::TmTree::LetE {
             ty: Box::new(ty),
             value: Box::new(t),
             body: Box::new(named),
@@ -1448,10 +1464,13 @@ fn share(mut body: c::Tm, atoms: &Atoms) -> c::Tm {
 }
 
 /// A term no larger than its name would be.
-fn trivial(t: &c::Tm) -> bool {
+fn trivial(t: &c::TmTree) -> bool {
     matches!(
         t,
-        c::Tm::Var { .. } | c::Tm::Bound { .. } | c::Tm::Nat { .. } | c::Tm::Const { .. }
+        c::TmTree::Var { .. }
+            | c::TmTree::Bound { .. }
+            | c::TmTree::Nat { .. }
+            | c::TmTree::Const { .. }
     )
 }
 
@@ -1465,20 +1484,20 @@ fn powers(k: &c::kernel::Kernel<'_>, facts: &[Fact]) -> Vec<Fact> {
     let Some(pow) = k.lang_pow() else {
         return vec![];
     };
-    let mut found: Vec<(c::Tm, Z)> = vec![];
-    let mut visit = |t: &c::Tm| {
+    let mut found: Vec<(c::TmTree, Z)> = vec![];
+    let mut visit = |t: &c::TmTree| {
         let mut stack = vec![t];
         while let Some(t) = stack.pop() {
             if let Some((name, args)) = spine(t)
                 && name == pow
-                && let [c::Tm::Nat { n: b }, c::Tm::Nat { n: e }] = args[..]
+                && let [c::TmTree::Nat { n: b }, c::TmTree::Nat { n: e }] = args[..]
                 && !found.iter().any(|(u, _)| u == t)
                 && let (Ok(b), Ok(e)) = (b.parse::<Z>(), e.parse::<u32>())
                 && (b.bits() * u64::from(e)) <= BITS
             {
                 found.push((t.clone(), num_traits::Pow::pow(b, e)));
             }
-            if let c::Tm::App { f, a } = t {
+            if let c::TmTree::App { f, a } = t {
                 stack.push(f);
                 stack.push(a);
             }
@@ -1506,47 +1525,51 @@ fn powers(k: &c::kernel::Kernel<'_>, facts: &[Fact]) -> Vec<Fact> {
 /// `Int`, and `False`.
 pub(super) fn prove(
     k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    goal: &c::Tm,
-) -> Result<c::Tm, GaveUp> {
-    let candidates: Vec<Fact> = super::search::facts_in_scope(l)
+    goal: &c::TmTree,
+) -> Result<c::TmTree, GaveUp> {
+    let candidates: Vec<Fact> = super::search::facts_in_scope(st, l)
         .into_iter()
         .flat_map(|(h, p)| comparisons(&h, &p))
         .collect();
     let mut fresh = 0;
-    let refute_with = |start: Vec<Fact>, fresh: &mut usize| -> Result<c::Tm, GaveUp> {
-        let mut facts = reach(k, l, start, candidates.clone())?;
-        let powers = powers(k, &facts);
-        facts.extend(powers);
-        cases(facts, 0, fresh)
-    };
-    let le_goal = |x: &c::Tm, y: &c::Tm, fresh: &mut usize| -> Result<c::Tm, GaveUp> {
+    let refute_with =
+        |st: &mut Store, start: Vec<Fact>, fresh: &mut usize| -> Result<c::TmTree, GaveUp> {
+            let mut facts = reach(k, st, l, start, candidates.clone())?;
+            let powers = powers(k, &facts);
+            facts.extend(powers);
+            cases(facts, 0, fresh)
+        };
+    let le_goal = |st: &mut Store,
+                   x: &c::TmTree,
+                   y: &c::TmTree,
+                   fresh: &mut usize|
+     -> Result<c::TmTree, GaveUp> {
         // `x <= y` by `Nat.le_of_not_lt`, refuting `y < x`.
         *fresh += 1;
         let h = format!("$lin.goal{fresh}");
-        let body = refute_with(vec![Fact::Le(succ(y.clone()), x.clone(), var(&h))], fresh)?;
-        let lam = c::Tm::Lam {
+        let body = refute_with(
+            st,
+            vec![Fact::Le(succ(y.clone()), x.clone(), var(&h))],
+            fresh,
+        )?;
+        let lam = c::TmTree::Lam {
             domain: Box::new(le(succ(y.clone()), x.clone())),
             body: Box::new(super::search::abstract_var(&body, &h, 0).ok_or(GaveUp::NotImplied)?),
         };
         Ok(apps(konst("Nat.le_of_not_lt"), [x.clone(), y.clone(), lam]))
     };
     let proof = match goal {
-        c::Tm::Const { name, .. } if name == "False" => refute_with(vec![], &mut fresh)?,
+        c::TmTree::Const { name, .. } if name == "False" => refute_with(st, vec![], &mut fresh)?,
         // `@false`, `false === true`: as `False`.
-        _ if *goal
-            == c::kernel::eq(
-                c::kernel::bool_ty(),
-                konst("Bool.false"),
-                konst("Bool.true"),
-            ) =>
-        {
+        _ if *goal == c::tree::eq(c::tree::bool_ty(), konst("Bool.false"), konst("Bool.true")) => {
             apps(
-                c::kernel::c("False.elim", &[0]),
-                [goal.clone(), refute_with(vec![], &mut fresh)?],
+                c::tree::c("False.elim", &[0]),
+                [goal.clone(), refute_with(st, vec![], &mut fresh)?],
             )
         }
-        c::Tm::Pi { domain, body } if **body == false_ty() => {
+        c::TmTree::Pi { domain, body } if **body == false_ty() => {
             let Some(("Eq", args)) = spine(domain) else {
                 return Err(GaveUp::NotImplied);
             };
@@ -1559,8 +1582,8 @@ pub(super) fn prove(
             fresh += 1;
             let h = format!("$lin.goal{fresh}");
             let start = comparisons(&var(&h), domain);
-            let body = refute_with(start, &mut fresh)?;
-            c::Tm::Lam {
+            let body = refute_with(st, start, &mut fresh)?;
+            c::TmTree::Lam {
                 domain: domain.clone(),
                 body: Box::new(
                     super::search::abstract_var(&body, &h, 0).ok_or(GaveUp::NotImplied)?,
@@ -1568,11 +1591,11 @@ pub(super) fn prove(
             }
         }
         _ => match spine(goal) {
-            Some(("Nat.le", args)) if args.len() == 2 => le_goal(args[0], args[1], &mut fresh)?,
+            Some(("Nat.le", args)) if args.len() == 2 => le_goal(st, args[0], args[1], &mut fresh)?,
             Some(("Eq", args)) if args.len() == 3 && is_nat(args[0]) => {
                 let (x, y) = (args[1], args[2]);
-                let p = le_goal(x, y, &mut fresh)?;
-                let q = le_goal(y, x, &mut fresh)?;
+                let p = le_goal(st, x, y, &mut fresh)?;
+                let q = le_goal(st, y, x, &mut fresh)?;
                 apps(konst("Nat.le_antisymm'"), [x.clone(), y.clone(), p, q])
             }
             // On `Int`, the same goal over the parts (`Lin.pn_le` and the
@@ -1584,24 +1607,22 @@ pub(super) fn prove(
                     "Int.le" => ("Lin.pn_le", l),
                     _ => ("Lin.pn_lt", succ(l)),
                 };
-                let p = le_goal(&l, &r, &mut fresh)?;
+                let p = le_goal(st, &l, &r, &mut fresh)?;
                 apps(konst(lemma), [x, y, p])
             }
             Some(("Eq", args)) if args.len() == 3 && is_int(args[0]) => {
                 let (x, y) = (args[1].clone(), args[2].clone());
                 let (l, r) = int_sides(&x, &y);
-                let p = le_goal(&l, &r, &mut fresh)?;
-                let q = le_goal(&r, &l, &mut fresh)?;
+                let p = le_goal(st, &l, &r, &mut fresh)?;
+                let q = le_goal(st, &r, &l, &mut fresh)?;
                 let e = apps(konst("Nat.le_antisymm'"), [l, r, p, q]);
                 apps(konst("Lin.pn_eq"), [x, y, e])
             }
             _ => return Err(GaveUp::NotImplied),
         },
     };
-    let a = c::LogicalTy::Ty {
-        r#type: goal.clone(),
-    };
-    if k.has_type(l, &proof, &a) {
+    let a = super::search::prop(st, goal);
+    if super::search::has_type(k, st, l, &proof, &a) {
         Ok(proof)
     } else {
         Err(GaveUp::NotImplied)

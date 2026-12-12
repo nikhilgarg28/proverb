@@ -326,15 +326,14 @@ impl Verify<'_> {
                 if t.0 >= self.p.types.len() {
                     return Err(format!("unknown type {}", t.0));
                 }
-                self.u64()
+                self.ty(self.p.usize_type())
             }
         }
     }
-    fn u64(&self) -> Result<TypeId> {
-        self.ty(Type::Integer {
-            bits: 64,
-            signed: false,
-        })
+    /// `usize` of the program's target: sizes, alignments, byte counts
+    /// and slot marks.
+    fn word(&self) -> Result<TypeId> {
+        self.ty(self.p.usize_type())
     }
     fn pointer(&self, o: &Operand) -> Result<TypeId> {
         let t = self.operand(o)?;
@@ -593,17 +592,17 @@ impl Verify<'_> {
                 Ok(*to)
             }
             Value::Slot(size, align) => {
-                self.expect(self.operand(size)?, self.u64()?)?;
-                self.expect(self.operand(align)?, self.u64()?)?;
+                self.expect(self.operand(size)?, self.word()?)?;
+                self.expect(self.operand(align)?, self.word()?)?;
                 if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
                     return Err("a slot assigned to a non-pointer".into());
                 }
                 Ok(expected)
             }
-            Value::SlotMark => self.u64(),
+            Value::SlotMark => self.word(),
             Value::Offset(base, bytes) => {
                 self.pointer(base)?;
-                self.expect(self.operand(bytes)?, self.u64()?)?;
+                self.expect(self.operand(bytes)?, self.word()?)?;
                 if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
                     return Err("a byte offset assigned to a non-pointer".into());
                 }
@@ -777,11 +776,11 @@ impl Verify<'_> {
                     }
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
                     Stmt::Store(l, o) => self.expect(self.operand(o)?, self.pointee(*l)?)?,
-                    Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.u64()?)?,
+                    Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
                     Stmt::CopyBytes(dst, src, n) => {
                         self.pointer(dst)?;
                         self.pointer(src)?;
-                        self.expect(self.operand(n)?, self.u64()?)?;
+                        self.expect(self.operand(n)?, self.word()?)?;
                     }
                 }
                 Ok(())

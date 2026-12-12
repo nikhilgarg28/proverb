@@ -23,10 +23,19 @@
 use crate::proof_kernel::Definition;
 use serde::{Deserialize, Serialize};
 
-/// A term of the logic (`Kernel.KTm`).
+/// A term of the logic (`Kernel.KTm`): the id of its node in the store
+/// the program's terms are in ([`terms`]). It reads and writes as its tree
+/// ([`TmTree`]) within [`terms::with_store`].
+pub type Tm = terms::TmId;
+
+/// A snapshot shape (`Kernel.Shape`): the id of its node in the store.
+pub type Shape = terms::ShapeId;
+
+/// A term of the logic as a tree: the form terms take in JSON, for the
+/// Lean model and the corpus, and the form [`terms::intern`] reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum Tm {
+pub enum TmTree {
     Var {
         x: String,
     },
@@ -41,21 +50,21 @@ pub enum Tm {
         levels: Vec<u32>,
     },
     App {
-        f: Box<Tm>,
-        a: Box<Tm>,
+        f: Box<TmTree>,
+        a: Box<TmTree>,
     },
     Lam {
-        domain: Box<Tm>,
-        body: Box<Tm>,
+        domain: Box<TmTree>,
+        body: Box<TmTree>,
     },
     Pi {
-        domain: Box<Tm>,
-        body: Box<Tm>,
+        domain: Box<TmTree>,
+        body: Box<TmTree>,
     },
     LetE {
-        ty: Box<Tm>,
-        value: Box<Tm>,
-        body: Box<Tm>,
+        ty: Box<TmTree>,
+        value: Box<TmTree>,
+        body: Box<TmTree>,
     },
     /// A numeral, as a string of digits.
     Nat {
@@ -63,43 +72,43 @@ pub enum Tm {
     },
     /// `t.f`
     Field {
-        t: Box<Tm>,
+        t: Box<TmTree>,
         f: String,
     },
     /// `t{f := v}`
     SetField {
-        t: Box<Tm>,
+        t: Box<TmTree>,
         f: String,
-        v: Box<Tm>,
+        v: Box<TmTree>,
     },
     /// A struct value, its fields in declaration order.
     Record {
-        s: Shape,
-        values: Vec<Tm>,
+        s: ShapeTree,
+        values: Vec<TmTree>,
     },
     /// An enum value: the variant and its payload, in order.
     Variant {
-        s: Shape,
+        s: ShapeTree,
         v: String,
-        values: Vec<Tm>,
+        values: Vec<TmTree>,
     },
     /// `@(t === V)` for a `bool`.
     IsBool {
-        t: Box<Tm>,
+        t: Box<TmTree>,
         value: bool,
     },
     /// A snapshot type, as a type of the kernel.
     ShapeTy {
-        s: Shape,
+        s: ShapeTree,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
     /// into the type `r`: each arm, in variant order, a function of its
     /// variant's payload to `r`.
     Cases {
-        s: Shape,
-        t: Box<Tm>,
-        r: Box<Tm>,
-        arms: Vec<Tm>,
+        s: ShapeTree,
+        t: Box<TmTree>,
+        r: Box<TmTree>,
+        arms: Vec<TmTree>,
     },
     /// `model t : r`, the model of `t`, a snapshot of a struct or enum
     /// value, as a value of `r`, an inductive type whose constructors
@@ -108,8 +117,8 @@ pub enum Tm {
     /// scalar itself, a struct or enum field's model at the constructor's
     /// field type.
     Model {
-        t: Box<Tm>,
-        r: Box<Tm>,
+        t: Box<TmTree>,
+        r: Box<TmTree>,
     },
     /// A term of a type that is not represented.
     Unrepresented {
@@ -132,18 +141,18 @@ pub enum Tm {
 /// The snapshot type of a runtime type (`Kernel.Shape`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum Shape {
+pub enum ShapeTree {
     Scalar {
-        r#type: Box<Tm>,
+        r#type: Box<TmTree>,
     },
     Record {
         name: String,
-        fields: Vec<(String, Shape)>,
+        fields: Vec<(String, ShapeTree)>,
     },
     /// An enum: each variant with the record shape of its payload.
     Enum {
         name: String,
-        variants: Vec<(String, Shape)>,
+        variants: Vec<(String, ShapeTree)>,
     },
 }
 
@@ -172,7 +181,7 @@ pub enum LogicalTy {
     /// and is copied at each step.
     Defined {
         r#type: std::sync::Arc<LogicalTy>,
-        value: std::sync::Arc<Tm>,
+        value: Tm,
     },
 }
 
@@ -737,25 +746,28 @@ impl Bound {
     pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
         Bound {
             r#trait: self.r#trait.clone(),
-            args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
+            args: self.args.iter().map(|t| t.subst_types(types)).collect(),
             indices: self.indices.clone(),
         }
     }
 
     /// The bound with type parameters replaced and terms substituted in its
     /// arguments and indices.
-    pub fn subst_all(&self, types: &[(String, Ty)], terms: &[(String, Tm)]) -> Bound {
+    pub fn subst_all(
+        &self,
+        st: &mut proverb_store::terms::Store,
+        types: &[(String, Ty)],
+        terms: &[(String, Tm)],
+    ) -> Bound {
         Bound {
             r#trait: self.r#trait.clone(),
-            args: self.args.iter().map(|t| t.subst(types, terms)).collect(),
-            indices: self.indices.iter().map(|t| t.subst(terms)).collect(),
+            args: self
+                .args
+                .iter()
+                .map(|t| t.subst(st, types, terms))
+                .collect(),
+            indices: self.indices.iter().map(|t| t.subst(st, terms)).collect(),
         }
-    }
-}
-
-impl std::fmt::Display for Bound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&print::bound(self))
     }
 }
 
@@ -1131,11 +1143,27 @@ pub struct PermRecord {
 /// (`litmus-chapter13/prelude.json`): what every program is checked after
 /// (`Program::after`).
 pub fn prelude() -> &'static Program {
-    static PRELUDE: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+    &prelude_parts().0
+}
+
+/// The prelude with the store its terms are in, read once.
+fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::Store>) {
+    static PRELUDE: std::sync::OnceLock<(Program, std::sync::Arc<proverb_store::terms::Store>)> =
+        std::sync::OnceLock::new();
     PRELUDE.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
-            .expect("the exported prelude reads as a program")
+        let mut st = proverb_store::terms::Store::new();
+        let program = terms::with_store(&mut st, || {
+            serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
+        })
+        .expect("the exported prelude reads as a program");
+        (program, std::sync::Arc::new(st))
     })
+}
+
+/// A store for a program checked after the prelude: the prelude's terms
+/// are its base, so the prelude's ids mean the same in it.
+pub fn new_store() -> proverb_store::terms::Store {
+    proverb_store::terms::Store::over_sealed(prelude_parts().1.clone())
 }
 
 /// A program, without the kernel's own prelude (`Kernel.Exported`).
@@ -1216,10 +1244,10 @@ pub struct StaticDecl {
 impl Program {
     /// The program with the holes and current values of each body written
     /// in as `fills` resolves them (`elab.hole`).
-    pub fn filled(mut self, fills: &Fills) -> Program {
+    pub fn filled(mut self, st: &mut proverb_store::terms::Store, fills: &Fills) -> Program {
         for (name, fs) in fills {
             if let Some(b) = self.bodies.iter_mut().find(|b| b.0 == *name) {
-                b.1.fill(fs);
+                b.1.fill(st, fs);
             }
         }
         self
@@ -1230,20 +1258,23 @@ impl Program {
     /// are checked once, then only erasure reads them, which ignores
     /// every term. Each term becomes the constant `$erased`, which no
     /// check accepts, so a body read as unchecked is refused.
-    pub fn without_body_terms(mut self) -> Program {
-        let m = fill::Map {
-            tm: &|_| Tm::Const {
-                name: "$erased".into(),
-                levels: vec![],
-            },
-            lty: &|_| LogicalTy::None,
-        };
+    pub fn without_body_terms(mut self, st: &mut proverb_store::terms::Store) -> Program {
+        struct Erased(Tm);
+        impl fill::Map for Erased {
+            fn tm(&mut self, _: Tm) -> Tm {
+                self.0
+            }
+            fn lty(&mut self, _: &LogicalTy) -> LogicalTy {
+                LogicalTy::None
+            }
+        }
+        let mut m = Erased(terms::mk::c(st, "$erased", &[]));
         for (_, b) in &mut self.bodies {
-            b.map(&m);
+            b.map(&mut m);
         }
         for (_, (_, b)) in &mut self.erased_fns {
             if let Some(b) = b {
-                b.map(&m);
+                b.map(&mut m);
             }
         }
         self
@@ -1254,18 +1285,21 @@ impl Program {
     /// its definitions as its statement alone, opaque with no value. A
     /// build checks its own program after it with those definitions taken
     /// as checked (`check::check_program_after`).
-    pub fn stored_library(self) -> Result<Program, String> {
-        let mut env = match kernel::admitted(&self) {
+    pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
+        let mut env = match kernel::admitted(st, &self) {
             Ok(env) => env,
             Err((_, why)) => return Err(why),
         };
-        let mut out = self.without_body_terms();
-        for d in &mut out.definitions {
-            if env.is_proposition(&d.r#type)? {
-                d.value = crate::proof_kernel::Term::Sort { level: 0 };
-                d.opaque_body = true;
+        let mut out = self.without_body_terms(st);
+        env.with_store(st, |env| {
+            for d in &mut out.definitions {
+                if env.is_proposition(&d.r#type)? {
+                    d.value = crate::proof_kernel::Term::Sort { level: 0 };
+                    d.opaque_body = true;
+                }
             }
-        }
+            Ok::<(), String>(())
+        })?;
         Ok(out)
     }
 
@@ -1334,10 +1368,10 @@ pub type Fills = Vec<(String, Vec<(u32, Tm)>)>;
 impl Fixture {
     /// The fixture's program after `prelude`, with what its fill resolves
     /// written in: the program a later stage receives.
-    pub fn whole(self, prelude: &Program) -> Program {
+    pub fn whole(self, st: &mut proverb_store::terms::Store, prelude: &Program) -> Program {
         let p = self.program.after(prelude);
         match &self.fills {
-            Some(fs) => p.filled(fs),
+            Some(fs) => p.filled(st, fs),
             None => p,
         }
     }
@@ -1480,8 +1514,11 @@ pub mod error;
 pub mod fill;
 pub mod founded;
 pub mod kernel;
+pub mod lower;
 pub mod mentions;
 pub mod print;
+pub mod terms;
+pub mod tree;
 
 #[cfg(test)]
 mod tests;

@@ -86,7 +86,9 @@ std/lifetime/lifetime.prvb:
   532:13 arm: @(..)
   538:13 arm: @(..)
   544:21 impossible: @(..)
-  560:10 asset: _
+  559:25 key: Lifetime
+  559:40 live: Deed<State>
+  560:10 asset: Asset<State>
   560:17 deed: Deed<State>
   561:9 key: Lifetime
   562:9 projection: @(..)
@@ -164,14 +166,14 @@ std/logical/mod.prvb:
   184:72 a: Int
   184:80 n: Nat
   186:66 a: Int
-  200:21 l: List<T>
-  203:23 rest: List<T>
-  209:21 l: List<T>
-  209:33 i: Nat
-  215:17 z: @(..)
-  218:20 x: T
-  218:23 rest: List<T>
-  220:17 e: @(..)
+  202:21 l: List<T>
+  205:23 rest: List<T>
+  211:21 l: List<T>
+  211:33 i: Nat
+  217:17 z: @(..)
+  220:20 x: T
+  220:23 rest: List<T>
+  222:17 e: @(..)
 std/mem/mem.prvb:
   19:29 dest: T, held by `&mut`
   19:43 value: T

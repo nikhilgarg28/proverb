@@ -80,6 +80,13 @@ inductive Ty where
   value types out from the innermost one around it, and its position
   there. -/
   | bound (depth i : Nat)
+  /-- `fn(P1, .., Pn) -> R` (`fn.pointer`), or `extern fn(..) -> R` when
+  `ext` (`fn.pointer.extern`): its parameters, each a type or a `lent` one,
+  and its result. -/
+  | fnPtr (params : List Ty) (ret : Ty) (ext : Bool)
+  /-- A parameter of a function pointer type passed by `&`, or by `&mut`
+  when `mut_`. Only in a `fnPtr`'s parameter list. -/
+  | lent (t : Ty) (mut_ : Bool)
   deriving BEq, Inhabited, Repr
 
 /-- A type binder's bound includes `?Discard`. -/
@@ -153,6 +160,9 @@ partial def Ty.text : Ty → String
   | .trait k as => "trait " ++ k ++ "<" ++ ", ".intercalate (as.map Ty.text) ++ ">"
   | .equal a b => a.text ++ " = " ++ b.text
   | .bound d i => s!"bound {d}.{i}"
+  | .fnPtr ps r ext =>
+    (if ext then "extern " else "") ++ "fn(" ++ ", ".intercalate (ps.map Ty.text) ++ ") -> " ++ r.text
+  | .lent t m => (if m then "&mut " else "&") ++ t.text
 
 /-- Replace each parameter by its argument. A binder is not a parameter:
 only the parameters around a trait value type are replaced. -/
@@ -171,6 +181,8 @@ partial def Ty.subst (args : Array Ty) : Ty → Ty
   | .hiddenValue t => .hiddenValue (t.subst args)
   | .trait k as => .trait k (as.map (Ty.subst args))
   | .equal a b => .equal (a.subst args) (b.subst args)
+  | .fnPtr ps r ext => .fnPtr (ps.map (Ty.subst args)) (r.subst args) ext
+  | .lent t m => .lent (t.subst args) m
   | t => t
 
 /-- `t` with each binder `depth` or more trait value types out moved `by`
@@ -190,6 +202,8 @@ partial def Ty.shift (by_ : Nat) (cutoff : Nat := 0) : Ty → Ty
   | .hiddenValue t => .hiddenValue (t.shift by_ cutoff)
   | .trait k as => .trait k (as.map (Ty.shift by_ cutoff))
   | .equal a b => .equal (a.shift by_ cutoff) (b.shift by_ cutoff)
+  | .fnPtr ps r ext => .fnPtr (ps.map (Ty.shift by_ cutoff)) (r.shift by_ cutoff) ext
+  | .lent t m => .lent (t.shift by_ cutoff) m
   | t => t
 
 /-- `t`, a part of a trait value type, with that type's binders, `depth`
@@ -211,6 +225,8 @@ partial def Ty.instantiate (witnesses : Array Ty) (depth : Nat := 0) : Ty → Ty
   | .hiddenValue t => .hiddenValue (t.instantiate witnesses depth)
   | .trait k as => .trait k (as.map (Ty.instantiate witnesses depth))
   | .equal a b => .equal (a.instantiate witnesses depth) (b.instantiate witnesses depth)
+  | .fnPtr ps r ext => .fnPtr (ps.map (Ty.instantiate witnesses depth)) (r.instantiate witnesses depth) ext
+  | .lent t m => .lent (t.instantiate witnesses depth) m
   | t => t
 
 /-- Where binder `i`, `depth` trait value types out, occurs in `t`: outside
@@ -220,8 +236,9 @@ partial def Ty.occurrences (depth i : Nat) (inside : Bool := false) : Ty → Boo
   | .bound d j => if d == depth && j == i then (if inside then (false, true, false) else (true, false, false)) else (false, false, false)
   | .tuple ts | .adt _ ts | .trait _ ts | .hidden ts _ => all ts depth inside
   | .assoc _ _ ts => all ts depth true
-  | .array t _ | .slice t | .hiddenValue t | .ptr t | .snap t => t.occurrences depth i inside
+  | .array t _ | .slice t | .hiddenValue t | .ptr t | .snap t | .lent t _ => t.occurrences depth i inside
   | .arrow a b | .equal a b => all [a, b] depth inside
+  | .fnPtr ps r _ => all (ps ++ [r]) depth inside
   | .any bs body => all (bs ++ [body]) (depth + 1) inside
   | .unknown | .error => (false, false, true)
   | _ => (false, false, false)
@@ -485,8 +502,9 @@ partial def hasLogicalIndices (w : World) : Ty → Bool
       args.any (hasLogicalIndices w)
   | .tuple parts | .hidden parts _ | .trait _ parts => parts.any (hasLogicalIndices w)
   | .any parts body => parts.any (hasLogicalIndices w) || hasLogicalIndices w body
-  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t => hasLogicalIndices w t
+  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ => hasLogicalIndices w t
   | .equal a b => hasLogicalIndices w a || hasLogicalIndices w b
+  | .fnPtr ps r _ => ps.any (hasLogicalIndices w) || hasLogicalIndices w r
   | _ => false
 
 /-- Only the declarations in the standard option/result modules receive
@@ -928,6 +946,24 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
       if f.kind e == "Lit" then (f.children e)[0]? >>= fun t => intValue (f.text t) else none
     .array elem len
   | "SliceType" => .slice (readTy w sc (f.nodes n)[0]! busy)
+  -- `fn(P1, .., Pn) -> R` (`fn.pointer`): a parameter keeps its mode, and
+  -- the result is `()` when it is not written; a C function takes its
+  -- parameters by value (`trust.abi.definition`)
+  | "FnType" => Id.run do
+    let ext := f.has n "Extern"
+    let mut params : List Ty := []
+    let mut result : Ty := .tuple []
+    let mut afterArrow := false
+    for c in f.children n do
+      let k := f.kind c
+      if k == "Arrow" then afterArrow := true
+      else if !isType k then pure ()
+      else if afterArrow then result := readTy w sc c busy
+      else if k == "RefType" && !ext then
+        let inner := ((f.nodes c)[0]?).map (readTy w sc · busy) |>.getD .unknown
+        params := params ++ [.lent inner (f.has c "Mut")]
+      else params := params ++ [readTy w sc c busy]
+    return .fnPtr params result ext
   -- a mode is not part of a type (`values.modes.syntax`)
   | "RefType" => .error
   -- the proposition is typed where the proof is checked
@@ -1345,37 +1381,6 @@ partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
     | none => false
   | _ => false
 
-private def linearLogicalResult (w : World) (fi n : Nat) : Bool := Id.run do
-  let tf := w.files[fi]!
-  unless tf.src.kind n == "PathType" do return false
-  let some (.item key) := (segments tf.src n).1.back?.bind (fun tok => tf.names[tok]?)
-    | return false
-  let some (file,decl) := w.locate key | return false
-  let owner := w.files[file]!
-  unless ["StructItem","EnumItem"].contains (owner.src.kind decl) &&
-      hasClass w file decl "Logical" do return false
-  let some bounds := owner.src.child decl "Bounds" | return false
-  return (owner.src.nodes bounds).any fun b =>
-    owner.src.has b "Bang" && (owner.src.nodes b).any fun p =>
-      ((segments owner.src p).1.back?.bind (fun tok => owner.names[tok]?)) ==
-        some (.builtin "marker" "Discard")
-
-private partial def opaqueLogicalResult (w : World) (fi n : Nat)
-    (seen : List String := []) : Bool := Id.run do
-  let tf := w.files[fi]!
-  unless tf.src.kind n == "PathType" do return false
-  let some (.item key) := (segments tf.src n).1.back?.bind (fun tok => tf.names[tok]?)
-    | return false
-  if seen.contains key then return false
-  let some (file, decl) := w.locate key | return false
-  let f := w.files[file]!.src
-  if (f.child decl "Generics").isSome then return false
-  if f.kind decl == "TypeItem" then
-    return (f.child decl "PathType").any (fun t => opaqueLogicalResult w file t (key :: seen))
-  return f.kind decl == "StructItem" && hasClass w file decl "Logical" &&
-    (f.child decl "FieldList").any (fun fs =>
-      (f.nodes fs).any (fun field => f.kind field == "Field" && (f.child field "Vis").isNone))
-
 def collectAdt (w : World) (fi : Nat) (n : Nat) : Adt := Id.run do
   let tf := w.files[fi]!
   let f := tf.src
@@ -1556,11 +1561,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
           (f.nodes p).find? (fun c => isType (f.kind c))
         let values := parts.toList.map fun t =>
           let (mode, ty) := modeTy w sc t
-          match ty with
-          | .adt "Deed" [_] => (mode, ty)
-          | _ => if logicalTy w fi t && !linearLogicalResult w fi t &&
-                      !(f.has n "Logic" && opaqueLogicalResult w fi t) then (.val, .unknown)
-                 else (mode, ty)
+          (mode, ty)
         match values with
         | [value] => value
         | _ => (.val, .tuple (values.map Prod.snd))

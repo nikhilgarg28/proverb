@@ -9,7 +9,7 @@ conservative-extern/linear-value.reject.prvb:5 P0222: reported
 conservative-extern/needs-proof.reject.prvb:4 P0221: reported
 conservative-extern/nested-logical.reject.prvb:5 P0222: reported
 conservative-extern/nested-opt-in.reject.prvb:7 P0222: reported
-conservative-extern/ordinary-callback.reject.prvb:7 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+conservative-extern/ordinary-callback.reject.prvb:7 P0200: reported
 conservative-extern/ordinary-type.reject.prvb:6 P0221: reported
 core-semantics/charter-no-valid-value.reject.prvb:14 P0312: stopped: P0105 on line 7
 core-semantics/empty-linear-discard.reject.prvb:5 P0311: core rejects
@@ -27,15 +27,15 @@ fn-closure/closure-needs-kept.reject.prvb:6 P0225: stopped: P0100 on line 4
 fn-closure/move-closure-called-twice.reject.prvb:8 P0310: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 fn-closure/move-closure-captures-borrow.reject.prvb:8 P0233: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
-fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: not yet: this operation in a proposition
+fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
+fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
 fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 gen-assoc/abstract-in-generic.reject.prvb:11 P0200: reported
 gen-assoc/definition-names-itself.reject.prvb:10 P0236: reported
 gen-assoc/definitions-name-each-other.reject.prvb:11 P0236: reported
 gen-assoc/linear-item-undeclared.reject.prvb:18 P0225: reported
 gen-assoc/two-bounds-two-types.reject.prvb:15 P0200: reported
-gen-impl/identity-differs.reject.prvb:16 P0225: not yet: an unsupported trait declaration requirement
+gen-impl/identity-differs.reject.prvb:16 P0225: reported
 gen-impl/overlapping.reject.prvb:10 P0235: reported
 gen-instance/argument-not-copy.reject.prvb:12 P0225: reported
 gen-instance/unequal-keys-miss-bound.reject.prvb:17 P0225: reported
@@ -133,7 +133,7 @@ static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: a static
 static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: a static
 static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: a static
 static-read/static-written.reject.prvb:7 P0228: not yet: a static
-trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 trust-import/import-without-trusted.reject.prvb:5 P0231: not yet: a function whose body is not checked
 type-numeric/accessor-dependent-parent.reject.prvb:7 P0313: stopped: P0217 on line 6
@@ -201,7 +201,7 @@ values-alias/alias-shared-root-changed.reject.prvb:9 P0307: reported
 values-alias/alias-twice.reject.prvb:8 P0307: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: wrong: reported on line 4
 values-element/assign-linear-element.reject.prvb:8 P0311: not yet: a compound or non-plain indexed assignment
-values-element/fact-about-old-version.reject.prvb:10 P0312: reported
+values-element/fact-about-old-version.reject.prvb:10 P0312: not yet: this runtime body in a typed postcondition
 values-element/move-out-of-element.reject.prvb:7 P0314: not yet: moving an array or slice element
 values-exclusive/two-mut-one-place.reject.prvb:8 P0307: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 values-exclusive/two-mut-slice-same-element.reject.prvb:9 P0312: core rejects

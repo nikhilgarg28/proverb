@@ -393,6 +393,29 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             )),
             Kind::Array(t, Some(n)) => core::Ty::Array(Box::new(self.encode(t, trait_scope)?), n),
             Kind::Slice(t) => core::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
+            Kind::FnPtr(l, r, ext) => {
+                let n = self.store.read_len(l);
+                let mut params = Vec::with_capacity(n);
+                for i in 0..n {
+                    let p = self.store.read_at(l, i);
+                    params.push(match self.store.read_kind(p) {
+                        Kind::Lent(p, m) if !ext => (
+                            if m { core::Mode::Mut } else { core::Mode::Shr },
+                            self.encode(p, trait_scope)?,
+                        ),
+                        Kind::Lent(..) => {
+                            return Err("source query contains a lent extern parameter".into());
+                        }
+                        _ => (core::Mode::Val, self.encode(p, trait_scope)?),
+                    });
+                }
+                let ret = Box::new(self.encode(r, trait_scope)?);
+                if ext {
+                    core::Ty::ExternFn(params.into_iter().map(|(_, p)| p).collect(), ret)
+                } else {
+                    core::Ty::FnPtr(params, ret)
+                }
+            }
             _ => return Err("source query contains an unresolved or unrepresented type".into()),
         })
     }
@@ -402,16 +425,43 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         trait_scope: bool,
     ) -> Result<core::TraitApplication> {
         self.require(Dependency::Trait(a.interface));
+        // a bound written with logical arguments (`T: Tagged<a>`) holds them
+        // in place: they are its indices
+        let generics = self
+            .sigs
+            .traits
+            .get(&a.interface)
+            .map_or(&[][..], |t| &t.generics[..]);
+        let (mut types, mut indices) = (Vec::new(), Vec::new());
+        if generics.len() == a.arguments.len()
+            && generics.iter().any(|g| g.kind == GenericKind::Logical)
+        {
+            for (g, &t) in generics.iter().zip(&a.arguments) {
+                if g.kind == GenericKind::Logical {
+                    indices.push(self.index_term(t, trait_scope)?);
+                } else {
+                    types.push(self.encode(t, trait_scope)?);
+                }
+            }
+        } else {
+            for &t in &a.arguments {
+                types.push(self.encode(t, trait_scope)?);
+            }
+        }
         Ok(core::TraitApplication {
             name: trait_name(a.interface),
             receiver: self.encode(a.receiver, trait_scope)?,
-            types: a
-                .arguments
-                .iter()
-                .map(|t| self.encode(*t, trait_scope))
-                .collect::<Result<_>>()?,
-            indices: vec![],
+            types,
+            indices,
         })
+    }
+    /// An opaque logical index (`k: Lifetime`): a parameter or a scope's key.
+    fn index_term(&self, t: Ty, trait_scope: bool) -> Result<core::Term> {
+        match self.store.read_kind(t) {
+            Kind::Param(index) => Ok(core::Term::Var(parameter(trait_scope, index))),
+            Kind::ScopedIndex(scope, actual) => Ok(scope_term(scope, actual)),
+            _ => Err("unrepresented source logical index".into()),
+        }
     }
     fn bounds(
         &mut self,
@@ -481,11 +531,33 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
-        if t.generics.iter().any(|p| p.kind != GenericKind::Type) {
+        // an opaque logical parameter (`trait Tagged<by: AllocId>`) is an
+        // index of the trait, outside selection; no other is represented
+        if t.generics
+            .iter()
+            .any(|p| p.kind != GenericKind::Type && p.opaque_index.is_none())
+        {
             return Err("unrepresented indexed trait declaration".into());
         }
         let ps = parameters(&t.generics, false)?;
-        let bounds = self.bounds(&t.bounds, true)?;
+        let trait_indices = t
+            .generics
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.opaque_index.is_some())
+            .map(|(i, _)| parameter(false, i as u32))
+            .collect();
+        // every type has a model (`types.logical.model.structural`), so
+        // `Model` as a supertrait, as of `PartialEq`, asks nothing of an
+        // implementation; a type parameter's projection is in its scope
+        // (`model_bounds`)
+        let supers: Vec<TraitApplication> = t
+            .bounds
+            .iter()
+            .filter(|b| Some(b.interface) != self.sigs.model_trait)
+            .cloned()
+            .collect();
+        let bounds = self.bounds(&supers, true)?;
         let mut associated = vec![];
         for a in t.associated.iter().filter(|a| !a.logical) {
             let n = self.reader.node(t.file, a.node);
@@ -522,7 +594,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             logical_self_snapshot: false,
             name: trait_name(id),
             parameters: ps,
-            indices: vec![],
+            indices: trait_indices,
             bounds,
             associated,
             members: vec![],
@@ -561,7 +633,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let app = imp
                 .application()
                 .ok_or("unrepresented implementation head")?;
-            let app = self.application(&app, false)?;
+            let mut app = self.application(&app, false)?;
+            // its head's logical arguments, kept apart from its types
+            if app.indices.is_empty() {
+                app.indices = imp
+                    .interface_indices
+                    .iter()
+                    .map(|&t| self.index_term(t, false))
+                    .collect::<Result<_>>()?;
+            }
             let bounds = self.bounds(&imp.bounds, false)?;
             let mut associated = vec![];
             for a in &imp.associated {
@@ -857,6 +937,27 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
         }
         core::Ty::Array(t, n) => Kind::Array(decode(store, sigs, t, trait_scope)?, Some(*n)),
         core::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
+        core::Ty::FnPtr(ps, r) => {
+            let mut params = Vec::with_capacity(ps.len());
+            for (m, p) in ps {
+                let p = decode(store, sigs, p, trait_scope)?;
+                params.push(match m {
+                    core::Mode::Val => p,
+                    core::Mode::Shr => store.mk(Kind::Lent(p, false)),
+                    core::Mode::Mut => store.mk(Kind::Lent(p, true)),
+                });
+            }
+            let l = store.mk_list(&params);
+            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, false)
+        }
+        core::Ty::ExternFn(ps, r) => {
+            let params = ps
+                .iter()
+                .map(|p| decode(store, sigs, p, trait_scope))
+                .collect::<Result<Vec<_>>>()?;
+            let l = store.mk_list(&params);
+            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, true)
+        }
         core::Ty::Ptr(t) => {
             let t = decode(store, sigs, t, trait_scope)?;
             Kind::Std(Std::Ptr, store.mk_list(&[t]))
@@ -969,8 +1070,12 @@ pub(crate) fn normalize(
             Kind::Associated(_, _, l) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
                 (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
             }
-            Kind::Array(t, _) | Kind::Slice(t) => rejected(sigs, store, t),
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) => rejected(sigs, store, t),
             Kind::Arrow(a, b) => rejected(sigs, store, a) || rejected(sigs, store, b),
+            Kind::FnPtr(l, r, _) => {
+                (0..store.len(l)).any(|i| rejected(sigs, store, store.at(l, i)))
+                    || rejected(sigs, store, r)
+            }
             _ => false,
         }
     }
@@ -1632,7 +1737,6 @@ mod tests {
         let source = "trait Family { type Out; } impl Family for bool { type Out=u32; }";
         for invalid in [
             "impl Family for char { type Out=<char as Family>::Out; }",
-            "impl Family for char { type Out=fn(); }",
             "perm Indexed(n: Nat) {} impl Family for char { type Out=Indexed(7); }",
             "struct Plain {} type Alias=Plain(7); impl Family for char { type Out=Alias; }",
             "trait Missing {} impl Family for char where char:Missing { type Out=u32; }",

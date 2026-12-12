@@ -183,6 +183,8 @@ partial def zonk (t : Ty) : B Ty := do
   | .trait k as => return .trait k (← as.mapM zonk)
   | .hiddenValue v => return .hiddenValue (← zonk v)
   | .equal a b => return .equal (← zonk a) (← zonk b)
+  | .fnPtr ps r ext => return .fnPtr (← ps.mapM zonk) (← zonk r) ext
+  | .lent t m => return .lent (← zonk t) m
   | u => return u
 
 def bind (i : Nat) (t : Ty) : B Unit :=
@@ -194,8 +196,9 @@ def isFloat : Ty → Bool | .float _ => true | _ => false
 private partial def containsAssociated : Ty → Bool
   | .assoc .. => true
   | .adt _ args | .tuple args => args.any containsAssociated
-  | .ptr t | .snap t | .slice t | .array t _ => containsAssociated t
+  | .ptr t | .snap t | .slice t | .array t _ | .lent t _ => containsAssociated t
   | .arrow a b => containsAssociated a || containsAssociated b
+  | .fnPtr ps r _ => ps.any containsAssociated || containsAssociated r
   | _ => false
 
 /-- The value an implementation gives its associated member `member`, read
@@ -266,6 +269,8 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
     | .slice e => .slice (go e)
     | .array e n => .array (go e) n
     | .arrow a b => .arrow (go a) (go b)
+    | .fnPtr ps r ext => .fnPtr (ps.map go) (go r) ext
+    | .lent e m => .lent (go e) m
     | t => t
 
 /-- The structural model of a type no `Model` implementation replaces
@@ -413,6 +418,10 @@ partial def unify (a b : Ty) : B Bool := do
   | .hidden xs f, .hidden ys g => if f != g then return false else unifyLists xs ys
   | .trait k xs, .trait l ys => if k != l then return false else unifyLists xs ys
   | .hiddenValue x, .hiddenValue y => unify x y
+  -- `fn.pointer.extern`: nothing converts between the two
+  | .fnPtr xs a e, .fnPtr ys b f =>
+    if e != f then return false else return (← unifyLists xs ys) && (← unify a b)
+  | .lent x m, .lent y n => if m != n then return false else unify x y
   | .equal x y, .equal z w => return (← unify x z) && (← unify y w)
   | .bound d i, .bound e j => return d == e && i == j
   | _, _ => return false
@@ -649,9 +658,9 @@ associated type (`fn.contract.determined`). -/
 partial def occurs (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts | .hidden ts _ | .trait _ ts => ts.any (occurs i)
-  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e => occurs i e
+  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => occurs i e
   | .arrow a b | .equal a b => occurs i a || occurs i b
-  | .any bs b => bs.any (occurs i) || occurs i b
+  | .any bs b | .fnPtr bs b _ => bs.any (occurs i) || occurs i b
   | _ => false
 
 /-- The explicit parameters of a call that no written argument fixes. One
@@ -673,17 +682,12 @@ def callDefaults (n : Nat) (s : FnSig) (vs : Array Ty) (start : Nat) : B (Array 
     modify fun st => { st with callDefaults := st.callDefaults.push (vs[i]!, default, n) }
   return vs
 
-/-- Explicit arguments on a function/method name bind that declaration's own
-parameters. Enclosing implementation parameters still come from its receiver.
-The CST attaches these arguments directly to the final path segment. -/
-def callTypes (n : Nat) (s : FnSig) : B (Array Ty) := do
+/-- The generic arguments of a use of `s` at `n`: those `written`, and fresh
+ones, or defaults, for the rest. -/
+def genericArguments (n : Nat) (s : FnSig) (written : Option Nat) : B (Array Ty) := do
   let mut vs ← instantiate s.generics
   let f ← file
   let cx ← read
-  let written := if f.kind n == "MethodCall" then f.child n "GenericArgs"
-    else ((f.nodes n)[0]?.bind fun callee =>
-      if f.kind callee == "QualifiedExpr" then f.child callee "GenericArgs"
-      else (segments f callee).2)
   let own := (genericsIn cx.w.files[s.file]!.src s.node).size
   let offset := s.generics.size - own
   let some written := written | return ← callDefaults n s vs offset
@@ -700,6 +704,17 @@ def callTypes (n : Nat) (s : FnSig) : B (Array Ty) := do
         for (code,pos) in typeErrors cx.w cx.fi g (some (← scope)) do report code pos
         vs := vs.set! (offset+i) (readTy cx.w (← scope) g)
   callDefaults n s vs (offset + min given.size own)
+
+/-- Explicit arguments on a function/method name bind that declaration's own
+parameters. Enclosing implementation parameters still come from its receiver.
+The CST attaches these arguments directly to the final path segment. -/
+def callTypes (n : Nat) (s : FnSig) : B (Array Ty) := do
+  let f ← file
+  let written := if f.kind n == "MethodCall" then f.child n "GenericArgs"
+    else ((f.nodes n)[0]?.bind fun callee =>
+      if f.kind callee == "QualifiedExpr" then f.child callee "GenericArgs"
+      else (segments f callee).2)
+  genericArguments n s written
 
 /-- The tokens of an operator between the parts of an expression. -/
 def operator (f : SFile) (n : Nat) : String := Id.run do
@@ -1233,7 +1248,7 @@ end
 /-- Whether values of a type are copied rather than moved. -/
 partial def copyTy (t : Ty) : B Bool := do
   match ← shallow t with
-  | .int _ | .float _ | .bool | .char | .never | .ptr _ => return true
+  | .int _ | .float _ | .bool | .char | .never | .ptr _ | .fnPtr .. => return true
   | .tuple ts => ts.allM copyTy
   | .array e _ => copyTy e
   | .adt key _ => return ((← read).w.adts[key]?).any (·.copy)
@@ -1429,11 +1444,24 @@ def indexParameters (w : World) (key name : String) : Array Ty := Id.run do
       | none => .unknown)
   return out
 
+/-- `P<..>(e, ..)`: a type of an item written with value indices. Those of
+`Deed` are logical code (`perm.deed`); a type that checking finds is not
+`Deed` keeps its indices unchecked. -/
+def valueIndexed (f : SFile) (names : Std.HashMap Nat RDef) (n : Nat) : Bool :=
+  f.kind n == "PathType" && (f.child n "ValueArgs").isSome &&
+    (match ((f.nodes n).filter (f.kind · == "PathSeg")).back? with
+      | some seg => match (f.child seg "Ident").bind (names[·]?) with
+        | some (.item _) => true
+        | _ => false
+      | none => false)
+
 /-- The propositions (`@( .. )`) written in a node, outermost ones only, in
-order, and the index terms of associated types (`A::Bound<{P}>`). -/
+order, the index terms of associated types (`A::Bound<{P}>`) and the types
+written with value indices. -/
 partial def propositionsIn (f : SFile) (names : Std.HashMap Nat RDef) (n : Nat) : Array Nat :=
   (f.nodes n).foldl (init := #[]) fun acc c =>
-    if f.kind c == "ProofType" || (indexTerms f names c).isSome then acc.push c
+    if f.kind c == "ProofType" || (indexTerms f names c).isSome || valueIndexed f names c then
+      acc.push c
     else acc ++ propositionsIn f names c
 
 /-- The propositions of a declaration outside its body, in order. -/
@@ -1573,9 +1601,9 @@ partial def openNames (t : Ty) (out : Array (Ty × Bool) := #[]) : B (Array (Ty 
     if !g.closed && !out.any (·.1 == t) then return out.push (t, g.kind != .logical)
     return out
   | .tuple ts | .adt _ ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.foldlM (fun o t => openNames t o) out
-  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e => openNames e out
+  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => openNames e out
   | .arrow a b | .equal a b => openNames b (← openNames a out)
-  | .any bs b => openNames b (← bs.foldlM (fun o t => openNames t o) out)
+  | .any bs b | .fnPtr bs b _ => openNames b (← bs.foldlM (fun o t => openNames t o) out)
   | _ => return out
 
 /-- `key` and its supertraits, each once. -/
@@ -1691,6 +1719,15 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     return t
   -- a bare name written as an index term, `A::Bound<p>`
   | "PathExpr" | "PathType" =>
+    -- a function's name where a function pointer is expected
+    -- (`fn.pointer.from`)
+    if f.kind n == "PathExpr" then
+      if let some e := exp then
+        if let .fnPtr _ _ ext ← shallow e then
+          if let some last := (pathToks f n).back? then
+            if let .item key ← nameOf last then
+              if let some i := (← read).w.fnOf[key]? then
+                return ← functionPointer n last (← read).w.fns[i]! ext e
     let t ← pathValue n (← modelExpected exp)
     expect n t exp
     return t
@@ -1995,6 +2032,49 @@ partial def proposition (n : Nat) : B Unit := do
       let exp := if params.size == terms.size then some params[i]! else none
       logical do let _ ← expr terms[i]! exp
     return
+  -- `Deed<C>(asset, stake)`: `asset` is logical code of type `Asset<C>`
+  -- and `stake` of type `C` (`perm.deed`)
+  if valueIndexed f cx.w.files[cx.fi]!.names n then
+    -- `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
+    -- parameter's type (`logic.prop.decl`)
+    let names := cx.w.files[cx.fi]!.names
+    let declaration := (((f.nodes n).filter (f.kind · == "PathSeg")).back?.bind
+      (f.child · "Ident")).bind (names[·]?)
+    if let some (.item key) := declaration then
+      if let some (pfi, decl) := cx.w.locate key then
+        let src := cx.w.files[pfi]!.src
+        if src.kind decl == "PropItem" then
+          let params : Array Ty := Id.run do
+            let some ps := src.child decl "Params" | return #[]
+            if (src.child decl "Generics").isSome then return #[]
+            let sc : TyScope := {file := pfi, generics := #[], selfTy := none}
+            let mut out := #[]
+            for p in (src.nodes ps).filter (src.kind · == "Param") do
+              let some ty := (src.nodes p).find? (isType <| src.kind ·) | return #[]
+              out := out.push (readTy cx.w sc ty)
+            return out
+          let terms := match f.child n "ValueArgs" with
+            | some args => f.nodes args
+            | none => #[]
+          for i in [:terms.size] do
+            let exp := if params.size == terms.size then some params[i]! else none
+            logical do let _ ← expr terms[i]! exp
+          return
+    match readTy cx.w (← scope) n, f.child n "ValueArgs" with
+    | .adt "Deed" [c], some args =>
+      let asset := match cx.w.adts.toList.find? (fun (key, _) =>
+          standardItem cx.w (.item key) "perm" "StructItem" "Asset") with
+        | some (key, _) => Ty.adt key [c]
+        | none => .unknown
+      for (term, ty) in (f.nodes args).zip #[asset, c] do
+        logical do let _ ← expr term (some ty)
+    | _, _ => pure ()
+    return
+  -- `@Name(e, ..)`: a declared `prop` applied to its arguments
+  if let some path := f.child n "PathType" then
+    if valueIndexed f cx.w.files[cx.fi]!.names path then
+      proposition path
+      return
   -- `@p`: a name of a value, a parameter or an index, that is the
   -- proposition; a declared `prop` is checked with proofs
   if let some path := f.child n "PathType" then
@@ -2048,6 +2128,32 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
   if f.kind tok == "Int" then
     if let some magnitude := intValue (f.text tok) then
       modify fun s => { s with literals := s.literals.push (n, t, magnitude, negative) }
+  return t
+
+/-- The name of a function where a function pointer is expected: its
+address, at the type its signature gives (`fn.pointer.from`,
+`fn.pointer.extern`, `trust.abi.pointer`). -/
+partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B Ty := do
+  let df := (← read).w.files[s.file]!.src
+  if (df.has s.node "Extern") != ext then
+    report "P0200" last
+    return .error
+  if s.logic || s.owner.isSome || s.traitOwner.isSome || df.has s.node "Needs" ||
+      df.has s.node "Gives" || s.retMode != .val || s.generics.any (·.kind != .type) then
+    report "P0226" last
+    return .error
+  -- `gen.any.fn-address`
+  functionAddress n
+  let f ← file
+  let vs ← genericArguments n s (segments f n).2
+  let ps := s.params.toList.map fun p => match p.mode with
+    | .val => p.ty.subst vs
+    | .shr => Ty.lent (p.ty.subst vs) false
+    | .mut => Ty.lent (p.ty.subst vs) true
+  let t := Ty.fnPtr ps (s.ret.subst vs) ext
+  expect n t (some e)
+  if !s.generics.isEmpty then
+    modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
   return t
 
 /-- A path used as a value. -/
@@ -2584,6 +2690,8 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
   -- a trait value implements no comparison (`gen.any.no-impl`)
   | .any .. | .hidden .. | .hiddenValue _ | .trait .. | .equal .. | .bound .. => return false
+  -- function pointers are not compared (`fn.pointer.limits`)
+  | .fnPtr .. | .lent .. => return false
   | .tuple ts => ts.allM (hasComparison · names)
   | .array elem _ | .slice elem => hasComparison elem names
   | .adt k args =>
@@ -3232,6 +3340,22 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     modify fun st => { st with logic := was }
     expect n .proof exp
     return .proof
+  -- through a function pointer (`fn.pointer.call`)
+  | .fnPtr ps r ext =>
+    if (← get).logic then
+      report "P0206" callee
+      unknownArgs n
+      return .error
+    -- `trust.abi.call`
+    let sig := (← read).sig
+    if ext && !((← read).w.files[sig.file]!.src.has sig.node "TrustedNote") then
+      report "P0231" callee
+    args n (ps.toArray.map fun p => match p with
+      | .lent t true => (Mode.mut, t)
+      | .lent t false => (Mode.shr, t)
+      | t => (Mode.val, t))
+    expect n r exp
+    return r
   | .int _ | .float _ | .bool | .char | .str | .tuple _ | .array .. | .adt .. | .ptr _ =>
     report "P0209" ((pathToks f callee).back?.getD callee)
     unknownArgs n
@@ -4026,6 +4150,7 @@ def unfoldHead : Ty → Option String
   | .slice _ => some "slice"
   | .ptr _ => some "ptr"
   | .snap _ => some "snap"
+  | .fnPtr _ _ ext => some s!"fn {ext}"
   | .param _ | .assoc .. | .var _ | .unknown | .error | .never | .arrow .. | .proof => none
   | t => some t.text
 
@@ -4090,6 +4215,8 @@ partial def matchTy (p a : Ty) (sub : Array (Option Ty)) : Option (Array (Option
   | .assoc x m ps, .assoc y n as => if x == y && m == n then lists ps as else none
   | .ptr p, .ptr a | .snap p, .snap a | .slice p, .slice a => matchTy p a sub
   | .array p n, .array a m => if n == m then matchTy p a sub else none
+  | .lent p x, .lent a y => if x == y then matchTy p a sub else none
+  | .fnPtr ps r x, .fnPtr as q y => if x == y then (lists ps as).bind (matchTy r q ·) else none
   | _, _ => if p == a then some sub else none
 
 /-- What the bounds of each implementation a requirement is met by fix,
@@ -4481,14 +4608,15 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
   | .param j => i == j
   | .tuple ts | .adt _ ts | .assoc _ _ ts => ts.any (mentions i)
-  | .array e _ | .slice e | .ptr e | .snap e => mentions i e
+  | .array e _ | .slice e | .ptr e | .snap e | .lent e _ => mentions i e
   | .arrow a b => mentions i a || mentions i b
+  | .fnPtr ps r _ => ps.any (mentions i) || mentions i r
   | _ => false
 
 /-- The errors of a declaration's defaults (`gen.param.default.check`): a

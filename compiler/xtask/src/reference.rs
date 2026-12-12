@@ -485,6 +485,13 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Trait(id, l) => format!("trait {}{}", item_key(w, id), args(l)),
         Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, a), ty_text(v, w, b)),
         Kind::BoundVar(depth, i) => format!("bound {depth}.{i}"),
+        Kind::FnPtr(l, r, ext) => format!(
+            "{}fn({}) -> {}",
+            if ext { "extern " } else { "" },
+            list(l).join(", "),
+            ty_text(v, w, r)
+        ),
+        Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
     }
 }
 

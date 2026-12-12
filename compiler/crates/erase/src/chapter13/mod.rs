@@ -50,47 +50,55 @@ pub(crate) fn unsupported(what: &str) -> Error {
 /// A chapter 13 program the chapter 13 checker accepted. The constructor is
 /// the checking boundary: erasure reads only checked programs.
 pub struct Checked13<'p> {
+    st: &'p proverb_store::terms::Store,
     program: &'p c::Program,
 }
 
 impl<'p> Checked13<'p> {
-    pub fn new(program: &'p c::Program) -> Result<Self> {
-        c::check::check_program(program).map_err(|e| Error {
+    pub fn new(st: &'p mut proverb_store::terms::Store, program: &'p c::Program) -> Result<Self> {
+        c::check::check_program(st, program).map_err(|e| Error {
             kind: ErrorKind::Rejected,
             function: (!e.decl.is_empty()).then(|| e.decl.clone()),
             message: e.to_string(),
             path: e.path.clone(),
         })?;
-        Ok(Checked13 { program })
+        Ok(Checked13 { st, program })
     }
 
     /// Check a program whose holes elaboration's `search` fills, in one
     /// pass, and write what each resolved to in (`elab.hole`): the program
     /// left is the one that pass checked.
     pub fn filling(
+        st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
         search: &dyn c::check::Search,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = c::check::check_program_with(program, Some(search))?;
-        *program = std::mem::take(program).filled(&fills);
-        Ok(Checked13 { program })
+        let fills = c::check::check_program_with(st, program, Some(search))?;
+        *program = std::mem::take(program).filled(st, &fills);
+        Ok(Checked13 { st, program })
     }
 
     /// [`Checked13::filling`] on a program after a library checked
     /// already: the bodies of the functions `checked` names are not
     /// checked again (`core.syntax.decls`).
     pub fn filling_after(
+        st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
         checked: &dyn Fn(&str) -> bool,
         search: &dyn c::check::Search,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = c::check::check_program_after(program, checked, Some(search))?;
-        *program = std::mem::take(program).filled(&fills);
-        Ok(Checked13 { program })
+        let fills = c::check::check_program_after(st, program, checked, Some(search))?;
+        *program = std::mem::take(program).filled(st, &fills);
+        Ok(Checked13 { st, program })
     }
 
     pub fn program(&self) -> &'p c::Program {
         self.program
+    }
+
+    /// The store the program's terms are in.
+    pub fn store(&self) -> &'p proverb_store::terms::Store {
+        self.st
     }
 }
 
@@ -98,6 +106,9 @@ impl<'p> Checked13<'p> {
 /// reads.
 pub(crate) struct Cx<'p> {
     pub(crate) p: &'p c::Program,
+    /// The store of the program's terms, read only: erasure makes no term
+    /// (indices are erased), and only prints types that mention one.
+    pub(crate) st: &'p proverb_store::terms::Store,
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
     /// The runtime functions: those of `fns` not marked erased.
@@ -107,6 +118,9 @@ pub(crate) struct Cx<'p> {
     /// its position here.
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
     pub(crate) static_ids: FxMap<&'p str, usize>,
+    /// The target the program is erased for: its pointer width sizes
+    /// pointers, `usize` and every size and offset.
+    pub(crate) target: proverb_target::Target,
 }
 
 /// A static that has a runtime value, and the type of its storage.
@@ -117,9 +131,36 @@ pub(crate) struct RuntimeStatic<'p> {
 }
 
 impl<'p> Cx<'p> {
-    fn new(p: &'p c::Program) -> Result<Cx<'p>> {
+    /// `usize` of the target: the type of sizes, offsets and indexes.
+    pub(crate) fn usize_rty(&self) -> ty::RTy {
+        ty::RTy::Int {
+            bits: self.target.pointer_width.bits(),
+            signed: false,
+        }
+    }
+
+    /// The `usize` constant `n` (a `u32` one on a 32-bit target, as every
+    /// `u32` constant is).
+    pub(crate) fn usize_const(&self, n: u64) -> crate::Operand {
+        match self.target.pointer_width.bits() {
+            32 => crate::Operand::U32(u32::try_from(n).expect("a size within the target's usize")),
+            bits => crate::Operand::Integer {
+                bits,
+                signed: false,
+                value: crate::IntegerValue::Unsigned(u128::from(n)),
+            },
+        }
+    }
+
+    fn new(
+        st: &'p proverb_store::terms::Store,
+        p: &'p c::Program,
+        target: proverb_target::Target,
+    ) -> Result<Cx<'p>> {
         let mut cx = Cx {
             p,
+            st,
+            target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
             fns: p
@@ -243,7 +284,7 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     };
     let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
-        for j in impls.closure_at(&me, b) {
+        for j in impls.closure_types(&me, b) {
             if !out.iter().any(|o| o.r#trait == j.r#trait) {
                 out.push(j);
             }
@@ -352,21 +393,28 @@ pub fn statement_count(s: &c::Stmt) -> usize {
     }
 }
 
-/// Erase a checked chapter 13 program, specializing every generic function.
-pub fn erase(checked: &Checked13<'_>, threads: usize) -> Result<Program> {
-    erase_with(checked, Specialization::AlwaysSpecialize, threads)
+/// Erase a checked chapter 13 program for `target`, specializing every
+/// generic function.
+pub fn erase(
+    checked: &Checked13<'_>,
+    target: proverb_target::Target,
+    threads: usize,
+) -> Result<Program> {
+    erase_with(checked, target, Specialization::AlwaysSpecialize, threads)
 }
 
-/// Erase a checked chapter 13 program, compiling each instance of a generic
+/// Erase a checked chapter 13 program for `target`, compiling each instance
+/// of a generic
 /// function as `policy` says, and lowering functions on `threads` threads
 /// (0: as many as the machine has). The output is the same for every thread
 /// count.
 pub fn erase_with(
     checked: &Checked13<'_>,
+    target: proverb_target::Target,
     policy: Specialization,
     threads: usize,
 ) -> Result<Program> {
-    let cx = Cx::new(checked.program)?;
+    let cx = Cx::new(checked.st, checked.program, target)?;
     link::link(&cx, policy, threads)
 }
 

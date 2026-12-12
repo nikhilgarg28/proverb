@@ -410,8 +410,8 @@
   "path": 0,
   "paths": [
     "tuple_structs::unwrap_or_zero",
-    "tuple_structs::Wrap",
-    "std::option::Option"
+    "std::option::Option",
+    "tuple_structs::Wrap"
   ],
   "file": 32,
   "node": 116,
@@ -421,7 +421,7 @@
     },
     {
       "adt": {
-        "path": 2,
+        "path": 1,
         "args": [
           0
         ],
@@ -430,7 +430,7 @@
     },
     {
       "adt": {
-        "path": 1,
+        "path": 2,
         "args": [
           1
         ],

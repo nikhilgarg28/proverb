@@ -87,9 +87,7 @@ open Proverb.CoreSpec.Kernel.Deeds
 /-- The charter of `bool` from the model's litmus programs: `join` is
 "or", every stake is valid, and `valid(a)` is `a = a`. -/
 def boolWitness : KTm :=
-  match Proverb.GenericLitmus.boolCharterWitness with
-  | .ok t => embed t
-  | .error e => .unrepresented e
+  embed (charterWitness (.constant "Bool" []) Proverb.GenericLitmus.boolCharterFields)
 
 def U : KTm := boolTy
 def star : KTm := c "Bool.true"
@@ -431,6 +429,8 @@ structure TraitCase where
   /-- Logical definitions after the base program's. -/
   definitions : List ProofKernel.Definition := []
   lang : Lang := {}
+  /-- Logical inductive types after the base program's. -/
+  inductives : List ProofKernel.Inductive := []
 
 /-- `struct Wrap<T> { v: T }`. -/
 def wrapDecl : StructDecl :=
@@ -641,7 +641,26 @@ def pickValued (w8 w16 : KTm) (expect : String) (name : String) : TraitCase :=
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
     impls := [flagImpl, { pickImpl u8 with witness := w8 }, { pickImpl (.int 16 false false) with witness := w16 }] }
 
+/-- `Pick` at a tuple argument whose interface is its model: the tuple of
+its components' models, a component without a model of its own (`bool`)
+by its snapshot type (`types.logical.model.structural`). -/
+def pickTuple (w : KTm) (expect : String) (name : String) : TraitCase :=
+  let tup : Ty := .tuple [u8, .bool]
+  { pickCase name [] pair tup "p" expect (sig := concreteSig) with
+    traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
+    impls := [flagImpl, { pickImpl tup with witness := w }] }
+
+def tupleModel (a : KTm) : KTm :=
+  .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
+
+def tupleSnapshot (a : KTm) : KTm :=
+  .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
+
 def traitCases : List TraitCase := [
+  pickTuple (tupleModel (.nat 0)) "ok"
+    "an implementation's witness at a tuple argument is a tuple of its components' models",
+  pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"
+    "an implementation's witness at a tuple argument is not its snapshot",
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
   pickValued (.nat 0) (.nat 0) "ok"
     "an implementation's witness has the interface at its argument",
@@ -713,6 +732,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
     definitions := P.definitions ++ t.definitions, lang := t.lang
+    inductives := P.inductives ++ t.inductives
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -1365,7 +1385,24 @@ def dropCases : List TraitCase :=
     drop "a value of a ?Discard type parameter dropped" (ignoreSig true) (ignoreBody) "core.ctx.drop",
     drop "a value of a plain type dropped" (ignoreSig false u8) (ignoreBody u8) "core.ctx.drop",
     drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
-      (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }) ]
+      (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }),
+    wrapper "a type with a Drop implementation holding a !Discard field dropped" true "ok",
+    wrapper "a type with no Drop implementation holding a !Discard field dropped" false "core.ctx.drop" ]
+where
+  /-- `#[derive(!Discard)] struct Ticket { id: u8 }` inside `struct Auto { t:
+  Ticket }`, with or without `impl Drop for Auto`: a type with a `Drop`
+  implementation is `Discard` whatever its fields are
+  (`values.drop.discharges`), so `drop<Auto>` exists. -/
+  wrapper (name : String) (hasDrop : Bool) (expect : String) : TraitCase :=
+    let auto : Ty := .named "Auto" [] []
+    let ticket : StructDecl := { name := "Ticket", fields := [("id", u8)], linear := true }
+    let autoDecl : StructDecl :=
+      { name := "Auto", fields := [("t", .named "Ticket" [] [])], drop := if hasDrop then some "auto_drop" else none }
+    let autoDrop : Sig := { params := [("self", .mut, auto)], ret := .owned (.tuple []), dropDef := true }
+    { name, structs := [ticket, autoDecl]
+      fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)] ++ (if hasDrop then [("auto_drop", autoDrop)] else [])
+      bodies := [("pair_get", pairGetBody)] ++ (if hasDrop then [("auto_drop", .ret (.const .unit) [])] else [])
+      sig := { params := [("x", .val, auto)], ret := .owned (.tuple []) }, body := ignoreBody auto, expect }
 
 /-- Consuming arms (RFC 0034, `core.check.case`): `enum GOpt<T> { None,
 Some(T) }` dropped by a `case` whose every arm has a binder list, and
@@ -1801,6 +1838,28 @@ def arithCases : List Case := [
     factBody (.pi (apps (c "Int.lt") [intNum (-1), intNum 0]) (c "False"))
       (apps (c "Int.blt.refute") [intNum (-1), intNum 0, refl boolTy (c "Bool.false")]), "core.syntax.terms"⟩]
 
+
+/-! ## Array and slice contents (RFC 0031) -/
+
+/-- `List.length (fst b) = n` for `b : [u8; 2]`. -/
+def arrayLenIs (n : Nat) : KTm :=
+  let E := intTy 8 false
+  apps (c "Eq" [1]) [c "Nat", listLen E (arrayList E (.nat 2) (v "b")), .nat n]
+
+/-- `fn main(b: [u8; 2]) -> bool gives(@(len(b) = n)) { true # (snd b) }`:
+the length of an array's list is its type's, a fact its snapshot carries.
+The list is the prelude's (`Lists.withLists`). -/
+def listCases : List TraitCase :=
+  let arr : Ty := .array u8 (.lit 2)
+  let E := intTy 8 false
+  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, arrayRange E (.nat 2), v "b"]
+  let main (n : Nat) : Sig :=
+    { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs n))] }
+  let case (name : String) (n : Nat) (expect : String) : TraitCase :=
+    { name, sig := main n, body := .ret (.const (.bool true)) [.term snd], expect }
+  [case "an array's list has the array's length" 2 "ok",
+   case "an array's list said to have another length" 3 "core.check.join"]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -1816,7 +1875,8 @@ def programs (base : Program) : List (String × Program) :=
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
-  dropDefCases.map fun t => (s!"drop definitions, {t.name}", traitProgram P t)
+  dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
+  listCases.map fun t => (s!"array contents, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

@@ -6,7 +6,7 @@ struct Outer { inner: Inner, m: u32 }
 
 fn bump_n(o: &mut Outer)
     needs(@(o.inner.n < 100))
-    gives(@(final(o).inner.n === o.inner.n + 1), @(final(o).m === o.m))
+    gives(@(final!(o).inner.n === o.inner.n + 1), @(final!(o).m === o.m))
 {
     let i = &mut o.inner;
     let n = &mut i.n;

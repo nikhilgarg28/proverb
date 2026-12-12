@@ -5,11 +5,13 @@ use super::*;
 use std::path::PathBuf;
 
 /// A program of the corpus with a case or a join in `main`'s chain.
-fn corpus_program(name: &str) -> c::Program {
+fn corpus_program(st: &mut proverb_store::terms::Store, name: &str) -> c::Program {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13");
     let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
-    let prelude: c::Program = serde_json::from_str(&read(dir.join("prelude.json"))).unwrap();
-    let f: c::Fixture = serde_json::from_str(&read(dir.join(name))).unwrap();
+    let prelude: c::Program =
+        c::terms::with_store(st, || serde_json::from_str(&read(dir.join("prelude.json")))).unwrap();
+    let f: c::Fixture =
+        c::terms::with_store(st, || serde_json::from_str(&read(dir.join(name)))).unwrap();
     f.program.after(&prelude)
 }
 
@@ -96,7 +98,8 @@ fn paths(s: &c::Stmt, prefix: &[u32], out: &mut Vec<Vec<u32>>) {
 fn an_error_is_located_at_its_statement_in_every_chain() {
     let mut checked_paths = 0;
     for name in ["generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"] {
-        let program = corpus_program(name);
+        let st = &mut c::new_store();
+        let program = corpus_program(st, name);
         // A generic function with a case whose arms are chains.
         let main = program.bodies.iter().position(|b| b.0 == "get_or").unwrap();
         let mut all = vec![];
@@ -105,7 +108,7 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
         for path in all {
             let mut broken = program.clone();
             break_at(&mut broken.bodies[main].1, &path).unwrap();
-            let cx = Cx::new(&broken).unwrap();
+            let cx = Cx::new(st, &broken, proverb_target::Target::LITTLE_64).unwrap();
             let e = link::link(&cx, Specialization::AlwaysSpecialize, 1).unwrap_err();
             assert_eq!(e.path, path, "{name}: {e}");
             checked_paths += 1;

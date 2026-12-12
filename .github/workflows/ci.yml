@@ -168,10 +168,11 @@ jobs:
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build Proverb.ProofLoopSource Proverb.ProofLoopExit)
-          (cd lean && lake build proof-kernel proof-plan proof-control proof-loop source-fact-scope)
+          (cd lean && lake build proof-kernel term-store proof-plan proof-control proof-loop source-fact-scope)
           cd compiler
           cargo xtask diff-proof-loop --fuzz 1200
           cargo xtask diff-proof --fuzz 2000
+          cargo xtask diff-store --fuzz 2000
           cargo xtask diff-proof-plan --fuzz 2000
           cargo xtask diff-proof-control --fuzz 2000
           cargo xtask diff-source-fact-scope --fuzz 2000
