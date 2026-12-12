@@ -3725,6 +3725,20 @@ fn is_temp(x: &str) -> bool {
     x.starts_with('$')
 }
 
+/// The local a place of fields is in, with the fields from it outward
+/// put in `out`; `None` for any other place.
+fn field_path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
+    match p {
+        c::Place::Loc { x } => Some(x),
+        c::Place::Field { p, f } => {
+            let x = field_path(p, out)?;
+            out.push(f);
+            Some(x)
+        }
+        _ => None,
+    }
+}
+
 fn root(p: &c::Place) -> Option<&str> {
     match p {
         c::Place::Loc { x } => Some(x),
@@ -4437,19 +4451,8 @@ impl<'a> Body<'a> {
     /// `unpack` where it is whole. Anything else the move breaks, Core
     /// rejects; the flow then only stops tracking the local.
     fn moved(&mut self, node: t::NodeId, p: &c::Place) -> R<()> {
-        fn path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
-            match p {
-                c::Place::Loc { x } => Some(x),
-                c::Place::Field { p, f } => {
-                    let x = path(p, out)?;
-                    out.push(f);
-                    Some(x)
-                }
-                _ => None,
-            }
-        }
         let mut fs = Vec::new();
-        let Some(x) = path(p, &mut fs).map(str::to_string) else {
+        let Some(x) = field_path(p, &mut fs).map(str::to_string) else {
             return unsupported(node, "moving out of this place");
         };
         let Some((last, inner)) = fs.split_last() else {
@@ -4457,7 +4460,11 @@ impl<'a> Body<'a> {
             self.seg.flow.open.remove(&x);
             return Ok(());
         };
-        if !self.owned.contains_key(&x) {
+        // an owned local, or a place lent to the body (a `&mut`
+        // parameter) the flow tracks
+        let tracked =
+            |fx: &Self| fx.seg.flow.whole.contains(&x) || fx.seg.flow.open.contains_key(&x);
+        if !self.owned.contains_key(&x) && !tracked(self) {
             return Ok(());
         }
         let mut at = c::Place::Loc { x: x.clone() };
@@ -4488,6 +4495,45 @@ impl<'a> Body<'a> {
             self.push(Frame::Unpack { p });
         }
         Ok(())
+    }
+
+    /// Open `p` (`values.open`): `unpack` it and each enclosing field
+    /// that is whole, recording them open, every field of `p` whole. A
+    /// place the flow does not track is only unpacked.
+    fn open_place(&mut self, p: &c::Place) {
+        let mut fs = Vec::new();
+        let x = field_path(p, &mut fs).map(str::to_string);
+        let Some(x) =
+            x.filter(|x| self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
+        else {
+            self.push(Frame::Unpack { p: p.clone() });
+            return;
+        };
+        let mut at = c::Place::Loc { x: x.clone() };
+        let mut unpacks = Vec::new();
+        if self.seg.flow.whole.remove(&x) {
+            self.seg.flow.open.insert(x.clone(), Opened::new());
+            unpacks.push(at.clone());
+        }
+        let mut open = self.seg.flow.open.get_mut(&x).expect("open");
+        for f in fs {
+            at = c::Place::Field {
+                p: Box::new(at),
+                f: f.to_string(),
+            };
+            let part = open.entry(f.to_string()).or_insert_with(|| {
+                unpacks.push(at.clone());
+                Part::Open(Opened::new())
+            });
+            match part {
+                Part::Open(next) => open = next,
+                // Core rejects opening what was moved out
+                Part::Moved => break,
+            }
+        }
+        for q in unpacks {
+            self.push(Frame::Unpack { p: q });
+        }
     }
 
     /// The drop of an enum value in `p` (`elab.table`, RFC 0034): a `case`
@@ -7417,9 +7463,7 @@ impl<'a> Body<'a> {
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
             } else if *how == Binding::Value {
-                if let c::Place::Loc { x } = place {
-                    self.seg.flow.whole.remove(x);
-                }
+                self.moved(arm.node, place)?;
                 c::Operand::Move { p: place.clone() }
             } else {
                 return unsupported(arm.node, "moving a value out of a matched place");
@@ -7564,7 +7608,7 @@ impl<'a> Body<'a> {
             }
             self.push(Frame::Destruct { p });
         } else {
-            self.push(Frame::Unpack { p });
+            self.open_place(&p);
         }
         self.at = at;
         Ok(())
