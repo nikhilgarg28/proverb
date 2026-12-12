@@ -1,0 +1,18 @@
+{
+  "question": "Is a macro's type parameter rejected as the type argument of a function that is not compile-time only?",
+  "spec": [
+    "macro.fn.code"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "computes with the type parameter `S`"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn sz<T>() -> usize { size_of<T>() }\n\nmacro fn width<S>(s: Struct<S>) -> Items {\n    let n = sz::<S>();\n    `const W: usize = $n;`\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

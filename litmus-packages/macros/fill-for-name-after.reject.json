@@ -1,0 +1,18 @@
+{
+  "question": "Is a name a `$for` body declares out of scope after the filler?",
+  "spec": [
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no variable named `seen`"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn last<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { fn last(&self) { $for f in s.fields { let seen = &self.$f; } let again = seen; } }`\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

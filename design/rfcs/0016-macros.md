@@ -78,7 +78,7 @@ not on main: expression macros that are one template, the evaluator,
 macro code that runs, and declaring macros placed into the package
 (Evidence). The forms the 12-12 revision added (fillers, per-field
 `require`, helpers as plain functions, const parameters) are not built.
-The 187 package cases are paper source: they are not parsed and have not
+The 194 package cases are paper source: they are not parsed and have not
 been run.
 
 ## Motivation
@@ -321,7 +321,7 @@ declarations as `empty_view` does.
 For the second step to need nothing generated, three things are limited.
 A constant argument, an option and an attribute's value contain no
 `size_of` or `align_of` and name no generated declaration
-(`macro.use.const`). Options run no code of the program
+(`macro.use.const`). No constructor or `Default` runs to build options
 (`macro.use.options`). And a template of a declaring macro contains no
 `name!(..)` use, and a `derive` it writes on a type it generates is run
 inside the same use (see Derives on a generated type); an expression
@@ -366,7 +366,7 @@ logic fn same_nil() -> @(true <==> true) { .. }
 logic fn same_step(r: bool, rest: bool, p: Prop, q: Prop, hp: @(r <==> p), hq: @(rest <==> q))
     -> @((r && rest) <==> (p && q)) { .. }
 
-macro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {
+macro fn same<S: DerivedModel>(s: Struct<S>) -> TraitImpl<S, Same> {
     ..
     for f in s.fields.rev() {
         let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();
@@ -433,7 +433,7 @@ package, and uses stay independent and parallel. The cost is what
 
 The user's choice travels as `Trait` values (`macro.value.trait`). A
 `Trait` is to a trait what `Type` is to a type: opaque, placed where a
-trait is written, passed to `require`. The nested `derive(..)` is the
+trait is written, and only in a derive list. The nested `derive(..)` is the
 spelling the language already has once, for the model type
 (`#[model(derive(..))]`); it becomes the general form.
 
@@ -521,7 +521,8 @@ struct P { x: u32 }
 An option may be left out only when its field is an `Option`
 (owner, 2026-12-10). There is no `Default` trait in the language, a
 derived one would itself be a macro's output in the same package, and
-this way no code of the program runs to build options. Field defaults
+this way no constructor runs to build options; each value is a constant
+argument. Field defaults
 written in the struct can be added later without breaking this. In
 macro code `==` on such a value is done by the compiler part by part,
 which is what `Structural` promises, so no generated implementation is
@@ -593,7 +594,7 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | Rule | Examples |
 |---|---|
 | `macro.fn` | `litmus-packages/macros/compile-time-fn-at-run-time.reject.json`, `litmus-packages/macros/composed-error-propagated.reject.json`, `litmus-packages/macros/composed-requirement-unmet.reject.json`, `litmus-packages/macros/fragment-from-helper.accept.json`, `litmus-packages/macros/macro-as-value.reject.json`, `litmus-packages/macros/macro-from-another-package.accept.json`, `litmus-packages/macros/macro-private.reject.json`, `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/template-in-compile-time-fn.accept.json`, `litmus-packages/macros/template-in-run-time-fn.reject.json` |
-| `macro.fn.code` | `litmus-packages/macros/concat-at-run-time.reject.json`, `litmus-packages/macros/helper-call.accept.json`, `litmus-packages/macros/trusted-call.reject.json`, `litmus-packages/macros/type-param-computed.reject.json`, `litmus-packages/macros/type-param-passed.accept.json`, `litmus-packages/macros/unbounded.reject.json` |
+| `macro.fn.code` | `litmus-packages/macros/concat-at-run-time.reject.json`, `litmus-packages/macros/concat-fn-as-value.reject.json`, `litmus-packages/macros/helper-call.accept.json`, `litmus-packages/macros/trusted-call.reject.json`, `litmus-packages/macros/type-param-computed.reject.json`, `litmus-packages/macros/type-param-passed.accept.json`, `litmus-packages/macros/type-param-through-generic-helper.reject.json`, `litmus-packages/macros/unbounded.reject.json` |
 | `macro.fn.no-macro` | `litmus-packages/macros/macro-in-function.reject.json`, `litmus-packages/macros/macro-in-template.reject.json`, `litmus-packages/macros/plain-fn-in-template.accept.json` |
 | `macro.fn.tier` | `litmus-packages/macros/declaring-template-uses-macro.reject.json`, `litmus-packages/macros/expression-macro-names-generated.accept.json`, `litmus-packages/macros/expression-template-impl.reject.json`, `litmus-packages/macros/macro-code-uses-running-macro.reject.json`, `litmus-packages/macros/macro-fn-other-result.reject.json`, `litmus-packages/macros/needs-each-other.reject.json`, `litmus-packages/macros/needs-generated-name.reject.json`, `litmus-packages/macros/needs-own-output.reject.json`, `litmus-packages/macros/order-of-items.accept.json`, `litmus-packages/macros/same-package.accept.json` |
 | `macro.value.decl` | `litmus-packages/macros/bind-variant.accept.json`, `litmus-packages/macros/param-mode.accept.json`, `litmus-packages/macros/read-declaration.accept.json`, `litmus-packages/macros/write-declaration.reject.json` |
@@ -605,15 +606,15 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.value.type` | `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/type-compared.reject.json`, `litmus-packages/macros/type-decides-member.reject.json` |
 | `macro.value.trait` | `litmus-packages/macros/chosen-trait-member.reject.json`, `litmus-packages/macros/generated-type-chosen-derive.accept.json` |
 | `macro.value.array` | `litmus-packages/macros/array-at-run-time.reject.json`, `litmus-packages/macros/array-operations.accept.json` |
-| `macro.template` | `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-as-argument.reject.json`, `litmus-packages/macros/template-category.reject.json`, `litmus-packages/macros/template-in-compile-time-fn.accept.json`, `litmus-packages/macros/template-in-ok.reject.json`, `litmus-packages/macros/template-named-then-ok.accept.json`, `litmus-packages/macros/template-type-renamed.reject.json`, `litmus-packages/macros/template-with-type.accept.json`, `litmus-packages/macros/template-without-type.reject.json` |
+| `macro.template` | `litmus-packages/macros/fill-plain-for-places-nothing.reject.json`, `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-as-argument.reject.json`, `litmus-packages/macros/template-category.reject.json`, `litmus-packages/macros/template-in-compile-time-fn.accept.json`, `litmus-packages/macros/template-in-ok.reject.json`, `litmus-packages/macros/template-named-then-ok.accept.json`, `litmus-packages/macros/template-type-renamed.reject.json`, `litmus-packages/macros/template-with-type.accept.json`, `litmus-packages/macros/template-without-type.reject.json` |
 | `macro.template.leave` | `litmus-packages/macros/template-breaks-outward.reject.json`, `litmus-packages/macros/template-own-loop.accept.json`, `litmus-packages/macros/template-returns.reject.json`, `litmus-packages/macros/template-tries.reject.json` |
 | `macro.template.splice` | `litmus-packages/macros/constant-as-literal.accept.json`, `litmus-packages/macros/literal-placed.accept.json`, `litmus-packages/macros/literal-struct-spliced.accept.json`, `litmus-packages/macros/name-not-identifier.reject.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/shorthand-is-identifier-only.accept.json`, `litmus-packages/macros/splice-macro-variable-without-dollar.reject.json`, `litmus-packages/macros/splice-template-variable-with-dollar.reject.json`, `litmus-packages/macros/text-looks-up-member.reject.json`, `litmus-packages/macros/type-as-expression.reject.json` |
 | `macro.template.fragment` | `litmus-packages/macros/add-on-expr.reject.json`, `litmus-packages/macros/bind-variant.accept.json`, `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/empty-sequence.accept.json`, `litmus-packages/macros/fragment-from-helper.accept.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json`, `litmus-packages/macros/wrong-sequence.reject.json` |
-| `macro.template.fill` | `litmus-packages/macros/fill-for-in-expression-list.accept.json`, `litmus-packages/macros/fill-for-in-expression.reject.json`, `litmus-packages/macros/fill-for-member-unrequired.reject.json`, `litmus-packages/macros/fill-for-required-helper.accept.json`, `litmus-packages/macros/fill-for.accept.json`, `litmus-packages/macros/fill-if-else.accept.json`, `litmus-packages/macros/fill-if-untaken-branch-typed.reject.json`, `litmus-packages/macros/fill-if-without-else.reject.json`, `litmus-packages/macros/fill-match.accept.json`, `litmus-packages/macros/fill-plain-for-places-nothing.reject.json` |
+| `macro.template.fill` | `litmus-packages/macros/fill-for-in-expression-list.accept.json`, `litmus-packages/macros/fill-for-in-expression.reject.json`, `litmus-packages/macros/fill-for-member-unrequired.reject.json`, `litmus-packages/macros/fill-for-name-after.reject.json`, `litmus-packages/macros/fill-for-required-helper.accept.json`, `litmus-packages/macros/fill-for.accept.json`, `litmus-packages/macros/fill-if-else.accept.json`, `litmus-packages/macros/fill-if-untaken-branch-typed.reject.json`, `litmus-packages/macros/fill-if-without-else-repeated.accept.json`, `litmus-packages/macros/fill-if-without-else.reject.json`, `litmus-packages/macros/fill-match-nonexhaustive-expression.reject.json`, `litmus-packages/macros/fill-match.accept.json`, `litmus-packages/macros/fill-plain-for-places-nothing.reject.json` |
 | `macro.template.opaque` | `litmus-packages/macros/field-moved-without-requirement.accept.json`, `litmus-packages/macros/field-used-twice.reject.json`, `litmus-packages/macros/fill-for-member-unrequired.reject.json`, `litmus-packages/macros/member-without-requirement.reject.json` |
 | `macro.template.scope` | `litmus-packages/macros/escapes-scope.reject.json`, `litmus-packages/macros/used-in-scope.accept.json` |
 | `macro.template.proof` | `litmus-packages/macros/proof-left-to-search.reject.json`, `litmus-packages/macros/written-proof.accept.json` |
-| `macro.use.params` | `litmus-packages/macros/const-param-expression.accept.json`, `litmus-packages/macros/options-with-code.reject.json`, `litmus-packages/macros/proposition-argument.accept.json`, `litmus-packages/macros/subject-bound-on-parameter.accept.json`, `litmus-packages/macros/vec-parameter.reject.json` |
+| `macro.use.params` | `litmus-packages/macros/const-param-expression.accept.json`, `litmus-packages/macros/const-param-names-generic.reject.json`, `litmus-packages/macros/options-with-code.reject.json`, `litmus-packages/macros/proposition-argument.accept.json`, `litmus-packages/macros/subject-bound-on-parameter.accept.json`, `litmus-packages/macros/vec-parameter.reject.json` |
 | `macro.use.call` | `litmus-packages/macros/argument-type.reject.json`, `litmus-packages/macros/expected-type-flows.accept.json`, `litmus-packages/macros/mixed-element-types.reject.json`, `litmus-packages/macros/pattern-argument.reject.json`, `litmus-packages/macros/result-type-unnamed.reject.json`, `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/wrong-position.reject.json` |
 | `macro.use.attribute` | `litmus-packages/macros/bare-attribute.reject.json`, `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/derive-macro-by-name.accept.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/macro-on-field.reject.json`, `litmus-packages/macros/wrap-on-struct.reject.json`, `litmus-packages/macros/wrong-subject.reject.json` |
 | `macro.use.subject-mut` | `litmus-packages/macros/assign-name.reject.json`, `litmus-packages/macros/body-source.reject.json`, `litmus-packages/macros/new-body-type.reject.json`, `litmus-packages/macros/successful-use-changes-body.accept.json`, `litmus-packages/macros/wrap-adds-declaration.reject.json`, `litmus-packages/macros/wrap-body.accept.json`, `litmus-packages/macros/wrap-default-method.accept.json`, `litmus-packages/macros/wrap-extern.accept.json`, `litmus-packages/macros/wrap-logic.reject.json`, `litmus-packages/macros/wrap-no-body.reject.json`, `litmus-packages/macros/wrap-twice.accept.json` |
@@ -624,7 +625,7 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.derive` | `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/derive-macro-by-name.accept.json`, `litmus-packages/macros/derive-macro-elsewhere.reject.json`, `litmus-packages/macros/derive-macro-wrong-result.reject.json`, `litmus-packages/macros/derive-wrong-subject.reject.json`, `litmus-packages/macros/no-way-to-derive.reject.json`, `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/two-derive-macros.reject.json`, `litmus-packages/macros/written-proof.accept.json` |
 | `macro.derive.generated` | `litmus-packages/macros/chosen-derive-duplicate.reject.json`, `litmus-packages/macros/chosen-derive-no-parameter.reject.json`, `litmus-packages/macros/chosen-derive-unmet.reject.json`, `litmus-packages/macros/generated-type-chosen-derive.accept.json`, `litmus-packages/macros/generated-type-fixed-derive.accept.json` |
 | `macro.attr` | `litmus-packages/macros/attribute-not-structural.reject.json`, `litmus-packages/macros/attribute-twice.reject.json`, `litmus-packages/macros/attribute-value.accept.json`, `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/error-at-field.reject.json`, `litmus-packages/macros/macro-on-field.reject.json`, `litmus-packages/macros/names-from-attributes.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json` |
-| `macro.require` | `litmus-packages/macros/composed-requirement-unmet.reject.json`, `litmus-packages/macros/fill-for-required-helper.accept.json`, `litmus-packages/macros/require-without-target.reject.json`, `litmus-packages/macros/requirement-as-test.reject.json`, `litmus-packages/macros/requirement-message.reject.json`, `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/requirement-unmet.reject.json`, `litmus-packages/macros/requirements-in-a-cycle.accept.json`, `litmus-packages/macros/subject-bound-on-parameter.accept.json` |
+| `macro.require` | `litmus-packages/macros/composed-requirement-unmet.reject.json`, `litmus-packages/macros/fill-for-required-helper.accept.json`, `litmus-packages/macros/require-generic-target.reject.json`, `litmus-packages/macros/require-without-target.reject.json`, `litmus-packages/macros/requirement-as-test.reject.json`, `litmus-packages/macros/requirement-message.reject.json`, `litmus-packages/macros/requirement-met.accept.json`, `litmus-packages/macros/requirement-unmet.reject.json`, `litmus-packages/macros/requirements-in-a-cycle.accept.json`, `litmus-packages/macros/subject-bound-on-parameter.accept.json` |
 | `macro.require.bounds` | `litmus-packages/macros/bound-missing.reject.json`, `litmus-packages/macros/bound-written.accept.json` |
 | `macro.error` | `litmus-packages/macros/composed-error-propagated.reject.json`, `litmus-packages/macros/err-without-result.reject.json`, `litmus-packages/macros/error-at-field.reject.json`, `litmus-packages/macros/error-not-returned.accept.json`, `litmus-packages/macros/error-returned.reject.json`, `litmus-packages/macros/helper-error-handled.accept.json`, `litmus-packages/macros/template-in-ok.reject.json`, `litmus-packages/macros/template-named-then-ok.accept.json` |
 | `macro.error.atomic` | `litmus-packages/macros/failed-use-adds-nothing.reject.json`, `litmus-packages/macros/successful-use-changes-body.accept.json` |
@@ -743,7 +744,8 @@ code; the lemma chain is this design's own.
   function's runtime code, enums or generic types.
 
 Not established: the cost of the typed-tree template check and of the
-evaluator in the compiler; the step from the conjunction of the fields'
+evaluator at the scale of the first build's benchmark (Compile time has
+the small measurements); the step from the conjunction of the fields'
 equalities to the type's own equivalence (one `unfold!` per type); proofs
 for enums.
 
@@ -853,7 +855,7 @@ by any spike.
 Decided by the owner on 2026-12-10 after the review, and written into
 the rules: R1, a field's type is opaque and `require` gives its members
 (`macro.template.opaque`); R2, macro items only in a `macro fn`
-(`macro.fn`); R3, only `Option` options may be left out and constant
+(`macro.fn`; since widened by Q3 to compile-time-only functions); R3, only `Option` options may be left out and constant
 arguments have no `size_of` (`macro.use.options`, `macro.use.const`);
 R4, text introduces a name and never looks one up
 (`macro.template.splice`); R5, where `wrap` may be written

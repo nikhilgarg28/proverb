@@ -1199,3 +1199,46 @@ owner to confirm or change:
   `template-in-compile-time-fn.accept`) and `template-ok-result.accept`
   (now `template-in-ok.reject`) replaced; 27 added (fillers, B6-B10,
   splices, `require` without a target type).
+
+### 2026-12-12, adversarial review of the revision, in a fresh session
+
+The reviewer read the RFC, chapter 21, this issue and the 187 cases
+(paper source; nothing runs). Findings and what was done:
+
+- H1 Step 2 checked every macro's closure with no pending name, so an
+  expression macro could not name a generated type. Fixed: step 2 checks
+  the *declaring closure*; the rest is checked in step 5, still once.
+- H2 A type parameter could reach a plain generic helper
+  (`sz::<S>()`) and so be computed with. Fixed: it is passed only to
+  compile-time-only functions (`type-param-through-generic-helper.reject`).
+- H3 The `concat` exception missed function values and trait dispatch.
+  Fixed for soundness: reach is `const.eval.code`'s (calls, values,
+  selected implementations); `concat-fn-as-value.reject`. Open for the
+  owner (decision `concat-name`): keep this reach rule, or give `concat`
+  a code-type result `Name` so that signatures alone decide.
+- H4 Cases wrote `return` in fragments placed into another template's
+  function, and `f.body = ..` was not a stated template position; the
+  helper case named another template's parameter. Fixed: cases use a
+  shared `Var` accumulator; `return` is allowed under a function the
+  same template declares; `f.body` is a template position; the helper
+  takes its `Var`s.
+- H5 Code values were moved by `+=` and used again. Fixed: code types
+  and `Some` values hiding code are `Copy`.
+- M1 Filler scoping, per-repetition `Var`s, `$match` subjects and empty
+  matches, array lengths, iteration of sequences (`Generic.name`), and
+  item positions in implementations: stated in the rules.
+- M2 `self` in a free fragment is typed as a place of `S` and placed only
+  in a method of an implementation for `S`.
+- M3 `require`'s target defined (no inference; a type-parameter
+  parameter is not one; the target must be the `Some` form); `Some`
+  placement stated; requirements checked under the implementation they
+  are placed in. `require-generic-target.reject`.
+- M4 "No code of the program runs to build options" now says what B6
+  allows: no constructor or `Default` runs; values are constant arguments.
+- M5 `const.eval.supplied` revision row added; `ConstArray` and
+  `Generic` are code types; `concat` may initialize a constant.
+- M6 Run-time code does not instantiate a type parameter with a code type.
+- M7 `fill-plain-for-places-nothing.reject` now cites `macro.template`.
+- Lows: "where the template is written" wording, `Trait` not passed to
+  `require`, "one template" defined, macro and template variables may
+  not share a name; four boundary cases added.
