@@ -171,6 +171,17 @@ named logic functions:
 `==` on a bounded integer type is fixed to mean `===`. An aggregate
 snapshot has no `==`.
 
+An unsuffixed integer numeral, or its negation, written where a bounded
+integer type is expected is a value of that type, as a runtime literal is
+a value of the integer type expected for it: `prove!(snap!(n) === 1)` with
+`n: u32` compares two `Nat32` values. Its value must be in the type's range
+(`types.literal.range`); `256` where `Nat8` is expected is rejected. It is
+the constructed value of the numeral and the proof that it is in range,
+which elaboration supplies by evaluating the comparison. A numeral where
+nothing expects a bounded integer type stays a `Nat` or `Int`
+(`types.logical`). The numeral gives the type no operator: `a + 1` on a
+bounded integer `a` is still rejected.
+
 r[types.target.proofs]
 For target pointer width `W`, the snapshot of `usize` has mathematical
 range `0 <= n < 2^W`, and that of `isize` has range
