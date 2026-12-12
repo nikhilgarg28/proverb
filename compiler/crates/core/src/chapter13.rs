@@ -350,7 +350,7 @@ pub enum Const {
         width: u32,
         signed: bool,
         /// A constant of `usize`/`isize`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[serde(default, skip_serializing_if = "terms::omit_false")]
         size: bool,
     },
     Bool {
@@ -786,6 +786,14 @@ impl From<String> for Bound {
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
+        if terms::as_ids() {
+            // every field, in a format that is not self-describing
+            let mut st = s.serialize_struct("Bound", 3)?;
+            st.serialize_field("trait", &self.r#trait)?;
+            st.serialize_field("args", &self.args)?;
+            st.serialize_field("indices", &self.indices)?;
+            return st.end();
+        }
         if self.args.is_empty() && self.indices.is_empty() {
             return s.serialize_str(&self.r#trait);
         }
@@ -806,6 +814,24 @@ impl Serialize for Bound {
 
 impl<'de> Deserialize<'de> for Bound {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Bound, D::Error> {
+        #[derive(Deserialize)]
+        struct Stored {
+            r#trait: String,
+            args: Vec<Ty>,
+            indices: Vec<Tm>,
+        }
+        if terms::as_ids() {
+            let Stored {
+                r#trait,
+                args,
+                indices,
+            } = Stored::deserialize(d)?;
+            return Ok(Bound {
+                r#trait,
+                args,
+                indices,
+            });
+        }
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Form {
@@ -882,7 +908,7 @@ pub struct FnSig {
     pub intrinsic: Option<Intrinsic>,
     /// The type parameters, logical parameters and `gives` names of class
     /// `Closed` (`core.any.witness`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub closed: Vec<String>,
 }
 
@@ -1158,6 +1184,11 @@ fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::St
         .expect("the exported prelude reads as a program");
         (program, std::sync::Arc::new(st))
     })
+}
+
+/// The store of the prelude's terms, sealed.
+pub fn prelude_store() -> &'static std::sync::Arc<proverb_store::terms::Store> {
+    &prelude_parts().1
 }
 
 /// A store for a program checked after the prelude: the prelude's terms
