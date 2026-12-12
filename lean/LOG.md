@@ -1147,3 +1147,17 @@ new address. The same lifetime key indexes the result, so End excludes a
 live read of the projected view. The model assumes the original Read
 premise. It does not establish arbitrary user model representations, caller
 possession of a permission, or preservation by source elaboration.
+
+### 2026-12-08 — the record layout checker for split stacks
+
+`Proverb.SplitStack` models one function with slots, registers, calls and
+branches. Its reference semantics gives every slot its own storage. Its layout
+semantics puts slots in one record, where they may share cells, and lets every
+call destroy the registers, the record past the call's extent and the lent
+slots. `sound` proves that a function whose layout and liveness certificate
+pass `check` has no layout trace that is not a reference trace. The file's
+header lists the five assumptions that connect this to machine code; none is
+proved. The model checks a stronger overlap condition than L2 of
+`design/async.md` states, because L2 alone admits `between` in
+`SplitStackTests.lean`. `issues/split-stack-layout-checker.md` holds the
+questions this raised. Nothing in the compiler uses the checker yet.
