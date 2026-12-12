@@ -920,11 +920,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn result_ty(&mut self, fs: &FnSig, inst: &Inst, r: &Ty) -> LogicalTy {
         let ins: Vec<(&str, &Ty)> = fs.params.iter().map(|p| (p.0.as_str(), &p.1.1)).collect();
         let proofs: Vec<&str> = fs.needs.iter().map(|q| q.name.as_str()).collect();
-        let pow = self.k.program.lang.pow_name();
         let snap = self.k.snap(self.st, r);
         match fs
             .intrinsic
-            .and_then(|i| prim_value(self.st, pow, i, &ins, &proofs))
+            .and_then(|i| prim_value(self.st, i, &ins, &proofs))
         {
             Some(v) => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(snap),
@@ -4632,9 +4631,8 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
 /// result `e`, whose fit `e <= 2^W - 1` comes from the proof parameter
 /// through `Nat.ble.complete` and `Nat.ble.sound`.
 ///
-/// A shift is stated with the power the program names (`Lang.pow`), as
-/// `x * pow 2 n` and `x / pow 2 n`; with none named, its result stays a
-/// fresh variable.
+/// A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
+/// `x / pow2 n`.
 /// `2^(W-1) - 1`, the largest magnitude a signed `W`-bit snapshot holds.
 fn signed_max(w: u32) -> u128 {
     u128::MAX >> (129 - w.clamp(1, 128))
@@ -4644,34 +4642,27 @@ fn signed_max(w: u32) -> u128 {
 /// the store.
 pub fn prim_value(
     st: &mut Store,
-    pow: Option<&str>,
     i: super::Intrinsic,
     ins: &[(&str, &Ty)],
     proofs: &[&str],
 ) -> Option<Tm> {
-    prim_value_tree(pow, i, ins, proofs).map(|t| super::tree::id(st, &t))
+    prim_value_tree(i, ins, proofs).map(|t| super::tree::id(st, &t))
 }
 
 /// The obligation of a proved primitive operation (`Kernel.primBound`), in
 /// the store.
 pub fn prim_bound(
     st: &mut Store,
-    pow: Option<&str>,
     i: super::Intrinsic,
     ins: &[(&str, &Ty)],
     ret: &Ty,
 ) -> Option<Tm> {
-    prim_bound_tree(pow, i, ins, ret).map(|t| super::tree::id(st, &t))
+    prim_bound_tree(i, ins, ret).map(|t| super::tree::id(st, &t))
 }
 
-fn prim_value_tree(
-    pow: Option<&str>,
-    i: super::Intrinsic,
-    ins: &[(&str, &Ty)],
-    proofs: &[&str],
-) -> Option<TT> {
+fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<TT> {
     use super::tree::{app, apps, c, embed, int_min, int_model, int_of_nat, nat, pow2};
-    let two = |n: TT| -> Option<TT> { Some(super::tree::pow2_of(pow?, n)) };
+    let two = super::tree::pow2_of;
     use super::{
         ArithOp as A, CmpOp as C, Intrinsic as I, OpMode::Overflowing, OpMode::Proved,
         OpMode::Wrapping,
@@ -4798,7 +4789,7 @@ fn prim_value_tree(
                 A::Sub if same => signed_exact(w, apps(c("Int.sub", &[]), [x, y]), pf),
                 A::Mul if same => signed_exact(w, apps(c("Int.mul", &[]), [x, y]), pf),
                 A::Shl if !sb => {
-                    signed_exact(w, apps(c("Int.mul", &[]), [x, int_of_nat(two(y)?)]), pf)
+                    signed_exact(w, apps(c("Int.mul", &[]), [x, int_of_nat(two(y))]), pf)
                 }
                 _ => None,
             };
@@ -4809,7 +4800,7 @@ fn prim_value_tree(
         return match op {
             A::Add if w == wb => exactly(w, apps(c("Nat.add", &[]), [x, y]), pf),
             A::Mul if w == wb => exactly(w, apps(c("Nat.mul", &[]), [x, y]), pf),
-            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, two(y)?]), pf),
+            A::Shl => exactly(w, apps(c("Nat.mul", &[]), [x, two(y)]), pf),
             // `x - y`, `x / y` and `x % y` are at most `x`, so they fit as
             // `x` does.
             A::Sub if w == wb => under(w, a, "Nat.sub", "Nat.sub_le", y),
@@ -4871,7 +4862,7 @@ fn prim_value_tree(
             A::Or => bits("Int.lor", "Int.lor_fits")?,
             A::Xor => bits("Int.xor", "Int.xor_fits")?,
             _ if !sb => {
-                let q = two(int_model(wb, false, b))?;
+                let q = two(int_model(wb, false, b));
                 (
                     apps(c("Int.fdivNat", &[]), [x.clone(), q.clone()]),
                     apps(
@@ -4922,7 +4913,7 @@ fn prim_value_tree(
             A::Add if same => apps(c("Int.add", &[]), [x, y]),
             A::Sub if same => apps(c("Int.sub", &[]), [x, y]),
             A::Mul if same => apps(c("Int.mul", &[]), [x, y]),
-            A::Shl if !sb => apps(c("Int.mul", &[]), [x, int_of_nat(two(y)?)]),
+            A::Shl if !sb => apps(c("Int.mul", &[]), [x, int_of_nat(two(y))]),
             _ => return None,
         };
         let (domain, range) = super::kernel::int_parts(w, true).ok()?;
@@ -5050,7 +5041,7 @@ fn prim_value_tree(
         let wn = unsigned(tn)?;
         let (domain, range) = super::kernel::int_parts(w, false).ok()?;
         let x = int_model(w, false, a);
-        let p = two(int_model(wn, false, n))?;
+        let p = two(int_model(wn, false, n));
         let e = apps(c("Nat.div", &[]), [x.clone(), p.clone()]);
         let fits = apps(
             c("Nat.le_trans", &[]),
@@ -5110,7 +5101,7 @@ fn prim_value_tree(
                 (s, over)
             }
             A::Shl => {
-                let s = apps(c("Nat.mul", &[]), [x, two(y)?]);
+                let s = apps(c("Nat.mul", &[]), [x, two(y)]);
                 let over = past(&s);
                 (s, over)
             }
@@ -5220,15 +5211,9 @@ fn prim_value_tree(
 
 /// The proposition a proved primitive owes, over its operands' models
 /// (`Kernel.primBound`, `ops.by.prop`, RFC 0036), or `None` when the core
-/// cannot state it: a shift is stated with the power the program names
-/// (`Lang.pow`) and owes nothing statable without one, and a conversion that
-/// cannot fail owes nothing and so is not proved.
-fn prim_bound_tree(
-    pow: Option<&str>,
-    i: super::Intrinsic,
-    ins: &[(&str, &Ty)],
-    ret: &Ty,
-) -> Option<TT> {
+/// cannot state it: a conversion that cannot fail owes nothing and so is
+/// not proved. A shift is stated with the prelude's `pow2`.
+fn prim_bound_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], ret: &Ty) -> Option<TT> {
     use super::tree::{
         and_prop, c, eq, int_lit, int_min, int_model, int_of_nat, nat, nat_le, nat_lt, nat_op,
         not_prop, pow2, pow2_of, signed_fits,
@@ -5247,7 +5232,7 @@ fn prim_bound_tree(
             let (wn, false) = int_of(tn)? else {
                 return None;
             };
-            let p = pow2_of(pow?, int_model(wn, false, n));
+            let p = pow2_of(int_model(wn, false, n));
             let x = int_model(w, signed, a);
             Some(if signed {
                 signed_fits(w, nat_op("Int.mul", x, int_of_nat(p)))
@@ -5314,24 +5299,13 @@ fn prim_bound_tree(
 fn prim_bound_ok(k: &Kernel, st: &mut Store, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
     let ins: Vec<(&str, &Ty)> = sig.params.iter().map(|q| (q.0.as_str(), &q.1.1)).collect();
     let bound = match &sig.ret {
-        FnResult::Owned { ty } => prim_bound(st, k.program.lang.pow_name(), i, &ins, ty),
+        FnResult::Owned { ty } => prim_bound(st, i, &ins, ty),
         _ => None,
     };
     let Some(bound) = bound else {
-        let shift = matches!(
-            i,
-            super::Intrinsic::Arith {
-                op: super::ArithOp::Shl,
-                mode: super::OpMode::Proved
-            }
-        );
         return Err(CoreError::new(
             Rule::CheckPrim,
-            if shift && k.program.lang.pow.is_none() {
-                "a shift's obligation is stated with the standard library's power, which the program does not name"
-            } else {
-                "the operation owes nothing to prove, so it is not written proved"
-            },
+            "the operation owes nothing to prove, so it is not written proved",
         ));
     };
     let l: Vec<(String, LogicalTy)> = sig
@@ -5353,43 +5327,6 @@ fn prim_bound_ok(k: &Kernel, st: &mut Store, i: super::Intrinsic, sig: &FnSig) -
 
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
 /// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
-/// The power the program names has type `Nat -> Nat -> Nat`, and its two
-/// theorems are its recursion equations (`Program.langOk`,
-/// `core.check.prim`).
-fn lang_ok(k: &Kernel, st: &mut Store) -> Chk<()> {
-    use super::tree::{app, apps, c, eq, nat, pi};
-    let Some(pw) = &k.program.lang.pow else {
-        return Ok(());
-    };
-    let n = || c("Nat", &[]);
-    let b = super::tree::bound;
-    let pow = |x: TT, e: TT| apps(c(&pw.name, &[]), [x, e]);
-    let succ = eq(
-        n(),
-        pow(b(1), app(c("Nat.succ", &[]), b(0))),
-        apps(c("Nat.mul", &[]), [b(1), pow(b(1), b(0))]),
-    );
-    let claims = [
-        (&pw.name, pi(n(), pi(n(), n()))),
-        (&pw.zero, pi(n(), eq(n(), pow(b(0), nat(0)), nat(1)))),
-        (&pw.succ, pi(n(), pi(n(), succ))),
-    ];
-    for (name, r#type) in claims {
-        let (f, r#type) = (
-            super::tree::id(st, &c(name, &[])),
-            super::tree::id(st, &r#type),
-        );
-        if k.check(st, &[], &f, &LogicalTy::Ty { r#type }).is_err() {
-            return Err(CoreError::new(
-                Rule::CheckPrim,
-                "it is not the power the program names for shifts, or not one of its recursion equations",
-            )
-            .in_decl(name));
-        }
-    }
-    Ok(())
-}
-
 fn copy_decls_ok(p: &Program) -> Chk<()> {
     let cleanup = |name: &str| {
         Err(CoreError::new(Rule::CheckCopy, "a type declared Copy has cleanup").in_decl(name))
@@ -5550,7 +5487,6 @@ fn check_program_bodies(
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
-    lang_ok(&k, st)?;
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
