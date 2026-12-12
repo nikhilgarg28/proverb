@@ -2673,13 +2673,10 @@ impl Types<'_> {
                         return unsupported(node, "a trait value type whose hidden type is `Copy`");
                     }
                     let mut bounds = Vec::with_capacity(b.bounds.len());
+                    // as for a type parameter's bound (`Self::ty_params`):
+                    // the associated types a bound fixes are checked by
+                    // the type checker, and Core's bounds carry none
                     for r in &b.bounds {
-                        if !r.bindings.is_empty() {
-                            return unsupported(
-                                node,
-                                "a trait value type that fixes an associated type",
-                            );
-                        }
                         bounds.push(c::AnyBound {
                             r#trait: self.path(r.r#trait),
                             args: self.tys(st, node, &r.args)?,

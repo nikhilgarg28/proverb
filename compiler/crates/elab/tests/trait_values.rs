@@ -57,6 +57,22 @@ fn eat<T: Show>(_o: Owned<T>) -> u32 {
 
 type Kept = Any<|S: Show| -> Owned<S>>;
 
+trait Source {
+    type Item;
+    fn get(&self) -> Self::Item;
+}
+
+impl Source for Num {
+    type Item = u32;
+    fn get(&self) -> u32 {
+        self.n
+    }
+}
+
+fn got<T: Source<Item = u32>>(h: &Holder<T>) -> u32 {
+    3
+}
+
 trait Within<k: Lifetime> {
     fn inside(&self) -> u32;
 }
@@ -75,6 +91,16 @@ fn inside<k: Lifetime, T: Within<k>>(_h: &Holder<T>) -> u32 {
 /// Functions the checker accepts, by name, and the statements their Core
 /// bodies must have.
 const ACCEPT: &[(&str, &str, &[&str])] = &[
+    (
+        "fixed",
+        "fn fixed(h: Holder<Num>) -> u32 {
+            let x: Any<|S: Source<Item = u32>| -> Holder<S>> = Any(h);
+            match &x {
+                Any::<S>(b) => got(&b),
+            }
+        }",
+        &["%any0.0: example::Source|", "got<S>(&x@any)"],
+    ),
     (
         "field",
         "fn field(x: &(Shown, u32)) -> u32 {
