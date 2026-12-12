@@ -122,7 +122,9 @@ impl Dependency {
 /// coherence depend on that implementation, or that trait's
 /// implementations, and what they reach, which every program that holds
 /// them holds as well: each is checked once, in the first program that
-/// holds it, and its verdict kept by name for the rest.
+/// holds it, and its verdict kept by name for the rest. This relies on an
+/// implementation's name, which encoding gives by its path, being unique
+/// across the whole package, not only within one program.
 #[derive(Default)]
 pub(crate) struct CheckedPrograms(
     std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>,
