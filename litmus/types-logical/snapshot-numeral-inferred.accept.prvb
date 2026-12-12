@@ -1,0 +1,7 @@
+//~ question: Does inference give a numeral a bounded integer type from a later use?
+//~ spec: types.logical.snapshot.int
+//~ rfc: 0068
+
+logic fn same<A>(x: A, y: A) -> Prop { x === y }
+
+logic fn check(n: Snap<u32>) -> Prop { same(1, n) }
