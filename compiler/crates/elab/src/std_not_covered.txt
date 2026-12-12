@@ -6,18 +6,6 @@ impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, whic
 impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
 impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
 impl std::perm::impl#732b7a33	typed trees: a declaration with a logical or const parameter
-impl std::prim::impl#c8a5a79e	uses: it uses `std::prim::impl#c8a5a79e::rotate_left`, which is not covered
-impl std::prim::impl#8b2e0d11	uses: it uses `std::prim::impl#8b2e0d11::rotate_left`, which is not covered
-impl std::prim::impl#b1bd2221	uses: it uses `std::prim::impl#b1bd2221::rotate_left`, which is not covered
-impl std::prim::impl#cfb54e1d	uses: it uses `std::prim::impl#cfb54e1d::rotate_left`, which is not covered
-impl std::prim::impl#41477341	uses: it uses `std::prim::impl#41477341::rotate_left`, which is not covered
-impl std::prim::impl#cca9ed02	uses: it uses `std::prim::impl#cca9ed02::rotate_left`, which is not covered
-impl std::prim::impl#bdadcb78	uses: it uses `std::prim::impl#bdadcb78::rotate_left`, which is not covered
-impl std::prim::impl#fc05e0b9	uses: it uses `std::prim::impl#fc05e0b9::rotate_left`, which is not covered
-impl std::prim::impl#f1eb9da1	uses: it uses `std::prim::impl#f1eb9da1::rotate_left`, which is not covered
-impl std::prim::impl#cc8a0676	uses: it uses `std::prim::impl#cc8a0676::rotate_left`, which is not covered
-impl std::prim::impl#3c1b1ee5	uses: it uses `std::prim::impl#3c1b1ee5::rotate_left`, which is not covered
-impl std::prim::impl#68b25713	uses: it uses `std::prim::impl#68b25713::rotate_left`, which is not covered
 impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
 prop std::lifetime::Dead	elaboration: a declared proposition is not supported yet
 fn std::lifetime::read	typed trees: a call this stage did not resolve to a function
@@ -38,16 +26,4 @@ fn std::ops::impl#ab6868c8::fail	the chapter 13 checker: std::ops::impl#ab6868c8
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::option::impl#c52c4bda::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::prim::impl#c8a5a79e::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#8b2e0d11::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#b1bd2221::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#cfb54e1d::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#41477341::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#cca9ed02::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#bdadcb78::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#fc05e0b9::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#f1eb9da1::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#cc8a0676::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#3c1b1ee5::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#68b25713::rotate_left	elaboration: no fact in scope proves what this needs
 fn std::result::impl#d61a4844::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
