@@ -367,12 +367,22 @@ pub(super) fn quotients(t: &c::TmTree) -> Vec<(c::TmTree, c::TmTree)> {
 /// positive numeral), and `a = (a / m) * m + a % m`, by the prelude's
 /// `Nat.mod_lt` and `Nat.div_mod_eq`.
 pub(super) fn quotient_gives(a: &c::TmTree, m: &c::TmTree) -> [(c::TmTree, c::TmTree); 2] {
+    let positive = matches!(m, c::TmTree::Nat { n } if n.bytes().any(|b| b != b'0'));
+    quotient_facts(a, m, positive)
+}
+
+/// [`quotient_gives`] for a divisor known positive, such as a power of two
+/// at a numeral, whose `1 <= m` the kernel decides by computing.
+pub(super) fn quotient_gives_positive(a: &c::TmTree, m: &c::TmTree) -> [(c::TmTree, c::TmTree); 2] {
+    quotient_facts(a, m, true)
+}
+
+fn quotient_facts(a: &c::TmTree, m: &c::TmTree, positive: bool) -> [(c::TmTree, c::TmTree); 2] {
     let r = t_::nat_op("Nat.mod", a.clone(), m.clone());
     let q = t_::nat_op("Nat.div", a.clone(), m.clone());
     let one = c::TmTree::Nat { n: "1".into() };
-    // A positive numeral divisor: the fact holds outright, its premise
-    // `1 <= m` decided by the kernel (`Nat.ble.sound 1 m rfl`).
-    let positive = matches!(m, c::TmTree::Nat { n } if n.bytes().any(|b| b != b'0'));
+    // A positive divisor: the fact holds outright, its premise `1 <= m`
+    // decided by the kernel (`Nat.ble.sound 1 m rfl`).
     let below = if positive {
         t_::nat_lt(r.clone(), m.clone())
     } else {
