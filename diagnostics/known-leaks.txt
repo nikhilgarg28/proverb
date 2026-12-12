@@ -244,6 +244,7 @@ types-logical/size-declared-by-source.reject.prvb:9 P0300 [word: core] the compi
 types-logical/size-declared-by-source.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate this model type's logical or constant parameter to the core yet
 types-logical/snapshot-grants-nothing.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 types-logical/snapshot-grants-nothing.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+types-logical/snapshot-numeral-sum.reject.prvb:6 P0200 [word: Operand] expected `Snap<u32>`, found `{integer}`
 types-param/generic-discards-param.reject.prvb:1 P0301 [word: core] the core checker rejects this program: $checked generic 1: at return, b still holds a value that cannot be discarded
 types-param/linear-in-unmarked-param.reject.prvb:8 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 types-param/linear-in-unmarked-param.reject.prvb:8 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet

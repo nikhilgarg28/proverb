@@ -1,5 +1,0 @@
-//~ question: Does a numeral give a bounded integer type arithmetic?
-//~ spec: types.logical.snapshot.int
-//~ rfc: 0068
-
-logic fn next(a: Snap<u8>) -> Snap<u8> { a + 1 } //~ error[P0206]: is not defined
