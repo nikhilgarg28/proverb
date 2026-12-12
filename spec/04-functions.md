@@ -236,7 +236,7 @@ the convention is known wherever such a call is accepted.
 ```
 fn call<T: Closed>(f: fn() -> T) -> T { f() }        // accepted
 fn call_open<T>(f: fn() -> T) -> T { f() }           // rejected: T is not Closed
-fn each<T>(x: &T, f: fn(&T) -> u32) -> u32 { f(x) }  // accepted: by address
+fn each<T>(x: &T, f: fn(&T) -> u32) -> u32 { f(&x) } // accepted: by address
 ```
 
 r[fn.pointer.limits]
