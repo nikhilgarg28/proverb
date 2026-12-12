@@ -1390,20 +1390,27 @@ fn modus_ponens(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Option<c::TmTree> {
-    l.iter().enumerate().rev().find_map(|(i, (x, b))| {
-        let Some(c::TmTree::Pi { domain, body }) = prop_of(st, b) else {
+    // a fact in scope, or a part of a conjunction in scope (the halves of
+    // a `<==>`), without the fact it is part of while its premise is
+    // derived
+    facts(st, l).into_iter().rev().find_map(|(h, b)| {
+        let c::TmTree::Pi { domain, body } = b else {
             return None;
         };
         let q = super::holes::unshift(&body, 1)?;
         if !same(k, st, l, &q, goal) {
             return None;
         }
-        let rest: Vec<_> = l[..i].iter().chain(&l[i + 1..]).cloned().collect();
+        let mut root = &h;
+        while let c::TmTree::App { a, .. } = root {
+            root = a;
+        }
+        let c::TmTree::Var { x } = root else {
+            return None;
+        };
+        let rest: Vec<_> = l.iter().filter(|(y, _)| y != x).cloned().collect();
         let a = derive_t(k, st, &rest, &domain)?;
-        Some(c::TmTree::App {
-            f: Box::new(c::TmTree::Var { x: x.clone() }),
-            a: Box::new(a),
-        })
+        Some(apps(h, [a]))
     })
 }
 
@@ -3318,6 +3325,49 @@ fn record_fields_of_equations(
     out
 }
 
+/// `False` from a fact that is a closed comparison its decider refutes,
+/// or an implication from a fact in scope to one (the half of a `<==>`
+/// whose other side the facts decide): the decider's `refute` lemma at
+/// `Eq.refl false`, which the kernel checks by computing
+/// (`logic.hole.compute`).
+fn refuted(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Option<c::TmTree> {
+    let falsity = prop(st, &konst("False"));
+    for (h, u) in facts(st, l) {
+        let (h, p) = match &u {
+            c::TmTree::Pi { domain, body } => {
+                let Some(q) = super::holes::unshift(body, 1) else {
+                    continue;
+                };
+                if !closed(&q) || decider(&q).is_none() {
+                    continue;
+                }
+                let Some(a) = fact_t(k, st, l, domain) else {
+                    continue;
+                };
+                (apps(h, [a]), q)
+            }
+            u if closed(u) && decider(u).is_some() => (h, u.clone()),
+            _ => continue,
+        };
+        let not = c::TmTree::Pi {
+            domain: Box::new(p),
+            body: Box::new(konst("False")),
+        };
+        let Some(r) = compute(&not) else {
+            continue;
+        };
+        let proof = apps(r, [h]);
+        if has_type(k, st, l, &proof, &falsity) {
+            return Some(proof);
+        }
+    }
+    None
+}
+
 /// Any other goal from `False` by contradictory facts in scope
 /// ([`contradiction`], [`constructors_differ`]): `False.elim`.
 fn ex_falso(
@@ -3331,8 +3381,9 @@ fn ex_falso(
         return None;
     }
     // directly, so that this step, tried at every goal, never searches
-    let p =
-        decided_both_ways(k, st, l, true).or_else(|| constructors_differ(k, st, l, &falsity))?;
+    let p = decided_both_ways(k, st, l, true)
+        .or_else(|| constructors_differ(k, st, l, &falsity))
+        .or_else(|| refuted(k, st, l))?;
     Some(apps(c::tree::c("False.elim", &[0]), [goal.clone(), p]))
 }
 
