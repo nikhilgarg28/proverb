@@ -1,0 +1,16 @@
+{
+  "question": "Is the old `using` statement, with no body, rejected with a suggestion of the block?",
+  "spec": [
+    "ops.using"
+  ],
+  "rfc": "0030",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub fn bad(text: &Vec<u32>) -> usize {\n    using s = text.lend();\n    s.len()\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "write `using text.lend() as s { .. }`"
+  }
+}
