@@ -1,7 +1,8 @@
 # Calls through function pointers at generic types
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-12, accepting RFC 0062 (PR #189)
 - **Blocks:** acceptance of RFC 0062; development builds of generic code that calls a pointer at its type parameter; trait value bodies with function pointers
 - **Rules:** `fn.pointer.generic`, `gen.any.fn-type`
 
@@ -52,3 +53,4 @@ the chosen direction. Should it be accepted?
   owner's choice.
 - 2026-12-12: the owner chose P2 (a) and keeps the name `Closed`.
 - 2026-12-12: the owner chose P3 (a). RFC 0062 marked proposed.
+- 2026-12-12: the owner accepted RFC 0062 ("you can begin implementing").

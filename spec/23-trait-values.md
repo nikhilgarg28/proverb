@@ -178,6 +178,27 @@ r[gen.any.fn-address]
 A function address whose type or generic arguments mention a type introduced
 by a destructure is rejected.
 
+r[gen.any.fn-type]
+A trait value's body holds no bound type name at a call boundary, after
+each associated type that the bound fixes by an equality is replaced by its
+definition. A function pointer type, `extern fn` type included, holds at a
+call boundary its call boundary (`fn.pointer.generic`). A struct, enum or
+union `S<A..>` holds at a call boundary what each of its arguments holds at
+a call boundary, and every name held inline by an argument for a parameter
+that a field type of the declaration `S` holds at a call boundary, computed
+to a fixed point over the declarations. `Ptr<T>`, a tuple, an array and a
+slice hold at a call boundary what their parts hold there; a trait value
+type holds what its body holds; an associated type holds every name its
+arguments mention. Logical fields, proofs and permissions never count. A
+trait value type whose body does not meet this is rejected.
+
+```
+type Maker = Any<|S: Show| -> fn() -> S>;               // rejected
+type Maybe = Any<|S: Show| -> Option<fn() -> S>>;       // rejected
+struct Visit<T> { at: Ptr<T>, f: fn(&T) -> u32 }
+type Visitor = Any<|S: Show| -> Visit<S>>;              // accepted: by address
+```
+
 r[gen.any.no-impl]
 A trait value type implements no trait except `Model`, with the model of
 `gen.any.model`, and a derived trait through its one blanket implementation

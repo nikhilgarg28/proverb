@@ -1,6 +1,6 @@
 # RFC 0062: Calls through function pointers at generic types
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/generic-pointer-calls.md
 - **Supersedes:** none
 
@@ -31,8 +31,10 @@ already never an opened type (`gen.any.compile`, `gen.any.closed`):
 - **`gen.any.fn-type`**: a trait value body may not hold a hidden type at a
   call boundary.
 
-Accepting this RFC authorizes chapter 62's two rules and their examples. It
-revises no accepted rule: checking stays signature-only (`mod.check`,
+Accepting this RFC authorized two rules and their examples: `fn.pointer.generic`
+in [chapter 4](../../spec/04-functions.md) and `gen.any.fn-type` in
+[chapter 23](../../spec/23-trait-values.md). The owner accepted it on
+2026-12-12; both were applied with the acceptance. It revises no accepted rule: checking stays signature-only (`mod.check`,
 `gen.compile`). `gen.any.fn-address`, which rejects taking an address at an
 opened type, is unchanged and covers the other direction. Nothing has been
 run for these rules. The gap was found by running `proverb run --chapter13`

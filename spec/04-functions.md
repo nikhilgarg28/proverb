@@ -215,6 +215,30 @@ r[fn.pointer.call]
 `f(a1, .., an)` calls the function whose address `f` holds. The checker
 knows the types of the parameters and the result and nothing more.
 
+r[fn.pointer.generic]
+The *call boundary* of a function pointer type is the set of type and
+const parameters on which the layout of a parameter it takes by value, or
+of its result, depends: those that the parameter or result type holds
+inline in the sense of `gen.any.layout`, after each associated type whose
+definition is known is replaced by it. Parameters with mode `&` or `&mut`
+add nothing. A call through a function pointer, or through an `extern fn`
+pointer, is rejected if its call boundary contains a parameter whose bound
+does not include `Closed` or a type introduced by a destructure. The
+parameters of a body include those of its enclosing implementation and
+trait; the `Self` of a trait is not `Closed`, and neither is a trait
+member's own type parameter ([gen.any.closed](23-trait-values.md)). The
+built-in closure implementation of a function pointer type
+(`fn.pointer.closure`) calls the pointer, so passing such a pointer where
+a closure is expected is a call for this rule. A `Closed` parameter is
+compiled once per argument in every build profile (`gen.any.compile`), so
+the convention is known wherever such a call is accepted.
+
+```
+fn call<T: Closed>(f: fn() -> T) -> T { f() }        // accepted
+fn call_open<T>(f: fn() -> T) -> T { f() }           // rejected: T is not Closed
+fn each<T>(x: &T, f: fn(&T) -> u32) -> u32 { f(x) }  // accepted: by address
+```
+
 r[fn.pointer.limits]
 Function pointers are not compared. A function pointer is not called in
 logical code and has no model.
