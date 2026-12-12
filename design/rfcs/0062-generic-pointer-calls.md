@@ -19,7 +19,7 @@ in release builds. A trait value's destructure is always compiled once
 The owner chose on 2026-12-11 (decision P1 of the issue) that such code be
 specialized in development builds, and that trait values reject the case.
 This draft writes out the recommended way of saying which code that is
-(decision P2, open): the parameter is declared `Closed`. A `Closed`
+(decision P2, chosen 2026-12-12): the parameter is declared `Closed`. A `Closed`
 parameter is already compiled once per argument in every profile, and is
 already never an opened type (`gen.any.compile`, `gen.any.closed`):
 
@@ -189,7 +189,7 @@ on.
 
 ## Unresolved questions
 
-Decisions P2 and P3 are open, each with a recommendation; P1 is chosen.
+Decision P3 is open, with a recommendation; P1 and P2 are chosen.
 The specialization is finite for the reason `Closed` specialization
 already is: `gen.recursion` rejects type-growing cycles, and
 `gen.any.closed` keeps opened types out of `Closed` arguments.

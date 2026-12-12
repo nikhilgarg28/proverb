@@ -24,8 +24,8 @@ the chosen direction. Should it be accepted?
 
 ### P2. How the code to specialize is found
 
-- **(a) The parameter is declared `Closed`** (recommended; card posted
-  2026-12-11). Checking stays signature-only. `Closed` is already
+- **(a) The parameter is declared `Closed`** (chosen by the owner,
+  2026-12-12). Checking stays signature-only. `Closed` is already
   specialized in every profile and already excludes opened types, so the
   trait value case needs no rule of its own.
 - **(b) Inferred from the bodies reached.** No annotation, but a
@@ -49,3 +49,4 @@ the chosen direction. Should it be accepted?
   fresh review found that P2 (b) revises signature-only checking and misses
   member type parameters, so the draft now writes out P2 (a), pending the
   owner's choice.
+- 2026-12-12: the owner chose P2 (a) and keeps the name `Closed`.
