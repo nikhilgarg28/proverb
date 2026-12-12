@@ -3918,7 +3918,6 @@ fn implementation(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Each generic's type where it is a logical parameter that is not an
 /// opaque index, `<prior: Asset<C>>`: its written bound, read as a type.
 fn logical_tys<S: Store>(
@@ -3938,6 +3937,7 @@ fn logical_tys<S: Store>(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn function(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
