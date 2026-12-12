@@ -739,7 +739,192 @@ pub(super) fn solve(
     {
         return Some(p);
     }
+    // a bounded integer equals a numeral exactly when its value does
+    // (`types.logical.snapshot.int`)
+    if let Some(g) = &goal
+        && let Some(p) = bounded_numerals(k, st, l, g)
+    {
+        return p;
+    }
     derive(k, st, l, a).or_else(|| forward_step(k, st, l, a))
+}
+
+/// The bounded integer type `PSigma.{1,0} A B`, over `Nat` or `Int`, as
+/// Core images a fixed-width integer's snapshot (`Kernel::int_ty`): `A`
+/// and `B`.
+fn bounded_parts(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree)> {
+    let ("PSigma", [1, 0], args) = spine(t)? else {
+        return None;
+    };
+    let [a, b] = args[..] else {
+        return None;
+    };
+    (*a == konst("Nat") || *a == konst("Int")).then(|| (a.clone(), b.clone()))
+}
+
+/// A numeral of a bounded integer type, `PSigma.mk A B n p` with `n` a
+/// numeral (`Kernel::int_const`): `n` and `p`.
+fn bounded_numeral(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree)> {
+    let ("PSigma.mk", [1, 0], args) = spine(t)? else {
+        return None;
+    };
+    let [_, _, n, p] = args[..] else {
+        return None;
+    };
+    let numeral = match spine(n) {
+        Some(("Int.ofNat" | "Int.negSucc", [], a)) => {
+            matches!(a[..], [c::TmTree::Nat { .. }])
+        }
+        _ => matches!(n, c::TmTree::Nat { .. }),
+    };
+    numeral.then(|| (n.clone(), p.clone()))
+}
+
+/// `PSigma.fst A B t`, or the numeral where `t` is one.
+fn bounded_value(a: &c::TmTree, b: &c::TmTree, t: &c::TmTree) -> c::TmTree {
+    match bounded_numeral(t) {
+        Some((n, _)) => n,
+        None => c::tree::apps(
+            c::tree::c("PSigma.fst", &[1, 0]),
+            [a.clone(), b.clone(), t.clone()],
+        ),
+    }
+}
+
+/// An equation between a bounded integer and a numeral of its type: the
+/// type's parts and the two sides.
+fn bounded_equation(
+    t: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree, c::TmTree, c::TmTree, c::TmTree)> {
+    let ("Eq", [1], args) = spine(t)? else {
+        return None;
+    };
+    let [ty, x, y] = args[..] else {
+        return None;
+    };
+    let (a, b) = bounded_parts(ty)?;
+    (bounded_numeral(x).is_some() || bounded_numeral(y).is_some())
+        .then(|| (ty.clone(), a, b, x.clone(), y.clone()))
+}
+
+/// Proof search's fact on bounded integers (`types.logical.snapshot.int`):
+/// one equals a numeral exactly when its value, a `Nat` or an `Int`, does.
+/// Each fact `x === N` is read also as `x`'s value `=== N`, and a goal
+/// `x === N` is proved from its value's. Both directions are proved here
+/// from the kernel's pair eta and proof irrelevance: nothing is trusted.
+fn bounded_numerals(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<Option<c::TmTree>> {
+    use super::holes::shift;
+    use c::tree::{app, apps, c as k_};
+    const PREFIX: &str = "$bounded";
+    let eq = |ty: &c::TmTree, x: c::TmTree, y: c::TmTree| apps(k_("Eq", &[1]), [ty.clone(), x, y]);
+    let fst = |a: &c::TmTree, b: &c::TmTree, t: c::TmTree| {
+        apps(k_("PSigma.fst", &[1, 0]), [a.clone(), b.clone(), t])
+    };
+    // each fact `x === y` at a bounded type, a side a numeral: the values'
+    // equation, by `Eq.rec` along it
+    let mut moved: Vec<(String, c::TmTree, c::TmTree)> = vec![];
+    for (x, t) in l {
+        let name = format!("{PREFIX}{x}");
+        if x.starts_with(PREFIX) || l.iter().any(|(y, _)| *y == name) {
+            continue;
+        }
+        let Some((ty, a, b, lhs, rhs)) = prop_of(st, t).as_ref().and_then(bounded_equation) else {
+            continue;
+        };
+        let stated = eq(&a, bounded_value(&a, &b, &lhs), bounded_value(&a, &b, &rhs));
+        // motive `fun v _ => fst lhs = fst v`
+        let motive = c::TmTree::Lam {
+            domain: Box::new(ty.clone()),
+            body: Box::new(c::TmTree::Lam {
+                domain: Box::new(eq(
+                    &shift(&ty, 1),
+                    shift(&lhs, 1),
+                    c::TmTree::Bound { i: 0 },
+                )),
+                body: Box::new(eq(
+                    &shift(&a, 2),
+                    fst(&shift(&a, 2), &shift(&b, 2), shift(&lhs, 2)),
+                    fst(&shift(&a, 2), &shift(&b, 2), c::TmTree::Bound { i: 1 }),
+                )),
+            }),
+        };
+        let refl = apps(k_("Eq.refl", &[1]), [a.clone(), fst(&a, &b, lhs.clone())]);
+        let proof = apps(
+            k_("Eq.rec", &[0, 1]),
+            [ty, lhs, motive, refl, rhs, c::TmTree::Var { x: x.clone() }],
+        );
+        moved.push((name, stated, proof));
+    }
+    let mut inner = l.to_vec();
+    for (x, f, _) in &moved {
+        inner.push((x.clone(), prop(st, f)));
+    }
+    let wrap = |mut p: c::TmTree| {
+        for (x, f, pf) in moved.iter().rev() {
+            p = c::TmTree::LetE {
+                ty: Box::new(f.clone()),
+                value: Box::new(pf.clone()),
+                body: Box::new(abstract_var(&p, x, 0)?),
+            };
+        }
+        Some(p)
+    };
+    // a goal `x === y` at a bounded type, a side a numeral: from the
+    // values' equation `h`,
+    // `Eq.rec (fun v _ => forall q: B v, x = mk v q) (fun q => refl x) h (snd y)`,
+    // which is `x = y` by pair eta, and `q` is `snd x` by proof irrelevance
+    if let Some((ty, a, b, x, y)) = bounded_equation(goal) {
+        let sub = eq(&a, bounded_value(&a, &b, &x), bounded_value(&a, &b, &y));
+        let Some(h) = solve_t(k, st, &inner, &sub) else {
+            return Some(None);
+        };
+        let (y_value, y_proof) = bounded_numeral(&y).unwrap_or_else(|| {
+            (
+                fst(&a, &b, y.clone()),
+                apps(k_("PSigma.snd", &[1, 0]), [a.clone(), b.clone(), y.clone()]),
+            )
+        });
+        let mk = |d: u32, v: c::TmTree, q: c::TmTree| {
+            apps(k_("PSigma.mk", &[1, 0]), [shift(&a, d), shift(&b, d), v, q])
+        };
+        let motive = c::TmTree::Lam {
+            domain: Box::new(a.clone()),
+            body: Box::new(c::TmTree::Lam {
+                domain: Box::new(eq(
+                    &shift(&a, 1),
+                    fst(&shift(&a, 1), &shift(&b, 1), shift(&x, 1)),
+                    c::TmTree::Bound { i: 0 },
+                )),
+                body: Box::new(c::TmTree::Pi {
+                    domain: Box::new(app(shift(&b, 2), c::TmTree::Bound { i: 1 })),
+                    body: Box::new(eq(
+                        &shift(&ty, 3),
+                        shift(&x, 3),
+                        mk(3, c::TmTree::Bound { i: 2 }, c::TmTree::Bound { i: 0 }),
+                    )),
+                }),
+            }),
+        };
+        let base = c::TmTree::Lam {
+            domain: Box::new(app(b.clone(), fst(&a, &b, x.clone()))),
+            body: Box::new(apps(k_("Eq.refl", &[1]), [shift(&ty, 1), shift(&x, 1)])),
+        };
+        let p = apps(
+            k_("Eq.rec", &[0, 1]),
+            [a.clone(), fst(&a, &b, x), motive, base, y_value, h, y_proof],
+        );
+        return Some(wrap(p));
+    }
+    if moved.is_empty() {
+        return None;
+    }
+    let goal = prop(st, goal);
+    Some(solve(k, st, &inner, &goal).and_then(wrap))
 }
 
 /// The closed applications in `t` whose head is a constant.

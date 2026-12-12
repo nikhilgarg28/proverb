@@ -2233,6 +2233,18 @@ impl Types<'_> {
     }
 
     fn lit_at(&self, node: t::NodeId, ty: t::TyId, l: &t::Lit) -> R<c::TmTree> {
+        // a numeral of a bounded integer type: the value with the proof
+        // that it is in range, by evaluating the numeral comparison
+        // (`types.logical.snapshot.int`); the type checker checked the range
+        if let (t::Lit::Int(digits), t::Ty::Snap(u)) = (l, self.d.ty(ty))
+            && let t::Ty::Int(i) = self.d.ty(*u)
+        {
+            let (width, signed) = self.int(*i);
+            let Ok(value) = digits.parse::<c::Integer>() else {
+                return unsupported(node, "an integer literal beyond 128 bits");
+            };
+            return Ok(t_::int_const(value, width, signed));
+        }
         let e = &t::Expr {
             node,
             ty,

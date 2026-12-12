@@ -232,6 +232,9 @@ types-finite/pointer-argument.accept.prvb: 1 left out
 types-float/float-arithmetic-fact.reject.prvb: 1 left out
 types-logical/model-of-opaque-element.accept.prvb: 1 left out
 types-logical/snapshot-grants-nothing.reject.prvb: 1 left out
+types-logical/snapshot-numeral-field.accept.prvb: P0200
+types-logical/snapshot-numeral-inferred.accept.prvb: 1 left out
+types-logical/snapshot-numeral-limits.accept.prvb: P0200
 types-param/copy-param-used-twice.accept.prvb: 2 left out
 types-param/generic-discards-param.reject.prvb: core rejects
 types-param/linear-elements-consumed.accept.prvb: 1 left out

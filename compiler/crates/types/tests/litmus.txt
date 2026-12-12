@@ -65,6 +65,10 @@ types-class/linear-field-undeclared.reject.prvb: P0216
 types-finite/direct.reject.prvb: P0248
 types-finite/through-argument.reject.prvb: P0248
 types-finite/through-associated.reject.prvb: P0248
+types-logical/snapshot-numeral-generic.reject.prvb: P0200
+types-logical/snapshot-numeral-range.reject.prvb: P0207
+types-logical/snapshot-numeral-sum.reject.prvb: P0200
+types-logical/snapshot-numeral-unsigned-negation.reject.prvb: P0206
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 values-drop/not-discard-with-drop.reject.prvb: P0216
 values-second-class/ref-not-storable.reject.prvb: P0217

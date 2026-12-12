@@ -84,6 +84,9 @@ struct Var {
     /// a type parameter of a logic function: a runtime value given for
     /// it is its model, whatever its type
     model: bool,
+    /// a numeral of logical code that no arithmetic used: it may be a
+    /// value of a bounded integer type (`types.logical.snapshot.int`)
+    numeral: bool,
 }
 
 /// Why an expression is expected to have a type: a place to point at, and
@@ -1107,6 +1110,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             kind,
             bound: None,
             model: false,
+            numeral: false,
         });
         self.mk(Kind::Var(self.vars.len() as u32 - 1))
     }
@@ -1237,11 +1241,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
     }
 
-    fn fits(&self, kind: VarKind, t: Ty) -> bool {
-        match kind {
+    fn fits(&self, var: u32, t: Ty) -> bool {
+        let v = self.vars[var as usize];
+        match v.kind {
             VarKind::Any => true,
             // a number written where a logical number is expected is one
-            VarKind::Int => matches!(self.tys.kind(t), Kind::Int(_) | Kind::Nat | Kind::LogicInt),
+            VarKind::Int => match self.tys.kind(t) {
+                Kind::Int(_) | Kind::Nat | Kind::LogicInt => true,
+                // a numeral where a bounded integer is expected is one
+                // (`types.logical.snapshot.int`)
+                Kind::Std(Std::Snap, l) => {
+                    v.numeral && matches!(self.tys.kind(self.tys.at(l, 0)), Kind::Int(_))
+                }
+                _ => false,
+            },
             VarKind::Float => matches!(self.tys.kind(t), Kind::Float(_)),
         }
     }
@@ -1404,12 +1417,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     (k, l) if k == l => k,
                     _ => return false,
                 };
+                let numeral = match (vi, vj) {
+                    (VarKind::Any, _) => self.vars[j as usize].numeral,
+                    (_, VarKind::Any) => self.vars[i as usize].numeral,
+                    _ => self.vars[i as usize].numeral && self.vars[j as usize].numeral,
+                };
                 self.vars[j as usize].kind = kind;
+                self.vars[j as usize].numeral = numeral;
                 self.vars[i as usize].bound = Some(b);
                 true
             }
             (Kind::Var(i), _) => {
-                if self.fits(self.vars[i as usize].kind, b) && !self.occurs(i, b) {
+                if self.fits(i, b) && !self.occurs(i, b) {
                     self.vars[i as usize].bound = Some(b);
                     true
                 } else {
@@ -1417,7 +1436,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
             (_, Kind::Var(j)) => {
-                if self.fits(self.vars[j as usize].kind, a) && !self.occurs(j, a) {
+                if self.fits(j, a) && !self.occurs(j, a) {
                     self.vars[j as usize].bound = Some(a);
                     true
                 } else {
@@ -2796,6 +2815,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     return self.error_ty();
                 };
+                // a result of arithmetic is not a numeral
+                // (`types.logical.snapshot.int`)
+                if let Kind::Var(i) = self.tys.kind(self.shallow(t)) {
+                    self.vars[i as usize].numeral = false;
+                }
                 // the difference of two naturals can be negative
                 if op == "-" && matches!(self.kind(t), Kind::Nat | Kind::Var(_)) {
                     self.mk(Kind::LogicInt)
@@ -2889,6 +2913,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let exp = Exp { ty: ret, why };
         self.result = true;
         self.block(block, Some(&exp), true);
+    }
+
+    /// The integer type whose range a literal of type `t` must fit, and how
+    /// to name it: an integer type, or a bounded integer, the snapshot of
+    /// one (`types.logical.snapshot.int`).
+    fn literal_int(&self, t: Ty) -> Option<(IntTy, String)> {
+        match self.kind(t) {
+            Kind::Int(i) => Some((i, i.name().to_string())),
+            Kind::Std(Std::Snap, l) => match self.kind(self.tys.at(l, 0)) {
+                Kind::Int(i) => Some((i, format!("Snap<{}>", i.name()))),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// Whether a literal's type is the one taken for a number nothing fixed.
@@ -2997,20 +3035,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // a literal must fit in its type
         for (span, ty, value, negative) in std::mem::take(&mut self.literals) {
             // a negative unsigned number is reported as a negation
-            if let Kind::Int(t) = self.kind(ty)
+            if let Some((t, shown)) = self.literal_int(ty)
                 && !value.is_some_and(|n| t.fits_literal(n, negative, self.cx.sigs.target))
                 && (!negative || t.signed())
             {
                 let text = &self.text[span.start as usize..span.end as usize];
                 let mut d = Diagnostic::new(
                     codes::LITERAL_RANGE,
-                    format!("`{text}` is not a value of `{}`", t.name()),
+                    format!("`{text}` is not a value of `{shown}`"),
                     span,
-                    format!("out of the range of `{}`", t.name()),
+                    format!("out of the range of `{shown}`"),
                 )
                 .note(format!(
-                    "the values of `{}` are {} to {}",
-                    t.name(),
+                    "the values of `{shown}` are {} to {}",
                     t.min(self.cx.sigs.target),
                     t.max(self.cx.sigs.target)
                 ));
@@ -3083,12 +3120,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         for (span, ty) in std::mem::take(&mut self.negations) {
-            if let Kind::Int(t) = self.kind(ty)
+            if let Some((t, shown)) = self.literal_int(ty)
                 && !t.signed()
             {
                 let d = Diagnostic::new(
                     codes::NO_OPERATOR,
-                    format!("`-` is not defined for the unsigned type `{}`", t.name()),
+                    format!("`-` is not defined for the unsigned type `{shown}`"),
                     span,
                     "negation of an unsigned value",
                 )
@@ -4884,9 +4921,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 t
             }
-            // `snap!(x)` in logical code: the snapshot of the place's value,
-            // a `Snap<T>` (`logic.capture`)
-            K::SnapExpr if self.logic => match first_expr(n) {
+            // `snap!(x)`: the snapshot of the place's value, a `Snap<T>`
+            // (`logic.capture`)
+            K::SnapExpr => match first_expr(n) {
                 Some(e) => {
                     let t = self.check(e, None);
                     self.snap(t)
@@ -5477,6 +5514,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let var = self.fresh(VarKind::Int);
                 if self.logic {
                     self.logic_literals.push((var, negated.is_some()));
+                    if let Kind::Var(i) = self.tys.kind(var) {
+                        self.vars[i as usize].numeral = true;
+                    }
                 }
                 var
             }
