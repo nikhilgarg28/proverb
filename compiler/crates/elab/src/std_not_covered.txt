@@ -1,4 +1,12 @@
 type std::lifetime::Ref	typed trees: a permission field
+impl std::cmp::impl#636d58a1	uses: it uses `std::cmp::impl#636d58a1::eq`, which is not covered
+impl std::cmp::impl#2661f57e	uses: it needs `std::cmp::impl#636d58a1`, its type's implementation of a supertrait, which is not covered
+impl std::cmp::impl#b1c239c2	uses: it needs `std::cmp::impl#636d58a1`, its type's implementation of a supertrait, which is not covered
+impl std::cmp::impl#badc72a3	uses: it uses `std::cmp::impl#badc72a3::cmp`, which is not covered
+impl std::cmp::impl#37e57329	uses: it uses `std::cmp::impl#37e57329::eq`, which is not covered
+impl std::cmp::impl#1e2fd6f2	uses: it needs `std::cmp::impl#37e57329`, its type's implementation of a supertrait, which is not covered
+impl std::cmp::impl#db2beb3b	uses: it needs `std::cmp::impl#37e57329`, its type's implementation of a supertrait, which is not covered
+impl std::cmp::impl#47d29a6b	uses: it uses `std::cmp::impl#47d29a6b::cmp`, which is not covered
 impl std::lifetime::impl#2c8dfa03	elaboration: a type's own `Model` implementation is not supported yet
 impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::get`, which is not covered
 impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::deref`, which is not covered
@@ -8,6 +16,10 @@ impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a m
 impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
 impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
 prop std::lifetime::Dead	elaboration: a declared proposition is not supported yet
+fn std::cmp::impl#636d58a1::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::cmp::impl#badc72a3::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::cmp::impl#37e57329::eq	elaboration: the model of a value of this type is not supported yet
+fn std::cmp::impl#47d29a6b::cmp	elaboration: the model of a value of this type is not supported yet
 fn std::lifetime::impl#2c8dfa03::model	elaboration: the snapshot type of this type is not supported yet
 fn std::lifetime::read	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::Ref::get	elaboration: a logical value of this type is not supported yet

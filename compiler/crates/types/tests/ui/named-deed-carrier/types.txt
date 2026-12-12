@@ -10,6 +10,22 @@ std/cmp/cmp.prvb:
   35:18 other: Self, held by `&`
   38:12 self: Self, held by `&`
   38:18 other: Self, held by `&`
+  53:12 self: bool, held by `&`
+  53:18 other: bool, held by `&`
+  53:36 r: bool
+  61:21 self: bool, held by `&`
+  61:27 other: bool, held by `&`
+  69:13 self: bool, held by `&`
+  69:19 other: bool, held by `&`
+  69:37 r: Ordering
+  79:12 self: char, held by `&`
+  79:18 other: char, held by `&`
+  79:36 r: bool
+  87:21 self: char, held by `&`
+  87:27 other: char, held by `&`
+  95:13 self: char, held by `&`
+  95:19 other: char, held by `&`
+  95:37 r: Ordering
 std/lifetime/lifetime.prvb:
   20:20 s: Snap<Ref<k, T>>
   34:16 self: Ref<k, T>

@@ -1230,8 +1230,8 @@ pub struct Program {
     #[serde(default)]
     pub bound: LayeredVec<(String, BoundDecl)>,
     /// The prelude's inductive types no program builds or takes apart
-    /// (`Kernel.Program.reserved`): their constructors and recursor may not
-    /// be named.
+    /// (`Kernel.Program.reserved`, `core.check.reserved`): their
+    /// constructors and recursor may not be named.
     #[serde(default)]
     pub reserved: LayeredVec<String>,
 }

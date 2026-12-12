@@ -899,7 +899,9 @@ fn run(
                 let mut fields = Vec::new();
                 let mut ok = true;
                 for f in &adt.fields {
-                    if f.logical && names.deed_records.contains(id) {
+                    // a reference's captured model (`life.shared-model`) is
+                    // the old core's own: its reference representation
+                    if f.logical && (names.deed_records.contains(id) || sealed_reference) {
                         continue;
                     }
                     let ty = if sealed_reference {
