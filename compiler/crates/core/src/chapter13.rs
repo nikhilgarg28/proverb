@@ -525,6 +525,12 @@ pub enum RVal {
     Len {
         p: Place,
     },
+    /// `replace(&mut p, o)`: the value at `p`, which `o` then replaces
+    /// (`core.check.replace`).
+    Replace {
+        p: Place,
+        o: Operand,
+    },
     /// `Any<..>[C..; t..](o)`, a trait value built from the payload `o`
     /// with the witnesses given (`core.any.construct`).
     AnyMk {

@@ -116,7 +116,8 @@ implementation-defined unless a supported extern representation is specified.
 r[types.slice]
 `[T]` is a slice: a run of `T` of a length known at run time. It exists only
 behind a borrow, as `&[T]` or `&mut [T]`, and is never a value. A slice's
-length is the same in every version of it.
+length is the same in every version of it, and fits `usize`: a slice has at
+most `usize::MAX` elements, and its snapshot says so.
 
 r[types.ptr]
 `Ptr<T>` is a non-null pointer to a `T`. It is `Copy` and grants nothing: all
@@ -140,8 +141,9 @@ r[types.logical.snapshot]
 `Snap<T>` is the snapshot type of the runtime type `T`: the logical image
 of a `T` with nothing left out. A struct, tuple or enum snapshots to its
 fields' snapshots, keeping variant tags and proof fields; a slice to a
-`List` of element snapshots, and an array `[T; N]` to that list with the
-proof that its length is `N` ([core.check.bound](13-core.md): `List` is the
+`List` of element snapshots with the proof that its length is below
+`2^W` for the target's pointer width `W`, and an array `[T; N]` to that
+list with the proof that its length is `N` ([core.check.bound](13-core.md): `List` is the
 twin Core's prelude declares and `std::logical` declares in source); a
 logical type to itself. The snapshot of
 a fixed-width integer is a bounded integer type: `Snap<u16>` is `Nat16`, the

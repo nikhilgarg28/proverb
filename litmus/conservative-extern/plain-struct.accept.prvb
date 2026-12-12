@@ -4,3 +4,4 @@
 #[derive(Copy)]
 pub extern struct Pair { pub x: u32, pub y: bool }
 pub extern fn first(p: Pair) -> u32 { p.x }
+//~ run: first(Pair { x: 4, y: true }) => 4

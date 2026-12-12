@@ -3,3 +3,4 @@
 #[derive(!Discard)]
 struct Ticket {}
 fn redeem(t: Ticket) { let Ticket {} = t; }
+//~ run: redeem(Ticket {}) => ()

@@ -17,3 +17,8 @@ extern fn private_function(x: u32) -> u32 { x }
 pub(mod) extern fn module_function(x: u32) -> u32 { x }
 pub(pkg) extern fn package_function(x: u32) -> u32 { x }
 pub fn ordinary_function(x: u32) -> u32 { x }
+//~ run: published(1) => 1
+//~ run: private_function(2) => 2
+//~ run: module_function(3) => 3
+//~ run: package_function(4) => 4
+//~ run: ordinary_function(5) => 5

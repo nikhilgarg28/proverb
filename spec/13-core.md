@@ -160,6 +160,7 @@ r ::= o                                       a moved or copied value, or a cons
     | (o, ..)                                 a tuple value
     | Any<|..| T>[C..; t..](o)                a trait value with its witnesses (core.any.construct)
     | [o, ..] | [o; n]                        an array value: its elements, or n copies of one
+    | replace(&mut p, o)                      the value at p, which o then replaces (core.check.replace, RFC 0067)
     | |x: M T, ..; y: A, ..| s                a closure
 
 f ::= g<T..; t..>                             a declared function
@@ -250,6 +251,9 @@ checker adds one for each primitive operation's result
 ([core.check.prim](#checking-statements)), so that later terms and proofs
 name the result instead of restating its value, and the size of a term
 stays linear in the number of operations it depends on.
+It adds one for each `let x := t; s` as well: `x : A := t` in `s`, so that
+a term elaboration names once (where a loop started, a value read before a
+call) keeps its value for the proofs after it.
 
 r[core.ctx.content]
 The content of a place is one of:
@@ -287,8 +291,9 @@ place being whole, not from the term. An open place retains its enclosing
 `!Discard` obligation until explicit consumption; each whole field is the
 home of its own holdings. A moved-out place is the home
 of nothing. A permission moves between homes only by `take`, `put`, a call
-that passes or returns it, and the loss of a place that `end` or `move`
-accounts for.
+that passes or returns it, `replace` (proposed, RFC 0067: the old value's
+holdings go to the target of its `:=`, the operand's into the place), and
+the loss of a place that `end` or `move` accounts for.
 
 r[core.ctx.own.cell]
 The permission for a cell and what the cell's value holds are different
@@ -529,12 +534,15 @@ range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`; its type is
 range place is copied, passed or held by `&` or `&mut`, or branched on by
 `case &` or `case &mut`. It is never the operand of `move`, the target of
 `:=`, opened by `unpack`, or the place of a `take` or `put`. Its whole
-changes only by [core.check.call.part](#checking-statements).
+changes only by [core.check.call.part](#checking-statements) or
+[core.check.replace](67-proposed-replace-in-place.md) (proposed, RFC 0067).
 
 r[core.check.len]
 `len(&p)` is a primitive for `p` of type `[T]` or `str`, and its result's
-content is the length of `p`'s content. The length of an array is its type's
-`n`.
+content is the length of `p`'s content. A slice's content carries the proof
+that its length fits `usize` ([types.slice](02-types.md)), so that length
+is a `usize` value; a range's length is at most its upper bound, which is
+an unsigned value and so fits. The length of an array is its type's `n`.
 
 r[core.check.hold]
 `hold x = M p apart (us)` needs `p` whole and not used against a hold in
@@ -637,6 +645,12 @@ D; J; G; L |- case M p of { Vi => si } : R
 
 By value, the scrutinee operand is moved only in arms that bind a payload
 field by value.
+
+`p@Vi` stays usable in an arm until the arm writes a place that `p` may be
+part of. Two paths may meet where they take equal steps up to a step that
+is an element or range step in both, whatever the two index terms are,
+since two indices not proved apart may name one position. Any write to a
+place that may meet `p` at or below `p` ends `p@Vi` (proposed, RFC 0067).
 
 r[core.check.select]
 
@@ -985,6 +999,7 @@ The remaining forms step as follows.
 | `p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1` |
 | `&p` or `&mut p` of a place of type `[T]` or `str` | Pass its address and its length |
 | `len(&p)` | The length passed with `p` |
+| `replace(&mut p, o)` | Read the cells at `p`, then store `o`'s cells there |
 | `fn g` | The address of `g` |
 | `call o(..)` | Call the function whose address `o` holds |
 | `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
@@ -1029,8 +1044,8 @@ The deeds that exist are exactly those in the homes of
 [core.ctx.own](#contexts), over all frames, all initialized cells and all
 `static mut`s, each counted once. The ledger's heap value records, for each initialized cell,
 what its stored value holds. Checking
-preserves this: `unpack`, `pack`, `take` and `put` move deeds between
-homes without creating or losing any.
+preserves this: `unpack`, `pack`, `take`, `put` and `replace` (proposed,
+RFC 0067) move deeds between homes without creating or losing any.
 
 r[core.ghost.heap]
 One asset holds the heap charter. Its ledger value determines, for each

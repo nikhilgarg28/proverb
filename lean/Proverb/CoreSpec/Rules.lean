@@ -415,16 +415,23 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       OperandsOk K D S os Ts ts S1 → RValOk S (.tuple os) (.tuple Ts) (K.tuple (.tuple Ts) ts) S1
   | array {S S1 U os Ts ts} :
       OperandsOk K D S os Ts ts S1 → (∀ T ∈ Ts, K.convTy S.logic [] T U) →
-      RValOk S (.array U os) (.array U (.lit os.length)) (K.array ts) S1
+      RValOk S (.array U os) (.array U (.lit os.length)) (K.array U ts) S1
   /-- `[o; n]`: more than one copy needs a `Copy` operand, and no copy at
   all would lose a value that is not. -/
   | repeated {S S1 o T t n} :
       OperandOk K D S o T t S1 → (D.copy T ∨ n = 1) →
-      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated t n) S1
+      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated T t n) S1
   /-- `core.check.len`. -/
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
-      RValOk S (.len p) (.int D.usize false true) (K.len t) S
+      RValOk S (.len p) (.int D.usize false true) (K.len T t) S
+  /-- `core.check.replace`: `o` first, then the whole place it replaces;
+  the old content is the value, and nothing is dropped. -/
+  | replace {S S1 S2 p rp o T U t t0} :
+      OperandOk K D S o U t S1 → PlaceOk K D S1 p rp T (.whole t0) →
+      T.unsized = false → T.isLogical = false → S1.canWrite K rp →
+      K.convTy S1.logic [] U T → Writes K D S1 rp (.whole t) S2 →
+      RValOk S (.replace p o) T t0 S2
   /-- `core.any.construct`, `core.any.witness`: the operand has the body's
   type at the witnesses; each type witness meets its binder's bounds (an
   opened name only by the traits of the bound it was opened with and their
@@ -552,6 +559,7 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
   | len {p} : p.noStatic = true → ErasedRVal (.len p)
+  | replace {p o} : p.noStatic = true → o.noStatic = true → ErasedRVal (.replace p o)
 
 /-- The body of an erased function (`fn.erase.body`, `core.check.erase`):
 every local erasable; no loop, `abort`, `enter`, accessor call, static or
@@ -768,7 +776,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   (`core.syntax.terms`). -/
   | letE {J S x A t s} :
       S.fresh x → K.isPerm A = false → K.hasType S.logic t A →
-      Checks J (S.addLogic [(x, A)]) s →
+      Checks J (S.addLogic [(x, K.defined A t)]) s →
       Checks J S (.letE x A t s)
   /-- `core.check.take`: the snapshot of `k` is the place's content. -/
   | take {J S S1 k p rp A t s} :

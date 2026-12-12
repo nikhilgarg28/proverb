@@ -236,7 +236,25 @@ impl Fx<'_, '_> {
                 }),
             },
             c::Place::Elem { p, index, .. } => {
-                let PlaceL::Whole(path, t) = self.place(p)? else {
+                let base = self.place(p)?;
+                if let PlaceL::Dyn(l, Ty::Array { elem, .. }) = &base {
+                    // An element of an array of a generic type: its index
+                    // times the element's size past the array's address.
+                    let (l, elem) = (*l, (**elem).clone());
+                    let ix = match self.index(index)? {
+                        Index::Local(x) => Operand::Read(Place::local(x)),
+                        Index::Deref(x) => Operand::Read(Place::local(x).deref()),
+                        Index::Literal(n) => self.cx.usize_const(n),
+                    };
+                    let (size, _) = self.witness(&elem)?;
+                    let off = self.temp(self.cx.usize_rty());
+                    self.emit(Stmt::Assign(
+                        Place::local(off),
+                        Value::Prim(Op::Mul, Overflow::Proved, ix, size),
+                    ));
+                    return self.dyn_part(l, Operand::Read(Place::local(off)), elem);
+                }
+                let PlaceL::Whole(path, t) = base else {
                     return Err(unsupported("an element of a place that is not whole"));
                 };
                 let elem = match &t {
@@ -1146,6 +1164,27 @@ impl Fx<'_, '_> {
                     return Err(unsupported("a length that is not an integer"));
                 };
                 Some(Value::Len(path.clone(), *width))
+            }
+            // `core.check.replace`: `o` first, then the old cells out and
+            // `o`'s in.
+            c::RVal::Replace { p, o } => {
+                let o = self.operand(o)?;
+                match self.place(p)? {
+                    PlaceL::Whole(path, _) => {
+                        let rt = self.rty(t)?;
+                        let old = self.temp(rt);
+                        self.emit(Stmt::Assign(
+                            Place::local(old),
+                            Value::Use(Operand::Read(path.clone())),
+                        ));
+                        if let Some(o) = o {
+                            self.emit(Stmt::Assign(path.clone(), Value::Use(o)));
+                        }
+                        Some(Value::Use(Operand::Read(Place::local(old))))
+                    }
+                    PlaceL::Erased(_) => None,
+                    _ => return Err(unsupported("replacing a place that is not whole")),
+                }
             }
         })
     }

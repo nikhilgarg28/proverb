@@ -8,11 +8,14 @@ conservative-extern/restricted-visibility.accept.prvb: core accepts
 conservative-extern/standalone-type.accept.prvb: core accepts
 core-reserved/compare-assets.accept.prvb: core accepts
 core-semantics/complete-whole.accept.prvb: core accepts
+core-semantics/element-replaced-generic.accept.prvb: 1 left out
+core-semantics/element-replaced.accept.prvb: core accepts
 core-semantics/empty-linear-consume.accept.prvb: core accepts
 core-semantics/empty-linear-discard.reject.prvb: core rejects
 core-semantics/linear-double-move.reject.prvb: core rejects
 core-semantics/linear-field-write-discard.reject.prvb: core rejects
 core-semantics/linear-return-aggregate.accept.prvb: core accepts
+core-semantics/payload-replaced.accept.prvb: core accepts
 core-semantics/permission-struct-reuse.reject.prvb: 3 left out
 core-semantics/permission-struct.accept.prvb: 3 left out
 core-semantics/plain-join-read.reject.prvb: core rejects
@@ -27,6 +30,7 @@ fn-accessor/accessor-write-updates-model.accept.prvb: 1 left out
 fn-accessor/alias-of-local-returned.reject.prvb: 1 left out
 fn-closure/closure-consumes-capture.reject.prvb: 2 left out
 fn-closure/closure-consumes-once.accept.prvb: 1 left out
+fn-closure/for-filter-captures-ref.accept.prvb: 2 left out
 fn-closure/move-closure-called-twice.reject.prvb: 2 left out
 fn-closure/move-closure-captures-borrow.reject.prvb: 1 left out
 fn-closure/move-closure-stored.accept.prvb: 1 left out
@@ -125,6 +129,7 @@ name-binding/signature-public-predicate.accept.prvb: 1 left out
 name-binding/struct-function.accept.prvb: core accepts
 name-binding/struct-value-shadow.accept.prvb: core accepts
 ops-assert/assert-gives-fact.accept.prvb: core accepts
+ops-assert/assert-is-ordinary-code.accept.prvb: 2 left out
 ops-for/for-consume.accept.prvb: 1 left out
 ops-for/for-lend-holds.reject.prvb: 1 left out
 ops-for/for-lend.accept.prvb: 1 left out
@@ -140,6 +145,7 @@ ops-proved/chained-adds.accept.prvb: core accepts
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
+ops-union/union-known-variant.accept.prvb: 3 left out
 ops-using/deed-hidden-in-struct.reject.prvb: 3 left out
 ops-using/deed-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out
@@ -149,8 +155,8 @@ ops-using/using-in-loop.accept.prvb: 1 left out
 ops-using/using-key-escapes.reject.prvb: 1 left out
 ops-using/using-place-held.reject.prvb: 1 left out
 perm-record/declared.accept.prvb: 6 left out
-range-loops/for-range-bound-past.reject.prvb: 1 left out
-range-loops/for-range-bound.accept.prvb: 1 left out
+range-loops/for-range-bound-past.reject.prvb: 7 left out
+range-loops/for-range-bound.accept.prvb: 7 left out
 range-loops/not-restated.reject.prvb: P0200
 range-loops/range-inclusive-value.reject.prvb: 1 left out
 range-loops/range-value.accept.prvb: 1 left out
@@ -174,7 +180,7 @@ type-numeric/aggregate-equality.accept.prvb: 2 left out
 type-numeric/arithmetic-copies.accept.prvb: core accepts
 type-numeric/bool-order.accept.prvb: 1 left out
 type-numeric/bool-order.reject.prvb: 1 left out
-type-numeric/checked-shifts.accept.prvb: 4 left out
+type-numeric/checked-shifts.accept.prvb: 7 left out
 type-numeric/explicit-proof-field.accept.prvb: 2 left out
 type-numeric/false-proof-hole.reject.prvb: 2 left out
 type-numeric/integer-bytes.accept.prvb: 3 left out
@@ -198,11 +204,11 @@ type-numeric/remainder-assignment.accept.prvb: core accepts
 type-numeric/remainder-assignment.reject.prvb: core rejects
 type-numeric/remainder-min.accept.prvb: core accepts
 type-numeric/remainder-min.reject.prvb: core rejects
-type-numeric/right-shift-families.accept.prvb: 3 left out
+type-numeric/right-shift-families.accept.prvb: 4 left out
 type-numeric/rotate.accept.prvb: 3 left out
 type-numeric/rotate.reject.prvb: 1 left out
 type-numeric/rotation-max-count.accept.prvb: 3 left out
-type-numeric/shift-families.accept.prvb: 2 left out
+type-numeric/shift-families.accept.prvb: 3 left out
 type-numeric/shift-families.reject.prvb: 1 left out
 type-numeric/signed-division.accept.prvb: 2 left out
 type-numeric/signed-division.reject.prvb: core rejects

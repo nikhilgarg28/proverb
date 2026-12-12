@@ -435,6 +435,14 @@ std/perm/perm.prvb:
   11:19 a: (), held by `&`
   11:29 b: (), held by `&`
 std/prim/i128.prvb:
+  130:24 self: i128
+  130:30 n: u32
+  130:42 r: Option<i128>
+  131:32 v: i128
+  133:28 self: i128
+  133:34 n: u32
+  133:46 r: i128
+  133:55 o: bool
   191:12 self: i128, held by `&`
   191:18 other: i128, held by `&`
   191:36 r: bool
@@ -600,6 +608,14 @@ std/prim/i128.prvb:
   530:28 a: Int
   533:31 a: Int
 std/prim/i16.prvb:
+  130:24 self: i16
+  130:30 n: u32
+  130:42 r: Option<i16>
+  131:32 v: i16
+  133:28 self: i16
+  133:34 n: u32
+  133:46 r: i16
+  133:54 o: bool
   191:12 self: i16, held by `&`
   191:18 other: i16, held by `&`
   191:36 r: bool
@@ -765,6 +781,14 @@ std/prim/i16.prvb:
   530:28 a: Int
   533:31 a: Int
 std/prim/i32.prvb:
+  130:24 self: i32
+  130:30 n: u32
+  130:42 r: Option<i32>
+  131:32 v: i32
+  133:28 self: i32
+  133:34 n: u32
+  133:46 r: i32
+  133:54 o: bool
   191:12 self: i32, held by `&`
   191:18 other: i32, held by `&`
   191:36 r: bool
@@ -930,6 +954,14 @@ std/prim/i32.prvb:
   530:28 a: Int
   533:31 a: Int
 std/prim/i64.prvb:
+  130:24 self: i64
+  130:30 n: u32
+  130:42 r: Option<i64>
+  131:32 v: i64
+  133:28 self: i64
+  133:34 n: u32
+  133:46 r: i64
+  133:54 o: bool
   191:12 self: i64, held by `&`
   191:18 other: i64, held by `&`
   191:36 r: bool
@@ -1095,6 +1127,14 @@ std/prim/i64.prvb:
   530:28 a: Int
   533:31 a: Int
 std/prim/i8.prvb:
+  130:24 self: i8
+  130:30 n: u32
+  130:42 r: Option<i8>
+  131:32 v: i8
+  133:28 self: i8
+  133:34 n: u32
+  133:46 r: i8
+  133:53 o: bool
   191:12 self: i8, held by `&`
   191:18 other: i8, held by `&`
   191:36 r: bool
@@ -1260,6 +1300,14 @@ std/prim/i8.prvb:
   530:28 a: Int
   533:31 a: Int
 std/prim/isize.prvb:
+  130:24 self: isize
+  130:30 n: u32
+  130:42 r: Option<isize>
+  131:32 v: isize
+  133:28 self: isize
+  133:34 n: u32
+  133:46 r: isize
+  133:56 o: bool
   191:12 self: isize, held by `&`
   191:18 other: isize, held by `&`
   191:36 r: bool
@@ -1425,6 +1473,14 @@ std/prim/isize.prvb:
   530:28 a: Int
   533:31 a: Int
 std/prim/u128.prvb:
+  102:24 self: u128
+  102:30 n: u32
+  102:42 r: Option<u128>
+  103:32 v: u128
+  105:28 self: u128
+  105:34 n: u32
+  105:46 r: u128
+  105:55 o: bool
   163:12 self: u128, held by `&`
   163:18 other: u128, held by `&`
   163:36 r: bool
@@ -1588,6 +1644,14 @@ std/prim/u128.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/u16.prvb:
+  102:24 self: u16
+  102:30 n: u32
+  102:42 r: Option<u16>
+  103:32 v: u16
+  105:28 self: u16
+  105:34 n: u32
+  105:46 r: u16
+  105:54 o: bool
   163:12 self: u16, held by `&`
   163:18 other: u16, held by `&`
   163:36 r: bool
@@ -1751,6 +1815,14 @@ std/prim/u16.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/u32.prvb:
+  102:24 self: u32
+  102:30 n: u32
+  102:42 r: Option<u32>
+  103:32 v: u32
+  105:28 self: u32
+  105:34 n: u32
+  105:46 r: u32
+  105:54 o: bool
   163:12 self: u32, held by `&`
   163:18 other: u32, held by `&`
   163:36 r: bool
@@ -1914,6 +1986,14 @@ std/prim/u32.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/u64.prvb:
+  102:24 self: u64
+  102:30 n: u32
+  102:42 r: Option<u64>
+  103:32 v: u64
+  105:28 self: u64
+  105:34 n: u32
+  105:46 r: u64
+  105:54 o: bool
   163:12 self: u64, held by `&`
   163:18 other: u64, held by `&`
   163:36 r: bool
@@ -2077,6 +2157,14 @@ std/prim/u64.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/u8.prvb:
+  102:24 self: u8
+  102:30 n: u32
+  102:42 r: Option<u8>
+  103:32 v: u8
+  105:28 self: u8
+  105:34 n: u32
+  105:46 r: u8
+  105:53 o: bool
   163:12 self: u8, held by `&`
   163:18 other: u8, held by `&`
   163:36 r: bool
@@ -2240,6 +2328,14 @@ std/prim/u8.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/prim/usize.prvb:
+  102:24 self: usize
+  102:30 n: u32
+  102:42 r: Option<usize>
+  103:32 v: usize
+  105:28 self: usize
+  105:34 n: u32
+  105:46 r: usize
+  105:56 o: bool
   163:12 self: usize, held by `&`
   163:18 other: usize, held by `&`
   163:36 r: bool

@@ -51,6 +51,25 @@ def RPlace.push (p : RPlace Tm) (j : RProj Tm) : RPlace Tm := { p with path := p
 def RPlace.prefixOf [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
   a.root = b.root && a.path.isPrefixOf b.path
 
+/-- An element or range step, whose index may name any position. -/
+def RProj.indexed : RProj Tm → Bool
+  | .elem _ | .range _ _ => true
+  | _ => false
+
+/-- Paths `a` and `b` may reach a common position from `a`'s end down:
+equal steps, until both take an index step, after which they may meet
+whatever their index terms (two indices are one at run time unless proved
+apart). -/
+def mayLead [DecidableEq Tm] : List (RProj Tm) → List (RProj Tm) → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | x :: xs, y :: ys => (x.indexed && y.indexed) || (decide (x = y) && mayLead xs ys)
+
+/-- `a` may be `b` or a place that `b` is a part of, at whichever positions
+their indices name. -/
+def RPlace.mayLead [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
+  a.root = b.root && Proverb.CoreSpec.mayLead a.path b.path
+
 /-! ## The logic and the declarations -/
 
 /-- Type and term arguments for the parameters of a signature. -/
@@ -249,21 +268,38 @@ structure Logic (Tm LT : Type) where
   /-- The content of a function pointer: it grants nothing and no
   proposition examines it (`core.check.fn-address`). -/
   fnAddr : String → Tm
-  /-- The part of a value at one step of a path. -/
+  /-- The part of a value at a field or a payload. -/
   part : Tm → RProj Tm → Tm
-  /-- A value with one part replaced: `t{f := v}`, `t.update(i, v)`,
-  `t.splice(lo, hi, v)` (`core.check.call.part`). -/
-  withPart : Tm → RProj Tm → Tm → Tm
-  /-- The length of a sequence (`core.check.len`). -/
-  len : Tm → Tm
+  /-- A value of the type given with the part at one step of a path, `x`,
+  replaced by `f x`: `t{f := f t.f}` at a field, the list with its element
+  at `i` so replaced at an element (`core.check.call.part`). -/
+  withPart : CTy Tm LT → Tm → RProj Tm → (Tm → Tm) → Tm
+  /-- `len(&p)` of a slice of content `t`: its length, a `usize`
+  (`core.check.len`). -/
+  len : CTy Tm LT → Tm → Tm
+  /-- The number of elements of a slice of content `t`, the model of its
+  `len` (`core.check.element`). -/
+  count : CTy Tm LT → Tm → Tm
   /-- The length an array type gives. -/
   lenOf : Len → Tm
+  /-- The content of the element at the index model `i` of an array or a
+  slice of content `t`, given `h : @(i < len)` (`core.check.element`). -/
+  elem : CTy Tm LT → Tm → Tm → Tm → Tm
+  /-- The content of the range `lo..hi` of an array or a slice of content
+  `t`, a slice, given `f`, a proof that `hi` fits `usize`
+  (`core.check.element`). -/
+  range : CTy Tm LT → Tm → Tm → Tm → Tm → Tm
+  /-- The proof that the model of an index, a snapshot of the unsigned type
+  of the width given, fits `usize`. -/
+  indexFits : Nat → Tm → Tm
   struct : CTy Tm LT → List (String × Tm) → Tm
   variant : CTy Tm LT → String → List Tm → Tm
   /-- A tuple value of the tuple type given, from its components. -/
   tuple : CTy Tm LT → List Tm → Tm
-  array : List Tm → Tm
-  repeated : Tm → Nat → Tm
+  /-- An array value of the element type given, from its elements. -/
+  array : CTy Tm LT → List Tm → Tm
+  /-- `[t; n]`, of the element type given. -/
+  repeated : CTy Tm LT → Tm → Nat → Tm
   /-- `@(t === V(..))` -/
   isVariant : Tm → String → LT
   /-- `@(t === V(y..))`, for a value of the enum or `bool` type: the fact an
@@ -306,12 +342,6 @@ which may name the callee's logical parameters. -/
 def substBound (σ : Inst Tm LT) (b : Bound Tm LT) : Bound Tm LT :=
   { b with args := b.args.map (K.substTy σ), indices := b.indices.map (K.substTm σ) }
 
-/-- `t` with the part at a path replaced, composed along the path
-(`core.check.call.part`). -/
-def withPath (t : Tm) : List (RProj Tm) → Tm → Tm
-  | [], v => v
-  | j :: π, v => K.withPart t j (withPath (K.part t j) π v)
-
 /-- The logical type of the fresh variable `r` that is the content of a
 call's result, for a function with the signature `fs` and the result type
 `R`, its parameters bound by `σ`: defined as the value a primitive operation
@@ -331,7 +361,7 @@ def siblings (t : Tm) (fields : List (String × CTy Tm LT)) : Inst Tm LT :=
 `t` (`core.check.element`). -/
 def elems : CTy Tm LT → Tm → Option (CTy Tm LT × Tm)
   | .array U n, _ => some (U, K.lenOf n)
-  | .slice U, t => some (U, K.len t)
+  | .slice U, t => some (U, K.count (.slice U) t)
   | _, _ => none
 
 end Logic
@@ -700,11 +730,11 @@ def close (S : State Tm LT) (xs : List String) : State Tm LT :=
   simp [close]
 
 /-- The variant facts that survive a change of the place `p`: those about
-places `p` is no part of. -/
+places `p` is no part of at any positions its indices may name. -/
 def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
   { S with
-    known := S.known.filter fun e => !p.prefixOf e.1
-    payloads := S.payloads.filter fun e => !p.prefixOf e.1 }
+    known := S.known.filter fun e => !p.mayLead e.1
+    payloads := S.payloads.filter fun e => !p.mayLead e.1 }
 
 /-- The content of `p@V`, for `p` of content `t`: the arm's payload names
 while a `case` on `p` has not changed it (`core.check.case`). -/
@@ -810,6 +840,27 @@ inductive Through : CTy Tm LT → List (RProj Tm) → Prop
   | payload {T vs V Us π} : (D.variants T = some vs ∨ D.union T = some vs) →
       vs.lookup V = some Us → Through (.tuple Us) π → Through T (.payload V :: π)
 
+/-- The type of the part of a value of type `T` at one step of a path that
+`Through` allows. -/
+def stepTy (T : CTy Tm LT) : RProj Tm → CTy Tm LT
+  | .field f => ((D.fieldsOf T).bind (·.lookup f)).getD T
+  | .elem _ =>
+    match T with
+    | .array U _ | .slice U => U
+    | _ => T
+  | .range _ _ =>
+    match T with
+    | .array U _ | .slice U => .slice U
+    | _ => T
+  | .payload V => (((D.variants T).orElse fun _ => D.union T).bind (·.lookup V)).elim T .tuple
+  | .any => T
+
+/-- `t`, of type `T`, with the part at a path replaced by `v`, composed
+along the path (`core.check.call.part`). -/
+def withPath (T : CTy Tm LT) (t : Tm) : List (RProj Tm) → Tm → Tm
+  | [], v => v
+  | j :: π, v => K.withPart T t j fun x => withPath (stepTy D T j) x π v
+
 /-- `Replace T c π c' c1`: `c1` is the content `c` of a place of type `T`
 with the content at the path `π` replaced by `c'`. The path goes down
 through open places field by field. Inside a whole value only a whole part
@@ -822,7 +873,7 @@ inductive Replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content 
       Replace T (.opened fs ob) (.field f :: π) c'
         (.opened (fs.map fun e => if e.1 = f then (f, U, c1) else e) ob)
   | part {T t j π v} : Through K D T (j :: π) →
-      Replace T (.whole t) (j :: π) (.whole v) (.whole (K.withPath t (j :: π) v))
+      Replace T (.whole t) (j :: π) (.whole v) (.whole (withPath K D T t (j :: π) v))
   /-- Through the payload of an open trait value place (`core.any.open`). -/
   | any {T m t U c π c' c1} : Replace U c π c' c1 →
       Replace T (.anyOpen m t U c) (.any :: π) c' (.anyOpen m t U c1)
@@ -935,13 +986,13 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
       OperandOk S o (.int w false z) i S →
       K.hasType S.logic pr (K.inBounds (K.indexModel w i) n) →
       PlaceOk S (.elem p o pr) (rp.push (.elem (K.indexModel w i))) U
-        (.whole (K.part t (.elem (K.indexModel w i))))
+        (.whole (K.elem T t (K.indexModel w i) pr))
   | range {S p rp T t U n o1 o2 w z lo hi pr} :
       PlaceOk S p rp T (.whole t) → K.elems T t = some (U, n) →
       OperandOk S o1 (.int w false z) lo S → OperandOk S o2 (.int w false z) hi S →
       K.hasType S.logic pr (K.rangeIn (K.indexModel w lo) (K.indexModel w hi) n) →
       PlaceOk S (.range p o1 o2 pr) (rp.push (.range (K.indexModel w lo) (K.indexModel w hi))) (.slice U)
-        (.whole (K.part t (.range (K.indexModel w lo) (K.indexModel w hi))))
+        (.whole (K.range T t (K.indexModel w lo) (K.indexModel w hi) (K.indexFits w hi)))
   /-- `p@V`, valid where the variant is known. -/
   | payload {S p rp T t vs V Us} :
       PlaceOk S p rp T (.whole t) → (rp, V) ∈ S.known →

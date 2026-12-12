@@ -62,3 +62,9 @@ A fresh review found 2 high and 6 medium problems. Fixes:
   corrected.
 - The trust argument for the length proof is stated.
 - `Seq` and `List` both describing cells is now question T7.
+
+### 2026-12-12, slice length
+
+The owner chose (in agent 4's thread) that a slice's snapshot carries the
+proof that its length is below `2^W`, so `len(&p)` fits `usize`. Chapter 2
+and the RFC now say so.
