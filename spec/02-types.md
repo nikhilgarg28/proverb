@@ -116,7 +116,8 @@ implementation-defined unless a supported extern representation is specified.
 r[types.slice]
 `[T]` is a slice: a run of `T` of a length known at run time. It exists only
 behind a borrow, as `&[T]` or `&mut [T]`, and is never a value. A slice's
-length is the same in every version of it.
+length is the same in every version of it, and fits `usize`: a slice has at
+most `usize::MAX` elements, and its snapshot says so.
 
 r[types.ptr]
 `Ptr<T>` is a non-null pointer to a `T`. It is `Copy` and grants nothing: all

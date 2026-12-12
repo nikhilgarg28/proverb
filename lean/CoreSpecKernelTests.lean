@@ -29,7 +29,7 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases ++ listCases do
+  for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases ++ listCases ++ seqCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)

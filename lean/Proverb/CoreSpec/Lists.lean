@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.Kernel
 import Proverb.CoreSpec.Integers
+import Proverb.CoreSpec.ListLemmas
 
 /-!
 # Lists, the logical twin of arrays and slices
@@ -16,6 +17,9 @@ integers:
   snapshot carries `List.length` of its list equal to its type's length.
   `std`'s own `len` is an ordinary logic fn; proof search, not Core, knows
   that the two agree.
+* `List.get`, `List.modify`, `List.take`, `List.drop`, `List.replicate` and
+  their length lemmas (`ListLemmas`), through which Core reads and writes
+  the contents of arrays and slices.
 -/
 namespace Proverb.CoreSpec.Kernel.Lists
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Integers
@@ -37,6 +41,7 @@ def length : ProofKernel.Definition :=
 
 /-- A program with the prelude's list. -/
 def withLists (P : Program) : Program :=
-  { P with inductives := listInductive :: P.inductives, definitions := length :: P.definitions }
+  { P with inductives := listInductive :: P.inductives,
+           definitions := Exported.merge (P.definitions ++ [length]) ListLemmas.definitions }
 
 end Proverb.CoreSpec.Kernel.Lists

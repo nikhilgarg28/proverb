@@ -1313,15 +1313,37 @@ def lenTm : Len → KTm
 def arrayRange (E n : KTm) : KTm :=
   .lam (listTy E) (apps (c "Eq" [1]) [c "Nat", listLen E (.bound 0), n])
 
-/-- The snapshot type of an array of `n` elements of snapshot type `E`: its
-list with the proof of its length, as an integer's snapshot is its value
+/-- A sequence's snapshot type: its list of elements of snapshot type `E`
+with the proof that `R` holds of it, as an integer's snapshot is its value
 with the proof of its range. -/
-def arrayTy (E n : KTm) : KTm :=
-  apps (c "PSigma" [1, 0]) [listTy E, arrayRange E n]
+def seqTy (E R : KTm) : KTm := apps (c "PSigma" [1, 0]) [listTy E, R]
+
+/-- The list of a sequence's snapshot `x`. -/
+def seqList (E R x : KTm) : KTm := apps (c "PSigma.fst" [1, 0]) [listTy E, R, x]
+
+/-- The proof a sequence's snapshot `x` carries, of `R` at its list. -/
+def seqProof (E R x : KTm) : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, R, x]
+
+/-- A sequence's snapshot from its list `l` and a proof `h` of `R l`. -/
+def seqMk (E R l h : KTm) : KTm := apps (c "PSigma.mk" [1, 0]) [listTy E, R, l, h]
+
+/-- The snapshot type of an array of `n` elements of snapshot type `E`: its
+list with the proof of its length. -/
+def arrayTy (E n : KTm) : KTm := seqTy E (arrayRange E n)
 
 /-- The list of an array's snapshot `x`. -/
-def arrayList (E n x : KTm) : KTm :=
-  apps (c "PSigma.fst" [1, 0]) [listTy E, arrayRange E n, x]
+def arrayList (E n x : KTm) : KTm := seqList E (arrayRange E n) x
+
+/-- The width of `usize` that snapshots are stated at (`Decls.usize`). -/
+def usizeWidth : Nat := 64
+
+/-- What a slice's snapshot proves of its list: its length fits `usize`
+(`core.check.len`), so that `len(&p)` has a `usize` content. -/
+def sliceRange (E : KTm) : KTm :=
+  .lam (listTy E) (.app (c (fitsName usizeWidth false)) (listLen E (.bound 0)))
+
+/-- The snapshot type of a slice of elements of snapshot type `E`. -/
+def sliceTy (E : KTm) : KTm := seqTy E (sliceRange E)
 
 /-- `f` applied to each element of `l : List E`, a `List M`, by the list's
 recursor. `E`, `M` and `f` are closed under the binders it adds. -/
@@ -1363,11 +1385,12 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
       if implementsTy P (.param a) I args then some (.scalar (.var (assocName a I N))) else none
     | .assoc .. => none
     | T => shapeOfTy P fuel T
-  -- RFC 0031: a slice's contents are a list of its elements' snapshots, an
-  -- array's that list with the proof of its length
+  -- RFC 0031: a slice's contents are a list of its elements' snapshots with
+  -- the proof that its length fits `usize`, an array's that list with the
+  -- proof of its length
   | fuel + 1, .slice T => do
     let s ← shapeOfTy P fuel T
-    some (.scalar (listTy (Shape.asType (some s))))
+    some (.scalar (sliceTy (Shape.asType (some s))))
   | fuel + 1, .array T n => do
     let s ← shapeOfTy P fuel T
     some (.scalar (arrayTy (Shape.asType (some s)) (lenTm n)))
@@ -1435,7 +1458,7 @@ def modelFnF (P : Program) : Nat → Ty → KTm
   | .param a => .var (modelFnName a)
   | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
   | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
-  | .slice U => seq U (.bound 0)
+  | .slice U => seq U (seqList (image P U) (sliceRange (image P U)) (.bound 0))
   | _ =>
     -- the binder's domain is the snapshot type as a shape, so that the
     -- model reads it (`KTm.shape?`)
@@ -1772,6 +1795,37 @@ def accepted : Except String Unit → Bool
 
 def isFinal (x : String) : Bool := x.startsWith (finalName "")
 
+/-- An array's or a slice's snapshot parts: the elements' snapshot type
+`E`, what its proof states of its list `R`, the same as a predicate of the
+list's length, and an array's length. -/
+def seqParts (P : Program) : Ty → Option (KTm × KTm × KTm × Option KTm)
+  | .array U n =>
+    let E := image P U
+    some (E, arrayRange E (lenTm n), .lam (c "Nat") (eq (c "Nat") (.bound 0) (lenTm n)), some (lenTm n))
+  | .slice U =>
+    let E := image P U
+    some (E, sliceRange E, c (fitsName usizeWidth false), none)
+  | _ => none
+
+/-- The part of a value at a field or a payload (`Logic.part`): a field of
+a struct value is that value's. -/
+def partOf : KTm → RProj KTm → KTm
+  | .record (.record _ fs) vs, .field f =>
+    match (fs.toList.zip vs.toList).find? (·.1.1 == f) with
+    | some e => e.2
+    | none => .unrepresented s!"no field {f}"
+  | t, .field f => .field t f
+  | _, .elem _ | _, .range _ _ => .unrepresented "an element of a sequence, read by elem"
+  | .variant (.enum _ variants) v ys, .payload w =>
+    match variants.toList.lookup v with
+    | some ps => if v == w then .record ps ys else .unrepresented "the payload of another variant"
+    | none => .unrepresented "the payload of a variant"
+  | _, .payload _ => .unrepresented "the payload of a value whose variant no case has bound"
+  | _, .any => .unrepresented "the payload of a trait value"
+
+/-- `usize`'s largest value. -/
+def usizeMax : Nat := 2 ^ usizeWidth - 1
+
 def logic (P : Program) : Logic KTm KTy where
   var := .var
   hasType L t A := accepted (check P L t A) = true
@@ -1814,26 +1868,61 @@ def logic (P : Program) : Logic KTm KTy where
     | .unit => c "PUnit.unit" [1]
     | .str _ => .unrepresented "a string"
   fnAddr _ := .unrepresented "a function pointer"
-  part
-    | .record (.record _ fs) vs, .field f =>
-      match (fs.toList.zip vs.toList).find? (·.1.1 == f) with
-      | some e => e.2
-      | none => .unrepresented s!"no field {f}"
-    | t, .field f => .field t f
-    | _, .elem _ | _, .range _ _ => .unrepresented "an element of a sequence"
-    | .variant (.enum _ variants) v ys, .payload w =>
-      match variants.toList.lookup v with
-      | some ps => if v == w then .record ps ys else .unrepresented "the payload of another variant"
-      | none => .unrepresented "the payload of a variant"
-    | _, .payload _ => .unrepresented "the payload of a value whose variant no case has bound"
-    | _, .any => .unrepresented "the payload of a trait value"
+  part := partOf
   withPart
-    | t, .field f, v => .setField t f v
-    | _, _, _ => .unrepresented "a sequence or a variant with a part replaced"
-  len _ := .unrepresented "the length of a sequence"
+    | _, t, .field f, g => .setField t f (g (partOf t (.field f)))
+    | T, t, .elem i, g =>
+      match seqParts P T with
+      | some (E, R, L, _) =>
+        let l := seqList E R t
+        let f := .lam E (g (.bound 0))
+        seqMk E R (apps (c "List.modify") [E, l, i, f])
+          (apps (c "List.modify_keeps") [E, L, l, i, f, seqProof E R t])
+      | none => .unrepresented "an element of a value that is not an array or a slice"
+    | _, _, _, _ => .unrepresented "a range or a variant with a part replaced"
+  len
+    | T@(.slice _), t =>
+      match seqParts P T with
+      | some (E, R, _, _) =>
+        let (domain, range) := intParts usizeWidth false
+        apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, listLen E (seqList E R t), seqProof E R t]
+      | none => .unrepresented "the length of text"
+    | _, _ => .unrepresented "the length of text"
+  count T t :=
+    match seqParts P T with
+    | some (E, R, _, _) => listLen E (seqList E R t)
+    | none => .unrepresented "the length of text"
   lenOf
     | .lit n => .nat n
     | .param n => .var n
+  elem T t i h :=
+    match seqParts P T with
+    | some (E, R, _, n) =>
+      let l := seqList E R t
+      -- an array's bound is its type's length, which its proof equates
+      -- with its list's
+      let h := match n with
+        | some n => apps (c "List.index_lt") [E, l, i, n, h, seqProof E R t]
+        | none => h
+      apps (c "List.get") [E, l, i, h]
+    | none => .unrepresented "an element of a value that is not an array or a slice"
+  range T t lo hi f :=
+    match seqParts P T with
+    | some (E, R, _, _) =>
+      let l := seqList E R t
+      let sub := apps (c "List.drop") [E, lo, apps (c "List.take") [E, hi, l]]
+      -- the range is at most `hi` long, and `hi` fits `usize`
+      seqMk E (sliceRange E) sub
+        (apps (c "Nat.le_trans") [listLen E sub, hi, .nat usizeMax, apps (c "List.range_le") [E, lo, hi, l], f])
+    | none => .unrepresented "a range of a value that is not an array or a slice"
+  indexFits w t :=
+    let (domain, range) := intParts w false
+    let fits := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, t]
+    if w == usizeWidth then fits
+    else
+      let max := 2 ^ w - 1
+      apps (c "Nat.le_trans") [apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, t], .nat max, .nat usizeMax,
+        fits, embed (numeralLe max usizeMax)]
   struct T fs :=
     match shapeOfTy P fuel T with
     | some (.record n shape) =>
@@ -1852,8 +1941,16 @@ def logic (P : Program) : Logic KTm KTy where
         .record (.record n shape) (.ofList ts)
       else .unrepresented "a tuple value of another length"
     | _ => .unrepresented "a tuple value"
-  array _ := .unrepresented "an array value"
-  repeated _ _ := .unrepresented "an array value"
+  array U ts :=
+    let E := image P U
+    let n := .nat ts.length
+    -- the kernel computes the length of the list it is given
+    seqMk E (arrayRange E n) (ts.foldr (fun x r => apps (c "List.Cons") [E, x, r]) (.app (c "List.Nil") E))
+      (refl (c "Nat") n)
+  repeated U t n :=
+    let E := image P U
+    seqMk E (arrayRange E (.nat n)) (apps (c "List.replicate") [E, .nat n, t])
+      (apps (c "List.length_replicate") [E, .nat n, t])
   isVariant t v := .ty (.isBool t (v == "true"))
   variantEq T t v ys :=
     match T, shapeOfTy P fuel T with

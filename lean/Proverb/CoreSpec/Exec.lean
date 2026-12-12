@@ -234,7 +234,7 @@ def replace : CTy Tm LT → Content Tm LT → List (RProj Tm) → Content Tm LT 
     let c1 ← replace U c π c'
     pure (.anyOpen m t U c1)
   | T, .whole t, j :: π, .whole v =>
-    if through D O T (j :: π) then pure (.whole (K.withPath t (j :: π) v))
+    if through D O T (j :: π) then pure (.whole (withPath K D T t (j :: π) v))
     else throw (err "core.check.call.part" "the path leaves the value or goes through a field a sibling's type mentions")
   | _, _, _, _ => throw (err "core.check.move" "a part of a whole value is not moved-out or opened; unpack first")
 
@@ -537,7 +537,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     let i := K.indexModel w i
     let pr ← termHere O S pr (K.inBounds i n)
     need (O.hasType S.logic pr (K.inBounds i n)) (err "core.check.element" "the index is not shown in bounds")
-    pure (rp.push (.elem i), U, .whole (K.part t (.elem i)))
+    pure (rp.push (.elem i), U, .whole (K.elem T t i pr))
   | .range p o1 o2 pr => do
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.element" "a range of a place that is not whole")
@@ -547,10 +547,11 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     let (T2, hi, _) ← operand S o2
     let some w := unsignedWidth T1 | throw (err "core.check.element" "the bounds are not unsigned integers of one type")
     need (T1 == T2) (err "core.check.element" "the bounds are not unsigned integers of one type")
+    let f := K.indexFits w hi
     let (lo, hi) := (K.indexModel w lo, K.indexModel w hi)
     let pr ← termHere O S pr (K.rangeIn lo hi n)
     need (O.hasType S.logic pr (K.rangeIn lo hi n)) (err "core.check.element" "the range is not shown in bounds")
-    pure (rp.push (.range lo hi), .slice U, .whole (K.part t (.range lo hi)))
+    pure (rp.push (.range lo hi), .slice U, .whole (K.range T t lo hi f))
   | .payload p v => do
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.case" "the payload of a place that is not whole")
@@ -1053,17 +1054,17 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm
   | .array U os => do
     let (Ts, ts, S1) ← operands K D O S os
     need (Ts.all fun T => O.convTy S.logic [] T U) (err "core.syntax.statements" "an element has another type")
-    pure (.array U (.lit os.length), K.array ts, S1)
+    pure (.array U (.lit os.length), K.array U ts, S1)
   | .repeated o n => do
     let (T, t, S1) ← operand K D O S o
     need (O.copy T || n == 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
-    pure (.array T (.lit n), K.repeated t n, S1)
+    pure (.array T (.lit n), K.repeated T t n, S1)
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
     need T.unsized (err "core.check.len" "not a slice or text")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
-    pure (.int D.usize false true, K.len t, S)
+    pure (.int D.usize false true, K.len T t, S)
   | .anyMk T Cs ts o => do
     let .any binders ls body := T | throw (err "core.any.construct" "the type built is not a trait value type")
     need (O.anyType T) (err "core.any.type"

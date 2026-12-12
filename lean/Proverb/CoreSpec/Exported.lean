@@ -53,6 +53,14 @@ private def aliases : Std.HashMap Name String :=
    (`Proverb.CoreSpec.NatLemmas.bitwiseGo, "Nat.bitwiseGo"), (`Proverb.CoreSpec.NatLemmas.natLand, "Nat.land"),
    (`Proverb.CoreSpec.NatLemmas.natLor, "Nat.lor"), (`Proverb.CoreSpec.NatLemmas.natXor, "Nat.xor")].foldl (fun m (n, s) => m.insert n s) {}
 
+/-- The mirror of the prelude's list (`ListLemmas.PList`), written as the
+prelude's type, constructors and recursor, at the levels a use carries,
+so that lemmas over lists export like those over `Nat`. -/
+private def listAliases : Std.HashMap Name String :=
+  [(`Proverb.CoreSpec.ListLemmas.PList, "List"), (`Proverb.CoreSpec.ListLemmas.PList.Nil, "List.Nil"),
+   (`Proverb.CoreSpec.ListLemmas.PList.Cons, "List.Cons"), (`Proverb.CoreSpec.ListLemmas.PList.rec, "List.rec"),
+   (`Proverb.CoreSpec.ListLemmas.length, "List.length")].foldl (fun m (n, s) => m.insert n s) {}
+
 private def levelNat (l : Level) : M Nat := do
   match l.normalize.toNat with
   | some n => pure n
@@ -112,13 +120,14 @@ partial def plain (e : Expr) : M KT := do
 /-- The levels a use of `n` carries: a primitive keeps them, an exported
 constant is exported at them. -/
 partial def levelsAt (n : Name) (us : List Level) : M (List Nat) := do
-  if primitiveNames.contains n then us.mapM levelNat else pure []
+  if primitiveNames.contains n || listAliases.contains n then us.mapM levelNat else pure []
 
 /-- The kernel name of the constant `n` at the levels `us`, exporting it
 first when it is not a primitive. -/
 partial def constant (n : Name) (us : List Level) : M String := do
   if let some s := primitiveNames.get? n then return s
   if let some s := aliases.get? n then return s
+  if let some s := listAliases.get? n then return s
   if let some s := (← get).named.get? n then return s
   let ls ← us.mapM levelNat
   let key := if ls.isEmpty then s!"lean.{n}" else s!"lean.{n}@{",".intercalate (ls.map toString)}"

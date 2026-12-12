@@ -5714,17 +5714,19 @@ impl<'a> Body<'a> {
                 self.place(base)
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
-            // `a[i]` of a built-in array: the element place, its bound a
-            // hole the checker fills from the facts in scope
-            // (`core.check.element`). A slice's length waits on the model
-            // of sequences.
+            // `a[i]` of a built-in array or slice: the element place, its
+            // bound a hole the checker fills from the facts in scope
+            // (`core.check.element`).
             K::Index {
                 base,
                 index,
                 via: None,
             } => {
-                if !matches!(self.tys.d.ty(base.ty), t::Ty::Array { .. }) {
-                    return unsupported(e.node, "an index into a slice");
+                if !matches!(
+                    self.tys.d.ty(base.ty),
+                    t::Ty::Array { .. } | t::Ty::Slice(_)
+                ) {
+                    return unsupported(e.node, "an index into this type");
                 }
                 let p = self.place(base)?;
                 let index = self.operand(index)?;
