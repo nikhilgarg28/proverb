@@ -857,6 +857,9 @@ pub enum Elaborated {
     /// A logical struct or enum: an inductive type of the kernel
     /// (`core.decl.inductive`).
     Inductive(proverb_core::proof_kernel::Inductive),
+    /// A std declaration bound to the prelude's of the same name by
+    /// language item, as written, for Core to check (`core.check.bound`).
+    Bound(String, c::BoundDecl),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -1082,20 +1085,18 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             Ok(Elaborated::Inductive(tys.inductive(&name)?))
         }
         // RFC 0031: std's `List` is Core's prelude list, the logical twin
-        // of array and slice contents, where it is declared exactly as
-        // Core's
-        t::DeclKind::Enum(e) if env.bound.get(&name).is_some_and(|c| c == "List") => {
-            let ours = match (tys.logical_ctors(), env.logical_adts.get(&name)) {
-                (Some(Ok(ctors)), Some(adt)) if e.logical => {
-                    tys.inductive_from("List", &adt.params, ctors).ok()
-                }
-                _ => None,
+        // of array and slice contents; Core checks the declaration is
+        // exactly the prelude's (`core.check.bound`)
+        t::DeclKind::Enum(e) if e.logical && env.bound.get(&name).is_some_and(|c| c == "List") => {
+            let ctors = match (tys.logical_ctors(), env.logical_adts.get(&name)) {
+                (Some(ctors), Some(adt)) => (ctors?, adt),
+                _ => return unsupported(d.node, "a bound type that is not Core's"),
             };
-            let core = c::prelude().inductives.iter().find(|i| i.name == "List");
-            if ours.is_none() || ours.as_ref() != core {
-                return unsupported(d.node, "a bound type that is not Core's");
-            }
-            Ok(Elaborated::Nothing)
+            let d = tys.inductive_from("List", &ctors.1.params, ctors.0)?;
+            Ok(Elaborated::Bound(
+                "List".to_string(),
+                c::BoundDecl::Inductive { d },
+            ))
         }
         t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {
@@ -1561,6 +1562,7 @@ fn elaborate_program_over(
             Elaborated::Definition(def) => p.definitions.push(def),
             Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
+            Elaborated::Bound(n, b) => p.bound.push((n, b)),
             Elaborated::Nothing => {}
         }
     }
@@ -2089,6 +2091,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
             Elaborated::Definition(d) => p.definitions.push(d),
             Elaborated::Pending(d) => pending.push(*d),
             Elaborated::Inductive(i) => p.inductives.push(i),
+            Elaborated::Bound(n, b) => p.bound.push((n, b)),
             Elaborated::Fn(f) if !f.sig_holes.is_empty() => {
                 sigs.push(PendingSig {
                     name: f.name.clone(),

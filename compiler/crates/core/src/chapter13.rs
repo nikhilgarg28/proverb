@@ -1194,6 +1194,20 @@ pub struct Program {
     /// The standard library definitions the core states facts with.
     #[serde(default)]
     pub lang: Lang,
+    /// The standard library's declarations bound to the prelude's by
+    /// language item (`Kernel.Program.bound`, `core.check.bound`): each
+    /// prelude declaration's name, with the library's declaration of it as
+    /// elaboration lowered it.
+    #[serde(default)]
+    pub bound: Vec<(String, BoundDecl)>,
+}
+
+/// A library declaration bound to the prelude's of the same name
+/// (`Kernel.BoundDecl`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BoundDecl {
+    Inductive { d: crate::proof_kernel::Inductive },
 }
 
 /// The definitions the core states facts with, which the program names
@@ -1335,6 +1349,7 @@ impl Program {
             lang: Lang {
                 pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
             },
+            bound: join(&prelude.bound, self.bound),
         }
     }
 }

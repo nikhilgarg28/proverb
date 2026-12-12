@@ -218,6 +218,16 @@ static X: T = t;                              t a constant term
 static mut X: T = t;
 ```
 
+r[core.check.bound]
+Some logical types of the prelude have a readable declaration in `std`,
+bound to the prelude's by language item: `List` (language item `list`),
+the logical twin of array and slice contents. `D` records each such
+declaration, as written, with the name of the prelude declaration it is
+bound to. Each must be that declaration exactly: the same parameters, the
+same type, and the same constructors with the same names and types, or the
+program is rejected at it. Every use names the prelude's declaration; the
+library's is its source, and nothing of it is trusted.
+
 r[core.syntax.none]
 The core has no methods, no operators with implicit
 obligations, no holes, no implicit drop, no `while` or `for`, no `?`, no

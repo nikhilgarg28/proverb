@@ -956,11 +956,21 @@ structure Lang where
   pow : Option LangPow := none
   deriving Repr, Inhabited, DecidableEq
 
+/-- A library declaration bound to the prelude's of the same name by
+language item (`core.check.bound`), as elaboration lowered it. -/
+inductive BoundDecl where
+  | inductive (d : ProofKernel.Inductive)
+  deriving Repr, Inhabited
+
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
   /-- The standard library definitions the core states facts with. -/
   lang : Lang := {}
+  /-- The standard library's declarations bound to the prelude's by
+  language item (`core.check.bound`): each prelude inductive's name, with
+  the library's declaration of it as elaboration lowered it. -/
+  bound : List (String × BoundDecl) := []
   /-- The logical inductive types (RFC 0031), admitted before the
   definitions. -/
   inductives : List ProofKernel.Inductive := []
@@ -2610,6 +2620,19 @@ def Program.langOk (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.prim",
               detail := "it is not the power the program names for shifts, or not one of its recursion equations" }
 
+/-- Each library declaration bound to a prelude inductive is that
+inductive exactly: its parameters, type, and constructors with their names
+and types (`core.check.bound`). The prelude's is the one the program uses;
+the library's is its readable source, and nothing of it is trusted. -/
+def Program.boundOk (P : Program) : Chk Unit := do
+  for (name, b) in P.bound do
+    let same := match b, P.inductives.find? (·.name == name) with
+      | .inductive d, some i => (Lean.toJson i).compress == (Lean.toJson d).compress
+      | .inductive _, none => false
+    unless same do
+      throw { decl := name, rule := "core.check.bound",
+              detail := "the library's declaration is not the prelude's" }
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
@@ -2621,6 +2644,7 @@ def Program.check (P : Program) : Chk Unit := do
   P.foundedOk
   P.finiteOk
   P.langOk
+  P.boundOk
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then

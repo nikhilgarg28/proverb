@@ -5353,6 +5353,28 @@ fn prim_bound_ok(k: &Kernel, st: &mut Store, i: super::Intrinsic, sig: &FnSig) -
 
 /// A Copy type has no cleanup: no `Drop`, not `!Discard`
 /// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
+/// Each library declaration bound to a prelude inductive is that inductive
+/// exactly: its parameters, type, and constructors with their names and
+/// types (`Program.boundOk`, `core.check.bound`). The prelude's is the one
+/// the program uses; the library's is its readable source.
+fn bound_ok(p: &Program) -> Chk<()> {
+    for (name, b) in &p.bound {
+        let same = match b {
+            super::BoundDecl::Inductive { d } => {
+                p.inductives.iter().find(|i| i.name == *name) == Some(d)
+            }
+        };
+        if !same {
+            return Err(CoreError::new(
+                Rule::CheckBound,
+                "the library's declaration is not the prelude's",
+            )
+            .in_decl(name));
+        }
+    }
+    Ok(())
+}
+
 /// The power the program names has type `Nat -> Nat -> Nat`, and its two
 /// theorems are its recursion equations (`Program.langOk`,
 /// `core.check.prim`).
@@ -5551,6 +5573,7 @@ fn check_program_bodies(
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
     lang_ok(&k, st)?;
+    bound_ok(p)?;
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {
