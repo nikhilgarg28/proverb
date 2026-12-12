@@ -206,6 +206,10 @@ types-logical/recursive-proof-about-self.reject.prvb:9 P0239: not yet: a generic
 types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on line 11
 types-logical/size-declared-by-source.reject.prvb:9 P0219: not yet: a generic declaration with trait or associated-type requirements
 types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+types-logical/snapshot-numeral-generic.reject.prvb:5 P0200: reported
+types-logical/snapshot-numeral-range.reject.prvb:5 P0207: reported
+types-logical/snapshot-numeral-sum.reject.prvb:6 P0200: reported
+types-logical/snapshot-numeral-unsigned-negation.reject.prvb:5 P0206: reported
 types-param/generic-discards-param.reject.prvb:5 P0311: core rejects
 types-param/linear-in-unmarked-param.reject.prvb:8 P0225: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 types-param/param-used-twice.reject.prvb:6 P0310: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
