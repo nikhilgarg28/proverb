@@ -1963,7 +1963,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .is_some_and(|def| {
                         matches!(def, Def::Item(id)
                         if self.cx.reader.resolved().world.is_std_item(id, "lifetime", "Alive")
-                            || self.cx.reader.resolved().world.is_std_item(id, "perm", "Deed"))
+                            || self.cx.reader.resolved().world.is_lang(id, "deed"))
                     });
                 if !represented_permission {
                     continue;
@@ -5910,12 +5910,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 // which item a path names is part of the body's content
                 if let Some(Def::Item(id)) = base
-                    && self
-                        .cx
-                        .reader
-                        .unrecorded()
-                        .world
-                        .is_std_item(id, "perm", "Deed")
+                    && self.cx.reader.unrecorded().world.is_lang(id, "deed")
                 {
                     let qualifier = callee
                         .children()

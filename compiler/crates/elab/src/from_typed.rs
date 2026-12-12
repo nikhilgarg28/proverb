@@ -252,11 +252,6 @@ pub type LogicalCtor = (String, Vec<(String, c::TmTree)>);
 /// as a trait. Named by its path until language items (RFC 0018) name it.
 pub const MODEL: &str = "std::logical::Model";
 
-/// `std::perm::Deed`, which the typer knows by its path, as it knows
-/// `Model`: permission types have no typed declarations yet, so its
-/// language item "deed" is read here as the typer reads it.
-pub const DEED: &str = "std::perm::Deed";
-
 /// The name of the drop primitive in an elaborated program
 /// (`core.ctx.drop`); `$` keeps it apart from every source name.
 pub const DROP: &str = "$drop";
@@ -319,7 +314,7 @@ impl Env {
             unreachable_fns: BTreeSet::new(),
             pow_fn: None,
             interfaces: BTreeMap::new(),
-            bound: BTreeMap::from([(DEED.to_string(), "Deed".to_string())]),
+            bound: BTreeMap::new(),
             steps: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
@@ -343,6 +338,13 @@ impl Env {
             let path = d.path_of(d.path).to_string();
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
                 env.bound.insert(path.clone(), core);
+            }
+            // a language item the tree names with no tree of its own
+            // (`Deed`)
+            for (p, lang) in &d.langs {
+                if let Some(core) = bound_name(lang) {
+                    env.bound.insert(d.path_of(*p).to_string(), core);
+                }
             }
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.lang.as_deref() == Some(ABORT)
