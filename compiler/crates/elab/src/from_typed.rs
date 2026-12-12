@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::mem;
+use std::sync::Arc;
 
 use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
@@ -862,6 +863,30 @@ pub enum Elaborated {
     Nothing,
 }
 
+impl Elaborated {
+    /// Every term and shape id it holds, replaced as `m` says. Kernel
+    /// definitions, inductives and pending definitions are trees.
+    pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
+        match self {
+            Elaborated::Fn(f) => {
+                f.sig.ids(m);
+                if let Some(b) = &mut f.body {
+                    b.ids(m);
+                }
+                f.prims.values_mut().for_each(|s| s.ids(m));
+            }
+            Elaborated::Struct(s) => s.ids(m),
+            Elaborated::Enum(e) => e.ids(m),
+            Elaborated::Trait(t, _) => t.ids(m),
+            Elaborated::Impl(i) => i.ids(m),
+            Elaborated::Definition(_)
+            | Elaborated::Pending(_)
+            | Elaborated::Inductive(_)
+            | Elaborated::Nothing => {}
+        }
+    }
+}
+
 /// A logic fn's definition with holes, of the file `file`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pending {
@@ -1488,9 +1513,19 @@ fn elaborate_program_over(
     let mut defaults: BTreeSet<String> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![];
     let mut sigs: Vec<PendingSig> = vec![];
+    // Each declaration is elaborated in a store of its own over what the
+    // environment holds, and what it keeps is made in the program's store
+    // in source order: what its search made and dropped is let go with
+    // its store, and the program's ids do not depend on the order in
+    // which declarations are elaborated.
+    let shared = Arc::new(mem::take(st));
+    *st = Store::over_sealed(shared.clone());
     for d in decls {
         let path = d.path_of(d.path).to_string();
-        let elaborated = elaborate(st, env, d)?;
+        let mut own = Store::over_sealed(shared.clone());
+        let mut elaborated = elaborate(&mut own, env, d)?;
+        elaborated.ids(&mut c::ids::Moved::new(&own, st));
+        drop(own);
         if let Some(m) = env.members.get(&path)
             && !env.logic_decls.contains(&path)
         {
