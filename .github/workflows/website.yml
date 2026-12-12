@@ -14,10 +14,10 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: pip
@@ -26,7 +26,7 @@ jobs:
       - name: Fetch published runtime history
         if: github.repository == 'nikhilgarg28/proverb'
         id: history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: runtime-results
           sparse-checkout: log.jsonl
@@ -43,13 +43,13 @@ jobs:
           fi
           python website/build.py "${args[@]}"
       - run: python -m unittest discover -s website -v
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: proverb-website
           path: website/dist/
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PUBLISH_WEBSITE == 'true'
         with:
           path: website/dist
@@ -76,6 +76,6 @@ jobs:
         run: |
           head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           echo "sha=$head" >> "$GITHUB_OUTPUT"
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
         if: steps.latest.outputs.sha == github.sha
         id: deploy
