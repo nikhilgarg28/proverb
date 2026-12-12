@@ -279,6 +279,7 @@ fn build_chapter13(
                 &mut joined,
                 &|n| source.checked.contains(n),
                 &proverb_elab::from_typed::FactSearch,
+                source.library_kernel.as_deref(),
             )
         })
         .map_err(|e| {
