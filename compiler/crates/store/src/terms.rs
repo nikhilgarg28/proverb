@@ -189,7 +189,8 @@ impl Info {
     const VAR: u32 = 1 << 31;
     const HOLE: u32 = 1 << 30;
     const NOW: u32 = 1 << 29;
-    const RANGE: u32 = (1 << 29) - 1;
+    const CORE: u32 = 1 << 28;
+    const RANGE: u32 = (1 << 28) - 1;
 
     /// Whether a Core variable occurs.
     pub fn has_var(self) -> bool {
@@ -203,7 +204,12 @@ impl Info {
     pub fn has_now(self) -> bool {
         self.0 & Info::NOW != 0
     }
-    /// The loose bound range, capped at 2^29 - 1.
+    /// Whether a node of Core occurs (a tag the kernel does not have): a
+    /// term with none is a kernel term as it stands.
+    pub fn has_core(self) -> bool {
+        self.0 & Info::CORE != 0
+    }
+    /// The loose bound range, capped at 2^28 - 1.
     pub fn loose(self) -> u32 {
         self.0 & Info::RANGE
     }
@@ -222,6 +228,15 @@ impl Info {
 
     /// The information of node `n`, from that of its children.
     fn of(n: &Node, child: impl Fn(u32) -> Info, items: impl Fn(u32) -> Vec<u32>) -> Info {
+        let i = Info::of_parts(n, child, items);
+        if kernel_tag(n.tag) {
+            i
+        } else {
+            Info(i.0 | Info::CORE)
+        }
+    }
+
+    fn of_parts(n: &Node, child: impl Fn(u32) -> Info, items: impl Fn(u32) -> Vec<u32>) -> Info {
         let [a, b, c] = n.ops;
         match n.tag {
             tag::BOUND => Info(a.saturating_add(1).min(Info::RANGE)),
@@ -409,6 +424,7 @@ pub struct Frozen {
     l: Layout,
     /// Each node's [`Info`], worked out while the store is checked.
     infos: Vec<Info>,
+    serial: u64,
 }
 
 /// Whether `s` is a numeral as stored: decimal digits, as written.
@@ -565,6 +581,7 @@ impl Frozen {
             start,
             l,
             infos: Vec::new(),
+            serial: next_serial(),
         };
         let l = &f.l;
         let mut infos: Vec<Info> = Vec::with_capacity(l.nodes);
@@ -668,6 +685,54 @@ impl Frozen {
     }
 }
 
+/// One layer of a store's lineage: which store it is, and how many nodes,
+/// names and lists the store and those under it hold. A store only grows,
+/// so what was made under a layer keeps its id while the layer is in a
+/// store's lineage: a cache kept by id is good for the layers it shares
+/// with the store it is used with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layer {
+    pub serial: u64,
+    pub counts: (u32, u32, u32),
+}
+
+/// How many nodes, names and lists made under the lineage `old` keep their
+/// meaning under `new`: those of the layers the two share from the bottom.
+/// What a cache keyed by id holds past these counts names something else.
+///
+/// A store only grows. So when `old`'s top layer is in `new`, everything
+/// made under `old` is still there, whatever was added since, and all of
+/// that layer as `new` sees it is kept. A shared layer below `old`'s top
+/// may have grown after the layers above it were let go, so only what
+/// `old` saw of it is kept.
+pub fn kept(old: &[Layer], new: &[Layer]) -> (u32, u32, u32) {
+    let mut cut = (0, 0, 0);
+    for (i, (a, b)) in old.iter().zip(new).enumerate() {
+        if a.serial != b.serial {
+            break;
+        }
+        if i + 1 == old.len() {
+            return b.counts;
+        }
+        if a.counts != b.counts {
+            let m = |x: u32, y: u32| x.min(y);
+            return (
+                m(a.counts.0, b.counts.0),
+                m(a.counts.1, b.counts.1),
+                m(a.counts.2, b.counts.2),
+            );
+        }
+        cut = b.counts;
+    }
+    cut
+}
+
+static NEXT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_serial() -> u64 {
+    NEXT_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// What a store may sit over: a frozen store read from a file, or a store
 /// sealed in memory (itself over a base, so stores layer: a library's file,
 /// a program's terms, one declaration's).
@@ -681,6 +746,8 @@ trait Base: Send + Sync {
     fn base_find_node(&self, n: &Node) -> Option<u32>;
     fn base_find_name(&self, s: &str) -> Option<u32>;
     fn base_find_list(&self, items: &[u32]) -> Option<u32>;
+    /// Its lineage, bottom layer first.
+    fn base_lineage(&self, out: &mut Vec<Layer>);
 }
 
 impl Base for Frozen {
@@ -707,6 +774,12 @@ impl Base for Frozen {
     }
     fn base_find_list(&self, items: &[u32]) -> Option<u32> {
         self.find_list(items)
+    }
+    fn base_lineage(&self, out: &mut Vec<Layer>) {
+        out.push(Layer {
+            serial: self.serial,
+            counts: self.counts(),
+        });
     }
 }
 
@@ -748,11 +821,15 @@ impl Base for Store {
             .and_then(|b| b.base_find_list(items))
             .or_else(|| self.list_index.get(items).copied())
     }
+    fn base_lineage(&self, out: &mut Vec<Layer>) {
+        self.lineage_into(out);
+    }
 }
 
 /// A store: what the store under it holds, and what it adds.
-#[derive(Default)]
 pub struct Store {
+    /// Which store this is ([`Layer`]).
+    serial: u64,
     base: Option<Arc<dyn Base>>,
     /// The base's counts of nodes, names and lists.
     counts: (u32, u32, u32),
@@ -766,9 +843,43 @@ pub struct Store {
     list_index: HashMap<Box<[u32]>, u32>,
 }
 
+impl Default for Store {
+    fn default() -> Store {
+        Store {
+            serial: next_serial(),
+            base: None,
+            counts: (0, 0, 0),
+            nodes: Vec::new(),
+            infos: Vec::new(),
+            index: HashMap::default(),
+            names: Vec::new(),
+            name_index: HashMap::default(),
+            lists: Vec::new(),
+            list_index: HashMap::default(),
+        }
+    }
+}
+
 impl Store {
     pub fn new() -> Store {
         Store::default()
+    }
+
+    /// The layers of this store, bottom first, this store's own last.
+    pub fn lineage(&self) -> Vec<Layer> {
+        let mut out = vec![];
+        self.lineage_into(&mut out);
+        out
+    }
+
+    fn lineage_into(&self, out: &mut Vec<Layer>) {
+        if let Some(b) = &self.base {
+            b.base_lineage(out);
+        }
+        out.push(Layer {
+            serial: self.serial,
+            counts: Base::counts(self),
+        });
     }
 
     /// An empty store over the frozen store `base`.
@@ -1243,9 +1354,11 @@ mod tests {
         // closed, with nothing of Core
         assert_eq!(s.info(a), Info::default());
         assert!(s.info(c).has_var() && !s.info(c).has_hole() && s.info(c).closed());
+        assert!(s.info(c).has_core() && !s.info(a).has_core() && !s.info(open).has_core());
         assert_eq!(s.info(open).loose(), 3);
         assert_eq!(s.info(under).loose(), 2);
         assert!(s.info(with_hole).has_hole() && !s.info(with_hole).has_var());
+        assert!(s.info(with_hole).has_core());
         assert_eq!(s.info(with_hole).loose(), 2);
         // the frozen store works them out alike
         let bytes = s.write();
@@ -1306,6 +1419,46 @@ mod tests {
         let b = z.write();
         let n = b.len();
         assert!(Frozen::open(Bytes::from(b), 0..n).is_err());
+    }
+
+    #[test]
+    fn lineages_say_what_ids_keep_their_meaning() {
+        let mut lib = Store::new();
+        lib.constant("Nat", &[]);
+        let lib = Arc::new(lib);
+        let mut a = Store::over_sealed(lib.clone());
+        a.nat("1");
+        let mut b = Store::over_sealed(lib.clone());
+        b.nat("2");
+        b.nat("3");
+        let (la, lb) = (a.lineage(), b.lineage());
+        assert_eq!(la.len(), 2);
+        // two declarations over one library share the library's ids only
+        assert_eq!(kept(&la, &lb), Base::counts(&*lib));
+        // the same store, grown, keeps all it has
+        let before = a.lineage();
+        a.nat("4");
+        assert_eq!(kept(&before, &a.lineage()), Base::counts(&a));
+        // a library that grew after a declaration over it was let go keeps
+        // only what the declaration saw of it
+        let seen = vec![
+            Layer {
+                serial: 7,
+                counts: (5, 5, 5),
+            },
+            Layer {
+                serial: 8,
+                counts: (9, 9, 9),
+            },
+        ];
+        let grown = vec![Layer {
+            serial: 7,
+            counts: (6, 6, 6),
+        }];
+        assert_eq!(kept(&seen, &grown), (5, 5, 5));
+        assert_eq!(kept(&a.lineage(), &a.lineage()), Base::counts(&a));
+        // unrelated stores share nothing
+        assert_eq!(kept(&Store::new().lineage(), &la), (0, 0, 0));
     }
 
     #[test]
