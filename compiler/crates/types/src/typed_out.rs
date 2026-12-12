@@ -923,8 +923,9 @@ impl<'a> Emit<'a> {
         if ret_mode != t::Mode::Val
             && let Some(block) = decl.child(K::Block)
         {
-            yielded(block, &mut self.yields);
-            returned(block, &mut self.yields);
+            let places = !f.ret_places.is_empty();
+            yielded(block, places, &mut self.yields);
+            returned(block, places, &mut self.yields);
         }
         // a written result type: a proof type takes its proposition from it
         let written_ret = decl
@@ -970,6 +971,7 @@ impl<'a> Emit<'a> {
             needs,
             ret,
             ret_mode,
+            ret_places: f.ret_places.iter().map(|m| mode(*m)).collect(),
             result,
             result_parts,
             logical_results,
@@ -2256,6 +2258,16 @@ impl<'a> Emit<'a> {
                 .is_some_and(|inner| self.place_expr(inner)),
             _ => false,
         }
+    }
+
+    /// Whether `n` is a call of an accessor (`fn.accessor`).
+    fn accessor_call(&self, n: Node<'_>) -> bool {
+        matches!(n.kind(), K::CallExpr | K::MethodCall)
+            && self
+                .body
+                .calls
+                .get(&n.index())
+                .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
     }
 
     /// Whether `n` is a place reached through a call of an accessor that
@@ -4345,7 +4357,9 @@ impl<'a> Emit<'a> {
                     node: scrut.index(),
                     what: "a borrow of nothing".into(),
                 })?;
-            if !self.place_expr(inner) {
+            // the places an accessor call yields, which a pattern names
+            // (`values.alias.tuple`)
+            if !self.place_expr(inner) && !self.accessor_call(inner) {
                 return unsupported(scrut, "a borrow of a value that is not a place");
             }
             self.expr(inner)
@@ -4850,7 +4864,10 @@ fn fully_named(p: &t::Pat) -> bool {
 
 /// The expressions whose value is the value of `n`: through blocks'
 /// tails, parentheses and the branches of `if` and `match`.
-fn yielded<'a>(n: Node<'a>, out: &mut HashSet<u32>) {
+/// The places an accessor's body yields; `places` where its result is a
+/// tuple of places, whose components a tuple expression yields one by one
+/// (`fn.accessor.one`).
+fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
     fn inner<'a>(n: Node<'a>) -> Option<Node<'a>> {
         n.children().find(|c| !c.is_token())
     }
@@ -4862,30 +4879,36 @@ fn yielded<'a>(n: Node<'a>, out: &mut HashSet<u32>) {
             match last.kind() {
                 K::ExprStmt if last.child(K::Semi).is_none() => {
                     if let Some(e) = inner(last) {
-                        yielded(e, out);
+                        yielded(e, places, out);
                     }
                 }
-                k if is_expr(k) => yielded(last, out),
+                k if is_expr(k) => yielded(last, places, out),
                 _ => {}
             }
         }
         K::ParenExpr => {
             if let Some(e) = inner(n) {
-                yielded(e, out);
+                yielded(e, places, out);
             }
         }
         K::IfExpr => {
             for c in n.children() {
                 if matches!(c.kind(), K::Block | K::IfExpr) {
-                    yielded(c, out);
+                    yielded(c, places, out);
                 }
             }
         }
         K::MatchExpr => {
             for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
                 if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
-                    yielded(body, out);
+                    yielded(body, places, out);
                 }
+            }
+        }
+        K::TupleExpr if places => {
+            out.insert(n.index());
+            for c in n.children().filter(|c| is_expr(c.kind())) {
+                out.insert(c.index());
             }
         }
         _ => {
@@ -4895,16 +4918,16 @@ fn yielded<'a>(n: Node<'a>, out: &mut HashSet<u32>) {
 }
 
 /// The value of each `return` in `n`, outside closures: what it yields.
-fn returned(n: Node<'_>, out: &mut HashSet<u32>) {
+fn returned(n: Node<'_>, places: bool, out: &mut HashSet<u32>) {
     for c in n.children() {
         match c.kind() {
             K::ClosureExpr => {}
             K::ReturnExpr => {
                 if let Some(v) = c.children().find(|c| !c.is_token()) {
-                    yielded(v, out);
+                    yielded(v, places, out);
                 }
             }
-            _ => returned(c, out),
+            _ => returned(c, places, out),
         }
     }
 }

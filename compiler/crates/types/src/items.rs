@@ -231,6 +231,11 @@ pub struct FnSig {
     pub ret: Ty,
     /// `-> &T` and `-> &mut T` make the function an accessor
     pub ret_mode: Mode,
+    /// the mode of each component of a result that is a tuple of places
+    /// (`fn.accessor.one`); `ret_mode` is `&mut` only when every component
+    /// is. Empty for any other result.
+    #[serde(default)]
+    pub ret_places: Vec<Mode>,
     /// where the result type is written
     pub ret_span: Option<Span>,
     pub logic: bool,
@@ -2610,6 +2615,22 @@ fn derive_list_arguments(
     }
 }
 
+/// The modes of a result of several components: a tuple of places when
+/// every component is a place (`fn.accessor.one`), borrowed `&mut` only
+/// when every component is; otherwise an owned tuple.
+fn tuple_of_places(modes: &[Mode]) -> (Mode, Vec<Mode>) {
+    if modes.len() > 1 && modes.iter().all(|m| *m != Mode::Val) {
+        let mode = if modes.iter().all(|m| *m == Mode::Mut) {
+            Mode::Mut
+        } else {
+            Mode::Shr
+        };
+        (mode, modes.to_vec())
+    } else {
+        (Mode::Val, Vec::new())
+    }
+}
+
 /// The mode a parameter's or a result's type node is written with, and the
 /// node of the type itself.
 pub(crate) fn mode_of(n: Node<'_>) -> (Mode, Option<Node<'_>>) {
@@ -4098,10 +4119,15 @@ fn function(
         }
     }
     let mut returns_named_deed = false;
-    let (ret, ret_mode, ret_span) = match n.child(K::Ret) {
+    let (ret, ret_mode, ret_places, ret_span) = match n.child(K::Ret) {
         None => {
             let unit = lower.interner.mk_list(&[]);
-            (lower.interner.mk(Kind::Tuple(unit)), Mode::Val, None)
+            (
+                lower.interner.mk(Kind::Tuple(unit)),
+                Mode::Val,
+                Vec::new(),
+                None,
+            )
         }
         Some(r) => match r.child(K::NamedRet) {
             Some(named) => {
@@ -4109,7 +4135,7 @@ fn function(
                 // ordinary inference. Charter telescopes check their indices
                 // and stakes.
                 let mut tys = Vec::new();
-                let mut mode = Mode::Val;
+                let mut modes = Vec::new();
                 for p in named.children().filter(|c| c.kind() == K::Param) {
                     let Some(tnode) = p.children().find(|c| is_type_node(c.kind())) else {
                         continue;
@@ -4129,30 +4155,62 @@ fn function(
                             && reader.unrecorded().world.is_lang(id, "deed"));
                     returns_named_deed |= logic && deed;
                     let (m, inner) = mode_of(tnode);
-                    mode = m;
+                    modes.push(m);
                     tys.push(match inner {
                         Some(t) => lower.ty(t),
                         None => lower.interner.mk(Kind::Unknown),
                     });
                 }
-                let ty = if tys.len() == 1 {
-                    tys[0]
+                if tys.len() == 1 {
+                    (tys[0], modes[0], Vec::new(), Some(named.span()))
                 } else {
                     let l = lower.interner.mk_list(&tys);
-                    lower.interner.mk(Kind::Tuple(l))
-                };
-                (ty, mode, Some(named.span()))
+                    let ty = lower.interner.mk(Kind::Tuple(l));
+                    let (mode, places) = tuple_of_places(&modes);
+                    (ty, mode, places, Some(named.span()))
+                }
             }
             None => match r.children().find(|c| is_type_node(c.kind())) {
+                // `-> (&mut A, &mut B)`: a tuple of places (`fn.accessor.one`)
+                Some(tnode)
+                    if tnode.kind() == K::TupleType
+                        && tnode.children().filter(|c| !c.is_token()).count() > 1
+                        && tnode
+                            .children()
+                            .filter(|c| !c.is_token())
+                            .all(|c| c.kind() == K::RefType) =>
+                {
+                    let (modes, tys): (Vec<Mode>, Vec<Ty>) = tnode
+                        .children()
+                        .filter(|c| !c.is_token())
+                        .map(|c| {
+                            let (m, inner) = mode_of(c);
+                            let t = match inner {
+                                Some(t) => lower.ty(t),
+                                None => lower.interner.mk(Kind::Unknown),
+                            };
+                            (m, t)
+                        })
+                        .unzip();
+                    let l = lower.interner.mk_list(&tys);
+                    let ty = lower.interner.mk(Kind::Tuple(l));
+                    let (mode, places) = tuple_of_places(&modes);
+                    (ty, mode, places, Some(tnode.span()))
+                }
                 Some(tnode) => {
                     let (mode, inner) = mode_of(tnode);
                     let ty = match inner {
                         Some(t) => lower.ty(t),
                         None => lower.interner.mk(Kind::Unknown),
                     };
-                    (ty, mode, Some(tnode.span()))
+                    (ty, mode, Vec::new(), Some(tnode.span()))
                 }
-                None => (lower.interner.mk(Kind::Unknown), Mode::Val, None),
+                None => (
+                    lower.interner.mk(Kind::Unknown),
+                    Mode::Val,
+                    Vec::new(),
+                    None,
+                ),
             },
         },
     };
@@ -4252,6 +4310,7 @@ fn function(
         contract_tys,
         ret,
         ret_mode,
+        ret_places,
         ret_span,
         logic,
         permission_step,

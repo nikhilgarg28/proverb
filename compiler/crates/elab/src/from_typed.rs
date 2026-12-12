@@ -111,6 +111,10 @@ pub struct Env {
     /// (`elab.accessor-extent`).
     #[serde(default)]
     pub accessors: LayeredSet<String>,
+    /// The accessors that yield a tuple of places (`fn.accessor.one`): a
+    /// call of one holds a tuple whose components are the places.
+    #[serde(default)]
+    pub tuple_accessors: LayeredSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: LayeredSet<String>,
     /// The logic fn that is the language item "logic.pow": the power Core
@@ -177,6 +181,7 @@ impl Env {
         self.gives.freeze();
         self.abort_fns.freeze();
         self.accessors.freeze();
+        self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
         self.interfaces.freeze();
         self.logic_decls.freeze();
@@ -366,6 +371,7 @@ impl Env {
             gives: LayeredMap::new(),
             abort_fns: LayeredSet::new(),
             accessors: LayeredSet::new(),
+            tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
             pow_fn: None,
             interfaces: LayeredMap::new(),
@@ -410,6 +416,9 @@ impl Env {
                 && f.ret_mode != t::Mode::Val
             {
                 env.accessors.insert(path.clone());
+                if !f.ret_places.is_empty() {
+                    env.tuple_accessors.insert(path.clone());
+                }
             }
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.lang.as_deref() == Some(UNREACHABLE)
@@ -3031,6 +3040,16 @@ impl Types<'_> {
                 t::Mode::Val => c::FnResult::Owned {
                     ty: self.ty(st, node, f.ret)?,
                 },
+                _ if !f.ret_places.is_empty() => {
+                    let t::Ty::Tuple(parts) = self.d.ty(f.ret).clone() else {
+                        return unsupported(node, "a tuple of places of another type");
+                    };
+                    let mut components = vec![];
+                    for (m, part) in f.ret_places.iter().zip(parts) {
+                        components.push((*m == t::Mode::Mut, self.ty(st, node, part)?));
+                    }
+                    c::FnResult::Places { components }
+                }
                 m => c::FnResult::Places {
                     components: vec![(m == t::Mode::Mut, self.ty(st, node, f.ret)?)],
                 },
@@ -3564,6 +3583,9 @@ struct LoopCx {
     l: String,
     dest: Dest,
     depth: usize,
+    /// The block depth the loop is at: an alias held inside its body is
+    /// released at each jump out of an iteration.
+    level: usize,
     conts: Vec<Flow>,
     breaks: Vec<Flow>,
     /// The propositions of the loop's `gives`, each exit's to prove
@@ -3687,9 +3709,21 @@ struct Body<'a> {
     result_temp: Option<String>,
     /// An accessor's body: its tails and returns yield places.
     accessor: bool,
+    /// How many places it yields, where its result is a tuple of them
+    /// (`fn.accessor.one`); 0 otherwise.
+    places: usize,
     /// The accessor calls held now, innermost last: each is released
     /// once the value read through it is copied out (`elab.accessor-extent`).
     holds: Vec<String>,
+    /// The accessor calls an alias names, each with the depth of the block
+    /// it is bound in: held to the end of that block and released before
+    /// each earlier exit from it (`elab.accessor-extent`), innermost last.
+    alias_holds: Vec<(usize, String)>,
+    /// The holds of accessor calls that yield a tuple of places: each is
+    /// a tuple open from the start, never packed (`fn.accessor.one`).
+    tuples: BTreeSet<String>,
+    /// How many blocks the current statement is inside.
+    level: usize,
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
@@ -3698,13 +3732,25 @@ struct Body<'a> {
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
 /// whole at each, or open the same way at each. Any other is unavailable.
 fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
-    let whole = scope
-        .iter()
+    // the accessor calls aliases name are tracked too, though no scope
+    // lists them: each is released before its block ends
+    let held: Vec<String> = arrivals
+        .first()
+        .map(|a| {
+            a.whole
+                .iter()
+                .chain(a.open.keys())
+                .filter(|x| is_hold(x))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let names = || scope.iter().chain(&held);
+    let whole = names()
         .filter(|x| arrivals.iter().all(|a| a.whole.contains(*x)))
         .cloned()
         .collect();
-    let open = scope
-        .iter()
+    let open = names()
         .filter_map(|x| {
             let (first, rest) = arrivals.split_first()?;
             let o = first.open.get(x)?;
@@ -3719,6 +3765,14 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         open,
     }
 }
+
+/// The hold of an accessor call (`hold_call`).
+fn is_hold(x: &str) -> bool {
+    x.starts_with(HELD)
+}
+
+/// The prefix of the name of an accessor call's hold.
+const HELD: &str = "$held";
 
 /// Temporaries and elaboration's own names start with `$`, which no source
 /// name does.
@@ -3844,7 +3898,11 @@ impl<'a> Body<'a> {
             result_temp: None,
             giving: None,
             accessor: f.ret_mode != t::Mode::Val,
+            places: f.ret_places.len(),
             holds: vec![],
+            alias_holds: vec![],
+            tuples: BTreeSet::new(),
+            level: 0,
             join_proofs: BTreeMap::new(),
         })
     }
@@ -3923,10 +3981,13 @@ impl<'a> Body<'a> {
     /// moved to a temporary first, outside the scope the drops end, so that
     /// no drop ends what it reads.
     fn ret(&mut self, o: c::Operand, ty: Option<c::Ty>) -> R<()> {
-        let drops = self.seg.flow.scope.iter().any(|x| {
-            (self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
-                && self.owned.get(x).is_some_and(|t| !self.plain(t))
-        });
+        // the value is read out before the drops and before the places
+        // aliases name are released
+        let drops = !self.alias_holds.is_empty()
+            || self.seg.flow.scope.iter().any(|x| {
+                (self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
+                    && self.owned.get(x).is_some_and(|t| !self.plain(t))
+            });
         let o = match (o, ty) {
             (o @ (c::Operand::Copy { .. } | c::Operand::Move { .. }), Some(ty)) if drops => {
                 let t = self.temp(ty.clone());
@@ -3946,6 +4007,7 @@ impl<'a> Body<'a> {
             Some(entries) => Some(self.entries(self.at, &entries)?),
             None => None,
         };
+        self.release_aliases(0);
         self.drop_all()?;
         let gives = match given {
             Some(gives) => gives,
@@ -3957,22 +4019,21 @@ impl<'a> Body<'a> {
 
     /// Yield the place `p` as the accessor's result, after dropping every
     /// owned local in scope (`core.check.accessor-def`).
-    fn yield_place(&mut self, p: c::Place) -> R<()> {
+    /// The accessor calls the places are reached through stay held: each
+    /// hold passes to the caller with the places (`core.check.accessor.pass`).
+    fn yield_places(&mut self, ps: Vec<c::Place>) -> R<()> {
         if self.ended() {
             return Ok(());
         }
-        if root(&p).is_some_and(|x| self.owned.contains_key(x)) {
+        if ps
+            .iter()
+            .any(|p| root(p).is_some_and(|x| self.owned.contains_key(x)))
+        {
             return unsupported(self.at, "an accessor yielding a place it owns");
-        }
-        if !self.holds.is_empty() {
-            return unsupported(
-                self.at,
-                "an accessor yielding a place another accessor yields",
-            );
         }
         self.drop_all()?;
         let gives = self.give_holes();
-        self.end_with(c::Stmt::RetPlaces { ps: vec![p], gives }, vec![]);
+        self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
     }
 
@@ -4017,7 +4078,15 @@ impl<'a> Body<'a> {
             .map(|_| self.fresh("given"))
             .collect();
         let args = self.args(args)?;
-        let x = self.fresh("held");
+        let x = self.fresh(&HELD[1..]);
+        if self
+            .tys
+            .env
+            .tuple_accessors
+            .contains(&self.tys.path(callee.item))
+        {
+            self.tuples.insert(x.clone());
+        }
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
@@ -4643,7 +4712,7 @@ impl<'a> Body<'a> {
                     _ => unreachable!("the path was opened"),
                 }
             }
-            if !open.is_empty() {
+            if !open.is_empty() || depth == 0 && self.tuples.contains(&x) {
                 break;
             }
             self.push(Frame::Pack { p: q.clone() });
@@ -5005,7 +5074,46 @@ impl<'a> Body<'a> {
     fn stmt(&mut self, s: &t::Stmt) -> R<()> {
         let held = self.holds.len();
         self.stmt_inner(s)?;
+        // a `let` that names places an accessor call yields holds the call
+        // to the end of the block (`elab.accessor-extent`)
+        if let t::Stmt::Let { pat, .. } = s
+            && binds_alias(pat)
+        {
+            let level = self.level;
+            let named: Vec<String> = self.holds.drain(held..).collect();
+            // the flow follows what the body does to the places: a tuple's
+            // components are its fields
+            for h in &named {
+                if self.tuples.contains(h) {
+                    self.seg.flow.open.insert(h.clone(), Opened::new());
+                } else {
+                    self.seg.flow.whole.insert(h.clone());
+                }
+            }
+            self.alias_holds
+                .extend(named.into_iter().map(|h| (level, h)));
+        }
         self.released(held)
+    }
+
+    /// Release, innermost first, every accessor call an alias names that
+    /// was bound at block depth `level` or deeper, at an exit from those
+    /// blocks. The holds stay listed: each block forgets its own at its end.
+    fn release_aliases(&mut self, level: usize) {
+        if self.ended() {
+            return;
+        }
+        let xs: Vec<String> = self
+            .alias_holds
+            .iter()
+            .filter(|(l, _)| *l >= level)
+            .map(|(_, h)| h.clone())
+            .collect();
+        for x in xs.into_iter().rev() {
+            self.seg.flow.whole.remove(&x);
+            self.seg.flow.open.remove(&x);
+            self.push(Frame::Release { x });
+        }
     }
 
     /// Every accessor call held since `depth` is released by now: a place
@@ -5094,15 +5202,25 @@ impl<'a> Body<'a> {
 
     fn block(&mut self, b: &t::Block, dest: Dest) -> R<()> {
         let depth = self.seg.flow.scope.len();
-        for s in &b.stmts {
-            self.stmt(s)?;
-        }
-        let held = self.holds.len();
-        match &b.tail {
-            Some(e) => self.expr_into(e, dest)?,
-            None => self.unit_into(dest),
-        }
-        self.released(held)?;
+        self.level += 1;
+        let level = self.level;
+        let r = (|| {
+            for s in &b.stmts {
+                self.stmt(s)?;
+            }
+            let held = self.holds.len();
+            match &b.tail {
+                Some(e) => self.expr_into(e, dest)?,
+                None => self.unit_into(dest),
+            }
+            self.released(held)
+        })();
+        // the accessor calls aliases in this block name end here, after
+        // the block's value is read and before its locals end
+        self.release_aliases(level);
+        self.alias_holds.retain(|(l, _)| *l < level);
+        self.level -= 1;
+        r?;
         if !self.ended() {
             self.end_to(depth)?;
         }
@@ -5152,8 +5270,38 @@ impl<'a> Body<'a> {
             if self.ty(e)? == c::Ty::Never {
                 return self.expr_into(e, Dest::Discard);
             }
+            // a tuple of places, each yielded in its own mode
+            // (`fn.accessor.one`)
+            if let K::Tuple(parts) = &e.kind
+                && self.places > 1
+                && parts.len() == self.places
+            {
+                let held = self.holds.len();
+                let mut ps = vec![];
+                for part in parts {
+                    ps.push(self.place(part)?);
+                }
+                self.yield_places(ps)?;
+                self.holds.truncate(held);
+                return Ok(());
+            }
+            let held = self.holds.len();
             let p = self.place(e)?;
-            return self.yield_place(p);
+            // a tuple of places another accessor yields: its components
+            let ps = match &p {
+                c::Place::Loc { x } if self.places > 1 && self.tuples.contains(x) => (0..self
+                    .places)
+                    .map(|i| c::Place::Field {
+                        p: Box::new(p.clone()),
+                        f: i.to_string(),
+                    })
+                    .collect(),
+                _ => vec![p],
+            };
+            self.yield_places(ps)?;
+            // the accessor calls the place is reached through stay held
+            self.holds.truncate(held);
+            return Ok(());
         }
         match &e.kind {
             K::Block(b) => self.block(b, dest),
@@ -5420,6 +5568,7 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
+        self.release_aliases(self.loops[i].level + 1);
         self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
@@ -5492,6 +5641,7 @@ impl<'a> Body<'a> {
             let t = self.id(&t);
             args.push(c::LArg::Term { t });
         }
+        self.release_aliases(self.loops[i].level + 1);
         self.end_to(self.loops[i].depth)?;
         self.loops[i].breaks.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
@@ -5863,6 +6013,7 @@ impl<'a> Body<'a> {
                 l: l.clone(),
                 dest: dest.clone(),
                 depth: base.scope.len(),
+                level: self.level,
                 conts: vec![],
                 breaks: vec![],
                 gives: gives_terms.clone(),
@@ -7113,6 +7264,12 @@ impl<'a> Body<'a> {
                 let place = self.frozen_index(place, ty);
                 self.note_element(scrutinee, &place)?;
                 (place, false)
+            }
+            // the places an accessor call yields (`values.alias.tuple`)
+            K::Call { callee, .. }
+                if self.tys.env.accessors.contains(&self.tys.path(callee.item)) =>
+            {
+                (self.place(scrutinee)?, false)
             }
             K::Use {
                 mode: t::UseMode::Copy,
@@ -8720,6 +8877,30 @@ fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {
             variant: v.to_string(),
         }),
         f: i.to_string(),
+    }
+}
+
+/// Whether a pattern binds an alias: a name bound by `&` or `&mut`.
+fn binds_alias(p: &t::Pat) -> bool {
+    match &p.kind {
+        t::PatKind::Bind { mode, sub, .. } => {
+            *mode != t::BindMode::ByValue || sub.as_deref().is_some_and(binds_alias)
+        }
+        t::PatKind::Tuple(ps) | t::PatKind::Variant { fields: ps, .. } | t::PatKind::Or(ps) => {
+            ps.iter().any(binds_alias)
+        }
+        t::PatKind::Struct { fields, .. } => fields.iter().any(|(_, p)| binds_alias(p)),
+        t::PatKind::Slice {
+            prefix,
+            rest,
+            suffix,
+        } => prefix
+            .iter()
+            .chain(suffix)
+            .chain(rest.as_deref())
+            .any(binds_alias),
+        t::PatKind::Deref(p) => binds_alias(p),
+        t::PatKind::Wild | t::PatKind::Lit(_) | t::PatKind::Range { .. } => false,
     }
 }
 
