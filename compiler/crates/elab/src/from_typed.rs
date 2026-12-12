@@ -6108,12 +6108,20 @@ impl<'a> Body<'a> {
                 let binds = (0..gives.unwrap_or(0))
                     .map(|_| self.fresh("given"))
                     .collect();
+                let args = self.args(args)?;
+                let apart = (0..apart_pairs(&args, &largs))
+                    .map(|_| {
+                        let id = self.next_id;
+                        self.next_id += 1;
+                        self.id(&c::TmTree::Hole { id })
+                    })
+                    .collect();
                 c::RVal::Call {
                     f,
-                    args: self.args(args)?,
+                    args,
                     largs,
                     binds,
-                    apart: vec![],
+                    apart,
                 }
             }
             K::Prim { op, args, proof } => {
@@ -7931,6 +7939,84 @@ enum Split<'e> {
 /// The place is the local `x` or a part of it.
 fn mentions(p: &c::Place, x: &str) -> bool {
     root(p) == Some(x)
+}
+
+/// How many pairs of a call's places need a proof that they are apart
+/// (`core.check.apart`): pairs not both shared whose paths first part at
+/// two elements or ranges of one sequence, in the checker's order. Each
+/// is a hole the checker hands to search with the wanted proposition.
+fn apart_pairs(args: &[c::Arg], largs: &[c::LArg]) -> usize {
+    let mut uses: Vec<(&c::Place, bool)> = vec![];
+    for a in args {
+        match a {
+            c::Arg::Val {
+                o: c::Operand::Copy { p },
+            } => uses.push((p, false)),
+            c::Arg::Val {
+                o: c::Operand::Move { p },
+            } => uses.push((p, true)),
+            c::Arg::Val { .. } => {}
+            c::Arg::Shr { p } => uses.push((p, false)),
+            c::Arg::Mut { p } => uses.push((p, true)),
+            c::Arg::Shrs { ps } => uses.extend(ps.iter().map(|p| (p, false))),
+            c::Arg::Muts { ps } => uses.extend(ps.iter().map(|p| (p, true))),
+        }
+    }
+    for a in largs {
+        if let c::LArg::Place { p, exclusive } = a {
+            uses.push((p, *exclusive));
+        }
+    }
+    let mut n = 0;
+    for (i, (p, pw)) in uses.iter().enumerate() {
+        for (q, qw) in &uses[i + 1..] {
+            if (*pw || *qw) && parted_at_elements(p, q) {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+/// Whether two places of one root first differ at two elements or ranges
+/// (`PathSep`'s `Given` case).
+fn parted_at_elements(p: &c::Place, q: &c::Place) -> bool {
+    fn path(p: &c::Place, out: &mut Vec<c::Place>) -> Option<c::Place> {
+        let base = match p {
+            c::Place::Loc { .. } | c::Place::Stat { .. } => return Some(p.clone()),
+            c::Place::Field { p: b, .. }
+            | c::Place::Elem { p: b, .. }
+            | c::Place::Range { p: b, .. }
+            | c::Place::Payload { p: b, .. }
+            | c::Place::AnyPayload { p: b } => b,
+        };
+        let root = path(base, out);
+        out.push(p.clone());
+        root
+    }
+    let (mut ps, mut qs) = (vec![], vec![]);
+    if path(p, &mut ps) != path(q, &mut qs) {
+        return false;
+    }
+    // A step compared without its proof, as the checker compares the
+    // evaluated steps.
+    let same = |a: &c::Place, b: &c::Place| match (a, b) {
+        (c::Place::Elem { index: i, .. }, c::Place::Elem { index: j, .. }) => i == j,
+        (c::Place::Range { lo: l1, hi: h1, .. }, c::Place::Range { lo: l2, hi: h2, .. }) => {
+            l1 == l2 && h1 == h2
+        }
+        (c::Place::Field { f: f1, .. }, c::Place::Field { f: f2, .. }) => f1 == f2,
+        (c::Place::Payload { variant: v1, .. }, c::Place::Payload { variant: v2, .. }) => v1 == v2,
+        (c::Place::AnyPayload { .. }, c::Place::AnyPayload { .. }) => true,
+        _ => false,
+    };
+    let sequence = |a: &c::Place| matches!(a, c::Place::Elem { .. } | c::Place::Range { .. });
+    for (a, b) in ps.iter().zip(&qs) {
+        if !same(a, b) {
+            return sequence(a) && sequence(b);
+        }
+    }
+    false
 }
 
 /// `p[i; proof]`, `i` a `usize` of `width` bits.
