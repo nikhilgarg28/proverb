@@ -1,0 +1,17 @@
+{
+  "question": "Is a tuple of more than 12 components without comparisons?",
+  "spec": [
+    "gen.std.tuple-impl",
+    "gen.std.equality"
+  ],
+  "rfc": "0064",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "fn wide() -> bool {\n    (0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32)\n    == (0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32, 11u32, 12u32)\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`==` is not defined for"
+  }
+}
