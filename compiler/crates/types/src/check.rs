@@ -27,6 +27,9 @@ use proverb_resolve::{Def, FileId, ItemId, ItemKind, Vis};
 use proverb_syntax::diag::{Edit, Help};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Source, Span};
 
+/// The largest tuple std gives comparison impls (gen.std.tuple-impl).
+const MAX_COMPARABLE_TUPLE: usize = 12;
+
 /// A literal's suffix.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Suffix {
@@ -7855,18 +7858,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // logical values are compared in the logic, not at run time
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
-            Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
-            // function pointers are not compared (`fn.pointer.limits`)
-            Kind::FnPtr(..) | Kind::Lent(..) => false,
-            // a trait value implements no comparison (`gen.any.no-impl`)
-            Kind::Any(..)
-            | Kind::Hidden(..)
-            | Kind::HiddenValue(_)
-            | Kind::Trait(..)
-            | Kind::Equal(..)
-            | Kind::BoundVar(..) => false,
-            Kind::Tuple(l) => (0..self.tys.list(l).len())
-                .all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected)),
+            // std ships tuple comparisons for `()` and 1 to 12 components
+            // only (gen.std.tuple-impl).
+            Kind::Tuple(l) => {
+                let len = self.tys.list(l).len();
+                len <= MAX_COMPARABLE_TUPLE
+                    && (0..len).all(|i| self.comparable_as(self.tys.at(l, i), interfaces, selected))
+            }
             Kind::Adt(id, args) => self
                 .nominal_comparison(id, args, t, interfaces, selected)
                 .is_some(),
