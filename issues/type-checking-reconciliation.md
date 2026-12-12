@@ -46,8 +46,8 @@ the next foreground group.
 ## Required behavior and evidence
 
 - Implement aggregate, Boolean and address comparisons with their stated
-  bounds and contracts. Checked generated tuple implementations have no
-  arity cap. Address equality is not logical cell identity; unrelated C
+  bounds and contracts. Tuple implementations are std's, for `()` and
+  1 to 12 components ([RFC 0064](../design/rfcs/0064-tuple-comparison-arity.md)). Address equality is not logical cell identity; unrelated C
   pointer ordering must not rely on undefined C relational operations.
 - Require all struct fields, check proof holes, and transfer permissions
   lawfully. Preserve explicit discarding and linear-value requirements.

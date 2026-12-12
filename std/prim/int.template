@@ -204,10 +204,10 @@ impl {T} {
         gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v === shr(self, n), None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: {T}, o: bool)
         gives(@(r === shr(self, n) && o === false))
-    { .. }
+    { (self >> n, false) }
 #end
 #signed
     #[attr(Lang { item: "intrinsic.shl.wrapping.{T}" })]
@@ -228,10 +228,10 @@ impl {T} {
         gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<{T}>)
         gives(@(match r { Some(v) => v === self >> n, None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: {T}, o: bool)
         gives(@(r === self >> n && o === false))
-    { .. }
+    { (self >> n, false) }
 #end
 
     // Bits (`ops.int.bit-methods`).

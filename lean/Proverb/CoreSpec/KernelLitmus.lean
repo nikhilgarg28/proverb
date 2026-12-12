@@ -1906,6 +1906,69 @@ def boundCases : List TraitCase :=
    case "the library's charter with an associated type" [("Charter", .trait { T with assocs := ["Part"] })] "core.check.bound",
    case "the library's charter with a parameter" [("Charter", .trait { T with params := ["P"] })] "core.check.bound"]
 
+def u32 : Ty := .int 32 false false
+def usz : Ty := .int 64 false true
+def u32c (n : Nat) : Operand KTm KTy := .const (.int n 32 false false)
+def ixc (n : Nat) : Operand KTm KTy := .const (.int n 64 false false)
+
+/-- `fn main() -> (u32; pf: @(result = want))` -/
+def u32Main (want : Nat) : Sig :=
+  { params := [], ret := .owned u32, gives := [("pf", .ty (eq (intTy 32 false) (v "result") (intConst want 32 false)))] }
+
+/-- `var a: [u32; n]; a := <init>; <rest>` -/
+def withArray (n : Nat) (init : RVal KTm KTy) (rest : S) : S :=
+  .var "a" (.array u32 (.lit n)) (.assign (loc "a") init rest)
+
+/-- `var r: u32; r := copy a[i; i < 3]; return copy r [proof]` -/
+def readAt (i : Nat) (proof : KTm) : S :=
+  .var "y" u32 (.assign (loc "y") (.use (.copy (.elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 3)))))
+    (.ret (.copy (loc "y")) [.term proof]))
+
+/-- `fn put(x: &mut u32) -> ((); pf: @(final x = 9))`, trusted. -/
+def putSig : Sig :=
+  { params := [("x", .mut, u32)], ret := .owned (.tuple [])
+    gives := [("pf", .ty (eq (intTy 32 false) (v (finalName "x")) (intConst 9 32 false)))] }
+
+/-- The contents of slices, ranges and array values (`core.check.len`,
+`core.check.element`): lists of the prelude, which the kernel computes
+where they are built of constants. -/
+def seqCases : List TraitCase :=
+  let E8 := intTy 8 false
+  let E32 := intTy 32 false
+  let sList := seqList E8 (sliceRange E8) (v "s")
+  let lenSig (want : KTm) : Sig :=
+    { params := [("s", .shr, .slice u8)], ret := .owned usz
+      gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") want))] }
+  let lenBody (p : Place KTm KTy) (proof : KTm) : S :=
+    .var "r" usz (.assign (loc "r") (.len p) (.ret (.copy (loc "r")) [.term proof]))
+  let lit := RVal.array u32 [u32c 1, u32c 2, u32c 3]
+  let range := Place.range (loc "a") (ixc 1) (ixc 3)
+    (apps (c "And.intro") [natLe (.nat 1) (.nat 3), natLe (.nat 3) (.nat 4),
+      embed (numeralLe 1 3), embed (numeralLe 3 4)])
+  let put (i : Nat) (rest : S) : S :=
+    .var "u" (.tuple []) (.assign (loc "u")
+      (.call { callee := .fn "put" } [.mut (.elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 3)))] [] ["h"] []) rest)
+  let case (name : String) (sig : Sig) (body : S) (expect : String) : TraitCase :=
+    { name, sig, body, expect }
+  [case "a slice's len is its list's length" (lenSig (listLen E8 sList))
+     (lenBody (loc "s") (refl (c "Nat") (listLen E8 sList))) "ok",
+   case "a slice's len said to be zero" (lenSig (.nat 0))
+     (lenBody (loc "s") (refl (c "Nat") (.nat 0))) "core.check.join",
+   case "an element of an array literal, computed" (u32Main 2)
+     (withArray 3 lit (readAt 1 (refl E32 (intConst 2 32 false)))) "ok",
+   case "another element of an array literal" (u32Main 3)
+     (withArray 3 lit (readAt 1 (refl E32 (intConst 3 32 false)))) "core.check.join",
+   case "an element of a repeated value" (u32Main 7)
+     (withArray 3 (.repeated (u32c 7) 3) (readAt 2 (refl E32 (intConst 7 32 false)))) "ok",
+   case "the len of a range of an array, computed"
+     { params := [], ret := .owned usz, gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat 2)))] }
+     (.var "a" (.array u32 (.lit 4)) (.assign (loc "a") (.array u32 [u32c 1, u32c 2, u32c 3, u32c 4])
+       (lenBody range (refl (c "Nat") (.nat 2))))) "ok",
+   { name := "an element written through by a call", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
+     body := withArray 3 lit (put 1 (readAt 1 (v "h"))), expect := "ok" },
+   { name := "another element than the one written", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
+     body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -1923,7 +1986,8 @@ def programs (base : Program) : List (String × Program) :=
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
-  boundCases.map fun t => (s!"bound declarations, {t.name}", traitProgram P t)
+  boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
+  seqCases.map fun t => (s!"sequence contents, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

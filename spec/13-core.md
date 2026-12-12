@@ -533,8 +533,10 @@ changes only by [core.check.call.part](#checking-statements).
 
 r[core.check.len]
 `len(&p)` is a primitive for `p` of type `[T]` or `str`, and its result's
-content is the length of `p`'s content. The length of an array is its type's
-`n`.
+content is the length of `p`'s content. A slice's content carries the proof
+that its length fits `usize` ([types.slice](02-types.md)), so that length
+is a `usize` value; a range's length is at most its upper bound, which is
+an unsigned value and so fits. The length of an array is its type's `n`.
 
 r[core.check.hold]
 `hold x = M p apart (us)` needs `p` whole and not used against a hold in

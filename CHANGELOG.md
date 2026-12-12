@@ -3,6 +3,15 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-12
+
+### Tuple comparisons in the library (RFC 0064)
+
+- The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord`
+  for `()` and for tuples of 1 to 12 components, with the model relations
+  they require; nothing is generated at build time. Longer tuples have no
+  comparisons. Amends RFC 0005 T1-T2 (`gen.std.tuple-impl`,
+  `gen.std.equality`, `gen.std.ordering`).
 ## 2026-12-10
 
 ### How trait values are written ([RFC 0057](design/rfcs/0057-trait-value-syntax.md))

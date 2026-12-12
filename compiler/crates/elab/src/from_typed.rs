@@ -1149,10 +1149,28 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if s.indices.iter().any(|i| !i.opaque) {
                 return unsupported(d.node, "a struct with indices");
             }
+            // A proof field's proposition reads its sibling fields: each
+            // a local of the declaration, after the indices, named as the
+            // field and standing for its snapshot (`core.check.unpack`).
+            let names: Vec<String> = s.locals.iter().map(|l| l.name.clone()).collect();
+            let local = |i: usize| t::LocalId(i as u32);
+            let indices: Vec<t::LocalId> =
+                (0..s.indices.len().min(names.len())).map(local).collect();
+            let siblings: Vec<t::LocalId> = (indices.len()..names.len()).map(local).collect();
             let fields = s
                 .fields
                 .iter()
-                .map(|f| Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?)))
+                .map(|f| {
+                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
+                        return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
+                    }
+                    let mut scope = logic::Scope::new(&indices, &siblings, &names);
+                    let (entry, perm) = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    if perm {
+                        return unsupported(d.node, "a permission field");
+                    }
+                    Ok((f.name.clone(), c::Ty::Logical { ty: entry.core(st) }))
+                })
                 .collect::<R<Vec<_>>>()?;
             let model = env.models.get(&name).map(|m| m.name.clone());
             Ok(Elaborated::Struct(c::StructDecl {
@@ -5126,6 +5144,12 @@ impl<'a> Body<'a> {
         {
             return self.if_matches(scrutinee, pat, guard.as_deref(), then, els, name, dest);
         }
+        if name.is_none()
+            && let Some(split) = short_circuit(cond, then, els)
+        {
+            let (first, then, els) = split;
+            return self.if_(first, &then, els.as_ref(), None, dest);
+        }
         let o = self.operand(cond)?;
         if self.ended() {
             return Ok(());
@@ -5547,17 +5571,19 @@ impl<'a> Body<'a> {
                 self.place(base)
             }
             K::Deref { .. } => unsupported(e.node, "an overloaded dereference"),
-            // `a[i]` of a built-in array: the element place, its bound a
-            // hole the checker fills from the facts in scope
-            // (`core.check.element`). A slice's length waits on the model
-            // of sequences.
+            // `a[i]` of a built-in array or slice: the element place, its
+            // bound a hole the checker fills from the facts in scope
+            // (`core.check.element`).
             K::Index {
                 base,
                 index,
                 via: None,
             } => {
-                if !matches!(self.tys.d.ty(base.ty), t::Ty::Array { .. }) {
-                    return unsupported(e.node, "an index into a slice");
+                if !matches!(
+                    self.tys.d.ty(base.ty),
+                    t::Ty::Array { .. } | t::Ty::Slice(_)
+                ) {
+                    return unsupported(e.node, "an index into this type");
                 }
                 let p = self.place(base)?;
                 let index = self.operand(index)?;
@@ -5725,6 +5751,24 @@ impl<'a> Body<'a> {
                 }
                 let mut indices = indices;
                 let own_indices = indices.split_off(m.trait_indices);
+                // a call that selects a (non-generic) implementation calls
+                // its own fn, and so sees its signature as it wrote it
+                // (`gen.trait.contract.restate`)
+                if let Some(t::ImplRef::Impl { path, args, .. }) = callee.impls.first()
+                    && args.is_empty()
+                    && let Some(f) = self
+                        .tys
+                        .env
+                        .impl_members
+                        .get(self.tys.d.path_of(*path))
+                        .and_then(|ms| ms.get(&m.name))
+                {
+                    return Ok(c::Target {
+                        callee: c::Callee::Fn { g: f.clone() },
+                        types: own.to_vec(),
+                        indices: own_indices,
+                    });
+                }
                 c::Target {
                     callee: c::Callee::Member {
                         r#trait: m.r#trait.clone(),
@@ -6453,7 +6497,13 @@ impl<'a> Body<'a> {
         // inside the match: every arm ends them before the code after it.
         let mut shared = vec![];
         for (i, a) in arms.iter().enumerate() {
-            if leaves[i] > 1 {
+            // an arm whose code is a literal or a local is copied at each
+            // path that reaches it, so each copy keeps that path's facts
+            // (as `short_circuit` copies such an arm)
+            let copied = a.guard.is_none()
+                && a.name.is_none()
+                && matches!(a.code, ArmCode::Expr(e) if plain_expr(e));
+            if leaves[i] > 1 && !copied {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
                     let ty = self.tys.ty(self.st, a.node, self.f_local_ty(x))?;
                     let x = self.local(x);
@@ -7966,4 +8016,77 @@ fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
     }
     go(p, &mut out);
     out
+}
+
+/// `if a && b {T} else {E}` as `if a { if b {T} else {E} } else {E}`, and
+/// `if a || b {T} else {E}` as `if a {T} else { if b {T} else {E} }`, so
+/// each arm is reached by branches that give it the operands' facts
+/// (`logic.facts.flow`) instead of a joined Bool that forgets them. The arm
+/// reached twice is copied, so this applies only when that arm is a
+/// literal, a local or nothing.
+fn short_circuit<'e>(
+    cond: &'e t::Expr,
+    then: &t::Block,
+    els: Option<&t::Expr>,
+) -> Option<(&'e t::Expr, t::Block, Option<t::Expr>)> {
+    let t::ExprKind::If {
+        cond: first,
+        then: inner_then,
+        els: Some(inner_els),
+        name: None,
+    } = &cond.kind
+    else {
+        return None;
+    };
+    let lit = |e: &t::Expr| match &e.kind {
+        t::ExprKind::Lit(t::Lit::Bool(v)) => Some(*v),
+        _ => None,
+    };
+    fn only(b: &t::Block) -> Option<&t::Expr> {
+        match (&b.stmts[..], &b.tail) {
+            ([], Some(e)) => Some(e.as_ref()),
+            _ => None,
+        }
+    }
+    let nested = |second: &t::Expr| t::Expr {
+        node: cond.node,
+        ty: then.ty,
+        role: t::Role::Runtime,
+        kind: t::ExprKind::If {
+            cond: Box::new(second.clone()),
+            then: then.clone(),
+            els: els.map(|e| Box::new(e.clone())),
+            name: None,
+        },
+    };
+    let second = only(inner_then)?;
+    if lit(inner_els) == Some(false) && els.is_none_or(plain_expr) {
+        // `a && b`
+        let e = nested(second);
+        let block = t::Block {
+            node: then.node,
+            ty: then.ty,
+            stmts: vec![],
+            tail: Some(Box::new(e)),
+        };
+        return Some((first, block, els.cloned()));
+    }
+    if lit(second) == Some(true)
+        && then.stmts.is_empty()
+        && then.tail.as_deref().is_none_or(plain_expr)
+    {
+        // `a || b`
+        return Some((first, then.clone(), Some(nested(inner_els))));
+    }
+    None
+}
+
+/// Code that is a literal, a local or nothing: copied, it adds no work.
+fn plain_expr(e: &t::Expr) -> bool {
+    match &e.kind {
+        t::ExprKind::Lit(_) | t::ExprKind::Local(_) => true,
+        t::ExprKind::Use { place, .. } => matches!(place.kind, t::ExprKind::Local(_)),
+        t::ExprKind::Block(b) => b.stmts.is_empty() && b.tail.as_deref().is_none_or(plain_expr),
+        _ => false,
+    }
 }
