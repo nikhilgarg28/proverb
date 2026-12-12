@@ -5,7 +5,9 @@ use crate::items::{
     AdtKind, FnId, FnSig, Generic, GenericKind, ImplId, Reader, Sigs, TraitApplication,
     last_segment, std_name,
 };
-use crate::ty::{IntTy, Kind, Std, Store, Ty};
+use crate::ty::{FastHasher, IntTy, Kind, Std, Store, Ty};
+
+type FastSet<T> = std::collections::HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;
 use proverb_core::{
     generics::{
         declarations,
@@ -139,6 +141,8 @@ struct Builder<'a, 'r, S> {
     impl_sources: Vec<ImplId>,
     pending: Vec<Dependency>,
     seen: Vec<Dependency>,
+    /// the same dependencies as `seen`, for a quick membership test
+    seen_set: FastSet<Dependency>,
     /// The opaque types met, each at its arguments, whose bounds the
     /// query's scope assumes (`gen.some.opaque`); and whether one met now
     /// is one of them.
@@ -206,6 +210,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             impl_sources: vec![],
             pending: vec![],
             seen: vec![],
+            seen_set: FastSet::default(),
             opaques: vec![],
             recording: true,
         }
@@ -866,11 +871,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         if a.kind == AdtKind::Union || a.logical || a.fields.iter().any(|f| f.logical) {
             return Err("unrepresented data class dependencies".into());
         }
+        let drop = self.reader.std().prelude_in("Drop", true);
         if self.sigs.impls_of.get(&id).into_iter().flatten().any(|i| {
             let imp = &self.sigs.impls[i.0 as usize];
             imp.interface.as_ref().is_some_and(|(def, _)| {
-                matches!(std_name(Some(*def)), Some(("Drop", _, _)))
-                    || self.reader.std().prelude_in("Drop", true) == Some(*def)
+                matches!(std_name(Some(*def)), Some(("Drop", _, _))) || drop == Some(*def)
             })
         }) {
             return Err("unrepresented Drop implementation".into());
@@ -926,7 +931,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     }
     fn assemble(&mut self) -> Result<()> {
         while let Some(d) = self.pending.pop() {
-            if self.seen.contains(&d) {
+            if !self.seen_set.insert(d.clone()) {
                 continue;
             }
             self.seen.push(d.clone());

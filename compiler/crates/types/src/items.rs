@@ -2566,7 +2566,10 @@ pub(crate) fn some_binder_tokens(n: Node<'_>) -> Vec<u32> {
 
 /// Whether `n` writes the prelude's `Some` type.
 pub(crate) fn is_some_type(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
+    // every `Some` type is written with its binders (`syntax.any.type`):
+    // a path without them needs no lookup
     n.kind() == K::PathType
+        && last_args(n).is_some_and(|a| a.children().any(|c| c.kind() == K::ClosureType))
         && matches!(
             last_segment(n).and_then(|t| reader.def(file, t.index())),
             Some(Def::Builtin(i)) if (BUILTIN[i as usize].0, BUILTIN[i as usize].1)
@@ -4686,6 +4689,7 @@ pub(crate) fn written_some_binders(reader: &Reader<'_>, file: FileId, n: Node<'_
             i = at.end_index();
         } else if at.kind() == K::FnType
             || at.kind() == K::PathType
+                && last_args(at).is_some_and(|a| a.children().any(|c| c.kind() == K::ClosureType))
                 && matches!(
                     last_segment(at).and_then(|t| reader.def(file, t.index())),
                     Some(Def::Builtin(b)) if (BUILTIN[b as usize].0, BUILTIN[b as usize].1)
