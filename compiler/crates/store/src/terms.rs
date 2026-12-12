@@ -1218,6 +1218,20 @@ impl Store {
         r
     }
 
+    /// Whether this store holds every node, name and list of `other` at
+    /// the same ids: a store read from a file that was written over
+    /// `other`, standing in for it.
+    pub fn extends(&self, other: &Store) -> bool {
+        let (nodes, names, lists) = Base::counts(other);
+        let (mine, my_names, my_lists) = Base::counts(self);
+        nodes <= mine
+            && names <= my_names
+            && lists <= my_lists
+            && (0..nodes).all(|i| self.node(Id(i)) == other.node(Id(i)))
+            && (0..names).all(|i| self.name(Sym(i)) == other.name(Sym(i)))
+            && (0..lists).all(|i| self.items(List(i)) == other.items(List(i)))
+    }
+
     /// Calls `f` on each child of `id`, left to right: the ids among its
     /// operands and in its lists of ids.
     pub fn children(&self, id: Id, f: &mut dyn FnMut(Id)) {
