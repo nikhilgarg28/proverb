@@ -892,7 +892,7 @@ pub fn with_any_types<'p>(st: &mut Store, p: &'p Program) -> Cow<'p, Program> {
     if nodes.is_empty() {
         return Cow::Borrowed(p);
     }
-    let k = Kernel::new(p);
+    let k = Kernel::new(st, p);
     let mut defs: Vec<Definition> = vec![];
     let mut held: Vec<(String, bool)> = vec![];
     for t in nodes {
