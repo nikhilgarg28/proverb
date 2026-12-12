@@ -51,7 +51,9 @@ private def aliases : Std.HashMap Name String :=
    (`Nat.mod, "Nat.mod"), (`Nat.div, "Nat.div"),
    (`Proverb.CoreSpec.NatLemmas.ofBits, "Int.ofBits"), (`Proverb.CoreSpec.NatLemmas.pow2', "pow2"),
    (`Proverb.CoreSpec.NatLemmas.bitwiseGo, "Nat.bitwiseGo"), (`Proverb.CoreSpec.NatLemmas.natLand, "Nat.land"),
-   (`Proverb.CoreSpec.NatLemmas.natLor, "Nat.lor"), (`Proverb.CoreSpec.NatLemmas.natXor, "Nat.xor")].foldl (fun m (n, s) => m.insert n s) {}
+   (`Proverb.CoreSpec.NatLemmas.natLor, "Nat.lor"), (`Proverb.CoreSpec.NatLemmas.natXor, "Nat.xor"),
+   (`Proverb.CoreSpec.NatLemmas.countOnes, "Nat.countOnes"), (`Proverb.CoreSpec.NatLemmas.bitLength, "Nat.bitLength"),
+   (`Proverb.CoreSpec.NatLemmas.trailingZeros, "Nat.trailingZeros")].foldl (fun m (n, s) => m.insert n s) {}
 
 /-- The mirror of the prelude's list (`ListLemmas.PList`), written as the
 prelude's type, constructors and recursor, at the levels a use carries,

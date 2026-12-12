@@ -832,6 +832,15 @@ the integer's type; `swap_bytes` gives its operand's type. `to_le_bytes`
 and `to_be_bytes` take an integer of width `W` and give `[u8; W/8]`, and
 `from_le_bytes` and `from_be_bytes` take `[u8; W/8]` and give an integer
 of width `W`.
+A count's result's value is the prelude's count on the `W`-bit unsigned
+value `u` of the operand's bits (the operand's model when unsigned,
+`Int.toBits 2^W x` when signed): `count_ones` is `Nat.countOnes W u`,
+`count_zeros` is `W - Nat.countOnes W u`, `leading_zeros` is
+`W - Nat.bitLength W u` and `trailing_zeros` is `Nat.trailingZeros W u`,
+each a recursion on the width, so `trailing_zeros` of `0` is `W`. Each fits
+`u32` as it is at most `W` (`Nat.countOnes_le`, `Nat.bitLength_le` with
+`Nat.sub_le`, `Nat.trailingZeros_le`). The rotations, `swap_bytes` and the
+byte conversions state no value yet.
 
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the

@@ -5311,6 +5311,58 @@ fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) ->
             );
             fitting(w, e, pf)
         }
+        // A count of the bits of `x` (`ops.int.bit-methods`) is the
+        // prelude's count on the `W`-bit unsigned value `u` of its bits
+        // (`Int.toBits` of a signed `x`), a `u32` as it is at most `W`
+        // (`Nat.countOnes_le` and the rest, or `Nat.sub_le`).
+        (I::Bits { op }, [(a, ta)]) => {
+            use super::BitsOp as B;
+            let (w, s) = int_of(ta)?;
+            let u = if s {
+                apps(c("Int.toBits", &[]), [pow2(w), int_model(w, true, a)])
+            } else {
+                int_model(w, false, a)
+            };
+            let width = nat(u128::from(w));
+            let less = |n: TT| {
+                (
+                    apps(c("Nat.sub", &[]), [width.clone(), n.clone()]),
+                    apps(c("Nat.sub_le", &[]), [width.clone(), n]),
+                )
+            };
+            let (e, le) = match op {
+                B::CountOnes => (
+                    apps(c("Nat.countOnes", &[]), [width.clone(), u.clone()]),
+                    apps(c("Nat.countOnes_le", &[]), [width.clone(), u]),
+                ),
+                B::CountZeros => less(apps(c("Nat.countOnes", &[]), [width.clone(), u])),
+                B::LeadingZeros => less(apps(c("Nat.bitLength", &[]), [width.clone(), u])),
+                B::TrailingZeros => (
+                    apps(c("Nat.trailingZeros", &[]), [width.clone(), u.clone()]),
+                    apps(c("Nat.trailingZeros_le", &[]), [width.clone(), u]),
+                ),
+                _ => return None,
+            };
+            let (domain, range) = super::kernel::int_parts(32, false).ok()?;
+            let max = nat(u128::from(u32::MAX));
+            let small = apps(
+                c("Nat.ble.sound", &[]),
+                [
+                    width.clone(),
+                    max.clone(),
+                    apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+                ],
+            );
+            Some(apps(
+                c("PSigma.mk", &[1, 0]),
+                [
+                    embed(&domain),
+                    embed(&range),
+                    e.clone(),
+                    apps(c("Nat.le_trans", &[]), [e, width, max, le, small]),
+                ],
+            ))
+        }
         _ => None,
     }
 }
