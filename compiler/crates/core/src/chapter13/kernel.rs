@@ -2156,7 +2156,7 @@ impl<'p> Kernel<'p> {
     pub(super) fn scope_context(&self, st: &mut Store) -> Vec<(String, LogicalTy)> {
         let mut out = vec![];
         for a in &self.scope {
-            out.extend(type_var_context(&a.name));
+            out.extend(type_var_context(st, &a.name));
             let me = Ty::Param {
                 name: a.name.clone(),
             };
@@ -2166,20 +2166,18 @@ impl<'p> Kernel<'p> {
                     let assocs: Vec<String> =
                         t.assocs.iter().map(|n| assoc_name(&a.name, i, n)).collect();
                     for n in &assocs {
-                        out.extend(type_var_context(n));
+                        out.extend(type_var_context(st, n));
                     }
                     let args = b.args.iter().map(|u| self.model_image(st, u)).collect();
                     let assocs = assocs
                         .iter()
-                        .map(|x| Tm::Var { x: model_name(x) })
+                        .map(|x| mk::var(st, &model_name(x)))
                         .collect();
-                    let me = Tm::Var {
-                        x: model_name(&a.name),
-                    };
+                    let me = mk::var(st, &model_name(&a.name));
                     out.push((
                         dict_name(&a.name, i),
                         LogicalTy::Ty {
-                            r#type: dict_ty(t, me, args, assocs),
+                            r#type: dict_ty(st, t, me, args, assocs),
                         },
                     ));
                 }
