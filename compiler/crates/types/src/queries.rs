@@ -715,7 +715,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let imp = &self.sigs.impls[i.0 as usize];
             imp.interface.as_ref().is_some_and(|(def, _)| {
                 matches!(std_name(Some(*def)), Some(("Drop", _, _)))
-                    || self.reader.std().prelude.get("Drop") == Some(def)
+                    || self.reader.std().prelude_in("Drop", true) == Some(*def)
             })
         }) {
             return Err("unrepresented Drop implementation".into());

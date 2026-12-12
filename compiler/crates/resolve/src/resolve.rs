@@ -699,7 +699,9 @@ impl<'w> R<'w> {
     /// (`syntax.any.type`). Its names are hidden types, or logical values
     /// when a bound is a logical type, in scope in every bound and in the
     /// body.
-    fn any_argument(&mut self, n: Node<'w>) {
+    /// The one argument of the prelude's `Any` or `Some` (`head`), in the
+    /// form of `syntax.any.type`.
+    fn any_argument(&mut self, n: Node<'w>, head: &str) {
         let args: Vec<Node<'w>> = n.children().filter(|c| !c.is_token()).collect();
         let form = match args.as_slice() {
             [c] if c.kind() == Kind::ClosureType => *c,
@@ -714,7 +716,7 @@ impl<'w> R<'w> {
                 self.error(
                     Diagnostic::new(
                         codes::TRAIT_VALUE_FORM,
-                        "`Any` is written `Any<|S: B| -> Body>`",
+                        format!("`{head}` is written `{head}<|S: B| -> Body>`"),
                         n.span(),
                         what,
                     )
@@ -731,7 +733,7 @@ impl<'w> R<'w> {
         if params.is_empty() {
             self.error(Diagnostic::new(
                 codes::TRAIT_VALUE_FORM,
-                "`Any` names at least one hidden type",
+                format!("`{head}` names at least one hidden type"),
                 form.span(),
                 "no hidden type between the bars",
             ));
@@ -740,11 +742,11 @@ impl<'w> R<'w> {
             self.error(
                 Diagnostic::new(
                     codes::TRAIT_VALUE_FORM,
-                    "`Any` needs a body after `->`",
+                    format!("`{head}` needs a body after `->`"),
                     form.span(),
                     "no body",
                 )
-                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S>>`"),
+                .help(format!("write the type that holds the hidden types after `->`, as in `{head}<|S: Show| -> Box<S>>`")),
             );
         }
         let old = self.type_namespace;
@@ -939,7 +941,11 @@ impl<'w> R<'w> {
 
     fn arguments(&mut self, n: Node<'w>, def: Def) {
         if is_any_builtin(def) {
-            self.any_argument(n);
+            self.any_argument(n, names::ANY.0);
+            return;
+        }
+        if is_some_builtin(self.canonical(def)) {
+            self.any_argument(n, names::SOME.0);
             return;
         }
         let spaces = self.argument_namespaces(def);
@@ -1034,13 +1040,7 @@ impl<'w> R<'w> {
                     })
                     .map(|id| Def::Item(*id))
             })
-            .or_else(|| {
-                self.w
-                    .prelude
-                    .get(name)
-                    .copied()
-                    .filter(|d| self.in_namespace(*d, ty))
-            })
+            .or_else(|| self.w.prelude_in(name, ty))
     }
 
     fn in_namespace(&self, def: Def, ty: bool) -> bool {
@@ -1510,10 +1510,7 @@ impl<'w> R<'w> {
             return Some(Def::Builtin(i as u16));
         }
         self.w
-            .prelude
-            .get(text)
-            .copied()
-            .filter(|d| self.in_namespace(*d, self.type_namespace))
+            .prelude_in(text, self.type_namespace)
             // A module alone is diagnosed as such; it never becomes a value.
             .or_else(|| {
                 self.imports
@@ -2346,7 +2343,7 @@ impl<'w> R<'w> {
                         })
                         .map(|id| Def::Item(*id))
                 })
-                .or_else(|| self.w.prelude.get(text).copied())
+                .or_else(|| self.w.prelude_in(text, false))
         };
         let invalid = match outer {
             Some(Def::Item(id)) => self.w.item(id).kind == ItemKind::Static,
@@ -3960,6 +3957,11 @@ impl<'w> R<'w> {
 
 /// Whether `def` is the prelude's `Any` itself, whose type argument is the
 /// form of `syntax.any.type`; an alias has its own arguments.
+/// Whether a meaning is the prelude's `Some` type (`gen.some.type`).
+fn is_some_builtin(def: Def) -> bool {
+    matches!(def, Def::Builtin(i) if (BUILTIN[i as usize].0, BUILTIN[i as usize].1) == names::SOME)
+}
+
 fn is_any_builtin(def: Def) -> bool {
     matches!(def, Def::Builtin(i) if (BUILTIN[i as usize].0, BUILTIN[i as usize].1) == names::ANY)
 }

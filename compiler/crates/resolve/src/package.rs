@@ -469,7 +469,9 @@ pub struct World {
     /// the package the compiler loaded as the standard library (`mod.std`)
     pub std: Option<PackageId>,
     /// `mod.prelude`: what each name of the table refers to in `std`
-    pub prelude: HashMap<&'static str, Def>,
+    /// A name may have a meaning in each namespace: `Some` is a type of
+    /// `std::any` and a variant of `Option`.
+    pub prelude: HashMap<&'static str, Vec<Def>>,
     /// The language items (`mod.std.lang`, RFC 0018): each declaration of
     /// `std` marked `#[attr(Lang { item: "name" })]`, by its name. A name
     /// marked twice keeps its first declaration here.
@@ -887,7 +889,7 @@ impl World {
     /// module's source, a variant of one, or a name declared with no
     /// source. A name the standard library does not have is left out, and
     /// is not found.
-    fn find_prelude(&self) -> HashMap<&'static str, Def> {
+    fn find_prelude(&self) -> HashMap<&'static str, Vec<Def>> {
         let mut found = HashMap::new();
         for &(name, module) in names::PRELUDE {
             let Some(m) = self.std_module(module) else {
@@ -912,10 +914,20 @@ impl World {
                     .or_else(|| self.std_by_rule(m, name)),
             };
             if let Some(def) = def {
-                found.insert(name, def);
+                found.entry(name).or_insert_with(Vec::new).push(def);
             }
         }
         found
+    }
+
+    /// The prelude's meaning of `name` in the type (`ty`) or value
+    /// namespace.
+    pub fn prelude_in(&self, name: &str, ty: bool) -> Option<Def> {
+        self.prelude
+            .get(name)?
+            .iter()
+            .copied()
+            .find(|d| crate::resolve::in_namespace(self, *d, ty))
     }
 
     /// Whether a variant of an enum holds no payload.

@@ -36,7 +36,7 @@ def builtin : List (String × String) :=
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("model", "logical"), ("snap", "logical"), ("final", "logical"),
    ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"), ("Any", "any"),
-   ("Closed", "marker")]
+   ("Closed", "marker"), ("Some", "any")]
 
 /-- `mod.prelude`: a name, and the module of `std` that declares it. -/
 def prelude : List (String × String) :=
@@ -54,7 +54,7 @@ def prelude : List (String × String) :=
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
    ("model", "logical"), ("snap", "logical"), ("final", "logical"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
-   ("Any", "any")]
+   ("Any", "any"), ("Some", "any")]
 
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
@@ -371,6 +371,7 @@ def headerName (w : World) (fi : Nat) (words : List String) : Option Def := do
     else return none
   let outer := imported <|> w.moduleMember fi wf.module name <|>
     (if primitives.contains name then some (.builtin "prim" name) else none) <|>
+    ((w.preludeDefs.find? (fun (n, d) => n == name && inNamespace w #[] d true)).map (·.2)) <|>
     ((w.preludeDefs.find? (·.1 == name)).map (·.2))
   let d ← outer
   w.follow fi d words.tail
@@ -392,6 +393,12 @@ def canonical (w : World) (d : Def) (fuel : Nat := w.items.size + 1) : Def :=
 argument is the form of `syntax.any.type`. -/
 def anyBuiltin : Def → Bool
   | .builtin "any" "Any" => true
+  | _ => false
+
+/-- Whether a declaration is the prelude's `Some` (`gen.some.type`), whose
+type argument has the same form. -/
+def someBuiltin : Def → Bool
+  | .builtin "any" "Some" => true
   | _ => false
 
 /-- Whether a declaration names a trait value type: `Any`, or an alias of
@@ -672,8 +679,9 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
       report "P0102" tok
       return some (.item i)
   if ty && primitives.contains name then return some (.builtin "prim" name)
-  if let some (_, d) := c.prelude.find? (·.1 == name) then
-    if ← fits d ty then return some d
+  -- a name may mean a type and a value: `Some` of `std::any` and of `Option`
+  for (nm, d) in c.prelude do
+    if nm == name && (← fits d ty) then return some d
   if let some (_, d) := (← get).imports.find? (fun (nm, d) => nm == name && match d with | .module _ => true | _ => false) then return some d
   return none
 
@@ -853,7 +861,7 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
             c.w.ownArgumentSpaces c.fi k (f.text segs[1]!)
           else none
         | _, _ => none
-      if d.any World.anyBuiltin then anyArgument x
+      if d.any World.anyBuiltin || d.any (fun d => World.someBuiltin (c.w.canonical d)) then anyArgument x
       else
         let spaces := own.getD (d.map c.w.argumentSpaces |>.getD #[])
         genericArguments x spaces

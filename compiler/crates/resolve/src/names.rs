@@ -78,6 +78,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Heap", "perm"),
     ("Globals", "perm"),
     (ANY.0, ANY.1),
+    (SOME.0, SOME.1),
 ];
 
 /// `mod.std.builtin`: a name, its module of `std`, and what it is.
@@ -121,10 +122,17 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     (ANY.0, ANY.1, Standing::TypeAndConstructor),
     // the class of closed types and values (`gen.any.closed`)
     ("Closed", "marker", Standing::Trait),
+    // the static trait value type former (`gen.some.type`): a type only;
+    // `Option`'s variant `Some` is in the namespace of values
+    (SOME.0, SOME.1, Standing::Type),
 ];
 
 /// The trait value type former and the module of `std` that declares it.
 pub const ANY: (&str, &str) = ("Any", "any");
+
+/// The static trait value type former and the module of `std` that
+/// declares it.
+pub const SOME: (&str, &str) = ("Some", "any");
 
 /// Provisional: a name the design places in a module of `std`, the module,
 /// and what it is.
