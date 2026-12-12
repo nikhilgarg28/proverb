@@ -150,3 +150,22 @@ Main merged in (CHANGELOG: both entries kept). The 15 litmus marks of
 the RFC's new cases are not recorded here: a design PR may not change
 `litmus_marks.txt` (pr-check), and design-only CI runs the base corpus;
 the build PR records them.
+
+### 2026-12-12, fresh review after the fixes
+
+A fresh-session review confirmed fixes 1, 3 and 5 and found that fix 2's
+three `as_ptr` impls overlap under `mod.method.clash` and
+`gen.impl.coherence`: nothing in the language separates a sized `T` from
+`str` or `[U]` by its head. Pending the owner's choice, `as_ptr` is
+defined only for `Static<str>` and `Static<[U]>`, whose heads are
+distinct; a sized value that C must see is a one-element slice. The
+alternative is an explicit sizedness marker (`T: ?Sized` style) with a
+coherence clause, a new language mechanism. Also fixed: the written
+model in `structural-written-model` and `Meters` used `Snap<u32>` where
+`Nat` is expected (`u32::model(..)`); `Meters` derives `PartialEq, Eq`;
+`read-without-permission` used `model(s)`, which source logic does not
+have; tuple cap in the RFC text; `Structural` called a trait, not a
+class, throughout; CHANGELOG on what `from_static` took; the rule on
+where a type parameter stands for an unsized type lists every position;
+the handle's own `get`/`as_ptr` shadow `T`'s; distinct statics are not
+proved to have distinct addresses.

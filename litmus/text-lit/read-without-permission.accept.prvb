@@ -3,7 +3,7 @@
 //~ rfc: 0052
 
 fn first(s: Static<[u8]>) -> u8
-    needs(@(model(s).len() > 0))
+    needs(@(s.len() > 0))
 {
     s.get()[0]
 }

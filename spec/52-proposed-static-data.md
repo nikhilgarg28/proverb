@@ -97,10 +97,12 @@ fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
 r[types.static]
 `Static<T>` is a handle to one value of type `T` that is in the compiled
 program: the value exists for the whole run, is never written and is
-never freed. `T` implements `Literal`. `T` may be `str` or `[U]`: the
-argument of `Static` and a mode are the only places an unsized type is
-written, and a type parameter stands for `str` or `[U]` only where it is
-used as the argument of `Static` and as the target of its `Deref`. The
+never freed. `T` implements `Literal`. `T` may be `str` or `[U]`: a
+type parameter stands for `str` or `[U]` only in the declaration of
+`Static` and in its own implementations and members, where it appears
+as the argument of `Static` or `StaticAt`, in a mode (`&T`), and as the
+target of `Deref`; nowhere else is a stored value of an unsized type
+formed. The
 handle is
 an address, and a length when `T` is `str` or `[U]`. It is `Copy` and
 `Literal`, and it is `Structural` when `T` is. Its model is the model of
@@ -117,7 +119,9 @@ That is what lets `Static<T>` meet the law of `Structural`. The address
 logic only through the `StaticAt` fact it comes with. The compiler may
 keep two values with the same representation once, so whether two
 handles formed from different expressions share an address is not
-specified. A cyclic structure cannot be built: the initializer of a
+specified, and nothing proves that two distinct statics or placed
+constants have different addresses (`core.dyn.static` gives each a
+block; a backend may still keep equal data once). A cyclic structure cannot be built: the initializer of a
 static does not name that static, directly or through other statics.
 
 ```
@@ -186,29 +190,28 @@ The value a `Static<T>` refers to is read with no permission, anywhere,
 for as long as the program runs. `get` yields its place, and the place
 does not borrow the handle. `Static<T>` implements `Deref`, so members of
 `T` that take `&self` are reached with a dot
-([ops.deref.dot](06-operations.md)). The place is never written:
+([ops.deref.dot](06-operations.md)); a member of the handle's own
+(`get`, `as_ptr`) is preferred, so a member of `T` with one of those
+names is reached as `h.get().m()`. The place is never written:
 `Static<T>` does not implement `DerefMut`, and an assignment through a
 handle is rejected as a write to a static is
 ([static.read](03-values-and-places.md)).
 
 `as_ptr` gives the address, for code that hands static data to C or
-builds its own type over it. It has three signatures: a `Ptr<T>` for a
-sized `T`, a `Ptr<U>` to the first element for `Static<[U]>` and a
-`Ptr<u8>` to the first byte for `Static<str>`. Each comes with the
-`StaticAt` fact ([text.static](15-text.md)). The first applies to no
-handle the other two do: its signature names `T` outside `Static`, where a
-type parameter never stands for `str` or `[U]` ([types.static](#the-type-static)),
-so `Ptr<str>` and `Ptr<[U]>` are never formed. Two
+builds its own type over it. It is defined for text and slices only:
+`Static<str>` gives a `Ptr<u8>` to the first byte and `Static<[U]>` a
+`Ptr<U>` to the first element, each with the `StaticAt` fact
+([text.static](15-text.md)). The two impls have distinct heads (`str`
+and `[U]` never unify), so they do not overlap. A handle to a sized
+value has no `as_ptr`: no generic signature can return a `Ptr` to an
+arbitrary `T` without forming `Ptr<str>`, and a sized value that C must
+see is a one-element slice. Two
 handles that compare equal may or may not give the same address.
 
 ```
 impl<T: Literal> Static<T> {
     fn get(self) -> (r: &T)
         gives(@(r === model!(self)));
-}
-impl<T: Literal> Static<T> {                // `T` sized: `Ptr<T>` names it outside `Static`
-    fn as_ptr(self) -> (p: Ptr<T>)
-        gives(@(StaticAt<T>(p.addr, model!(self))));
 }
 impl<U: Literal> Static<[U]> {
     fn as_ptr(self) -> (p: Ptr<U>)
