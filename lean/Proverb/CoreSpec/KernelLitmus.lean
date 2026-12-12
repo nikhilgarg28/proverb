@@ -745,9 +745,49 @@ def spendBody (other : S) : S :=
   .var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
     (.case (.copy (loc "c")) "h" [("true", none, sink), ("false", none, other)]))
 
+/-- `var r: bool; join j = return r in case c { true => r := sink(move o.0);
+jump j | false => <other>; jump j }`, after `unpack o`: `o` is left partly
+moved on the first path. -/
+def partBody (other : S) : S :=
+  let sink : S := .assign (loc "r")
+    (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "0"))] [] [] []) (.jump "j" [])
+  .unpack (loc "o") (.var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
+    (.case (.copy (loc "c")) "h" [("true", none, sink), ("false", none, other)])))
+
+/-- The same path moving `o.1` out instead. -/
+def moveSecond : S :=
+  .assign (loc "r") (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "1"))] [] [] [])
+    (.jump "j" [])
+
 /-- A place that is not plain may differ at a join only by being moved-out
-on every path (`values.open.join`). -/
+on every path, or partly moved in one shape on every path
+(`values.open.join`, `core.check.join`). -/
 def joinCases : List TraitCase := [
+  { name := "a local partly moved the same way on every path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [opt, .bool]),
+    body := partBody (.assign (loc "r")
+      (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "0"))] [] [] []) (.jump "j" [])),
+    expect := "ok" },
+  { name := "a local partly moved on one path and whole on another into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [opt, .bool]),
+    body := partBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "core.check.join" },
+  { name := "a local partly moved two ways into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [opt, opt]),
+    body := partBody moveSecond,
+    expect := "core.check.join" },
+  { name := "a local partly moved at a loop's continue",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [opt, .bool]),
+    body := .unpack (loc "o") (.var "r" .bool
+      (.loop "l" [] [] [] [] []
+        (.assign (loc "r") (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "0"))] [] [] [])
+          (.continue "l" []))
+        (.ret (.const (.bool true)) []))),
+    expect := "core.check.join" },
   { name := "a local moved on every path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig,
     body := spendBody (.assign (loc "r")

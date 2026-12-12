@@ -113,16 +113,16 @@ abbrev Chk := Except CoreError
 /-- The next fresh name, and for each jump to a join point being checked,
 the locals found to differ from the join point's and the locals moved-out
 there. -/
-structure Gen (Tm : Type) where
+structure Gen (Tm LT : Type) where
   next : Nat := 0
-  diffs : List (String × List String × List String) := []
+  diffs : List (String × List String × List String × List (String × Content Tm LT)) := []
   /-- Filling (`elab.hole`): holes and current values are resolved where
   they stand, and what each resolved to is listed by id. Otherwise a
   program holding one is rejected. -/
   filling : Bool := false
   fills : List (Nat × Tm) := []
 
-abbrev M (Tm : Type) := StateT (Gen Tm) Chk
+abbrev M (Tm LT : Type) := StateT (Gen Tm LT) Chk
 
 def need (b : Bool) (why : CoreError) : Chk Unit := if b then pure () else throw why
 
@@ -419,7 +419,7 @@ def unsignedWidth : CTy Tm LT → Option Nat
 /-- The current values the holes `hs` name, read where they stand: each
 `now i x` is the content of `x`, which must be whole (`logic.capture`).
 They are listed by id. -/
-def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm (List (Nat × Tm)) := do
+def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm LT (List (Nat × Tm)) := do
   let g ← get
   need (hs.isEmpty || g.filling)
     (err "core.syntax.terms" "a proof or a value is left for elaboration to fill in")
@@ -432,7 +432,7 @@ def nowsHere (S : State Tm LT) (hs : List (Nat × Option String)) : M Tm (List (
   pure vs
 
 /-- A type written in a statement, with its current values filled in. -/
-def tyHere (S : State Tm LT) (A : LT) : M Tm LT := do
+def tyHere (S : State Tm LT) (A : LT) : M Tm LT LT := do
   let vs ← nowsHere S (O.holesTy A)
   pure (O.fillTy vs A)
 
@@ -440,7 +440,7 @@ def tyHere (S : State Tm LT) (A : LT) : M Tm LT := do
 it is declared; a listed place's current value is its listed variable,
 which each arrival binds to the place's content there (`core.check.join`). -/
 def paramsHere (S : State Tm LT) (listed : List (String × String))
-    (ps : List (String × LT)) : M Tm (List (String × LT)) :=
+    (ps : List (String × LT)) : M Tm LT (List (String × LT)) :=
   ps.mapM fun (x, A) => do
     let hs := O.holesTy A
     let isListed (h : Nat × Option String) : Bool :=
@@ -457,7 +457,7 @@ def paramsHere (S : State Tm LT) (listed : List (String × String))
 /-- A term written where a term of type `A` is wanted, with its current
 values filled in and, when it is a hole, the proof found for it
 (`elab.hole`). Whether it checks is left to the caller. -/
-def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm Tm := do
+def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm LT Tm := do
   let vs ← nowsHere S (O.holes t)
   let t := O.fill vs t
   match O.hole? t with
@@ -474,7 +474,7 @@ def termHere (S : State Tm LT) (t : Tm) (A : LT) : M Tm Tm := do
 /-- `ApartFrom`: the proofs left after one use is set against the later
 ones. -/
 def apartFrom (S : State Tm LT) (a : RPlace Tm × Mode) :
-    List (RPlace Tm × Mode) → List Tm → M Tm (List Tm)
+    List (RPlace Tm × Mode) → List Tm → M Tm LT (List Tm)
   | [], us => pure us
   | b :: rest, us =>
     if a.2 == .shr && b.2 == .shr then apartFrom S a rest us
@@ -489,7 +489,7 @@ def apartFrom (S : State Tm LT) (a : RPlace Tm × Mode) :
       | _, _ => throw (err "core.check.apart" "two places overlap")
 
 /-- `ApartAll`. -/
-def apartAll (S : State Tm LT) : List (RPlace Tm × Mode) → List Tm → M Tm Unit
+def apartAll (S : State Tm LT) : List (RPlace Tm × Mode) → List Tm → M Tm LT Unit
   | [], [] => pure ()
   | [], _ :: _ => throw (err "core.check.apart" "a proof is given for no pair")
   | a :: rest, us => do
@@ -498,7 +498,7 @@ def apartAll (S : State Tm LT) : List (RPlace Tm × Mode) → List Tm → M Tm U
 
 mutual
 /-- `PlaceOk`. -/
-def place (S : State Tm LT) : Place Tm LT → M Tm (RPlace Tm × CTy Tm LT × Content Tm LT)
+def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT × Content Tm LT)
   | .loc x =>
     match S.lookup x with
     | some l => pure (⟨.loc x, []⟩, l.ty, l.content)
@@ -560,7 +560,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm (RPlace Tm × CTy Tm LT × Co
     pure (rp.push .any, U, c)
 
 /-- `OperandOk`. -/
-def operand (S : State Tm LT) : Operand Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT)
+def operand (S : State Tm LT) : Operand Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
   | .copy p => do
     let (rp, T, c) ← place S p
     let .whole t := c | throw (err "core.check.copy" "the place is not whole")
@@ -600,7 +600,7 @@ end
 
 /-- `OperandsOk`. -/
 def operands (S : State Tm LT) : List (Operand Tm LT) →
-    M Tm (List (CTy Tm LT) × List Tm × State Tm LT)
+    M Tm LT (List (CTy Tm LT) × List Tm × State Tm LT)
   | [] => pure ([], [], S)
   | o :: os => do
     let (T, t, S1) ← operand K D O S o
@@ -608,7 +608,7 @@ def operands (S : State Tm LT) : List (Operand Tm LT) →
     pure (T :: Ts, t :: ts, S2)
 
 /-- `OperandUses`. -/
-def operandUses (S : State Tm LT) : Operand Tm LT → M Tm (List (RPlace Tm × Mode))
+def operandUses (S : State Tm LT) : Operand Tm LT → M Tm LT (List (RPlace Tm × Mode))
   | .copy p => do
     let (rp, _, _) ← place K D O S p
     pure [(rp, .shr)]
@@ -620,7 +620,7 @@ def operandUses (S : State Tm LT) : Operand Tm LT → M Tm (List (RPlace Tm × M
 /-! ## Arguments -/
 
 /-- The next fresh name, checked to be unused in `S`. -/
-def fresh (S : State Tm LT) : M Tm String := do
+def fresh (S : State Tm LT) : M Tm LT String := do
   let g ← get
   let x := s!"%{g.next}"
   set { g with next := g.next + 1 }
@@ -628,7 +628,7 @@ def fresh (S : State Tm LT) : M Tm String := do
 
 /-- `ArgsOk`. -/
 def args (S : State Tm LT) : List (Arg Tm LT) → List (String × Mode × CTy Tm LT) → Inst Tm LT →
-    M Tm (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode))
+    M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode))
   | [], [], σ => pure (S, σ, [], [])
   | .val o :: as, (x, .val, P) :: ps, σ => do
     let u ← operandUses K D O S o
@@ -686,7 +686,7 @@ def permHeld (S : State Tm LT) (k : String) (exclusiveOnly : Bool) : Bool :=
 
 /-- `LArgsOk`. -/
 def largs (erased : Bool) (S : State Tm LT) : List (LArg Tm LT) → List (NeedsParam LT) → Inst Tm LT →
-    M Tm (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
+    M Tm LT (State Tm LT × Inst Tm LT × List (RPlace Tm × Tm) × List (RPlace Tm × Mode) ×
       List (String × Mode))
   | [], [], σ => pure (S, σ, [], [], [])
   | .term t :: as, q :: qs, σ => do
@@ -773,7 +773,7 @@ def noSig : Callee Tm LT → CoreError
 
 /-- A call's indices with their holes and current values filled in where
 the call stands (`elab.hole`), each at its parameter's type. -/
-def indicesHere (S : State Tm LT) (σ : Inst Tm LT) : List Tm → List (String × LT) → M Tm (List Tm)
+def indicesHere (S : State Tm LT) (σ : Inst Tm LT) : List Tm → List (String × LT) → M Tm LT (List Tm)
   | t :: ts, (y, A) :: ps => do
     let t ← termHere O S t (K.subst σ A)
     pure (t :: (← indicesHere S (σ.bind y t) ts ps))
@@ -782,7 +782,7 @@ def indicesHere (S : State Tm LT) (σ : Inst Tm LT) : List Tm → List (String �
 /-- `Passes`. -/
 def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : List (LArg Tm LT))
     (us : List Tm) :
-    M Tm (FnSig Tm LT × Inst Tm LT × State Tm LT × List (RPlace Tm × Tm) ×
+    M Tm LT (FnSig Tm LT × Inst Tm LT × State Tm LT × List (RPlace Tm × Tm) ×
       List (RPlace Tm × Mode) × List (String × Mode)) := do
   let some fs := D.sig f.callee | throw (noSig f.callee)
   let idx ← indicesHere K O S { types := (fs.typeParams.map TyParam.name).zip f.types, params := fs.typeParams } f.indices fs.generic
@@ -803,7 +803,7 @@ def passes (S : State Tm LT) (f : Target Tm LT) (as : List (Arg Tm LT)) (ls : Li
 
 /-- `JumpArgsOk`. -/
 def jumpArgs (S : State Tm LT) : Inst Tm LT → List (LArg Tm LT) → List (String × LT) →
-    M Tm (State Tm LT)
+    M Tm LT (State Tm LT)
   | _, [], [] => pure S
   | σ, .term t :: as, (y, A) :: ps => do
     need (!K.isPerm A) (err "core.check.join" s!"{y} is a permission and a term is passed")
@@ -849,47 +849,73 @@ def differing (listed : List (String × String)) (S base : State Tm LT) : Chk (L
     (err "core.check.join" "a local's type differs from that at the join point")
   pure ((mine.zip theirs).filterMap fun e => if e.1.2.content == e.2.2.content then none else some e.1.1)
 
-def recordDiffs (j : String) (d moved : List String) : M Tm Unit :=
-  modify fun g => { g with diffs := (j, d, moved) :: g.diffs }
+def recordDiffs (j : String) (d moved : List String) (partly : List (String × Content Tm LT)) :
+    M Tm LT Unit :=
+  modify fun g => { g with diffs := (j, d, moved, partly) :: g.diffs }
 
 /-- The jumps recorded for `j`, which are then forgotten. -/
-def takeJumps (j : String) : M Tm (List (List String × List String)) := do
+def takeJumps (j : String) :
+    M Tm LT (List (List String × List String × List (String × Content Tm LT))) := do
   let g ← get
   set { g with diffs := g.diffs.filter (·.1 != j) }
   pure ((g.diffs.filter (·.1 == j)).map Prod.snd)
 
 /-- Put back the jumps of an enclosing join point of the same name. -/
-def putJumps (j : String) (es : List (List String × List String)) : M Tm Unit :=
+def putJumps (j : String) (es : List (List String × List String × List (String × Content Tm LT))) :
+    M Tm LT Unit :=
   modify fun g => { g with diffs := es.reverse.map (fun e => (j, e)) ++ g.diffs }
 
-/-- The locals that differ at some jump to `j`, and those moved-out at every
-jump to it, which are then forgotten. -/
-def takeDiffs (j : String) : M Tm (List String × List String) := do
+/-- The locals that differ at some jump to `j` and do not keep one shape
+there, those moved-out at every jump to it, and those partly moved in one
+shape at every jump, with the shape; the jumps are then forgotten. -/
+def takeDiffs (j : String) :
+    M Tm LT (List String × List String × List (String × Content Tm LT)) := do
   let es ← takeJumps j
   let d := (es.flatMap Prod.fst).eraseDups
-  pure (d, d.filter fun x => es.all fun e => e.2.contains x)
+  let moved := d.filter fun x => es.all fun e => e.2.1.contains x
+  let shaped := d.filterMap fun x =>
+    match es.head? with
+    | none => none
+    | some e0 =>
+      match e0.2.2.lookup x with
+      | none => none
+      | some c =>
+        if es.all (fun e => match e.2.2.lookup x with
+            | some c' => c'.sameShape c
+            | none => false) then some (x, c) else none
+  pure (d.filter (fun x => !(shaped.map Prod.fst).contains x), moved, shaped)
 
 /-- `Arrives`, with the unavailable locals computed: every unlisted local
 that differs from the join point's must be one that may merge as
 unavailable, and is recorded for the join point `j`. -/
 def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LArg Tm LT)) :
-    M Tm Unit := do
+    M Tm LT Unit := do
   let σ ← listedWhole S sig.listed {}
   let S2 ← jumpArgs K O S σ as sig.params
   need (noLinear K S2) (err "core.check.return" "a linear permission is left in L at a jump")
   let d ← differing sig.listed S sig.base
   let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
-  need (d.all fun x => mergeable O sig.base x || moved.contains x)
-    (err "core.check.join" "a place differs from its state at the join point and is neither moved-out nor a plain unborrowed local")
+  let partly := (S.locals.filter fun e => d.contains e.1 && e.2.content.partlyMoved).map
+    fun e => (e.1, e.2.content)
+  need (d.all fun x => mergeable O sig.base x || moved.contains x || (partly.lookup x).isSome)
+    (err "core.check.join" "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
   need (lentPerms S2 == lentPerms sig.base)
     (err "core.check.join" "a lent permission differs from its state at the join point")
-  recordDiffs j d moved
+  recordDiffs j d moved partly
 
 /-- `Enters`. -/
 def enters (base : State Tm LT) (listed : List (String × String)) (params : List (String × LT))
-    (unavailable moved : List String) : Chk (State Tm LT) := do
-  let names := listed.map Prod.snd ++ params.map Prod.fst
+    (unavailable moved : List String) (shaped : List (String × Content Tm LT) := []) :
+    Chk (State Tm LT) := do
+  let leafName := fun (x : String) (p : List String) => x ++ "." ++ ".".intercalate p
+  let shaped := shaped.map fun e => (e.1, e.2.renameLeaves (fun p => K.var (leafName e.1 p)) [])
+  let shapeVars := shaped.flatMap fun e =>
+    (e.2.wholePaths .bool []).map fun pT => (leafName e.1 pT.1, K.snap pT.2)
+  need (shaped.all fun e => e.2.partlyMoved && e.1 ∉ listed.map Prod.fst && e.1 ∉ unavailable &&
+      (base.lookup e.1).isSome)
+    (err "core.check.join" "a local partly moved at the jumps is listed, unavailable or not in scope")
+  let names := listed.map Prod.snd ++ shapeVars.map Prod.fst ++ params.map Prod.fst
   need (decide names.Nodup) (err "core.check.join" "a variable or parameter of the join point is repeated")
   need (names.all fun v => decide (v ∉ base.names)) (err "core.check.join" "a variable of the join point is not fresh")
   let typed ← listed.mapM fun xv =>
@@ -902,19 +928,22 @@ def enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
     { locals := base.locals.map (fun e =>
         match listed.lookup e.1 with
         | some v => (e.1, { e.2 with content := .whole (K.var v) })
-        | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
+        | none =>
+          match shaped.lookup e.1 with
+          | some c => (e.1, { e.2 with content := c })
+          | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
       holds := base.holds
-      logic := base.logic ++ typed ++
+      logic := base.logic ++ typed ++ shapeVars ++
         params.map (fun q => (q.1, if K.isPerm q.2 then K.permSnap q.2 else q.2))
       perms := lentPerms base ++
         (params.filter fun q => K.isPerm q.2).map (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
       known := base.known.filter fun e =>
         match e.1.root with
-        | .loc x => x ∉ listed.map Prod.fst
+        | .loc x => x ∉ listed.map Prod.fst ++ shaped.map Prod.fst
         | .stat _ => true
       payloads := base.payloads.filter fun e =>
         match e.1.root with
-        | .loc x => x ∉ listed.map Prod.fst
+        | .loc x => x ∉ listed.map Prod.fst ++ shaped.map Prod.fst
         | .stat _ => true
       opened := base.opened
       openParams := base.openParams
@@ -942,7 +971,7 @@ def logicWitnessOk (S : State Tm LT) (t : Tm) : Bool :=
 /-! ## Right-hand sides -/
 
 /-- `RValOk`. -/
-def rval (S : State Tm LT) : RVal Tm LT → M Tm (CTy Tm LT × Tm × State Tm LT)
+def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
   | .use o => operand K D O S o
   | .call f as ls binds us => do
     let some fs := D.sig f.callee | throw (noSig f.callee)
@@ -1088,7 +1117,7 @@ def releases (S : State Tm LT) (x : String) (zs : List String) : Chk (State Tm L
   | _, _ => throw (err "core.check.release" "malformed hold")
 
 /-- Fresh names for the `final` entries a hold binds at its release. -/
-def freshNames (S : State Tm LT) : Nat → M Tm (List String)
+def freshNames (S : State Tm LT) : Nat → M Tm LT (List String)
   | 0 => pure []
   | n + 1 => do
     let x ← fresh S
@@ -1114,7 +1143,7 @@ termination_by sizeOf c
 
 /-- `Unwinds.close`: the open trait value at `p` is closed as `pack` closes
 it, when its payload is whole and no hold is on it. -/
-def closeOpen? (S : State Tm LT) (p : Place Tm LT) : M Tm (Option (State Tm LT)) := do
+def closeOpen? (S : State Tm LT) (p : Place Tm LT) : M Tm LT (Option (State Tm LT)) := do
   let (rp, T, c) ← place K D O S p
   match c with
   | .anyOpen m t _ (.whole _) =>
@@ -1128,7 +1157,7 @@ def closeOpen? (S : State Tm LT) (p : Place Tm LT) : M Tm (Option (State Tm LT))
 
 /-- Every open trait value that may be closed now is closed; closing one may
 make the place it is in closable. `fuel` is the number of open places. -/
-def closeOpens (S : State Tm LT) : Nat → M Tm (State Tm LT)
+def closeOpens (S : State Tm LT) : Nat → M Tm LT (State Tm LT)
   | 0 => pure S
   | fuel + 1 => do
     let ps := S.locals.flatMap fun e => anyOpens e.2.content (.loc e.1)
@@ -1144,7 +1173,7 @@ def openCount (S : State Tm LT) : Nat :=
 
 /-- `Unwinds`: every hold in force is released, innermost first, and each
 trait value place left open is closed as soon as it may be. -/
-def unwinds (S : State Tm LT) : M Tm (State Tm LT) := do
+def unwinds (S : State Tm LT) : M Tm LT (State Tm LT) := do
   let S ← closeOpens K D O S (openCount S)
   S.holds.reverse.foldlM (init := S) fun S h => do
     let zs ←
@@ -1181,7 +1210,7 @@ def rooted (sig : FnSig Tm LT) (S : State Tm LT) : Nat → RPlace Tm → Bool �
 
 /-- `Yields`. -/
 def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (Bool × CTy Tm LT) →
-    M Tm (List Tm × List (RPlace Tm × Bool) × List String)
+    M Tm LT (List Tm × List (RPlace Tm × Bool) × List String)
   | [], [] => pure ([], [], [])
   | p :: ps, (ex, U) :: cs => do
     let (rp, T, c) ← place K D O S p
@@ -1238,20 +1267,20 @@ def dropSelf (sig : FnSig Tm LT) (S : State Tm LT) : Bool :=
 /-- The end of a function: what `return` and `return places` share
 (`core.check.return`). -/
 def leaves (sig : FnSig Tm LT) (S : State Tm LT) (σ0 : Inst Tm LT) (gs : List (LArg Tm LT)) :
-    M Tm Unit := do
+    M Tm LT Unit := do
   let σ ← listedWhole S (mutParams sig) { terms := permFinals S }
   let S2 ← jumpArgs K O S { σ with terms := σ0.terms ++ σ.terms } gs sig.gives
   need (noLinear K S2) (err "core.check.return" "a linear permission is left in L")
 
 /-- Check the rest of a statement's chain, locating its errors
 (`CoreError.next`). -/
-def inRest (m : M Tm Unit) : M Tm Unit := tryCatch m fun e => throw e.here.next
+def inRest (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => throw e.here.next
 
 /-- Check child `i` of a statement, locating its errors (`CoreError.child`). -/
-def inChild (i : Nat) (m : M Tm Unit) : M Tm Unit := tryCatch m fun e => throw (e.here.child i)
+def inChild (i : Nat) (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => throw (e.here.child i)
 
 /-- `Checks`. -/
-def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm LT → M Tm Unit
+def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm LT → M Tm LT Unit
   | .var x T s => do
     need (decide (x ∉ S.names)) (err "core.syntax.statements" s!"the name {x} is not fresh")
     need (!T.unsized) (err "core.ctx.unsized" "a local of an unsized type")
@@ -1492,9 +1521,9 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let outer ← takeJumps j
     let params ← paramsHere O S listed params
     inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
-    let (U, moved) ← takeDiffs j
+    let (U, moved, shaped) ← takeDiffs j
     putJumps j outer
-    let Sb ← enters K O S listed params U moved
+    let Sb ← enters K O S listed params U moved shaped
     inChild 0 <| checkStmt sig J Sb body
   | .jump j as => do
     let some js := J.lookup j | throw (err "core.check.join" s!"no join point {j}")
@@ -1518,10 +1547,16 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         -- every arrival at the head that is not moved-out before it.
         let Sb ← enters K O S listed params U []
         inChild 0 <| checkStmt sig ((l, head) :: (l ++ ".exit", exit) :: J) Sb body
-        let (d, _) ← takeDiffs l
+        -- the head takes no shapes either: a partly moved local merges as
+        -- unavailable there (`core.check.loop`)
+        let (d0, _, sh) ← takeDiffs l
+        let d := d0 ++ sh.map Prod.fst
         if d.all (U.contains ·) then stable := true else U := (U ++ d).eraseDups
     need stable (err "core.check.loop" "the locals unavailable at the loop head do not settle")
-    let (Ue, movedE) ← takeDiffs (l ++ ".exit")
+    let (Ue0, movedE, shapedE) ← takeDiffs (l ++ ".exit")
+    -- a loop's exit takes no shapes: a partly moved local there merges as
+    -- the plain rule says (`core.check.loop`)
+    let Ue := Ue0 ++ shapedE.map Prod.fst
     putJumps l outerHead
     putJumps (l ++ ".exit") outerExit
     let Sa ← enters K O S exitListed exitParams Ue movedE
