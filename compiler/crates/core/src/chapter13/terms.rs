@@ -950,6 +950,51 @@ pub fn constants(st: &Store, t: TmId) -> std::collections::BTreeSet<String> {
 
 thread_local! {
     static SERDE_STORE: std::cell::RefCell<Option<Store>> = const { std::cell::RefCell::new(None) };
+    /// Set inside [`with_ids`].
+    static SERDE_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with `st` lent as [`with_store`] does, but a term or shape id
+/// reads and writes itself as its number in `st`, and every field is
+/// written, empty ones too: the stored form of a program over a stored
+/// store (a library's file), in a format that is not self-describing. An
+/// id read back must name a node of its sort in `st`.
+pub fn with_ids<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SERDE_IDS.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(SERDE_IDS.with(|c| c.replace(true)));
+    with_store(st, f)
+}
+
+/// Whether ids are read and written as numbers ([`with_ids`]).
+pub fn as_ids() -> bool {
+    SERDE_IDS.with(|c| c.get())
+}
+
+/// Whether a `false` field may be left out when written: only in the
+/// tree form ([`with_ids`] writes every field).
+pub fn omit_false(b: &bool) -> bool {
+    !*b && !as_ids()
+}
+
+/// Whether an empty list may be left out when written, as [`omit_false`].
+pub fn omit_empty<T>(v: &[T]) -> bool {
+    v.is_empty() && !as_ids()
+}
+
+/// The id numbered `n` in the lent store, if it names a node of `sort`.
+fn stored_id(n: u32, sort: proverb_store::terms::Sort) -> Result<Id, String> {
+    lent(|st| {
+        if n < st.len() && proverb_store::terms::sort(st.node(Id(n)).tag) == Some(sort) {
+            Ok(Id(n))
+        } else {
+            Err(format!("{n} is not a stored {sort:?} id"))
+        }
+    })
 }
 
 /// Runs `f` with `st` lent to the reading and writing of term ids: the
@@ -982,12 +1027,21 @@ fn lent<R>(f: impl FnOnce(&mut Store) -> R) -> R {
 
 impl serde::Serialize for TmId {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        if as_ids() {
+            return ser.serialize_u32(self.0.0);
+        }
         lent(|st| unfold(st, *self)).serialize(ser)
     }
 }
 
 impl<'de> serde::Deserialize<'de> for TmId {
     fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<TmId, D::Error> {
+        if as_ids() {
+            let n = u32::deserialize(de)?;
+            return stored_id(n, proverb_store::terms::Sort::Term)
+                .map(TmId)
+                .map_err(serde::de::Error::custom);
+        }
         let t = Tm::deserialize(de)?;
         lent(|st| intern(st, &t)).map_err(serde::de::Error::custom)
     }
@@ -995,12 +1049,21 @@ impl<'de> serde::Deserialize<'de> for TmId {
 
 impl serde::Serialize for ShapeId {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        if as_ids() {
+            return ser.serialize_u32(self.0.0);
+        }
         lent(|st| unfold_shape(st, *self)).serialize(ser)
     }
 }
 
 impl<'de> serde::Deserialize<'de> for ShapeId {
     fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<ShapeId, D::Error> {
+        if as_ids() {
+            let n = u32::deserialize(de)?;
+            return stored_id(n, proverb_store::terms::Sort::Shape)
+                .map(ShapeId)
+                .map_err(serde::de::Error::custom);
+        }
         let sh = Shape::deserialize(de)?;
         lent(|st| intern_shape(st, &sh)).map_err(serde::de::Error::custom)
     }

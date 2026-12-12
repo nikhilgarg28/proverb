@@ -700,14 +700,15 @@ name = "proverb-sysroot"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "postcard",
  "proverb-core",
  "proverb-elab",
  "proverb-resolve",
  "proverb-store",
  "proverb-target",
  "proverb-types",
- "rmp-serde",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
