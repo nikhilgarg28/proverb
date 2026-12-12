@@ -3,8 +3,9 @@
 //!
 //! An array's snapshot is its list with the proof that its length is the
 //! array's, so a goal that names `len(model(b))` for an array `b` of `n`
-//! elements is the goal at `n`. Elaboration owes the search the goal at
-//! `n`, and builds the proof that the two lengths are one itself: the
+//! elements is the goal at `n`: a fact search has built in, as it has an
+//! integer's range. Search solves the goal at `n`, and builds the proof
+//! that the two lengths are one itself: the
 //! array's snapshot's own proof, and, where the model maps each element to
 //! its model, that mapping keeps a list's length, by the list's recursor.
 //! The kernel checks both; no lemma is assumed.
