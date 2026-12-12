@@ -1,5 +1,4 @@
-trees: 2038
-3: a call this stage did not resolve to a function
-2: a type parameter out of place
+trees: 2039
+4: a call this stage did not resolve to a function
 1: a proof given to `prove!`
 1: a type this stage does not check yet
