@@ -174,7 +174,7 @@ impl<'a> Emit<'a> {
             indices.push(t::TermId(self.terms.len() as u32));
             self.terms.push(term);
         }
-        let path = self.path("std::perm::Deed".to_string());
+        let path = self.lang_path("deed");
         Ok(self.intern(t::Ty::Adt {
             path,
             args: vec![charter],

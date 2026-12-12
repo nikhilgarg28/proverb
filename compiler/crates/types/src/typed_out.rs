@@ -357,6 +357,8 @@ struct Emit<'a> {
     view: View<'a>,
     paths: Vec<String>,
     path_index: HashMap<String, u32>,
+    /// The language items among `paths` (`TypedDecl.langs`).
+    langs: Vec<(t::PathId, String)>,
     tys: Vec<t::Ty>,
     ty_index: HashMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
@@ -476,6 +478,7 @@ impl<'a> Emit<'a> {
             },
             paths: Vec::new(),
             path_index: HashMap::new(),
+            langs: Vec::new(),
             tys: Vec::new(),
             ty_index: HashMap::new(),
             terms: Vec::new(),
@@ -498,6 +501,7 @@ impl<'a> Emit<'a> {
         let lang = self.lang_item(decl);
         t::TypedDecl {
             lang,
+            langs: self.langs,
             path,
             paths: self.paths,
             file: file.0,
@@ -509,6 +513,21 @@ impl<'a> Emit<'a> {
     }
 
     // ---- tables ------------------------------------------------------
+
+    /// The path of std's language item `name`, recorded as that item
+    /// (`TypedDecl.langs`).
+    fn lang_path(&mut self, name: &str) -> t::PathId {
+        let world = &self.resolved.world;
+        let p = match world.lang_item(name) {
+            Some(id) => item_path(self.resolved, id),
+            None => format!("<language item {name}>"),
+        };
+        let path = self.path(p);
+        if !self.langs.iter().any(|(q, _)| *q == path) {
+            self.langs.push((path, name.to_string()));
+        }
+        path
+    }
 
     fn path(&mut self, p: String) -> t::PathId {
         if let Some(&i) = self.path_index.get(&p) {
@@ -727,7 +746,7 @@ impl<'a> Emit<'a> {
             Kind::Std(Std::Deed, l) => {
                 let charter = self.view.list(l)[0];
                 t::Ty::Adt {
-                    path: self.path("std::perm::Deed".to_string()),
+                    path: self.lang_path("deed"),
                     args: vec![self.ty_in(at, charter, args)?],
                     indices: Vec::new(),
                 }
