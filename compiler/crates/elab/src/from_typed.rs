@@ -5480,9 +5480,10 @@ impl<'a> Body<'a> {
             // (`gen.trait.contract.restate`), which is what proofs see
             let w0 = self.fresh("within");
             let start = c::tree::apps(start, vec![at_origin()]);
-            let stated = self.tys.call_result("", &start).unwrap_or_else(|| {
-                c::tree::apps(within.clone(), vec![at_origin(), at_origin()])
-            });
+            let stated = self
+                .tys
+                .call_result("", &start)
+                .unwrap_or_else(|| c::tree::apps(within.clone(), vec![at_origin(), at_origin()]));
             self.let_fact(w0.clone(), &stated, &start);
             // the iterator's value at the loop's head, which each pass
             // steps from
