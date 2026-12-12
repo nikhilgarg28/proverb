@@ -9,9 +9,6 @@
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub fn bad(set: &Set<u32>) {\n    using<(j, k)> set.lend() as r { }\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "the key binder has 2 parts but the key has 1"

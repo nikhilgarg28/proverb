@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub fn ok(xs: &Vec<u32>, ys: &Vec<u32>) -> usize {\n    using (xs.lend(), ys.lend()) as (a, b) {\n        let pair = (a, b);\n        pair.0.len() + pair.1.len()\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
   }
 }

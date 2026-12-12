@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub fn count(xs: &Vec<u32>) -> u32 {\n    let mut n = 0u32;\n    loop {\n        using xs.lend() as r {\n            if r.len() == 0 { break; }\n            n = n + 1;\n            if n == 3 { break; }\n        }\n    }\n    n\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
   }
 }

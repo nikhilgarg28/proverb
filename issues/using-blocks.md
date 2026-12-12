@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** the owner’s acceptance of RFC 0030 on 2026-12-09, recorded on PR #134
 - **Blocks:** RFC 0030; the compiler foundations task's generic scope work
-- **Rules:** `ops.using`, `ops.using.as`, `ops.using.head`, `ops.using.key`, `ops.using.only`, `ops.using.token`, `ops.using.order`, `ops.using.block`, `ops.using.pattern`, `gen.scope.tuple`, `core.check.enter.tuple`, `perm.tuple`, `ops.for.lend`, `life.lend`, `elab.table`
+- **Rules:** `ops.using`, `ops.using.as`, `ops.using.head`, `ops.using.key`, `ops.using.only`, `ops.using.deed`, `ops.using.order`, `ops.using.block`, `ops.using.pattern`, `gen.scope.tuple`, `core.check.enter.tuple`, `perm.tuple`, `ops.for.lend`, `life.lend`, `elab.table`
 
 ## Question
 
