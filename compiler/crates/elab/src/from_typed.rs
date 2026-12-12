@@ -2411,6 +2411,18 @@ fn local_names(f: &t::FnDecl) -> Vec<String> {
 // ---------------------------------------------------------------------------
 // Types and signatures
 
+/// What logic reads an element an alias is bound to as
+/// ([`Body::note_element`]).
+#[derive(Clone)]
+struct Element {
+    /// the snapshot type of the sequence's elements
+    snapshot: c::TmTree,
+    /// an array's length; `None` for a slice
+    len: Option<c::TmTree>,
+    /// the model of the frozen index, its current value numbered 0
+    i: c::TmTree,
+}
+
 #[derive(Clone, Copy)]
 struct Types<'a> {
     env: &'a Env,
@@ -3653,6 +3665,13 @@ struct Body<'a> {
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
+    /// Temporaries an alias's place reads (a frozen index): they live to
+    /// the end of the block, as the alias does, not to the end of the
+    /// statement.
+    alias_temps: BTreeSet<String>,
+    /// Each element place an alias was bound to, by its sequence's place
+    /// and its frozen index: what logic reads the alias as.
+    elements: Vec<(c::Place, c::Operand, Element)>,
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
@@ -3818,6 +3837,8 @@ impl<'a> Body<'a> {
             drop_self,
             next_id: 0,
             aliases: BTreeMap::new(),
+            alias_temps: BTreeSet::new(),
+            elements: vec![],
             gives: f.gives.len(),
             result_gives,
             result_temp: None,
@@ -4132,6 +4153,177 @@ impl<'a> Body<'a> {
             self.seg.written.insert(x);
         }
         self.push(Frame::Assign { p, r });
+    }
+
+    /// `p` with the index of its outermost element step read into a fresh
+    /// local of type `ty`, when it is not a constant.
+    fn frozen_index(&mut self, p: c::Place, ty: c::Ty) -> c::Place {
+        match p {
+            c::Place::Elem { p, index, proof } if !matches!(*index, c::Operand::Const { .. }) => {
+                let x = self.temp(ty);
+                self.alias_temps.insert(x.clone());
+                self.write(c::Place::Loc { x: x.clone() }, c::RVal::Use { o: *index });
+                c::Place::Elem {
+                    p,
+                    index: Box::new(c::Operand::Copy {
+                        p: c::Place::Loc { x },
+                    }),
+                    proof,
+                }
+            }
+            p => p,
+        }
+    }
+
+    /// `p` with a new hole for the bound of each element step: a place
+    /// bound by reference is used again where other facts hold.
+    fn fresh_bounds(&mut self, p: c::Place) -> c::Place {
+        match p {
+            c::Place::Elem { p, index, .. } => {
+                let p = self.fresh_bounds(*p);
+                let id = self.next_id;
+                self.next_id += 1;
+                c::Place::Elem {
+                    p: Box::new(p),
+                    index,
+                    proof: self.id(&c::TmTree::Hole { id }),
+                }
+            }
+            c::Place::Field { p, f } => c::Place::Field {
+                p: Box::new(self.fresh_bounds(*p)),
+                f,
+            },
+            c::Place::Payload { p, variant } => c::Place::Payload {
+                p: Box::new(self.fresh_bounds(*p)),
+                variant,
+            },
+            p => p,
+        }
+    }
+
+    /// Record what logic reads an element place `p` of `e` as, where an
+    /// alias is bound to it: its sequence's element snapshot type, its
+    /// length where it is an array's, and its index's model.
+    fn note_element(&mut self, e: &t::Expr, p: &c::Place) -> R<()> {
+        use t::ExprKind as K;
+        let (K::Index { base, index, .. }, c::Place::Elem { p, index: at, .. }) = (&e.kind, p)
+        else {
+            return Ok(());
+        };
+        let (elem, len) = match self.tys.d.ty(base.ty) {
+            t::Ty::Array { elem, len } => (*elem, Some(logic::len_tm(len))),
+            t::Ty::Slice(elem) => (*elem, None),
+            _ => return Ok(()),
+        };
+        let snapshot = self.tys.snapshot_type(e.node, elem)?;
+        let i = match &**at {
+            c::Operand::Copy {
+                p: c::Place::Loc { x },
+            } => self.tys.model_of(
+                index.node,
+                index.ty,
+                c::TmTree::Now {
+                    id: 0,
+                    x: x.clone(),
+                },
+            )?,
+            _ => self.tys.term(
+                index,
+                &mut logic::Scope::in_body(&self.contract, &self.names, 0),
+            )?,
+        };
+        self.elements
+            .push(((**p).clone(), (**at).clone(), Element { snapshot, len, i }));
+        Ok(())
+    }
+
+    /// The snapshot logic reads the alias of place `p` as, its current
+    /// values and the bounds of its elements numbered anew: `None` where
+    /// `p` is not a path logic follows.
+    fn place_snapshot(&mut self, p: &c::Place) -> Option<c::TmTree> {
+        match p {
+            // a `&mut` parameter's snapshot is its referent's
+            c::Place::Loc { x } => {
+                let id = self.next_id;
+                self.next_id += 1;
+                Some(c::TmTree::Now { id, x: x.clone() })
+            }
+            c::Place::Field { p, f } => Some(c::TmTree::Field {
+                t: Box::new(self.place_snapshot(p)?),
+                f: f.clone(),
+            }),
+            c::Place::Elem { p, index, .. } => {
+                let Element { snapshot, len, i } = self
+                    .elements
+                    .iter()
+                    .find(|(q, j, _)| q == &**p && j == &**index)
+                    .map(|(_, _, e)| e.clone())?;
+                let base = self.place_snapshot(p)?;
+                let mut ids = BTreeMap::new();
+                let i = self.renumber_now(&i, &mut ids);
+                let id = self.next_id;
+                self.next_id += 1;
+                let hole = |goal: c::TmTree| c::TmTree::LetE {
+                    ty: Box::new(goal),
+                    value: Box::new(c::TmTree::Hole { id }),
+                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                };
+                // as Core reads an element (`Kernel::elem`): an array's
+                // bound is its type's length, which its proof equates
+                // with its list's
+                let (xs, h) = match len {
+                    Some(n) => {
+                        let xs = proverb_core::chapter13::tree::array_list(
+                            snapshot.clone(),
+                            n.clone(),
+                            base.clone(),
+                        );
+                        let pf = proverb_core::chapter13::tree::apps(
+                            proverb_core::chapter13::tree::c("PSigma.snd", &[1, 0]),
+                            [
+                                proverb_core::chapter13::tree::list_ty(snapshot.clone()),
+                                proverb_core::chapter13::tree::array_range(
+                                    snapshot.clone(),
+                                    n.clone(),
+                                ),
+                                base,
+                            ],
+                        );
+                        let h = hole(proverb_core::chapter13::tree::nat_lt(i.clone(), n.clone()));
+                        let h = proverb_core::chapter13::tree::apps(
+                            proverb_core::chapter13::tree::c("List.index_lt", &[]),
+                            [snapshot.clone(), xs.clone(), i.clone(), n, h, pf],
+                        );
+                        (xs, h)
+                    }
+                    None => {
+                        let xs = proverb_core::chapter13::tree::slice_list(snapshot.clone(), base);
+                        let len =
+                            proverb_core::chapter13::tree::list_len(snapshot.clone(), xs.clone());
+                        (
+                            xs.clone(),
+                            hole(proverb_core::chapter13::tree::nat_lt(i.clone(), len)),
+                        )
+                    }
+                };
+                Some(proverb_core::chapter13::tree::apps(
+                    proverb_core::chapter13::tree::c("List.get", &[]),
+                    [snapshot, xs, i, h],
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// What each alias reads as in logic in the body: its place's
+    /// snapshot ([`logic::Scope::parts`]).
+    fn alias_parts(&mut self) -> Vec<(t::LocalId, c::TmTree)> {
+        let aliases: Vec<(t::LocalId, c::Place)> =
+            self.aliases.iter().map(|(x, p)| (*x, p.clone())).collect();
+        aliases
+            .iter()
+            .filter_map(|(x, p)| Some((*x, self.place_snapshot(p)?)))
+            .collect()
     }
 
     fn write_at(&mut self, at: t::NodeId, p: c::Place, r: c::RVal) {
@@ -4672,7 +4864,7 @@ impl<'a> Body<'a> {
     fn end_temps(&mut self, depth: usize) -> R<()> {
         let xs: Vec<String> = self.seg.flow.scope[depth..]
             .iter()
-            .filter(|x| is_temp(x))
+            .filter(|x| is_temp(x) && !self.alias_temps.contains(*x))
             .cloned()
             .collect();
         for x in xs.iter().rev() {
@@ -5982,8 +6174,9 @@ impl<'a> Body<'a> {
             } if self.tys.env.accessors.contains(&self.tys.path(callee.item)) => {
                 self.hold_call(e, callee, args, needs)
             }
-            K::Local(l) => Ok(match self.aliases.get(l) {
-                Some(p) => p.clone(),
+            K::Local(l) => Ok(match self.aliases.get(l).cloned() {
+                // each use of an alias of an element proves its bound anew
+                Some(p) => self.fresh_bounds(p),
                 None => c::Place::Loc { x: self.local(*l) },
             }),
             K::Static(p) => Ok(c::Place::Stat {
@@ -6116,7 +6309,9 @@ impl<'a> Body<'a> {
             .iter()
             .filter(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
         for (a, pattern) in proofs.zip(props) {
+            let parts = self.alias_parts();
             let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+            s.parts = parts;
             let (given, _) = self.tys.entry_type(a.node, a.ty, &mut s)?;
             self.next_id = s.next_id.unwrap_or(self.next_id);
             if let logic::Entry::Ty(r#type) = given {
@@ -6385,7 +6580,9 @@ impl<'a> Body<'a> {
     /// Each `Nat` quotient it writes gives its facts, which join `L` here,
     /// before the term's use (see [`logic::quotients`]).
     fn logic_term(&mut self, e: &t::Expr) -> R<c::TmTree> {
+        let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        s.parts = parts;
         let t = self.tys.term(e, &mut s)?;
         self.next_id = s.next_id.unwrap_or(self.next_id);
         for (a, m) in logic::quotients(&t) {
@@ -6904,6 +7101,18 @@ impl<'a> Body<'a> {
             }
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
                 (self.place(scrutinee)?, false)
+            }
+            // an element: its index is read once, where it is matched or
+            // bound, so a later write to the index's local does not move a
+            // binding by reference (`values.alias`)
+            K::Index {
+                index, via: None, ..
+            } => {
+                let place = self.place(scrutinee)?;
+                let ty = self.ty(index)?;
+                let place = self.frozen_index(place, ty);
+                self.note_element(scrutinee, &place)?;
+                (place, false)
             }
             K::Use {
                 mode: t::UseMode::Copy,
