@@ -2421,7 +2421,7 @@ impl Types<'_> {
     }
 
     /// The model of `at`, the snapshot of a value of `ty` (`logic.model`).
-    fn model_of(&self, node: t::NodeId, ty: t::TyId, at: c::TmTree) -> R<c::TmTree> {
+    pub(super) fn model_of(&self, node: t::NodeId, ty: t::TyId, at: c::TmTree) -> R<c::TmTree> {
         Ok(match self.d.ty(ty) {
             t::Ty::Int(i) => {
                 let (width, signed) = self.int(*i);
@@ -4334,7 +4334,7 @@ impl Types<'_> {
 }
 
 /// An array's length as a term (`Kernel.lenTm`).
-fn len_tm(len: &t::LenKey) -> c::TmTree {
+pub(super) fn len_tm(len: &t::LenKey) -> c::TmTree {
     match len {
         t::LenKey::Lit(n) => t_::nat(u128::from(*n)),
         t::LenKey::Param(x) => c::TmTree::Var { x: x.clone() },
