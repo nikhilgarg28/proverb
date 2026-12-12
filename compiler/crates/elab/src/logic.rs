@@ -222,7 +222,7 @@ pub(super) fn capture_builtin(
         return None;
     };
     let name = proverb_resolve::names::BUILTIN[id as usize].0;
-    matches!(name, "model" | "final").then_some(name)
+    matches!(name, "final").then_some(name)
 }
 
 /// Bang forms have their own syntax identity; ordinary calls may resolve
@@ -260,34 +260,8 @@ pub(super) fn final_operand(expression: Node<'_>) -> Result<Node<'_>> {
     }
 }
 
-pub(super) fn model_argument(call: Node<'_>) -> Result<Node<'_>> {
-    let mut arg = if call.kind() == K::ModelExpr {
-        one(call)?
-    } else {
-        let args = call.child(K::Args).map(children).unwrap_or_default();
-        let &[arg] = args.as_slice() else {
-            return Err(Box::new(Diagnostic::new(
-                proverb_types::codes::WRONG_COUNT,
-                "`model` takes one place",
-                call.span(),
-                format!("{} arguments supplied", args.len()),
-            )));
-        };
-        let target = call
-            .children()
-            .find(|n| !n.is_token() && n.kind() != K::Args)
-            .ok_or_else(|| unsupported(call, "this model capture"))?;
-        if target
-            .children()
-            .any(|seg| seg.child(K::GenericArgs).is_some() || seg.child(K::ValueArgs).is_some())
-        {
-            return Err(unsupported(
-                target,
-                "explicit type or index arguments to `model`",
-            ));
-        }
-        arg
-    };
+pub(super) fn model_argument(capture: Node<'_>) -> Result<Node<'_>> {
+    let mut arg = one(capture)?;
     while arg.kind() == K::ParenExpr {
         arg = one(arg)?;
     }
@@ -1447,9 +1421,6 @@ impl<'a> Context<'a> {
                     .ok_or_else(|| unsupported(n, "this logical call"))?;
                 if capture_builtin(self.resolved, self.file, target) == Some("final") {
                     return self.final_read(final_operand(n)?);
-                }
-                if capture_builtin(self.resolved, self.file, target) == Some("model") {
-                    return self.read_model(n);
                 }
                 let args = n.child(K::Args).map(children).unwrap_or_default();
                 if let Some(value) = self.logical_variant(target, &args)? {

@@ -265,10 +265,10 @@ binding may shadow an implicit prelude binding.
 
 r[mod.prelude]
 A fixed set of standard names is usable in every file without an import.
-The table records the current compiler inventory. The proposed RFC 0006
-migration removes the ordinary model, snap and final bindings from this table;
-their bang replacements are syntax under builtin.syntax. Until that migration,
-the inventory remains checked against the existing compiler, not the proposal.
+The table records the current compiler inventory. The RFC 0006 migration
+removes the ordinary model, snap and final bindings from this table; their bang
+replacements are syntax under builtin.syntax. `model` is removed; `snap` and
+`final` remain until their uses move to the bang forms.
 
 | Names | Declared in |
 |---|---|
@@ -285,7 +285,7 @@ the inventory remains checked against the existing compiler, not the proposal.
 | `Debug` | `std::fmt` |
 | `Iterator`, `Iterate`, `IterateMut`, `Consume` | `std::iter` |
 | `assert`, `unreachable` | `std::ops` |
-| `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `model`, `snap`, `final` | `std::logical` |
+| `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `Model`, `snap`, `final` | `std::logical` |
 | `Lifetime` | `std::lifetime` |
 | `Abort`, `Heap`, `Globals` | `std::perm` |
 | `Any` | `std::any` |
