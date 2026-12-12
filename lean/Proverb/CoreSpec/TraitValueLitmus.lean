@@ -340,6 +340,10 @@ def cases : List Case := [
       .var "w" named <| .assign (loc "w") (.use (.copy (loc "v"))) <|
       .ret (int 0 32 false) []
     expect := "core.check.assign" },
+  { name := "a binder both ?Discard and Copy"
+    body := build "v" (.any [(["Named"].map (·, [], []), true, true)] [] u32) u8 1 <|
+      .ret (int 0 32 false) []
+    expect := "core.any.type" },
   { name := "a witness that is not Copy for a binder bounded Copy"
     body := .var "v" (any1 ["Named"] u32 true) <|
       .assign (loc "v") (.anyMk (any1 ["Named"] u32 true) [guard] [] (int 1 32 false)) <|

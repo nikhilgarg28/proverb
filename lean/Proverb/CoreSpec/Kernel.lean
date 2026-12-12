@@ -2099,15 +2099,15 @@ def Program.heldParams (P : Program) : List (String × List Bool) := Id.run do
 
 /-- `core.any.type`: each binder of the trait value type names a declared
 trait at most once, its bounds in the order of the traits' declarations,
-and a run-time body holds none of the type binders inline, so its layout
+it is not both `?Discard` and `Copy`, and a run-time body holds none of the type binders inline, so its layout
 does not depend on the witnesses (`gen.any.layout`, by the relation of
 `types.decl.finite`). -/
 def anyTypeOk (P : Program) : Ty → Bool
   | .any binders _ body =>
     let index (I : String) : Option Nat := P.traits.findIdx? (·.name == I)
-    let ordered := binders.all fun (bounds, _) =>
+    let ordered := binders.all fun (bounds, maybeLinear, copy) =>
       let is := bounds.map fun b => index b.1
-      is.all Option.isSome && sorted (is.filterMap id)
+      is.all Option.isSome && sorted (is.filterMap id) && !(maybeLinear && copy)
     let layout := match body with
       | .logical _ => true
       | _ => (holdsInline P.heldParams body).2.all fun x =>

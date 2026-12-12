@@ -754,7 +754,8 @@ impl Kernel<'_> {
 
     /// `core.any.type`: each binder of the trait value type names a
     /// declared trait at most once, its bounds in the order of the traits'
-    /// declarations, and a run-time body holds none of the type binders
+    /// declarations, it is not both `?Discard` and `Copy`, and a run-time
+    /// body holds none of the type binders
     /// inline, so its layout does not depend on the witnesses
     /// (`gen.any.layout`, by the relation of `types.decl.finite`).
     pub fn any_type(&self, t: &Ty) -> bool {
@@ -772,7 +773,7 @@ impl Kernel<'_> {
                 return false;
             };
             // strictly increasing: in order, and no trait twice
-            is.windows(2).all(|w| w[0] < w[1])
+            is.windows(2).all(|w| w[0] < w[1]) && !(b.maybe_linear && b.copy)
         });
         let layout = match **body {
             Ty::Logical { .. } => true,
