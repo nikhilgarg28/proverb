@@ -191,7 +191,12 @@ static-read/static-written.reject.prvb: 2 left out
 trust-conditional/conditional-result-perm-unmatched.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm.accept.prvb: 1 left out
 trust-import/import-without-trusted.reject.prvb: 1 left out
+type-numeric/accessor-dependent-parent.reject.prvb: 2 left out
+type-numeric/accessor-forward.accept.prvb: 2 left out
+type-numeric/accessor-forward.reject.prvb: 2 left out
 type-numeric/accessor-place.accept.prvb: 2 left out
+type-numeric/accessor-replacement.accept.prvb: 2 left out
+type-numeric/accessor-replacement.reject.prvb: 2 left out
 type-numeric/aggregate-equality.accept.prvb: 2 left out
 type-numeric/arithmetic-copies.accept.prvb: core accepts
 type-numeric/bool-order.accept.prvb: 1 left out
@@ -209,6 +214,8 @@ type-numeric/logical-witness-field.accept.prvb: 2 left out
 type-numeric/match-replace.accept.prvb: core accepts
 type-numeric/match-replace.reject.prvb: P0307
 type-numeric/native-byte-roundtrip.accept.prvb: 1 left out
+type-numeric/nested-accessor.accept.prvb: 3 left out
+type-numeric/nested-accessor.reject.prvb: 3 left out
 type-numeric/no-saturating-shift.accept.prvb: 1 left out
 type-numeric/optional-bound.accept.prvb: 3 left out
 type-numeric/permission-field.accept.prvb: 2 left out
@@ -241,6 +248,8 @@ type-numeric/target-proof.reject.prvb: 1 left out
 type-numeric/target-type-identity.accept.prvb: 2 left out
 type-numeric/truncate.accept.prvb: 3 left out
 type-numeric/truncate.reject.prvb: 1 left out
+type-numeric/tuple-accessor.accept.prvb: 2 left out
+type-numeric/tuple-accessor.reject.prvb: 1 left out
 type-numeric/tuple-arity.accept.prvb: 6 left out
 type-numeric/unreached-unordered.accept.prvb: 8 left out
 type-numeric/unsigned-negation.accept.prvb: 1 left out

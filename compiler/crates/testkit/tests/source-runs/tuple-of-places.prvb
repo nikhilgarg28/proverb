@@ -1,0 +1,30 @@
+// An accessor yields a tuple of places (`fn.accessor.one`); a pattern names
+// them as aliases until the end of the block (`values.alias.tuple`), inner
+// holds end before outer ones, and a yielded pair passes to the caller
+// (`core.check.accessor.pass`).
+struct Pair { a: u32, b: u32 }
+struct Group { left: Pair, right: Pair }
+fn outer(p: &mut Group) -> (&mut Pair, &mut Pair) { (p.left, p.right) }
+fn inner(p: &mut Pair) -> (&mut u32, &mut u32) { (p.a, p.b) }
+fn forward(p: &mut Pair) -> (&mut u32, &mut u32) {
+    let (a, b) = &mut inner(&mut p);
+    (a, b)
+}
+
+fn update(g: &mut Group) {
+    {
+        let (left, right) = &mut outer(&mut g);
+        { let (a, b) = &mut inner(&mut left); a = 1u32; b = 2u32; }
+        left.a = 3u32;
+        right.b = 4u32;
+        { let (c, d) = &mut forward(&mut right); c = 5u32; d = 6u32; }
+    }
+    g.left.b = 7u32;
+}
+
+//~ exit 22
+fn main() -> u32 {
+    let mut g = Group { left: Pair { a: 0u32, b: 0u32 }, right: Pair { a: 0u32, b: 0u32 } };
+    update(&mut g);
+    if g.left.a == 3u32 && g.left.b == 7u32 && g.right.a == 5u32 && g.right.b == 6u32 { 22u32 } else { 1u32 }
+}
