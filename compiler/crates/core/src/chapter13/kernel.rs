@@ -16,7 +16,9 @@ use super::{
     Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program,
     Shape, StructDecl, Tm, Ty, TyParam,
 };
+use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
+use proverb_store::terms::{Store, Sym};
 use crate::runtime_model;
 use crate::syntax::ModelOrigin;
 use std::cell::RefCell;
@@ -52,14 +54,21 @@ impl Inst {
 /// The type of a witness of the trait `t` (`TraitDecl.dictTy`): its
 /// interface applied to the receiver's model type, then the model types
 /// of the trait's arguments and of its associated types.
-pub fn dict_ty(t: &super::TraitDecl, me: Tm, args: Vec<Tm>, assocs: Vec<Tm>) -> Tm {
+pub fn dict_ty(
+    st: &mut Store,
+    t: &super::TraitDecl,
+    me: Tm,
+    args: Vec<Tm>,
+    assocs: Vec<Tm>,
+) -> Tm {
     apps(
-        t.interface.clone(),
+        st,
+        t.interface,
         std::iter::once(me).chain(args).chain(assocs),
     )
 }
 
-pub fn lead(t: &super::TraitDecl) -> Vec<TyParam> {
+pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
     std::iter::once(TyParam {
         name: "Self".to_string(),
         bounds: vec![Bound {
@@ -69,11 +78,7 @@ pub fn lead(t: &super::TraitDecl) -> Vec<TyParam> {
                 .iter()
                 .map(|p| Ty::Param { name: p.clone() })
                 .collect(),
-            indices: t
-                .indices
-                .iter()
-                .map(|(x, _)| Tm::Var { x: x.clone() })
-                .collect(),
+            indices: t.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
         }],
         // Any type may implement a trait, linear ones included: a default
         // body never drops a `Self` value.
@@ -106,93 +111,61 @@ fn is_final(x: &str) -> bool {
     x.starts_with("final ")
 }
 
-pub fn c(name: &str, levels: &[u32]) -> Tm {
-    Tm::Const {
-        name: name.to_string(),
-        levels: levels.to_vec(),
-    }
+pub use super::terms::mk::{app, apps, c};
+
+pub fn unit_ty(st: &mut Store) -> Tm {
+    c(st, "PUnit", &[1])
 }
 
-pub fn app(f: Tm, a: Tm) -> Tm {
-    Tm::App {
-        f: Box::new(f),
-        a: Box::new(a),
-    }
+pub fn bool_ty(st: &mut Store) -> Tm {
+    c(st, "Bool", &[])
 }
 
-pub fn apps(f: Tm, xs: impl IntoIterator<Item = Tm>) -> Tm {
-    xs.into_iter().fold(f, app)
-}
-
-pub fn unit_ty() -> Tm {
-    c("PUnit", &[1])
-}
-
-pub fn bool_ty() -> Tm {
-    c("Bool", &[])
-}
-
-/// A closed kernel term as a term of the logic.
-pub fn embed(t: &Term) -> Tm {
-    match t {
-        Term::Sort { level } => Tm::Sort { u: *level },
-        Term::Bound { index } => Tm::Bound { i: *index },
-        Term::Constant { name, levels } => c(name, levels),
-        Term::App { r#fn, arg } => app(embed(r#fn), embed(arg)),
-        Term::Lam { domain, body } => Tm::Lam {
-            domain: Box::new(embed(domain)),
-            body: Box::new(embed(body)),
-        },
-        Term::Pi { domain, body } => Tm::Pi {
-            domain: Box::new(embed(domain)),
-            body: Box::new(embed(body)),
-        },
-        Term::LetE {
-            r#type,
-            value,
-            body,
-        } => Tm::LetE {
-            ty: Box::new(embed(r#type)),
-            value: Box::new(embed(value)),
-            body: Box::new(embed(body)),
-        },
-        Term::Nat { value } => Tm::Nat { n: value.clone() },
-    }
+/// A closed kernel term as a term of the logic: the same nodes.
+pub fn embed(st: &mut Store, t: &Term) -> Tm {
+    Tm::from(crate::proof_kernel::stored::intern(st, t).expect("a kernel term fits the store"))
 }
 
 /// An open kernel term under the binders `names` (the last innermost) as
 /// a term of the logic: its free indices name those binders.
-fn embed_named(t: &Term, names: &[String], depth: u32) -> Tm {
-    let go = |t: &Term, d: u32| Box::new(embed_named(t, names, d));
-    match t {
-        Term::Bound { index } if *index >= depth => {
-            let j = (*index - depth) as usize;
+fn embed_named(st: &mut Store, t: &Term, names: &[String]) -> Tm {
+    let t = embed(st, t);
+    embed_named_id(st, t, names, 0)
+}
+
+fn embed_named_id(st: &mut Store, t: Tm, names: &[String], depth: u32) -> Tm {
+    if st.info(t.0).loose() <= depth {
+        return t;
+    }
+    match st.tm_view(t) {
+        View::Bound { i } if i >= depth => {
+            let j = (i - depth) as usize;
             match names.len().checked_sub(j + 1) {
-                Some(k) => Tm::Var {
-                    x: names[k].clone(),
-                },
-                None => Tm::Bound { i: *index },
+                Some(k) => mk::var(st, &names[k]),
+                None => t,
             }
         }
-        Term::App { r#fn, arg } => app(*go(r#fn, depth), *go(arg, depth)),
-        Term::Lam { domain, body } => Tm::Lam {
-            domain: go(domain, depth),
-            body: go(body, depth + 1),
-        },
-        Term::Pi { domain, body } => Tm::Pi {
-            domain: go(domain, depth),
-            body: go(body, depth + 1),
-        },
-        Term::LetE {
-            r#type,
-            value,
-            body,
-        } => Tm::LetE {
-            ty: go(r#type, depth),
-            value: go(value, depth),
-            body: go(body, depth + 1),
-        },
-        _ => embed(t),
+        View::App { f, a } => {
+            let (f, a) = (embed_named_id(st, f, names, depth), embed_named_id(st, a, names, depth));
+            app(st, f, a)
+        }
+        View::Lam { domain, body } => {
+            let d = embed_named_id(st, domain, names, depth);
+            let b = embed_named_id(st, body, names, depth + 1);
+            mk::lam(st, d, b)
+        }
+        View::Pi { domain, body } => {
+            let d = embed_named_id(st, domain, names, depth);
+            let b = embed_named_id(st, body, names, depth + 1);
+            mk::pi(st, d, b)
+        }
+        View::LetE { ty, value, body } => {
+            let ty = embed_named_id(st, ty, names, depth);
+            let v = embed_named_id(st, value, names, depth);
+            let b = embed_named_id(st, body, names, depth + 1);
+            mk::let_e(st, ty, v, b)
+        }
+        _ => t,
     }
 }
 
@@ -233,10 +206,10 @@ pub fn int_parts(width: u32, signed: bool) -> Result<(Term, Term), String> {
 }
 
 /// The snapshot type of an integer type, as a term.
-pub fn int_ty(width: u32, signed: bool) -> Tm {
+pub fn int_ty(st: &mut Store, width: u32, signed: bool) -> Tm {
     match int_parts(width, signed) {
-        Ok((domain, range)) => embed(&kapps(kc("PSigma", &[1, 0]), [domain, range])),
-        Err(e) => Tm::Unrepresented { what: e },
+        Ok((domain, range)) => embed(st, &kapps(kc("PSigma", &[1, 0]), [domain, range])),
+        Err(e) => mk::unrepresented(st, &e),
     }
 }
 
@@ -279,10 +252,10 @@ fn numeral_le(value: u128, max: u128) -> Term {
 
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
-pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
+pub fn int_const(st: &mut Store, value: Integer, width: u32, signed: bool) -> Tm {
     let (domain, range) = match int_parts(width, signed) {
         Ok(parts) => parts,
-        Err(e) => return Tm::Unrepresented { what: e },
+        Err(e) => return mk::unrepresented(st, &e),
     };
     let bits = if signed { width - 1 } else { width };
     let max = if bits >= 128 {
@@ -304,10 +277,13 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
         let n = value.to_u128().unwrap_or(0);
         (knat(n), n)
     };
-    embed(&kapps(
-        kc("PSigma.mk", &[1, 0]),
-        [domain, range, v, numeral_le(magnitude, max)],
-    ))
+    embed(
+        st,
+        &kapps(
+            kc("PSigma.mk", &[1, 0]),
+            [domain, range, v, numeral_le(magnitude, max)],
+        ),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -315,63 +291,73 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
 
 /// The model of an integer operand `x` (`ops.by.prop`): the value of its
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
-pub fn int_model(width: u32, signed: bool, x: &str) -> Tm {
-    int_model_of(width, signed, Tm::Var { x: x.to_string() })
+pub fn int_model(st: &mut Store, width: u32, signed: bool, x: &str) -> Tm {
+    let v = mk::var(st, x);
+    int_model_of(st, width, signed, v)
 }
 
 /// The model of an integer snapshot `t`: its value.
-pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
+pub fn int_model_of(st: &mut Store, width: u32, signed: bool, t: Tm) -> Tm {
     match int_parts(width, signed) {
-        Ok((domain, range)) => apps(c("PSigma.fst", &[1, 0]), [embed(&domain), embed(&range), t]),
-        Err(e) => Tm::Unrepresented { what: e },
+        Ok((domain, range)) => {
+            let f = c(st, "PSigma.fst", &[1, 0]);
+            let (d, r) = (embed(st, &domain), embed(st, &range));
+            apps(st, f, [d, r, t])
+        }
+        Err(e) => mk::unrepresented(st, &e),
     }
 }
 
 /// The numeral `2^n`, for `n <= 128`.
-pub fn pow2(n: u32) -> Tm {
+pub fn pow2(st: &mut Store, n: u32) -> Tm {
     let n = match 1u128.checked_shl(n) {
         Some(v) => v.to_string(),
         None => "340282366920938463463374607431768211456".to_string(),
     };
-    Tm::Nat { n }
+    mk::nat(st, n)
 }
 
-pub fn nat(n: u128) -> Tm {
-    Tm::Nat { n: n.to_string() }
+pub fn nat(st: &mut Store, n: u128) -> Tm {
+    mk::nat(st, n)
 }
 
 /// `a = b` at `A`, a type in `Type`.
-pub fn eq(a_ty: Tm, a: Tm, b: Tm) -> Tm {
-    apps(c("Eq", &[1]), [a_ty, a, b])
+pub fn eq(st: &mut Store, a_ty: Tm, a: Tm, b: Tm) -> Tm {
+    let e = c(st, "Eq", &[1]);
+    apps(st, e, [a_ty, a, b])
 }
 
 /// `a < b` on `Nat`, which is `a + 1 <= b`.
-pub fn nat_lt(a: Tm, b: Tm) -> Tm {
-    apps(c("Nat.le", &[]), [app(c("Nat.succ", &[]), a), b])
+pub fn nat_lt(st: &mut Store, a: Tm, b: Tm) -> Tm {
+    let succ = c(st, "Nat.succ", &[]);
+    let a1 = app(st, succ, a);
+    nat_le(st, a1, b)
 }
 
-pub fn nat_le(a: Tm, b: Tm) -> Tm {
-    apps(c("Nat.le", &[]), [a, b])
+pub fn nat_le(st: &mut Store, a: Tm, b: Tm) -> Tm {
+    let le = c(st, "Nat.le", &[]);
+    apps(st, le, [a, b])
 }
 
-pub fn nat_op(op: &str, a: Tm, b: Tm) -> Tm {
-    apps(c(op, &[]), [a, b])
+pub fn nat_op(st: &mut Store, op: &str, a: Tm, b: Tm) -> Tm {
+    let f = c(st, op, &[]);
+    apps(st, f, [a, b])
 }
 
 /// `!p`, which is `p -> False`.
-pub fn not_prop(p: Tm) -> Tm {
-    Tm::Pi {
-        domain: Box::new(p),
-        body: Box::new(c("False", &[])),
-    }
+pub fn not_prop(st: &mut Store, p: Tm) -> Tm {
+    let f = c(st, "False", &[]);
+    mk::pi(st, p, f)
 }
 
-pub fn and_prop(p: Tm, q: Tm) -> Tm {
-    apps(c("And", &[]), [p, q])
+pub fn and_prop(st: &mut Store, p: Tm, q: Tm) -> Tm {
+    let f = c(st, "And", &[]);
+    apps(st, f, [p, q])
 }
 
-pub fn or_prop(p: Tm, q: Tm) -> Tm {
-    apps(c("Or", &[]), [p, q])
+pub fn or_prop(st: &mut Store, p: Tm, q: Tm) -> Tm {
+    let f = c(st, "Or", &[]);
+    apps(st, f, [p, q])
 }
 
 /// A proposition as a logical type.
@@ -380,399 +366,199 @@ fn prop(p: Tm) -> LogicalTy {
 }
 
 /// The `Int` numeral `n`.
-pub fn int_lit(n: i128) -> Tm {
+pub fn int_lit(st: &mut Store, n: i128) -> Tm {
     if n >= 0 {
-        app(c("Int.ofNat", &[]), nat(n as u128))
+        let (f, v) = (c(st, "Int.ofNat", &[]), nat(st, n as u128));
+        app(st, f, v)
     } else {
-        app(c("Int.negSucc", &[]), nat(n.unsigned_abs() - 1))
+        let (f, v) = (c(st, "Int.negSucc", &[]), nat(st, n.unsigned_abs() - 1));
+        app(st, f, v)
     }
 }
 
 /// `-2^(w - 1)` as an `Int` numeral, for `w <= 128`.
-pub fn int_min(width: u32) -> Tm {
+pub fn int_min(st: &mut Store, width: u32) -> Tm {
     // `Int.negSucc (2^(w-1) - 1)`
     let m = (1u128 << (width - 1)) - 1;
-    app(c("Int.negSucc", &[]), nat(m))
+    let (f, v) = (c(st, "Int.negSucc", &[]), nat(st, m));
+    app(st, f, v)
 }
 
 /// `Int.ofNat n`, an `Int` from a `Nat` term.
-pub fn int_of_nat(n: Tm) -> Tm {
-    app(c("Int.ofNat", &[]), n)
+pub fn int_of_nat(st: &mut Store, n: Tm) -> Tm {
+    let f = c(st, "Int.ofNat", &[]);
+    app(st, f, n)
 }
 
 /// `pow 2 n`, with `pow` the power the program names (`Lang.pow`).
-pub fn pow2_of(pow: &str, n: Tm) -> Tm {
-    apps(c(pow, &[]), [nat(2), n])
+pub fn pow2_of(st: &mut Store, pow: &str, n: Tm) -> Tm {
+    let (f, two) = (c(st, pow, &[]), nat(st, 2));
+    apps(st, f, [two, n])
 }
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
 /// with the prelude's `Int.le` and `Int.lt` (`CoreSpec.Integers`).
-pub fn signed_fits(width: u32, r: Tm) -> Tm {
-    and_prop(
-        apps(c("Int.le", &[]), [int_min(width), r.clone()]),
-        apps(c("Int.lt", &[]), [r, int_of_nat(pow2(width - 1))]),
-    )
+pub fn signed_fits(st: &mut Store, width: u32, r: Tm) -> Tm {
+    let (le, lt) = (c(st, "Int.le", &[]), c(st, "Int.lt", &[]));
+    let min = int_min(st, width);
+    let p = pow2(st, width - 1);
+    let hi = int_of_nat(st, p);
+    let lo = apps(st, le, [min, r]);
+    let hi = apps(st, lt, [r, hi]);
+    and_prop(st, lo, hi)
 }
 
 // ---------------------------------------------------------------------------
 // Substitution
 
-impl Tm {
+/// A substitution by name as one by symbol.
+fn syms(st: &mut Store, s: &[(String, Tm)]) -> Vec<(Sym, TmId)> {
+    s.iter().map(|(x, t)| (st.sym(x), *t)).collect()
+}
+
+impl TmId {
     /// Replace variables by terms; binders are indices, so nothing is captured.
-    pub fn subst(&self, s: &[(String, Tm)]) -> Tm {
-        let b = |t: &Tm| Box::new(t.subst(s));
-        match self {
-            Tm::Var { x } => lookup(s, x.as_str())
-                .cloned()
-                .unwrap_or_else(|| self.clone()),
-            Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
-            Tm::Lam { domain, body } => Tm::Lam {
-                domain: b(domain),
-                body: b(body),
-            },
-            Tm::Pi { domain, body } => Tm::Pi {
-                domain: b(domain),
-                body: b(body),
-            },
-            Tm::LetE { ty, value, body } => Tm::LetE {
-                ty: b(ty),
-                value: b(value),
-                body: b(body),
-            },
-            Tm::Field { t, f } => Tm::Field {
-                t: b(t),
-                f: f.clone(),
-            },
-            Tm::SetField { t, f, v } => Tm::SetField {
-                t: b(t),
-                f: f.clone(),
-                v: b(v),
-            },
-            Tm::Record { s: shape, values } => Tm::Record {
-                s: shape.subst(s),
-                values: values.iter().map(|v| v.subst(s)).collect(),
-            },
-            Tm::Variant {
-                s: shape,
-                v,
-                values,
-            } => Tm::Variant {
-                s: shape.subst(s),
-                v: v.clone(),
-                values: values.iter().map(|v| v.subst(s)).collect(),
-            },
-            Tm::IsBool { t, value } => Tm::IsBool {
-                t: b(t),
-                value: *value,
-            },
-            Tm::ShapeTy { s: shape } => Tm::ShapeTy { s: shape.subst(s) },
-            Tm::Cases {
-                s: shape,
-                t,
-                r,
-                arms,
-            } => Tm::Cases {
-                s: shape.subst(s),
-                t: b(t),
-                r: b(r),
-                arms: arms.iter().map(|a| a.subst(s)).collect(),
-            },
-            Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
-            _ => self.clone(),
+    pub fn subst(self, st: &mut Store, s: &[(String, Tm)]) -> Tm {
+        if s.is_empty() || !st.info(self.0).has_var() {
+            return self;
         }
+        let ss = syms(st, s);
+        super::terms::subst(st, self, &ss)
     }
 
-    pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
-        match self {
-            Tm::Var { x } => p(x),
-            Tm::App { f, a } => f.any_var(p) || a.any_var(p),
-            Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-                domain.any_var(p) || body.any_var(p)
-            }
-            Tm::LetE { ty, value, body } => ty.any_var(p) || value.any_var(p) || body.any_var(p),
-            Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.any_var(p),
-            Tm::SetField { t, v, .. } => t.any_var(p) || v.any_var(p),
-            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
-                s.any_var(p) || values.iter().any(|v| v.any_var(p))
-            }
-            Tm::ShapeTy { s } => s.any_var(p),
-            Tm::Cases { s, t, r, arms } => {
-                s.any_var(p) || t.any_var(p) || r.any_var(p) || arms.iter().any(|a| a.any_var(p))
-            }
-            Tm::Model { t, r } => t.any_var(p) || r.any_var(p),
-            _ => false,
-        }
+    pub fn any_var(self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
+        super::terms::any_var(st, self, p)
     }
 
     /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
     /// (`elab.hole`).
-    pub fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
-        let b = |t: &Tm| Box::new(t.fill(fs));
-        let find = |i: &u32| fs.iter().find(|e| e.0 == *i).map(|e| e.1.clone());
-        match self {
-            Tm::Hole { id } | Tm::Now { id, .. } => find(id).unwrap_or_else(|| self.clone()),
-            Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
-            Tm::Lam { domain, body } => Tm::Lam {
-                domain: b(domain),
-                body: b(body),
-            },
-            Tm::Pi { domain, body } => Tm::Pi {
-                domain: b(domain),
-                body: b(body),
-            },
-            Tm::LetE { ty, value, body } => Tm::LetE {
-                ty: b(ty),
-                value: b(value),
-                body: b(body),
-            },
-            Tm::Field { t, f } => Tm::Field {
-                t: b(t),
-                f: f.clone(),
-            },
-            Tm::SetField { t, f, v } => Tm::SetField {
-                t: b(t),
-                f: f.clone(),
-                v: b(v),
-            },
-            Tm::Record { s, values } => Tm::Record {
-                s: s.fill(fs),
-                values: values.iter().map(|v| v.fill(fs)).collect(),
-            },
-            Tm::Variant { s, v, values } => Tm::Variant {
-                s: s.fill(fs),
-                v: v.clone(),
-                values: values.iter().map(|v| v.fill(fs)).collect(),
-            },
-            Tm::IsBool { t, value } => Tm::IsBool {
-                t: b(t),
-                value: *value,
-            },
-            Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
-            Tm::Cases { s, t, r, arms } => Tm::Cases {
-                s: s.fill(fs),
-                t: b(t),
-                r: b(r),
-                arms: arms.iter().map(|a| a.fill(fs)).collect(),
-            },
-            Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
-            _ => self.clone(),
-        }
+    pub fn fill(self, st: &mut Store, fs: &[(u32, Tm)]) -> Tm {
+        super::terms::fill(st, self, fs)
     }
 
     /// The holes (`None`) and current values (`Some(x)`) of the term, by
     /// id, in order.
-    pub fn holes(&self) -> Vec<(u32, Option<String>)> {
-        let mut out = vec![];
-        self.holes_into(&mut out);
-        out
-    }
-
-    fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
-        match self {
-            Tm::Hole { id } => out.push((*id, None)),
-            Tm::Now { id, x } => out.push((*id, Some(x.clone()))),
-            Tm::App { f, a } => {
-                f.holes_into(out);
-                a.holes_into(out);
-            }
-            Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-                domain.holes_into(out);
-                body.holes_into(out);
-            }
-            Tm::LetE { ty, value, body } => {
-                ty.holes_into(out);
-                value.holes_into(out);
-                body.holes_into(out);
-            }
-            Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.holes_into(out),
-            Tm::SetField { t, v, .. } => {
-                t.holes_into(out);
-                v.holes_into(out);
-            }
-            Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
-                s.holes_into(out);
-                values.iter().for_each(|v| v.holes_into(out));
-            }
-            Tm::ShapeTy { s } => s.holes_into(out),
-            Tm::Cases { s, t, r, arms } => {
-                s.holes_into(out);
-                t.holes_into(out);
-                r.holes_into(out);
-                arms.iter().for_each(|a| a.holes_into(out));
-            }
-            Tm::Model { t, r } => {
-                t.holes_into(out);
-                r.holes_into(out);
-            }
-            _ => {}
-        }
+    pub fn holes(self, st: &Store) -> Vec<(u32, Option<String>)> {
+        super::terms::holes(st, self)
+            .into_iter()
+            .map(|(i, x)| (i, x.map(|x| st.name(x).to_string())))
+            .collect()
     }
 }
 
-impl Shape {
-    fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
-        match self {
-            Shape::Scalar { r#type } => Shape::Scalar {
-                r#type: Box::new(r#type.fill(fs)),
-            },
-            Shape::Record { name, fields } => Shape::Record {
-                name: name.clone(),
-                fields: fields
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.fill(fs)))
-                    .collect(),
-            },
-            Shape::Enum { name, variants } => Shape::Enum {
-                name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.fill(fs)))
-                    .collect(),
-            },
-        }
+impl ShapeId {
+    pub fn subst(self, st: &mut Store, s: &[(String, Tm)]) -> Shape {
+        ShapeId(TmId(self.0).subst(st, s).0)
     }
 
-    fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
-        match self {
-            Shape::Scalar { r#type } => r#type.holes_into(out),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
-        }
-    }
-}
-
-impl Shape {
-    pub fn subst(&self, s: &[(String, Tm)]) -> Shape {
-        match self {
-            Shape::Scalar { r#type } => Shape::Scalar {
-                r#type: Box::new(r#type.subst(s)),
-            },
-            Shape::Record { name, fields } => Shape::Record {
-                name: name.clone(),
-                fields: fields
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
-                    .collect(),
-            },
-            Shape::Enum { name, variants } => Shape::Enum {
-                name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(f, x)| (f.clone(), x.subst(s)))
-                    .collect(),
-            },
-        }
+    fn fill(self, st: &mut Store, fs: &[(u32, Tm)]) -> Shape {
+        ShapeId(TmId(self.0).fill(st, fs).0)
     }
 
-    fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
-        match self {
-            Shape::Scalar { r#type } => r#type.any_var(p),
-            Shape::Record { fields, .. }
-            | Shape::Enum {
-                variants: fields, ..
-            } => fields.iter().any(|(_, x)| x.any_var(p)),
-        }
+    fn any_var(self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
+        TmId(self.0).any_var(st, p)
     }
 
     /// The snapshot type as a term.
-    pub fn as_type(shape: Option<Shape>) -> Tm {
+    pub fn as_type(st: &mut Store, shape: Option<Shape>) -> Tm {
         match shape {
-            Some(Shape::Scalar { r#type }) => *r#type,
-            Some(s) => Tm::ShapeTy { s },
-            None => Tm::Unrepresented {
-                what: "the snapshot type of this type".into(),
+            Some(s) => match st.shape_view(s) {
+                ShapeView::Scalar { r#type } => r#type,
+                _ => mk::shape_ty(st, s),
             },
+            None => mk::unrepresented(st, "the snapshot type of this type"),
         }
     }
 }
 
 impl LogicalTy {
     /// The shape of a snapshot type, also a defined variable's.
-    pub fn shape(&self) -> Option<&Shape> {
+    pub fn shape(&self) -> Option<Shape> {
         match self {
-            LogicalTy::Snap { s } => Some(s),
+            LogicalTy::Snap { s } => Some(*s),
             LogicalTy::Defined { r#type, .. } => r#type.shape(),
             _ => None,
         }
     }
 
-    pub fn subst(&self, s: &[(String, Tm)]) -> LogicalTy {
+    pub fn subst(&self, st: &mut Store, s: &[(String, Tm)]) -> LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => LogicalTy::Ty {
-                r#type: r#type.subst(s),
+                r#type: r#type.subst(st, s),
             },
-            LogicalTy::Snap { s: shape } => LogicalTy::Snap { s: shape.subst(s) },
+            LogicalTy::Snap { s: shape } => LogicalTy::Snap {
+                s: shape.subst(st, s),
+            },
             LogicalTy::Perm { name, indices } => LogicalTy::Perm {
                 name: name.clone(),
-                indices: indices.iter().map(|t| t.subst(s)).collect(),
+                indices: indices.iter().map(|t| t.subst(st, s)).collect(),
             },
             LogicalTy::Root { r } => LogicalTy::Root { r: *r },
             LogicalTy::None => LogicalTy::None,
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
-                r#type: std::sync::Arc::new(r#type.subst(s)),
-                value: std::sync::Arc::new(value.subst(s)),
+                r#type: std::sync::Arc::new(r#type.subst(st, s)),
+                value: value.subst(st, s),
             },
         }
     }
 
-    pub fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
+    pub fn any_var(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
         match self {
-            LogicalTy::Ty { r#type } => r#type.any_var(p),
-            LogicalTy::Snap { s } => s.any_var(p),
-            LogicalTy::Perm { indices, .. } => indices.iter().any(|t| t.any_var(p)),
+            LogicalTy::Ty { r#type } => r#type.any_var(st, p),
+            LogicalTy::Snap { s } => s.any_var(st, p),
+            LogicalTy::Perm { indices, .. } => indices.iter().any(|t| t.any_var(st, p)),
             LogicalTy::Root { .. } => false,
             LogicalTy::None => false,
-            LogicalTy::Defined { r#type, value } => r#type.any_var(p) || value.any_var(p),
+            LogicalTy::Defined { r#type, value } => r#type.any_var(st, p) || value.any_var(st, p),
         }
     }
 
     /// Replace holes and current values by id (`Tm::fill`).
-    pub fn fill(&self, fs: &[(u32, Tm)]) -> LogicalTy {
+    pub fn fill(&self, st: &mut Store, fs: &[(u32, Tm)]) -> LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => LogicalTy::Ty {
-                r#type: r#type.fill(fs),
+                r#type: r#type.fill(st, fs),
             },
-            LogicalTy::Snap { s } => LogicalTy::Snap { s: s.fill(fs) },
+            LogicalTy::Snap { s } => LogicalTy::Snap { s: s.fill(st, fs) },
             LogicalTy::Perm { name, indices } => LogicalTy::Perm {
                 name: name.clone(),
-                indices: indices.iter().map(|t| t.fill(fs)).collect(),
+                indices: indices.iter().map(|t| t.fill(st, fs)).collect(),
             },
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
-                r#type: std::sync::Arc::new(r#type.fill(fs)),
-                value: std::sync::Arc::new(value.fill(fs)),
+                r#type: std::sync::Arc::new(r#type.fill(st, fs)),
+                value: value.fill(st, fs),
             },
             t => t.clone(),
         }
     }
 
     /// The holes and current values of the type (`Tm::holes`).
-    pub fn holes(&self) -> Vec<(u32, Option<String>)> {
-        let mut out = vec![];
+    pub fn holes(&self, st: &Store) -> Vec<(u32, Option<String>)> {
         match self {
-            LogicalTy::Ty { r#type } => r#type.holes_into(&mut out),
-            LogicalTy::Snap { s } => s.holes_into(&mut out),
-            LogicalTy::Perm { indices, .. } => indices.iter().for_each(|t| t.holes_into(&mut out)),
+            LogicalTy::Ty { r#type } => r#type.holes(st),
+            LogicalTy::Snap { s } => TmId(s.0).holes(st),
+            LogicalTy::Perm { indices, .. } => indices.iter().flat_map(|t| t.holes(st)).collect(),
             LogicalTy::Defined { r#type, value } => {
-                out.extend(r#type.holes());
-                value.holes_into(&mut out);
+                let mut out = r#type.holes(st);
+                out.extend(value.holes(st));
+                out
             }
-            _ => {}
+            _ => vec![],
         }
-        out
     }
 }
 
 impl Ty {
     /// The type with type parameters replaced and the terms in it substituted.
-    pub fn subst(&self, types: &[(String, Ty)], s: &[(String, Tm)]) -> Ty {
-        let one = |t: &Ty| Box::new(t.subst(types, s));
-        let all = |ts: &[Ty]| ts.iter().map(|t| t.subst(types, s)).collect::<Vec<_>>();
+    /// The type with type parameters replaced, its terms as they are.
+    pub fn subst_types(&self, types: &[(String, Ty)]) -> Ty {
+        if types.is_empty() {
+            return self.clone();
+        }
+        let one = |t: &Ty| Box::new(t.subst_types(types));
+        let all = |ts: &[Ty]| ts.iter().map(|t| t.subst_types(types)).collect::<Vec<_>>();
         match self {
-            Ty::Ptr { target } => Ty::Ptr {
-                target: one(target),
-            },
+            Ty::Ptr { target } => Ty::Ptr { target: one(target) },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(elem),
                 len: len.clone(),
@@ -786,7 +572,7 @@ impl Ty {
             } => Ty::Named {
                 name: name.clone(),
                 args: all(args),
-                indices: indices.iter().map(|t| t.subst(s)).collect(),
+                indices: indices.clone(),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -806,12 +592,11 @@ impl Ty {
                 r#trait: r#trait.clone(),
                 name: name.clone(),
                 args: all(args),
-                indices: indices.iter().map(|t| t.subst(s)).collect(),
+                indices: indices.clone(),
             },
             Ty::Param { name } => lookup(types, name.as_str())
                 .cloned()
                 .unwrap_or_else(|| self.clone()),
-            Ty::Logical { ty } => Ty::Logical { ty: ty.subst(s) },
             Ty::Any {
                 binders,
                 logicals,
@@ -824,8 +609,92 @@ impl Ty {
                         (bounds.collect(), *d)
                     })
                     .collect(),
-                logicals: logicals.iter().map(|a| a.subst(s)).collect(),
+                logicals: logicals.clone(),
                 body: one(body),
+            },
+            _ => self.clone(),
+        }
+    }
+
+    pub fn subst(&self, st: &mut Store, types: &[(String, Ty)], s: &[(String, Tm)]) -> Ty {
+        if s.is_empty() {
+            return self.subst_types(types);
+        }
+        let one = |st: &mut Store, t: &Ty| Box::new(t.subst(st, types, s));
+        let all = |st: &mut Store, ts: &[Ty]| {
+            ts.iter()
+                .map(|t| t.subst(st, types, s))
+                .collect::<Vec<_>>()
+        };
+        let terms = |st: &mut Store, ts: &[Tm]| {
+            ts.iter()
+                .map(|t| t.subst(st, s))
+                .collect::<Vec<_>>()
+        };
+        match self {
+            Ty::Ptr { target } => Ty::Ptr {
+                target: one(st, target),
+            },
+            Ty::Array { elem, len } => Ty::Array {
+                elem: one(st, elem),
+                len: len.clone(),
+            },
+            Ty::Slice { elem } => Ty::Slice {
+                elem: one(st, elem),
+            },
+            Ty::Tuple { elems } => Ty::Tuple {
+                elems: all(st, elems),
+            },
+            Ty::Named {
+                name,
+                args,
+                indices,
+            } => Ty::Named {
+                name: name.clone(),
+                args: all(st, args),
+                indices: terms(st, indices),
+            },
+            Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
+                modes: modes.clone(),
+                params: all(st, params),
+                ret: one(st, ret),
+            },
+            Ty::ExternFn { params, ret } => Ty::ExternFn {
+                params: all(st, params),
+                ret: one(st, ret),
+            },
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+            } => Ty::Assoc {
+                r#trait: r#trait.clone(),
+                name: name.clone(),
+                args: all(st, args),
+                indices: terms(st, indices),
+            },
+            Ty::Param { name } => lookup(types, name.as_str())
+                .cloned()
+                .unwrap_or_else(|| self.clone()),
+            Ty::Logical { ty } => Ty::Logical { ty: ty.subst(st, s) },
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => Ty::Any {
+                binders: binders
+                    .iter()
+                    .map(|(bounds, d)| {
+                        let bounds = bounds
+                            .iter()
+                            .map(|(i, args)| (i.clone(), all(st, args)))
+                            .collect();
+                        (bounds, *d)
+                    })
+                    .collect(),
+                logicals: logicals.iter().map(|a| a.subst(st, s)).collect(),
+                body: one(st, body),
             },
             _ => self.clone(),
         }
@@ -874,22 +743,14 @@ pub fn model_fn_name(a: &str) -> String {
 
 /// A type variable's snapshot type, model type and model function
 /// (`Kernel.typeVarContext`).
-fn type_var_context(v: &str) -> [(String, LogicalTy); 3] {
-    let sort = || LogicalTy::Ty {
-        r#type: Tm::Sort { u: 1 },
-    };
+fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 3] {
+    let sort = mk::sort(st, 1);
+    let (dom, body) = (mk::var(st, v), mk::var(st, &model_name(v)));
+    let f = mk::pi(st, dom, body);
     [
-        (v.to_string(), sort()),
-        (model_name(v), sort()),
-        (
-            model_fn_name(v),
-            LogicalTy::Ty {
-                r#type: Tm::Pi {
-                    domain: Box::new(Tm::Var { x: v.to_string() }),
-                    body: Box::new(Tm::Var { x: model_name(v) }),
-                },
-            },
-        ),
+        (v.to_string(), LogicalTy::Ty { r#type: sort }),
+        (model_name(v), LogicalTy::Ty { r#type: sort }),
+        (model_fn_name(v), LogicalTy::Ty { r#type: f }),
     ]
 }
 
@@ -1010,14 +871,14 @@ impl Classes<'_> {
         };
         if let Some(d) = self.structs.iter().find(|d| d.name == name) {
             let s = sigma(&d.type_params);
-            let us = d.fields.iter().map(|f| f.1.subst(&s, &[])).collect();
+            let us = d.fields.iter().map(|f| f.1.subst_types(&s)).collect();
             Some((us, d.plain, d.copy))
         } else if let Some(d) = self.enums.iter().find(|d| d.name == name) {
             let s = sigma(&d.type_params);
             let us = d
                 .variants
                 .iter()
-                .flat_map(|v| v.1.iter().map(|u| u.subst(&s, &[])))
+                .flat_map(|v| v.1.iter().map(|u| u.subst_types(&s)))
                 .collect();
             Some((us, d.plain, d.copy))
         } else {
@@ -1195,7 +1056,7 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
             if *t == (Ty::Param { name: x.clone() }) {
                 return Some(());
             }
-            let t = t.subst(s, &[]);
+            let t = t.subst_types(s);
             let mut ps = vec![];
             ty_params_of(&t, &mut ps);
             if ps.contains(x) {
@@ -1203,7 +1064,7 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
             }
             let one = [(x.clone(), t.clone())];
             for e in s.iter_mut() {
-                e.1 = e.1.subst(&one, &[]);
+                e.1 = e.1.subst_types(&one);
             }
             s.push((x.clone(), t));
             Some(())
@@ -1286,7 +1147,7 @@ pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
             .chain(m.args.iter().cloned())
             .collect()
     };
-    let jh: Vec<Ty> = head(j).iter().map(|t| t.subst(&ren, &[])).collect();
+    let jh: Vec<Ty> = head(j).iter().map(|t| t.subst_types(&ren)).collect();
     unify_tys(&vars, &mut vec![], &head(i), &jh).is_some()
 }
 
@@ -1353,7 +1214,12 @@ pub fn index_pairs(p: &Ty, t: &Ty, out: &mut Vec<(Tm, Tm)>) {
 /// other position must then be the same term (`gen.impl.coherence`:
 /// indices take no part in selecting it). Without `idx` only the positions
 /// in `ts` are read and none is required to agree.
-pub fn impl_indices(m: &super::Impl, ts: &[Ty], idx: Option<&[Tm]>) -> Option<Vec<(String, Tm)>> {
+pub fn impl_indices(
+    st: &mut Store,
+    m: &super::Impl,
+    ts: &[Ty],
+    idx: Option<&[Tm]>,
+) -> Option<Vec<(String, Tm)>> {
     let mut pairs = vec![];
     for (p, t) in std::iter::once(&m.ty).chain(&m.args).zip(ts) {
         index_pairs(p, t, &mut pairs);
@@ -1363,11 +1229,11 @@ pub fn impl_indices(m: &super::Impl, ts: &[Ty], idx: Option<&[Tm]>) -> Option<Ve
     }
     let mut s: Vec<(String, Tm)> = vec![];
     for (p, t) in &pairs {
-        if let Tm::Var { x } = p
+        if let Some(x) = mk::as_var(st, *p)
             && m.indices.iter().any(|(v, _)| v == x)
-            && lookup(&s, x.as_str()).is_none()
+            && lookup(&s, x).is_none()
         {
-            s.push((x.clone(), t.clone()));
+            s.push((x.to_string(), *t));
         }
     }
     if idx.is_some() {
@@ -1375,7 +1241,7 @@ pub fn impl_indices(m: &super::Impl, ts: &[Ty], idx: Option<&[Tm]>) -> Option<Ve
             .indices
             .iter()
             .all(|(v, _)| lookup(&s, v.as_str()).is_some());
-        if !all || !pairs.iter().all(|(p, t)| &p.subst(&s) == t) {
+        if !all || !pairs.iter().all(|(p, t)| p.subst(st, &s) == *t) {
             return None;
         }
     }
@@ -1394,8 +1260,9 @@ pub struct Impls<'p, 's> {
 impl<'p> Impls<'p, '_> {
     /// `T` implements `I<args..>`, its indices not asked about
     /// ([`Impls::implements_at`]).
-    pub fn implements(&self, t: &Ty, i: &str, args: &[Ty]) -> bool {
-        self.implements_at(t, i, args, None)
+    pub fn implements(&self,
+        st: &mut Store, t: &Ty, i: &str, args: &[Ty]) -> bool {
+        self.implements_at(st, t, i, args, None)
     }
 
     /// `T` implements `I<args..; idx..>` (`Kernel.implementsTy`): a type
@@ -1403,7 +1270,8 @@ impl<'p> Impls<'p, '_> {
     /// any other type by an implementation whose head matches and whose
     /// bounds and index constraints hold. Without `idx` the indices are not
     /// asked about.
-    pub fn implements_at(&self, t: &Ty, i: &str, args: &[Ty], idx: Option<&[Tm]>) -> bool {
+    pub fn implements_at(&self,
+        st: &mut Store, t: &Ty, i: &str, args: &[Ty], idx: Option<&[Tm]>) -> bool {
         // a use gives every index of the trait
         let given = idx.is_none_or(|js| {
             self.program
@@ -1417,7 +1285,7 @@ impl<'p> Impls<'p, '_> {
                 Ty::Param { name } => self.scope.iter().any(|q| {
                     &q.name == name
                         && q.bounds.iter().any(|b| {
-                            self.closure_at(t, b).iter().any(|c| {
+                            self.closure_at(st, t, b).iter().any(|c| {
                                 c.r#trait == i
                                     && c.args == args
                                     && idx.is_none_or(|idx| c.indices == idx)
@@ -1431,21 +1299,23 @@ impl<'p> Impls<'p, '_> {
                     self.program
                         .impls
                         .iter()
-                        .any(|m| m.r#trait == i && self.impl_match_at(m, &ts, idx).is_some())
+                        .any(|m| m.r#trait == i && self.impl_match_at(st, m, &ts, idx).is_some())
                 }
             }
     }
 
     /// `T` meets the bound `b`, at its indices.
-    pub fn meets(&self, t: &Ty, b: &Bound) -> bool {
-        self.implements_at(t, &b.r#trait, &b.args, Some(&b.indices))
+    pub fn meets(&self,
+        st: &mut Store, t: &Ty, b: &Bound) -> bool {
+        self.implements_at(st, t, &b.r#trait, &b.args, Some(&b.indices))
     }
 
     /// The bounds a bound `b` on the receiver `t` brings: `b` and,
     /// transitively, each supertrait at its arguments, with `Self` the
     /// receiver and the trait's parameters `b`'s arguments, breadth first
     /// (`Kernel.Program.closureAt`).
-    pub fn closure_at(&self, t: &Ty, b: &Bound) -> Vec<Bound> {
+    pub fn closure_at(&self,
+        st: &mut Store, t: &Ty, b: &Bound) -> Vec<Bound> {
         let mut seen: Vec<Bound> = vec![];
         let mut todo = std::collections::VecDeque::from([b.clone()]);
         while let Some(c) = todo.pop_front() {
@@ -1459,7 +1329,7 @@ impl<'p> Impls<'p, '_> {
                 let iota = index_names(&tr.indices, &c.indices);
                 todo.extend(tr.supers.iter().map(|s| {
                     let mut s = s.subst(&sigma);
-                    s.indices = s.indices.iter().map(|x| x.subst(&iota)).collect();
+                    s.indices = s.indices.iter().map(|x| x.subst(st, &iota)).collect();
                     s
                 }));
             }
@@ -1470,11 +1340,12 @@ impl<'p> Impls<'p, '_> {
 
     /// The traits a bound on `i` brings, by name
     /// (`Kernel.Program.boundClosure`).
-    pub fn bound_closure(&self, i: &str) -> Vec<String> {
+    pub fn bound_closure(&self,
+        st: &mut Store, i: &str) -> Vec<String> {
         let me = Ty::Param {
             name: "Self".to_string(),
         };
-        self.closure_at(&me, &Bound::new(i))
+        self.closure_at(st, &me, &Bound::new(i))
             .into_iter()
             .map(|b| b.r#trait)
             .collect()
@@ -1483,10 +1354,11 @@ impl<'p> Impls<'p, '_> {
     /// The bounds the type parameter `q` brings at the type arguments
     /// `types`, `t` its own: its declared bounds and their supertraits, with
     /// the arguments instantiated, once per trait (`Kernel.broughtAt`).
-    pub fn brought_at(&self, q: &TyParam, types: &[(String, Ty)], t: &Ty) -> Vec<Bound> {
+    pub fn brought_at(&self,
+        st: &mut Store, q: &TyParam, types: &[(String, Ty)], t: &Ty) -> Vec<Bound> {
         let mut out: Vec<Bound> = vec![];
         for b in &q.bounds {
-            for c in self.closure_at(t, &b.subst(types)) {
+            for c in self.closure_at(st, t, &b.subst(types)) {
                 if !out.iter().any(|o| o.r#trait == c.r#trait) {
                     out.push(c);
                 }
@@ -1498,8 +1370,9 @@ impl<'p> Impls<'p, '_> {
     /// The types an implementation's parameters take for the receiver and
     /// arguments `ts`, when its head matches them and its bounds hold there
     /// ([`Impls::impl_match_at`], its indices not asked about).
-    pub fn impl_match(&self, m: &super::Impl, ts: &[Ty]) -> Option<Vec<(String, Ty)>> {
-        self.impl_match_at(m, ts, None).map(|(s, _)| s)
+    pub fn impl_match(&self,
+        st: &mut Store, m: &super::Impl, ts: &[Ty]) -> Option<Vec<(String, Ty)>> {
+        self.impl_match_at(st, m, ts, None).map(|(s, _)| s)
     }
 
     /// The types an implementation's parameters take for the receiver and
@@ -1508,6 +1381,7 @@ impl<'p> Impls<'p, '_> {
     /// (`Kernel.implMatch`, [`impl_indices`]).
     pub fn impl_match_at(
         &self,
+        st: &mut Store,
         m: &super::Impl,
         ts: &[Ty],
         idx: Option<&[Tm]>,
@@ -1518,8 +1392,8 @@ impl<'p> Impls<'p, '_> {
             .chain(m.args.iter().cloned())
             .collect();
         match_tys(&vars, &mut s, &head, ts)?;
-        let iota = impl_indices(m, ts, idx)?;
-        self.impl_bounds_hold(m, &s, &iota, idx.is_some())
+        let iota = impl_indices(st, m, ts, idx)?;
+        self.impl_bounds_hold(st, m, &s, &iota, idx.is_some())
             .then_some((s, iota))
     }
 
@@ -1528,6 +1402,7 @@ impl<'p> Impls<'p, '_> {
     /// `indexed`.
     fn impl_bounds_hold(
         &self,
+        st: &mut Store,
         m: &super::Impl,
         s: &[(String, Ty)],
         iota: &[(String, Tm)],
@@ -1536,8 +1411,8 @@ impl<'p> Impls<'p, '_> {
         m.type_params.iter().all(|q| {
             q.bounds.iter().all(|b| match lookup(s, q.name.as_str()) {
                 Some(u) => {
-                    let b = b.subst_all(s, iota);
-                    self.implements_at(u, &b.r#trait, &b.args, indexed.then_some(&b.indices[..]))
+                    let b = b.subst_all(st, s, iota);
+                    self.implements_at(st, u, &b.r#trait, &b.args, indexed.then_some(&b.indices[..]))
                 }
                 None => false,
             })
@@ -1549,11 +1424,12 @@ impl<'p> Impls<'p, '_> {
     /// ([`Impls::impl_at_indices`], its indices not asked about).
     pub fn impl_at(
         &self,
+        st: &mut Store,
         recv: &Ty,
         i: &str,
         args: &[Ty],
     ) -> Option<(&'p super::Impl, Vec<(String, Ty)>)> {
-        self.impl_at_indices(recv, i, args, None)
+        self.impl_at_indices(st, recv, i, args, None)
             .map(|(m, s, _)| (m, s))
     }
 
@@ -1563,6 +1439,7 @@ impl<'p> Impls<'p, '_> {
     /// `idx`, its index constraints hold (`Kernel.implAt`).
     pub fn impl_at_indices(
         &self,
+        st: &mut Store,
         recv: &Ty,
         i: &str,
         args: &[Ty],
@@ -1577,7 +1454,7 @@ impl<'p> Impls<'p, '_> {
             .iter()
             .filter(|m| m.r#trait == i)
             .filter_map(|m| {
-                self.impl_match_at(m, &ts, None)
+                self.impl_match_at(st, m, &ts, None)
                     .map(|(s, iota)| (m, s, iota))
             });
         let (m, s, iota) = match (found.next(), found.next()) {
@@ -1589,7 +1466,7 @@ impl<'p> Impls<'p, '_> {
         }
         // the index step, on the selected implementation alone
         let iota = impl_indices(m, &ts, idx)?;
-        self.impl_bounds_hold(m, &s, &iota, true)
+        self.impl_bounds_hold(st, m, &s, &iota, true)
             .then_some((m, s, iota))
     }
 }
@@ -2955,13 +2832,13 @@ impl<'p> Kernel<'p> {
                     // its fields are (`values.drop.discharges`).
                     !d.linear
                         && (d.drop.is_some()
-                            || d.fields.iter().all(|f| discard(&f.1.subst(&s, &[]))))
+                            || d.fields.iter().all(|f| discard(&f.1.subst_types(&s))))
                 } else if let Some(d) = self.program.enums.iter().find(|d| d.name == name) {
                     let s = sigma(&d.type_params);
                     d.drop.is_some()
                         || d.variants
                             .iter()
-                            .all(|v| v.1.iter().all(|u| discard(&u.subst(&s, &[]))))
+                            .all(|v| v.1.iter().all(|u| discard(&u.subst_types(&s))))
                 } else {
                     false
                 }
