@@ -1,0 +1,44 @@
+// A macro's code does not compute with a type parameter (B8,
+// `macro.value.type`): it may name one only inside a code type, or give it
+// to a function that builds code. The code a template builds may use it.
+use std::macros::Expr;
+
+fn width<T>() -> u32 {
+    4u32
+}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn keep<T>(e: Expr<T>) -> Expr<T> {
+    `{ let x: T = $e; x }`
+}
+
+macro fn sized<T>(e: Expr<T>) -> Expr<T> {
+    let n = width<T>();
+    keep(e)
+}
+
+macro fn laid_out<T>(e: Expr<T>) -> Expr<usize> {
+    `$(size_of<T>())`
+}
+
+macro fn wrapped<T>(e: Expr<T>) -> Expr<T> {
+    let w = width<Option<T>>();
+    e
+}
+
+macro fn as_code<T>(e: Expr<T>) -> Expr<T> {
+    let kept: Option<Expr<T>> = id(Some(e));
+    let n = width<Expr<T>>();
+    keep(e)
+}
+
+macro fn in_template<T>(e: Expr<T>) -> Expr<usize> {
+    `size_of<T>()`
+}
+
+fn main() -> u32 {
+    1u32
+}

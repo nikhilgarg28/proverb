@@ -80,6 +80,9 @@ pub const MACRO_FILL_POSITION: Code = Code(277);
 /// a compile-time-only function called in code that runs when the
 /// program runs (`macro.fn`)
 pub const MACRO_COMPILE_TIME_CALL: Code = Code(278);
+/// a macro's own code that computes with a type parameter of the macro
+/// (`macro.value.type`)
+pub const MACRO_OPAQUE_TYPE: Code = Code(279);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
 /// function, or a restating `impl` block, differs from the spec
 pub const SPEC_RESTATE: Code = Code(251);
@@ -153,6 +156,7 @@ pub const ALL: &[Code] = &[
     MACRO_TEMPLATE_TYPE,
     MACRO_FILL_POSITION,
     MACRO_COMPILE_TIME_CALL,
+    MACRO_OPAQUE_TYPE,
     SPEC_RESTATE,
     SPEC_FIELDS,
     SPEC_INCOMPLETE,

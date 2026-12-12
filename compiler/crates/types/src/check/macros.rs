@@ -490,3 +490,95 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.error_ty()
     }
 }
+
+impl<'c, 'r> Fcx<'c, 'r> {
+    /// Records a call, and whether a macro's own code makes it.
+    pub(super) fn record_call(&mut self, n: Node<'r>, fid: crate::items::FnId, targs: Vec<Ty>) {
+        if !self.code_that_runs() {
+            self.macro_calls.push(n.index());
+        }
+        self.calls.push((n.index(), fid, targs));
+    }
+
+    /// A call that a macro's own code makes, with its final generic
+    /// arguments: a type parameter of the macro is opaque to that code, so
+    /// it may be given only inside a code type, or to a function that
+    /// builds code (`macro.value.type`).
+    pub(super) fn opaque_type_arguments(
+        &mut self,
+        node: u32,
+        fid: crate::items::FnId,
+        args: &[Ty],
+    ) {
+        let callee = &self.cx.sigs.fns[fid.0 as usize];
+        if callee.compile_time {
+            return;
+        }
+        let name = callee.name.clone();
+        let span = self.cx.reader.node(self.file, node).span();
+        self.opaque_given(span, &name, args);
+    }
+
+    /// The type arguments `args` given to `name` at `span` by a macro's
+    /// own code, which must not mention a type parameter of the macro
+    /// outside a code type (`macro.value.type`).
+    pub(super) fn opaque_given(&mut self, span: proverb_syntax::Span, name: &str, args: &[Ty]) {
+        let code = crate::items::code_types(&self.cx.reader.resolved().world);
+        let Some(param) = args.iter().find_map(|&a| self.opaque_param(&code, a)) else {
+            return;
+        };
+        let shown = self.f.generics[param as usize].name.clone();
+        self.report(
+            Diagnostic::new(
+                codes::MACRO_OPAQUE_TYPE,
+                format!(
+                    "`{name}` is given the type parameter `{shown}` while the program is compiled"
+                ),
+                span,
+                format!("this call computes with `{shown}`"),
+            )
+            .note(
+                "the code of a macro builds code with a type parameter but does not look \
+                 into it: place it in a template, where the code it builds runs, or pass \
+                 it to a function that builds code",
+            ),
+        );
+    }
+
+    /// A type parameter of the function being checked that `t` mentions
+    /// outside every code type.
+    fn opaque_param(&self, code: &[proverb_resolve::ItemId], t: Ty) -> Option<u32> {
+        let list = |l| -> Option<u32> {
+            self.tys
+                .list(l)
+                .to_vec()
+                .into_iter()
+                .find_map(|t| self.opaque_param(code, t))
+        };
+        match self.tys.kind(t) {
+            Kind::Param(i) => self
+                .f
+                .generics
+                .get(i as usize)
+                .is_some_and(|g| g.kind == crate::items::GenericKind::Type)
+                .then_some(i),
+            Kind::Adt(id, _) if code.contains(&id) => None,
+            Kind::Adt(_, l)
+            | Kind::Tuple(l)
+            | Kind::Std(_, l)
+            | Kind::Associated(_, _, l)
+            | Kind::Trait(_, l)
+            | Kind::Hidden(l, _) => list(l),
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) => {
+                self.opaque_param(code, t)
+            }
+            Kind::Arrow(a, b) | Kind::Equal(a, b) => self
+                .opaque_param(code, a)
+                .or_else(|| self.opaque_param(code, b)),
+            Kind::Any(l, t) | Kind::FnPtr(l, t, _) => {
+                list(l).or_else(|| self.opaque_param(code, t))
+            }
+            _ => None,
+        }
+    }
+}

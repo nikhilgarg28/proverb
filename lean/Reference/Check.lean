@@ -60,6 +60,9 @@ structure BSt where
   comparisons : Array (Nat × Nat × Ty × Bool) := #[]
   negations : Array (Nat × Ty) := #[]
   requirements : Array (Nat × FnSig × Array Ty) := #[]
+  /-- The calls among `requirements` that a macro's own code makes, which
+  runs while the program is compiled (`macro.value.type`). -/
+  macroCalls : Array (Nat × FnSig × Array Ty) := #[]
   /-- The explicit parameters of calls that take their defaults if the
   body leaves them unfixed: the variable, the default, the call
   (`gen.param.default.call`). -/
@@ -590,6 +593,36 @@ def logical {α : Type} (k : B α) : B α := do
   modify fun s => { s with logic := was }
   return a
 
+/-- Whether the code being checked runs when the program runs: not a
+macro's own code, nor a compile-time-only function's, nor a splice in a
+template of either (`macro.fn`). -/
+def codeThatRuns : B Bool := do
+  let own := (← read).sig.isMacro || (← read).sig.compileTime
+  let inTemplateCode := match (← get).template with
+    | some (_, inSplice) => !inSplice
+    | none => false
+  return !own || inTemplateCode
+
+/-- A call with generic arguments, whose bounds are checked once its
+arguments are known, and which is noted where a macro's own code makes
+it. -/
+def noteRequirement (n : Nat) (s : FnSig) (vs : Array Ty) : B Unit := do
+  let own := !(← codeThatRuns)
+  modify fun st => { st with
+    requirements := st.requirements.push (n, s, vs)
+    macroCalls := if own then st.macroCalls.push (n, s, vs) else st.macroCalls }
+
+/-- Whether `t` mentions a type parameter among `gens` outside every code
+type (`macro.value.type`). -/
+partial def opaqueParam (code : List String) (gens : Array Generic) : Ty → Bool
+  | .param i => (gens[i]?.map (·.kind)) == some .type
+  | .adt k args => !code.contains k && args.any (opaqueParam code gens)
+  | .tuple l | .assoc _ _ l | .trait _ l | .hidden l _ => l.any (opaqueParam code gens)
+  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ => opaqueParam code gens t
+  | .arrow a b | .equal a b => opaqueParam code gens a || opaqueParam code gens b
+  | .any l t | .fnPtr l t _ => l.any (opaqueParam code gens) || opaqueParam code gens t
+  | _ => false
+
 /-- A runtime value's model where an operand of logical code stands: an
 integer's or a `char`'s number; a parameter's or a projection's
 `<T as Model>::M` outside a logic function, whose own parameters are
@@ -622,7 +655,8 @@ def logicMember (n : Nat) (item : String) (operands : List Ty) : B (Option Ty) :
     -- `Self`, then the trait's parameters, `Rhs`
     if let some v := vs[i]? then let _ ← unify v t
     let _ ← unify (p.ty.subst vs) t
-  modify fun st => { st with lastCall := some (n, f), requirements := st.requirements.push (n, f, vs) }
+  modify fun st => { st with lastCall := some (n, f) }
+  noteRequirement n f vs
   return some (f.ret.subst vs)
 
 /-- Fresh variables for the generic parameters of a declaration. -/
@@ -2258,8 +2292,7 @@ partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B
     | .mut => Ty.lent (p.ty.subst vs) true
   let t := Ty.fnPtr ps (s.ret.subst vs) ext
   expect n t (some e)
-  if !s.generics.isEmpty then
-    modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
+  if !s.generics.isEmpty then noteRequirement n s vs
   return t
 
 /-- A path used as a value. -/
@@ -2340,6 +2373,17 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
     report "P0209" last
     return .error
   | .module | .unresolved => return .error
+  -- the layout of a type parameter is not known to a macro's own code
+  -- (`macro.value.type`)
+  | .builtin _ "size_of" | .builtin _ "align_of" | .planned _ "size_of" | .planned _ "align_of" =>
+    if !(← codeThatRuns) then
+      let sc ← scope
+      let given := match (segments f n).2 with
+        | some g => (f.nodes g).filter (fun a => isType (f.kind a))
+        | none => #[]
+      if given.any (fun a => opaqueParam (codeTypes w) sc.generics (readTy w sc a)) then
+        report "P0279" n
+    return .unknown
   | _ => return .unknown
 
 /-- A block: its statements, and the value of the last if it is an
@@ -3212,12 +3256,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
   -- a compile-time-only function called in code that runs when the program
   -- runs (`macro.fn`)
-  if s.compileTime then
-    let own := (← read).sig.isMacro || (← read).sig.compileTime
-    let inTemplateCode := match (← get).template with
-      | some (_, inSplice) => !inSplice
-      | none => false
-    if !own || inTemplateCode then report "P0278" n
+  if s.compileTime && (← codeThatRuns) then report "P0278" n
   rememberCallMode n s.retMode
   modify fun st => { st with lastCall := some (n, s) }
   let vs ← callTypes n s
@@ -3229,8 +3268,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
       | _, _ => ps
     else ps
   args n ps
-  if !s.generics.isEmpty then
-    modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
+  if !s.generics.isEmpty then noteRequirement n s vs
   let t := s.ret.subst vs
   expect n t exp
   return t
@@ -3667,8 +3705,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
   if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
   if let some (.mut, _) := sig.receiver then changeable recv recv
   args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
-  if !sig.generics.isEmpty then
-    modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
+  if !sig.generics.isEmpty then noteRequirement n sig vs
   let result := sig.ret.subst vs
   expect n result exp
   return result
@@ -3718,8 +3755,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
     if let some (.mut, _) := sig.receiver then changeable recv recv
     args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
-    if !sig.generics.isEmpty then
-      modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
+    if !sig.generics.isEmpty then noteRequirement n sig vs
     let result := sig.ret.subst vs
     expect n result exp
     return result
@@ -4593,6 +4629,15 @@ def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
     let t ← resolvedType l.ty
     locals := locals.insert d { l with ty := t }
   modify fun st => { st with exprs, locals }
+  -- a type parameter is opaque to a macro's own code: a call there gives
+  -- one only inside a code type, or to a function that builds code
+  -- (`macro.value.type`)
+  for (n, callee, vs) in (← get).macroCalls do
+    if callee.compileTime then continue
+    let mut computes := false
+    for v in vs do
+      if opaqueParam (codeTypes w) sc.generics (← zonk v) then computes := true
+    if computes then report "P0279" n
   let mut failed : List Nat := []
   for (n, group, t, equality) in (← get).comparisons do
     let ok ← if equality then hasEq t else hasOrd t
@@ -4830,7 +4875,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "P0279", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

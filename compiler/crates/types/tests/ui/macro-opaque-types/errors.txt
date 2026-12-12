@@ -1,0 +1,78 @@
+warning[W0003]: `n` is never used
+  --> app/main.prvb:19:9
+   |
+19 |     let n = width<T>();
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+19 |     let _n = width<T>();
+
+error[P0279]: `width` is given the type parameter `T` while the program is compiled
+  --> app/main.prvb:19:13
+   |
+19 |     let n = width<T>();
+   |             ^^^^^^^^^^ this call computes with `T`
+   |
+   = the code of a macro builds code with a type parameter but does not look into it: place it in a template, where the code it builds runs, or pass it to a function that builds code
+
+warning[W0002]: the parameter `e` is never used
+  --> app/main.prvb:23:22
+   |
+23 | macro fn laid_out<T>(e: Expr<T>) -> Expr<usize> {
+   |                      ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+23 | macro fn laid_out<T>(_e: Expr<T>) -> Expr<usize> {
+
+error[P0279]: `size_of` is given the type parameter `T` while the program is compiled
+  --> app/main.prvb:24:8
+   |
+24 |     `$(size_of<T>())`
+   |        ^^^^^^^^^^ this call computes with `T`
+   |
+   = the code of a macro builds code with a type parameter but does not look into it: place it in a template, where the code it builds runs, or pass it to a function that builds code
+
+warning[W0003]: `w` is never used
+  --> app/main.prvb:28:9
+   |
+28 |     let w = width<Option<T>>();
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+28 |     let _w = width<Option<T>>();
+
+error[P0279]: `width` is given the type parameter `T` while the program is compiled
+  --> app/main.prvb:28:13
+   |
+28 |     let w = width<Option<T>>();
+   |             ^^^^^^^^^^^^^^^^^^ this call computes with `T`
+   |
+   = the code of a macro builds code with a type parameter but does not look into it: place it in a template, where the code it builds runs, or pass it to a function that builds code
+
+warning[W0003]: `kept` is never used
+  --> app/main.prvb:33:9
+   |
+33 |     let kept: Option<Expr<T>> = id(Some(e));
+   |         ^^^^ unused name
+help: begin the name with `_`, or remove it
+   |
+33 |     let _kept: Option<Expr<T>> = id(Some(e));
+
+warning[W0003]: `n` is never used
+  --> app/main.prvb:34:9
+   |
+34 |     let n = width<Expr<T>>();
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+34 |     let _n = width<Expr<T>>();
+
+warning[W0002]: the parameter `e` is never used
+  --> app/main.prvb:38:25
+   |
+38 | macro fn in_template<T>(e: Expr<T>) -> Expr<usize> {
+   |                         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+38 | macro fn in_template<T>(_e: Expr<T>) -> Expr<usize> {
+

@@ -513,6 +513,9 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
+    /// the calls among `calls` made by a macro's own code, which runs
+    /// while the program is compiled (`macro.value.type`)
+    macro_calls: Vec<u32>,
     /// checking the call of `f(..) # (..)`, which records its target
     contract_call: bool,
     /// the tails `v # (p)` of loops' `else` blocks about to be checked,
@@ -751,6 +754,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             pats: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
+            macro_calls: Vec::new(),
             contract_call: false,
             exit_tails: Vec::new(),
             call_input_indices: FastMap::default(),
@@ -2848,7 +2852,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let formal = self.tys.subst(p.ty, &targs);
             self.unify(formal, t);
         }
-        self.calls.push((n.index(), fid, targs.clone()));
+        self.record_call(n, fid, targs.clone());
         Some(self.tys.subst(f.ret, &targs))
     }
 
@@ -3097,6 +3101,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (node, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
+            }
+            if self.macro_calls.contains(node) {
+                self.opaque_type_arguments(*node, *fid, arguments);
             }
             let callee = &self.cx.sigs.fns[fid.0 as usize];
             let mut contract = Vec::new();
@@ -5477,6 +5484,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .flat_map(|g| g.children())
                     .filter(|c| is_type_node(c.kind()))
                     .collect();
+                // the layout of a type parameter is not known to a
+                // macro's own code (`macro.value.type`)
+                if !self.code_that_runs() {
+                    let tys: Vec<Ty> = args.iter().map(|a| self.lower(*a)).collect();
+                    let name = last.text(self.text).to_string();
+                    self.opaque_given(n.span(), &name, &tys);
+                }
                 for arg in args {
                     let ty = self.lower(arg);
                     let world = &self.cx.reader.unrecorded().world;
@@ -6642,10 +6656,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             || !f.record_needs.is_empty()
             || !f.record_gives.is_empty()
         {
-            self.calls.push((n.index(), fid, targs.clone()));
+            self.record_call(n, fid, targs.clone());
         } else if self.contract_call {
             // `f(..) # (..)`: its contract arguments are checked against it
-            self.calls.push((n.index(), fid, targs.clone()));
+            self.record_call(n, fid, targs.clone());
         }
         self.tys.subst(f.ret, &targs)
     }
@@ -10144,7 +10158,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.expect(n, t, Some(exp));
         // the use's generic arguments and what meets their bounds, for
         // the stages after this one, as for a call
-        self.calls.push((n.index(), fid, targs));
+        self.record_call(n, fid, targs);
         t
     }
 
