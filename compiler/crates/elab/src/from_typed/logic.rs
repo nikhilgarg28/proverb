@@ -2015,6 +2015,15 @@ impl Types<'_> {
                 }
                 self.construct(e, ctor, values)
             }
+            // a tuple in logic is a value of its model, the positional
+            // record `()` of its components (`Kernel::model_of_ty`)
+            K::Tuple(es) if !es.is_empty() => {
+                let c::TmTree::ShapeTy { s: shape } = self.logical_type(e.node, e.ty)? else {
+                    return unsupported(e.node, "this logical form");
+                };
+                let values = es.iter().map(|v| self.term(v, s)).collect::<R<Vec<_>>>()?;
+                Ok(c::TmTree::Record { s: shape, values })
+            }
             K::Variant { variant, fields } => {
                 let values = fields
                     .iter()
