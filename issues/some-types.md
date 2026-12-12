@@ -1,7 +1,7 @@
 # `Some`, the static trait value type
 
 - **Kind:** decision
-- **Status:** decided
+- **Status:** open
 - **Blocks:** acceptance of RFC 0066; acceptance of RFC 0016's revision (its S1, per-field `require`); results with a hidden type
 - **Rules:** `gen.some.type`, `gen.some.position`, `gen.some.hide`, `gen.some.opaque`, `gen.some.param`, `gen.some.result`, `gen.some.let`, `gen.some.identity`, `gen.some.compile`, `gen.some.compile-time`, `gen.some.core`
 
