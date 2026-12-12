@@ -238,9 +238,9 @@ pub fn emit_impl(
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.equalities = &imp.equalities;
     let path = e.path(impl_path(resolved, sigs, id));
-    // its opaque indices: locals, which its types name
-    let indices = e.opaque_indices(decl, &imp.generics)?;
-    let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
+    // its logical parameters: locals, which its types name
+    let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
+    let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, true)?;
     let r#trait = match &imp.interface {
         None => None,
         Some((Def::Item(interface), _)) => {
@@ -1132,22 +1132,42 @@ impl<'a> Emit<'a> {
         decl: Node<'_>,
         generics: &[crate::items::Generic],
     ) -> R<Vec<t::LogicalParam>> {
+        self.logical_indices(decl, generics, &[])
+    }
+
+    /// The logical parameters among `generics`, in order, each declared a
+    /// local at its type: an opaque one (`k: Lifetime`) at its index type,
+    /// another (`prior: Asset<C>`) at its type in `logical_tys`, where
+    /// they are given.
+    fn logical_indices(
+        &mut self,
+        decl: Node<'_>,
+        generics: &[crate::items::Generic],
+        logical_tys: &[Option<crate::ty::Ty>],
+    ) -> R<Vec<t::LogicalParam>> {
         let mut out = Vec::new();
-        for g in generics {
-            let (GenericKind::Logical, Some(item)) = (g.kind, g.opaque_index) else {
+        for (i, g) in generics.iter().enumerate() {
+            if g.kind != GenericKind::Logical {
                 continue;
+            }
+            let (ty, opaque) = match (g.opaque_index, logical_tys.get(i).copied().flatten()) {
+                (Some(item), _) => (self.opaque_ty(decl, item)?, true),
+                (None, Some(ty)) => (self.ty(decl, ty)?, false),
+                (None, None) if logical_tys.is_empty() => continue,
+                (None, None) => {
+                    return unsupported(decl, "a declaration with a logical index parameter");
+                }
             };
             if g.default.is_some() {
                 return unsupported(decl, "a logical parameter with a default");
             }
-            let ty = self.opaque_ty(decl, item)?;
             let token = self.resolved.world.file(self.file).parsed.tree.node(g.decl);
             self.declare(token, &g.name, ty, false);
             out.push(t::LogicalParam {
                 name: g.name.clone(),
                 ty,
                 default: None,
-                opaque: true,
+                opaque,
             });
         }
         Ok(out)

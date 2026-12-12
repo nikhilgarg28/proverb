@@ -1171,6 +1171,9 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let Some(tr) = &i.r#trait else {
                 return Ok(Elaborated::Nothing);
             };
+            if i.indices.iter().any(|x| !x.opaque) {
+                return unsupported(d.node, "an implementation with a logical parameter");
+            }
             // A type's own model replaces its structural one wherever the
             // type is modeled, which elaboration does not do yet: refused,
             // never ignored.
