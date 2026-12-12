@@ -3211,7 +3211,7 @@ fn shape_of(l: &[(String, LogicalTy)], bound: &[Option<Shape>], t: &Tm) -> Resul
     }
 }
 
-fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
+pub(super) fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
     match names.iter().rev().position(|n| n == x) {
         Some(i) => Ok(i as u32 + depth),
         None => Err(format!("no logical variable {x} in scope")),
@@ -3237,7 +3237,7 @@ pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
     lower(&[], &[], names, &[], t)
 }
 
-fn lower(
+pub(super) fn lower(
     inds: &[Inductive],
     l: &[(String, LogicalTy)],
     names: &[String],
