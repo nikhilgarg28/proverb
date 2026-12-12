@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0058; every declaration with a const parameter past type checking; constants that call functions
-- **Rules:** `const.expr`, `const.eval`, `const.eval.code`, `const.eval.supplied`, `const.eval.bounds`, `const.eval.value`, `const.eval.order`, `const.eval.spec`, `const.use`, `ops.float.exact`, `types.param.const`, `types.param.const.value`, `types.arg.const`, `types.arg.const.same`, `types.arg.const.infer`, `types.array`, `types.array.count`, `types.layout.fits`, `gen.const.once`, `gen.impl.const`, `gen.impl.coherence`, `gen.compile`, `gen.compile.const`, `mod.signature`, `mod.check`, `mod.declaration.complete`, `core.syntax.const`, `core.check.const`
+- **Rules:** `const.expr`, `const.eval`, `const.eval.code`, `const.eval.supplied`, `const.eval.bounds`, `const.eval.value`, `const.eval.order`, `const.eval.spec`, `const.use`, `const.assoc`, `const.assoc.target`, `const.compile`, `core.syntax.const.item`, `core.check.const.item`, `ops.float.exact`, `types.param.const`, `types.param.const.value`, `types.arg.const`, `types.arg.const.same`, `types.arg.const.infer`, `types.array`, `types.array.count`, `types.layout.fits`, `gen.const.once`, `gen.impl.const`, `gen.impl.coherence`, `gen.compile`, `gen.compile.const`, `mod.signature`, `mod.check`, `mod.declaration.complete`, `core.syntax.const`, `core.check.const`
 
 ## Scope
 
@@ -221,4 +221,21 @@ needed that). `ops.float.exact` no longer says floats are opaque in the
 logic, which RFC 0060's exact model (its F1) made false; it defers to
 `types.float.model`. The evaluator computes floats on bits, never with
 the host's arithmetic.
+
+### 2026-12-12, constants end to end
+
+The owner asked (in the resolution and type checking thread, through the
+coordinator) for `const` items and constants such as `usize::MAX` to be
+built as part of this RFC, as a vertical slice. Added: `const.assoc`
+(constants in an inherent `impl` block with no generic parameters),
+`const.assoc.target` (`std`'s bounds of `usize` and `isize` follow the
+target; `std` writes them as 64-bit literals today), `const.compile`, and
+the core's constant declaration (`core.syntax.const.item`,
+`core.check.const.item`). The build order gains a first step, constants
+with today's initializer forms, which does not wait for the evaluator.
+There are 112 cases.
+
+Choices made here and not yet the owner's: constants only in an `impl`
+block with no generic parameters, and none in traits (C11 already
+decided the second).
 

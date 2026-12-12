@@ -21,6 +21,10 @@ Three things that are one thing: a value the compiler knows.
   declaration is checked once, for every value. Types contain no
   arithmetic on one; a relation between const parameters is a proposition
   in `needs`.
+- **Constants, end to end.** `const` items and constants declared in an
+  inherent `impl` block, such as `usize::MAX`, get a form in the core
+  and a path through every stage. Today neither is supported past the
+  parser on the new pipeline.
 - **One set of rules for code the compiler runs.** What such code may
   do, how long it may run, what its result means and in what order it is
   compiled are stated once here, for constants and for macro code.
@@ -50,8 +54,8 @@ accepted), 0044 (finding implementations; accepted), 0051 (module specs;
 accepted), 0056 (recorded dependencies; accepted), 0003 (`Abort`; a draft
 on main) and 0016 (macros; proposed). It changes no grammar.
 
-Nothing here is implemented. The 104 package cases are paper source: the
-repository check parses 102 of them, two wait for the parser of RFC 0051,
+Nothing here is implemented. The 112 package cases are paper source: the
+repository check parses 110 of them, two wait for the parser of RFC 0051,
 and nothing has run any of them. The evaluator
 exists on the macros build branch (PR 174) and is compared there with its
 Lean model and the backends; it has never evaluated a constant.
@@ -322,6 +326,44 @@ implementation; the constant's value would then come from the
 implementation. `const.eval.spec` forbids that, as RFC 0051 already
 forbids an `unfold!` in a spec from opening a body in an implementation.
 The owner chose this (2026-12-11, decision C13).
+
+### Constants in implementations, and constants in the core
+
+```
+impl usize { pub const MAX: usize = !0usize; }        // in std
+struct Page {}
+impl Page { pub const SIZE: usize = 4096; }
+fn add(a: usize, b: usize) -> (r: usize) needs(@(a + b <= usize::MAX)) gives(@(r === a + b)) { a + b }
+```
+
+The owner asked (2026-12-12) for constants to be built end to end as
+part of this RFC. On the new pipeline nothing past the parser handles
+them: type checking leaves `usize::MAX` untyped, so
+`let x: u32 = usize::MAX` gives no error, and elaboration and the core
+have no form for a constant.
+
+`const.assoc` gives a constant in an inherent `impl` block the meaning
+of a constant item named by a path. It allows them only in a block with
+no generic parameters. A constant cannot depend on a generic parameter
+(`const.expr`), so in `impl<T> Wrap<T>` it would have one value under
+many names; nothing is lost by writing it at module level, and a later
+RFC can relax this. A trait declares no constant (C11), so `T::MAX` for a
+type parameter names nothing.
+
+`const.assoc.target` corrects `std`. Its generated `prim.prvb` writes
+`usize::MAX` as the 64-bit literal `18446744073709551615usize`, which is
+wrong for any other target width under `types.primitive`. The initializer
+becomes a constant expression that the compiler evaluates for the
+target, such as `!0usize`. Until constants that call functions are
+built, it has to use operations of the core directly.
+
+In the core a constant is a declaration with its type and its value,
+`const c: T = v` (`core.syntax.const.item`). The operand `c` has content
+`v`, so a proof sees through it, as `const.use` has always said. The
+initializer is not in the core at all: the core checks the value, not
+the code that computed it, which is how `const.eval.value` keeps the
+evaluator untrusted. At run time a scalar constant is written in place,
+and a larger one may be kept once in read-only data (`const.compile`).
 
 ### A const parameter is a value
 
@@ -602,6 +644,11 @@ is a package case, parsed and never run, except the two of
 | `const.eval.spec` | `litmus-packages/const-eval/spec-body-in-implementation.reject.json`, `litmus-packages/const-eval/spec-body-in-spec.accept.json` |
 | `mod.check` | `litmus-packages/const-params/too-large-cross-package.reject.json` |
 | `ops.float.exact` | `litmus-packages/const-eval/float-bits-known.accept.json`, `litmus-packages/const-eval/float-infinity.accept.json`, `litmus-packages/const-eval/float-nan.reject.json` |
+| `const.assoc` | `litmus-packages/const-eval/assoc-generic-block.reject.json`, `litmus-packages/const-eval/assoc-std-max.accept.json`, `litmus-packages/const-eval/assoc-type-parameter.reject.json`, `litmus-packages/const-eval/assoc-typed.reject.json`, `litmus-packages/const-eval/assoc-user.accept.json`, `litmus-packages/const-eval/assoc-value-known.accept.json` |
+| `const.assoc.target` | `litmus-packages/const-eval/assoc-std-max.accept.json` |
+| `core.check.const.item` | `litmus-packages/const-eval/assoc-value-known.accept.json`, `litmus-packages/const-eval/item-value-known.accept.json` |
+| `const.compile` | `litmus-packages/const-eval/item-table.accept.json`, `litmus-packages/const-eval/item-value-known.accept.json` |
+| `core.syntax.const.item` | `litmus-packages/const-eval/item-value-known.accept.json` |
 
 Some rules have examples on one side or none, on purpose. `core.syntax.const` is
 syntax of the core, which no source program writes; its rejected side
@@ -615,6 +662,13 @@ snapshot of source cannot show; it is tested with the incremental tests
 of RFC 0056, and its one case here is the cross-package size error.
 `gen.compile` changes one sentence to name the two exceptions, whose
 cases are under `const.eval.code` and `types.layout.fits`.
+`core.syntax.const.item` and `core.check.const.item` are the core's,
+as `core.syntax.const` is; their rejected side is the core examples the
+Lean model exports. `const.compile` says that two ways of compiling a
+use cannot be told apart, which no rejected source shows.
+`const.assoc.target` says that a value follows the target; a case can
+show it only by building for two targets, which the build's target
+tests do.
 
 ## Interactions
 
@@ -755,6 +809,17 @@ with two readings.
 Implementation, once accepted, each step with its Lean model first and a
 comparison of the two:
 
+0. Constants as a vertical slice, first, because `std` and the litmus
+   cases already use them: constant items and constants in inherent
+   `impl` blocks through resolution (`usize::MAX` as a path to a value),
+   type checking, elaboration, the core's `const c: T = v`
+   (`core.syntax.const.item`, `core.check.const.item`, in Lean first),
+   and erasure (`const.compile`). Initializers in this step are the forms
+   today's `const.expr` allows, folded by the compiler, so the step does
+   not wait for the evaluator. `std`'s `usize` and `isize` bounds are
+   rewritten per `const.assoc.target`. The census rows
+   `litmus/type-numeric/target-proof.accept.prvb` and
+   `target-type-identity.accept.prvb` then pass.
 1. The core: const parameters and const arguments in `CoreSpec`, the
    exported core examples, then the Rust checker (`diff-core`).
 2. Type checking: const parameters, arguments, sameness and inference
@@ -775,7 +840,7 @@ comparison of the two:
    handle, which it has started.
 6. `std`: the array functions that take a length.
 
-Acceptance of the build: the 104 cases give their verdicts; the
+Acceptance of the build: the 112 cases give their verdicts; the
 declarations stopped at the typed tree for a const parameter compile and
 run under both strategies with equal results; no measured stage regresses
 past the gate without the label.

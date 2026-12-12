@@ -1,0 +1,12 @@
+{
+  "question": "May an inherent implementation declare a constant that a type and a value then use?",
+  "spec": [
+    "const.assoc"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Page {}\nimpl Page {\n    pub const SIZE: usize = 4096;\n}\nfn buffer() -> [u8; Page::SIZE] { [0u8; Page::SIZE] }\n"
+  }
+}

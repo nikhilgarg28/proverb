@@ -1,0 +1,16 @@
+{
+  "question": "Is `usize::MAX` a value of type `usize`, so that it is rejected where a `u32` is expected?",
+  "spec": [
+    "const.assoc"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn narrow() -> u32 {\n    let x: u32 = usize::MAX;\n    x\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "expected `u32`"
+  }
+}

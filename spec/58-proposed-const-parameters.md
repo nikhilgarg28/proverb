@@ -279,6 +279,36 @@ through it.
 `static.item` is unchanged: its initializer is a constant expression, in
 the sense above.
 
+## Constants in implementations
+
+r[const.assoc]
+An inherent `impl` block may declare a constant: `pub const MAX: usize =
+e;` in `impl usize { .. }`. It is named by the block's type and its own
+name, `usize::MAX`, and is in every other respect a constant item
+(`const.item`, `const.expr`, `const.use`): its initializer is a constant
+expression, it is evaluated once, and a proof knows its value. Its
+visibility is written as a member's is. The block has no generic
+parameters, so the constant has one value. A trait declares no constant,
+and a type parameter has none: `T::MAX` names nothing.
+
+```
+struct Page {}
+impl Page { pub const SIZE: usize = 4096; }
+fn buffer() -> [u8; Page::SIZE] { [0u8; Page::SIZE] }           // accept
+fn add(a: usize, b: usize) -> (r: usize)
+    needs(@(a + b <= usize::MAX)) gives(@(r === a + b)) { a + b }  // accept
+fn narrow() -> u32 { usize::MAX }                                 // reject: expected `u32`, found `usize`
+impl<T> Wrap<T> { const FOUR: usize = 4; }                        // reject: const.assoc (a generic block)
+fn top<T>() -> usize { T::MAX }                                   // reject: const.assoc (no constant on a type parameter)
+```
+
+r[const.assoc.target]
+The constants `MIN` and `MAX` that `std` declares for `usize` and `isize`
+have the values of the selected target (`types.target.proofs`): `std`
+writes their initializers as constant expressions that the compiler
+evaluates for that target, such as `!0usize`, and never as literals of
+one width. On a target with 32-bit pointers `usize::MAX` is 4294967295.
+
 ## Const parameters
 
 `types.param.const`, revised: A const parameter is declared `const N: T`
@@ -537,6 +567,15 @@ pub fn zeros() -> [u8; WIDTH] { [0u8; WIDTH] }
 fn f() -> [u8; 8] { dep::zeros() }              // accept while WIDTH is 8; an error at this line when it is 16
 ```
 
+## Compilation
+
+r[const.compile]
+A use of a constant in runtime code compiles to its value. A constant
+whose value is a scalar is written in place at each use. A constant of
+any other type may instead be placed once in the program's read-only
+data and copied from there; the program cannot tell which, since the
+data is never written and the address of a constant is never taken.
+
 ## The core
 
 r[core.syntax.const]
@@ -558,6 +597,24 @@ o ::= ..
 
 fn f<a..; n: T..; x: A..>(..)                 a function's generic parameters
 ```
+
+r[core.syntax.const.item]
+A constant is a declaration of the core with its type and its value:
+`const c: T = v`, where `v` is a constant value. The compiler writes
+the value the evaluation gave (`const.eval.value`); it writes no
+initializer. A constant declared in an `impl` block is a declaration of
+this form under its path.
+
+```
+const c: T = v                                a constant declaration
+o ::= ..
+    | c                                       the value of a constant
+```
+
+r[core.check.const.item]
+A constant declaration is well formed when `v` is a constant value of
+type `T` and `T` is `Literal`. The operand `c` has type `T` and content
+`v`: evaluation in the logic sees through it, as `const.use` says.
 
 r[core.check.const]
 While a declaration with a const parameter `n: T` is checked, `n` is in
