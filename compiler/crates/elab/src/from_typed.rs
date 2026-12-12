@@ -112,11 +112,6 @@ pub struct Env {
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
-    /// Std's list, which Core images array and slice contents with
-    /// (`Lang.list`, RFC 0031): the type the language item "list.len"
-    /// takes, its constructors, and that length function.
-    #[serde(default)]
-    pub list: Option<c::LangList>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: BTreeMap<String, Interface>,
@@ -161,6 +156,8 @@ pub(crate) fn bound_name(lang: &str) -> Option<&'static str> {
         "charter" => Some("Charter"),
         "asset" => Some("Asset"),
         "deed" => Some("Deed"),
+        // the logical twin of array and slice contents (RFC 0031)
+        "list" => Some("List"),
         _ => None,
     }
 }
@@ -324,7 +321,6 @@ impl Env {
             accessors: BTreeSet::new(),
             unreachable_fns: BTreeSet::new(),
             pow_fn: None,
-            list: None,
             interfaces: BTreeMap::new(),
             bound,
             opened: BTreeSet::new(),
@@ -388,9 +384,6 @@ impl Env {
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
                     }
-                    if f.attrs.lang.as_deref() == Some(LIST_LEN) {
-                        env.list = lang_list(decls, d, f, &path);
-                    }
                     let generics = f
                         .type_params
                         .iter()
@@ -421,8 +414,14 @@ impl Env {
                         .insert(path.clone(), LogicalAdt::of(&path, &s.type_params));
                 }
                 t::DeclKind::Enum(e) if e.logical => {
+                    // a type bound to Core's own is Core's inductive
+                    let name = env
+                        .bound
+                        .get(&path)
+                        .cloned()
+                        .unwrap_or_else(|| path.clone());
                     env.logical_adts
-                        .insert(path.clone(), LogicalAdt::of(&path, &e.type_params));
+                        .insert(path.clone(), LogicalAdt::of(&name, &e.type_params));
                 }
                 t::DeclKind::Struct(s) if s.indices.iter().all(|i| i.opaque) => {
                     let name = format!("{path}.model");
@@ -1087,6 +1086,22 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             }
             Ok(Elaborated::Inductive(tys.inductive(&name)?))
         }
+        // RFC 0031: std's `List` is Core's prelude list, the logical twin
+        // of array and slice contents, where it is declared exactly as
+        // Core's
+        t::DeclKind::Enum(e) if env.bound.get(&name).is_some_and(|c| c == "List") => {
+            let ours = match (tys.logical_ctors(), env.logical_adts.get(&name)) {
+                (Some(Ok(ctors)), Some(adt)) if e.logical => {
+                    tys.inductive_from("List", &adt.params, ctors).ok()
+                }
+                _ => None,
+            };
+            let core = c::prelude().inductives.iter().find(|i| i.name == "List");
+            if ours.is_none() || ours.as_ref() != core {
+                return unsupported(d.node, "a bound type that is not Core's");
+            }
+            Ok(Elaborated::Nothing)
+        }
         t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {
             // an index is opaque (`types.logical.opaque`): Core keys the
@@ -1550,7 +1565,6 @@ fn elaborate_program_over(
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
-    name_list(&mut p, env);
     if !pending.is_empty() || !sigs.is_empty() {
         fill_definitions(&mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
     }
@@ -1646,16 +1660,6 @@ fn inductives_in_order(
 ///
 /// `strict`, the first logic fn whose proofs are not found stops; else
 /// each is left out, with those that use it, and listed with why.
-/// The program names std's list (RFC 0031) once it holds the inductive,
-/// so that Core and the search read an array's contents as one.
-fn name_list(p: &mut c::Program, env: &Env) {
-    if let Some(l) = &env.list
-        && p.inductives.iter().any(|i| i.name == l.name)
-    {
-        p.lang.list = Some(Box::new(l.clone()));
-    }
-}
-
 pub(crate) fn fill_definitions(
     p: &mut c::Program,
     pending: Vec<Pending>,
@@ -2089,7 +2093,6 @@ pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
-    name_list(&mut p, env);
     match fill_definitions(
         &mut p,
         pending,
@@ -3257,43 +3260,9 @@ enum Frame {
     },
 }
 
-/// The list Core images array and slice contents with (`Lang.list`, RFC
-/// 0031): the enum the length function `len` takes, with its two
-/// variants, named as `inductive_from` names its constructors. Core checks
-/// that it is a list and that `len` computes its length
-/// (`core.check.prim`).
-fn lang_list(
-    decls: &[t::TypedDecl],
-    d: &t::TypedDecl,
-    f: &t::FnDecl,
-    len: &str,
-) -> Option<c::LangList> {
-    let t::Ty::Adt { path, .. } = d.ty(f.params.first()?.ty) else {
-        return None;
-    };
-    let name = d.path_of(*path);
-    let e = decls.iter().find_map(|e| match &e.kind {
-        t::DeclKind::Enum(x) if e.path_of(e.path) == name => Some(x),
-        _ => None,
-    })?;
-    let [(nil, _), (cons, _)] = e.variants.as_slice() else {
-        return None;
-    };
-    Some(c::LangList {
-        name: name.to_string(),
-        nil: format!("{name}.{nil}"),
-        cons: format!("{name}.{cons}"),
-        len: len.to_string(),
-    })
-}
-
 /// The language item that is the power on `Nat`, which Core states shifts
 /// with (`Lang.pow`).
 const POW: &str = "logic.pow";
-
-/// The language item that is the length of std's list, whose type names
-/// the list Core images array and slice contents with (`Lang.list`).
-const LIST_LEN: &str = "list.len";
 
 /// The language item that ends the process abnormally (RFC 0018).
 const ABORT: &str = "abort";

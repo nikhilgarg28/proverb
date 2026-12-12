@@ -12,7 +12,7 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitm
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env })))
+  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))))
   let P := withDecls base
   let mut bad := 0
   for t in cases ++ arithCases ++ elemCases do
@@ -223,7 +223,7 @@ def main : IO UInt32 := do
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env })))
+  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))))
   let all := DeedLitmus.programs shared ++ KernelLitmus.programs shared
   let base := shared.exported
   -- each program independently, in parallel; the results read in order

@@ -185,9 +185,11 @@ impl ShiftRight<Nat> for Int { type Output = Int; logic fn shift_right(a: Int, n
 // `-a - 1`
 impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { !a } }
 
-// The logical model of array and slice contents (RFC 0031): an ordinary
-// inductive list. The core snapshots an array or a slice to it, so it and
-// its two functions are language items.
+// The logical model of array and slice contents (RFC 0031): Core's
+// prelude list, the logical twin of arrays and slices. This declaration is
+// its readable source: the compiler checks it is exactly Core's, then uses
+// Core's. `len` and `get` are ordinary logic fns; proof search knows that
+// `len` agrees with Core's own length.
 #[attr(Lang { item: "list" })]
 #[derive(Logical)]
 pub enum List<T> {
