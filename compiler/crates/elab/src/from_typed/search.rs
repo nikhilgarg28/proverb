@@ -1312,6 +1312,7 @@ pub(super) fn derive(
         .or_else(|| congruence(k, st, l, goal))
         .or_else(|| same_constructor(k, st, l, goal))
         .or_else(|| same_record(k, st, l, goal))
+        .or_else(|| cases_along(k, st, l, goal))
         .or_else(|| refine(k, st, l, goal))
         .or_else(|| contradiction(k, st, l, goal))
         .or_else(|| absurd(k, st, l, goal))
@@ -2870,6 +2871,170 @@ fn constructors_differ(
             continue;
         };
         return Some(forward(&ty, &x, &y, &h, motive, konst("True.intro")));
+    }
+    None
+}
+
+/// [`cases_along`] where a fact `x = v` gives the scrutinee's value (`s`
+/// is `x` or its model): the fact `f` and the goal at `v`, where each is
+/// its case, `f -> goal` there by the whole search, and the goal at `x`
+/// along `v = x`.
+fn known_case(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    (goal, goal_args): (&c::TmTree, &[c::TmTree]),
+    scrutinee: &c::TmTree,
+    (h, f, fact_args): (&c::TmTree, &c::TmTree, &[c::TmTree]),
+) -> Option<c::TmTree> {
+    let x = match scrutinee {
+        c::TmTree::Var { x } => x,
+        c::TmTree::Model { t, .. } => match &**t {
+            c::TmTree::Var { x } => x,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let var = c::TmTree::Var { x: x.clone() };
+    for (e, b) in facts(st, l) {
+        let Some(("Eq", [1], args)) = spine(&b) else {
+            continue;
+        };
+        let [ty, c::TmTree::Var { x: y }, v] = args.as_slice() else {
+            continue;
+        };
+        // a variant without fields: its case is the argument at its
+        // position, as the recursor reduces
+        let c::TmTree::Variant {
+            s: c::ShapeTree::Enum { variants, .. },
+            v: name,
+            values,
+        } = v
+        else {
+            continue;
+        };
+        if y != x || !values.is_empty() || variants.len() + 2 != goal_args.len() {
+            continue;
+        }
+        let Some(i) = variants.iter().position(|(n, _)| n == name) else {
+            continue;
+        };
+        let (ty, v) = ((*ty).clone(), (*v).clone());
+        let implication = c::TmTree::Pi {
+            domain: Box::new(fact_args[1 + i].clone()),
+            body: Box::new(goal_args[1 + i].clone()),
+        };
+        let q = solve_t(k, st, l, &implication)?;
+        let fact_at = forward(&ty, &var, &v, &e, abstract_var(f, x, 1)?, h.clone());
+        let goal_at = apps(q, [fact_at]);
+        // `v = x` from `x = v`
+        let refl = apps(c::tree::c("Eq.refl", &[1]), [ty.clone(), var.clone()]);
+        let symm = c::tree::eq(ty.clone(), c::TmTree::Bound { i: 1 }, var.clone());
+        let back = forward(&ty, &var, &v, &e, symm, refl);
+        return Some(forward(
+            &ty,
+            &v,
+            &var,
+            &back,
+            abstract_var(goal, x, 1)?,
+            goal_at,
+        ));
+    }
+    None
+}
+
+/// A goal that matches on a value `s` by cases, `X.rec M g.. s`, from a
+/// fact that matches on the same `s`, `X.rec M f.. s`: case by case,
+/// `f -> g` by the whole search, and the cases joined by `X.rec` with the
+/// motive `fun x => X.rec M f.. x -> X.rec M g.. x`, applied to the fact.
+/// Only for propositions by cases (`M` is `fun _ => Prop`) and cases that bind no fields (an
+/// `Ordering`, say): `match r { Equal => .., _ => .. }` gives.
+fn cases_along(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    let (name, levels, args) = spine(goal)?;
+    if !name.ends_with(".rec") || args.len() < 3 {
+        return None;
+    }
+    let plain = |args: &[&c::TmTree]| {
+        let c::TmTree::Lam { body, .. } = args[0] else {
+            return false;
+        };
+        **body == c::TmTree::Sort { u: 0 }
+            && args[1..]
+                .iter()
+                .all(|a| !matches!(a, c::TmTree::Lam { .. }) && !has_loose_at(a))
+    };
+    if !plain(&args) {
+        return None;
+    }
+    let (name, levels) = (name.to_string(), levels.to_vec());
+    let goal_args: Vec<c::TmTree> = args.iter().map(|a| (*a).clone()).collect();
+    let n = goal_args.len();
+    let scrutinee = goal_args[n - 1].clone();
+    let c::TmTree::Lam { domain, .. } = &goal_args[0] else {
+        return None;
+    };
+    let domain = (**domain).clone();
+    for (h, f) in facts(st, l) {
+        let Some((fname, flevels, fargs)) = spine(&f) else {
+            continue;
+        };
+        if fname != name || fargs.len() != n || *fargs[n - 1] != scrutinee || !plain(&fargs) {
+            continue;
+        }
+        let (fname, flevels) = (fname.to_string(), flevels.to_vec());
+        let fact_args: Vec<c::TmTree> = fargs.iter().map(|a| (*a).clone()).collect();
+        // the scrutinee's value known by a fact: only its case
+        if let Some(p) = known_case(
+            k,
+            st,
+            l,
+            (goal, &goal_args),
+            &scrutinee,
+            (&h, &f, &fact_args),
+        ) {
+            return Some(p);
+        }
+        let mut cases = vec![];
+        for i in 1..n - 1 {
+            let implication = c::TmTree::Pi {
+                domain: Box::new(fact_args[i].clone()),
+                body: Box::new(goal_args[i].clone()),
+            };
+            match solve_t(k, st, l, &implication) {
+                Some(p) => cases.push(p),
+                None => break,
+            }
+        }
+        if cases.len() != n - 2 {
+            continue;
+        }
+        let at = |f: &str, lv: &[u32], args: &[c::TmTree], x: c::TmTree| {
+            let mut t = c::tree::c(f, lv);
+            for a in &args[..n - 1] {
+                t = apps(t, [a.clone()]);
+            }
+            apps(t, [x])
+        };
+        let motive = c::TmTree::Lam {
+            domain: Box::new(domain.clone()),
+            body: Box::new(c::TmTree::Pi {
+                domain: Box::new(at(&fname, &flevels, &fact_args, c::TmTree::Bound { i: 0 })),
+                body: Box::new(at(&name, &levels, &goal_args, c::TmTree::Bound { i: 1 })),
+            }),
+        };
+        // the goal's `X.rec` computes a proposition (its motive is
+        // constant at `Prop`, level 1); this one proves one (level 0)
+        let mut proof = apps(c::tree::c(&name, &[0]), [motive]);
+        for p in cases {
+            proof = apps(proof, [p]);
+        }
+        let proof = apps(proof, [scrutinee, h]);
+        return Some(proof);
     }
     None
 }

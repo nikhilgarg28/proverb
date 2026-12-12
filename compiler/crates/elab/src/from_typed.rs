@@ -6602,7 +6602,13 @@ impl<'a> Body<'a> {
         // inside the match: every arm ends them before the code after it.
         let mut shared = vec![];
         for (i, a) in arms.iter().enumerate() {
-            if leaves[i] > 1 {
+            // an arm whose code is a literal or a local is copied at each
+            // path that reaches it, so each copy keeps that path's facts
+            // (as `short_circuit` copies such an arm)
+            let copied = a.guard.is_none()
+                && a.name.is_none()
+                && matches!(a.code, ArmCode::Expr(e) if plain_expr(e));
+            if leaves[i] > 1 && !copied {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
                     let ty = self.tys.ty(self.st, a.node, self.f_local_ty(x))?;
                     let x = self.local(x);
@@ -8147,13 +8153,6 @@ fn short_circuit<'e>(
             _ => None,
         }
     }
-    fn plain(e: &t::Expr) -> bool {
-        match &e.kind {
-            t::ExprKind::Lit(_) | t::ExprKind::Local(_) => true,
-            t::ExprKind::Block(b) => b.stmts.is_empty() && b.tail.as_deref().is_none_or(plain),
-            _ => false,
-        }
-    }
     let nested = |second: &t::Expr| t::Expr {
         node: cond.node,
         ty: then.ty,
@@ -8166,7 +8165,7 @@ fn short_circuit<'e>(
         },
     };
     let second = only(inner_then)?;
-    if lit(inner_els) == Some(false) && els.is_none_or(plain) {
+    if lit(inner_els) == Some(false) && els.is_none_or(plain_expr) {
         // `a && b`
         let e = nested(second);
         let block = t::Block {
@@ -8177,10 +8176,22 @@ fn short_circuit<'e>(
         };
         return Some((first, block, els.cloned()));
     }
-    if lit(second) == Some(true) && then.stmts.is_empty() && then.tail.as_deref().is_none_or(plain)
+    if lit(second) == Some(true)
+        && then.stmts.is_empty()
+        && then.tail.as_deref().is_none_or(plain_expr)
     {
         // `a || b`
         return Some((first, then.clone(), Some(nested(inner_els))));
     }
     None
+}
+
+/// Code that is a literal, a local or nothing: copied, it adds no work.
+fn plain_expr(e: &t::Expr) -> bool {
+    match &e.kind {
+        t::ExprKind::Lit(_) | t::ExprKind::Local(_) => true,
+        t::ExprKind::Use { place, .. } => matches!(place.kind, t::ExprKind::Local(_)),
+        t::ExprKind::Block(b) => b.stmts.is_empty() && b.tail.as_deref().is_none_or(plain_expr),
+        _ => false,
+    }
 }
