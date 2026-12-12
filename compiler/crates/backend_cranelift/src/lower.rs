@@ -32,7 +32,10 @@ impl Lower<'_, '_> {
     }
     fn stack(&mut self, t: TypeId) -> Result<ir::Value> {
         if self.shared.layouts[t.0].size == 0 {
-            return Ok(self.b.ins().iconst(types::I64, 0));
+            // Dangling and aligned, as Rust's `NonNull::dangling`: a
+            // zero-sized type has alignment 1 by the layout rule, and
+            // nothing is read through the address.
+            return Ok(self.b.ins().iconst(types::I64, 1));
         }
         let size = crate::layout::align(self.shared.layouts[t.0].size, 8)?;
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(

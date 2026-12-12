@@ -1663,6 +1663,74 @@ impl Fx<'_, '_> {
         }
     }
 
+    /// A call through a function pointer held at a generic place, the
+    /// address in `l`, of type `t` (`fn.pointer.generic`). The pointer is a
+    /// concrete function's, whose by-address parameters are plain
+    /// addresses whatever the pointee, so the call passes the address of
+    /// each generic argument as it is. A by-value parameter or the result
+    /// at a generic type is held inline (the call boundary), which only a
+    /// `Closed` parameter allows, and a `Closed` function is never shared.
+    pub(super) fn call_ptr_dyn(&mut self, l: LocalId, t: &Ty, args: &[CArg]) -> Result<Value> {
+        let Ty::FnPtr { modes, params, ret } = t else {
+            return Err(unsupported("a call through a value not a function pointer"));
+        };
+        if mentions_param(ret) {
+            return Err(unsupported(
+                "a call through a pointer with a generic result",
+            ));
+        }
+        let mut ps = vec![];
+        for (m, pt) in modes.iter().zip(params) {
+            if mentions_param(pt) {
+                if *m == CMode::Val {
+                    return Err(unsupported(
+                        "a generic argument passed by value through a pointer",
+                    ));
+                }
+                // Lent at a byte: the address is all the callee takes.
+                ps.push((
+                    super::super::link::mode(*m),
+                    RTy::Int {
+                        bits: 8,
+                        signed: false,
+                    },
+                ));
+            } else {
+                let rt = self.rty(pt)?;
+                if rt.is_runtime() {
+                    ps.push((super::super::link::mode(*m), rt));
+                }
+            }
+        }
+        let fp = RTy::FnPtr(ps, Box::new(self.rty(ret)?));
+        let at = self.typed_pointer(l, fp.clone());
+        let f = self.temp(fp);
+        self.emit(Stmt::Assign(
+            Place::local(f),
+            Value::Use(Operand::Read(Place::local(at).deref())),
+        ));
+        let mut out = vec![];
+        for ((m, pt), a) in modes.iter().zip(params).zip(args) {
+            if !mentions_param(pt) {
+                self.arg(*m, pt, a, &mut out)?;
+                continue;
+            }
+            // The byte the generic place's address points at, lent.
+            let at = match a {
+                CArg::Shr { p } | CArg::Mut { p } => match self.place(p)? {
+                    PlaceL::Dyn(at, _) => Place::local(at).deref(),
+                    _ => return Err(unsupported("lending a place of a generic type")),
+                },
+                _ => return Err(unsupported("a tuple of places of a generic type")),
+            };
+            out.push(match m {
+                CMode::Mut => Arg::Mutable(at),
+                _ => Arg::Shared(at),
+            });
+        }
+        Ok(Value::CallPtr(Operand::Read(Place::local(f)), out))
+    }
+
     /// A pointer as a byte pointer.
     fn byte_cast(&mut self, o: Operand) -> Operand {
         let bp = byte_ptr();

@@ -1091,6 +1091,11 @@ impl Fx<'_, '_> {
                 None => self.zero(t)?,
             },
             c::RVal::CallPtr { o, args } => {
+                if let c::Operand::Copy { p } | c::Operand::Move { p } = o
+                    && let PlaceL::Dyn(l, pt) = self.place(p)?
+                {
+                    return self.call_ptr_dyn(l, &pt, args).map(Some);
+                }
                 let Some(fp) = self.operand(o)? else {
                     return Err(unsupported("a call through a logical value"));
                 };

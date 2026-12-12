@@ -1,7 +1,8 @@
 //~ exit 23
 // Calls through function pointers at generic types (`fn.pointer.generic`):
 // a `Closed` parameter passed by value, compiled once per argument in
-// every profile.
+// every profile; a parameter taken by `&`, passed as a plain address from
+// shared code, a zero-sized pointee included.
 struct Num {
     n: u32,
 }
@@ -20,6 +21,20 @@ fn big() -> Big {
     Big { a: 1, b: 2, c: 3 }
 }
 
+struct Unit {}
+
+fn get(x: &Num) -> u32 {
+    x.n
+}
+
+fn five(_u: &Unit) -> u32 {
+    5
+}
+
+fn each<T>(x: &T, f: fn(&T) -> u32) -> u32 {
+    f(&x)
+}
+
 fn call<T: Closed>(f: fn() -> T) -> T {
     f()
 }
@@ -31,7 +46,8 @@ fn twice<T: Closed>(f: fn() -> T) -> (T, T) {
 fn main() -> u32 {
     let (a, b) = twice(seven);
     let g = call(big);
-    if a.n == 7 && b.n == 7 && g.a == 1 && g.c == 3 {
+    let u = Unit {};
+    if a.n == 7 && b.n == 7 && g.a == 1 && g.c == 3 && each(&a, get) == 7 && each(&u, five) == 5 {
         23
     } else {
         1

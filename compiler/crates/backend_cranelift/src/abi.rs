@@ -68,10 +68,12 @@ impl Abi {
         let args = params
             .into_iter()
             .map(|(mode, ty)| {
-                if p.zero_sized(ty) {
-                    Pass::Void
-                } else if mode != Mode::Value {
+                // By address always, a zero-sized pointee included: code
+                // shared across types calls through one convention.
+                if mode != Mode::Value {
                     Pass::Scalar(types::I64)
+                } else if p.zero_sized(ty) {
+                    Pass::Void
                 } else {
                     scalar(p, ty).map_or(Pass::Pointer, Pass::Scalar)
                 }

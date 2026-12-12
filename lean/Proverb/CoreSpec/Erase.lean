@@ -1852,6 +1852,40 @@ def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) :
     | _ => throwE (unsupported "a tuple of places of a generic type")
   pure [.value (.read ⟨l, []⟩)]
 
+/-- A call through a function pointer held at a generic place, the address
+in `l`, of type `t` (`fn.pointer.generic`): by-address generic parameters
+are lent at a byte, since the callee takes only the address. -/
+def callPtrDyn (l : Nat) (t : Kernel.Ty) (as : List (Arg KTm KTy)) : LM IValue := do
+  let .fnPtr modes params ret := t
+    | throwE (unsupported "a call through a value not a function pointer")
+  if mentionsParam ret then throwE (unsupported "a call through a pointer with a generic result")
+  let mut ps := []
+  for (m, pt) in modes.zip params do
+    if mentionsParam pt then
+      if m == .val then
+        throwE (unsupported "a generic argument passed by value through a pointer")
+      ps := ps ++ [(IMode.ofMode m, RTy.int 8 false)]
+    else
+      let rt ← liftE (rty P pt)
+      if rt.isRuntime then ps := ps ++ [(IMode.ofMode m, rt)]
+  let fp := RTy.fnPtr ps (← liftE (rty P ret))
+  let tp ← typedPointer P l fp
+  let f ← liftM (temp fp)
+  emit (.assign ⟨.local f, []⟩ (.use (.read ⟨.local tp, [.deref]⟩)))
+  let mut out := []
+  for ((m, pt), a) in (modes.zip params).zip as do
+    if !mentionsParam pt then
+      out := out ++ (← arg P m pt a)
+      continue
+    let lent ← match a with
+      | .shr p | .mut p => do
+        match ← place P p with
+        | .dyn d _ => pure (IPlace.mk (.local d) [.deref])
+        | _ => throwE (unsupported "lending a place of a generic type")
+      | _ => throwE (unsupported "a tuple of places of a generic type")
+    out := out ++ [if m == .mut then IArg.mutable lent else IArg.shared lent]
+  pure (.callPtr (.read ⟨.local f, []⟩) out)
+
 /-- The address of the member table of trait `I` at concrete type `t`. -/
 def staticTable (k : Table) (t : Kernel.Ty) (pointee : RTy) : LM IOperand := do
   liftM (addTable k t)
@@ -2148,6 +2182,10 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     | some v => pure (some v)
     | none => zero P t
   | .callPtr o as => do
+    match o with
+    | .copy p | .move p =>
+      if let .dyn l pt ← place P p then return some (← callPtrDyn P l pt as)
+    | _ => pure ()
     let some fp ← operand P o | throwE (unsupported "a call through a logical value")
     let pt ← match o with
       | .copy p | .move p => do
