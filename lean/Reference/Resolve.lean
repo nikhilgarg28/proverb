@@ -1561,7 +1561,7 @@ partial def visit (n : Nat) : M Unit := do
     -- `let p # (st) = e`: its call's proofs (`ops.for.place`)
     if let some b := f.child n "PermBinds" then
       for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
-  | "UsingExpr" | "ForExpr" => bindAfterHead n true
+  | "UsingExpr" | "ForExpr" | "Fill" => bindAfterHead n true
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
     if let some (decl,marker) := owner then

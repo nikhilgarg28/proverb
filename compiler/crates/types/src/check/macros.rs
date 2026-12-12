@@ -17,7 +17,7 @@ pub(super) struct TemplateCx {
     pub(super) in_splice: bool,
 }
 
-use super::{Exp, Fcx, exprs, segments};
+use super::{Exp, Fcx, exprs, is_pattern as is_pattern_kind, segments};
 use crate::codes;
 use crate::ty::Kind;
 use crate::ty::Ty;
@@ -172,6 +172,148 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         self.expect(code, placed, exp);
         placed
+    }
+
+    /// `$for p in e { .. }`, `$if c { .. } else { .. }` or `$match v { .. }`
+    /// in a template (`macro.template.fill`). The header is the macro's own
+    /// code, as a splice's is, and what it binds is a variable of the
+    /// macro's code; each body is template code, checked once here. `$for`
+    /// and a `$if` without `else` place a statement each, so they stand
+    /// where no value is expected.
+    pub(super) fn fill(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        let word = n.children().nth(1).map(|w| w.kind());
+        let parts: Vec<Node<'r>> = n.children().filter(|c| !c.is_token()).collect();
+        match word {
+            Some(K::For) => {
+                let head = parts.iter().copied().find(|c| !is_pattern_kind(c.kind()) && c.kind() != K::Block);
+                let elem = head.and_then(|h| self.in_macro_code(|cx| cx.for_item(h)));
+                let before: Vec<u32> = self.locals.keys().copied().collect();
+                for p in parts.iter().copied().filter(|c| is_pattern_kind(c.kind())) {
+                    let ty = elem.unwrap_or_else(|| self.unknown());
+                    self.in_macro_code(|cx| {
+                        cx.pattern(p, ty, super::Mode::Val);
+                        cx.require_irrefutable(p, ty, "`$for`");
+                    });
+                }
+                self.own_variables(&before);
+                if let Some(body) = parts.iter().copied().rfind(|c| c.kind() == K::Block) {
+                    let unit = self.unit();
+                    self.check(body, Some(&Exp { ty: unit, why: None }));
+                }
+                self.statement_only(n, exp, "`$for` places its body once for each element")
+            }
+            Some(K::If) => {
+                let mut it = parts.iter().copied();
+                if let Some(c) = it.next() {
+                    let b = self.bool();
+                    self.in_macro_code(|cx| cx.check(c, Some(&Exp { ty: b, why: None })));
+                }
+                let then = it.next();
+                let other = it.next();
+                match other {
+                    None => {
+                        if let Some(t) = then {
+                            let unit = self.unit();
+                            self.check(t, Some(&Exp { ty: unit, why: None }));
+                        }
+                        self.statement_only(n, exp, "`$if` without `else` places nothing when its condition is false")
+                    }
+                    Some(e) => {
+                        let Some(t) = then else {
+                            return self.check(e, exp);
+                        };
+                        // as `if` is checked: the other branch is expected to
+                        // be what the first is
+                        let a = self.check(t, exp);
+                        if matches!(self.kind(a), Kind::Never) {
+                            return self.check(e, exp);
+                        }
+                        let ex = exp.cloned().unwrap_or(Exp { ty: a, why: None });
+                        self.check(e, Some(&ex));
+                        a
+                    }
+                }
+            }
+            _ => {
+                let Some(head) = parts.first().copied() else {
+                    return self.error_ty();
+                };
+                let scrutinee = self.in_macro_code(|cx| cx.check(head, None));
+                let mut first: Option<Ty> = None;
+                for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
+                    let before: Vec<u32> = self.locals.keys().copied().collect();
+                    let mut body = None;
+                    for c in arm.children().filter(|c| !c.is_token()) {
+                        if is_pattern_kind(c.kind()) {
+                            self.in_macro_code(|cx| cx.pattern(c, scrutinee, super::Mode::Val));
+                        } else {
+                            body = Some(c);
+                        }
+                    }
+                    self.own_variables(&before);
+                    if let Some(b) = body {
+                        let ex = exp.cloned().or(first.map(|ty| Exp { ty, why: None }));
+                        let t = self.check(b, ex.as_ref());
+                        if first.is_none() && !matches!(self.kind(t), Kind::Never) {
+                            first = Some(t);
+                        }
+                    }
+                }
+                match (first, exp) {
+                    (Some(t), _) => t,
+                    (None, Some(e)) => e.ty,
+                    (None, None) => self.unit(),
+                }
+            }
+        }
+    }
+
+    /// Checks macro code inside a template: a filler's header.
+    fn in_macro_code<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let was = self.template.as_mut().map(|cx| std::mem::replace(&mut cx.in_splice, true));
+        let loops = std::mem::take(&mut self.loops);
+        let out = f(self);
+        self.loops = loops;
+        if let (Some(cx), Some(w)) = (&mut self.template, was) {
+            cx.in_splice = w;
+        }
+        out
+    }
+
+    /// The variables declared since `before` are the macro's code's.
+    fn own_variables(&mut self, before: &[u32]) {
+        let new: Vec<u32> = self.locals.keys().copied().filter(|d| !before.contains(d)).collect();
+        if let Some(cx) = &mut self.template {
+            cx.outer.extend(new);
+        }
+    }
+
+    /// `$for` and a `$if` without `else`: `()`, and an error where a value
+    /// is expected.
+    fn statement_only(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, why: &str) -> Ty {
+        let unit = self.unit();
+        if let Some(e) = exp {
+            let t = self.shallow(e.ty);
+            let fits = match self.tys.kind(t) {
+                Kind::Tuple(ts) => self.tys.list(ts).is_empty(),
+                Kind::Var(_) | Kind::Unknown | Kind::Error => true,
+                _ => false,
+            };
+            if !fits {
+                self.report(
+                    Diagnostic::new(
+                        codes::MACRO_FILL_POSITION,
+                        "this filler stands where one value is expected",
+                        n.span(),
+                        "may place no code, or more than one",
+                    )
+                    .note(why.to_string())
+                    .help("use it where code repeats, such as among statements; where one value stands, use `$if` with `else` or a `$match` with an arm for every value"),
+                );
+                return self.error_ty();
+            }
+        }
+        unit
     }
 
     /// A variable named on the wrong side of a template: one of the

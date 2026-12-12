@@ -360,6 +360,10 @@ kinds! {
         TemplateExpr,
         // `$name` or `$( e )` in a template (`macro.template.splice`)
         Splice,
+        // `$for p in e { .. }`, `$if c { .. } else { .. }` or
+        // `$match v { .. }` in a template (`macro.template.fill`); the
+        // keyword after `$` says which
+        Fill,
     }
 }
 

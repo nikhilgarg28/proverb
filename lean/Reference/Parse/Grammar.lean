@@ -311,7 +311,14 @@ def atExprStart : P Bool := do
 def atGenericArg : P Bool := do
   return (← atTypeStart) || (← atAny ["Int", "Str", "Char", "True", "False", "Minus", "LBrace"])
 
-def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using"]
+/-- At `$for`, `$if` or `$match`, with nothing between `$` and the word
+(`macro.template.fill`). -/
+def atFiller : P Bool := do
+  return (← at_ "Dollar") && ["For", "If", "Match"].contains (← nth 1)
+    && (← tok 0).stop == (← tok 1).start
+
+def atBlockLike : P Bool := do
+  return (← atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using"]) || (← atFiller)
 
 /-- `h: let`, a named `let .. else` (`ops.match.named.let`). -/
 def namedLet : P Bool := do
@@ -1773,6 +1780,10 @@ partial def template : P Nat := do
 partial def splice : P Nat := do
   let m ← openN
   bump
+  let adjacent := (← tokBefore).stop == (← tok 0).start
+  if adjacent && (← atAny ["For", "If", "Match"]) then
+    filler
+    return ← close m "Fill"
   if ← at_ "Ident" then
     let path ← openN
     let seg ← openN
@@ -1788,6 +1799,33 @@ partial def splice : P Nat := do
     if !(← eat "RParen") then unclosed o
   else expected
   close m "Splice"
+
+/-- After `$`, at `for`, `if` or `match`: a filler
+(`macro.template.fill`). Its header is the macro's code; each body is
+template code, in braces. -/
+partial def filler : P Unit := do
+  match ← nth 0 with
+  | "For" =>
+    bump
+    patTop
+    expect "In"
+    headExpr
+    body
+  | "If" =>
+    bump
+    condition
+    body
+    if ← eat "Else" then
+      if (← at_ "Dollar") && (← nth 1) == "If" then
+        let m ← openN
+        bump
+        filler
+        discard <| close m "Fill"
+      else body
+  | _ =>
+    bump
+    headExpr
+    if ← at_ "LBrace" then matchArms else expected
 
 /-- `name!(..)` with a bare name: its kind. The caller opened the node. -/
 partial def bangForm : P String := do

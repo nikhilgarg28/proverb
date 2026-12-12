@@ -74,6 +74,9 @@ pub const MACRO_VARIABLE_SIDE: Code = Code(274);
 pub const MACRO_NOT_PLACEABLE: Code = Code(275);
 /// a template where the type expected is not code (`macro.template`)
 pub const MACRO_TEMPLATE_TYPE: Code = Code(276);
+/// `$for`, or `$if` without `else`, where one value is expected
+/// (`macro.template.fill`)
+pub const MACRO_FILL_POSITION: Code = Code(277);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
 /// function, or a restating `impl` block, differs from the spec
 pub const SPEC_RESTATE: Code = Code(251);

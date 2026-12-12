@@ -4748,6 +4748,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::TemplateExpr => self.template(n, exp),
             K::Splice => self.splice(n, exp),
+            K::Fill => self.fill(n, exp),
             K::BangExpr => {
                 let t = self.macro_use(n, exp);
                 self.expect(n, t, exp);

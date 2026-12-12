@@ -758,6 +758,25 @@ fn a_macro_with_one_template_parses() {
 
 /// A template nests only through a splice, and one that is left open is
 /// reported where it opens.
+/// `$for`, `$if` and `$match` in a template (`macro.template.fill`): the
+/// header is the macro's code, each body a block of template code.
+#[test]
+fn fillers_parse_in_templates() {
+    let text = "macro fn m(args: ConstArray<Expr<u32>>, high: bool, n: u32) -> Expr<u32> {\n    `{ let mut v = 0u32; $for a in args { v = v + $a; } $if high { v = v + 1u32; } else $if n == 0u32 { v = 0u32; } else { } v + $match n { 0u32 => { 1u32 }, _ => { 2u32 } } }`\n}\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let kinds: Vec<Kind> = parsed.tree.all().map(|n| n.kind()).collect();
+    let count = |k: Kind| kinds.iter().filter(|x| **x == k).count();
+    assert_eq!(count(Kind::Fill), 4);
+    assert_eq!(count(Kind::Splice), 1);
+    assert_eq!(count(Kind::MatchArm), 2);
+    // `$ for` with a space is not a filler
+    let spaced = "macro fn m(e: Expr<u32>) -> Expr<u32> { `$ for` }\n";
+    let parsed = parse(spaced);
+    assert!(!parsed.diags.is_empty());
+}
+
 #[test]
 fn templates_nest_through_splices_and_report_when_open() {
     let nested = "macro fn m(e: Expr<u32>) -> Expr<u32> { `1u32 + $(wrap(`$e`))` }\n";

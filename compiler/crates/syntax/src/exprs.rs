@@ -133,7 +133,15 @@ impl P<'_> {
     /// An expression that is complete at its closing brace when it starts a
     /// statement: `if c { a } else { b }` needs no `;` after it.
     fn at_block_like(&self) -> bool {
-        self.at_any(&[If, Match, While, Loop, For, LBrace, Using])
+        self.at_any(&[If, Match, While, Loop, For, LBrace, Using]) || self.at_filler()
+    }
+
+    /// At `$for`, `$if` or `$match`, with nothing between `$` and the word
+    /// (`macro.template.fill`).
+    pub(crate) fn at_filler(&self) -> bool {
+        self.at(Dollar)
+            && matches!(self.nth(1), For | If | Match)
+            && self.tok(0).end == self.tok(1).start
     }
 
     pub(crate) fn expr(&mut self) {
@@ -142,7 +150,7 @@ impl P<'_> {
 
     /// An expression in the head of `if`, `while`, `for`, `match` or
     /// `using`, where a `{` opens the body.
-    fn head_expr(&mut self) {
+    pub(crate) fn head_expr(&mut self) {
         let before = std::mem::replace(&mut self.no_struct, true);
         self.expr();
         self.no_struct = before;
@@ -150,7 +158,7 @@ impl P<'_> {
 
     /// The condition of `if` or `while`: links joined by `&&`, each a
     /// Boolean expression or `let p = e` (`ops.match.if-let`).
-    fn condition(&mut self) {
+    pub(crate) fn condition(&mut self) {
         let before = std::mem::replace(&mut self.no_struct, true);
         self.link = true;
         self.expr();
@@ -985,7 +993,7 @@ impl P<'_> {
         }
     }
 
-    fn body(&mut self, what: &str) {
+    pub(crate) fn body(&mut self, what: &str) {
         if self.at(LBrace) {
             self.block();
         } else {
@@ -1022,7 +1030,7 @@ impl P<'_> {
         }
     }
 
-    fn match_arms(&mut self) {
+    pub(crate) fn match_arms(&mut self) {
         let open = self.tok(0);
         self.bump();
         let no_struct = self.enter_brackets();

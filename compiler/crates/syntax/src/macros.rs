@@ -97,10 +97,16 @@ impl P<'_> {
     }
 
     /// At `$` in a template: `$name` or `$( e )`. The code in the
-    /// parentheses is the macro's own, not the template's.
+    /// parentheses is the macro's own, not the template's. `$for`, `$if`
+    /// and `$match` fill code in place (`macro.template.fill`).
     pub(crate) fn splice(&mut self) -> Closed {
         let m = self.open();
         self.bump();
+        let adjacent = self.tok_before().end == self.tok(0).start;
+        if adjacent && self.at_any(&[For, If, Match]) {
+            let kind = self.filler();
+            return self.close(m, kind);
+        }
         if self.at(Ident) {
             // `$x` abbreviates `$(x)`: the name is the same path expression
             let path = self.open();
@@ -123,5 +129,46 @@ impl P<'_> {
             self.expected("a name or `(` directly after `$`");
         }
         self.close(m, Splice)
+    }
+
+    /// After `$`, at `for`, `if` or `match`: a filler. Its header is the
+    /// macro's code; each body is template code, in braces.
+    fn filler(&mut self) -> Kind {
+        match self.nth(0) {
+            For => {
+                self.bump();
+                self.pat_top();
+                self.expect(In, "`in` and what to fill for");
+                self.head_expr();
+                self.body("the code to place for each element");
+                Fill
+            }
+            If => {
+                self.bump();
+                self.condition();
+                self.body("the code to place when it holds");
+                if self.eat(Else) {
+                    if self.at(Dollar) && self.nth(1) == If {
+                        let m = self.open();
+                        self.bump();
+                        let kind = self.filler();
+                        self.close(m, kind);
+                    } else {
+                        self.body("the code to place otherwise");
+                    }
+                }
+                Fill
+            }
+            _ => {
+                self.bump();
+                self.head_expr();
+                if self.at(LBrace) {
+                    self.match_arms();
+                } else {
+                    self.expected("`{` and the arms of the `$match`");
+                }
+                Fill
+            }
+        }
     }
 }

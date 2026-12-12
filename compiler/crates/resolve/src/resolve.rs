@@ -3818,7 +3818,9 @@ impl<'w> R<'w> {
                     }
                 }
             }
-            Kind::UsingExpr | Kind::ForExpr => {
+            // `$for p in e { .. }` binds `p` in its body as `for` does; the
+            // other fillers bind nothing outside their arms
+            Kind::UsingExpr | Kind::ForExpr | Kind::Fill => {
                 // Only the body sees this pattern, and a `using` block's
                 // key. The head can be a block too. A loop's `gives` sees
                 // only what is in scope before the loop (`ops.loop.gives`).

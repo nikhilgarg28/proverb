@@ -1,0 +1,67 @@
+error[P0277]: this filler stands where one value is expected
+  --> app/main.prvb:23:6
+   |
+23 |     `$for i in 0u32..n { $e }`
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^ may place no code, or more than one
+   |
+   = `$for` places its body once for each element
+help: use it where code repeats, such as among statements; where one value stands, use `$if` with `else` or a `$match` with an arm for every value
+
+warning[W0003]: `i` is never used
+  --> app/main.prvb:23:11
+   |
+23 |     `$for i in 0u32..n { $e }`
+   |           ^ unused name
+help: begin the name with `_`, or remove it
+   |
+23 |     `$for _i in 0u32..n { $e }`
+
+error[P0200]: expected `()`, found `u32`
+  --> app/main.prvb:23:27
+   |
+23 |     `$for i in 0u32..n { $e }`
+   |                           ^ this is `u32`
+
+error[P0277]: this filler stands where one value is expected
+  --> app/main.prvb:28:6
+   |
+28 |     `$if high { 100u64 }`
+   |      ^^^^^^^^^^^^^^^^^^^ may place no code, or more than one
+   |
+   = `$if` without `else` places nothing when its condition is false
+help: use it where code repeats, such as among statements; where one value stands, use `$if` with `else` or a `$match` with an arm for every value
+
+error[P0200]: expected `()`, found `u64`
+  --> app/main.prvb:28:17
+   |
+28 |     `$if high { 100u64 }`
+   |                 ^^^^^^ this is `u64`
+
+error[P0200]: expected `u64`, found `bool`
+  --> app/main.prvb:33:33
+   |
+32 | macro fn wrong(high: bool) -> Expr<u64> {
+   |                               --------- the function returns `u64`
+33 |     `$if high { 100u64 } else { true }`
+   |                                 ^^^^ this is `bool`
+
+warning[W0002]: the parameter `e` is never used
+  --> app/main.prvb:37:15
+   |
+37 | macro fn bare(e: Expr<u32>, n: u32) -> Expr<u32> {
+   |               ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+37 | macro fn bare(_e: Expr<u32>, n: u32) -> Expr<u32> {
+
+error[P0274]: `i` is a variable of the macro's code, named in a template
+  --> app/main.prvb:38:54
+   |
+38 |     `{ let mut v = 0u32; $for i in 0u32..n { v = v + i; } v }`
+   |                                                      ^ placed with `$`
+   |
+   = a template is code the macro generates; a value of the macro's own code is placed in it with `$`
+help: place its value
+   |
+38 |     `{ let mut v = 0u32; $for i in 0u32..n { v = v + $i; } v }`
+

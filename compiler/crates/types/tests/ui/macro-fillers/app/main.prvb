@@ -1,0 +1,42 @@
+// Fillers in templates (RFC 0016, `macro.template.fill`): the header is
+// the macro's own code, each body template code, checked once here.
+use std::macros::Expr;
+
+// `$for` among statements: its binder is a variable of the macro's code,
+// placed with `$`.
+macro fn times(e: Expr<u32>, n: u32) -> Expr<u32> {
+    `{ let mut v = 0u32; $for i in 0u32..n { v = v + $e * $i; } v }`
+}
+
+// `$if` with `else` stands where one value does; both bodies are typed.
+macro fn start(high: bool) -> Expr<u64> {
+    `$if high { 100u64 } else { 0u64 }`
+}
+
+// `$match` on a value of the macro's code.
+macro fn level(n: u32) -> Expr<u32> {
+    `$match n { 0u32 => { 1u32 }, _ => { 2u32 } }`
+}
+
+// `$for` where one value is expected.
+macro fn first(e: Expr<u32>, n: u32) -> Expr<u32> {
+    `$for i in 0u32..n { $e }`
+}
+
+// `$if` without `else` where one value is expected.
+macro fn maybe(high: bool) -> Expr<u64> {
+    `$if high { 100u64 }`
+}
+
+// A branch that is not taken is typed all the same.
+macro fn wrong(high: bool) -> Expr<u64> {
+    `$if high { 100u64 } else { true }`
+}
+
+// The binder is the macro's: named without `$` it is on the wrong side.
+macro fn bare(e: Expr<u32>, n: u32) -> Expr<u32> {
+    `{ let mut v = 0u32; $for i in 0u32..n { v = v + i; } v }`
+}
+
+fn f(x: u32) -> u32 { times!(x, 3u32) + level!(0u32) }
+fn g() -> u64 { start!(true) }

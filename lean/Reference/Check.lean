@@ -1922,6 +1922,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     | none, _ =>
       report "P0275" code
       return .error
+  | "Fill" => fill n exp
   | "BangExpr" =>
     -- `m!(a, b)`: checked as a call with the macro's signature
     -- (`macro.use.call`)
@@ -2608,6 +2609,96 @@ partial def forExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let t ← loopValue n body els exp
   expect n t exp
   return t
+
+/-- Checks macro code inside a template: a filler's header. -/
+partial def inMacroCode (k : B Ty) : B Ty := do
+  match (← get).template with
+  | some (outer, _) => apart (some (outer, true)) k
+  | none => k
+
+/-- The variables declared since `before` are the macro's code's. -/
+partial def ownVariables (before : List Nat) : B Unit := do
+  let new := (← get).locals.fold (fun acc d _ => if before.contains d then acc else d :: acc) []
+  modify fun s => { s with template := s.template.map fun (o, b) => (new.foldl (·.insert ·) o, b) }
+
+/-- `$for` and a `$if` without `else`: `()`, and P0277 where a value is
+expected (`macro.template.fill`). -/
+partial def statementOnly (n : Nat) (exp : Option Ty) : B Ty := do
+  match exp with
+  | none => return unit
+  | some t =>
+    match ← shallow t with
+    | .tuple [] | .var _ | .unknown | .error => return unit
+    | _ =>
+      report "P0277" n
+      return .error
+
+/-- `$for p in e { .. }`, `$if c { .. } else { .. }` or `$match v { .. }`
+in a template (`macro.template.fill`): the header is the macro's own code,
+what it binds is a variable of the macro's code, and each body is template
+code, checked once here. -/
+partial def fill (n : Nat) (exp : Option Ty) : B Ty := do
+  let f ← file
+  let word := (f.children n)[1]?.map f.kind
+  let parts := f.nodes n
+  match word with
+  | some "For" =>
+    let head := parts.find? (fun c => !isPatternKind (f.kind c) && f.kind c != "Block")
+    let elem ← match head with
+      | none => pure .unknown
+      | some h => inMacroCode do
+        if f.kind h == "RefExpr" then
+          let _ ← expr (f.nodes h)[0]! none
+          pure .unknown
+        else if f.kind h == "RangeExpr" then
+          let v ← fresh .int
+          for e in f.nodes h do let _ ← expr e (some v)
+          record h .unknown
+          pure v
+        else
+          iterationItem h (← expr h none)
+    let before := (← get).locals.fold (fun acc d _ => d :: acc) []
+    for p in parts.filter (fun c => isPatternKind (f.kind c)) do
+      let _ ← inMacroCode do
+        pattern p elem .val
+        requireIrrefutable p elem
+        pure .unknown
+    ownVariables before
+    if let some body := (parts.filter (fun c => f.kind c == "Block")).back? then
+      let _ ← expr body (some unit)
+    statementOnly n exp
+  | some "If" =>
+    if let some c := parts[0]? then
+      let _ ← inMacroCode (expr c (some .bool))
+    match parts[1]?, parts[2]? with
+    | then_, none =>
+      if let some t := then_ then let _ ← expr t (some unit)
+      statementOnly n exp
+    | none, some e => expr e exp
+    | some t, some e =>
+      let a ← expr t exp
+      if (← shallow a) == .never then return ← expr e exp
+      let _ ← expr e (some (exp.getD a))
+      return a
+  | _ =>
+    let some head := parts[0]? | return .error
+    let scrutinee ← inMacroCode (expr head none)
+    let mut first : Option Ty := none
+    for arm in parts.filter (fun c => f.kind c == "MatchArm") do
+      let before := (← get).locals.fold (fun acc d _ => d :: acc) []
+      let mut body := none
+      for c in f.nodes arm do
+        if isPatternKind (f.kind c) then
+          let _ ← inMacroCode (do pattern c scrutinee .val; pure .unknown)
+        else body := some c
+      ownVariables before
+      if let some b := body then
+        let t ← expr b (exp.orElse fun _ => first)
+        if first.isNone && (← shallow t) != .never then first := some t
+    match first, exp with
+    | some t, _ => return t
+    | none, some e => return e
+    | none, none => return unit
 
 /-- The right operand of a comparison in logical code, against the left
 one's type: numbers meet at `Nat` or `Int`, anything else compares with its
@@ -4731,7 +4822,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
