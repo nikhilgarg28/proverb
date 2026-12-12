@@ -2258,6 +2258,24 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// Whether `n` is a place reached through a call of an accessor that
+    /// yields its result by `&mut` (`fn.accessor`), or a field or index
+    /// of one.
+    fn mutable_accessor_place(&self, n: Node<'_>) -> bool {
+        match n.kind() {
+            K::CallExpr | K::MethodCall => self
+                .body
+                .calls
+                .get(&n.index())
+                .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode == Mode::Mut),
+            K::FieldExpr | K::IndexExpr | K::ParenExpr => n
+                .children()
+                .find(|c| !c.is_token())
+                .is_some_and(|base| self.mutable_accessor_place(base)),
+            _ => false,
+        }
+    }
+
     fn def_of_path(&self, n: Node<'_>) -> Option<Def> {
         let segs: Vec<Node<'_>> = n.children().filter(|c| c.kind() == K::PathSeg).collect();
         if segs.len() != 1 {
@@ -3826,7 +3844,7 @@ impl<'a> Emit<'a> {
         let (Some(place), Some(value)) = (sides.next(), sides.next()) else {
             return unsupported(n, "an assignment with a missing side");
         };
-        if !self.place_expr(place) {
+        if !self.place_expr(place) && !self.mutable_accessor_place(place) {
             return unsupported(
                 place,
                 "an assignment to something that is not a local or field",
