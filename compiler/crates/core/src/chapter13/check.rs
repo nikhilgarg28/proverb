@@ -182,6 +182,8 @@ fn payload_names(h: &str, n: usize) -> Vec<String> {
 struct Jump {
     differ: Vec<String>,
     moved: Vec<String>,
+    /// The partly moved locals among `differ`, with their contents.
+    partly: Vec<(String, Content)>,
 }
 
 fn arm_facts(
@@ -1787,11 +1789,13 @@ impl<'k, 'p> Checker<'k, 'p> {
         self.diffs = put;
     }
 
-    /// The locals that differ at some jump to `j`, and those moved-out at
-    /// every jump to it, which are then forgotten.
-    fn take_diffs(&mut self, j: &str) -> (Vec<String>, Vec<String>) {
+    /// The locals that differ at some jump to `j` and do not keep one
+    /// shape there, those moved-out at every jump to it, and those partly
+    /// moved in one shape at every jump, with the shape; the jumps are then
+    /// forgotten.
+    fn take_diffs(&mut self, j: &str) -> (Vec<String>, Vec<String>, Vec<(String, Content)>) {
         let jumps = self.take_jumps(j);
-        let d = erase_dups(
+        let d: Vec<String> = erase_dups(
             jumps
                 .iter()
                 .flat_map(|e| e.differ.iter().cloned())
@@ -1802,7 +1806,21 @@ impl<'k, 'p> Checker<'k, 'p> {
             .filter(|x| jumps.iter().all(|e| e.moved.contains(x)))
             .cloned()
             .collect();
-        (d, moved)
+        let shaped: Vec<(String, Content)> = d
+            .iter()
+            .filter_map(|x| {
+                let c = lookup(&jumps.first()?.partly, x.as_str())?;
+                jumps
+                    .iter()
+                    .all(|e| lookup(&e.partly, x.as_str()).is_some_and(|c2| c2.same_shape(c)))
+                    .then(|| (x.clone(), c.clone()))
+            })
+            .collect();
+        let d = d
+            .into_iter()
+            .filter(|x| !shaped.iter().any(|e| e.0 == *x))
+            .collect();
+        (d, moved, shaped)
     }
 
     /// `Arrives`, with the unavailable locals computed.
@@ -1821,11 +1839,18 @@ impl<'k, 'p> Checker<'k, 'p> {
             .filter(|e| e.1.content == Content::Moved)
             .map(|e| e.0.clone())
             .collect();
+        let partly: Vec<(String, Content)> = s
+            .locals
+            .iter()
+            .filter(|e| d.contains(&e.0) && e.1.content.partly_moved())
+            .map(|e| (e.0.clone(), e.1.content.clone()))
+            .collect();
         need!(
-            d.iter()
-                .all(|x| self.mergeable(&sig.base, x) || moved.contains(x)),
+            d.iter().all(|x| self.mergeable(&sig.base, x)
+                || moved.contains(x)
+                || partly.iter().any(|e| e.0 == *x)),
             Rule::CheckJoin,
-            "a place differs from its state at the join point and is neither moved-out nor a plain unborrowed local"
+            "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local"
         );
         need!(
             s.holds == sig.base.holds,
@@ -1837,7 +1862,14 @@ impl<'k, 'p> Checker<'k, 'p> {
             Rule::CheckJoin,
             "a lent permission differs from its state at the join point"
         );
-        self.record_diffs(j, Jump { differ: d, moved });
+        self.record_diffs(
+            j,
+            Jump {
+                differ: d,
+                moved,
+                partly,
+            },
+        );
         Ok(())
     }
 
@@ -1849,11 +1881,39 @@ impl<'k, 'p> Checker<'k, 'p> {
         params: &[(String, LogicalTy)],
         unavailable: &[String],
         moved: &[String],
+        shaped: &[(String, Content)],
     ) -> Chk<State> {
         let k = self.k;
+        let leaf_name = |x: &str, p: &[String]| format!("{x}.{}", p.join("."));
+        let shaped: Vec<(String, Content)> = shaped
+            .iter()
+            .map(|e| {
+                let name = |p: &[String]| var(&leaf_name(&e.0, p));
+                (e.0.clone(), e.1.rename_leaves(&name, &mut vec![]))
+            })
+            .collect();
+        let mut shape_vars: Vec<(String, LogicalTy)> = vec![];
+        for e in &shaped {
+            let mut paths = vec![];
+            e.1.whole_paths(&Ty::Bool, &mut vec![], &mut paths);
+            shape_vars.extend(
+                paths
+                    .into_iter()
+                    .map(|(p, t)| (leaf_name(&e.0, &p), k.snap(&t))),
+            );
+        }
+        need!(
+            shaped.iter().all(|e| e.1.partly_moved()
+                && !listed.iter().any(|l| l.0 == e.0)
+                && !unavailable.contains(&e.0)
+                && base.lookup(&e.0).is_some()),
+            Rule::CheckJoin,
+            "a local partly moved at the jumps is listed, unavailable or not in scope"
+        );
         let names: Vec<&String> = listed
             .iter()
             .map(|e| &e.1)
+            .chain(shape_vars.iter().map(|e| &e.0))
             .chain(params.iter().map(|e| &e.0))
             .collect();
         need!(
@@ -1877,6 +1937,7 @@ impl<'k, 'p> Checker<'k, 'p> {
             }
         }
         let is_listed = |x: &str| listed.iter().any(|e| e.0 == x);
+        let is_reset = |x: &str| is_listed(x) || shaped.iter().any(|e| e.0 == x);
         need!(
             unavailable
                 .iter()
@@ -1886,6 +1947,7 @@ impl<'k, 'p> Checker<'k, 'p> {
         );
         let mut logic = base.logic.clone();
         logic.extend(typed);
+        logic.extend(shape_vars);
         logic.extend(params.iter().map(|q| {
             (
                 q.0.clone(),
@@ -1919,6 +1981,13 @@ impl<'k, 'p> Checker<'k, 'p> {
                             ..e.1.clone()
                         },
                     ),
+                    None if lookup(&shaped, e.0.as_str()).is_some() => (
+                        e.0.clone(),
+                        Local {
+                            content: lookup(&shaped, e.0.as_str()).unwrap().clone(),
+                            ..e.1.clone()
+                        },
+                    ),
                     None if unavailable.contains(&e.0) => (
                         e.0.clone(),
                         Local {
@@ -1936,7 +2005,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 .known
                 .iter()
                 .filter(|e| match &e.0.root {
-                    Root::Loc(x) => !is_listed(x),
+                    Root::Loc(x) => !is_reset(x),
                     Root::Stat(_) => true,
                 })
                 .cloned()
@@ -1945,7 +2014,7 @@ impl<'k, 'p> Checker<'k, 'p> {
                 .payloads
                 .iter()
                 .filter(|e| match &e.0.root {
-                    Root::Loc(x) => !is_listed(x),
+                    Root::Loc(x) => !is_reset(x),
                     Root::Stat(_) => true,
                 })
                 .cloned()
@@ -3325,9 +3394,9 @@ impl<'k, 'p> Checker<'k, 'p> {
                 };
                 self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
                     .map_err(|e| e.here().child(1))?;
-                let (u, moved) = self.take_diffs(name);
+                let (u, moved, shaped) = self.take_diffs(name);
                 self.put_jumps(name, outer);
-                let sb = self.enters(&s, listed, params, &u, &moved)?;
+                let sb = self.enters(&s, listed, params, &u, &moved, &shaped)?;
                 self.check_stmt(sig, j, sb, body)
                     .map_err(|e| e.here().child(0))
                     .map(|()| None)
@@ -3375,11 +3444,14 @@ impl<'k, 'p> Checker<'k, 'p> {
                     self.diffs = saved.clone();
                     // No local is moved-out on every arrival at the head
                     // that is not moved-out before the loop.
-                    let sb = self.enters(&s, listed, params, &u, &[])?;
+                    let sb = self.enters(&s, listed, params, &u, &[], &[])?;
                     let inner_exit = Joins::Cons(&exit_name, &exit, &j);
                     self.check_stmt(sig, Joins::Cons(l, &head, &inner_exit), sb, body)
                         .map_err(|e| e.here().child(0))?;
-                    let (d, _) = self.take_diffs(l);
+                    // The head takes no shapes either: a partly moved local
+                    // merges as unavailable there (`core.check.loop`).
+                    let (mut d, _, sh) = self.take_diffs(l);
+                    d.extend(sh.into_iter().map(|e| e.0));
                     if d.iter().all(|x| u.contains(x)) {
                         stable = true;
                     } else {
@@ -3392,10 +3464,13 @@ impl<'k, 'p> Checker<'k, 'p> {
                     Rule::CheckLoop,
                     "the locals unavailable at the loop head do not settle"
                 );
-                let (ue, moved_e) = self.take_diffs(&exit_name);
+                // A loop's exit takes no shapes: a partly moved local there
+                // merges as the plain rule says (`core.check.loop`).
+                let (mut ue, moved_e, shaped_e) = self.take_diffs(&exit_name);
+                ue.extend(shaped_e.into_iter().map(|e| e.0));
                 self.put_jumps(l, outer_head);
                 self.put_jumps(&exit_name, outer_exit);
-                let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e)?;
+                let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &[])?;
                 self.check_stmt(sig, j, sa, rest)
                     .map_err(|e| e.here().child(1))
                     .map(|()| None)
