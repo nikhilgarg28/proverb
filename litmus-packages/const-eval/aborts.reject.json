@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant expression whose evaluation aborts a compile error?",
+  "spec": [
+    "const.eval"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn small(n: u32) -> u32 needs(&Abort) {\n    if n > 10 { abort!() }\n    n\n}\nconst B: u32 = small(30);\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "evaluating this constant expression aborts"
+  }
+}

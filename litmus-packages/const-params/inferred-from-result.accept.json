@@ -1,0 +1,12 @@
+{
+  "question": "Is a const argument determined by the type expected of the result, and the relation in `needs` then checked?",
+  "spec": [
+    "types.arg.const.infer"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn concat<const N: usize, const M: usize, const K: usize>(a: [u8; N], b: [u8; M]) -> [u8; K]\n    needs(@(K == N + M))\n{ .. }\n\nfn f(a: [u8; 3], b: [u8; 4]) -> [u8; 7] {\n    let c: [u8; 7] = concat(a, b);\n    c\n}\n"
+  }
+}

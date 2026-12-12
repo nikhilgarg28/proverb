@@ -1,0 +1,16 @@
+{
+  "question": "Are both sides of a branch on a const parameter checked for every value, though each use takes one?",
+  "spec": [
+    "gen.const.once"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pick<const N: usize>(a: &[u8; N]) -> u8 {\n    if N == 0 { 0 } else { a[1] }\n}\nfn four(a: &[u8; 4]) -> u8 { pick(a) }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

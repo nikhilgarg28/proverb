@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant written in a spec rejected when it runs a function whose body is in the implementation?",
+  "spec": [
+    "const.eval.spec"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "spec mod ring {\n    pub fn depth() -> usize;\n    pub const D: usize = depth();\n}\nimpl mod ring {\n    fn depth() -> usize { 4 }\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "the `spec mod` and `impl mod` items of RFC 0051 await the parser"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is written in the implementation"
+  }
+}

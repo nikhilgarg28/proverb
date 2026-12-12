@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** portable semantics for floating-point arithmetic in the runtime backends
-- **Rules:** `types.float.opaque`, `ops.float.bits`, `types.primitive`
+- **Rules:** `types.float.opaque`, `ops.float.bits`, `types.primitive`, `ops.float.exact`
 
 ## Question
 
@@ -25,3 +25,16 @@ bit, including signalling NaN payloads.
 
 Recorded the arithmetic questions while implementing float literals and bit
 conversions.
+
+### 2026-12-11, RFC 0058
+
+[RFC 0058](../design/rfcs/0058-const-parameters.md) proposes
+`ops.float.exact`, by the owner's decision C10 in
+[const-parameters](const-parameters.md): `+`, `-`, `*`, `/`, negation
+and comparisons on `f32` and `f64` are exactly IEEE 754, rounded to
+nearest with ties to even, with subnormals kept, no contraction and no
+wider precision, whenever the result is not a NaN. That answers the
+rounding, subnormal and contraction parts of this question for those
+operations. Which NaN a calculation produces is not answered and stays
+open here; a constant expression that would compute one is rejected.
+

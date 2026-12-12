@@ -1,0 +1,16 @@
+{
+  "question": "Is the `gives` of the function that computed a constant unknown of the constant?",
+  "spec": [
+    "const.eval.value"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trusted \"an example property, about which nothing is known\"\nlogic fn good(n: Nat) -> Prop;\ntrusted \"an example fact\"\nlogic fn seven_is_good() -> @(good(7));\n\nfn chosen() -> (r: u32) gives(@(good(r))) {\n    let h = seven_is_good();\n    7\n}\nconst C: u32 = chosen();\nfn b() -> (r: u32) gives(@(good(r))) { C }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

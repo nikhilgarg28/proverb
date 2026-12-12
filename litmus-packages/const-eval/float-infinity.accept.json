@@ -1,0 +1,13 @@
+{
+  "question": "Is a float division by zero in a constant expression an infinity and not an error?",
+  "spec": [
+    "const.eval.supplied",
+    "ops.float.exact"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const INF: f32 = 1.0 / 0.0;\n"
+  }
+}

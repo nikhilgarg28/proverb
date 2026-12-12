@@ -1,0 +1,12 @@
+{
+  "question": "May the count of an array value be a const parameter?",
+  "spec": [
+    "types.array.count"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn zeros<const N: usize>() -> [u8; N] { [0u8; N] }\n"
+  }
+}

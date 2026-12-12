@@ -1,0 +1,17 @@
+{
+  "question": "Is a call rejected as the initializer of a `static mut` whose type is not `Literal`?",
+  "spec": [
+    "const.expr",
+    "const.eval.value"
+  ],
+  "rfc": "0058",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn none() -> Option<Ptr<u8>> { None }\nstatic mut TAIL: Option<Ptr<u8>> = none();\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is not `Literal`"
+  }
+}
