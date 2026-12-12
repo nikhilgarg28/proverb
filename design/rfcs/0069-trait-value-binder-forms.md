@@ -15,21 +15,25 @@ the surface (RFC 0057) already allows and the core cannot yet express:
    owner chose on 2026-12-12 (decision B1) that the kernel's opaque type of a
    run-time trait value ignores those terms, as the snapshot of a type
    parameter does not depend on its bounds. A logical trait value's type in
-   `L` does depend on them, so a permission hidden under `Within<; 1>` is
-   not one hidden under `Within<; 2>`.
+   `L` does depend on them, so a permission hidden under `Within<; k>` is
+   not one hidden under `Within<; j>`.
 2. **A binder bounded `Copy`.** `Any<|S: Show + Copy| -> Holder<S>>`. A
    binder records `Copy` beside `?Discard`. A construction needs a `Copy`
    witness for it, and the type opened from it is a `Copy` type parameter.
    Two types that differ only in it are different types.
 
 It changes the text of `core.any.type`, `core.any.construct`,
-`core.any.held` and `core.any.kernel`, and no surface rule. The owner also
+`core.any.open`, `core.any.held` and `core.any.kernel`. It changes no
+surface rule's meaning: `gen.any.type` already compares trait value types
+by their bounds as written, arguments included, and the type checker
+already treats `Copy` as a class of a binder. The owner also
 decided on 2026-12-12 (decision B2) that associated type equalities in a
 bound stay out of Core bounds, for type parameters and trait values alike:
 the type checker enforces them. The text of `core.any.type` that lists them
 is not changed by this RFC.
 
-Both forms are built in the Lean model first and then in the compiler, on
+Both forms are built in the Lean model first, except the rejection of a
+binder with both `?Discard` and `Copy`, which the build adds next, and then in the compiler, on
 branch `claude/any-bound-indices`. Lean trait value tests pass 46 of 46, the
 Rust checker agrees with the model on the 683 exported programs, and the
 Lean and Rust erasure agree on 390 programs. A source program opening a
@@ -54,7 +58,8 @@ refused: the Core binder recorded `?Discard` and nothing else.
 ## Design
 
 A Core binder is `(bounds, ?Discard, Copy)`; a bound is
-`(trait, arguments, index terms)`. Index terms may mention the function's
+`(trait, arguments, index terms)`. A binder with both flags is not well
+formed, as a type parameter with both is not. Index terms may mention the function's
 logical variables and the trait value type's own logical binders, and are
 substituted with them. The bound set is ordered by trait as before, so index
 terms never change the slot of a table (`core.any.dyn`).
@@ -65,10 +70,13 @@ terms never change the slot of a table (`core.any.dyn`).
 - **Open** gives each opened type its binder's bounds with their index
   terms, and `Copy` when the binder has it.
 - **Kernel type** (`core.any.kernel`): the constant names the binders'
-  traits, arguments, `?Discard` and `Copy`, and not the index terms.
+  traits, arguments, `?Discard` and `Copy`, and not the index terms; a
+  variable that occurs only in index terms is not abstracted. Equal kernel
+  types never make one core type the other.
 - **Logical trait values** (`core.any.held`): the permission type that
-  names the trait value type abstracts the index terms with the other parts
-  it abstracts, so the index terms are its indices.
+  names the trait value type abstracts the largest parts of the index terms
+  that mention none of its own binders, so those are its indices; a part
+  that mentions a binder stays in its name.
 
 ## Rules
 
@@ -76,10 +84,21 @@ terms never change the slot of a table (`core.any.dyn`).
 |---|---|
 | `core.any.type` | `litmus-packages/trait-value-binder-forms/indexed-bound.accept.json`, `litmus-packages/trait-value-binder-forms/copy-binder.accept.json`, `litmus-packages/trait-value-binder-forms/indexed-bound-other-index.reject.json`, `litmus-packages/trait-value-binder-forms/copy-binder-differs.reject.json` |
 | `core.any.construct` | `litmus-packages/trait-value-binder-forms/indexed-bound.accept.json`, `litmus-packages/trait-value-binder-forms/copy-binder.accept.json`, `litmus-packages/trait-value-binder-forms/copy-binder-witness-not-copy.reject.json` |
-| `core.any.held` | `litmus-packages/trait-value-binder-forms/indexed-bound.accept.json`, `litmus-packages/trait-value-binder-forms/indexed-bound-other-index.reject.json` |
-| `core.any.kernel` | `litmus-packages/trait-value-binder-forms/indexed-bound.accept.json`, `litmus-packages/trait-value-binder-forms/copy-binder.accept.json`, `litmus-packages/trait-value-binder-forms/indexed-bound-other-index.reject.json`, `litmus-packages/trait-value-binder-forms/copy-binder-differs.reject.json` |
+| `core.any.open` | `litmus-packages/trait-value-binder-forms/indexed-bound.accept.json`, `litmus-packages/trait-value-binder-forms/copy-binder.accept.json`, `litmus-packages/trait-value-binder-forms/copy-binder-open-not-copy.reject.json` |
+| `core.any.held` | `litmus-packages/trait-value-binder-forms/indexed-bound.accept.json` |
+| `core.any.kernel` | `litmus-packages/trait-value-binder-forms/indexed-bound.accept.json`, `litmus-packages/trait-value-binder-forms/copy-binder.accept.json` |
 
-The Lean model's chapter 13 cases for these rules (bound at another index, Copy witness, Copy binder copied, logical trait value at another index) are exported on the build branch.
+The reject examples fail in the type checker, which enforces the surface
+form of these rules; they never reach the core. `core.any.held` and
+`core.any.kernel` have no surface reject: a source program cannot name a
+kernel type or move a logical trait value by hand. Their rejections are
+chapter 13 cases of the Lean model, exported on the build branch
+(`claude/any-bound-indices`): a permission hidden under one index given
+where another is declared, a witness whose implementation is at another
+index, and a trait value whose binder is bounded `Copy` given where one
+not bounded `Copy` is declared. A construction whose witness implements
+the trait only at another index has no surface example either: a trait
+indexed by a lifetime is implemented at every lifetime or none.
 
 ## Interactions
 

@@ -3,6 +3,7 @@
   "spec": [
     "core.any.type",
     "core.any.construct",
+    "core.any.open",
     "core.any.kernel"
   ],
   "rfc": "0069",

@@ -17,9 +17,14 @@ position, and mentions every type binder outside a projection. A bound set
 is a list of trait bounds, each with its arguments, its logical index terms
 (one for each logical index the trait declares, as in a type parameter's
 bound, [core.check.trait](13-core.md)) and its associated type equalities
-(in the order the trait declares its associated types), `?Discard` or
-not, and `Copy` or not. An index term may mention the function's logical variables and the
-trait value type's own logical binders. A
+(in the order the trait declares its associated types), together with one
+`?Discard` flag and one `Copy` flag for the whole set. The flags are not
+bounds: they have no place in the order below and no table
+([core.any.dyn](#run-time)). A bound set with both flags is not well
+formed, as a type parameter that is both is not
+([core.check.generic](13-core.md)). An index term may mention the
+function's logical variables and the trait value type's own logical
+binders. A
 bound set names each trait at most once, and its bounds are in the order of
 their traits' declarations: by package (packages ordered by their names in the
 manifest, which are unique in a build), then module path, then position in
@@ -45,10 +50,12 @@ There is one witness `Ci` for each type binder and one term `tj` for each
 logical binder, and `o` has the type `T` with each `Si` replaced by `Ci` and
 each `aj` by `tj`. Each `Ci` satisfies the bounds of `Si` as
 [core.check.trait](13-core.md) requires of a concrete or abstract receiver,
-including the associated-type equalities, is `Discard` unless the bound
-has `?Discard`, and is `Copy` when the bound has `Copy`. A witness that is a name bound by an enclosing `open`
-satisfies a trait only when that trait is in the bound of the binder it was
-opened from, or is a supertrait of one
+including the associated-type equalities and with the index terms of its
+bounds at `t..`, is `Discard` unless the bound set has `?Discard`, and is
+`Copy` when it has `Copy`. A witness that is a name bound by an enclosing
+`open` satisfies a trait at given arguments and index terms only when the
+bound of the binder it was opened from has that trait at them, or a
+supertrait of one at them
 ([gen.any.construct](23-trait-values.md)). Each `tj` is checked by the
 kernel, `L |- tj : Aj`. The result is whole, with a fresh content variable.
 A logical trait value is constructed by the permission step
@@ -110,8 +117,10 @@ be read from the statement alone, before the body is checked.
 The open place `p` has one component, the payload place `p@any`, of type `T`
 with the binders replaced by the names `S.., a..`. Its content `e` is a new
 variable about which nothing is known. In `s` each `Si` is a type with the
-bounds of its binder, as a type parameter is, and each `aj` is a logical
-variable of which nothing is known beyond its type.
+bounds of its binder, their index terms with the binders replaced by
+`a..`, as a type parameter is, and it is `Copy` when its bound set has
+`Copy`; each `aj` is a logical variable of which nothing is known beyond
+its type.
 
 As for `unpack` ([core.check.unpack](13-core.md)), `p` has an entry of
 its own in `G`: it is a root, a name bound by a hold, or a component of a
@@ -213,10 +222,11 @@ has the unit type, as the snapshot of a permission with no record has: a
 logical trait value holds no run-time data, and nothing about what it hides
 can be read from its snapshot. Its type as a variable of `L` is a
 permission type named by the trait value type with the parts
-[core.any.kernel](#statements) abstracts taken out, and with the logical
-index terms of its bounds taken out too, so that what it holds depends on
-them: a value hidden under `Within<; 1>` is not one hidden under
-`Within<; 2>`. It is opened
+[core.any.kernel](#statements) abstracts taken out, and with every largest
+part of the index terms of its bounds that mentions none of the type's own
+binders taken out too, as its indices, so that what it holds depends on
+them: a value hidden under `Within<; k>` is not one hidden under
+`Within<; j>`. A part that mentions a binder stays in the name. It is opened
 through a place: a variable `k` of a logical trait value type is put in a
 place of that type by `put`; `open` opens the place; `take` moves the
 payload out of `p@any` into `L`. For these
@@ -235,10 +245,14 @@ every type, const and logical variable it mentions abstracted, in a fixed
 order (order of first occurrence in the printed type), and also every
 subterm of a bound argument or body that is not a binder position; the
 kernel type of a trait value type is that constant applied to what was
-abstracted. The constant does not depend on the logical index terms of the
-bounds: two run-time trait value types that differ only in them have the
-same kernel type, as the snapshot of a type parameter does not depend on
-its bounds. So `Any<|S: Show| -> Box<(X, S)>>` at `X = u32` and the closed
+abstracted. The logical index terms of the bounds are left out before
+abstracting: a variable is abstracted only where it occurs outside them,
+and the constant does not depend on them. Two run-time trait value types
+that differ only in them have the same kernel type, as the snapshot of a
+type parameter does not depend on its bounds. That equality is of kernel
+types only: it never makes a value of one of the two core types a value
+of the other, and a fact about the snapshot of one says nothing about
+what the other hides. So `Any<|S: Show| -> Box<(X, S)>>` at `X = u32` and the closed
 `Any<|S: Show| -> Box<(u32, S)>>` have the same kernel type: the constant for
 `Any<|S: Show| -> Box<(_0, S)>>` applied to `u32`. It is the type of the snapshot and of the model of
 a run-time trait value ([gen.any.model](23-trait-values.md)); the snapshot

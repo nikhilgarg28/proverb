@@ -1,8 +1,7 @@
 {
   "question": "Is a trait value whose binder is bounded Copy the same type as one whose binder is not?",
   "spec": [
-    "core.any.type",
-    "core.any.kernel"
+    "core.any.type"
   ],
   "rfc": "0069",
   "entry": "app",
