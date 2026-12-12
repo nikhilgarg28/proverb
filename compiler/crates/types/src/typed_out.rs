@@ -494,7 +494,10 @@ impl<'a> Emit<'a> {
     }
 
     fn finish(self, path: t::PathId, file: FileId, node: u32, kind: t::DeclKind) -> t::TypedDecl {
+        let decl = self.resolved.world.file(file).parsed.tree.node(node);
+        let lang = self.lang_item(decl);
         t::TypedDecl {
+            lang,
             path,
             paths: self.paths,
             file: file.0,
@@ -707,8 +710,27 @@ impl<'a> Emit<'a> {
                 args: Vec::new(),
                 indices: Vec::new(),
             },
-            Kind::Std(..) => {
-                return unsupported(at, "a type of the standard library's permissions");
+            // `Alive(k)` (`life.types`): its index, the lifetime key
+            Kind::Std(Std::Alive, l) => {
+                let key = self.view.list(l)[0];
+                let index = self.index_arg(at, key)?;
+                t::Ty::Adt {
+                    path: self.path("std::lifetime::Alive".to_string()),
+                    args: Vec::new(),
+                    indices: vec![index],
+                }
+            }
+            // `Deed<C>(..)` where the checker infers the type: only
+            // parameters are index terms of its types, so it carries none.
+            // Elaboration takes a permission's Core type from the binding
+            // that introduced it, and refuses to lower this one.
+            Kind::Std(Std::Deed, l) => {
+                let charter = self.view.list(l)[0];
+                t::Ty::Adt {
+                    path: self.path("std::perm::Deed".to_string()),
+                    args: vec![self.ty_in(at, charter, args)?],
+                    indices: Vec::new(),
+                }
             }
             // `<T as Trait<..>>::Name`: the receiver first, then the trait's
             // arguments
@@ -912,6 +934,10 @@ impl<'a> Emit<'a> {
             decreases,
             attrs: t::FnAttrs {
                 lang: self.lang_item(decl),
+                trusted: decl.child(K::TrustedNote).is_some(),
+                // a logic fn with a permission in its signature is an
+                // erased action (`logic.fn.kinds`)
+                erased: f.logic && f.permission_step,
                 ..t::FnAttrs::default()
             },
             unwritten: self
@@ -1285,18 +1311,21 @@ impl<'a> Emit<'a> {
     /// found for it.
     fn callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
         let (sig, callee) = self.any_callee(n)?;
-        if sig.logic {
+        if sig.logic && !sig.permission_step {
             return unsupported(n, "a call of a logic function");
         }
         Ok((sig, callee))
     }
 
     /// Whether the call at `n` is of a logic function.
+    /// The call is of a logic fn that is a term or a proof: not of a
+    /// permission step, which is called as a step, with its `needs` and
+    /// `gives` (`fn.erase`).
     fn calls_logic_fn(&self, n: Node<'_>) -> bool {
-        self.body
-            .calls
-            .get(&n.index())
-            .is_some_and(|c| self.sigs.fns[c.function.0 as usize].logic)
+        self.body.calls.get(&n.index()).is_some_and(|c| {
+            let sig = &self.sigs.fns[c.function.0 as usize];
+            sig.logic && !sig.permission_step
+        })
     }
 
     /// The function a call calls, a logic function included.
@@ -4132,6 +4161,38 @@ fn is_pattern(k: K) -> bool {
 ///
 /// `fields` is what checking found in the logical code of a struct's field
 /// types, if it has any.
+/// The typed tree of a declared proposition with no ways to prove it,
+/// `prop Dead(k: Lifetime);` (`logic.prop.decl`): its parameters, each at
+/// its type.
+pub fn emit_prop(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDecl> {
+    let it = resolved.world.item(item);
+    let decl = resolved.world.file(it.file).parsed.tree.node(it.node);
+    let (Some(names), Some(tys)) = (crate::items::prop_parameters(decl), sigs.props.get(&item))
+    else {
+        return unsupported(decl, "a proposition with type parameters");
+    };
+    // `prop P(..) { Name(..) => { .. } }`: a proposition with its ways to
+    // prove it
+    if decl.children().any(|c| c.kind() == K::LBrace) {
+        return unsupported(decl, "a proposition with its ways to prove it");
+    }
+    let empty = Body::default();
+    let mut e = Emit::new(resolved, sigs, &empty, &[], it.file);
+    let path = e.path(item_path(resolved, item));
+    let mut params = Vec::new();
+    for (&(name, _), &ty) in names.iter().zip(tys) {
+        params.push(t::LogicalParam {
+            name: e.text[name.span().start as usize..name.span().end as usize].to_string(),
+            ty: e.ty(name, ty)?,
+            default: None,
+            // a proposition is not represented: its parameters only type
+            // its arguments
+            opaque: false,
+        });
+    }
+    Ok(e.finish(path, it.file, it.node, t::DeclKind::Prop { params }))
+}
+
 pub fn emit_adt(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -4347,6 +4408,18 @@ fn emit_where(
                 emit_impl(resolved, sigs, &checked.associated[i], id),
             ));
         }
+    }
+    let mut props: Vec<ItemId> = (0..world.items.len() as u32)
+        .map(ItemId)
+        .filter(|&id| world.item(id).kind == ItemKind::Prop && wanted(world.item(id).file))
+        .collect();
+    props.sort_by_key(|id| id.0);
+    for id in props {
+        out.push((
+            world.item(id).file.0,
+            format!("prop {}", item_path(resolved, id)),
+            emit_prop(resolved, sigs, id),
+        ));
     }
     let empty = Body::default();
     for (i, f) in sigs.fns.iter().enumerate() {

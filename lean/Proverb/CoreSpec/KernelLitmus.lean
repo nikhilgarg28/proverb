@@ -87,9 +87,7 @@ open Proverb.CoreSpec.Kernel.Deeds
 /-- The charter of `bool` from the model's litmus programs: `join` is
 "or", every stake is valid, and `valid(a)` is `a = a`. -/
 def boolWitness : KTm :=
-  match Proverb.GenericLitmus.boolCharterWitness with
-  | .ok t => embed t
-  | .error e => .unrepresented e
+  embed (charterWitness (.constant "Bool" []) Proverb.GenericLitmus.boolCharterFields)
 
 def U : KTm := boolTy
 def star : KTm := c "Bool.true"

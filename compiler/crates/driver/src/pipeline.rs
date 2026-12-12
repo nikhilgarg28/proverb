@@ -766,6 +766,13 @@ pub fn load(
                     diagnostic(file, &d, options.json);
                     return Failure::reported();
                 }
+                if stop.internal {
+                    return Failure::new(
+                        907,
+                        format!("the compiler broke one of its own rules: {}", stop.why),
+                        "This is a compiler bug; please report it with the program.",
+                    );
+                }
                 Failure::new(
                     900,
                     format!(

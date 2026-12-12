@@ -2035,6 +2035,31 @@ partial def proposition (n : Nat) : B Unit := do
   -- `Deed<C>(asset, stake)`: `asset` is logical code of type `Asset<C>`
   -- and `stake` of type `C` (`perm.deed`)
   if valueIndexed f cx.w.files[cx.fi]!.names n then
+    -- `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
+    -- parameter's type (`logic.prop.decl`)
+    let names := cx.w.files[cx.fi]!.names
+    let declaration := (((f.nodes n).filter (f.kind · == "PathSeg")).back?.bind
+      (f.child · "Ident")).bind (names[·]?)
+    if let some (.item key) := declaration then
+      if let some (pfi, decl) := cx.w.locate key then
+        let src := cx.w.files[pfi]!.src
+        if src.kind decl == "PropItem" then
+          let params : Array Ty := Id.run do
+            let some ps := src.child decl "Params" | return #[]
+            if (src.child decl "Generics").isSome then return #[]
+            let sc : TyScope := {file := pfi, generics := #[], selfTy := none}
+            let mut out := #[]
+            for p in (src.nodes ps).filter (src.kind · == "Param") do
+              let some ty := (src.nodes p).find? (isType <| src.kind ·) | return #[]
+              out := out.push (readTy cx.w sc ty)
+            return out
+          let terms := match f.child n "ValueArgs" with
+            | some args => f.nodes args
+            | none => #[]
+          for i in [:terms.size] do
+            let exp := if params.size == terms.size then some params[i]! else none
+            logical do let _ ← expr terms[i]! exp
+          return
     match readTy cx.w (← scope) n, f.child n "ValueArgs" with
     | .adt "Deed" [c], some args =>
       let asset := match cx.w.adts.toList.find? (fun (key, _) =>
@@ -2045,6 +2070,11 @@ partial def proposition (n : Nat) : B Unit := do
         logical do let _ ← expr term (some ty)
     | _, _ => pure ()
     return
+  -- `@Name(e, ..)`: a declared `prop` applied to its arguments
+  if let some path := f.child n "PathType" then
+    if valueIndexed f cx.w.files[cx.fi]!.names path then
+      proposition path
+      return
   -- `@p`: a name of a value, a parameter or an index, that is the
   -- proposition; a declared `prop` is checked with proofs
   if let some path := f.child n "PathType" then

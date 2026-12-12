@@ -2081,6 +2081,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.deed_indices(n);
             return;
         }
+        // `@Name(e, ..)`: a declared `prop` applied to its arguments
+        if let Some(path) = n.child(K::PathType)
+            && value_indexed(path, &|tok| reader.def(file, tok))
+        {
+            self.deed_indices(path);
+            return;
+        }
         // `@true` and `@false` are `@(true)` and `@(false)`
         // (`syntax.type.proof`)
         let prop = self.mk(Kind::Prop);
@@ -2120,6 +2127,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `Deed<C>(asset, stake)`: `asset` is logical code of type
     /// `Asset<C>` and `stake` of type `C` (`perm.deed`).
     fn deed_indices(&mut self, path: Node<'r>) {
+        // `@Dead(k)`: a declared proposition's arguments are logical code,
+        // each of its parameter's type (`logic.prop.decl`)
+        if let Some(prop) = last_segment(path)
+            .and_then(|name| self.cx.reader.def(self.file, name.index()))
+            .and_then(|d| match d {
+                Def::Item(id) if self.cx.reader.item(id).kind == ItemKind::Prop => Some(id),
+                _ => None,
+            })
+        {
+            self.prop_arguments(path, prop);
+            return;
+        }
         // the type's own errors are reported where it is lowered
         let mut scratch = Vec::new();
         let ty = {
@@ -2156,6 +2175,45 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ),
             };
             self.logical(|s| s.check(term, Some(&exp)));
+        }
+    }
+
+    /// `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
+    /// parameter's type.
+    fn prop_arguments(&mut self, path: Node<'r>, prop: ItemId) {
+        let item = self.cx.reader.item(prop);
+        let file = item.file;
+        let decl = self.cx.reader.tree(file).node(item.node);
+        let params: Vec<(Span, Ty)> = match (
+            crate::items::prop_parameters(decl),
+            self.cx.sigs.props.get(&prop),
+        ) {
+            (Some(names), Some(tys)) => names
+                .iter()
+                .zip(tys)
+                .map(|(&(name, _), &ty)| (name.span(), ty))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let Some(args) = path.child(K::ValueArgs) else {
+            return;
+        };
+        let terms: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
+        for (i, &term) in terms.iter().enumerate() {
+            let exp = params
+                .get(i)
+                .filter(|_| params.len() == terms.len())
+                .map(|&(span, ty)| Exp {
+                    ty,
+                    why: Some(Why {
+                        file,
+                        span,
+                        reason: Reason::Param(
+                            &self.cx.reader.text(file)[span.start as usize..span.end as usize],
+                        ),
+                    }),
+                });
+            self.logical(|s| s.check(term, exp.as_ref()));
         }
     }
 

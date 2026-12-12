@@ -25,7 +25,20 @@ fn main() -> (result: val u32) {
     unit := Deed::join<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; perm kept, perm out) -> (joined);
     end unit;
     var unit: ();
-    unit := Deed::validate<; Bool, Charter.bool, asset, Charter.join Bool Charter.bool Bool.false Bool.true>(; &joined) -> (result validity);
+    unit := Deed::validate<; Bool, Charter.bool, asset, @fdcc7d93>(; &joined) -> (result validity);
     end unit;
     return (42u32)
 }
+
+@a28f1f38 := fun _: Charter.interface Bool => (_: Bool) -> (_: Bool) -> Bool
+@ce3899f3 := (_: Bool) -> Eq.{1} Bool (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))
+@c02c4db2 := (_: Bool) -> @ce3899f3
+@298cafb4 := (_: Bool) -> @c02c4db2
+@3327b3c1 := fun _: (_: Bool) -> (_: Bool) -> (_: #6 (#7 #1 #0)) -> #7 #2 => fun _: #5 #4 => #7
+@96cab4f9 := fun _: (_: Bool) -> Eq.{1} Bool (#5 #0 #3) #0 => @3327b3c1
+@44e93de5 := fun _: @298cafb4 => @96cab4f9
+@67e8e170 := fun _: (_: Bool) -> (_: Bool) -> Eq.{1} Bool (#4 #1 #0) (#4 #0 #1) => @44e93de5
+@066c440b := fun _: Bool => @67e8e170
+@ffbd4f84 := fun _: (_: Bool) -> Sort 0 => @066c440b
+@d614ce12 := fun _: (_: Bool) -> (_: Bool) -> Bool => @ffbd4f84
+@fdcc7d93 := Charter.interface.rec.{1} Bool @a28f1f38 @d614ce12 Charter.bool Bool.false Bool.true

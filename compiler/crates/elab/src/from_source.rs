@@ -22,6 +22,8 @@ pub struct Stop {
     /// A proof of a logic fn's `needs` the search does not find, where the
     /// call stands (file, node): a user error, not a form left for later.
     pub unproved: Option<(u32, proverb_typed::NodeId, String)>,
+    /// A compiler bug, not a form left for later (P0907).
+    pub internal: bool,
 }
 
 /// The chapter 13 program of a resolved, type-checked package (checked with
@@ -48,6 +50,7 @@ pub fn chapter13_program(
                     stage: "typed trees",
                     why: why.what,
                     unproved: None,
+                    internal: false,
                 });
             }
         }
@@ -66,6 +69,7 @@ pub fn chapter13_program(
                     stage: "typed trees",
                     why: format!("the standard library's `{path}`: {}", why.what),
                     unproved: None,
+                    internal: false,
                 });
             }
         }
@@ -75,6 +79,7 @@ pub fn chapter13_program(
         stage: "elaboration",
         why: e.to_string(),
         unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
+        internal: e.internal,
     })
 }
 
@@ -89,6 +94,7 @@ fn own_trees(
             stage: "typed trees",
             why: why.what,
             unproved: None,
+            internal: false,
         })?);
     }
     Ok(own)
@@ -109,6 +115,7 @@ fn std_trees(
             stage: "typed trees",
             why: format!("the standard library's `{path}`: {}", why.what),
             unproved: None,
+            internal: false,
         })?);
     }
     Ok(std)
@@ -131,6 +138,7 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
         stage: "elaboration",
         why: e.to_string(),
         unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
+        internal: e.internal,
     }
 }
 
@@ -257,7 +265,7 @@ fn core_checks_covered(
             let by_path = || {
                 decls.iter().position(|(k, d)| {
                     d.is_ok()
-                        && ["fn ", "type ", "trait "]
+                        && ["fn ", "type ", "trait ", "prop "]
                             .iter()
                             .any(|p| k.strip_prefix(p) == Some(e.decl.as_str()))
                 })
@@ -338,7 +346,7 @@ fn uses_only_covered(
     // inherent one is keyed by its type, which other uses name, so not
     // that.
     let target = |key: &str| {
-        ["fn ", "type ", "trait "]
+        ["fn ", "type ", "trait ", "prop "]
             .iter()
             .find_map(|k| key.strip_prefix(k))
             .or_else(|| {
