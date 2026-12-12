@@ -1254,3 +1254,5 @@ its expected type; `Name::of(t)` converts a `Static<str>` (options,
 attribute values, `source`); `Var::new` and `Error::at` take a `Name`; a
 `Name` placed where an expression goes is the string literal of its text.
 The reach rule and the `types.static.form` revision are withdrawn.
+Confirmed by the owner 2026-12-12 15:26Z ("yep sg"): the three readings
+above (literals as `Name`, `Name::of`, `Error::at` taking a `Name`).
