@@ -123,7 +123,14 @@ pub logic enum Ieee<F: Format> {
 ```
 
 The model collapses every NaN into `Nan`, keeps both zeros, and is
-otherwise the number. `model(x)` reads it from the bits. The library
+otherwise the number. `F` is a format marker (`Binary16`, `Binary32`,
+`Binary64`, `Binary128`) giving the exponent and significand widths; std
+names `Ieee16`, `Ieee32`, `Ieee64` and `Ieee128`. Like every native type's
+logical twin (the owner's rule of 2026-12-12 for `List`, `Nat`, `Int` and
+`Bool`), `Ieee<F>` and the format markers are defined in the core's
+prelude and declared in std with a lang item, and the compiler checks that
+std's declaration is exactly the prelude's. Only the types are twins: the
+operations on them are ordinary std logic fns. `model(x)` reads it from the bits. The library
 defines, as ordinary logic code with checked bodies, the IEEE operations
 on models: `add`, `sub`, `mul`, `div`, `rem`, `sqrt`, `fma`, `neg`, the
 conversions, the comparisons `eq`, `lt`, `le`, `total_le`, and `round`, the
