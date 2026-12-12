@@ -157,6 +157,89 @@ impl c::check::Search for FactSearch {
                 .collect(),
         )
     }
+
+    fn why(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        a: &c::LogicalTy,
+    ) -> Option<String> {
+        closed_reason(k, st, l, a)
+    }
+}
+
+/// Why a goal is not proved, where a closed logic fn explains it
+/// (`logic.unfold.diagnostic`): an unfolding equation in scope that no
+/// rewrite uses, else the first closed fn the goal applies. Each names
+/// the remedy that stays local: the rewrite that opens one application.
+fn closed_reason(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    a: &c::LogicalTy,
+) -> Option<String> {
+    let sealed = |n: &str| k.program.sealed.iter().any(|x| x == n);
+    let shown = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
+    let rewritten: Vec<c::TmTree> = active_rewrites(st, l).into_iter().map(|r| r.0).collect();
+    // an equation `f(..) === f.open(..)` no rewrite uses
+    for (x, t) in l {
+        if x.starts_with("$rewrite") {
+            continue;
+        }
+        let Some(t) = prop_of(st, t) else { continue };
+        let Some(("Eq", _, args)) = spine(&t) else { continue };
+        let [_, lhs, rhs] = args[..] else { continue };
+        for (call, open) in [(lhs, rhs), (rhs, lhs)] {
+            if let (Some((f, _, _)), Some((g, _, _))) = (spine(call), spine(open))
+                && g.strip_suffix(".open") == Some(f)
+                && !rewritten.contains(call)
+            {
+                let f = shown(f);
+                return Some(format!(
+                    "An equation `{f}(..) === unfold!({f}(..))` opens nothing by itself. Write `rewrite {f}(..) => unfold!({f}(..));` before this point to compare through `{f}`'s body."
+                ));
+            }
+        }
+    }
+    // a closed fn the goal applies, else one a fact applies
+    let mut apps = vec![];
+    if let Some(goal) = prop_of(st, a) {
+        closed_apps(&goal, &sealed, &mut apps);
+    }
+    let in_goal = !apps.is_empty();
+    if !in_goal {
+        for (x, t) in l {
+            if !x.starts_with('$')
+                && let Some(t) = prop_of(st, t)
+            {
+                closed_apps(&t, &sealed, &mut apps);
+            }
+        }
+    }
+    let f = shown(apps.first()?);
+    let what = if in_goal { "what is needed here" } else { "a fact in scope" };
+    Some(format!(
+        "`{f}` is closed to proof search, and {what} applies it. Write `rewrite {f}(..) => unfold!({f}(..));` before this point to open that application, or use a lemma about `{f}`."
+    ))
+}
+
+/// The closed logic fns `t` applies, outermost first.
+fn closed_apps(t: &c::TmTree, sealed: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
+    if let Some((f, _, args)) = spine(t) {
+        if sealed(f) && !out.iter().any(|g| g == f) {
+            out.push(f.to_string());
+        }
+        for a in args {
+            closed_apps(a, sealed, out);
+        }
+    } else if let c::TmTree::App { f, a } = t {
+        closed_apps(f, sealed, out);
+        closed_apps(a, sealed, out);
+    } else if let c::TmTree::Pi { domain, body } | c::TmTree::Lam { domain, body } = t {
+        closed_apps(domain, sealed, out);
+        closed_apps(body, sealed, out);
+    }
 }
 
 /// A term for each hole of `t`, written where a term of type `a` is

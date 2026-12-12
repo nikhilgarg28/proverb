@@ -293,7 +293,9 @@ fn build_chapter13(
                 Failure::new(
                     312,
                     "no fact in scope proves what this needs",
-                    "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+                    e.help.as_deref().unwrap_or(
+                        "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+                    ),
                 )
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
                 && e.detail.contains("does not have the signature of")

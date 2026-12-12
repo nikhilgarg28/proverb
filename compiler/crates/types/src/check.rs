@@ -2444,19 +2444,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         };
         let imp = &sigs.impls[imp_id.0 as usize];
-        let imp_head = self.head_of(imp.self_ty);
-        let mine = self.f.owner.map(|o| &sigs.impls[o.0 as usize]);
-        let same_type =
-            mine.is_some_and(|m| self.head_of(m.self_ty) == imp_head && imp_head.is_some());
-        if !same_type {
-            let why = if self.f.owner.is_none() && self.f.trait_owner.is_some() {
-                "a trait's default has no implementation's context".to_string()
-            } else {
-                "an implementation's member may be opened only by a member of an implementation for the same type".to_string()
-            };
+        // The module is the unit (RFC 0063, `logic.unfold.lookup`): any
+        // declaration in the member's module or inside it may open it,
+        // but a trait's default body gains no permission.
+        if self.f.owner.is_none() && self.f.trait_owner.is_some() {
             deny(
                 self,
-                why,
+                "a trait's default has no permission to open an implementation's member".to_string(),
                 "state the fact you need as a lemma in the implementation, and use the lemma here",
             );
             return;

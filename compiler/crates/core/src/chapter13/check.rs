@@ -281,6 +281,18 @@ pub trait Search {
     ) -> Option<Vec<(u32, Tm)>> {
         None
     }
+
+    /// Why no proof of `a` was found, where search can say, as help for
+    /// the user (`logic.unfold.diagnostic`).
+    fn why(
+        &self,
+        _k: &Kernel<'_>,
+        _st: &mut Store,
+        _l: &[(String, LogicalTy)],
+        _a: &LogicalTy,
+    ) -> Option<String> {
+        None
+    }
 }
 
 impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
@@ -385,10 +397,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .search
                 .and_then(|f| f.complete(self.k, self.st, &s.logic, &t, a));
             let Some(fs) = found else {
-                fail!(
+                let help = self.search.and_then(|f| f.why(self.k, self.st, &s.logic, a));
+                return Err(CoreError::new(
                     Rule::ElabHole,
-                    "no fact in scope proves what the hole needs"
-                );
+                    "no fact in scope proves what the hole needs",
+                )
+                .with_help(help));
             };
             self.fills.extend(fs.iter().cloned());
             return Ok(t.fill(self.st, &fs));
@@ -402,10 +416,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             .search
             .and_then(|f| f.solve(self.k, self.st, &s.logic, a));
         let Some(p) = found else {
-            fail!(
+            let help = self.search.and_then(|f| f.why(self.k, self.st, &s.logic, a));
+            return Err(CoreError::new(
                 Rule::ElabHole,
-                "no fact in scope proves what the hole needs"
-            );
+                "no fact in scope proves what the hole needs",
+            )
+            .with_help(help));
         };
         if let Err(e) = self.k.check(self.st, &s.logic, &p, a) {
             fail!(

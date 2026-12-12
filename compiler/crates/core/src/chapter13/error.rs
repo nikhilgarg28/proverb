@@ -226,6 +226,10 @@ pub struct CoreError {
     #[serde(default)]
     pub path: Vec<u32>,
     pub detail: String,
+    /// What would let the program through, where the stage that failed
+    /// knows (proof search, `logic.unfold.diagnostic`): user-facing text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
 }
 
 impl CoreError {
@@ -235,7 +239,14 @@ impl CoreError {
             rule,
             path: vec![],
             detail: detail.into(),
+            help: None,
         }
+    }
+
+    /// The error with `help` for the user.
+    pub fn with_help(mut self, help: Option<String>) -> Self {
+        self.help = help;
+        self
     }
 
     /// The error seen from the statement before: one further along the chain.

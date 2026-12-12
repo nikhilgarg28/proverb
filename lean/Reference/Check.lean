@@ -4172,10 +4172,10 @@ def inModuleOf (w : World) (ancestor here : Nat) : Bool :=
 
 /-- Whether this declaration may open the body `unfold!` names at call `c`
 (`logic.unfold.lookup`, `.helpers`, `.defaults`, `.generic`): a free logic
-function from its module or a descendant; an implementation's member only
-from a member of an implementation for the same type constructor, in the
-implementation's module or a descendant, and only where the implementation
-is known and supplies the member. -/
+function from its module or a descendant; an implementation's member from
+any declaration but a trait's default in the implementation's module or a
+descendant (RFC 0063: the module is the unit), and only where the
+implementation is known and supplies the member. -/
 def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := do
   let here := (← read).fi
   let impl? : Option (Option String × Nat) ← match callee.traitOwner, callee.owner with
@@ -4202,9 +4202,9 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
           if !supplied then report "P0250" c; pure none
           else pure (some (some head, inst.file))
     | none, some t => pure (some (unfoldHead t, callee.file))
-  let some (head, file) := impl? | return
-  let mine := if s.traitOwner.isNone then s.owner.bind unfoldHead else none
-  if !(head.isSome && mine == head) then report "P0250" c
+  let some (_, file) := impl? | return
+  -- the module is the unit (RFC 0063): a trait's default gains nothing
+  if s.traitOwner.isSome then report "P0250" c
   else if !inModuleOf w file here then report "P0250" c
 
 /-- `actual` is `pattern` with its parameters replaced, the replacements
