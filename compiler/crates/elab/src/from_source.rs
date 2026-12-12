@@ -4,8 +4,8 @@
 //! start here.
 
 use proverb_core::chapter13 as c;
-use proverb_store::terms::Store;
 use proverb_resolve::Resolved;
+use proverb_store::terms::Store;
 use proverb_types::typed_out;
 
 use crate::from_typed::{

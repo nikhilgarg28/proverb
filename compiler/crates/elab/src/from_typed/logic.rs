@@ -147,7 +147,10 @@ pub(super) enum Entry {
     /// A proposition or a logical value's type.
     Ty(c::TmTree),
     /// A permission type of a name, at its indices.
-    Perm { name: String, indices: Vec<c::TmTree> },
+    Perm {
+        name: String,
+        indices: Vec<c::TmTree>,
+    },
     /// A root permission.
     Root(c::RootPerm),
 }
@@ -611,7 +614,11 @@ impl Types<'_> {
     /// A logical struct or enum type's inductive type (its name and
     /// declaration) and arguments; for a runtime struct or enum, its
     /// model's.
-    fn adt_at(&self, node: t::NodeId, ty: t::TyId) -> R<(&str, &super::LogicalAdt, Vec<c::TmTree>)> {
+    fn adt_at(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+    ) -> R<(&str, &super::LogicalAdt, Vec<c::TmTree>)> {
         let ty = self.concrete_model(ty).unwrap_or(ty);
         let t::Ty::Adt { path, args, .. } = self.d.ty(ty) else {
             return unsupported(node, "a logical value of this type");
@@ -808,9 +815,11 @@ impl Types<'_> {
                 }
                 let value = t_::apps(
                     t_::c(&format!("{path}.{ctor}"), &[]),
-                    args.iter().cloned().chain((0..nf).map(|j| c::TmTree::Bound {
-                        i: (recursive + nf - 1 - j) as u32,
-                    })),
+                    args.iter()
+                        .cloned()
+                        .chain((0..nf).map(|j| c::TmTree::Bound {
+                            i: (recursive + nf - 1 - j) as u32,
+                        })),
                 );
                 let mut ty = at(nf + recursive, value);
                 let locals = &s.this.as_ref().expect("in a logic fn").locals;
@@ -1854,9 +1863,7 @@ impl Types<'_> {
                 || root_perm(self.d.path_of(*path)).is_some() =>
             {
                 match root_perm(self.d.path_of(*path)) {
-                    Some(r) if args.is_empty() && indices.is_empty() => {
-                        Ok((Entry::Root(r), true))
-                    }
+                    Some(r) if args.is_empty() && indices.is_empty() => Ok((Entry::Root(r), true)),
                     _ => unsupported(node, "a permission in a contract"),
                 }
             }
@@ -2070,9 +2077,7 @@ impl Types<'_> {
                 Ok(c::TmTree::Hole { id })
             }
             K::Hole => {
-                let (Entry::Ty(goal), false) =
-                    self.entry_type(e.node, e.ty, s)?
-                else {
+                let (Entry::Ty(goal), false) = self.entry_type(e.node, e.ty, s)? else {
                     return unsupported(e.node, "a permission left to find in logic");
                 };
                 self.hole(e.node, goal, "", s)
@@ -2224,7 +2229,9 @@ impl Types<'_> {
                     _ => return unsupported(e.node, "this literal in logic"),
                 },
             },
-            (t::Lit::Bool(b), Sort::Bool) => t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[]),
+            (t::Lit::Bool(b), Sort::Bool) => {
+                t_::c(if *b { "Bool.true" } else { "Bool.false" }, &[])
+            }
             (t::Lit::Bool(b), Sort::Prop) => t_::c(if *b { "True" } else { "False" }, &[]),
             _ => return unsupported(e.node, "this literal in logic"),
         })
@@ -2511,7 +2518,12 @@ impl Types<'_> {
     }
 
     /// `|x: A, ..| e` in logic: one abstraction per parameter.
-    fn lambda(&self, params: &[(t::LocalId, t::TyId)], body: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+    fn lambda(
+        &self,
+        params: &[(t::LocalId, t::TyId)],
+        body: &t::Expr,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
         let Some(((x, ty), rest)) = params.split_first() else {
             return self.term(body, s);
         };
@@ -2963,7 +2975,11 @@ impl Types<'_> {
     /// parameters: each type parameter in `Type`, then for each bound
     /// whose trait has logical members its associated types in `Type` and
     /// its witness, at the trait's interface.
-    fn generic_binders(&self, node: t::NodeId, params: &[t::TyParam]) -> R<Vec<(String, c::TmTree)>> {
+    fn generic_binders(
+        &self,
+        node: t::NodeId,
+        params: &[t::TyParam],
+    ) -> R<Vec<(String, c::TmTree)>> {
         let mut out: Vec<(String, c::TmTree)> = params
             .iter()
             .map(|q| (q.name.clone(), c::TmTree::Sort { u: 1 }))
@@ -3251,7 +3267,9 @@ impl Types<'_> {
             (O::Ne | O::StrictNe, Sort::Int) => not(t_::nat_op("Int.beq", a, b)),
             (O::Ne | O::StrictNe, Sort::Bool) => not(bool_eq(a, b)),
             (O::Le | O::Ge, Sort::Nat) => t_::nat_op("Nat.ble", a, b),
-            (O::Lt | O::Gt, Sort::Nat) => t_::nat_op("Nat.ble", t_::app(t_::c("Nat.succ", &[]), a), b),
+            (O::Lt | O::Gt, Sort::Nat) => {
+                t_::nat_op("Nat.ble", t_::app(t_::c("Nat.succ", &[]), a), b)
+            }
             (O::Le | O::Ge, Sort::Int) => t_::nat_op("Int.ble", a, b),
             (O::Lt | O::Gt, Sort::Int) => t_::nat_op("Int.blt", a, b),
             _ => return unsupported(node, "a condition in logic with no decider"),
@@ -3693,7 +3711,13 @@ impl Types<'_> {
         }
     }
 
-    fn logic_op(&self, e: &t::Expr, op: t::LogicOp, args: &[t::Expr], s: &mut Scope) -> R<c::TmTree> {
+    fn logic_op(
+        &self,
+        e: &t::Expr,
+        op: t::LogicOp,
+        args: &[t::Expr],
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
         use t::LogicOp as O;
         let node = e.node;
         let sorts = args

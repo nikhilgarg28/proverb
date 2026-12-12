@@ -22,7 +22,12 @@ const STEPS: usize = 64;
 /// `value` (a definition `fun xs => body`) applied to `spine`, reduced at
 /// its head, with each instance of `body` in a taken arm written as `f`
 /// applied to its arguments.
-pub(super) fn one_layer(env: &Env, f: &c::TmTree, value: &c::TmTree, spine: Vec<c::TmTree>) -> c::TmTree {
+pub(super) fn one_layer(
+    env: &Env,
+    f: &c::TmTree,
+    value: &c::TmTree,
+    spine: Vec<c::TmTree>,
+) -> c::TmTree {
     let mut t = apps(value.clone(), spine);
     let mut taken = false;
     for _ in 0..STEPS {
@@ -169,7 +174,13 @@ fn fold(t: &c::TmTree, f: &c::TmTree, body: &c::TmTree, arity: u32) -> c::TmTree
 /// `t` is pattern `p`, both under `e` binders of the pattern's own and
 /// `p` under the `arity` parameters outside them, with `found` the
 /// parameters' values so far, each outside the `e` binders.
-fn matches(p: &c::TmTree, t: &c::TmTree, arity: u32, e: u32, found: &mut Vec<Option<c::TmTree>>) -> bool {
+fn matches(
+    p: &c::TmTree,
+    t: &c::TmTree,
+    arity: u32,
+    e: u32,
+    found: &mut Vec<Option<c::TmTree>>,
+) -> bool {
     match (p, t) {
         (c::TmTree::Bound { i }, _) if *i >= e && *i - e < arity => {
             let Some(v) = unshift(t, e) else {

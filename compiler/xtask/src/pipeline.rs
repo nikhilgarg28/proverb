@@ -207,8 +207,7 @@ pub fn pipeline(root: &Path) -> bool {
         .map_err(|e| e.to_string())
         .and_then(|t| {
             c::terms::with_store(st, || serde_json::from_str(&t)).map_err(|e| e.to_string())
-        })
-    {
+        }) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: litmus-chapter13/prelude.json: {e}");
@@ -289,12 +288,12 @@ pub fn pipeline(root: &Path) -> bool {
                         "{}.accept.json",
                         name.replace(['/', '.', ' '], "-")
                     ));
-                    let json = c::terms::with_store(st, || serde_json::to_string(&fixture)).unwrap();
-                    let written = fs::write(&file, json)
-                        .and_then(|_| match expect {
-                            Some(want) => fs::write(file.with_extension("expect"), want),
-                            None => Ok(()),
-                        });
+                    let json =
+                        c::terms::with_store(st, || serde_json::to_string(&fixture)).unwrap();
+                    let written = fs::write(&file, json).and_then(|_| match expect {
+                        Some(want) => fs::write(file.with_extension("expect"), want),
+                        None => Ok(()),
+                    });
                     if let Err(e) = written {
                         eprintln!("error: {}: {e}", file.display());
                         return false;

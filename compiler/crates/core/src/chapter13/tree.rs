@@ -3,11 +3,11 @@
 //! built whole and then put in the store once ([`id`]); code that reads or
 //! rewrites terms works on store ids ([`super::terms`]).
 
+use super::Integer;
 use super::TmTree as Tm;
 use super::kernel::{int_parts, kapps, kc, knat, numeral_le};
 use super::terms::{TmId, intern};
 use crate::proof_kernel::Term;
-use super::Integer;
 use proverb_store::terms::Store;
 
 /// The tree in the store.
@@ -86,7 +86,6 @@ pub fn embed(t: &Term) -> Tm {
     }
 }
 
-
 /// The snapshot type of an integer type, as a term.
 pub fn int_ty(width: u32, signed: bool) -> Tm {
     match int_parts(width, signed) {
@@ -94,7 +93,6 @@ pub fn int_ty(width: u32, signed: bool) -> Tm {
         Err(e) => Tm::Unrepresented { what: e },
     }
 }
-
 
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
@@ -128,7 +126,6 @@ pub fn int_const(value: Integer, width: u32, signed: bool) -> Tm {
         [domain, range, v, numeral_le(magnitude, max)],
     ))
 }
-
 
 /// The model of an integer operand `x` (`ops.by.prop`): the value of its
 /// snapshot, a `Nat` when unsigned and an `Int` when signed.
@@ -191,7 +188,6 @@ pub fn or_prop(p: Tm, q: Tm) -> Tm {
     apps(c("Or", &[]), [p, q])
 }
 
-
 /// The `Int` numeral `n`.
 pub fn int_lit(n: i128) -> Tm {
     if n >= 0 {
@@ -226,7 +222,6 @@ pub fn signed_fits(width: u32, r: Tm) -> Tm {
         apps(c("Int.lt", &[]), [r, int_of_nat(pow2(width - 1))]),
     )
 }
-
 
 pub fn pi(domain: Tm, body: Tm) -> Tm {
     Tm::Pi {
@@ -300,7 +295,6 @@ pub fn list_map(e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
 
 use super::ShapeTree as Shape;
 use super::kernel::lookup;
-
 
 impl Tm {
     /// Replace variables by terms; binders are indices, so nothing is captured.
@@ -560,7 +554,6 @@ impl Shape {
             } => fields.iter().any(|(_, x)| x.any_var(p)),
         }
     }
-
 }
 
 /// The tree of the term `t` of the store `st`.

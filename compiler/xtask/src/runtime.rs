@@ -139,8 +139,7 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
     let prelude: Program = match read(&corpus.join("prelude.json")).and_then(|v| {
         proverb_core::chapter13::terms::with_store(&mut st, || serde_json::from_value(v))
             .map_err(|e| e.to_string())
-    })
-    {
+    }) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {e}");
