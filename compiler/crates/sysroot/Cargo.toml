@@ -8,6 +8,7 @@ build = "build.rs"
 
 [dependencies]
 proverb-core = { path = "../core" }
+proverb-store = { path = "../store" }
 proverb-target = { path = "../target_config" }
 proverb-resolve = { path = "../resolve" }
 proverb-types = { path = "../types" }

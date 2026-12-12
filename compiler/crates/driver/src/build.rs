@@ -267,6 +267,7 @@ fn build_chapter13(
     // The program follows the toolchain's checked standard library and the
     // prelude already.
     let mut joined = source.program.clone();
+    let mut st = proverb_store::terms::Store::over_sealed(source.store.clone());
     // One pass checks the program's own bodies and fills the holes
     // elaboration left, by elaboration's search, each proof checked where
     // it stands (`elab.hole`); the library's are checked already
@@ -274,6 +275,7 @@ fn build_chapter13(
     let checked = timings
         .measure("chapter13-check", || {
             Checked13::filling_after(
+                &mut st,
                 &mut joined,
                 &|n| source.checked.contains(n),
                 &proverb_elab::from_typed::FactSearch,
@@ -317,6 +319,7 @@ fn build_chapter13(
     // the `needs` entries and proof names that no proof, written or found,
     // uses (RFC 0050 U2): the filled program shows every proof
     let warnings = proverb_elab::from_typed::unused_entries(
+        checked.store(),
         checked.program(),
         &source.origins,
         &|file, node| loaded.files[file as usize].span_of(node),

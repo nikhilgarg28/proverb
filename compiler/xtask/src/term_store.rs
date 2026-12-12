@@ -12,7 +12,7 @@
 //! Then Core terms (`lean/Proverb/CoreSpec/TermStore.lean`): the terms of
 //! each exported chapter 13 program, in a store of their own, written and
 //! read back alike, and damaged copies accepted and read alike.
-use proverb_core::chapter13::Tm;
+use proverb_core::chapter13::TmTree as Tm;
 use proverb_core::chapter13::terms::{self as core_terms, TmId};
 use proverb_core::proof_kernel::stored::{intern, unfold};
 use proverb_core::proof_kernel::{Request, Term, corpus};

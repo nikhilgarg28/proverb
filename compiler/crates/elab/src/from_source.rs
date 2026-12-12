@@ -439,8 +439,10 @@ mod tests {
             let own = own_trees(&resolved, &checked).expect("typed trees");
             let std = std_trees(&resolved, &checked).expect("typed trees");
             let all: Vec<_> = std.iter().chain(&own).cloned().collect();
+            let st = &mut c::new_store();
+            let extended = Env::of(st, 64, &std).with(st, &own);
             assert!(
-                Env::of(64, &std).with(&own) == Env::of(64, &all),
+                extended == Env::of(st, 64, &all),
                 "{name}: the extended view differs"
             );
         }

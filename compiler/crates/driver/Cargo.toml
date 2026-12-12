@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 proverb-package = { path = "../package" }
 proverb-target = { path = "../target_config" }
+proverb-store = { path = "../store" }
 proverb-codegen = { path = "../codegen" }
 proverb-backend-cranelift = { path = "../backend_cranelift" }
 proverb-syntax = { path = "../syntax" }
