@@ -980,10 +980,26 @@ fn a_match_in_place_copies_from_the_payload() {
     assert!(text.contains("casePlace"), "{text}");
 }
 
-/// `match c { true if g => 1, _ => 2 }`: the wildcard arm is reached when
-/// `c` is false and when the guard fails, so it is a join point.
+/// `match c { true if g => 1, _ => if g { 2 } else { 3 } }`: the wildcard
+/// arm is reached when `c` is false and when the guard fails, so it is a
+/// join point.
 #[test]
 fn an_arm_reached_twice_is_a_join_point() {
+    // the match's end, the arm's join point and the `if`'s end
+    assert_eq!(arm_reached_twice(false).matches("\"join\"").count(), 3);
+}
+
+/// `match c { true if g => 1, _ => 2 }`: an arm reached twice whose code is
+/// a literal is copied at each path instead, so each copy keeps that
+/// path's facts.
+#[test]
+fn an_arm_of_a_literal_reached_twice_is_copied() {
+    assert_eq!(arm_reached_twice(true).matches("\"join\"").count(), 1);
+}
+
+/// The body of `pick` with the wildcard arm's code a literal (`plain`)
+/// or an `if`, as JSON.
+fn arm_reached_twice(plain: bool) -> String {
     let mut b = B::default();
     let (i32, bool) = (b.i32(), b.bool());
     let c0 = b.local("c", bool);
@@ -995,7 +1011,15 @@ fn an_arm_reached_twice_is_a_join_point() {
     let a1 = b.arm(t_, Some(guard), one);
     let wild = b.pat(bool, t::PatKind::Wild);
     let two = b.int(2);
-    let a2 = b.arm(wild, None, two);
+    let code = if plain {
+        two
+    } else {
+        let cond = b.copy(g);
+        let three = b.int(3);
+        let then = b.block(i32, vec![], Some(two));
+        b.if_(i32, cond, then, Some(three))
+    };
+    let a2 = b.arm(wild, None, code);
     let m = b.match_(i32, scrut, vec![a1, a2]);
     let body = b.block(i32, vec![], Some(m));
     let f = b.func(
@@ -1005,8 +1029,7 @@ fn an_arm_reached_twice_is_a_join_point() {
         body,
     );
     let p = checks(&[f]);
-    let text = serde_json::to_string(body_of(&p, "app::pick")).unwrap();
-    assert_eq!(text.matches("\"join\"").count(), 2, "{text}");
+    serde_json::to_string(body_of(&p, "app::pick")).unwrap()
 }
 
 /// `match s { Shape::Dot(_) | Shape::Empty => 1 }`
