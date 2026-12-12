@@ -1,6 +1,6 @@
-// A shift's result is stated with the standard library's `pow` (`Lang.pow`):
-// a proved `<<` gives `a * pow(2, n)` exactly and `>>` gives
-// `a / pow(2, n)`, as logic `<<` and `>>` state them.
+// A shift's result is stated with the prelude's `pow2`: a proved `<<` gives
+// `a * pow2(n)` exactly and `>>` gives `a / pow2(n)`, as logic `<<` and `>>`
+// state them.
 //~ exit 5
 fn same(a: u32, b: u32) -> u32 needs(@(a === b)) { b }
 

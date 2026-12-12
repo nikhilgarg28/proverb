@@ -411,10 +411,10 @@ pub fn int_of_nat(st: &mut Store, n: Tm) -> Tm {
     app(st, f, n)
 }
 
-/// `pow 2 n`, with `pow` the power the program names (`Lang.pow`).
-pub fn pow2_of(st: &mut Store, pow: &str, n: Tm) -> Tm {
-    let (f, two) = (c(st, pow, &[]), nat(st, 2));
-    apps(st, f, [two, n])
+/// `pow2 n`, the prelude's `2^n`, which shifts are stated with.
+pub fn pow2_of(st: &mut Store, n: Tm) -> Tm {
+    let f = c(st, "pow2", &[]);
+    app(st, f, n)
 }
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
@@ -2710,10 +2710,26 @@ impl<'p> Kernel<'p> {
         Some(embed_named(st, &w?, &names))
     }
 
-    /// The standard library's `pow` (language item `logic.pow`), where
-    /// the program names one.
-    pub fn lang_pow(&self) -> Option<&str> {
-        self.program.lang.pow_name()
+    /// `t`, the definition `name` applied, with `name` unfolded once and
+    /// its head then reduced as [`Self::reduce_head`] does: proof search
+    /// reads a library definition through its body so. `None` when the
+    /// kernel does not represent it or `name` is not a definition.
+    pub fn unfold_head(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: &Tm,
+        name: &str,
+    ) -> Option<Tm> {
+        let inds = &self.program.inductives;
+        let (w, names) = self
+            .under(st, l, |l, names, env| {
+                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+                let w = env.whnf_unfolding_here(&lowered, name)?;
+                Ok((w, names.to_vec()))
+            })
+            .ok()?;
+        Some(embed_named(st, &w, &names))
     }
 
     pub fn snap(&self, st: &mut Store, t: &Ty) -> LogicalTy {
