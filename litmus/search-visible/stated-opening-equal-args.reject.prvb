@@ -1,0 +1,11 @@
+//~ question: Does a proof that `a === b` leave `f(b)` closed beside a stated `f(a)`?
+//~ spec: logic.search.opened
+//~ rfc: 0063
+
+logic fn small(n: Nat) -> Prop { n < 10 }
+
+logic fn law(a: Nat, b: Nat, e: @(a === b), h: @(small(b))) -> @(b < 10) {
+    prove!(small(a) === unfold!(small(a)));
+    _   //~ error[P0312]: cannot prove
+}
+//~ if-run: matching an opening would need proof search inside proof search

@@ -1,0 +1,10 @@
+//~ question: Does an equation received as a parameter open nothing?
+//~ spec: logic.search.opened
+//~ rfc: 0063
+
+logic fn small(n: Nat) -> Prop { n < 10 }
+
+logic fn law(n: Nat, e: @(small(n) === (n < 10)), h: @(small(n))) -> @(n < 10) {
+    _   //~ error[P0312]: cannot prove
+}
+//~ if-run: a caller's equation would decide what this body may open

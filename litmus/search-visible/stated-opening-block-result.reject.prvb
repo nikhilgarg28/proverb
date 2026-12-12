@@ -1,0 +1,11 @@
+//~ question: Does an equation returned from an inner block, not stated in this block, open nothing?
+//~ spec: logic.search.opened
+//~ rfc: 0063
+
+logic fn small(n: Nat) -> Prop { n < 10 }
+
+logic fn law(n: Nat, h: @(small(n))) -> @(n < 10) {
+    let e = { prove!(small(n) === unfold!(small(n))) };
+    _   //~ error[P0312]: cannot prove
+}
+//~ if-run: an opening would escape the block it was stated in

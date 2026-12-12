@@ -22,7 +22,8 @@ it. Two details are left (S1 was dropped with module scope).
 | D3 | How is a body opened wider, and how far? | binary `open logic fn`, reach = name visibility; levels; attribute; `logic abbrev`; `transparent` | `open logic fn`, binary: decided 2026-12-12 |
 | D4 | What is `prop P(..);`? | opaque proposition; require arms; empty proposition | opaque proposition: decided 2026-12-12 |
 | S3 | May an `open` fn's body name a declaration less visible than the fn? | (a) no, as a signature; (b) yes, the call stays closed to the user | (a): the body is interface, and a user should be able to read what it states |
-| S4 | Do seen bodies count where a proof is passed to an expected type (`h: @(small(i))` where `@(i < 10)` is wanted), not only in a hole? | (a) yes; (b) holes only | (a): `_` and passing `h` should agree |
+| S4 | Do seen bodies and stated openings count where a proof is passed to an expected type (`h: @(small(i))` where `@(i < 10)` is wanted), not only in a hole? | (a) yes; (b) holes only | (a): `_` and passing `h` should agree (Codex review agrees) |
+| S5 | Add `unfold E;` as sugar for `prove!(E === unfold!(E));`? | (a) yes; (b) no, keep the `prove!` form; (c) reuse `rewrite E => unfold!(E);` | open |
 
 ## Log
 
@@ -58,3 +59,12 @@ the agent's stated reading, open to his objection: members of inherent
 implementations may be `open` like free fns; an `open` trait default
 inherited by an implementation is seen where that implementation is
 selected.
+
+### 2026-12-12 09:14Z, Codex review (forwarded by the owner)
+
+Agreed with the design; yes on S3 and S4. Precision added to the rules:
+lexical stated openings, resolved application identity, idempotent
+openings, privacy on the expanded `open` body, opaque-proposition
+conversion tests, spec reconciliations (`gen.trait.default.contract`,
+`logic.eq.use`, `logic.hole.linear.facts`), a provisional unfolding cap,
+local-first diagnostics, guidance on `open` trait members. Raised S5.

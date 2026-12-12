@@ -36,32 +36,57 @@ Where search sees a body, each step of a hole's search (a known fact,
 (`logic.unfold.application`), in the goal and in the facts. Unfolding
 repeats until no application of a seen body is left. It ends, since a
 seen body is not recursive and its calls through trait evidence stay
-closed. Where the terms it builds pass the search's size limit, the hole
-fails with an error that names the limit, as `linear`'s caps do
-(`logic.hole.linear.fail`). No search step, evaluation included, unfolds
+closed. Unfolding builds shared terms and unfolds on demand; a goal
+whose unfolding passes 64 unfoldings or 4096 term nodes fails with an
+error that names the limit, as `linear`'s caps do
+(`logic.hole.linear.fail`) (the numbers are provisional, to be set by
+measurement when this is built). No search step, evaluation included, unfolds
 a recursive fn or an opaque proposition: those open only by a written
 `unfold!`, and an opaque proposition not even so.
 
 Where a proof of `P` stands where `Q` is expected, `P` and `Q` are also
-compared with the seen bodies unfolded (`logic.unfold.open`) (S4).
+compared with the seen bodies and the stated openings in scope unfolded
+(`logic.search.opened`, `logic.unfold.open`) (S4). So `_` and a written
+proof `h` agree on what a comparison may open: a hole only adds its
+other steps (`linear`, case analysis, facts).
 
 A seen body is a body dependency of the proof, as an explicit opening is
 (`logic.unfold.dependencies`). The kernel's comparison is unchanged.
 
 r[logic.search.opened]
-A fact `E === unfold!(E)` (or `unfold!(E) === E`) in scope at a hole,
-where `E` is an application of a logic fn, is a *stated opening* of
-`E`. Each step of the hole's search may replace an occurrence of `E`,
-in the goal and in the facts, by `unfold!(E)`, one layer, as the fact
-says. Only that application is opened: another application of the same
-fn (`f(b)` beside a stated `f(a)`) stays closed, and so do the calls in
-the layer the replacement produces, unless search sees their bodies or
-they have stated openings of their own. An occurrence a replacement
-produces is not replaced again by the same fact, so a recursive fn
-opens one layer per stated opening. Nothing new is opened: writing
+A *stated opening* of an application `E` of a logic fn is a proof whose
+proposition is `E === unfold!(E)` or `unfold!(E) === E`, with that
+`unfold!` written in the current declaration's own source: a `prove!`
+statement, or a `let` binding of one. It is in force from that statement
+to the end of its enclosing block. The authority is lexical and does not
+travel with the proof value: a proof of the same proposition obtained
+otherwise (a lemma, a parameter, a callee's result, an expanded
+signature of another declaration, an equation returned from an inner
+block) is an ordinary equality and opens nothing (`logic.eq.use`).
+
+While a stated opening of `E` is in force, every comparison of
+propositions (each step of a hole's search, and a proof passed where
+another proposition is expected, `logic.unfold.open`) (S4) may replace
+an occurrence of `E`, in the goal and in the facts, by one layer of its
+body, as `unfold!(E)` would. An occurrence is `E` when it is the same
+resolved application: the same declaration (through any import alias),
+the same type arguments and selected implementation, and arguments that
+are the same terms up to ordinary evaluation, a variable standing for
+the value it was bound to (`let b = a` makes `f(b)` `f(a)`) at the same
+captured version. A proof of `a === b` does not make `f(b)` `f(a)`:
+matching is never decided by propositional equality, and after `a` is
+assigned, `f(a)` is another application.
+
+Stated openings are a set: stating one twice is stating it once, and
+their order does not matter. Each opened application unfolds one layer
+and is not unfolded again inside its own unfolding, so a recursive fn
+opens exactly the applications stated, one layer each: to see
+`sum_to(2)` down to `0`, the author states `sum_to(2)`, `sum_to(1)` and
+`sum_to(0)`. The calls in a layer stay closed unless search sees their
+bodies or they are stated too. Nothing new is opened: writing
 `unfold!(E)` already required that the declaration may open `E`
-(`logic.unfold.helpers`, `logic.unfold.lookup`), and the fact is already
-a recorded body dependency (`logic.unfold.dependencies`).
+(`logic.unfold.helpers`, `logic.unfold.lookup`), and the opening is
+already a recorded body dependency (`logic.unfold.dependencies`).
 
 r[logic.fn.open]
 `open` before `logic fn` marks a pure logic fn as *open*. It is part of
@@ -94,7 +119,11 @@ r[logic.fn.open.privacy]
 The body of an `open` fn names only declarations, fields and helpers
 whose effective visibility (`mod.vis.signature`) reaches wherever the
 fn's does, the rule a signature follows (`logic.unfold.privacy`). A body
-naming a less visible one is an error at that name (P0257) (S3).
+naming a less visible one is an error at that name (P0257) (S3). The
+check is on the expanded body: an `unfold!` written in the body is
+expanded first, as for a signature (`logic.unfold.signature`), so
+`pub open logic fn outer(n: Nat) -> Nat { unfold!(inner(n)) }` is
+rejected when `inner`'s body names a less visible helper.
 
 r[logic.prop.opaque]
 A `prop` declared with `;` in place of its arms is *opaque*. It differs
@@ -104,13 +133,33 @@ it is an error (P0256); `unfold!` of it is an error at the `unfold!`
 (`logic.unfold.checked`). A proof of it comes only from the trust base
 (`trust.base`): a trusted declaration of std or an imported trusted C
 declaration, or, under RFC 0011, `assume!` in a trusted body. Code may
-also receive one as a parameter or a fact. Search never sees through it.
+also receive one as a parameter or a fact, and search may reuse such a
+proof as any fact. Search never manufactures one: no step, `compute`
+included, sees through it. No conversion equates it with `True`, with
+another opaque proposition, or with itself at other arguments (`Done(1)`
+and `Done(2)` are different propositions).
 In the core it is a definition of type `Π params. Prop` with value
 `True`, marked opaque (`core.syntax.decls`): the kernel admits it and
 never unfolds it, as Lean's `opaque` constants carry a value. The value
 shows that assuming the proposition proves nothing false.
 
 ## Revised rules
+
+`gen.trait.default.contract`, revised: "Inherited defaults stay opaque"
+reads "Inherited defaults stay opaque, except an `open` trait member's
+default (`logic.fn.open`)".
+
+`logic.eq.use`, revised: "A hole does not rewrite with a known equality,
+except that `linear` treats equal atoms as equal" reads "A hole does not
+rewrite with a known equality, except that `linear` treats equal atoms
+as equal and a stated opening opens its application
+(`logic.search.opened`)".
+
+`logic.hole.linear.facts`, revised: "No other call is computed" reads
+"No other call is computed; an application of an `open` fn or one with a
+stated opening is replaced by its body before atoms are read
+(`logic.search.bodies`, `logic.search.opened`), and what is left is an
+atom".
 
 `logic.fn.opaque`, revised: A source logic fn's body is opened at a call
 by an authorized `unfold!` (chapter 22), by proof search where the fn is
@@ -196,9 +245,14 @@ are part of their interfaces".
 `logic.unfold.diagnostic`, revised: "uses the opaque signature" reads
 "uses the signature, with the bodies search sees". When a failed hole's
 goal or facts mention a fn whose body search does not see, the error
-names the fn and says why: it is not `open`, or it is recursive. It
-suggests stating the opening, `prove!(E === unfold!(E))`, where
-`unfold!` is allowed, or marking a non-recursive fn `open`.
+names the fn and says why, and suggests the local remedy first. Where
+the declaration may open the fn: "`f` is closed to proof search", with
+help stating the opening, `prove!(E === unfold!(E))`. Where it may not:
+"`f` is closed and its body cannot be opened here", with help naming a
+lemma or law the fn's module or trait exports, if any. Through a type
+parameter's evidence: "the implementation is determined by `T: Tr`",
+with help to use a law the trait declares. It does not suggest marking
+a fn `open`, which is an interface decision for the fn's author.
 
 `mod.vis.signature`, revised: the last sentence reads: Publishing a
 logical function's declaration does not expose its body unless it is
