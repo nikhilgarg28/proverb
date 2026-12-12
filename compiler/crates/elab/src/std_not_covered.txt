@@ -16,7 +16,7 @@ fn std::lifetime::RefMut::deref_mut	elaboration: a logical value of this type is
 fn std::lifetime::begin_mutable	elaboration: a function with logical results is not supported yet
 fn std::lifetime::end_mutable	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
-fn std::lifetime::new_live	typed trees: a proof given to `prove!`
+fn std::lifetime::new_live	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::end_live	uses: it uses `std::lifetime::State::end_frame`, which is not covered
 fn std::lifetime::certify_death	elaboration: a declared proposition is not supported yet
 fn std::lifetime::end_with_proof	elaboration: a declared proposition is not supported yet
