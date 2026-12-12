@@ -18,12 +18,12 @@ it. Two details are left (S1 was dropped with module scope).
 | # | Question | Options | Recommended |
 |---|---|---|---|
 | D1 | Are recursive logic fns seen by search? | never; with fuel | never: decided 2026-12-12 |
-| D2 | Where is a body seen by default? | everywhere; crate; module; impl; nowhere, with stated `unfold!` equations opening their application | nowhere + local openings: decided 2026-12-12 08:36Z (module scope chosen at 06:01Z, then replaced); the local opening is `unfold E;` as a rewrite since 10:00Z |
+| D2 | Where is a body seen by default? | everywhere; crate; module; impl; nowhere, with stated `unfold!` equations opening their application | nowhere + local openings: decided 2026-12-12 08:36Z (module scope chosen at 06:01Z, then replaced); the local opening is `rewrite E => unfold!(E);` (no separate statement since 18:40Z) |
 | D3 | How is a body opened wider, and how far? | binary `open logic fn`, reach = name visibility; levels; attribute; `logic abbrev`; `transparent` | `open logic fn`, binary: decided 2026-12-12 |
 | D4 | What is `prop P(..);`? | opaque proposition; require arms; empty proposition | opaque proposition: decided 2026-12-12 |
 | S3 | May an `open` fn's body name a declaration less visible than the fn? | (a) no, as a signature; (b) yes, the call stays closed to the user | (a): decided 2026-12-12 09:22Z |
 | S4 | Do seen bodies and `unfold E;` count where a proof is passed to an expected type (`h: @(small(i))` where `@(i < 10)` is wanted), not only in a hole? | (a) yes; (b) holes only | (a): decided 2026-12-12 09:22Z |
-| S5 | Add `unfold E;` as sugar for `prove!(E === unfold!(E));`? | (a) yes; (b) no, keep the `prove!` form; (c) reuse `rewrite E => unfold!(E);` | (a) at 09:22Z, then (c) at 10:00Z: stated openings dropped, `unfold E;` is `rewrite E => unfold!(E);` |
+| S5 | Add `unfold E;` as sugar for `prove!(E === unfold!(E));`? | (a) yes; (b) no, keep the `prove!` form; (c) reuse `rewrite E => unfold!(E);` | (a) at 09:22Z, then (c) at 10:00Z: stated openings dropped, `unfold E;` is `rewrite E => unfold!(E);`; then (c) without the statement at 18:40Z: only `rewrite E => unfold!(E);` |
 
 ## Log
 
@@ -89,3 +89,31 @@ revised to evaluate after each rewrite, so unfolding outside in works
 (the agent's reading, open to objection). The `equation-no-effect`
 expectation change is withdrawn. Measured (scratch, `std::logical`
 open): the 228 compound-assignment rows pass.
+
+### 2026-12-12 18:16Z-18:40Z
+
+The owner walked the open questions. A further note proposed the
+reverse: drop the `unfold!` term and keep only `open logic fn` and the
+`unfold E;` statement. The agent measured std (94 `unfold!`: 87 body
+equations in the int template, 4 in `Range` signatures, 3 in
+`std::logical`) and litmus (85 files use `unfold!`), and laid out three
+shapes: (A) term and statement, (B) term only, (C) statement only. The
+owner worried that a statement can be used in no signature and cannot
+be bound, and chose (B) at 18:40Z: `unfold!` stays as RFC 0046 has it;
+no `unfold E;` statement; opening one application for search is written
+`rewrite E => unfold!(E);`. `logic.rewrite.unfold` now states that
+rewrite's properties (proof by reflexivity, scope, order) and the
+diagnostic points at it when an unused unfolding equation is in scope.
+No parser change. The search-visible examples are rewritten with
+`rewrite`; no expectation changes.
+
+### 2026-12-12 18:41Z-18:43Z
+
+The owner asked how closed fns open. The agent set out the two rules
+(free fn: declaring module and descendants; implementation member: also
+the same receiver, from an implementation member) and asked whether the
+module should be the unit for both. The owner chose yes on a card at
+18:43Z: `logic.unfold.lookup` revised so any declaration in the member's
+module or a descendant may open it. Three RFC 0008 rejections are
+expectation changes (sources moved; see the RFC).
+

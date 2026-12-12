@@ -1,5 +1,5 @@
 {
-  "question": "Does another receiver constructor prevent opening an otherwise visible member?",
+  "question": "Does another type's implementation in a sibling module stay unable to open a member?",
   "spec": [
     "logic.unfold.context",
     "logic.unfold.lookup",
@@ -8,11 +8,13 @@
   "rfc": "0008",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\nstruct Other {}\nimpl Other { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using prove!(S::p(n) === unfold!(S::p(n))); _ } }\n"
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod owner;\nmod other;\n",
+    "app/src/other.prvb": "use crate::owner::S;\nstruct Other {}\nimpl Other { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using prove!(S::p(n) === unfold!(S::p(n))); _ } }\n",
+    "app/src/owner.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n"
   },
   "error": {
-    "path": "app/main.prvb",
-    "contains": "different implementation context"
+    "path": "app/src/other.prvb",
+    "contains": "an implementation's member may be opened only in the implementation's module and the modules inside it"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "question": "Does `unfold f(a);` leave another application `f(b)` closed?",
+  "question": "Does `rewrite f(a) => unfold!(f(a));` leave another application `f(b)` closed?",
   "spec": [
     "logic.rewrite.unfold",
     "logic.rewrite.limits"
@@ -8,10 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "logic fn small(n: Nat) -> Prop { n < 10 }\n\nlogic fn law(n: Nat, m: Nat, h: @(m < 10)) -> @(small(m)) {\n    unfold small(n);\n    _\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0063's `unfold E;` statement is not parsed yet; this is paper source."
+    "app/src/lib.prvb": "logic fn small(n: Nat) -> Prop { n < 10 }\n\nlogic fn law(n: Nat, m: Nat, h: @(m < 10)) -> @(small(m)) {\n    rewrite small(n) => unfold!(small(n));\n    _\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
