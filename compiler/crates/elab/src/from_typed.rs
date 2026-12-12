@@ -4304,7 +4304,7 @@ impl<'a> Body<'a> {
         for (v, tys) in &e.variants {
             let xs: Vec<(String, c::Ty)> = tys
                 .iter()
-                .map(|t| (self.fresh("x"), t.subst(sigma, &[])))
+                .map(|t| (self.fresh("x"), t.subst_types(sigma)))
                 .collect();
             let (s, a, w) = self.arm(depth, Exit::Jump(j.clone()), |fx| {
                 for (x, t) in &xs {
@@ -7161,7 +7161,7 @@ impl<'a> Body<'a> {
             .map(|(_, us)| {
                 us.iter()
                     .filter(|u| !u.is_logical())
-                    .map(|u| u.subst(&sigma, &[]))
+                    .map(|u| u.subst_types(&sigma))
                     .collect()
             })
             .unwrap_or_default();
