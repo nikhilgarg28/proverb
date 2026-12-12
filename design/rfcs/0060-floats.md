@@ -352,9 +352,10 @@ bits is reported rather than miscompiled.
 
 The evaluator (`compiler/crates/eval`, `TreeRun.lean`) evaluates
 everything in the primitive table, by the host's IEEE instructions for
-`f32` and `f64`. RFC
-0058 limits constants to `+ - * /`, negation and comparison; F12 asks
-whether to widen that to the whole primitive table, which is exact too.
+`f32` and `f64`. Decision
+F12 widens RFC 0058's `const.eval.supplied` from `+ - * /`, negation,
+comparison and the bit conversions to every float primitive of F5, all
+exact; a NaN result in a constant stays a compile error.
 
 ### Testing
 
