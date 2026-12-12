@@ -1,26 +1,26 @@
 use std::logical::ModelOf;
 trait Order {
-    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
-    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a));
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop;
+    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a));
     fn compare(&self, b: &Self) -> (r: bool)
-        gives(@((r === true ==> Self::le(self,b)) && (r === false ==> Self::le(b,self))));
+        gives(@((r === true ==> Self::below(self,b)) && (r === false ==> Self::below(b,self))));
 }
 impl Order for bool {
-    logic fn le(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {
+    logic fn below(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop {
         a === true ==> b === true
     }
-    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a)) {
-        rewrite Self::le(a,a) => (a === true ==> a === true) using prove!(Self::le(a,a) === unfold!(Self::le(a,a)));
+    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {
+        rewrite Self::below(a,a) => (a === true ==> a === true) using prove!(Self::below(a,a) === unfold!(Self::below(a,a)));
         _
     }
     fn compare(&self, b: &bool) -> (r: bool)
-        gives(@((r === true ==> Self::le(self,b)) && (r === false ==> Self::le(b,self)))) {
-        rewrite Self::le(self,b) => (self === true ==> b === true) using prove!(Self::le(self,b) === unfold!(Self::le(self,b)));
-        rewrite Self::le(b,self) => (b === true ==> self === true) using prove!(Self::le(b,self) === unfold!(Self::le(b,self)));
+        gives(@((r === true ==> Self::below(self,b)) && (r === false ==> Self::below(b,self)))) {
+        rewrite Self::below(self,b) => (self === true ==> b === true) using prove!(Self::below(self,b) === unfold!(Self::below(self,b)));
+        rewrite Self::below(b,self) => (b === true ==> self === true) using prove!(Self::below(b,self) === unfold!(Self::below(b,self)));
         if self { b } else { true }
     }
 }
-fn max<T: Copy + Order>(a: T,b: T) -> (r: T) gives(@(T::le(a,r) && T::le(b,r))) {
+fn max<T: Copy + Order>(a: T,b: T) -> (r: T) gives(@(T::below(a,r) && T::below(b,r))) {
     if a.compare(&b) { b } else { a }
 }
 fn main() -> u32 {

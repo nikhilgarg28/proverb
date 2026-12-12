@@ -682,8 +682,8 @@ def genericLogical (w : World) (fi : Nat) (g : Generic) : Bool :=
 
 /-- What `Snap<t>` is when it is not a type of its own
 (`types.logical.snapshot`): a logical type, `bool` and a snapshot are their
-own snapshots, a deed's is the unit value (`types.logical.snapshot.perm`).
-`none`: an opaque snapshot type, or one not known yet. -/
+own snapshots, a deed's is the unit value (`types.logical.snapshot.perm`),
+and so is a model. `none`: an opaque snapshot type, or one not known yet. -/
 def snapReduce (w : World) (fi : Nat) (gens : Array Generic) (t : Ty) : Option Ty :=
   match t with
   | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ | .bool | .unknown | .error => some t
@@ -692,6 +692,8 @@ def snapReduce (w : World) (fi : Nat) (gens : Array Generic) (t : Ty) : Option T
     | some a => if hasClass w a.file a.node "Logical" then some t else none
     | none => none
   | .param i => if (gens[i]?).any (genericLogical w fi) then some t else none
+  -- a model, `ModelOf<T>`, is logical (`types.logical.model`)
+  | .assoc k _ _ => if w.lang.get? "model" == some k then some t else none
   | _ => none
 
 /-- `Snap<t>`, reduced where it is not a type of its own. -/
@@ -841,6 +843,12 @@ private def shortAssociatedCandidates (w : World) (sc : TyScope) (n : Nat)
     if !candidates.contains projection then candidates := candidates ++ [projection]
   return some candidates
 
+/-- Whether `d` is std's language item `name` (`mod.std.lang`). -/
+def isLang (w : World) (d : RDef) (name : String) : Bool :=
+  match d with
+  | .item key => w.lang.get? name == some key
+  | _ => false
+
 def standardItem (w : World) (d : RDef) (module kind name : String) : Bool :=
   match d with
   | .item key => (w.locate key).any fun (fi, node) =>
@@ -905,7 +913,7 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
     let (names, generics) := segments f n
     let declaration := (names.back?.bind (fun tok => tf.names[tok]?)).getD .unresolved
     if declaration == .builtin "any" "Any" then anyTy w sc n busy
-    else if standardItem w declaration "perm" "PermItem" "Deed" then
+    else if isLang w declaration "deed" then
       match (argNodes f generics).toList, f.child n "ValueArgs" with
       | [carrier], some indices =>
         -- The source signature table represents the carrier. The charter
@@ -1252,7 +1260,7 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
-          if standardItem w (.item key) "perm" "PermItem" "Deed" &&
+          if isLang w (.item key) "deed" &&
               ((argNodes f gargs).size != 1 ||
                 ((f.child n "ValueArgs" |>.map f.nodes).getD #[]).size != 2) then
             acc := acc.push ("P0201", n)
@@ -1373,6 +1381,8 @@ partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
     | some last => match tf.names[last]?.getD .unresolved with
       | .builtin "logical" _ => true
       | .builtin "marker" _ => true
+      -- a model, `ModelOf<T>`, is a logical value (`types.logical.model`)
+      | .planned "logical" "ModelOf" => true
       | .item key => w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" ||
         (w.locate key).any (fun (file,decl) =>
           ["StructItem", "EnumItem"].contains (w.files[file]!.src.kind decl) &&

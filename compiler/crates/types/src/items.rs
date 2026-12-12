@@ -341,6 +341,10 @@ pub struct ImplSig {
     #[serde(default)]
     pub interface_indices: Vec<Ty>,
     pub generics: Vec<Generic>,
+    /// Each generic's type where it is a logical parameter that is not an
+    /// opaque index (`impl<C, prior: Asset<C>> ..`), as for a function.
+    #[serde(default)]
+    pub logical_tys: Vec<Option<Ty>>,
     pub bounds: Vec<TraitApplication>,
     /// what the bounds' bindings fix, `T: Tr<N = U>`
     #[serde(default)]
@@ -1941,8 +1945,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
         if let Some(Def::Item(id)) = def
             && self.reader.item(id).kind == ItemKind::Perm
-            // the item read above is std's or not by its identity
-            && self.reader.unrecorded().world.is_std_item(id, "perm", "Deed")
+            // std's language item `deed` or not, by its identity
+            && self.reader.unrecorded().world.is_lang(id, "deed")
         {
             let args = self.args(n);
             if args.len() != 1
@@ -2012,9 +2016,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                             None => self.unknown(),
                         };
                         let reader = self.reader;
+                        let model = reader.std().lang_item("model");
                         return crate::snap_of(
                             &mut *self.interner,
                             |id| declared_class(reader, id).2,
+                            model,
                             self.generics,
                             arg,
                         );
@@ -2633,6 +2639,8 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
             };
             let def = reader.def(file, last.index());
             match def {
+                // a model, `ModelOf<T>`, is a logical value (`types.logical.model`)
+                Some(Def::Planned(i)) if PLANNED[i as usize].0 == "ModelOf" => true,
                 Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                     logical_std(def)
                         || std_name(def)
@@ -3557,6 +3565,9 @@ fn merge(
                 for t in &mut imp.interface_indices {
                     *t = mv(*t);
                 }
+                for t in imp.logical_tys.iter_mut().flatten() {
+                    *t = mv(*t);
+                }
                 for b in &mut imp.bounds {
                     b.receiver = mv(b.receiver);
                     for t in &mut b.arguments {
@@ -3846,6 +3857,7 @@ fn implementation(
     let bounds = lower.bounds(n);
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(n, None);
+    let logical_tys = logical_tys(&mut lower, file, &generics);
     // A class is derived by the compiler, never implemented
     // (`types.class.derive.compiler`).
     if let Some(i) = iface
@@ -3880,6 +3892,7 @@ fn implementation(
         interface_args,
         interface_indices,
         generics: generics.clone(),
+        logical_tys,
         bounds,
         equalities,
         methods: Vec::new(),
@@ -3907,6 +3920,25 @@ fn implementation(
         }
         sigs.impls[id.0 as usize].methods.push(fid);
     }
+}
+
+/// Each generic's type where it is a logical parameter that is not an
+/// opaque index, `<prior: Asset<C>>`: its written bound, read as a type.
+fn logical_tys<S: Store>(
+    lower: &mut Lower<'_, '_, S>,
+    file: FileId,
+    generics: &[Generic],
+) -> Vec<Option<Ty>> {
+    generics
+        .iter()
+        .map(|g| {
+            if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
+                return None;
+            }
+            let bound = lower.reader.node(file, *g.bound_nodes.first()?);
+            Some(lower.ty(bound.child(K::PathType)?))
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4094,7 +4126,7 @@ fn function(
                     };
                     let deed = matches!(declaration, Some(Def::Item(id))
                         if reader.item(id).kind == ItemKind::Perm
-                            && reader.unrecorded().world.is_std_item(id, "perm", "Deed"));
+                            && reader.unrecorded().world.is_lang(id, "deed"));
                     returns_named_deed |= logic && deed;
                     let (m, inner) = mode_of(tnode);
                     mode = m;
@@ -4198,16 +4230,7 @@ fn function(
             })
         })
         .collect();
-    let logical_tys = generics
-        .iter()
-        .map(|g| {
-            if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
-                return None;
-            }
-            let bound = reader.node(file, *g.bound_nodes.first()?);
-            Some(lower.ty(bound.child(K::PathType)?))
-        })
-        .collect();
+    let logical_tys = logical_tys(&mut lower, file, &generics);
     let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),

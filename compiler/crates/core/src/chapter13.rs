@@ -1229,6 +1229,27 @@ pub struct Program {
     pub bodies: LayeredVec<(String, Stmt)>,
     #[serde(default)]
     pub statics: LayeredVec<StaticDecl>,
+    /// The standard library's declarations bound to the prelude's by
+    /// language item (`Kernel.Program.bound`, `core.check.bound`): each
+    /// prelude declaration's name, with the library's declaration of it as
+    /// elaboration lowered it.
+    #[serde(default)]
+    pub bound: LayeredVec<(String, BoundDecl)>,
+    /// The prelude's inductive types no program builds or takes apart
+    /// (`Kernel.Program.reserved`, `core.check.reserved`): their
+    /// constructors and recursor may not be named.
+    #[serde(default)]
+    pub reserved: LayeredVec<String>,
+}
+
+/// A library declaration bound to the prelude's of the same name
+/// (`Kernel.BoundDecl`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BoundDecl {
+    Inductive { d: crate::proof_kernel::Inductive },
+    Trusted { sig: FnSig },
+    Trait { d: TraitDecl },
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
@@ -1357,6 +1378,8 @@ impl Program {
             erased_fns: self.erased_fns.after(&prelude.erased_fns),
             bodies: self.bodies.after(&prelude.bodies),
             statics: self.statics.after(&prelude.statics),
+            bound: self.bound.after(&prelude.bound),
+            reserved: self.reserved.after(&prelude.reserved),
         }
     }
 }

@@ -34,7 +34,7 @@ def builtin : List (String × String) :=
    ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
-   ("model", "logical"), ("snap", "logical"), ("final", "logical"),
+   ("snap", "logical"), ("final", "logical"),
    ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"), ("Any", "any"),
    ("Closed", "marker")]
 
@@ -52,7 +52,7 @@ def prelude : List (String × String) :=
    ("assert", "ops"), ("unreachable", "ops"),
    ("Nat", "logical"), ("Int", "logical"), ("Seq", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
-   ("model", "logical"), ("snap", "logical"), ("final", "logical"),
+   ("snap", "logical"), ("final", "logical"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
    ("Any", "any")]
 
@@ -146,7 +146,7 @@ def Item.shareNs (a b : Item) : Bool :=
   [true, false].any fun ty => a.inNs ty && b.inNs ty
 
 def builtinType (n : String) : Bool :=
-  !["size_of", "align_of", "model", "snap", "final", "assert", "unreachable",
+  !["size_of", "align_of", "snap", "final", "assert", "unreachable",
     "cell_ref", "cell_mut", "init", "take", "free", "leak", "swap", "replace",
     "as_bytes", "as_cells", "range_at", "range_at_mut", "range_slice", "range_slice_mut",
     "move_range", "offset", "cast", "with_cell", "SYS", "aligned_alloc", "sym", "trans",

@@ -186,6 +186,7 @@ instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
 deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord, StaticDecl
+deriving instance ToJson, FromJson for BoundDecl
 
 /-- A program without the kernel's environment. -/
 structure Exported where
@@ -202,17 +203,19 @@ structure Exported where
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
   bodies : List (String × Stmt KTm KTy) := []
   statics : List StaticDecl := []
+  bound : List (String × BoundDecl) := []
+  reserved : List String := []
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
   { inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
-    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics }
+    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
-    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics }
+    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the deed rules, the `Charter`
@@ -236,7 +239,9 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     trusted := ← rest "trusted" E.trusted prelude.trusted
     erasedFns := ← rest "erasedFns" E.erasedFns prelude.erasedFns
     bodies := ← rest "bodies" E.bodies prelude.bodies
-    statics := ← rest "statics" E.statics prelude.statics }
+    statics := ← rest "statics" E.statics prelude.statics
+    bound := E.bound
+    reserved := ← rest "reserved" E.reserved prelude.reserved }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -252,7 +257,9 @@ def Exported.after (E prelude : Exported) : Exported :=
     trusted := prelude.trusted ++ E.trusted
     erasedFns := prelude.erasedFns ++ E.erasedFns
     bodies := prelude.bodies ++ E.bodies
-    statics := prelude.statics ++ E.statics }
+    statics := prelude.statics ++ E.statics
+    bound := E.bound
+    reserved := prelude.reserved ++ E.reserved }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/

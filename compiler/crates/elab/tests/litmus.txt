@@ -6,6 +6,7 @@ conservative-extern/private-callback.accept.prvb: 2 left out
 conservative-extern/publication.accept.prvb: core accepts
 conservative-extern/restricted-visibility.accept.prvb: core accepts
 conservative-extern/standalone-type.accept.prvb: core accepts
+core-reserved/compare-assets.accept.prvb: core accepts
 core-semantics/complete-whole.accept.prvb: core accepts
 core-semantics/element-replaced.accept.prvb: core accepts
 core-semantics/empty-linear-consume.accept.prvb: core accepts
@@ -73,6 +74,8 @@ logic-hole/linear-omega-shadow.reject.prvb: P0312
 logic-hole/linear-pow-numerals.accept.prvb: 1 left out
 logic-hole/linear-tightening.accept.prvb: P0312
 logic-hole/or-fact-cases.accept.prvb: P0200 P0312 P0200
+logic-hole-length/index-past-length.reject.prvb: 1 left out
+logic-hole-length/index-within-length.accept.prvb: 1 left out
 logic-kept/kept-fact-in-while.accept.prvb: 1 left out
 logic-kept/kept-fact-not-reassigned.reject.prvb: 1 left out
 logic-match-refine/arm-states-variable.accept.prvb: 1 left out
@@ -175,7 +178,7 @@ type-numeric/aggregate-equality.accept.prvb: 2 left out
 type-numeric/arithmetic-copies.accept.prvb: core accepts
 type-numeric/bool-order.accept.prvb: 1 left out
 type-numeric/bool-order.reject.prvb: 1 left out
-type-numeric/checked-shifts.accept.prvb: 5 left out
+type-numeric/checked-shifts.accept.prvb: 7 left out
 type-numeric/explicit-proof-field.accept.prvb: 2 left out
 type-numeric/false-proof-hole.reject.prvb: 2 left out
 type-numeric/integer-bytes.accept.prvb: 3 left out
@@ -199,7 +202,7 @@ type-numeric/remainder-assignment.accept.prvb: core accepts
 type-numeric/remainder-assignment.reject.prvb: core rejects
 type-numeric/remainder-min.accept.prvb: core accepts
 type-numeric/remainder-min.reject.prvb: core rejects
-type-numeric/right-shift-families.accept.prvb: 3 left out
+type-numeric/right-shift-families.accept.prvb: 4 left out
 type-numeric/rotate.accept.prvb: 3 left out
 type-numeric/rotate.reject.prvb: 1 left out
 type-numeric/rotation-max-count.accept.prvb: 3 left out

@@ -4,8 +4,8 @@
 
 use super::fill::Map;
 use super::{
-    Bound, EnumDecl, FnResult, FnSig, Impl, LogicalTy, NeedsParam, PermRecord, Program, Shape,
-    StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+    Bound, BoundDecl, EnumDecl, FnResult, FnSig, Impl, LogicalTy, NeedsParam, PermRecord, Program,
+    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
 use proverb_store::terms::{Copying, Store};
 use std::sync::Arc;
@@ -249,5 +249,18 @@ impl Program {
         });
         named(&mut self.bodies, m, Stmt::ids);
         self.statics.iter_mut().for_each(|d| d.ids(m));
+        named(&mut self.bound, m, BoundDecl::ids);
+    }
+}
+
+impl BoundDecl {
+    /// Every term and shape id of the library's declaration; an
+    /// inductive's is trees.
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        match self {
+            BoundDecl::Trusted { sig } => sig.ids(m),
+            BoundDecl::Trait { d } => d.ids(m),
+            BoundDecl::Inductive { .. } => {}
+        }
     }
 }

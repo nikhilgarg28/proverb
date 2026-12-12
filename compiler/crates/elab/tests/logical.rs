@@ -5814,8 +5814,8 @@ fn explicit_models_use_the_resolved_place_and_current_version() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     let stale = source.replace(
-        "prove(capture(before) === before) by old",
-        "prove(capture(n) === before) by old",
+        "prove(model!(before) === before) by old",
+        "prove(model!(n) === before) by old",
     );
     let (_, diagnostics) = elaborate(&stale);
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
@@ -5824,7 +5824,7 @@ fn explicit_models_use_the_resolved_place_and_current_version() {
     let (_, diagnostics) = elaborate(alias);
     assert!(diagnostics.is_empty(), "{diagnostics}");
 
-    let private = "// file: library/store/value.prvb\npub struct Value { n: u32 }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x: &Value) -> (r: u32) gives(@(r === model(x.n))) { 0 }";
+    let private = "// file: library/store/value.prvb\npub struct Value { n: u32 }\n// file: library/client.prvb\nuse library::store::Value; fn bad(x: &Value) -> (r: u32) gives(@(r === model!(x.n))) { 0 }";
     let diagnostics = rejected(private);
     assert!(diagnostics.contains("P0204"), "{diagnostics}");
 }
@@ -9113,9 +9113,9 @@ fn generic_max_uses_checked_comparison_and_reflexivity() {
     for rejected in [
         source.replace("{ b } else { a }", "{ a } else { b }"),
         source.replace("if a { b } else { true }", "if a { true } else { b }"),
-        source.replace("r === true ==> Self::le(a,b)", "r === true ==> Self::le(a,a)"),
-        source.replace("logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a));", "")
-            .replace("    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a)) {\n        rewrite Self::le(a,a) => (a === true ==> a === true) using prove!(Self::le(a,a) === unfold!(Self::le(a,a)));\n        _\n    }\n", ""),
+        source.replace("r === true ==> Self::below(a,b)", "r === true ==> Self::below(a,a)"),
+        source.replace("logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a));", "")
+            .replace("    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {\n        rewrite Self::below(a,a) => (a === true ==> a === true) using prove!(Self::below(a,a) === unfold!(Self::below(a,a)));\n        _\n    }\n", ""),
     ] {
         assert_ne!(rejected, source);
         let (core, diagnostics) = elaborate(&rejected);
@@ -10950,7 +10950,7 @@ fn resolved_false_and_explicit_models_select_typed_contracts() {
     }
     for wrong in [
         source.replace("required(42)", "required(41)"),
-        source.replace("capture(n) < 18446744073709551616", "capture(n) < 42"),
+        source.replace("model!(n) < 18446744073709551616", "model!(n) < 42"),
         source.replace("n = 41;", "n = 40;"),
         source.replace("needs(@Empty) gives(@Empty)", "gives(@Empty)"),
         source.replace(

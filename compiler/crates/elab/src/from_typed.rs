@@ -138,23 +138,18 @@ pub struct Env {
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: LayeredMap<String, Vec<String>>,
-    /// The std declarations bound to Core's own by language item, by path:
-    /// the name Core gives each (`Charter`, `Asset`, `Deed`). Each is
-    /// checked to equal Core's where it is elaborated.
+    /// The std declarations bound to the prelude's by language item, by
+    /// path: the prelude's name for each (`Charter`, `Asset`, `Deed`,
+    /// `Deed::split`). Core checks each equals the prelude's
+    /// (`core.check.bound`).
     #[serde(default)]
     pub bound: LayeredMap<String, String>,
-    /// The bound types that a declaration with a body in their own module
-    /// names: there it may build one, so the type is not Core's opaque one
-    /// (`perm.asset`).
-    #[serde(default)]
-    pub opened: LayeredSet<String>,
     /// Each permission step, by its path: what a call of it passes
     /// (`fn.erase`).
     #[serde(default)]
     pub steps: LayeredMap<String, PermStep>,
 }
 
-/// The Core declaration a std language item names, if it binds one.
 impl Env {
     /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
     /// the standard library's power is known.
@@ -190,7 +185,6 @@ impl Env {
         self.logic_generics.freeze();
         self.trait_assocs.freeze();
         self.bound.freeze();
-        self.opened.freeze();
         self.steps.freeze();
     }
 
@@ -203,15 +197,18 @@ impl Env {
     }
 }
 
-pub(crate) fn bound_name(lang: &str) -> Option<&'static str> {
-    match lang {
-        "charter" => Some("Charter"),
-        "asset" => Some("Asset"),
-        "deed" => Some("Deed"),
+/// The prelude declaration a std language item names, if it binds one
+/// (`core.check.bound`): Core checks std's declaration is the prelude's.
+pub(crate) fn bound_name(lang: &str) -> Option<String> {
+    let name = match lang {
+        "charter" => "Charter",
+        "asset" => "Asset",
+        "deed" => "Deed",
         // the logical twin of array and slice contents (RFC 0031)
-        "list" => Some("List"),
-        _ => None,
-    }
+        "list" => "List",
+        _ => return lang.strip_prefix("deed.").map(|r| format!("Deed::{r}")),
+    };
+    Some(name.to_string())
 }
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
@@ -305,11 +302,6 @@ pub type LogicalCtor = (String, Vec<(String, c::TmTree)>);
 /// as a trait. Named by its path until language items (RFC 0018) name it.
 pub const MODEL: &str = "std::logical::Model";
 
-/// `std::perm::Deed`, which the typer knows by its path, as it knows
-/// `Model`: permission types have no typed declarations yet, so its
-/// language item "deed" is read here as the typer reads it.
-pub const DEED: &str = "std::perm::Deed";
-
 /// The name of the drop primitive in an elaborated program
 /// (`core.ctx.drop`); `$` keeps it apart from every source name.
 pub const DROP: &str = "$drop";
@@ -353,8 +345,6 @@ impl Env {
 
     /// The view of no declarations.
     pub fn empty(pointer_width: u32) -> Env {
-        let mut bound = LayeredMap::new();
-        bound.insert(DEED.to_string(), "Deed".to_string());
         Env {
             pointer_width,
             members: LayeredMap::new(),
@@ -374,8 +364,7 @@ impl Env {
             unreachable_fns: LayeredSet::new(),
             pow_fn: None,
             interfaces: LayeredMap::new(),
-            bound,
-            opened: LayeredSet::new(),
+            bound: LayeredMap::new(),
             steps: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
@@ -398,7 +387,14 @@ impl Env {
         for d in decls {
             let path = d.path_of(d.path).to_string();
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
-                env.bound.insert(path.clone(), core.to_string());
+                env.bound.insert(path.clone(), core);
+            }
+            // a language item the tree names with no tree of its own
+            // (`Deed`)
+            for (p, lang) in &d.langs {
+                if let Some(core) = bound_name(lang) {
+                    env.bound.insert(d.path_of(*p).to_string(), core);
+                }
             }
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.lang.as_deref() == Some(ABORT)
@@ -505,28 +501,6 @@ impl Env {
                 a.ctors = cs;
             }
         }
-        // Core's `Asset<C>` is opaque: nothing but the deed rules supplies
-        // one. Its fields are private, so only a declaration with a body in
-        // its own module could build one.
-        for d in decls {
-            let body = match &d.kind {
-                t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => f.body.is_some(),
-                t::DeclKind::Static { .. } => true,
-                _ => false,
-            };
-            let own = d.path_of(d.path);
-            for (path, core) in &env.bound {
-                let module = path.rsplit_once("::").map_or("", |(m, _)| m);
-                if body
-                    && core == "Asset"
-                    && own != path
-                    && own.starts_with(&format!("{module}::"))
-                    && d.paths.iter().any(|p| p == path)
-                {
-                    env.opened.insert(path.clone());
-                }
-            }
-        }
         env.declare_models(decls);
         // Each trait member, by its path: its type parameters start with
         // the trait's.
@@ -619,14 +593,14 @@ impl Env {
                 continue;
             }
             let path = d.path_of(d.path).to_string();
-            let (bound, callee) = match f.attrs.lang.as_deref() {
-                Some(l) if l.starts_with("deed.") => {
-                    (true, format!("Deed::{}", &l["deed.".len()..]))
-                }
-                _ => (false, path.clone()),
-            };
+            let callee = f
+                .attrs
+                .lang
+                .as_deref()
+                .and_then(bound_name)
+                .unwrap_or_else(|| path.clone());
             let names = local_names(f);
-            if let Ok(step) = (Types { env: &env, d }).step(st, f, &names, bound, callee) {
+            if let Ok(step) = (Types { env: &env, d }).step(st, f, &names, callee) {
                 env.steps.insert(path, step);
             }
         }
@@ -908,6 +882,10 @@ pub enum Elaborated {
     /// A logical struct or enum: an inductive type of the kernel
     /// (`core.decl.inductive`).
     Inductive(proverb_core::proof_kernel::Inductive),
+    /// A std declaration bound to the prelude's by language item, as
+    /// written, for Core to check (`core.check.bound`): each prelude
+    /// declaration's name with std's (a trait's comes with its interface).
+    Bound(Vec<(String, c::BoundDecl)>),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -929,6 +907,15 @@ impl Elaborated {
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, _) => t.ids(m),
             Elaborated::Impl(i) => i.ids(m),
+            Elaborated::Bound(bs) => {
+                for (_, b) in bs {
+                    match b {
+                        c::BoundDecl::Trusted { sig } => sig.ids(m),
+                        c::BoundDecl::Trait { d } => d.ids(m),
+                        c::BoundDecl::Inductive { .. } => {}
+                    }
+                }
+            }
             Elaborated::Definition(_)
             | Elaborated::Pending(_)
             | Elaborated::Inductive(_)
@@ -1003,29 +990,24 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     if !wheres.is_empty() {
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
     }
+    if let t::DeclKind::Fn(f) = &d.kind
+        && !f.logical_results.is_empty()
+    {
+        // Core's signatures have no logical results beside `gives` yet.
+        return unsupported(d.node, "a function with logical results");
+    }
     match &d.kind {
-        // a std rule bound to Core's by language item: no declaration of
-        // its own, and its signature must be Core's
-        t::DeclKind::Fn(f)
-            if f.attrs
-                .lang
-                .as_deref()
-                .is_some_and(|l| l.starts_with("deed.")) =>
-        {
-            let names = local_names(f);
-            let lang = f.attrs.lang.as_deref().unwrap_or_default();
-            let rule = format!("Deed::{}", &lang["deed.".len()..]);
-            let Some((_, core)) = c::prelude().trusted.iter().find(|(n, _)| *n == rule) else {
-                return unsupported(d.node, "a language item this stage does not bind");
-            };
-            if !f.attrs.trusted || f.body.is_some() {
+        // a trusted std rule bound to the prelude's by language item: its
+        // signature as written, for Core to check (`core.check.bound`)
+        t::DeclKind::Fn(f) if env.bound.contains_key(&name) => {
+            if !f.attrs.trusted || !f.attrs.erased || f.body.is_some() {
                 return unsupported(d.node, "a bound rule that is not trusted or has a body");
             }
-            let sig = tys.step_sig(st, f, &names, true)?;
-            if same_rule(st, &sig, core).is_err() {
-                return unsupported(d.node, "a rule whose signature is not Core's");
-            }
-            Ok(Elaborated::Nothing)
+            let sig = tys.step_sig(st, f, &local_names(f))?;
+            Ok(Elaborated::Bound(vec![(
+                env.bound[&name].clone(),
+                c::BoundDecl::Trusted { sig },
+            )]))
         }
         t::DeclKind::Fn(f) => {
             let names = local_names(f);
@@ -1132,44 +1114,33 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 },
             ))
         }
-        // `perm.asset`: std's `Asset<C>` is bound to Core's where it is
-        // Core's inductive, keeps its key private, and nothing in its module
-        // builds one, so that only the deed rules supply an asset
-        t::DeclKind::Struct(s) if env.bound.get(&name).is_some_and(|c| c == "Asset") => {
-            let ours = match (tys.logical_ctors(), env.logical_adts.get(&name)) {
-                (Some(Ok(ctors)), Some(adt)) if s.logical && s.indices.is_empty() => {
-                    tys.inductive_from("Asset", &adt.params, ctors).ok()
-                }
-                _ => None,
-            };
-            let core = c::prelude().inductives.iter().find(|i| i.name == "Asset");
-            let private = s.fields.iter().all(|f| !f.public);
-            if ours.is_none() || ours.as_ref() != core || !private || env.opened.contains(&name) {
-                return unsupported(d.node, "a bound type that is not Core's");
+        // a logical type bound to a prelude inductive by language item
+        // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
+        // its declaration as written, for Core to check
+        // (`core.check.bound`)
+        t::DeclKind::Struct(t::StructDecl { logical: true, .. })
+        | t::DeclKind::Enum(t::EnumDecl { logical: true, .. })
+            if env.bound.contains_key(&name) =>
+        {
+            if matches!(&d.kind, t::DeclKind::Struct(s) if !s.indices.is_empty()) {
+                return unsupported(d.node, "a logical struct with indices");
             }
-            Ok(Elaborated::Nothing)
+            let core = env.bound[&name].clone();
+            let (Some(ctors), Some(adt)) = (tys.logical_ctors(), env.logical_adts.get(&name))
+            else {
+                return unsupported(d.node, "a bound type that is not Core's");
+            };
+            let d = tys.inductive_from(&core, &adt.params, ctors?)?;
+            Ok(Elaborated::Bound(vec![(
+                core,
+                c::BoundDecl::Inductive { d },
+            )]))
         }
         t::DeclKind::Struct(s) if s.logical => {
             if !s.indices.is_empty() {
                 return unsupported(d.node, "a logical struct with indices");
             }
             Ok(Elaborated::Inductive(tys.inductive(&name)?))
-        }
-        // RFC 0031: std's `List` is Core's prelude list, the logical twin
-        // of array and slice contents, where it is declared exactly as
-        // Core's
-        t::DeclKind::Enum(e) if env.bound.get(&name).is_some_and(|c| c == "List") => {
-            let ours = match (tys.logical_ctors(), env.logical_adts.get(&name)) {
-                (Some(Ok(ctors)), Some(adt)) if e.logical => {
-                    tys.inductive_from("List", &adt.params, ctors).ok()
-                }
-                _ => None,
-            };
-            let core = c::prelude().inductives.iter().find(|i| i.name == "List");
-            if ours.is_none() || ours.as_ref() != core {
-                return unsupported(d.node, "a bound type that is not Core's");
-            }
-            Ok(Elaborated::Nothing)
         }
         t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {
@@ -1241,7 +1212,8 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if tys.path(d.path) == MODEL {
                 return Ok(Elaborated::Nothing);
             }
-            let charter = env.bound.get(&name).is_some_and(|c| c == "Charter");
+            // a trait bound to the prelude's by language item has its name
+            let bound = env.bound.get(&name).cloned();
             let supers = tr
                 .supertraits
                 .iter()
@@ -1273,7 +1245,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let interface = c::tree::id(st, &interface);
             let trait_decl = c::TraitDecl {
                 supers,
-                name,
+                name: bound.clone().unwrap_or(name),
                 interface,
                 params: tr.type_params.iter().map(|p| p.name.clone()).collect(),
                 indices: tr
@@ -1292,28 +1264,12 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 members: vec![],
                 defaults: vec![],
             };
-            // `perm.charter`: std's `Charter` is bound to Core's where its
-            // interface is Core's, field for field
-            if charter {
-                let prelude = c::prelude();
-                let core = prelude.traits.iter().find(|t| t.name == "Charter");
-                let core_inductive = prelude
-                    .inductives
-                    .iter()
-                    .find(|i| i.name == "Charter.interface");
-                let same = core.is_some_and(|t| {
-                    t.interface == trait_decl.interface
-                        && t.supers == trait_decl.supers
-                        && t.params == trait_decl.params
-                        && t.indices.is_empty()
-                        && trait_decl.indices.is_empty()
-                        && t.assocs == trait_decl.assocs
-                }) && core_inductive.is_some()
-                    && core_inductive == inductive.as_ref();
-                if !same {
-                    return unsupported(d.node, "a bound trait that is not Core's");
-                }
-                return Ok(Elaborated::Nothing);
+            // a trait bound to the prelude's by language item: it and its
+            // interface as written, for Core to check (`core.check.bound`)
+            if let Some(core) = bound {
+                let mut entries = vec![(core, c::BoundDecl::Trait { d: trait_decl })];
+                entries.extend(inductive.map(|d| (d.name.clone(), c::BoundDecl::Inductive { d })));
+                return Ok(Elaborated::Bound(entries));
             }
             Ok(Elaborated::Trait(trait_decl, inductive))
         }
@@ -1321,6 +1277,9 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let Some(tr) = &i.r#trait else {
                 return Ok(Elaborated::Nothing);
             };
+            if i.indices.iter().any(|x| !x.opaque) {
+                return unsupported(d.node, "an implementation with a logical parameter");
+            }
             // A type's own model replaces its structural one wherever the
             // type is modeled, which elaboration does not do yet: refused,
             // never ignored.
@@ -1663,6 +1622,7 @@ fn elaborate_program_over(
             Elaborated::Definition(def) => p.definitions.push(def),
             Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
+            Elaborated::Bound(b) => p.bound.extend(b),
             Elaborated::Nothing => {}
         }
     }
@@ -2234,6 +2194,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
             Elaborated::Definition(d) => p.definitions.push(d),
             Elaborated::Pending(d) => pending.push(*d),
             Elaborated::Inductive(i) => p.inductives.push(i),
+            Elaborated::Bound(b) => p.bound.extend(b),
             Elaborated::Fn(f) if !f.sig_holes.is_empty() => {
                 sigs.push(PendingSig {
                     name: f.name.clone(),
@@ -2706,18 +2667,10 @@ impl Types<'_> {
     /// each type parameter's model and its bounds' witnesses, then the
     /// logical generics and the logical parameters, each a generic;
     /// proofs and permissions taken are `needs`, the result's parts are
-    /// `gives`, and it returns nothing. A std rule bound to one of Core's
-    /// (`deed.create` and the others) leaves out the generics its
-    /// signature never names, as Core's rules do: nothing at a call could
-    /// give them.
-    fn step_sig(
-        &self,
-        st: &mut Store,
-        f: &t::FnDecl,
-        names: &[String],
-        bound: bool,
-    ) -> R<c::FnSig> {
-        Ok(self.step(st, f, names, bound, String::new())?.sig)
+    /// `gives`, and it returns nothing. A generic the signature never
+    /// names is left out: nothing at a call could give it.
+    fn step_sig(&self, st: &mut Store, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
+        Ok(self.step(st, f, names, String::new())?.sig)
     }
 
     /// [`Self::step_sig`] with where a call finds each generic argument
@@ -2727,7 +2680,6 @@ impl Types<'_> {
         st: &mut Store,
         f: &t::FnDecl,
         names: &[String],
-        bound: bool,
         callee: String,
     ) -> R<steps::PermStep> {
         use steps::Gen;
@@ -2857,7 +2809,7 @@ impl Types<'_> {
                 || needs.iter().any(|n| lt(&n.ty))
                 || gives.iter().any(|(_, t)| lt(t))
         };
-        let keep: Vec<bool> = generic.iter().map(|(x, _)| !bound || named(x)).collect();
+        let keep: Vec<bool> = generic.iter().map(|(x, _)| named(x)).collect();
         let kept: Vec<(String, c::LogicalTy)> = generic
             .iter()
             .zip(&keep)
@@ -2925,7 +2877,7 @@ impl Types<'_> {
     ) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
         if f.attrs.erased {
-            return Ok((self.step_sig(st, f, names, false)?, vec![]));
+            return Ok((self.step_sig(st, f, names)?, vec![]));
         }
         // A trusted std fn with no body stays a Core fn with no body, as it
         // was before the typed tree said which are trusted; those bound to
@@ -3234,101 +3186,6 @@ fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
         .chain(f.needs.iter().map(|q| q.local))
         .chain(f.gives.iter().map(|g| g.local))
         .collect()
-}
-
-/// Whether `ours`, a std rule's signature, is `core`'s up to the names
-/// of its generics, `needs` and `gives`, which are renamed in order; else
-/// the first part that differs.
-fn same_rule(st: &mut Store, ours: &c::FnSig, core: &c::FnSig) -> Result<(), String> {
-    if ours.generic.len() != core.generic.len()
-        || ours.needs.len() != core.needs.len()
-        || ours.gives.len() != core.gives.len()
-    {
-        return Err(format!(
-            "{} generics, {} needs and {} gives, not {}, {} and {}",
-            ours.generic.len(),
-            ours.needs.len(),
-            ours.gives.len(),
-            core.generic.len(),
-            core.needs.len(),
-            core.gives.len()
-        ));
-    }
-    let renames: Vec<(String, String)> = ours
-        .generic
-        .iter()
-        .map(|(x, _)| x)
-        .zip(core.generic.iter().map(|(y, _)| y))
-        .chain(
-            ours.needs
-                .iter()
-                .map(|n| &n.name)
-                .zip(core.needs.iter().map(|n| &n.name)),
-        )
-        .chain(
-            ours.gives
-                .iter()
-                .map(|(x, _)| x)
-                .zip(core.gives.iter().map(|(y, _)| y)),
-        )
-        .map(|(x, y)| (x.clone(), y.clone()))
-        .collect();
-    let renames: Vec<(proverb_store::terms::Sym, c::Tm)> = renames
-        .iter()
-        .map(|(x, y)| {
-            let v = c::tree::id(st, &c::TmTree::Var { x: y.clone() });
-            (st.sym(x), v)
-        })
-        .collect();
-    let renamed = |st: &mut Store, t: &c::LogicalTy| match t {
-        c::LogicalTy::Ty { r#type } => c::LogicalTy::Ty {
-            r#type: c::terms::subst(st, *r#type, &renames),
-        },
-        c::LogicalTy::Perm { name, indices } => c::LogicalTy::Perm {
-            name: name.clone(),
-            indices: indices
-                .iter()
-                .map(|i| c::terms::subst(st, *i, &renames))
-                .collect(),
-        },
-        other => other.clone(),
-    };
-    for (i, ((_, a), (x, b))) in ours.generic.iter().zip(&core.generic).enumerate() {
-        if renamed(st, a) != *b {
-            return Err(format!("generic {i} (`{x}`) differs"));
-        }
-    }
-    for (a, b) in ours.needs.iter().zip(&core.needs) {
-        if renamed(st, &a.ty) != b.ty || a.mode != b.mode || a.perm != b.perm {
-            return Err(format!("`needs` entry `{}` differs", b.name));
-        }
-    }
-    for ((_, a), (x, b)) in ours.gives.iter().zip(&core.gives) {
-        if renamed(st, a) != *b {
-            return Err(format!("`gives` entry `{x}` differs"));
-        }
-    }
-    let same = ours.type_params == core.type_params
-        && ours.params == core.params
-        && ours.ret == core.ret
-        && (
-            ours.erased,
-            ours.c_abi,
-            ours.drop_def,
-            ours.scope_enter,
-            ours.scope_exit,
-        ) == (
-            core.erased,
-            core.c_abi,
-            core.drop_def,
-            core.scope_enter,
-            core.scope_exit,
-        )
-        && ours.intrinsic == core.intrinsic;
-    if !same {
-        return Err("its parameters, result or kind differ".into());
-    }
-    Ok(())
 }
 
 /// A function's parameters whose types are proofs, which Core takes as

@@ -19,6 +19,7 @@ use crate::intern::FxMap as HashMap;
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +71,10 @@ pub struct Request {
     pub inductives: Vec<Inductive>,
     #[serde(default)]
     pub definitions: Vec<Definition>,
+    /// Inductive types only the prelude builds or takes apart: their
+    /// constructors and recursor are admitted but may not be named.
+    #[serde(default)]
+    pub reserved: Vec<String>,
     pub term: Term,
     pub r#type: Term,
 }
@@ -211,6 +216,9 @@ struct Kernel {
     inductives: HashMap<String, inductive::Admitted>,
     inductive_types: HashMap<String, Id>,
     ctor_of: HashMap<String, (String, usize)>,
+    /// Reserved inductive types: their constructors and recursor may not
+    /// be named ([`CheckedLogicEnv::reserve`]).
+    reserved: HashSet<String>,
     primitive_types: HashMap<(String, Vec<u32>), Id>,
     // Successful inference only, under the full binder telescope and reduction
     // mode. Definition environments extend immutably; admitted names never change.
@@ -470,7 +478,10 @@ impl Kernel {
                     "ordinary definition {name} has no universe parameters"
                 ));
             }
-        } else if self.inductive_of(name).is_some() {
+        } else if let Some(t) = self.inductive_of(name) {
+            if t != name && self.reserved.contains(t) {
+                return Err(format!("unknown logical constant {name}"));
+            }
             let arity = usize::from(name.ends_with(".rec") && !self.inductives.contains_key(name));
             if levels != arity {
                 return Err(format!("wrong universe arity for {name}"));
@@ -1526,6 +1537,7 @@ impl Kernel {
 pub struct CheckedLogicEnv {
     inductives: Arc<Vec<Inductive>>,
     definitions: Arc<Vec<Arc<Definition>>>,
+    reserved: Arc<Vec<String>>,
     kernel: Kernel,
     /// A checked telescope kept between calls ([`Self::set_telescope`]):
     /// a caller that checks many judgements under contexts sharing a
@@ -1539,6 +1551,7 @@ pub struct CheckedLogicEnv {
 pub struct CheckedTerm {
     inductives: Arc<Vec<Inductive>>,
     definitions: Arc<Vec<Arc<Definition>>>,
+    reserved: Arc<Vec<String>>,
     term: Term,
     ty: Term,
 }
@@ -1555,6 +1568,7 @@ impl CheckedTerm {
         Request {
             inductives: self.inductives.to_vec(),
             definitions: self.definitions.iter().map(|d| (**d).clone()).collect(),
+            reserved: self.reserved.to_vec(),
             term: self.term.clone(),
             r#type: self.ty.clone(),
         }
@@ -1675,10 +1689,21 @@ impl CheckedLogicEnv {
         Ok(Self {
             inductives: Arc::new(inductives),
             definitions: Arc::new(definitions.into_iter().map(Arc::new).collect()),
+            reserved: Arc::default(),
             kernel,
             telescope: Context::default(),
         })
     }
+    /// Reserve the admitted inductive types `names` to the prelude: their
+    /// constructors and recursor may not be named in what is checked or
+    /// admitted from now on (`core.check.bound`).
+    pub fn reserve<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
+        for name in names {
+            Arc::make_mut(&mut self.reserved).push(name.clone());
+            self.kernel.reserved.insert(name.clone());
+        }
+    }
+
     /// A copy of this environment to extend on its own: its declarations,
     /// tables and caches, with no store of its own. An environment
     /// admitted once (a library's) is forked by each use, which admits its
@@ -1689,6 +1714,7 @@ impl CheckedLogicEnv {
         Self {
             inductives: self.inductives.clone(),
             definitions: self.definitions.clone(),
+            reserved: self.reserved.clone(),
             kernel: Kernel {
                 store: Store::default(),
                 names: k.names.clone(),
@@ -1711,6 +1737,7 @@ impl CheckedLogicEnv {
                 substituted: k.substituted.clone(),
                 lineage: k.lineage.clone(),
                 next_context: k.next_context,
+                reserved: k.reserved.clone(),
             },
             telescope: Context::default(),
         }
@@ -1766,6 +1793,7 @@ impl CheckedLogicEnv {
         Ok(CheckedTerm {
             inductives: self.inductives.clone(),
             definitions: self.definitions.clone(),
+            reserved: self.reserved.clone(),
             term,
             ty: self.kernel.output(ty),
         })
@@ -2136,6 +2164,7 @@ impl CheckedLogicEnv {
         Ok(CheckedTerm {
             inductives: self.inductives.clone(),
             definitions: self.definitions.clone(),
+            reserved: self.reserved.clone(),
             term,
             ty,
         })
@@ -2243,8 +2272,11 @@ fn whnf_opaque(k: &mut Kernel, context: &mut Context, term: &Term) -> Result<Ter
 /// Check the entire environment and final judgement. Used for comparison;
 /// compiler integration retains the environment and checked judgement instead.
 pub fn check(request: &Request) -> Result<()> {
-    let mut env =
-        CheckedLogicEnv::with_inductives(&request.inductives, request.definitions.clone())?;
+    let mut env = CheckedLogicEnv::with_inductives(&request.inductives, vec![])?;
+    env.reserve(&request.reserved);
+    for d in &request.definitions {
+        env.admit(d.clone())?;
+    }
     env.check(request.term.clone(), request.r#type.clone())
         .map(|_| ())
 }

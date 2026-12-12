@@ -1,6 +1,7 @@
 import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
+import Proverb.CoreSpec.Lists
 
 /-!
 # Chapter 13 programs whose proofs are kernel terms
@@ -428,6 +429,8 @@ structure TraitCase where
   expect : String
   /-- Logical definitions after the base program's. -/
   definitions : List ProofKernel.Definition := []
+  /-- Library declarations bound to prelude inductives. -/
+  bound : List (String × BoundDecl) := []
   /-- Logical inductive types after the base program's. -/
   inductives : List ProofKernel.Inductive := []
 
@@ -731,7 +734,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
     definitions := P.definitions ++ t.definitions
-    inductives := P.inductives ++ t.inductives
+    inductives := P.inductives ++ t.inductives, bound := t.bound
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -1848,8 +1851,60 @@ def listCases : List TraitCase :=
     { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs n))] }
   let case (name : String) (n : Nat) (expect : String) : TraitCase :=
     { name, sig := main n, body := .ret (.const (.bool true)) [.term snd], expect }
+  -- the library's `List` bound to the prelude's (`core.check.bound`)
+  let L := Lists.listInductive
+  let swapped : ProofKernel.Inductive := { L with ctors := L.ctors.reverse }
+  let twoParams : ProofKernel.Inductive :=
+    { L with params := 2, type := .pi (.sort 1) L.type }
+  let bound (name : String) (d : ProofKernel.Inductive) (expect : String) : TraitCase :=
+    { case name 2 expect with bound := [("List", .inductive d)] }
   [case "an array's list has the array's length" 2 "ok",
-   case "an array's list said to have another length" 3 "core.check.join"]
+   case "an array's list said to have another length" 3 "core.check.join",
+   bound "the library's list declared as the prelude's" L "ok",
+   bound "the library's list with its constructors the other way round" swapped "core.check.bound",
+   bound "the library's list with two parameters" twoParams "core.check.bound",
+   { bound "a library declaration bound to no prelude inductive" L "core.check.bound" with bound := [("Lst", .inductive { L with name := "Lst" })] },
+   -- `Asset` is reserved to the prelude: a program may name the type,
+   -- but not build an asset or take one apart
+   { case "a definition that names the asset type" 2 "ok" with
+       definitions := [{ name := "AssetOfNat", type := .sort 1, value := .app (.constant "Asset" []) (.constant "Nat" []) }] },
+   { case "a definition that builds an asset" 2 "core.syntax.decls" with
+       definitions := [{ name := "forged", type := .app (.constant "Asset" []) (.constant "Nat" [])
+                         value := .app (.app (.constant "Asset.mk" []) (.constant "Nat" [])) (.nat "0") }] },
+   { case "a definition that names the asset recursor" 2 "core.syntax.decls" with
+       definitions := [{ name := "key", type := .pi (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])
+                         value := .lam (.app (.constant "Asset" []) (.constant "Nat" []))
+                           (.app (.app (.app (.app (.constant "Asset.rec" [1]) (.constant "Nat" []))
+                             (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
+                             (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
+
+/-- The library's deed rules and `Charter` bound to the prelude's
+(`core.check.bound`): equal up to the names of a rule's binders. -/
+def boundCases : List TraitCase :=
+  let arr : Ty := .array u8 (.lit 2)
+  let E := intTy 8 false
+  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, arrayRange E (.nat 2), v "b"]
+  let main : Sig :=
+    { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs 2))] }
+  let case (name : String) (bound : List (String × BoundDecl)) (expect : String) : TraitCase :=
+    { name, sig := main, body := .ret (.const (.bool true)) [.term snd], expect, bound }
+  let split := Deeds.split
+  let renamed := sigRenamed split ((sigBinders split).map (· ++ "'"))
+  let C : KTm := .var "C"
+  let w : KTm := .var "w"
+  let otherNeed : FnSig KTm KTy :=
+    { split with needs := [{ name := "k", perm := true,
+                             ty := Deeds.deed C w (.var "x") (.var "a") }] }
+  let fewerGives : FnSig KTm KTy := { split with gives := split.gives.take 1 }
+  let T := Deeds.charterTrait
+  [case "the library's split declared as the prelude's" [("Deed::split", .trusted split)] "ok",
+   case "the library's split with binders of its own names" [("Deed::split", .trusted renamed)] "ok",
+   case "the library's split taking a deed of another stake" [("Deed::split", .trusted otherNeed)] "core.check.bound",
+   case "the library's split giving one deed" [("Deed::split", .trusted fewerGives)] "core.check.bound",
+   case "a library rule bound to no prelude rule" [("Deed::fuse", .trusted split)] "core.check.bound",
+   case "the library's charter declared as the prelude's" [("Charter", .trait T)] "ok",
+   case "the library's charter with an associated type" [("Charter", .trait { T with assocs := ["Part"] })] "core.check.bound",
+   case "the library's charter with a parameter" [("Charter", .trait { T with params := ["P"] })] "core.check.bound"]
 
 def u32 : Ty := .int 32 false false
 def usz : Ty := .int 64 false true
@@ -1959,6 +2014,7 @@ def programs (base : Program) : List (String × Program) :=
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
+  boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
   replaceCases.map fun t => (s!"replace, {t.name}", traitProgram P t)
 

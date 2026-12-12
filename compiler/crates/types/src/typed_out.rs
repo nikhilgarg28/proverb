@@ -122,7 +122,15 @@ pub fn impl_path(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
 pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::TypedDecl> {
     let f = &sigs.fns[id.0 as usize];
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
-    let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+    // a trusted std fn's opaque logical results (`(key: Lifetime, ..)`)
+    // are binders of its signature's types after its generics
+    let binders: Vec<crate::items::Generic> = f
+        .generics
+        .iter()
+        .chain(&f.logical_results)
+        .cloned()
+        .collect();
+    let mut e = Emit::new(resolved, sigs, body, &binders, f.file);
     e.equalities = &f.equalities;
     let path = e.path(fn_path(resolved, sigs, id));
     let kind = e.fn_decl(decl, f)?;
@@ -238,9 +246,9 @@ pub fn emit_impl(
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
     e.equalities = &imp.equalities;
     let path = e.path(impl_path(resolved, sigs, id));
-    // its opaque indices: locals, which its types name
-    let indices = e.opaque_indices(decl, &imp.generics)?;
-    let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, false)?;
+    // its logical parameters: locals, which its types name
+    let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
+    let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, true)?;
     let r#trait = match &imp.interface {
         None => None,
         Some((Def::Item(interface), _)) => {
@@ -357,6 +365,8 @@ struct Emit<'a> {
     view: View<'a>,
     paths: Vec<String>,
     path_index: HashMap<String, u32>,
+    /// The language items among `paths` (`TypedDecl.langs`).
+    langs: Vec<(t::PathId, String)>,
     tys: Vec<t::Ty>,
     ty_index: HashMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
@@ -476,6 +486,7 @@ impl<'a> Emit<'a> {
             },
             paths: Vec::new(),
             path_index: HashMap::new(),
+            langs: Vec::new(),
             tys: Vec::new(),
             ty_index: HashMap::new(),
             terms: Vec::new(),
@@ -498,6 +509,7 @@ impl<'a> Emit<'a> {
         let lang = self.lang_item(decl);
         t::TypedDecl {
             lang,
+            langs: self.langs,
             path,
             paths: self.paths,
             file: file.0,
@@ -509,6 +521,21 @@ impl<'a> Emit<'a> {
     }
 
     // ---- tables ------------------------------------------------------
+
+    /// The path of std's language item `name`, recorded as that item
+    /// (`TypedDecl.langs`).
+    fn lang_path(&mut self, name: &str) -> t::PathId {
+        let world = &self.resolved.world;
+        let p = match world.lang_item(name) {
+            Some(id) => item_path(self.resolved, id),
+            None => format!("<language item {name}>"),
+        };
+        let path = self.path(p);
+        if !self.langs.iter().any(|(q, _)| *q == path) {
+            self.langs.push((path, name.to_string()));
+        }
+        path
+    }
 
     fn path(&mut self, p: String) -> t::PathId {
         if let Some(&i) = self.path_index.get(&p) {
@@ -727,7 +754,7 @@ impl<'a> Emit<'a> {
             Kind::Std(Std::Deed, l) => {
                 let charter = self.view.list(l)[0];
                 t::Ty::Adt {
-                    path: self.path("std::perm::Deed".to_string()),
+                    path: self.lang_path("deed"),
                     args: vec![self.ty_in(at, charter, args)?],
                     indices: Vec::new(),
                 }
@@ -895,7 +922,12 @@ impl<'a> Emit<'a> {
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
         // the result, each named part as written and in scope in the parts
         // after it (`-> (at: Asset<C>, deed: Deed<C>(at, s))`)
-        let (ret, result, result_parts) = self.result(decl, f.ret, written_ret)?;
+        let Results {
+            logical: logical_results,
+            ret,
+            result,
+            parts: result_parts,
+        } = self.result(decl, f, written_ret)?;
         let needs = self.needs(decl, f)?;
         let gives = self.gives(decl, f)?;
         // `#[decreases(e)]`: the measure, logical code over the parameters
@@ -930,6 +962,7 @@ impl<'a> Emit<'a> {
             ret_mode,
             result,
             result_parts,
+            logical_results,
             gives,
             decreases,
             attrs: t::FnAttrs {
@@ -991,20 +1024,21 @@ impl<'a> Emit<'a> {
 
     /// The named result, `-> (r: T)`, or its named parts, `-> (q: u32,
     /// rem: u32)`: locals the `gives` entries may use.
-    fn result(
-        &mut self,
-        decl: Node<'a>,
-        ret: Ty,
-        written: Option<Node<'a>>,
-    ) -> R<(t::TyId, Option<t::LocalId>, Vec<t::LocalId>)> {
+    fn result(&mut self, decl: Node<'a>, f: &'a FnSig, written: Option<Node<'a>>) -> R<Results> {
+        let ret = f.ret;
         let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) else {
             let ret = match written {
                 Some(w) => self.written_ty(w, ret)?,
                 None => self.ty(decl, ret)?,
             };
-            return Ok((ret, None, Vec::new()));
+            return Ok(Results {
+                logical: Vec::new(),
+                ret,
+                result: None,
+                parts: Vec::new(),
+            });
         };
-        let params: Vec<(Node<'a>, Option<Node<'a>>)> = named
+        let mut params: Vec<(Node<'a>, Option<Node<'a>>)> = named
             .children()
             .filter(|c| c.kind() == K::Param)
             .filter_map(|p| {
@@ -1012,6 +1046,18 @@ impl<'a> Emit<'a> {
                 p.child(K::Ident).map(|name| (name, ty))
             })
             .collect();
+        // an opaque logical result of a trusted std fn (`key: Lifetime`) is
+        // a binder of the result's types, not a part of the result
+        let mut logical = Vec::new();
+        params.retain(|(name, _)| !f.logical_results.iter().any(|g| g.decl == name.index()));
+        for g in &f.logical_results {
+            let Some(item) = g.opaque_index else {
+                return unsupported(decl, "a logical result that is not an index");
+            };
+            let ty = self.opaque_ty(decl, item)?;
+            let token = self.node(g.decl);
+            logical.push(self.declare(token, &g.name, ty, false));
+        }
         let part = |e: &mut Self, at: Node<'a>, w: Option<Node<'a>>, ty: Ty| match w {
             Some(w) => e.written_ty(w, ty),
             None => e.ty(at, ty),
@@ -1019,7 +1065,12 @@ impl<'a> Emit<'a> {
         if let [(name, w)] = params[..] {
             let ty = part(self, decl, w, ret)?;
             let local = self.declare(name, name.text(self.text), ty, false);
-            return Ok((ty, Some(local), Vec::new()));
+            return Ok(Results {
+                logical,
+                ret: ty,
+                result: Some(local),
+                parts: Vec::new(),
+            });
         }
         let parts = match self.view.kind(ret) {
             Kind::Tuple(l) if self.view.list(l).len() == params.len() => self.view.list(l).to_vec(),
@@ -1036,7 +1087,12 @@ impl<'a> Emit<'a> {
             tys.push(ty);
             locals.push(self.declare(name, name.text(self.text), ty, false));
         }
-        Ok((self.intern(t::Ty::Tuple(tys)), None, locals))
+        Ok(Results {
+            logical,
+            ret: self.intern(t::Ty::Tuple(tys)),
+            result: None,
+            parts: locals,
+        })
     }
 
     /// One entry of `needs` or `gives`: its local, mode and type.
@@ -1113,22 +1169,42 @@ impl<'a> Emit<'a> {
         decl: Node<'_>,
         generics: &[crate::items::Generic],
     ) -> R<Vec<t::LogicalParam>> {
+        self.logical_indices(decl, generics, &[])
+    }
+
+    /// The logical parameters among `generics`, in order, each declared a
+    /// local at its type: an opaque one (`k: Lifetime`) at its index type,
+    /// another (`prior: Asset<C>`) at its type in `logical_tys`, where
+    /// they are given.
+    fn logical_indices(
+        &mut self,
+        decl: Node<'_>,
+        generics: &[crate::items::Generic],
+        logical_tys: &[Option<crate::ty::Ty>],
+    ) -> R<Vec<t::LogicalParam>> {
         let mut out = Vec::new();
-        for g in generics {
-            let (GenericKind::Logical, Some(item)) = (g.kind, g.opaque_index) else {
+        for (i, g) in generics.iter().enumerate() {
+            if g.kind != GenericKind::Logical {
                 continue;
+            }
+            let (ty, opaque) = match (g.opaque_index, logical_tys.get(i).copied().flatten()) {
+                (Some(item), _) => (self.opaque_ty(decl, item)?, true),
+                (None, Some(ty)) => (self.ty(decl, ty)?, false),
+                (None, None) if logical_tys.is_empty() => continue,
+                (None, None) => {
+                    return unsupported(decl, "a declaration with a logical index parameter");
+                }
             };
             if g.default.is_some() {
                 return unsupported(decl, "a logical parameter with a default");
             }
-            let ty = self.opaque_ty(decl, item)?;
             let token = self.resolved.world.file(self.file).parsed.tree.node(g.decl);
             self.declare(token, &g.name, ty, false);
             out.push(t::LogicalParam {
                 name: g.name.clone(),
                 ty,
                 default: None,
-                opaque: true,
+                opaque,
             });
         }
         Ok(out)
@@ -4550,4 +4626,14 @@ fn returned(n: Node<'_>, out: &mut HashSet<u32>) {
             _ => returned(c, out),
         }
     }
+}
+
+/// A function's results as typed trees declare them: its logical results
+/// (`-> (key: Lifetime, ..)`), the run-time result type, and the named
+/// result or its named parts.
+struct Results {
+    logical: Vec<t::LocalId>,
+    ret: t::TyId,
+    result: Option<t::LocalId>,
+    parts: Vec<t::LocalId>,
 }

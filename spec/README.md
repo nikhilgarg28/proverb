@@ -50,6 +50,7 @@ predate numbered RFCs without changing their status.
 | [25-core-trait-values](25-core-trait-values.md) | Trait values in the core calculus (RFC 0022) |
 | [30-proposed-surface-grammar](30-proposed-surface-grammar.md) | The surface grammar, words to declarations (RFC 0028, accepted, partly built) |
 | [31-proposed-patterns-and-matching](31-proposed-patterns-and-matching.md) | Patterns, exhaustiveness, facts per arm, `if let`, `let .. else`, `while let`, named branches (RFC 0029, accepted, not built) |
+| [65-proposed-logical-twins](65-proposed-logical-twins.md) | Logical twins of native types: the prelude's `List` and `std`'s source declaration of it, bound declarations, reserved prelude types, array lengths in search, logical indexing (RFC 0065, proposed, built on the std branch) |
 | [57-proposed-trait-value-syntax](57-proposed-trait-value-syntax.md) | How trait values are written: the binder form as a type argument, names in the `Any` pattern (RFC 0057, accepted, not built) |
 
 ## Conventions

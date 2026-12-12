@@ -940,9 +940,29 @@ structure PermRecord where
   values : List (String × KTm) := []
   fields : List (String × KTy) := []
 
+deriving instance BEq for CTy, NeedsParam, Proverb.CoreSpec.Bound, Proverb.CoreSpec.TyParam,
+  Result, FnSig
+deriving instance BEq for TraitDecl
+
+/-- A library declaration bound to the prelude's of the same name by
+language item (`core.check.bound`), as elaboration lowered it: a logical
+type, a trusted rule, or a trait. -/
+inductive BoundDecl where
+  | inductive (d : ProofKernel.Inductive)
+  | trusted (sig : FnSig KTm KTy)
+  | trait (d : TraitDecl)
+  deriving Inhabited
+
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
+  /-- The standard library's declarations bound to the prelude's by
+  language item (`core.check.bound`): each prelude inductive's name, with
+  the library's declaration of it as elaboration lowered it. -/
+  bound : List (String × BoundDecl) := []
+  /-- The prelude's inductive types no program builds or takes apart:
+  their constructors and recursor may not be named (`core.check.bound`). -/
+  reserved : List String := []
   /-- The logical inductive types (RFC 0031), admitted before the
   definitions. -/
   inductives : List ProofKernel.Inductive := []
@@ -1727,7 +1747,7 @@ def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except 
   let term ← lower P.inductives L names [] t
   let type ← lowerTy P.inductives L names [] A
   ProofKernel.check P.env
-    { inductives := P.inductives, definitions := P.definitions
+    { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
       term := closeLam types term
       type := closePi types type }
 
@@ -1747,7 +1767,7 @@ it. The type inferred for the closed term binds each variable by a `Pi`,
 and a defined one by a `let` or not at all (its value put in its place):
 a type that does not bind a defined variable is weakened past it. -/
 def inferUnder (P : Program) (types : List Entry) (t : KTerm) : Except String KTerm := do
-  let mut type ← ProofKernel.infer P.env P.definitions (closeLam types t) P.inductives
+  let mut type ← ProofKernel.infer P.env P.definitions (closeLam types t) P.inductives P.reserved
   let mut missing : List Bool := []
   for (_, v) in types do
     match v, type with
@@ -1768,7 +1788,7 @@ def sameTerm (P : Program) (types : List Entry) (a b : KTerm) : Except String Un
   let A ← inferUnder P types a
   let .sort u ← inferUnder P types A | throw "the type of an index is not in a universe"
   ProofKernel.check P.env
-    { inductives := P.inductives, definitions := P.definitions
+    { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
       term := closeLam types (kapps (kc "Eq.refl" [u]) [A, a])
       type := closePi types (kapps (kc "Eq" [u]) [A, a, b]) }
 
@@ -1791,7 +1811,7 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
     let a ← lowerTy P.inductives L names [] A
     let b ← lowerTy P.inductives L names [] B
     ProofKernel.check P.env
-      { inductives := P.inductives, definitions := P.definitions
+      { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
         term := closeLam types (.lam a (.bound 0))
         type := closePi types (.pi a (RuntimeModel.shift 1 b)) }
 
@@ -2671,16 +2691,57 @@ def Program.withAnyTypes (P : Program) : Program :=
     | _, _ => acc
   { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
 
+/-- A signature's binders in order: its logical arguments, its `needs`,
+its `gives`. -/
+def sigBinders (s : FnSig KTm KTy) : List String :=
+  s.generic.map (·.1) ++ s.needs.map (·.name) ++ s.gives.map (·.1)
+
+/-- `s` with its binders renamed, in order, to `names`, and every mention
+of one renamed with it. -/
+def sigRenamed (s : FnSig KTm KTy) (names : List String) : FnSig KTm KTy :=
+  let σ := ((sigBinders s).zip names).map fun (x, y) => (x, KTm.var y)
+  let g := s.generic.length
+  let n := s.needs.length
+  { s with
+    generic := (s.generic.zip names).map fun ((_, t), y) => (y, t.subst σ)
+    needs := (s.needs.zip (names.drop g)).map fun (p, y) =>
+      { p with name := y, ty := p.ty.subst σ, after := p.after.map (·.subst σ) }
+    gives := (s.gives.zip (names.drop (g + n))).map fun ((_, t), y) => (y, t.subst σ) }
+
+/-- Each library declaration bound to a prelude declaration is that
+declaration exactly (`core.check.bound`): an inductive type with the same
+parameters, type, and constructors with their names and types; a trusted
+rule with the same signature up to the names of its binders; a trait with
+the same interface, parameters, indices, associated types, supertraits and
+members. The prelude's is the one the program uses; the library's is its
+readable source, and nothing of it is trusted. -/
+def Program.boundOk (P : Program) : Chk Unit := do
+  for (name, b) in P.bound do
+    let same : Bool := match b with
+      | .inductive d => match P.inductives.find? (fun (i : ProofKernel.Inductive) => i.name == name) with
+        | some i => (Lean.toJson i).compress == (Lean.toJson d).compress
+        | none => false
+      | .trusted s => match P.trusted.lookup name with
+        | some t => (sigBinders s).length == (sigBinders t).length && sigRenamed s (sigBinders t) == t
+        | none => false
+      | .trait d => match P.traits.find? (fun (t : TraitDecl) => t.name == name) with
+        | some t => d == t
+        | none => false
+    unless same do
+      throw { decl := name, rule := "core.check.bound",
+              detail := "the library's declaration is not the prelude's" }
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
   let P := P.withAnyTypes
   -- Every logical declaration is admitted before anything uses it.
-  if let .error e := ProofKernel.admits P.env P.inductives P.definitions then
-    throw { decl := "", rule := "core.syntax.decls", detail := e }
+  if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
+    throw { decl, rule := "core.syntax.decls", detail }
   -- termination by form (RFC 0044) and finite types (RFC 0045)
   P.foundedOk
   P.finiteOk
+  P.boundOk
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
