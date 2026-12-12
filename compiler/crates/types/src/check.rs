@@ -714,6 +714,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     });
     if logic {
         fcx.logical(|s| s.body(body, f.ret, why));
+        fcx.open_recursion(id, decl);
         fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -841,6 +842,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         ret_span: None,
         logic: true,
         permission_step: false,
+        open: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
         trait_owner: None,
@@ -945,6 +947,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         ret_span: None,
         logic: true,
         permission_step: false,
+        open: false,
         owner: None,
         self_ty: None,
         trait_owner: None,
@@ -2338,6 +2341,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         t
+    }
+
+    /// `open` on a fn whose body calls it (`logic.fn.recursive`,
+    /// `logic.fn.open`): a call of its own declaration, or, in an
+    /// implementation's member, of its trait's member at the
+    /// implementation's type.
+    fn open_recursion(&mut self, id: FnId, decl: Node<'r>) {
+        let sig = self.sig;
+        let Some(mark) = decl.child(K::OpenMark) else {
+            return;
+        };
+        let sigs = self.cx.sigs;
+        let implemented = sig.owner.and_then(|i| {
+            let imp = &sigs.impls[i.0 as usize];
+            match &imp.interface {
+                Some((Def::Item(tr), _)) => Some((*tr, imp.self_ty)),
+                _ => None,
+            }
+        });
+        let calls = self.calls.clone();
+        let call = calls.iter().find(|(_, g, args)| {
+            if *g == id {
+                return true;
+            }
+            let callee = &sigs.fns[g.0 as usize];
+            let Some((tr, self_ty)) = implemented else {
+                return false;
+            };
+            if callee.trait_owner != Some(tr) || callee.owner.is_some() || callee.name != sig.name {
+                return false;
+            }
+            let receiver = callee.bounds.first().map(|b| self.tys.subst(b.receiver, args));
+            let receiver = receiver.map(|r| self.final_type(r));
+            let head = receiver.and_then(|r| self.head_of(r));
+            head.is_some() && head == self.head_of(self_ty)
+        });
+        let Some((node, ..)) = call else {
+            return;
+        };
+        let at = self.cx.reader.node(self.file, *node).span();
+        let d = crate::members::open_misplaced(
+            &sig.name,
+            mark.span(),
+            "its body calls it, and a recursive body is never seen by proof search",
+        )
+        .also(at, "the recursive call");
+        self.report(d);
     }
 
     /// Whether this declaration may open the body `unfold!` names at the

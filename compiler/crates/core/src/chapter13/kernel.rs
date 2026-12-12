@@ -1803,6 +1803,22 @@ impl<'p> Kernel<'p> {
         r
     }
 
+    /// `f` with every definition unfoldable, as in checking a judgement:
+    /// for a search step that recognizes a definition as one the kernel
+    /// knows (std's `len` as `List.length`), which is a fact about the two
+    /// definitions, not a body seen in a goal.
+    pub fn transparent<R>(&self, f: impl FnOnce() -> R) -> R {
+        let old = match &mut *self.env.borrow_mut() {
+            Ok(e) => Some(e.sealing(false)),
+            Err(_) => None,
+        };
+        let r = f();
+        if let (Some(old), Ok(e)) = (old, &mut *self.env.borrow_mut()) {
+            e.sealing(old);
+        }
+        r
+    }
+
     /// Seal a definition admitted later ([`Self::admit_definition`]), as
     /// the program's `sealed` are.
     pub fn seal(&self, name: &str) {

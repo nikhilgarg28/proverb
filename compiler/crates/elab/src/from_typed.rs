@@ -818,6 +818,9 @@ pub struct LogicDef {
     pub elided: bool,
     /// A lemma: its value is a proof, never opened.
     pub lemma: bool,
+    /// `open logic fn` (`logic.fn.open`): proof search sees its body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 impl LogicDef {
@@ -2297,9 +2300,11 @@ fn opens(env: &Env, name: &str) -> bool {
 
 /// Whether proof search leaves the definition `name` folded: a logic fn
 /// or a fuel recursion of one that is not `open` (`logic.search.bodies`).
+/// Whether proof search sees no body of the definition `name`
+/// (`logic.search.bodies`): a logic fn's, unless it is `open`.
 fn sealed(env: &Env, name: &str) -> bool {
     let f = name.strip_suffix(".fuel").unwrap_or(name);
-    env.logic_fns.contains_key(f)
+    env.logic_fns.get(f).is_some_and(|d| !d.open)
 }
 
 fn seal(k: &c::kernel::Kernel<'_>, env: &Env, name: &str) {

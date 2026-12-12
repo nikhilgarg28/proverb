@@ -3652,6 +3652,7 @@ impl<'w> R<'w> {
             | Kind::Vis
             | Kind::UseItem
             | Kind::TrustedNote
+            | Kind::OpenMark
             | Kind::ComputeProof => {}
             Kind::AssumeExpr => {
                 let diagnostic = if let Some((declaration, marker)) = self.trusted_body {

@@ -4142,6 +4142,22 @@ private def hasPermissionContract (w : World) (s : FnSig) : Bool := Id.run do
         if w.kinds[key]? == some "PermItem" then return true
   return false
 
+/-- `open` where proof search could see no body (`logic.fn.open`): on a
+permission step, on a declaration without a body that is not a trait's
+member, and on a fn with a measure. A recursive call in the body is found
+when the body is checked (`openRecursion`). -/
+def openMarkErrors (w : World) : Array (Nat × Nat) := Id.run do
+  let mut out := #[]
+  for s in w.fns do
+    if !s.isOpen then continue
+    let f := w.files[s.file]!.src
+    let some mark := f.child s.node "OpenMark" | continue
+    let measure := ((f.nodes s.node).filter (f.kind · == "Attr")).findSome? fun a => (f.nodes a)[0]?
+    if (s.logic && hasPermissionContract w s) ||
+        (!(f.has s.node "Block") && s.traitOwner.isNone) || measure.isSome then
+      out := out.push (s.file, mark)
+  return out
+
 private def hasTypedDeedPort (s : FnSig) : Bool :=
   let isToken : Ty → Bool := fun t => match t with
     | .adt "Deed" [_] => true
@@ -4206,6 +4222,26 @@ def unfoldAccess (w : World) (s : FnSig) (c : Nat) (callee : FnSig) : B Unit := 
   -- the module is the unit (RFC 0063): a trait's default gains nothing
   if s.traitOwner.isSome then report "P0250" c
   else if !inModuleOf w file here then report "P0250" c
+
+/-- `open` on a fn whose body calls it (`logic.fn.recursive`,
+`logic.fn.open`): a call of its own declaration, or, in an
+implementation's member, of its trait's member at the implementation's
+type. -/
+def openRecursion (w : World) (s : FnSig) : B Unit := do
+  if !s.isOpen then return
+  let f := w.files[s.file]!.src
+  let some mark := f.child s.node "OpenMark" | return
+  for (_, callee, args) in (← get).requirements do
+    if callee.file == s.file && callee.node == s.node then
+      report "P0255" mark; return
+    let (some tr, some owner) := (s.implementedTrait, s.owner) | continue
+    if callee.traitOwner != some tr || callee.name != s.name then continue
+    let receiver ← match callee.bounds[0]? with
+      | some b => some <$> zonk (b.receiver.subst args)
+      | none => pure none
+    let head := receiver.bind unfoldHead
+    if head.isSome && head == unfoldHead owner then
+      report "P0255" mark; return
 
 /-- `actual` is `pattern` with its parameters replaced, the replacements
 recorded. -/
@@ -4399,6 +4435,7 @@ def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
       if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
         report "P0207" n
   for (c, callee) in (← get).unfolds do unfoldAccess w s c callee
+  openRecursion w s
   anyWitnesses w
   for (n,callee,arguments) in (← get).requirements do
     if (← get).errorNodes.any (fun pos => n ≤ pos && pos < f.elems[n]!.next) then continue
@@ -5109,6 +5146,10 @@ def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
       let nameAt := (f.child m "Ident").getD m
       if own.logic != declared.logic then
         out := out.push (i.file, "P0200", nameAt); continue
+      -- `open` is part of the signature, and the trait decides it
+      -- (`logic.fn.open`)
+      if own.isOpen != declared.isOpen then
+        out := out.push (i.file, "P0258", nameAt); continue
       let implCount := i.generics.size
       let ownGenerics := own.generics.extract implCount own.generics.size
       let declaredGenerics := declared.generics.extract (1 + traitGenerics.size) declared.generics.size
@@ -5345,6 +5386,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       | _ => pure ()
   for (fi, code, pos) in memberErrors w do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
+  for (fi, pos) in openMarkErrors w do
+    out := out.modify fi fun r => { r with errors := r.errors.push ("P0255", w.files[fi]!.src.line pos) }
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
   -- The standard library's own declarations are checked in a case of

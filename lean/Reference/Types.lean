@@ -400,6 +400,8 @@ structure FnSig where
   ret : Ty
   retMode : Mode
   logic : Bool
+  /-- `open logic fn` (`logic.fn.open`): proof search sees its body -/
+  isOpen : Bool := false
   /-- the type of the `impl` block it is in -/
   owner : Option Ty
   traitOwner : Option String := none
@@ -1570,7 +1572,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | none => (.val, unit)
   let name := (f.child n "Ident").map f.text |>.getD ""
   return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode,
-           logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc,
+           logic := f.has n "Logic", isOpen := f.has n "OpenMark", owner, traitContext, bounds := boundsOf w sc,
            equalities := declarationEqualities w sc n }
 
 def itemKinds : List String :=

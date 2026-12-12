@@ -1,0 +1,40 @@
+// `open logic fn` (RFC 0063, `logic.fn.open`): where it may be written,
+// and an implementation's member agrees with its trait's.
+open logic fn shown(n: Nat) -> Nat { n + 1 }
+open logic fn recursive(n: Nat) -> Nat { if n == 0 { 0 } else { recursive(n - 1) } }
+#[decreases(n)]
+open logic fn measured(n: Nat) -> Nat { if n == 0 { 0 } else { measured(n - 1) } }
+open logic fn bodiless(n: Nat) -> Nat;
+
+pub trait Store {
+    open logic fn spec(&self) -> Nat;
+    logic fn plain(&self) -> Nat;
+    open logic fn counted(&self) -> Nat { self.counted() }
+}
+pub struct Cell { v: u32 }
+impl Store for Cell {
+    logic fn spec(&self) -> Nat { 1 }
+    open logic fn plain(&self) -> Nat { 2 }
+    open logic fn counted(&self) -> Nat { 3 }
+}
+pub struct Two { v: u32 }
+impl Store for Two {
+    open logic fn spec(&self) -> Nat { self.spec() }
+    logic fn plain(&self) -> Nat { 2 }
+    open logic fn counted(&self) -> Nat { 3 }
+}
+pub struct Three { v: u32 }
+impl Store for Three {
+    open logic fn spec(&self) -> Nat { let c = Cell { v: 0 }; c.spec() }
+    logic fn plain(&self) -> Nat { 2 }
+    open logic fn counted(&self) -> Nat { 3 }
+}
+impl Cell {
+    open logic fn own(&self) -> Nat { 4 }
+}
+
+// `open` is a name everywhere but directly before `logic`
+logic fn open(n: Nat) -> Nat { n }
+logic fn uses_open(n: Nat) -> Nat { open(n) }
+
+fn main() -> i32 { 0 }

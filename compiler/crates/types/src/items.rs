@@ -235,6 +235,9 @@ pub struct FnSig {
     pub ret_span: Option<Span>,
     pub logic: bool,
     pub permission_step: bool,
+    /// `open logic fn` (`logic.fn.open`): proof search sees its body.
+    #[serde(default)]
+    pub open: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -4232,6 +4235,7 @@ fn function(
         ret_span,
         logic,
         permission_step,
+        open: n.child(K::OpenMark).is_some(),
         owner,
         self_ty,
         trait_owner: None,

@@ -187,6 +187,9 @@ pub struct FnAttrs {
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
     pub lang: Option<String>,
+    /// `open logic fn` (`logic.fn.open`): proof search sees its body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

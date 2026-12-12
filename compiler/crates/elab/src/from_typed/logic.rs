@@ -3742,6 +3742,7 @@ impl Types<'_> {
             fuel,
             elided: with_body && f.body.is_none(),
             lemma: matches!(self.d.ty(f.ret), t::Ty::Proof(_)),
+            open: f.attrs.open,
         })
     }
 

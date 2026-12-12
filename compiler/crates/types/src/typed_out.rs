@@ -935,6 +935,7 @@ impl<'a> Emit<'a> {
             attrs: t::FnAttrs {
                 lang: self.lang_item(decl),
                 trusted: decl.child(K::TrustedNote).is_some(),
+                open: f.open,
                 // a logic fn with a permission in its signature is an
                 // erased action (`logic.fn.kinds`)
                 erased: f.logic && f.permission_step,

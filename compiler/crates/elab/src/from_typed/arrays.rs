@@ -80,7 +80,9 @@ fn array_length(
     };
     let is_length = |st: &mut Store| {
         is_const(head, "List.length")
-            || super::search::same(kern, st, l, t, &t_::list_len(m.clone(), xs.clone()))
+            || kern.transparent(|| {
+                super::search::same(kern, st, l, t, &t_::list_len(m.clone(), xs.clone()))
+            })
     };
     if let Some((e, n, x)) = array_list(xs) {
         return (*m == e && is_length(st)).then(|| (n.clone(), snd(&e, &n, &x)));

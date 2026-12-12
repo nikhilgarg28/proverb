@@ -200,6 +200,7 @@ kinds! {
         ForeignBlock,
         FnItem,
         TrustedNote,
+        OpenMark,
         StructItem,
         EnumItem,
         UnionItem,

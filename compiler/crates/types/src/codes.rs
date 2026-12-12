@@ -66,6 +66,12 @@ pub const SPEC_INCOMPLETE: Code = Code(253);
 /// A trait value type written against `gen.any.type` or
 /// `gen.any.layout`
 pub const TRAIT_VALUE_TYPE: Code = Code(254);
+/// RFC 0063 `logic.fn.open`: `open` on a fn whose body search could not
+/// see: recursive, a permission step, or without a body
+pub const OPEN_MISPLACED: Code = Code(255);
+/// RFC 0063 `logic.fn.open`: an implementation's member is `open` where
+/// its trait's is not, or the reverse
+pub const OPEN_DIFFERS: Code = Code(258);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -126,4 +132,6 @@ pub const ALL: &[Code] = &[
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,
     TRAIT_VALUE_TYPE,
+    OPEN_MISPLACED,
+    OPEN_DIFFERS,
 ];
