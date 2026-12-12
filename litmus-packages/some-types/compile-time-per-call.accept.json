@@ -1,0 +1,12 @@
+{
+  "question": "May a compile-time-only function hide a different type at each call?",
+  "spec": [
+    "gen.some.compile-time",
+    "gen.some.identity"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nstruct Big { b: u32 }\nimpl Show for Big { fn show(&self) -> u32 { self.b } }\nuse std::macros::Expr;\n\nfn pick(e: Expr<u32>, big: bool) -> Some<|S: Show| -> S> {\n    if big { return Big { b: 2 }; }\n    Num { n: 1 }\n}\n\nfn both(e: Expr<u32>) -> u32 {\n    let a = pick(e, true);\n    let b = pick(e, false);\n    a.show() + b.show()\n}\n"
+  }
+}

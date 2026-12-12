@@ -1,0 +1,15 @@
+{
+  "question": "May a type alias name a Some type?",
+  "spec": [
+    "gen.some.position"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\ntype Shown = Some<|S: Show| -> S>;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a `Some` type may be written only as a parameter, a result or a let type"
+  }
+}

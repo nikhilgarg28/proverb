@@ -1,0 +1,15 @@
+{
+  "question": "May a function's hidden type depend on its own Some result?",
+  "spec": [
+    "gen.some.result"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn again(n: u32) -> Some<|S: Show| -> S> {\n    again(n)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "depends on its own result"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "May the body of a Some type hold its hidden type inline?",
+  "spec": [
+    "gen.some.type",
+    "gen.some.compile"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn pair() -> Some<|S: Show| -> (S, S)> {\n    (Num { n: 1 }, Num { n: 2 })\n}\n\nfn total() -> u32 {\n    let (a, b) = pair();\n    a.show() + b.show()\n}\n"
+  }
+}

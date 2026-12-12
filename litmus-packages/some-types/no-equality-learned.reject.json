@@ -1,0 +1,16 @@
+{
+  "question": "Does code learn the hidden type from the body that produced it?",
+  "spec": [
+    "gen.some.opaque",
+    "gen.some.core"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn one() -> Some<|S: Show| -> S> {\n    Num { n: 1 }\n}\n\nfn read() -> Num {\n    one()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a hidden type is not `Num`"
+  }
+}

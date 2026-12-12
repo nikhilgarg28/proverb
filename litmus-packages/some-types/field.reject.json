@@ -1,0 +1,15 @@
+{
+  "question": "May a struct field have a Some type?",
+  "spec": [
+    "gen.some.position"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nstruct Holder { it: Some<|S: Show| -> S> }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a `Some` type may be written only as a parameter, a result or a let type"
+  }
+}

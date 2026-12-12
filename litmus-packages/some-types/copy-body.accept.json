@@ -1,0 +1,11 @@
+{
+  "question": "Is a Some type Copy when its body is Copy at every hidden type?",
+  "spec": [
+    "gen.some.type"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nuse std::mem::Ptr;\n\nfn at(p: Ptr<Num>) -> Some<|S: Show| -> Ptr<S>> {\n    p\n}\n\nfn twice(p: Ptr<Num>) -> (Some<|S: Show| -> Ptr<S>>, Some<|S: Show| -> Ptr<S>>) {\n    let q = at(p);\n    (q, q)\n}\n"
+  }
+}

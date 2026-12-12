@@ -1,0 +1,16 @@
+{
+  "question": "Is a let's Some binder a type of its own, apart from the function's?",
+  "spec": [
+    "gen.some.let",
+    "gen.some.identity"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn one() -> Some<|S: Show| -> S> {\n    Num { n: 1 }\n}\n\nfn mix() -> u32 {\n    let mut a = one();\n    let c: Some<|S: Show| -> S> = one();\n    a = c;\n    a.show()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "two different hidden types"
+  }
+}

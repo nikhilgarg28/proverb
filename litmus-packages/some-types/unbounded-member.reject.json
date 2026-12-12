@@ -1,0 +1,16 @@
+{
+  "question": "May code call a method of a hidden type that its bound does not give?",
+  "spec": [
+    "gen.some.type",
+    "gen.some.opaque"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn one() -> Some<|S: Show| -> S> {\n    Num { n: 1 }\n}\n\nfn read() -> u32 {\n    let s = one();\n    s.n\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no field `n`"
+  }
+}
