@@ -1,7 +1,8 @@
 # `Some`, the static trait value type
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-12, accepting RFC 0066 (PR #196)
 - **Blocks:** acceptance of RFC 0066; acceptance of RFC 0016's revision (its S1, per-field `require`); results with a hidden type
 - **Rules:** `gen.some.type`, `gen.some.position`, `gen.some.hide`, `gen.some.opaque`, `gen.some.param`, `gen.some.result`, `gen.some.let`, `gen.some.identity`, `gen.some.compile`, `gen.some.compile-time`, `gen.some.core`
 
@@ -105,3 +106,4 @@ item 9; the name was chosen in decision 3g). The macros RFC needs a
 - 2026-12-12 16:01Z: owner decided S5 (a): only the function's generic parameters; no logical binders.
 - 2026-12-12 16:03Z: owner decided S6 (a): per-value hidden types at compile time, opaque types of a let or call block-scoped in compile-time-only functions.
 - 2026-12-12 16:04Z: owner decided S7 (a): no Some in trait method signatures; associated types. All decisions S1-S7 made; the RFC awaits the owner's acceptance.
+- 2026-12-12 18:58Z: the owner accepted RFC 0066.
