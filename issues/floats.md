@@ -149,3 +149,5 @@ recommendations meanwhile.
 Owner 18:53Z: F7 integral `as` (the invariant: `as` loses nothing; other
 conversions are named). F15 (b), enforcement at entry, with the
 check-then-set and callback refinements proposed to him; text updated.
+
+Owner 18:57Z agreed to the F15 refinements (check-then-set; exports and callbacks; extern callees trusted). Threads need no change: the control register is per thread.
