@@ -3,7 +3,7 @@
 
 struct Pair { x: u32, y: u32 }
 
-fn f(p: &mut Pair) {
+fn f(p: &mut Pair) needs(@(p.y < 10)) {
     let a = &mut p.x;
     let b = &mut p.y;
     a = b + 1;

@@ -8,5 +8,5 @@ fn f(p: &mut Pair) -> u32 {
         let a = &mut p.x;
         a = 3;
     }
-    p.x + p.y                   // the alias ended with its block
+    p.x.wrapping_add(p.y)       // the alias ended with its block
 }
