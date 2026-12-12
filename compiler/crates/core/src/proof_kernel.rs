@@ -75,7 +75,7 @@ pub struct Request {
 }
 
 type Result<T> = std::result::Result<T, String>;
-use proverb_store::terms::{Id, List, Store, Sym, View};
+use proverb_store::terms::{Id, Layer, List, Store, Sym, View};
 
 /// A constant's name: its interned symbol, compared by number, and its
 /// text, compared with names written in the kernel.
@@ -221,8 +221,50 @@ struct Kernel {
     unfold_quotients: bool,
     shifted: HashMap<(Id, u32, u32), Id>,
     substituted: HashMap<(Id, Id, u32), Id>,
+    /// The lineage of the store the tables and caches were last filled
+    /// under ([`CheckedLogicEnv::with_store`]).
+    lineage: Vec<Layer>,
+    /// The number of the next context made: numbers are never reused, so
+    /// a cache entry of a context forgotten is never found again.
+    next_context: usize,
 }
 impl Kernel {
+    /// Forget every table entry and cached result that names a node past
+    /// the first `nodes` or a symbol past the first `syms`.
+    fn forget_past(&mut self, (nodes, syms, _): (u32, u32, u32)) {
+        let n = nodes as usize;
+        if self.contextual.len() <= n && self.names.len() <= syms as usize {
+            return;
+        }
+        let ok = |i: &Id| i.0 < nodes;
+        let ok_opt = |i: &Option<Id>| i.is_none_or(|i| i.0 < nodes);
+        for (name, d) in &self.definitions {
+            assert!(
+                ok(&d.ty) && ok(&d.value),
+                "the admitted definition {name} is not in the store the kernel works in"
+            );
+        }
+        for (name, t) in &self.inductive_types {
+            assert!(
+                ok(t),
+                "the admitted inductive type {name} is not in the store the kernel works in"
+            );
+        }
+        self.contextual.truncate(n);
+        self.required_binders.truncate(n);
+        self.names.truncate(syms as usize);
+        self.numerals.truncate(syms as usize);
+        self.primitive_types.retain(|_, t| ok(t));
+        self.contexts.retain(|(_, t, v), _| ok(t) && ok_opt(v));
+        self.inferred.retain(|(_, t, _), u| ok(t) && ok(u));
+        self.normalized.retain(|(_, t), u| ok(t) && ok(u));
+        self.comparison_normalized
+            .retain(|(_, t), u| ok(t) && ok(u));
+        self.shifted.retain(|(t, ..), u| ok(t) && ok(u));
+        self.substituted
+            .retain(|(t, v, _), u| ok(t) && ok(v) && ok(u));
+    }
+
     fn bind(&mut self, context: &mut Context, domain: Id) {
         self.bind_entry(context, domain, None);
     }
@@ -231,11 +273,14 @@ impl Kernel {
         self.bind_entry(context, ty, Some(value));
     }
     fn bind_entry(&mut self, context: &mut Context, ty: Id, value: Option<Id>) {
-        let next = ContextId(self.contexts.len() + 1);
+        let next = ContextId(self.next_context + 1);
         let id = *self
             .contexts
             .entry((context.id(), ty, value))
             .or_insert(next);
+        if id == next {
+            self.next_context += 1;
+        }
         context.entries.push((ty, value, id));
         if value.is_some() {
             context.lets += 1;
@@ -1493,19 +1538,99 @@ impl CheckedProof {
     }
 }
 impl CheckedLogicEnv {
+    /// Before working in the store now in place: what the kernel's
+    /// tables, caches and the kept telescope hold that it does not share
+    /// with the store they were filled under is forgotten
+    /// ([`Self::with_store`]).
+    fn own(&mut self) {
+        let here = self.kernel.store.lineage();
+        if self.kernel.lineage.is_empty() {
+            // first called with its own store in place (`with_store` makes
+            // sure): what was made so far was made in it
+            self.kernel.lineage = here;
+        } else if self.kernel.lineage != here {
+            let kept = proverb_store::terms::kept(&self.kernel.lineage, &here);
+            self.kernel.forget_past(kept);
+            self.forget_telescope_past(kept.0);
+            self.kernel.lineage = here;
+        }
+    }
+
+    /// Runs `f` with the environment working in `st`, a store the caller
+    /// keeps; the environment's own store is set aside meanwhile. The
+    /// kernel's tables and caches are keyed by id: each call into the
+    /// environment first forgets what they hold past what the store it
+    /// works in shares with the one they were filled under
+    /// (`proverb_store::terms::kept`). Admitted declarations must lie in
+    /// what is shared.
+    ///
+    /// # Panics
+    /// When an admitted declaration's terms are not in the store worked in.
+    pub fn with_store<R>(&mut self, st: &mut Store, f: impl FnOnce(&mut Self) -> R) -> R {
+        if self.kernel.lineage.is_empty() {
+            // what was made so far was made in the environment's own store
+            self.kernel.lineage = self.kernel.store.lineage();
+        }
+        std::mem::swap(&mut self.kernel.store, st);
+        let r = f(self);
+        std::mem::swap(&mut self.kernel.store, st);
+        r
+    }
+
+    /// Drop the kept telescope when it names a node past the first `nodes`.
+    fn forget_telescope_past(&mut self, nodes: u32) {
+        let ok = |i: Id| i.0 < nodes;
+        if !self
+            .telescope
+            .entries
+            .iter()
+            .all(|&(t, v, _)| ok(t) && v.is_none_or(ok))
+        {
+            self.telescope = Context::default();
+        }
+    }
+
     pub fn new(definitions: Vec<Definition>) -> Result<Self> {
         Self::with_inductives(&[], definitions)
     }
     /// An environment of inductive types, admitted in order, then
     /// definitions (RFC 0031).
     pub fn with_inductives(inductives: &[Inductive], definitions: Vec<Definition>) -> Result<Self> {
-        let mut kernel = Kernel::default();
+        let mut env = Self::with_inductives_in(&mut Store::new(), &[], vec![])?;
+        // admitted in the environment's own store
         for i in inductives {
-            kernel.admit_inductive(i)?;
+            env.kernel.admit_inductive(i)?;
         }
         for d in &definitions {
-            kernel.admit(d)?;
+            env.kernel.admit(d)?;
         }
+        env.kernel.lineage = env.kernel.store.lineage();
+        env.inductives = Arc::new(inductives.to_vec());
+        env.definitions = Arc::new(definitions);
+        Ok(env)
+    }
+    /// An environment admitted in `st`, a store the caller keeps: the
+    /// environment is then used in `st` or a store over it
+    /// ([`Self::with_store`]).
+    pub fn with_inductives_in(
+        st: &mut Store,
+        inductives: &[Inductive],
+        definitions: Vec<Definition>,
+    ) -> Result<Self> {
+        let mut kernel = Kernel::default();
+        std::mem::swap(&mut kernel.store, st);
+        let admitted = (|| {
+            for i in inductives {
+                kernel.admit_inductive(i)?;
+            }
+            for d in &definitions {
+                kernel.admit(d)?;
+            }
+            Ok::<(), String>(())
+        })();
+        kernel.lineage = kernel.store.lineage();
+        std::mem::swap(&mut kernel.store, st);
+        admitted?;
         Ok(Self {
             inductives: Arc::new(inductives.to_vec()),
             definitions: Arc::new(definitions),
@@ -1523,6 +1648,7 @@ impl CheckedLogicEnv {
     /// Admit one more definition in place; a definition not admitted
     /// leaves the environment as it was.
     pub fn admit(&mut self, definition: Definition) -> Result<()> {
+        self.own();
         self.kernel.admit(&definition)?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
@@ -1530,6 +1656,7 @@ impl CheckedLogicEnv {
     /// Admit a definition of a library checked when it was built, without
     /// checking it again: trusted, as the library's build checked it.
     pub fn admit_checked(&mut self, definition: Definition) -> Result<()> {
+        self.own();
         self.kernel.admit_checked(&definition)?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
@@ -1537,6 +1664,7 @@ impl CheckedLogicEnv {
     /// Whether `ty`, a closed type, is a proposition: a proof of it is
     /// never unfolded.
     pub fn is_proposition(&mut self, ty: &Term) -> Result<bool> {
+        self.own();
         let input = self.kernel.input(ty)?;
         let sort = self.kernel.infer(&mut Context::default(), input)?;
         let sort = self.kernel.whnf(&mut Context::default(), sort)?;
@@ -1546,6 +1674,7 @@ impl CheckedLogicEnv {
     /// may use this to construct candidates; later core admission remains
     /// independent of any judgement retained by the elaborator.
     pub fn infer(&mut self, term: Term) -> Result<CheckedTerm> {
+        self.own();
         let input = self.kernel.input(&term)?;
         let ty = self.kernel.infer(&mut Context::default(), input)?;
         Ok(CheckedTerm {
@@ -1560,6 +1689,7 @@ impl CheckedLogicEnv {
     /// primitive reduction use the existing rules. This is a candidate-building
     /// convenience, not a change to kernel conversion or a proof certificate.
     pub fn normalize_opaque(&mut self, term: Term) -> Result<Term> {
+        self.own();
         self.normalize_opaque_in_context([], &term)
     }
 
@@ -1570,6 +1700,7 @@ impl CheckedLogicEnv {
         domains: impl IntoIterator<Item = &'a Term>,
         term: &Term,
     ) -> Result<Term> {
+        self.own();
         fn go(k: &mut Kernel, context: &mut Context, term: Id) -> Result<Id> {
             let term = k.whnf(context, term)?;
             let node = k.node(term);
@@ -1620,6 +1751,7 @@ impl CheckedLogicEnv {
         domains: impl IntoIterator<Item = &'a Term>,
         term: &Term,
     ) -> Result<Term> {
+        self.own();
         let mut context = self.checked_context(domains)?;
         let term = self.kernel.input(term)?;
         let ty = self.kernel.infer(&mut context, term)?;
@@ -1632,6 +1764,7 @@ impl CheckedLogicEnv {
         domains: impl IntoIterator<Item = &'a Term>,
         term: &Term,
     ) -> Result<Term> {
+        self.own();
         let mut context = self.checked_context(domains)?;
         let term = self.kernel.input(term)?;
         self.kernel.infer(&mut context, term)?;
@@ -1647,6 +1780,7 @@ impl CheckedLogicEnv {
         domains: impl IntoIterator<Item = &'a Term>,
         term: &Term,
     ) -> Result<Term> {
+        self.own();
         let mut context = self.checked_context(domains)?;
         whnf_opaque(&mut self.kernel, &mut context, term)
     }
@@ -1657,6 +1791,7 @@ impl CheckedLogicEnv {
         domains: impl IntoIterator<Item = &'a Term>,
         ty: &Term,
     ) -> Result<u32> {
+        self.own();
         let mut context = self.checked_context(domains)?;
         let ty = self.kernel.input(ty)?;
         self.kernel.sort_of(&mut context, ty)
@@ -1666,6 +1801,7 @@ impl CheckedLogicEnv {
     /// This is a proof-search convenience, not a certificate: consumers must
     /// still check the candidate against the original obligation.
     pub fn reduce_type(&mut self, ty: Term) -> Result<Term> {
+        self.own();
         fn go(k: &mut Kernel, context: &mut Context, term: Id) -> Result<Id> {
             let term = k.whnf(context, term)?;
             if let Node::Pi(domain, body) = k.node(term) {
@@ -1693,6 +1829,7 @@ impl CheckedLogicEnv {
         term: &Term,
         ty: &Term,
     ) -> Result<()> {
+        self.own();
         self.check_terms_in_context(domains, [(term, ty)])
     }
 
@@ -1730,6 +1867,7 @@ impl CheckedLogicEnv {
         target: &Term,
         candidates: &[Term],
     ) -> Result<Option<usize>> {
+        self.own();
         let mut context = self.checked_context(domains)?;
         first_equal(&mut self.kernel, &mut context, target, candidates)
     }
@@ -1769,6 +1907,7 @@ impl CheckedLogicEnv {
     /// entries. When one does not check, the telescope keeps those before
     /// it and the error is returned.
     pub fn set_telescope(&mut self, keep: usize, more: &[(Term, Option<Term>)]) -> Result<()> {
+        self.own();
         if keep > self.telescope.entries.len() {
             return Err("a telescope kept longer than it is".into());
         }
@@ -1807,11 +1946,13 @@ impl CheckedLogicEnv {
         term: &Term,
         ty: &Term,
     ) -> Result<()> {
+        self.own();
         self.in_telescope(extra, |k, c| check_judgements(k, c, [(term, ty)]))
     }
 
     /// [`Self::equal_under`] under the kept telescope.
     pub fn equal_here(&mut self, left: &Term, right: &Term) -> Result<bool> {
+        self.own();
         self.in_telescope(&[], |k, c| equal_terms(k, c, left, right))
     }
 
@@ -1821,11 +1962,13 @@ impl CheckedLogicEnv {
         target: &Term,
         candidates: &[Term],
     ) -> Result<Option<usize>> {
+        self.own();
         self.in_telescope(&[], |k, c| first_equal(k, c, target, candidates))
     }
 
     /// [`Self::whnf_opaque_under`] under the kept telescope.
     pub fn whnf_opaque_here(&mut self, term: &Term) -> Result<Term> {
+        self.own();
         self.in_telescope(&[], |k, c| whnf_opaque(k, c, term))
     }
 
@@ -1837,6 +1980,7 @@ impl CheckedLogicEnv {
         term: &Term,
         ty: &Term,
     ) -> Result<()> {
+        self.own();
         let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
         check_judgements(&mut self.kernel, &mut context, [(term, ty)])
     }
@@ -1848,6 +1992,7 @@ impl CheckedLogicEnv {
         left: &Term,
         right: &Term,
     ) -> Result<bool> {
+        self.own();
         let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
         equal_terms(&mut self.kernel, &mut context, left, right)
     }
@@ -1859,6 +2004,7 @@ impl CheckedLogicEnv {
         target: &Term,
         candidates: &[Term],
     ) -> Result<Option<usize>> {
+        self.own();
         let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
         first_equal(&mut self.kernel, &mut context, target, candidates)
     }
@@ -1869,11 +2015,13 @@ impl CheckedLogicEnv {
         entries: &[(Term, Option<Term>)],
         term: &Term,
     ) -> Result<Term> {
+        self.own();
         let mut context = self.checked_entries(entries.iter().map(|(d, v)| (d, v.as_ref())))?;
         whnf_opaque(&mut self.kernel, &mut context, term)
     }
 
     pub fn check_proof(&mut self, term: Term, proposition: Term) -> Result<CheckedProof> {
+        self.own();
         let ty = self.kernel.input(&proposition)?;
         if self.kernel.sort_of(&mut Context::default(), ty)? != 0 {
             return Err("the expected proposition does not have type Prop".into());
@@ -1881,6 +2029,7 @@ impl CheckedLogicEnv {
         self.check(term, proposition).map(CheckedProof)
     }
     pub fn check(&mut self, term: Term, ty: Term) -> Result<CheckedTerm> {
+        self.own();
         let input_type = self.kernel.input(&ty)?;
         let input_term = self.kernel.input(&term)?;
         self.kernel.check(input_term, input_type)?;
@@ -2361,5 +2510,101 @@ mod take_tests {
         // an unknown constant is refused, as in a tree
         let bad = k.store.constant("Nope", &[]);
         assert!(k.take(bad).is_err());
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+
+    fn c(name: &str) -> Term {
+        Term::Constant {
+            name: name.into(),
+            levels: vec![],
+        }
+    }
+    fn app(f: Term, a: Term) -> Term {
+        Term::App {
+            r#fn: Box::new(f),
+            arg: Box::new(a),
+        }
+    }
+    fn nat(n: u32) -> Term {
+        Term::Nat {
+            value: n.to_string(),
+        }
+    }
+
+    /// `Nat.mod a b = r` by refl, as a check of a term and type.
+    fn mod_is(a: u32, b: u32, r: u32) -> (Term, Term) {
+        let lhs = app(app(c("Nat.mod"), nat(a)), nat(b));
+        let ty = app(
+            app(
+                app(
+                    Term::Constant {
+                        name: "Eq".into(),
+                        levels: vec![1],
+                    },
+                    c("Nat"),
+                ),
+                lhs,
+            ),
+            nat(r),
+        );
+        let refl = app(
+            app(
+                Term::Constant {
+                    name: "Eq.refl".into(),
+                    levels: vec![1],
+                },
+                c("Nat"),
+            ),
+            nat(r),
+        );
+        (refl, ty)
+    }
+
+    /// An environment admitted in a library's store checks in stores
+    /// layered over the library, each declaration's in turn, and what one
+    /// declaration's store held is never taken for another's.
+    #[test]
+    fn an_environment_works_in_stores_over_its_library() {
+        let mut lib = Store::new();
+        let mut env =
+            CheckedLogicEnv::with_inductives_in(&mut lib, &[], prelude::quotient_definitions())
+                .unwrap();
+        let lib = Arc::new(lib);
+        for round in 0..3 {
+            for (a, b) in [(17, 5), (40, 7)] {
+                let mut decl = Store::over_sealed(lib.clone());
+                // something of this declaration's own first, so its ids
+                // differ from the other declaration's
+                for k in 0..round + a {
+                    decl.nat(&format!("{}", 1000 + k));
+                }
+                let (t, ty) = mod_is(a, b, a % b);
+                env.with_store(&mut decl, |e| e.check(t, ty).map(|_| ()))
+                    .unwrap();
+                let (t, ty) = mod_is(a, b, a % b + 1);
+                assert!(env.with_store(&mut decl, |e| e.check(t, ty)).is_err());
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "not in the store the kernel works in")]
+    fn a_definition_admitted_in_one_declarations_store_is_not_used_in_another() {
+        let mut lib = Store::new();
+        let mut env = CheckedLogicEnv::with_inductives_in(&mut lib, &[], vec![]).unwrap();
+        let lib = Arc::new(lib);
+        let mut one = Store::over_sealed(lib.clone());
+        env.with_store(&mut one, |e| {
+            for d in prelude::quotient_definitions() {
+                e.admit(d).unwrap();
+            }
+        });
+        let mut other = Store::over_sealed(lib);
+        let (t, ty) = mod_is(1, 2, 1);
+        let _ = env.with_store(&mut other, |e| e.check(t, ty));
     }
 }
