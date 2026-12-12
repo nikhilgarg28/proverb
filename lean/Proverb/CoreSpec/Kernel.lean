@@ -2636,10 +2636,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
                               generic := fs.generic.drop i.indices.length }
           let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) t.lead msig
             ((t.indices.map (·.1)).zip i.traitIndices)
-          let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy P q.2.2)
+          -- types are compared under the implementation's parameters and
+          -- bounds: an associated type at the receiver is the conditional
+          -- implementation's own (`core.ty.assoc`)
+          let Pi := { P with scope := i.typeParams ++ fs.typeParams }
+          let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
-            | .owned T => [(false, normTy P T)]
-            | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy P c.2)
+            | .owned T => [(false, normTy Pi T)]
+            | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy Pi c.2)
           unless tys fs == tys exp && ret fs == ret exp &&
               fs.typeParams.length == exp.typeParams.length &&
               entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp i.indices do
