@@ -1,0 +1,14 @@
+error[P0200]: expected `u32`, found `bool`
+ --> app/main.prvb:7:41
+  |
+7 | pub struct Mixed { n: u32, wrong: @(n < true) }
+  |                                     - the other operand
+  |                                         ^^^^ this is `bool`
+
+error[P0200]: expected `Prop`, found `u32`
+  --> app/main.prvb:10:36
+   |
+10 | pub struct Count { n: u32, named: @n }
+   |                                   -- a proposition is a `Prop`
+   |                                    ^ this is `u32`
+

@@ -51,7 +51,7 @@ r[elab.table]
 | `v[i]`, `v[a..b]` on a built-in array or slice | An element or range place, [elab.element](#rules-that-need-more-than-a-table-row) |
 | `v[i]` on any other type, `*r` | A hold of the accessor `at`, `at_mut`, `deref` or `deref_mut` for the statement that uses the place, [elab.accessor-extent](#rules-that-need-more-than-a-table-row) |
 | `let x = &p;`, `let x = &mut p;` | `hold x = M p`, released at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
-| `using name = e;` | `hold x = & p` and `enter name := enter(&x)`, then `exit(&x; tok)` and `release x` at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
+| `using name = e;` | `hold x = & p` and `enter name := enter(&x)`, then `exit(&x; deed)` and `release x` at the end of the block, [elab.hold](#rules-that-need-more-than-a-table-row) |
 | A call with a `needs` block | Each proof entry becomes a hole, resolved to a term; each permission entry is found by exact type among the permissions in scope |
 | `f(x) # (h, t)` | The same call with those entries given |
 | `let y # t = f(x);` | The call's logical results bound to the given names |
@@ -79,8 +79,30 @@ r[elab.table]
 | A trait | A trait declaration in `D` |
 | An implementation | An implementation declaration in `D`, naming a function or term for each member |
 | An accessor | A core function whose result has a mode |
-| `final(x)` in a `gives` block | `final x` |
-| `snap(x)`, `model(x)`, a place named in logical code | The content term of the place, or its model |
+| `final!(x)` in a `gives` block | `final x` |
+| `snap!(x)`, `model!(x)`, a place named in logical code | The content term of the place, or its model |
+
+### Recursion with a measure
+
+A logic fn with a measure, `#[decreases(m)]` ([logic.fn.total](05-logic.md)),
+elaborates to three definitions. Its functional `f.body` is the fn's body with each
+recursive call `f(ys)` written as a call of one more parameter `r`, the
+recursion, at the call's arguments and a proof that `m(ys) < m(xs)`, found
+like any other hole. `f.fuel` is recursion on a `Nat` fuel `k` with
+`m(xs) < k`: at `k + 1` it is `f.body xs` with `f.fuel k` as `r`, and at `0`
+the bound is absurd. `f` itself is `f.fuel (m(xs) + 1)`. So a call at closed
+arguments computes by kernel reduction, and the trusted kernel is unchanged.
+A call at open arguments is not unfolded by conversion: `unfold!(f(xs))` is
+`f.body xs (fun ys _ => f(ys))`, and the equation `f(xs) === unfold!(f(xs))`
+is the theorem `f.unfold`. Elaboration proves it for each such fn whose
+result is not a proof, from two lemmas: any two fuels above the measure
+give the same value (by induction on the fuel), and the functional gives
+equal values for two recursions that agree at every call (by congruence
+through the body). A body that makes a recursive call where congruence does
+not pass leaves `f` without its equation, and `unfold!` of it then has no
+proof: in a type, inside a function value, or under structural recursion.
+A measure is a `Nat`; an `Int` measure and a generic fn with a measure are
+not supported yet.
 
 ## Rules that need more than a table row
 
@@ -152,12 +174,12 @@ An alias and a `using` are holds from the statement that binds them to the
 end of the enclosing block. Each is released at the end of the block and
 before every `return`, `break`, `continue` and `?` that leaves it, after
 the locals declared since have been dropped and ended. For `using`, the
-call of the scope's `exit` with the token comes just before the release.
+call of the scope's `exit` with the deed comes just before the release.
 Holds are released in the reverse of the order in which they began, and
 interleave with the drops of [elab.drop-order](#rules-that-need-more-than-a-table-row)
 in the order of [ops.using.order](06-operations.md). A program that
-moves away or consumes the token is an error of [ops.using.token](06-operations.md);
-its core program would fail [core.check.enter.token](13-core.md).
+moves away or consumes the deed is an error of [ops.using.deed](06-operations.md);
+its core program would fail [core.check.enter.pinned](13-core.md).
 
 r[elab.element]
 On a built-in array or slice, `v[i]` is the element place `v[i; t]` and
@@ -180,7 +202,7 @@ translation short):
 
 ```
 fn push(&mut self, x: T)
-    gives(@(final(self) === self.push(x)))
+    gives(@(final!(self) === self.push(x)))
 {
     if self.len == self.cap { self.grow(); }
     let n = self.len;
@@ -227,7 +249,7 @@ fn push<T>(self: &mut Vec<T>, x: val T; ) -> (val (); g: @(model(final self) ===
     case copy c of {
         true  => () := grow<T>(&mut self; ) -> (g1, g2);    // self -> s1; g1 : model(s1) === model(s0)
                  jump J(g2, g1)
-      | false => step b := range_bounds(&self.spare);   // len <= cap, from the token's validity
+      | false => step b := range_bounds(&self.spare);   // len <= cap, from the deed's validity
                  jump J(lt_of_le_ne(b, h_ne), eq::refl(model(s0)))
     }
 }

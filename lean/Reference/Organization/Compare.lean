@@ -1,5 +1,6 @@
 import Reference.Organization.Modules
 import Reference.Organization.Packages
+import Reference.Organization.Specs
 
 /-! Inputs for the manifest-backed differential tests. The inputs describe
 declarations, imports and manifests independently of either compiler's resolver. -/
@@ -10,14 +11,6 @@ private structure VisibilityQuery where
   owner : ModuleId
   caller : ModuleId
   visibility : VisibilitySyntax
-  deriving FromJson
-
-private structure GlobQuery where
-  bindings : List Binding
-  imports : List Glob
-  caller : ModuleId
-  name : String
-  space : Namespace
   deriving FromJson
 
 private structure ExposureQuery where
@@ -35,9 +28,6 @@ private def compareCase (input : Json) : Except String Json := do
   | "visibility" =>
     let query ← fromJson? input (α := VisibilityQuery)
     return toJson ((visibilityAt query.owner query.visibility).map (Visibility.permits query.caller))
-  | "glob" =>
-    let query ← fromJson? input (α := GlobQuery)
-    return toJson (lookup query.caller query.name query.space (globClosure query.bindings query.imports))
   | "exposure" =>
     let query ← fromJson? input (α := ExposureQuery)
     let owners ← query.owners.foldlM (fun index (decl, owner) => do
@@ -54,6 +44,13 @@ private def compareCase (input : Json) : Except String Json := do
       let localRefs := query.refs.filter (fun ref => owner ref.declaring == query.origin)
       (publicSurface query.roots localRefs query.impls).filter (fun decl => !(reachable.contains (owner decl)))
     return toJson ((exposed.map owner).eraseDups)
+  | "unusedImports" =>
+    let entries ← input.getObjValAs? (List ImportEntry) "entries"
+    let uses ← input.getObjValAs? (List BindingUse) "uses"
+    return toJson (unusedImports entries uses)
+  | "moduleSpec" =>
+    let m ← input.getObjValAs? Specs.Module "module"
+    return Specs.answer m
   | kind => throw s!"unknown organization query: {kind}"
 
 def compareCases (input : Json) : Except String Json := do

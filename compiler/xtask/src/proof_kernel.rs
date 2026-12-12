@@ -138,7 +138,7 @@ pub fn compare(root: &Path, generated: usize) -> bool {
 
 /// Recheck the exact logical environment emitted from source, including opaque
 /// file boundaries. This checks core certificates, not source preservation.
-fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
+pub(crate) fn source_requests(root: &Path) -> Option<Vec<(String, Request, bool)>> {
     let mut cases = Vec::new();
     for fixture in [
         "logical-source.prvb",
@@ -247,6 +247,7 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
         return None;
     }
     let request = Request {
+        inductives: vec![],
         definitions: elaborated.program.logical_definitions.clone(),
         term: Term::Constant {
             name: "True.intro".into(),
@@ -292,6 +293,7 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
             proverb_core::logical_witness::implementation_type(&elaborated.program, implementation)
                 .ok()?;
         let request = |term, r#type| Request {
+            inductives: vec![],
             definitions: elaborated.program.logical_definitions.clone(),
             term,
             r#type,
@@ -352,6 +354,7 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
             continue;
         };
         let request = |term, r#type| Request {
+            inductives: vec![],
             definitions: elaborated.program.logical_definitions.clone(),
             term,
             r#type,
@@ -381,6 +384,7 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
             cases.push((
                 format!("source {} required member predicate", f.name),
                 Request {
+                    inductives: vec![],
                     definitions: elaborated.program.logical_definitions.clone(),
                     term,
                     r#type,

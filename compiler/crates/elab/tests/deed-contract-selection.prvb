@@ -1,0 +1,72 @@
+use std::perm::{Asset, Deed};
+
+fn consume<k: Asset<Piece>>(data: u32) -> u32
+    needs(held: Deed<Piece>(k, Piece::empty()))
+{ data }
+
+fn forward<k: Asset<Piece>>(data: u32) -> u32
+    needs(held: Deed<Piece>(k, Piece::empty()))
+    gives(Deed<Piece>(k, Piece::empty()))
+{ data }
+
+fn keep_shared<k: Asset<Piece>>(data: u32, inspect: &Deed<Piece>(k, Piece::empty())) -> u32
+    needs(held: Deed<Piece>(k, Piece::empty()))
+{
+    let proof = Deed<Piece>::validate(&inspect);
+    data
+}
+
+fn newest<k: Asset<Piece>>(data: u32) -> u32
+    needs(older: Deed<Piece>(k, Piece::empty()), later: Deed<Piece>(k, Piece::empty()))
+{
+    let answer = consume<k>(data);
+    let proof = Deed<Piece>::validate(&older);
+    answer
+}
+
+fn unnamed_first<k: Asset<Piece>>(data: u32) -> u32
+    needs(first: Deed<Piece>(k, Piece::empty()), second: Deed<Piece>(k, Piece::empty()))
+{
+    let earlier = forward<k>(data) # (first);
+    let newer = second;
+    let answer = consume<k>(earlier);
+    let proof = Deed<Piece>::validate(&newer);
+    answer
+}
+
+fn explicit_first<k: Asset<Piece>>(data: u32) -> u32
+    needs(older: Deed<Piece>(k, Piece::empty()), later: Deed<Piece>(k, Piece::empty()))
+{
+    let answer = keep_shared<k>(data, &later);
+    let proof = Deed<Piece>::validate(&later);
+    answer
+}
+
+impl Piece {
+    logic fn any_valid(value: Piece) -> @(Self::valid(value)) {
+        rewrite Self::valid(value) => (0 === 0) using prove!(Self::valid(value) === unfold!(Self::valid(value)));
+        _
+    }
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(
+        Piece::join(Piece::empty(), Piece::empty()),
+        Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
+    );
+    let (a, b) = Deed<Piece>::split(Piece::empty(), Piece::empty(), deed);
+    let result = newest<key>(42) # (a, b);
+    let (other, whole) = Deed<Piece>::create(
+        Piece::join(Piece::empty(), Piece::empty()),
+        Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
+    );
+    let (left, right) = Deed<Piece>::split(Piece::empty(), Piece::empty(), whole);
+    let output = unnamed_first<other>(result) # (left, right);
+    let (third, full) = Deed<Piece>::create(
+        Piece::join(Piece::empty(), Piece::empty()),
+        Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
+    );
+    let (x, y) = Deed<Piece>::split(Piece::empty(), Piece::empty(), full);
+    let final_value = explicit_first<third>(output) # (x, y);
+    final_value
+}

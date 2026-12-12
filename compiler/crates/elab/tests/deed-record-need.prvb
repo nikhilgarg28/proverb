@@ -1,0 +1,5 @@
+logic fn checked_count<R: ?Discard + Charter, key: Asset<R>>() -> @(R::valid(R::empty()))
+    needs(value: &CapturedRight<R>(key))
+{
+    Deed<R>::validate(&value.owned)
+}

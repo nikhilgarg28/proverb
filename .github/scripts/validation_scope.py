@@ -22,6 +22,12 @@ def design_only(paths):
             and all(p in DOCUMENTS or p.startswith(ALLOWED) for p in paths))
 
 
+def skip_implementation(paths):
+    """A design-only range that leaves CI itself alone runs the base's
+    compiler and model on the base's corpus: main has checked exactly that."""
+    return design_only(paths) and not any(p.startswith('.github/') for p in paths)
+
+
 def git(root, *args):
     return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
 
@@ -44,7 +50,8 @@ def prepare(root, base, head, destination):
             # restore removes newly added files as well as restoring old contents.
             subprocess.run(['git', '-C', str(selected), 'restore', '--source', base,
                             '--staged', '--worktree', '--', corpus], check=True)
-    report = {'root': str(selected), 'design_only': isolated, 'head': head, 'base': base,
+    report = {'root': str(selected), 'design_only': isolated,
+              'skip_implementation': skip_implementation(changed), 'head': head, 'base': base,
               'pending_semantic_fixtures': [p for p in changed if p.startswith(tuple(c + '/' for c in CORPORA))] if isolated else []}
     return report
 
@@ -61,11 +68,15 @@ def main():
     if output := os.environ.get('GITHUB_OUTPUT'):
         with open(output, 'a') as f:
             f.write('root=' + report['root'] + '\n')
+            f.write('skip_implementation=' + ('true' if report['skip_implementation'] else 'false') + '\n')
     if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(summary, 'a') as f:
             if report['design_only']:
-                f.write('### Design-only validation\n\nCompiler/model regressions use the unchanged base fixture corpus. '
-                        'Repository, syntax and expectation guards check the full proposal tree. '
+                f.write('### Design-only validation\n\n'
+                        + ('The compiler, the model and the regression corpus are the base\'s, already checked on main, '
+                           'so the jobs that only run them are skipped. ' if report['skip_implementation'] else
+                           'Compiler/model regressions use the unchanged base fixture corpus. ')
+                        + 'Repository, syntax and expectation guards check the full proposal tree. '
                         'The following changed fixtures have **not received full compiler/model regression validation in this run**:\n\n')
                 for path in report['pending_semantic_fixtures']:
                     f.write('- `' + path + '`\n')

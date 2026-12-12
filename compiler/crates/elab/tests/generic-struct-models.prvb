@@ -3,7 +3,7 @@ use std::logical::ModelOf;
 #[derive(Copy)] struct Wrap<T:Copy> { value:T }
 logic fn same<A:Logical + Copy>(a:A,b:A)->Prop { a === b }
 fn keep<T: ?Discard>(x:T)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
-    rewrite same<ModelOf<T>>(x,x) => x === x using unfold!(same<ModelOf<T>>(x,x));
+    rewrite same<ModelOf<T>>(x,x) => x === x using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x)));
     x
 }
 fn pass<T:Copy>(x:Wrap<T>)->(r:Wrap<T>) gives(@(same<ModelOf<Wrap<T>>>(x,r))) {
@@ -21,7 +21,7 @@ fn through<T:Copy>(x:T,again:bool)->(r:T) gives(@(same<ModelOf<T>>(x,r))) {
 }
 fn choose(x:Pair,y:Pair,b:bool)->Pair {
     let r=if b { keep<Pair>(x) } else { keep<Pair>(y) };
-    let h=unfold!(same<ModelOf<Pair>>(r,r));
+    let h=prove!(same<ModelOf<Pair>>(r,r) === unfold!(same<ModelOf<Pair>>(r,r)));
     rewrite same<ModelOf<Pair>>(r,r) => r === r using h;
     prove(same<ModelOf<Pair>>(r,r));
     r
@@ -35,12 +35,12 @@ logic fn helper<T:ModelIdentity>(value:ModelOf<T>)->ModelOf<T> { T::forward(valu
 logic fn pair(value:ModelOf<Pair>)->ModelOf<Pair> { helper<Pair>(value) }
 fn field(p:Pair)->(r:u32) gives(@(same<Nat>(p.n,r))) {
     let n=p.n;
-    rewrite same<Nat>(p.n,n) => p.n === n using unfold!(same<Nat>(p.n,n));
+    rewrite same<Nat>(p.n,n) => p.n === n using prove!(same<Nat>(p.n,n) === unfold!(same<Nat>(p.n,n)));
     n
 }
 fn generic_field<T:Copy>(p:Wrap<T>)->(r:T) gives(@(same<ModelOf<T>>(p.value,r))) {
     let value=p.value;
-    rewrite same<ModelOf<T>>(p.value,value) => p.value === value using unfold!(same<ModelOf<T>>(p.value,value));
+    rewrite same<ModelOf<T>>(p.value,value) => p.value === value using prove!(same<ModelOf<T>>(p.value,value) === unfold!(same<ModelOf<T>>(p.value,value)));
     value
 }
 fn carried_pair(p:Pair,again:bool)->(r:Pair) gives(@(same<ModelOf<Pair>>(p,r))) {

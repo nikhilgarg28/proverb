@@ -1,0 +1,70 @@
+error[P0323]: `a < b` needs no proof
+ --> app/main.prvb:5:48
+  |
+5 | fn cmp(a: u32, b: u32, h: @(a < b)) -> bool { (a < b by h) }
+  |                                                ^^^^^^^^^^ `by` after it
+  |
+  = `by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`
+help: remove `by` and its proof
+
+error[P0323]: `a & b` needs no proof
+ --> app/main.prvb:6:48
+  |
+6 | fn mask(a: u32, b: u32, h: @(a < 10)) -> u32 { a & b by h }
+  |                                                ^^^^^^^^^^ `by` after it
+  |
+  = `by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`
+help: remove `by` and its proof
+
+error[P0324]: the proof is about `seven()`, which has no name in logic
+ --> app/main.prvb:8:38
+  |
+8 | fn call(h: @(8 < pow2(32))) -> u32 { seven() + 1 by h }
+  |                                      ^^^^^^^ an operand the proposition cannot name
+  |
+  = a proof given with `by` is of a proposition about the operands, and a call, a block or a dereference through `Deref` is not a value the logic can name
+help: bind it to a local first, `let x = ..;`, and use `x`; or write `by linear`
+
+error[P0323]: `xs[..]` needs no proof
+  --> app/main.prvb:10:48
+   |
+10 | fn slice(xs: &[u32], h: @(true)) -> &[u32] { &(xs[..] by h) }
+   |                                                ^^^^^^^^^^^ `by` after it
+   |
+   = `by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`
+help: remove `by` and its proof
+
+error[P0323]: `x as u32` needs no proof
+  --> app/main.prvb:12:38
+   |
+12 | fn widen(x: u8, h: @(true)) -> u32 { x as u32 by h }
+   |                                      ^^^^^^^^^^^^^ `by` after it
+   |
+   = `by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`
+help: remove `by` and its proof
+
+error[P0200]: expected `@(..)`, found `{integer}`
+  --> app/main.prvb:13:47
+   |
+13 | fn notproof(a: u32, b: u32) -> u32 { a + b by 3 }
+   |                                               ^ this is `{integer}`
+   |                                               - `by` gives a proof
+
+error[P0323]: `p.a` needs no proof
+  --> app/main.prvb:17:40
+   |
+17 | fn field(p: &mut P, h: @(p.a < 10)) { (p.a by h) = 0; }
+   |                                        ^^^^^^^^ `by` after it
+   |
+   = `by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`
+help: remove `by` and its proof
+
+error[P0323]: `n + 1` needs no proof
+  --> app/main.prvb:20:46
+   |
+20 | logic fn next(n: Nat, h: @(n < 10)) -> Nat { n + 1 by h }
+   |                                              ^^^^^^^^^^ `by` after it
+   |
+   = `by` gives the proof of an operation that has an obligation: integer arithmetic, a narrowing `as`, an index or range of an array or slice, `prove!`
+help: remove `by` and its proof
+

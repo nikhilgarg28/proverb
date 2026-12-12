@@ -1,0 +1,16 @@
+{
+  "question": "Does a slice pattern with `..` give only the length its written parts need?",
+  "spec": [
+    "ops.pat.slice"
+  ],
+  "rfc": "0029",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(v: &[u32]) -> u32 {\n    match v {\n        [first, ..] => v[1],\n        [] => 0,\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

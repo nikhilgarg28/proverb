@@ -1,0 +1,11 @@
+{
+  "question": "May a handler that holds a reference be wrapped when the trait value type fixes `Needs` to the permission it needs?",
+  "spec": [
+    "gen.any.construct"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Peek<k: Lifetime> { r: Ref<k, u32> }\nimpl<k: Lifetime> Handler for Peek<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { let seen = *self.r; }\n}\n\nfn keep<k: Lifetime>(p: Peek<k>) -> Any<|S: Handler<Needs = Alive(k)>| -> Box<S>> { Any(Box::new(p)) }\n"
+  }
+}

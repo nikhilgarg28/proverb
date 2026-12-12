@@ -1,0 +1,16 @@
+{
+  "question": "Is an implementation rejected when it holds no impl mod for a nested spec with an open item?",
+  "spec": [
+    "mod.spec.complete"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod outer {\n    pub spec mod inner { pub fn f() -> u32; }\n}\nimpl mod outer {\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`inner` is not completed by the implementation"
+  }
+}

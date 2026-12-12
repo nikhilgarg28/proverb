@@ -1,0 +1,115 @@
+//! Where erasure locates an error: the path of the statement, as the
+//! chapter 13 checker's `CoreError.path` gives it.
+
+use super::*;
+use std::path::PathBuf;
+
+/// A program of the corpus with a case or a join in `main`'s chain.
+fn corpus_program(name: &str) -> c::Program {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13");
+    let read = |p: PathBuf| std::fs::read_to_string(&p).unwrap();
+    let prelude: c::Program = serde_json::from_str(&read(dir.join("prelude.json"))).unwrap();
+    let f: c::Fixture = serde_json::from_str(&read(dir.join(name))).unwrap();
+    f.program.after(&prelude)
+}
+
+/// `main`'s body with the statement at `path` replaced by one erasure does
+/// not support (a string constant as an operand), or `None` when `path`
+/// names no statement.
+fn break_at(s: &mut c::Stmt, path: &[u32]) -> Option<()> {
+    let (n, rest) = path.split_first()?;
+    let mut s = s;
+    for _ in 0..*n {
+        s = chain_rest(s)?;
+    }
+    match rest.split_first() {
+        None => {
+            *s = c::Stmt::Ret {
+                o: c::Operand::Const {
+                    c: c::Const::Str { value: "x".into() },
+                },
+                gives: vec![],
+            };
+            Some(())
+        }
+        Some((i, more)) => break_at(nested(s, *i)?, more),
+    }
+}
+
+fn chain_rest(s: &mut c::Stmt) -> Option<&mut c::Stmt> {
+    use c::Stmt as S;
+    match s {
+        S::Var { rest, .. }
+        | S::Assign { rest, .. }
+        | S::LetE { rest, .. }
+        | S::Take { rest, .. }
+        | S::Put { rest, .. }
+        | S::Unpack { rest, .. }
+        | S::Destruct { rest, .. }
+        | S::Pack { rest, .. }
+        | S::Select { rest, .. }
+        | S::EndE { rest, .. }
+        | S::Clear { rest, .. }
+        | S::Hold { rest, .. }
+        | S::HoldCall { rest, .. }
+        | S::Release { rest, .. }
+        | S::Enter { rest, .. } => Some(rest),
+        _ => None,
+    }
+}
+
+fn nested(s: &mut c::Stmt, i: u32) -> Option<&mut c::Stmt> {
+    use c::Stmt as S;
+    match s {
+        S::Case { arms, .. } => arms.get_mut(i as usize).map(|a| &mut a.1.1),
+        S::CasePlace { arms, .. } => arms.get_mut(i as usize).map(|a| &mut a.1),
+        S::Join { body, rest, .. } | S::Loop { body, rest, .. } => match i {
+            0 => Some(body),
+            1 => Some(rest),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Every statement path of a chain: each statement, and those of its
+/// nested chains.
+fn paths(s: &c::Stmt, prefix: &[u32], out: &mut Vec<Vec<u32>>) {
+    let mut s = s.clone();
+    for n in 0.. {
+        let mut here = prefix.to_vec();
+        here.push(n);
+        out.push(here.clone());
+        for i in 0..8 {
+            if let Some(b) = nested(&mut s.clone(), i) {
+                paths(b, &[here.clone(), vec![i]].concat(), out);
+            }
+        }
+        match chain_rest(&mut s) {
+            Some(r) => s = r.clone(),
+            None => return,
+        }
+    }
+}
+
+#[test]
+fn an_error_is_located_at_its_statement_in_every_chain() {
+    let mut checked_paths = 0;
+    for name in ["generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"] {
+        let program = corpus_program(name);
+        // A generic function with a case whose arms are chains.
+        let main = program.bodies.iter().position(|b| b.0 == "get_or").unwrap();
+        let mut all = vec![];
+        paths(&program.bodies[main].1, &[], &mut all);
+        assert!(all.iter().any(|p| p.len() > 1), "{name}: no nested chain");
+        for path in all {
+            let mut broken = program.clone();
+            break_at(&mut broken.bodies[main].1, &path).unwrap();
+            let cx = Cx::new(&broken, proverb_target::Target::LITTLE_64).unwrap();
+            let e = link::link(&cx, Specialization::AlwaysSpecialize, 1).unwrap_err();
+            assert_eq!(e.path, path, "{name}: {e}");
+            checked_paths += 1;
+        }
+    }
+    assert!(checked_paths > 3);
+}

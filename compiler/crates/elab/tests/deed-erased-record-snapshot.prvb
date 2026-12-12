@@ -1,0 +1,26 @@
+use std::perm::{Asset, Deed};
+
+#[derive(!Discard)]
+perm CapturedRight<R: ?Discard + Charter>(key: Asset<R>) {
+    count: Nat,
+    owned: Deed<R>(key, R::empty()),
+    evidence: @(count === 42),
+}
+
+logic fn count_is_42() -> @(42 === 42) { _ }
+
+logic fn inspect<R: ?Discard + Charter, key: Asset<R>>(
+    value: &CapturedRight<R>(key), other: &CapturedRight<R>(key)
+) -> @(snap!(value) === snap!(value))
+{
+    _
+}
+
+fn main() -> u32 {
+    let (key, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let value: CapturedRight<Piece>(key) = CapturedRight { count: 42, owned, evidence: count_is_42() };
+    let captured = inspect<Piece, key>(&value, &value);
+    let CapturedRight { count, owned, evidence } = value;
+    let valid = Deed<Piece>::validate(&owned);
+    42
+}

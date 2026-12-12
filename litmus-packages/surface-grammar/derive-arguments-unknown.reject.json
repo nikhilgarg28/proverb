@@ -1,0 +1,16 @@
+{
+  "question": "Is an argument a derive does not take rejected?",
+  "spec": [
+    "gen.derive.args"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Clone(derive(Copy)))]\nstruct S {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Clone` takes no arguments"
+  }
+}

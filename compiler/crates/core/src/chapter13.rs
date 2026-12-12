@@ -1,0 +1,1482 @@
+//! The core of chapter 13, as the Lean model states it (`CoreSpec.Syntax`,
+//! `CoreSpec.Kernel`), and its JSON form (`CoreSpec.Export`).
+//!
+//! From stage B of `issues/core-conformance-stages.md` on, the compiler's
+//! core is compared with the model's chapter 13 checker on programs in this
+//! form. These types read and write it, and [`check`] checks a program as the
+//! model's executable checker does.
+//!
+//! The form is the one serde derives for these declarations: a struct is an
+//! object of its fields, a variant with fields is an object whose one key is
+//! the variant's name, a variant without fields is its name, a pair is an
+//! array of two. Names are the model's, in camel case.
+//!
+//! Logical terms (`Tm`) are kernel terms with variables written by name and
+//! three struct forms (`t.f`, `t{f := v}`, a struct value); the checker binds
+//! the variables of `L` where a term is checked. Closed kernel terms, as in
+//! definitions, are [`crate::proof_kernel::Term`].
+//!
+//! A statement holds the rest of its block, so the depth of the JSON grows
+//! with the length of a body; serde_json's default nesting limit of 128
+//! bounds what can be read today.
+
+use crate::proof_kernel::Definition;
+use serde::{Deserialize, Serialize};
+
+/// A term of the logic (`Kernel.KTm`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Tm {
+    Var {
+        x: String,
+    },
+    Bound {
+        i: u32,
+    },
+    Sort {
+        u: u32,
+    },
+    Const {
+        name: String,
+        levels: Vec<u32>,
+    },
+    App {
+        f: Box<Tm>,
+        a: Box<Tm>,
+    },
+    Lam {
+        domain: Box<Tm>,
+        body: Box<Tm>,
+    },
+    Pi {
+        domain: Box<Tm>,
+        body: Box<Tm>,
+    },
+    LetE {
+        ty: Box<Tm>,
+        value: Box<Tm>,
+        body: Box<Tm>,
+    },
+    /// A numeral, as a string of digits.
+    Nat {
+        n: String,
+    },
+    /// `t.f`
+    Field {
+        t: Box<Tm>,
+        f: String,
+    },
+    /// `t{f := v}`
+    SetField {
+        t: Box<Tm>,
+        f: String,
+        v: Box<Tm>,
+    },
+    /// A struct value, its fields in declaration order.
+    Record {
+        s: Shape,
+        values: Vec<Tm>,
+    },
+    /// An enum value: the variant and its payload, in order.
+    Variant {
+        s: Shape,
+        v: String,
+        values: Vec<Tm>,
+    },
+    /// `@(t === V)` for a `bool`.
+    IsBool {
+        t: Box<Tm>,
+        value: bool,
+    },
+    /// A snapshot type, as a type of the kernel.
+    ShapeTy {
+        s: Shape,
+    },
+    /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
+    /// into the type `r`: each arm, in variant order, a function of its
+    /// variant's payload to `r`.
+    Cases {
+        s: Shape,
+        t: Box<Tm>,
+        r: Box<Tm>,
+        arms: Vec<Tm>,
+    },
+    /// `model t : r`, the model of `t`, a snapshot of a struct or enum
+    /// value, as a value of `r`, an inductive type whose constructors
+    /// correspond to the variants in order (one for a struct), each taking
+    /// the models of the variant's fields: an integer's value, any other
+    /// scalar itself, a struct or enum field's model at the constructor's
+    /// field type.
+    Model {
+        t: Box<Tm>,
+        r: Box<Tm>,
+    },
+    /// A term of a type that is not represented.
+    Unrepresented {
+        what: String,
+    },
+    /// A proof left for the checker to find (`elab.hole`): elaboration
+    /// writes the term found in its place, so a checked program has none.
+    Hole {
+        id: u32,
+    },
+    /// The content of local `x` where the term stands (`logic.capture`):
+    /// elaboration writes that content in its place, so a checked program
+    /// has none.
+    Now {
+        id: u32,
+        x: String,
+    },
+}
+
+/// The snapshot type of a runtime type (`Kernel.Shape`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Shape {
+    Scalar {
+        r#type: Box<Tm>,
+    },
+    Record {
+        name: String,
+        fields: Vec<(String, Shape)>,
+    },
+    /// An enum: each variant with the record shape of its payload.
+    Enum {
+        name: String,
+        variants: Vec<(String, Shape)>,
+    },
+}
+
+/// A logical type (`Kernel.KTy`): a kernel type, the snapshot type of a
+/// runtime type, or a permission type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum LogicalTy {
+    Ty {
+        r#type: Tm,
+    },
+    Snap {
+        s: Shape,
+    },
+    Perm {
+        name: String,
+        indices: Vec<Tm>,
+    },
+    /// A root permission type (`perm.root`), declared by the specification.
+    Root {
+        r: RootPerm,
+    },
+    None,
+    /// A defined variable's type and value, `v : A := t` (`core.ctx`).
+    /// Shared: the checker's state holds one for each primitive result
+    /// and is copied at each step.
+    Defined {
+        r#type: std::sync::Arc<LogicalTy>,
+        value: std::sync::Arc<Tm>,
+    },
+}
+
+/// The root permission types (`perm.root`, RFC 0003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RootPerm {
+    Abort,
+    Heap,
+    Globals,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Val,
+    Shr,
+    Mut,
+}
+
+/// The length of an array type: a literal or a const parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Len {
+    Lit { n: u64 },
+    Param { name: String },
+}
+
+/// `T` of `core.syntax.types`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Ty {
+    Int {
+        width: u32,
+        signed: bool,
+        /// `usize`/`isize`: a type of its own, not the fixed-width
+        /// integer of the same width (`core.syntax.types`).
+        #[serde(default)]
+        size: bool,
+    },
+    Bool,
+    Char,
+    Float {
+        width: u32,
+    },
+    Ptr {
+        target: Box<Ty>,
+    },
+    Array {
+        elem: Box<Ty>,
+        len: Len,
+    },
+    Slice {
+        elem: Box<Ty>,
+    },
+    Str,
+    Tuple {
+        elems: Vec<Ty>,
+    },
+    Named {
+        name: String,
+        args: Vec<Ty>,
+        indices: Vec<Tm>,
+    },
+    FnPtr {
+        modes: Vec<Mode>,
+        params: Vec<Ty>,
+        ret: Box<Ty>,
+    },
+    ExternFn {
+        params: Vec<Ty>,
+        ret: Box<Ty>,
+    },
+    Assoc {
+        r#trait: String,
+        name: String,
+        args: Vec<Ty>,
+        indices: Vec<Tm>,
+    },
+    Never,
+    Param {
+        name: String,
+    },
+    /// A logical type in a field or parameter position.
+    Logical {
+        ty: LogicalTy,
+    },
+    /// `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`).
+    /// One type binder per entry of `binders`: its bounds, each a trait and
+    /// its arguments after the receiver, in trait declaration order, and
+    /// whether it is `?Discard`. One logical binder per entry of
+    /// `logicals`. Binders have no names: `body` writes type binder `i` of
+    /// the trait value type `d` levels out as the parameter
+    /// [`any_binder`]`(d, i)`, and logical binder `j` as the variable
+    /// [`any_logical`]`(d, j)`.
+    Any {
+        binders: Vec<AnyBinder>,
+        logicals: Vec<LogicalTy>,
+        body: Box<Ty>,
+    },
+}
+
+/// A type binder of a trait value type: its bounds and whether it is
+/// `?Discard`.
+pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
+
+/// The name by which a trait value type's body writes its type binder `i`,
+/// `d` trait value types out (`core.any.type`). No source name has this
+/// form.
+pub fn any_binder(d: usize, i: usize) -> String {
+    format!("%any{d}.{i}")
+}
+
+/// The name of a trait value type's logical binder `j`, `d` trait value
+/// types out.
+pub fn any_logical(d: usize, j: usize) -> String {
+    format!("%anyl{d}.{j}")
+}
+
+/// The level and index a type binder's name writes; none for any other
+/// name.
+fn any_binder_parts(x: &str) -> Option<(usize, usize)> {
+    if x.starts_with("%anyl") {
+        return None;
+    }
+    let (d, i) = x.strip_prefix("%any")?.split_once('.')?;
+    // the model reads naturals: digits only
+    let nat = |t: &str| {
+        (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse().ok())
+            .flatten()
+    };
+    Some((nat(d)?, nat(i)?))
+}
+
+/// How many trait value types out the type binder a name writes is bound;
+/// none for any other name.
+pub fn any_binder_depth(x: &str) -> Option<usize> {
+    any_binder_parts(x).map(|(d, _)| d)
+}
+
+/// The name as seen from one trait value type further in.
+pub fn any_binder_in(x: &str) -> String {
+    match any_binder_parts(x) {
+        Some((d, i)) => any_binder(d + 1, i),
+        None => x.to_string(),
+    }
+}
+
+/// The name as seen from one trait value type further out; none for a
+/// binder of the innermost level.
+pub fn any_binder_out(x: &str) -> Option<String> {
+    match any_binder_parts(x) {
+        Some((0, _)) => None,
+        Some((d, i)) => Some(any_binder(d - 1, i)),
+        None => Some(x.to_string()),
+    }
+}
+
+/// A constant: an integer carries its value and its resolved type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Const {
+    Int {
+        value: Integer,
+        width: u32,
+        signed: bool,
+        /// A constant of `usize`/`isize`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        size: bool,
+    },
+    Bool {
+        value: bool,
+    },
+    Char {
+        scalar: u32,
+    },
+    Unit,
+    /// A string literal, as UTF-8 text: of the unsized type `str`, so only
+    /// the initializer of a static, never an operand (`core.check.static`).
+    Str {
+        value: String,
+    },
+}
+
+/// `p` of `core.syntax.places`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Place {
+    Loc {
+        x: String,
+    },
+    Stat {
+        x: String,
+    },
+    Field {
+        p: Box<Place>,
+        f: String,
+    },
+    Elem {
+        p: Box<Place>,
+        index: Box<Operand>,
+        proof: Tm,
+    },
+    Range {
+        p: Box<Place>,
+        lo: Box<Operand>,
+        hi: Box<Operand>,
+        proof: Tm,
+    },
+    Payload {
+        p: Box<Place>,
+        variant: String,
+    },
+    /// `p@any`, the payload of an open trait value place (`core.any.open`).
+    AnyPayload {
+        p: Box<Place>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Operand {
+    Copy {
+        p: Place,
+    },
+    Move {
+        p: Place,
+    },
+    Const {
+        c: Const,
+    },
+    FnAddr {
+        g: String,
+        types: Vec<Ty>,
+        indices: Vec<Tm>,
+    },
+}
+
+/// A runtime argument and its mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Arg {
+    Val {
+        o: Operand,
+    },
+    Shr {
+        p: Place,
+    },
+    Mut {
+        p: Place,
+    },
+    /// `&(p, ..)`: a tuple of places lent by `&` (`core.check.place-tuple`).
+    Shrs {
+        ps: Vec<Place>,
+    },
+    /// `&mut (p, ..)`.
+    Muts {
+        ps: Vec<Place>,
+    },
+}
+
+/// `a ::= t | k | &k | &mut k | &p | &mut p`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum LArg {
+    Term { t: Tm },
+    Perm { k: String, mode: Mode },
+    Place { p: Place, exclusive: bool },
+}
+
+/// What a call names: a declared function, or a trait member for a
+/// full trait application, receiver first, with the trait's logical
+/// indices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Callee {
+    Fn {
+        g: String,
+    },
+    Member {
+        r#trait: String,
+        args: Vec<Ty>,
+        m: String,
+        #[serde(default)]
+        indices: Vec<Tm>,
+    },
+}
+
+/// `f ::= g<T..; t..> | I::m<T..; t..>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub callee: Callee,
+    pub types: Vec<Ty>,
+    pub indices: Vec<Tm>,
+}
+
+/// `r` of `core.syntax.statements`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RVal {
+    Use {
+        o: Operand,
+    },
+    /// `f(arg..; a..) -> (x..) apart (t..)`
+    Call {
+        f: Target,
+        args: Vec<Arg>,
+        largs: Vec<LArg>,
+        binds: Vec<String>,
+        apart: Vec<Tm>,
+    },
+    CallPtr {
+        o: Operand,
+        args: Vec<Arg>,
+    },
+    Struct {
+        ty: Ty,
+        fields: Vec<(String, Operand)>,
+        logical: Vec<(String, Tm)>,
+    },
+    Variant {
+        ty: Ty,
+        v: String,
+        fields: Vec<Operand>,
+        logical: Vec<Tm>,
+    },
+    Tuple {
+        elems: Vec<Operand>,
+    },
+    Array {
+        elem: Ty,
+        elems: Vec<Operand>,
+    },
+    Repeated {
+        o: Operand,
+        n: u64,
+    },
+    Len {
+        p: Place,
+    },
+    /// `Any<..>[C..; t..](o)`, a trait value built from the payload `o`
+    /// with the witnesses given (`core.any.construct`).
+    AnyMk {
+        ty: Ty,
+        witnesses: Vec<Ty>,
+        logical: Vec<Tm>,
+        o: Operand,
+    },
+}
+
+/// A by-value `case` arm after its variant: the binder list, if written
+/// (`V(x..)`, even `V()`, moves the operand; `None` is `V =>`), and the body.
+pub type CaseArm = (Option<Vec<String>>, Stmt);
+
+/// `s` of `core.syntax.statements`. A statement holds the rest of its block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Stmt {
+    Var {
+        x: String,
+        ty: Ty,
+        rest: Box<Stmt>,
+    },
+    Assign {
+        p: Place,
+        r: RVal,
+        rest: Box<Stmt>,
+    },
+    LetE {
+        x: String,
+        ty: LogicalTy,
+        value: Tm,
+        rest: Box<Stmt>,
+    },
+    Take {
+        k: String,
+        p: Place,
+        rest: Box<Stmt>,
+    },
+    Put {
+        p: Place,
+        k: String,
+        rest: Box<Stmt>,
+    },
+    Unpack {
+        p: Place,
+        rest: Box<Stmt>,
+    },
+    Destruct {
+        p: Place,
+        rest: Box<Stmt>,
+    },
+    Pack {
+        p: Place,
+        proofs: Vec<Tm>,
+        rest: Box<Stmt>,
+    },
+    /// `case o of { V(x..) => s | V => s | .. }`; `h` names the fact in each
+    /// arm. An arm with a binder list (`Some`, even empty: `V()`) moves `o`;
+    /// `V =>` (`None`) leaves it (RFC 0034).
+    Case {
+        o: Operand,
+        h: String,
+        arms: Vec<(String, CaseArm)>,
+    },
+    CasePlace {
+        exclusive: bool,
+        p: Place,
+        h: String,
+        arms: Vec<(String, Stmt)>,
+    },
+    Select {
+        p: Place,
+        v: String,
+        proof: Tm,
+        rest: Box<Stmt>,
+    },
+    Join {
+        j: String,
+        listed: Vec<(String, String)>,
+        params: Vec<(String, LogicalTy)>,
+        body: Box<Stmt>,
+        rest: Box<Stmt>,
+    },
+    Jump {
+        j: String,
+        args: Vec<LArg>,
+    },
+    Loop {
+        l: String,
+        listed: Vec<(String, String)>,
+        params: Vec<(String, LogicalTy)>,
+        inits: Vec<LArg>,
+        exit_listed: Vec<(String, String)>,
+        exit_params: Vec<(String, LogicalTy)>,
+        body: Box<Stmt>,
+        rest: Box<Stmt>,
+    },
+    Continue {
+        l: String,
+        args: Vec<LArg>,
+    },
+    Break {
+        l: String,
+        args: Vec<LArg>,
+    },
+    Ret {
+        o: Operand,
+        gives: Vec<LArg>,
+    },
+    RetPlaces {
+        ps: Vec<Place>,
+        gives: Vec<LArg>,
+    },
+    /// `abort &k`: the permission `k`, of the root type `Abort`, borrowed
+    /// (`ops.abort.authority`, `core.check.abort`).
+    Abort {
+        k: String,
+    },
+    /// `absurd t`: `t` proves `False`, so no run reaches this point
+    /// (`core.check.absurd`, `logic.unreachable`).
+    Absurd {
+        t: Tm,
+    },
+    EndE {
+        x: String,
+        rest: Box<Stmt>,
+    },
+    /// `clear p; s` (RFC 0032): the plain value in `p` ends, and `p` is
+    /// moved-out.
+    Clear {
+        p: Place,
+        rest: Box<Stmt>,
+    },
+    Hold {
+        x: String,
+        exclusive: bool,
+        p: Place,
+        apart: Vec<Tm>,
+        rest: Box<Stmt>,
+    },
+    HoldCall {
+        x: String,
+        f: Target,
+        args: Vec<Arg>,
+        largs: Vec<LArg>,
+        binds: Vec<String>,
+        apart: Vec<Tm>,
+        rest: Box<Stmt>,
+    },
+    Release {
+        x: String,
+        binds: Vec<String>,
+        rest: Box<Stmt>,
+    },
+    Enter {
+        v: String,
+        f: Target,
+        x: String,
+        key: String,
+        pin: String,
+        rest: Box<Stmt>,
+    },
+    /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
+    /// place `p`, of the type written, opened for the body, which has no
+    /// continuation.
+    OpenAny {
+        p: Place,
+        ty: Ty,
+        types: Vec<String>,
+        logicals: Vec<String>,
+        body: Box<Stmt>,
+    },
+    /// `x := Any<..>[C..; t..](k); s` (`core.any.held`): the logical trait
+    /// value built from the permission `k`, as the variable `x` of `L`.
+    AnyHold {
+        x: String,
+        ty: Ty,
+        witnesses: Vec<Ty>,
+        logical: Vec<Tm>,
+        k: String,
+        rest: Box<Stmt>,
+    },
+}
+
+/// A parameter of a `needs` block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsParam {
+    pub name: String,
+    pub mode: Mode,
+    pub ty: LogicalTy,
+    pub perm: bool,
+    /// The type a `&mut` permission comes back at, where it changes.
+    pub after: Option<LogicalTy>,
+}
+
+/// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
+/// its logical indices, which may name the bounded parameter and the others
+/// in scope (`core.check.trait`). One with no arguments or indices is
+/// written as the trait's name; an empty list of either is left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bound {
+    pub r#trait: String,
+    pub args: Vec<Ty>,
+    pub indices: Vec<Tm>,
+}
+
+impl Bound {
+    pub fn new(r#trait: impl Into<String>) -> Bound {
+        Bound {
+            r#trait: r#trait.into(),
+            args: vec![],
+            indices: vec![],
+        }
+    }
+
+    /// The bound with type parameters in its arguments replaced; its
+    /// indices are kept (`Bound.subst`).
+    pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
+        Bound {
+            r#trait: self.r#trait.clone(),
+            args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
+            indices: self.indices.clone(),
+        }
+    }
+
+    /// The bound with type parameters replaced and terms substituted in its
+    /// arguments and indices.
+    pub fn subst_all(&self, types: &[(String, Ty)], terms: &[(String, Tm)]) -> Bound {
+        Bound {
+            r#trait: self.r#trait.clone(),
+            args: self.args.iter().map(|t| t.subst(types, terms)).collect(),
+            indices: self.indices.iter().map(|t| t.subst(terms)).collect(),
+        }
+    }
+}
+
+impl std::fmt::Display for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&print::bound(self))
+    }
+}
+
+impl From<&str> for Bound {
+    fn from(t: &str) -> Bound {
+        Bound::new(t)
+    }
+}
+
+impl From<String> for Bound {
+    fn from(t: String) -> Bound {
+        Bound::new(t)
+    }
+}
+
+impl Serialize for Bound {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        if self.args.is_empty() && self.indices.is_empty() {
+            return s.serialize_str(&self.r#trait);
+        }
+        // the number of fields written: a format that writes the count
+        // first (MessagePack) reads exactly that many
+        let len = 1 + usize::from(!self.args.is_empty()) + usize::from(!self.indices.is_empty());
+        let mut st = s.serialize_struct("Bound", len)?;
+        st.serialize_field("trait", &self.r#trait)?;
+        if !self.args.is_empty() {
+            st.serialize_field("args", &self.args)?;
+        }
+        if !self.indices.is_empty() {
+            st.serialize_field("indices", &self.indices)?;
+        }
+        st.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Bound {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Bound, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            Name(String),
+            Full {
+                r#trait: String,
+                #[serde(default)]
+                args: Vec<Ty>,
+                #[serde(default)]
+                indices: Vec<Tm>,
+            },
+        }
+        Ok(match Form::deserialize(d)? {
+            Form::Name(t) => Bound::new(t),
+            Form::Full {
+                r#trait,
+                args,
+                indices,
+            } => Bound {
+                r#trait,
+                args,
+                indices,
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TyParam {
+    pub name: String,
+    pub bounds: Vec<Bound>,
+    /// Marked `?Discard` (`types.param.discard`): no `drop` exists for it.
+    #[serde(default)]
+    pub maybe_linear: bool,
+    /// Bounded `Copy` (`types.param.copy`): its values may be copied
+    /// (`core.check.generic`).
+    #[serde(default)]
+    pub copy: bool,
+}
+
+/// An owned result, or the places an accessor yields with their modes
+/// (`true` is `&mut`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum FnResult {
+    Owned { ty: Ty },
+    Places { components: Vec<(bool, Ty)> },
+}
+
+/// The one signature of a function (`core.syntax.functions`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FnSig {
+    pub type_params: Vec<TyParam>,
+    /// The generic logical group `y: A`.
+    pub generic: Vec<(String, LogicalTy)>,
+    pub params: Vec<(String, (Mode, Ty))>,
+    pub needs: Vec<NeedsParam>,
+    pub ret: FnResult,
+    /// The name of the result in `gives`.
+    pub result: String,
+    pub gives: Vec<(String, LogicalTy)>,
+    pub scope_enter: bool,
+    pub scope_exit: bool,
+    pub c_abi: bool,
+    pub drop_def: bool,
+    /// Marked `#[attr(Erase)]` (RFC 0023): checked by `core.check.erase`,
+    /// and its calls are removed at run time.
+    pub erased: bool,
+    /// The primitive operation the function is, which has no body
+    /// (`core.check.prim`).
+    #[serde(default)]
+    pub intrinsic: Option<Intrinsic>,
+    /// The type parameters, logical parameters and `gives` names of class
+    /// `Closed` (`core.any.witness`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<String>,
+}
+
+/// A binary arithmetic or bitwise operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArithOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Shl,
+    Shr,
+    And,
+    Or,
+    Xor,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CmpOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// How a primitive operation meets a result it cannot represent
+/// (`core.check.prim`): a proved one takes a proof that it does not happen,
+/// a wrapping one gives the result modulo `2^width`, and an overflowing one
+/// gives that result and whether it differs from the exact one. No
+/// primitive tests at run time and none aborts (`ops.no-test`, RFC 0003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpMode {
+    Proved,
+    Wrapping,
+    Overflowing,
+}
+
+/// The primitive operation a bodyless function is (`core.check.prim`).
+/// Elaboration sets it from the standard library item's language
+/// attribute, and erasure maps it to the machine operation; nothing reads a
+/// function's name to find it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Intrinsic {
+    Arith {
+        op: ArithOp,
+        mode: OpMode,
+    },
+    Cmp {
+        op: CmpOp,
+    },
+    Not,
+    Neg {
+        mode: OpMode,
+    },
+    Convert {
+        mode: OpMode,
+    },
+    /// `drop<T>(move p)` (`core.ctx.drop`): ends a whole value of a type
+    /// that is `Discard` and not plain.
+    Drop,
+    /// A total operation on an integer's bits (`ops.int.bit-methods`,
+    /// `ops.int.rotate`).
+    Bits {
+        op: BitsOp,
+    },
+    /// An integer to or from its bytes (`ops.int.bytes`).
+    Bytes {
+        op: BytesOp,
+    },
+}
+
+/// The operations on an integer's `W`-bit representation
+/// (`ops.int.bit-methods`, `ops.int.rotate`): counts return `u32`; a
+/// rotation takes a `u32` count; all are total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BitsOp {
+    CountOnes,
+    CountZeros,
+    LeadingZeros,
+    TrailingZeros,
+    RotateLeft,
+    RotateRight,
+    SwapBytes,
+}
+
+/// An integer of width `W` to or from `[u8; W/8]`, least or most
+/// significant byte first (`ops.int.bytes`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BytesOp {
+    ToLe,
+    ToBe,
+    FromLe,
+    FromBe,
+}
+
+impl Intrinsic {
+    /// The operation takes a proof that its result is exact.
+    pub fn proved(self) -> bool {
+        matches!(
+            self,
+            Intrinsic::Arith {
+                mode: OpMode::Proved,
+                ..
+            } | Intrinsic::Neg {
+                mode: OpMode::Proved
+            } | Intrinsic::Convert {
+                mode: OpMode::Proved
+            }
+        )
+    }
+}
+
+/// An enum: each variant with its payload types, which may mention the
+/// type parameters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnumDecl {
+    pub name: String,
+    pub type_params: Vec<TyParam>,
+    pub variants: Vec<(String, Vec<Ty>)>,
+    /// Declared with no cleanup: not `!Discard` and no `Drop`. The enum is
+    /// plain when this holds and every payload is plain.
+    #[serde(default)]
+    pub plain: bool,
+    /// Declared `Copy` (`types.class.copy`). The enum is Copy when this
+    /// holds and every payload is Copy.
+    #[serde(default)]
+    pub copy: bool,
+    /// The `drop` method of its `Drop` implementation
+    /// (`core.check.drop-def`).
+    #[serde(default)]
+    pub drop: Option<String>,
+    /// The inductive type elaboration declares as its structural model
+    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// its values are in a trait's logical members (`core.check.trait`).
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+/// A struct; a field's type may mention the type parameters and indices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StructDecl {
+    pub name: String,
+    pub type_params: Vec<TyParam>,
+    pub indices: Vec<String>,
+    pub fields: Vec<(String, Ty)>,
+    /// Declared with no cleanup: not `!Discard` and no `Drop`. The struct is
+    /// plain when this holds and every field is plain.
+    pub plain: bool,
+    /// Declared `!Discard`: an open place of it keeps an enclosing
+    /// obligation until `destruct`.
+    #[serde(default)]
+    pub linear: bool,
+    /// Declared `Copy` (`types.class.copy`). The struct is Copy when this
+    /// holds and every field is Copy.
+    #[serde(default)]
+    pub copy: bool,
+    /// The `drop` method of its `Drop` implementation
+    /// (`core.check.drop-def`).
+    #[serde(default)]
+    pub drop: Option<String>,
+    /// The inductive type elaboration declares as its structural model
+    /// (`core.syntax.terms`), over the models of its type arguments: what
+    /// its values are in a trait's logical members (`core.check.trait`).
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+/// A trait as the logic sees it: the family of the types of its logical
+/// members and laws.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraitDecl {
+    pub name: String,
+    pub interface: Tm,
+    /// The trait's type parameters after the receiver.
+    #[serde(default)]
+    pub params: Vec<String>,
+    /// The trait's logical indices, with their types, which may mention
+    /// `Self` and `params` (`gen.trait.logical`). A member's signature and
+    /// the supertraits may mention them by name; the interface leaves them
+    /// out (`core.check.trait`).
+    #[serde(default)]
+    pub indices: Vec<(String, LogicalTy)>,
+    /// Its associated types (`core.ty.assoc`).
+    #[serde(default)]
+    pub assocs: Vec<String>,
+    /// `trait I: I' + ..`: its supertraits, which every implementer also
+    /// implements and every bound `a: I` brings (`core.check.trait`).
+    #[serde(default)]
+    pub supers: Vec<Bound>,
+    /// Its runtime members, the receiver written as the type parameter
+    /// `Self` (`core.syntax.decls`).
+    #[serde(default)]
+    pub members: Vec<(String, FnSig)>,
+    /// For a member with a default body, the function that is its body: it
+    /// takes `Self: I` and the trait's parameters first, then the member's
+    /// own; an implementation that names no function for the member uses
+    /// it at its receiver and arguments (`core.check.trait`).
+    #[serde(default)]
+    pub defaults: Vec<(String, String)>,
+}
+
+/// An implementation: the term it gives for the trait's family at the type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Impl {
+    /// `impl<a..>`: the parameters its receiver and arguments are written
+    /// in. Each occurs in the receiver or an argument, and each of its
+    /// functions takes them first, by these names (`core.syntax.decls`).
+    #[serde(default)]
+    pub type_params: Vec<TyParam>,
+    /// `impl<..; i..>`: its logical indices, with their types, after its
+    /// type parameters. Each occurs as an index of the receiver, of an
+    /// argument or of the trait (`core.check.trait`); each of its functions
+    /// takes them first among its logical parameters.
+    #[serde(default)]
+    pub indices: Vec<(String, LogicalTy)>,
+    pub ty: Ty,
+    pub r#trait: String,
+    pub witness: Tm,
+    /// The trait's arguments after the receiver.
+    #[serde(default)]
+    pub args: Vec<Ty>,
+    /// The trait's logical indices.
+    #[serde(default)]
+    pub trait_indices: Vec<Tm>,
+    /// The associated types it gives.
+    #[serde(default)]
+    pub assoc_tys: Vec<(String, Ty)>,
+    /// The function it names for each runtime member.
+    #[serde(default)]
+    pub members: Vec<(String, String)>,
+}
+
+/// A permission record `perm Name(indices) { values; fields }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermRecord {
+    pub name: String,
+    pub linear: bool,
+    pub indices: Vec<(String, Tm)>,
+    pub values: Vec<(String, Tm)>,
+    pub fields: Vec<(String, LogicalTy)>,
+}
+
+/// The kernel's prelude as the Lean model exports it
+/// (`litmus-chapter13/prelude.json`): what every program is checked after
+/// (`Program::after`).
+pub fn prelude() -> &'static Program {
+    static PRELUDE: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+    PRELUDE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
+            .expect("the exported prelude reads as a program")
+    })
+}
+
+/// A program, without the kernel's own prelude (`Kernel.Exported`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Program {
+    /// The logical inductive types (RFC 0031), admitted before the
+    /// definitions.
+    #[serde(default)]
+    pub inductives: Vec<crate::proof_kernel::Inductive>,
+    pub definitions: Vec<Definition>,
+    pub structs: Vec<StructDecl>,
+    pub enums: Vec<EnumDecl>,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<Impl>,
+    /// Permission types, with whether each is linear.
+    pub perms: Vec<(String, bool)>,
+    pub records: Vec<PermRecord>,
+    pub fns: Vec<(String, FnSig)>,
+    /// Trusted erased functions, with no body: the deed rules.
+    pub trusted: Vec<(String, FnSig)>,
+    /// Erased functions that must have a body; they call each other with
+    /// no cycle (`fn.erase.body`).
+    pub erased_fns: Vec<(String, (FnSig, Option<Stmt>))>,
+    pub bodies: Vec<(String, Stmt)>,
+    #[serde(default)]
+    pub statics: Vec<StaticDecl>,
+    /// The standard library definitions the core states facts with.
+    #[serde(default)]
+    pub lang: Lang,
+}
+
+/// The definitions the core states facts with, which the program names
+/// (`Kernel.Lang`, `core.check.prim`): elaboration sets them from the
+/// standard library's language items.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Lang {
+    #[serde(default)]
+    pub pow: Option<LangPow>,
+}
+
+/// The standard library's `pow`, which states shifts (`Kernel.LangPow`): the
+/// definition and two theorems, its recursion equations `pow b 0 = 1` and
+/// `pow b (e + 1) = b * pow b e`. The equations determine it, so the shift
+/// facts stated with it hold whatever its body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LangPow {
+    pub name: String,
+    pub zero: String,
+    pub succ: String,
+}
+
+impl Lang {
+    /// The power's name, where the program names one.
+    pub fn pow_name(&self) -> Option<&str> {
+        self.pow.as_ref().map(|p| p.name.as_str())
+    }
+}
+
+/// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
+/// initializer is a constant. A string literal is a static of type `str`
+/// with no name in the source (`Kernel.StaticDecl`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaticDecl {
+    pub name: String,
+    pub ty: Ty,
+    pub init: Const,
+    #[serde(default)]
+    pub mutable: bool,
+}
+
+impl Program {
+    /// The program with the holes and current values of each body written
+    /// in as `fills` resolves them (`elab.hole`).
+    pub fn filled(mut self, fills: &Fills) -> Program {
+        for (name, fs) in fills {
+            if let Some(b) = self.bodies.iter_mut().find(|b| b.0 == *name) {
+                b.1.fill(fs);
+            }
+        }
+        self
+    }
+
+    /// The program with its bodies' terms and logical types taken out,
+    /// as a checked library is stored (`proverb std build`): its bodies
+    /// are checked once, then only erasure reads them, which ignores
+    /// every term. Each term becomes the constant `$erased`, which no
+    /// check accepts, so a body read as unchecked is refused.
+    pub fn without_body_terms(mut self) -> Program {
+        let m = fill::Map {
+            tm: &|_| Tm::Const {
+                name: "$erased".into(),
+                levels: vec![],
+            },
+            lty: &|_| LogicalTy::None,
+        };
+        for (_, b) in &mut self.bodies {
+            b.map(&m);
+        }
+        for (_, (_, b)) in &mut self.erased_fns {
+            if let Some(b) = b {
+                b.map(&m);
+            }
+        }
+        self
+    }
+
+    /// The program as a checked library is stored: its bodies without
+    /// their terms ([`Program::without_body_terms`]) and each proof among
+    /// its definitions as its statement alone, opaque with no value. A
+    /// build checks its own program after it with those definitions taken
+    /// as checked (`check::check_program_after`).
+    pub fn stored_library(self) -> Result<Program, String> {
+        let mut env = match kernel::admitted(&self) {
+            Ok(env) => env,
+            Err((_, why)) => return Err(why),
+        };
+        let mut out = self.without_body_terms();
+        for d in &mut out.definitions {
+            if env.is_proposition(&d.r#type)? {
+                d.value = crate::proof_kernel::Term::Sort { level: 0 };
+                d.opaque_body = true;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The program's own declarations after those of a prelude.
+    /// This program after `library`, leaving out what the library already
+    /// declares under the same name: the primitive operations and model
+    /// types that elaboration declares in every program it makes.
+    pub fn linked_after(mut self, library: &Program) -> Program {
+        let fns: std::collections::HashSet<&str> =
+            library.fns.iter().map(|(n, _)| n.as_str()).collect();
+        let inductives: std::collections::HashSet<&str> =
+            library.inductives.iter().map(|i| i.name.as_str()).collect();
+        self.fns.retain(|(n, _)| !fns.contains(n.as_str()));
+        self.inductives
+            .retain(|i| !inductives.contains(i.name.as_str()));
+        self.after(library)
+    }
+
+    pub fn after(self, prelude: &Program) -> Program {
+        fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
+            first.iter().cloned().chain(rest).collect()
+        }
+        Program {
+            inductives: join(&prelude.inductives, self.inductives),
+            definitions: join(&prelude.definitions, self.definitions),
+            structs: join(&prelude.structs, self.structs),
+            enums: join(&prelude.enums, self.enums),
+            traits: join(&prelude.traits, self.traits),
+            impls: join(&prelude.impls, self.impls),
+            perms: join(&prelude.perms, self.perms),
+            records: join(&prelude.records, self.records),
+            fns: join(&prelude.fns, self.fns),
+            trusted: join(&prelude.trusted, self.trusted),
+            erased_fns: join(&prelude.erased_fns, self.erased_fns),
+            bodies: join(&prelude.bodies, self.bodies),
+            statics: join(&prelude.statics, self.statics),
+            // A program's own language items, else those of what it follows.
+            lang: Lang {
+                pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
+            },
+        }
+    }
+}
+
+/// One program of a corpus, with the model's verdict and, for a rejection,
+/// its message (`Kernel.Fixture`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fixture {
+    pub name: String,
+    pub accept: bool,
+    pub error: Option<error::CoreError>,
+    pub program: Program,
+    /// For a program elaboration fills in (`elab.hole`): what each hole
+    /// and current value resolves to, by function and id. The verdict is
+    /// then the fill's.
+    #[serde(default)]
+    pub fills: Option<Fills>,
+}
+
+/// What each hole and current value resolves to (`elab.hole`): by
+/// function, each id with its term.
+pub type Fills = Vec<(String, Vec<(u32, Tm)>)>;
+
+impl Fixture {
+    /// The fixture's program after `prelude`, with what its fill resolves
+    /// written in: the program a later stage receives.
+    pub fn whole(self, prelude: &Program) -> Program {
+        let p = self.program.after(prelude);
+        match &self.fills {
+            Some(fs) => p.filled(fs),
+            None => p,
+        }
+    }
+}
+
+/// An `i128` as a decimal string in JSON.
+/// A mathematical integer in the range of the integer types, from
+/// `-2^127` to `2^128 - 1`: a sign and a magnitude. It is written as a
+/// decimal string, so a value beyond 64 bits survives a reader that holds
+/// JSON numbers as floats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Integer {
+    negative: bool,
+    magnitude: u128,
+}
+
+impl Integer {
+    /// `-magnitude` if `negative`, else `magnitude`; `None` below `-2^127`.
+    pub fn new(negative: bool, magnitude: u128) -> Option<Integer> {
+        if negative && magnitude > 1u128 << 127 {
+            return None;
+        }
+        Some(Integer {
+            negative: negative && magnitude != 0,
+            magnitude,
+        })
+    }
+
+    pub fn is_negative(self) -> bool {
+        self.negative
+    }
+
+    /// The absolute value.
+    pub fn magnitude(self) -> u128 {
+        self.magnitude
+    }
+
+    pub fn to_i128(self) -> Option<i128> {
+        if self.negative {
+            0i128.checked_sub_unsigned(self.magnitude)
+        } else {
+            i128::try_from(self.magnitude).ok()
+        }
+    }
+
+    pub fn to_u128(self) -> Option<u128> {
+        (!self.negative).then_some(self.magnitude)
+    }
+
+    /// The two's complement bits of the value in `width` bits.
+    pub fn bits(self, width: u32) -> u128 {
+        let v = if self.negative {
+            self.magnitude.wrapping_neg()
+        } else {
+            self.magnitude
+        };
+        if width >= 128 {
+            v
+        } else {
+            v & ((1u128 << width) - 1)
+        }
+    }
+
+    /// Whether the value is in the range of the integer type.
+    pub fn fits(self, width: u32, signed: bool) -> bool {
+        match (signed, width) {
+            (_, 0) => self.magnitude == 0,
+            (false, w) => !self.negative && (w >= 128 || self.magnitude < 1u128 << w),
+            (true, w) if w > 128 => true,
+            (true, w) => {
+                let half = 1u128 << (w - 1);
+                if self.negative {
+                    self.magnitude <= half
+                } else {
+                    self.magnitude < half
+                }
+            }
+        }
+    }
+}
+
+impl From<i128> for Integer {
+    fn from(v: i128) -> Integer {
+        Integer {
+            negative: v < 0,
+            magnitude: v.unsigned_abs(),
+        }
+    }
+}
+
+impl From<u128> for Integer {
+    fn from(v: u128) -> Integer {
+        Integer {
+            negative: false,
+            magnitude: v,
+        }
+    }
+}
+
+impl std::fmt::Display for Integer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.negative {
+            write!(f, "-")?;
+        }
+        write!(f, "{}", self.magnitude)
+    }
+}
+
+impl std::str::FromStr for Integer {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Integer, String> {
+        let (negative, digits) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let magnitude = digits.parse::<u128>().map_err(|e| format!("{text}: {e}"))?;
+        Integer::new(negative, magnitude).ok_or_else(|| format!("{text}: below -2^127"))
+    }
+}
+
+impl Serialize for Integer {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Integer {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Integer, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+pub mod any;
+pub mod check;
+pub mod context;
+pub mod erase;
+pub mod error;
+pub mod fill;
+pub mod founded;
+pub mod kernel;
+pub mod mentions;
+pub mod print;
+pub mod terms;
+
+#[cfg(test)]
+mod tests;

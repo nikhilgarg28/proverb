@@ -1,0 +1,33 @@
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; Eq.refl.{1} PUnit.{1} PUnit.unit.{1}) -> (asset, deed);
+    end unit;
+    var unit: ();
+    unit := Deed::split<; PUnit.{1}, Charter.unit, asset, PUnit.unit.{1}, PUnit.unit.{1}>(; perm deed) -> (first, second);
+    end unit;
+    var unit: ();
+    unit := Deed::join<; PUnit.{1}, Charter.unit, asset, PUnit.unit.{1}, PUnit.unit.{1}>(; perm first, perm second) -> (joined);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; PUnit.{1}, Charter.unit, asset, @734f5ac2>(; &joined) -> (valid);
+    end unit;
+    var unit: ();
+    unit := Deed::create<; PUnit.{1}, Charter.unit, PUnit.unit.{1}>(; valid) -> (new asset, new deed);
+    end unit;
+    return (42u32)
+}
+
+@e451c1b6 := fun _: Charter.interface PUnit.{1} => (_: PUnit.{1}) -> (_: PUnit.{1}) -> PUnit.{1}
+@b242c00d := (_: PUnit.{1}) -> (_: PUnit.{1}) -> Eq.{1} PUnit.{1} (#4 #1 #0) (#4 #0 #1)
+@6d4c7137 := (_: PUnit.{1}) -> Eq.{1} PUnit.{1} (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))
+@a10e21ba := (_: PUnit.{1}) -> @6d4c7137
+@a5f631da := (_: PUnit.{1}) -> @a10e21ba
+@d55e1764 := (_: PUnit.{1}) -> (_: PUnit.{1}) -> (_: #6 (#7 #1 #0)) -> #7 #2
+@eeca2a2f := fun _: @d55e1764 => fun _: #5 #4 => #7
+@3852f108 := fun _: (_: PUnit.{1}) -> Eq.{1} PUnit.{1} (#5 #0 #3) #0 => @eeca2a2f
+@764d3e94 := fun _: @a5f631da => @3852f108
+@1438330d := fun _: @b242c00d => @764d3e94
+@f6695db7 := fun _: PUnit.{1} => @1438330d
+@fb48ec1f := fun _: (_: PUnit.{1}) -> Sort 0 => @f6695db7
+@96ca9388 := fun _: (_: PUnit.{1}) -> (_: PUnit.{1}) -> PUnit.{1} => @fb48ec1f
+@734f5ac2 := Charter.interface.rec.{1} PUnit.{1} @e451c1b6 @96ca9388 Charter.unit PUnit.unit.{1} PUnit.unit.{1}

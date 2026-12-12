@@ -1,0 +1,11 @@
+{
+  "question": "May a holder whose parameter occurs only in logical fields be a body?",
+  "spec": [
+    "gen.any.layout"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::{PointsTo};\n\nstruct Handle<T> { at: Addr, tok: PointsTo<T>(at) }\n\ntrait Show { fn show(&self) -> u32; }\n\nfn g(d: Any<|S: Show| -> Handle<S>>) {}\n"
+  }
+}

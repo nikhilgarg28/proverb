@@ -1,4 +1,4 @@
-//! Lower the ownership context of source resource steps to Core's `L`.
+//! Lower the ownership context of source permission steps to Core's `L`.
 use super::{Generic, K, Lw, Names, Node, Place, R, RVal, exprs, first_expr, ny};
 use proverb_core::{LArg, Mode, Operand, Param, Stmt, Ty};
 use proverb_syntax::{Diagnostic, Span};
@@ -31,7 +31,7 @@ pub(super) fn check_control_flow(block: Node<'_>, runtime: bool) -> R<()> {
             K::IfExpr | K::MatchExpr | K::Block | K::LoopExpr | K::WhileExpr if !runtime => {
                 Some(node.span())
             }
-            K::ForExpr | K::UsingExpr | K::UsingStmt => Some(node.span()),
+            K::ForExpr | K::UsingExpr => Some(node.span()),
             K::FnItem => None,
             _ => node
                 .children()
@@ -83,7 +83,7 @@ pub(super) fn argument(mode: Mode, name: String) -> LArg {
 impl<'a> Lw<'a> {
     pub(super) fn permission_context(&self) -> Option<Vec<Param>> {
         self.tracks_permissions
-            .then(|| self.resource_permissions.clone())
+            .then(|| self.charter_permissions.clone())
     }
 
     pub(super) fn permission_arms(&self) -> Option<PermissionArms> {
@@ -97,12 +97,12 @@ impl<'a> Lw<'a> {
         &mut self,
         incoming: Option<Vec<Param>>,
     ) -> Option<Vec<Param>> {
-        incoming.map(|entry| std::mem::replace(&mut self.resource_permissions, entry))
+        incoming.map(|entry| std::mem::replace(&mut self.charter_permissions, entry))
     }
 
     pub(super) fn check_scope_permissions(&self, entry: &[Param], at: Span) -> R<()> {
         if let Some(permission) = self
-            .resource_permissions
+            .charter_permissions
             .iter()
             .find(|permission| permission.mode == Mode::Val && !entry.contains(permission))
         {
@@ -143,7 +143,7 @@ impl<'a> Lw<'a> {
             return Ok(());
         }
         if second_ended {
-            self.resource_permissions = first;
+            self.charter_permissions = first;
             return Ok(());
         }
         self.check_permissions_agree(
@@ -161,9 +161,9 @@ impl<'a> Lw<'a> {
     ) -> R<()> {
         if let Some(permission) = expected
             .iter()
-            .find(|p| !self.resource_permissions.contains(p))
+            .find(|p| !self.charter_permissions.contains(p))
             .or_else(|| {
-                self.resource_permissions
+                self.charter_permissions
                     .iter()
                     .find(|p| !expected.contains(p))
             })
@@ -184,8 +184,8 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    pub(super) fn bind_resource_inputs(&mut self, declaration: Node<'a>) {
-        for permission in &self.resource_permissions {
+    pub(super) fn bind_charter_inputs(&mut self, declaration: Node<'a>) {
+        for permission in &self.charter_permissions {
             self.taken.insert(permission.name.clone());
         }
         for entry in declaration
@@ -197,7 +197,7 @@ impl<'a> Lw<'a> {
                 continue;
             };
             let text = name.text(self.text);
-            if self.resource_permissions.iter().any(|p| p.name == text) {
+            if self.charter_permissions.iter().any(|p| p.name == text) {
                 self.names.insert(name.index(), text.to_owned());
             }
         }
@@ -219,7 +219,7 @@ impl<'a> Lw<'a> {
         if self.tracks_permissions {
             if let Some(gives) = self.tys.names.lifetime_gives.get(&self.current) {
                 for param in gives.iter().skip(returned.len()) {
-                    let Some(permission) = newest(&self.resource_permissions, |held| {
+                    let Some(permission) = newest(&self.charter_permissions, |held| {
                         held.ty == param.ty && held.mode == Mode::Val
                     }) else {
                         return Err(Box::new(Diagnostic::new(
@@ -230,12 +230,12 @@ impl<'a> Lw<'a> {
                         )));
                     };
                     let name = permission.name.clone();
-                    self.remove_resource_permission(&name);
+                    self.remove_charter_permission(&name);
                     returned.push(name);
                 }
             }
             if let Some(held) = self
-                .resource_permissions
+                .charter_permissions
                 .iter()
                 .rev()
                 .find(|p| p.mode == Mode::Val)
@@ -260,12 +260,12 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    pub(super) fn remove_resource_permission(&mut self, name: &str) {
-        self.resource_permissions.retain(|param| param.name != name);
+    pub(super) fn remove_charter_permission(&mut self, name: &str) {
+        self.charter_permissions.retain(|param| param.name != name);
     }
 
     pub(super) fn record_permission(&mut self, name: String, ty: Ty) {
-        self.resource_permissions.push(Param {
+        self.charter_permissions.push(Param {
             name,
             ty,
             mode: Mode::Val,
@@ -337,7 +337,7 @@ impl<'a> Lw<'a> {
         Ok(())
     }
 
-    pub(super) fn resource_call(
+    pub(super) fn permission_step_call(
         &mut self,
         id: FnId,
         call: Node<'a>,
@@ -355,7 +355,7 @@ impl<'a> Lw<'a> {
                 ny(
                     call.span(),
                     "called here",
-                    "a generic resource step without retained type arguments",
+                    "a generic permission step without retained type arguments",
                 )
             })?;
             Some(self.call_target(target, call.span())?)
@@ -524,7 +524,7 @@ impl<'a> Lw<'a> {
                     .copied()
             });
             let selected =
-                self.resource_argument(need.mode, &expected, supplied, &passed, call.span())?;
+                self.charter_argument(need.mode, &expected, supplied, &passed, call.span())?;
             passed.push(argument(need.mode, selected));
         }
         let named: Vec<_> = binds
@@ -554,7 +554,7 @@ impl<'a> Lw<'a> {
             } else {
                 format!("$alive {}", self.fresh_name())
             };
-            self.resource_permissions.push(Param {
+            self.charter_permissions.push(Param {
                 name: name.clone(),
                 mode: Mode::Val,
                 ty: substitution.ty(&result.ty),
@@ -584,7 +584,7 @@ impl<'a> Lw<'a> {
             .collect())
     }
 
-    pub(super) fn resource_argument(
+    pub(super) fn charter_argument(
         &mut self,
         mode: Mode,
         expected: &Ty,
@@ -624,7 +624,7 @@ impl<'a> Lw<'a> {
                     })
             })
             .transpose()?;
-        let Some(selected) = newest(&self.resource_permissions, |held| {
+        let Some(selected) = newest(&self.charter_permissions, |held| {
             held.ty == *expected
                 && compatible(held.mode, mode)
                 && explicit_name.is_none_or(|named| *named == held.name)
@@ -649,7 +649,7 @@ impl<'a> Lw<'a> {
         };
         let name = selected.name.clone();
         if mode == Mode::Val {
-            self.remove_resource_permission(&name);
+            self.remove_charter_permission(&name);
         }
         Ok(name)
     }
@@ -673,14 +673,14 @@ impl PermissionArms {
                     "the arms that continue must agree on which permissions they own",
                 )?;
             } else {
-                self.reaching = Some(std::mem::take(&mut lower.resource_permissions));
+                self.reaching = Some(std::mem::take(&mut lower.charter_permissions));
             }
         }
-        lower.resource_permissions.clone_from(&self.entry);
+        lower.charter_permissions.clone_from(&self.entry);
         Ok(())
     }
 
     pub(super) fn finish(self, lower: &mut Lw<'_>) {
-        lower.resource_permissions = self.reaching.unwrap_or(self.entry);
+        lower.charter_permissions = self.reaching.unwrap_or(self.entry);
     }
 }

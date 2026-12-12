@@ -118,16 +118,32 @@ impl Lower<'_> {
         self.abort(message);
         self.label(&yes);
     }
+    /// An operation's value under its mode, given whether its exact result
+    /// `fits` (an `i1`): a checked one aborts with `message` unless it does,
+    /// and a flag is the `bool` whether it does not.
+    fn overflow(&mut self, mode: Overflow, value: String, fits: &str, message: usize) -> String {
+        match mode {
+            Overflow::Flag => {
+                let overflowed = self.expr(format!("xor i1 {fits}, true"));
+                self.expr(format!("zext i1 {overflowed} to i8"))
+            }
+            Overflow::Checked => {
+                self.require(fits, message);
+                value
+            }
+            Overflow::Proved | Overflow::Wrapping => value,
+        }
+    }
     fn index(&mut self, i: Index) -> String {
         match i {
             Index::Literal(n) => n.to_string(),
             Index::Local(l) | Index::Deref(l) => {
                 let place = if matches!(i, Index::Deref(_)) {
-                    Place::Deref(l)
+                    Place::local(l).deref()
                 } else {
-                    Place::Local(l)
+                    Place::local(l)
                 };
-                let (address, ty) = self.place(place);
+                let (address, ty) = self.place(&place);
                 let v = self.load(&address, ty);
                 if self.p.types[v.ty.0] == Type::U32 {
                     self.expr(format!("zext i32 {} to i64", v.v))
@@ -154,47 +170,37 @@ impl Lower<'_> {
             t,
         )
     }
-    fn place(&mut self, p: Place) -> (String, TypeId) {
-        match p {
-            Place::Static(i) => (format!("@pv_s{i}"), self.p.statics[i].ty),
-            Place::StaticElement(i, x) => {
-                self.element(&format!("@pv_s{i}"), self.p.statics[i].ty, x)
-            }
-            Place::Local(l) => (self.locals[l.0].clone(), self.f.locals[l.0].ty),
-            Place::Deref(l) => {
-                let v = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
-                let Type::Pointer(t) = self.p.types[v.ty.0] else {
-                    unreachable!()
-                };
-                (v.v, t)
-            }
-            Place::DerefElement(l, i) => {
-                let (base, element) = self.place(Place::Deref(l));
-                self.element(&base, element, i)
-            }
-            Place::Field(l, i) | Place::DerefField(l, i) => {
-                let root = if matches!(p, Place::DerefField(..)) {
-                    Place::Deref(l)
-                } else {
-                    Place::Local(l)
-                };
-                let (base, t) = self.place(root);
-                let Type::Struct(s) = self.p.types[t.0] else {
-                    unreachable!()
-                };
-                (
-                    self.offset(&base, self.layouts[t.0].fields[i]),
-                    self.p.structs[s].fields[i].ty,
-                )
-            }
-            Place::Element(l, i) => {
-                self.element(&self.locals[l.0].clone(), self.f.locals[l.0].ty, i)
-            }
+    /// The address of a place and its type.
+    fn place(&mut self, p: &Place) -> (String, TypeId) {
+        let (mut base, mut ty) = match p.root {
+            Root::Static(i) => (format!("@pv_s{i}"), self.p.statics[i].ty),
+            Root::Local(l) => (self.locals[l.0].clone(), self.f.locals[l.0].ty),
+        };
+        for &proj in &p.path {
+            (base, ty) = match proj {
+                Proj::Deref => {
+                    let v = self.load(&base, ty);
+                    let Type::Pointer(t) = self.p.types[v.ty.0] else {
+                        unreachable!()
+                    };
+                    (v.v, t)
+                }
+                Proj::Element(i) => self.element(&base, ty, i),
+                Proj::Field(i) => (
+                    self.offset(&base, self.layouts[ty.0].fields[i]),
+                    self.p.project(ty, proj).unwrap(),
+                ),
+                Proj::Payload { variant, field } => (
+                    self.offset(&base, self.layouts[ty.0].variants[variant][field]),
+                    self.p.project(ty, proj).unwrap(),
+                ),
+            };
         }
+        (base, ty)
     }
-    fn operand(&mut self, o: Operand) -> Val {
-        match o {
-            Operand::Read(p) => {
+    fn operand(&mut self, o: &Operand) -> Val {
+        match *o {
+            Operand::Read(ref p) => {
                 let (p, t) = self.place(p);
                 self.load(&p, t)
             }
@@ -226,6 +232,14 @@ impl Lower<'_> {
                 ty: self.type_id(Type::Unit),
                 v: "null".into(),
             },
+            Operand::SizeOf(t) => Val {
+                ty: self.type_id(self.p.usize_type()),
+                v: self.layouts[t.0].size.to_string(),
+            },
+            Operand::AlignOf(t) => Val {
+                ty: self.type_id(self.p.usize_type()),
+                v: self.layouts[t.0].align.to_string(),
+            },
             Operand::Function(id) => {
                 let f = &self.p.functions[id];
                 Val {
@@ -244,9 +258,9 @@ impl Lower<'_> {
     fn args(&mut self, args: &[Arg]) -> Vec<Val> {
         args.iter()
             .map(|a| match a {
-                Arg::Value(o) => self.operand(*o),
+                Arg::Value(o) => self.operand(o),
                 Arg::Shared(p) | Arg::Mutable(p) => {
-                    let (v, ty) = self.place(*p);
+                    let (v, ty) = self.place(p);
                     Val { ty, v }
                 }
             })
@@ -341,17 +355,57 @@ impl Lower<'_> {
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
         match v {
-            Value::Use(o) => self.operand(*o),
+            Value::Use(o) => self.operand(o),
             Value::CharConversion(o) | Value::FloatBitConversion(o) => Val {
                 ty: expected,
-                v: self.operand(*o).v,
+                v: self.operand(o).v,
             },
             Value::PointerCast(o, t) => Val {
                 ty: *t,
-                v: self.operand(*o).v,
+                v: self.operand(o).v,
             },
+            Value::Slot(size, align) => {
+                let size = self.operand(size).v;
+                let align = self.operand(align).v;
+                let top = self.expr("load i64, ptr @pv_slot_top, align 8");
+                let mask = self.expr(format!("sub i64 0, {align}"));
+                let bump = self.expr(format!("add i64 {top}, {align}"));
+                let bump = self.expr(format!("sub i64 {bump}, 1"));
+                let at = self.expr(format!("and i64 {bump}, {mask}"));
+                let bytes = proverb_erase::SLOT_STACK_BYTES;
+                let big = self.expr(format!(
+                    "icmp ugt i64 {align}, {}",
+                    proverb_erase::SLOT_ALIGN
+                ));
+                let past = self.expr(format!("icmp ugt i64 {at}, {bytes}"));
+                let room = self.expr(format!("sub i64 {bytes}, {at}"));
+                let over = self.expr(format!("icmp ugt i64 {size}, {room}"));
+                let bad = self.expr(format!("or i1 {big}, {past}"));
+                let bad = self.expr(format!("or i1 {bad}, {over}"));
+                let ok = self.expr(format!("xor i1 {bad}, true"));
+                self.require(&ok, 14);
+                let end = self.expr(format!("add i64 {at}, {size}"));
+                self.ins(format!("store i64 {end}, ptr @pv_slot_top, align 8"));
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("getelementptr i8, ptr @pv_slot_base, i64 {at}")),
+                }
+            }
+            Value::SlotMark => Val {
+                // the host's `usize`: this backend builds for the host
+                ty: self.type_id(self.p.usize_type()),
+                v: self.expr("load i64, ptr @pv_slot_top, align 8"),
+            },
+            Value::Offset(base, bytes) => {
+                let base = self.operand(base).v;
+                let bytes = self.operand(bytes).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("getelementptr i8, ptr {base}, i64 {bytes}")),
+                }
+            }
             Value::Address(p) => {
-                let (v, t) = self.place(*p);
+                let (v, t) = self.place(p);
                 Val {
                     ty: self.type_id(Type::Pointer(t)),
                     v,
@@ -375,7 +429,7 @@ impl Lower<'_> {
                 )
             }
             Value::CallPtr(o, args) => {
-                let p = self.operand(*o);
+                let p = self.operand(o);
                 let Type::FnPtr(ps, t) = &self.p.types[p.ty.0] else {
                     unreachable!()
                 };
@@ -384,9 +438,9 @@ impl Lower<'_> {
                 let args = self.args(args);
                 self.call(&p.v, &abi, t, &args)
             }
-            Value::Prim(op, a, b) => {
-                let a = self.operand(*a);
-                let b = self.operand(*b);
+            Value::Prim(op, mode, a, b) => {
+                let a = self.operand(a);
+                let b = self.operand(b);
                 let ty = scalar(self.p, a.ty).unwrap();
                 let signed = matches!(self.p.types[a.ty.0], Type::Integer { signed: true, .. });
                 let bits = match self.p.types[a.ty.0] {
@@ -401,61 +455,224 @@ impl Lower<'_> {
                             Op::Sub => ("sub", 1),
                             _ => ("mul", 2),
                         };
-                        let pair = self.expr(format!("call {{ {ty}, i1 }} @llvm.{sign}{inst}.with.overflow.{ty}({ty} {}, {ty} {})", a.v, b.v));
-                        let overflow = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
-                        let fits = self.expr(format!("xor i1 {overflow}, true"));
-                        self.require(&fits, error);
-                        self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"))
+                        match mode {
+                            Overflow::Checked | Overflow::Flag => {
+                                let pair = self.expr(format!("call {{ {ty}, i1 }} @llvm.{sign}{inst}.with.overflow.{ty}({ty} {}, {ty} {})", a.v, b.v));
+                                let overflow =
+                                    self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
+                                let fits = self.expr(format!("xor i1 {overflow}, true"));
+                                let value =
+                                    self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"));
+                                self.overflow(*mode, value, &fits, error)
+                            }
+                            // Proved: Core showed the result fits, which is
+                            // what `nsw`/`nuw` promise the optimizer.
+                            Overflow::Proved => {
+                                let flag = if signed { "nsw" } else { "nuw" };
+                                self.expr(format!("{inst} {flag} {ty} {}, {}", a.v, b.v))
+                            }
+                            Overflow::Wrapping => {
+                                self.expr(format!("{inst} {ty} {}, {}", a.v, b.v))
+                            }
+                        }
                     }
                     Op::Div | Op::Mod => {
-                        let valid = self.expr(format!("icmp ne {ty} {}, 0", b.v));
-                        self.require(&valid, 8);
-                        if signed {
-                            let min = IntegerValue::signed_min(bits);
-                            let x = self.expr(format!("icmp ne {ty} {}, {min}", a.v));
-                            let y = self.expr(format!("icmp ne {ty} {}, -1", b.v));
-                            let valid = self.expr(format!("or i1 {x}, {y}"));
-                            self.require(&valid, 9);
+                        // A zero divisor aborts unless proved absent;
+                        // `MIN / -1` aborts when checked and is `MIN` when
+                        // wrapping; `MIN % -1` is 0. The instruction is
+                        // never given `MIN / -1`, which LLVM leaves undefined.
+                        if *mode != Overflow::Proved {
+                            let valid = self.expr(format!("icmp ne {ty} {}, 0", b.v));
+                            self.require(&valid, 8);
                         }
                         let inst = if *op == Op::Div { "div" } else { "rem" };
-                        self.expr(format!("{sign}{inst} {ty} {}, {}", a.v, b.v))
+                        if signed {
+                            let min = IntegerValue::signed_min(bits);
+                            let is_min = self.expr(format!("icmp eq {ty} {}, {min}", a.v));
+                            let minus_one = self.expr(format!("icmp eq {ty} {}, -1", b.v));
+                            if *op == Op::Div && *mode == Overflow::Checked {
+                                let overflow = self.expr(format!("and i1 {is_min}, {minus_one}"));
+                                let valid = self.expr(format!("xor i1 {overflow}, true"));
+                                self.require(&valid, 9);
+                            }
+                            let divisor =
+                                self.expr(format!("select i1 {minus_one}, {ty} 1, {ty} {}", b.v));
+                            let r = self.expr(format!("s{inst} {ty} {}, {divisor}", a.v));
+                            if *op == Op::Div {
+                                let negated = self.expr(format!("sub {ty} 0, {}", a.v));
+                                self.expr(format!(
+                                    "select i1 {minus_one}, {ty} {negated}, {ty} {r}"
+                                ))
+                            } else {
+                                r
+                            }
+                        } else {
+                            self.expr(format!("u{inst} {ty} {}, {}", a.v, b.v))
+                        }
                     }
-                    Op::Shl | Op::Shr | Op::BitAnd | Op::BitOr | Op::BitXor => {
+                    // A shift by a count of any integer type
+                    // (issues/ir-primitive-modes.md): `>>` is floor division
+                    // by `2^n`; wrapping and proved `<<` give `a * 2^n`
+                    // modulo `2^bits`; checked `<<` aborts unless it fits; a
+                    // negative count aborts. LLVM's shift is poison at a
+                    // count of at least `bits`, so such a count becomes 0 and
+                    // its result is chosen apart.
+                    Op::Shl | Op::Shr => {
+                        let cty = scalar(self.p, b.ty).unwrap();
+                        if matches!(self.p.types[b.ty.0], Type::Integer { signed: true, .. }) {
+                            let nonnegative = self.expr(format!("icmp sge {cty} {}, 0", b.v));
+                            self.require(&nonnegative, 13);
+                        }
+                        let n = if cty == "i64" {
+                            b.v.clone()
+                        } else {
+                            self.expr(format!("zext {cty} {} to i64", b.v))
+                        };
+                        let big = self.expr(format!("icmp uge i64 {n}, {bits}"));
+                        let clamped = self.expr(format!("select i1 {big}, i64 0, i64 {n}"));
+                        let count = match bits {
+                            64 => clamped,
+                            128 => self.expr(format!("zext i64 {clamped} to {ty}")),
+                            _ => self.expr(format!("trunc i64 {clamped} to {ty}")),
+                        };
+                        let right = if signed { "ashr" } else { "lshr" };
+                        if *op == Op::Shr {
+                            let r = self.expr(format!("{right} {ty} {}, {count}", a.v));
+                            let fill = if signed {
+                                self.expr(format!("ashr {ty} {}, {}", a.v, bits - 1))
+                            } else {
+                                "0".to_string()
+                            };
+                            self.expr(format!("select i1 {big}, {ty} {fill}, {ty} {r}"))
+                        } else {
+                            let r = self.expr(format!("shl {ty} {}, {count}", a.v));
+                            let value = self.expr(format!("select i1 {big}, {ty} 0, {ty} {r}"));
+                            if matches!(mode, Overflow::Checked | Overflow::Flag) {
+                                let back = self.expr(format!("{right} {ty} {r}, {count}"));
+                                let exact = self.expr(format!("icmp eq {ty} {back}, {}", a.v));
+                                let small = self.expr(format!("xor i1 {big}, true"));
+                                let kept = self.expr(format!("and i1 {small}, {exact}"));
+                                let zero = self.expr(format!("icmp eq {ty} {}, 0", a.v));
+                                let fits = self.expr(format!("or i1 {zero}, {kept}"));
+                                self.overflow(*mode, value, &fits, 12)
+                            } else {
+                                value
+                            }
+                        }
+                    }
+                    Op::BitAnd | Op::BitOr | Op::BitXor => {
                         let inst = match op {
-                            Op::Shl => "shl",
-                            Op::Shr if signed => "ashr",
-                            Op::Shr => "lshr",
                             Op::BitAnd => "and",
                             Op::BitOr => "or",
-                            Op::BitXor => "xor",
-                            _ => unreachable!(),
+                            _ => "xor",
                         };
-                        let count = if matches!(op, Op::Shl | Op::Shr) && bits != 32 {
-                            self.expr(format!(
-                                "{} i32 {} to {ty}",
-                                if bits < 32 { "trunc" } else { "zext" },
-                                b.v
-                            ))
-                        } else {
-                            b.v.clone()
-                        };
-                        self.expr(format!("{inst} {ty} {}, {count}", a.v))
+                        self.expr(format!("{inst} {ty} {}, {}", a.v, b.v))
                     }
-                    Op::Eq | Op::Lt | Op::Ne => {
-                        let op = match op {
-                            Op::Eq => "eq",
-                            Op::Lt if signed => "slt",
-                            Op::Lt => "ult",
-                            _ => "ne",
+                    Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                        let op = match (op, signed) {
+                            (Op::Eq, _) => "eq",
+                            (Op::Ne, _) => "ne",
+                            (Op::Lt, true) => "slt",
+                            (Op::Lt, false) => "ult",
+                            (Op::Le, true) => "sle",
+                            (Op::Le, false) => "ule",
+                            (Op::Gt, true) => "sgt",
+                            (Op::Gt, false) => "ugt",
+                            (_, true) => "sge",
+                            (_, false) => "uge",
                         };
-                        let bit = self.expr(format!(
-                            "icmp {op} {} {}, {}",
-                            scalar(self.p, a.ty).unwrap(),
-                            a.v,
-                            b.v
-                        ));
+                        let bit = self.expr(format!("icmp {op} {ty} {}, {}", a.v, b.v));
                         self.expr(format!("zext i1 {bit} to i8"))
                     }
+                };
+                Val { ty: expected, v }
+            }
+            Value::Count(op, o) => {
+                let x = self.operand(o);
+                let ty = scalar(self.p, x.ty).unwrap();
+                let n = match op {
+                    CountOp::Ones => self.expr(format!("call {ty} @llvm.ctpop.{ty}({ty} {})", x.v)),
+                    CountOp::LeadingZeros => {
+                        self.expr(format!("call {ty} @llvm.ctlz.{ty}({ty} {}, i1 false)", x.v))
+                    }
+                    CountOp::TrailingZeros => {
+                        self.expr(format!("call {ty} @llvm.cttz.{ty}({ty} {}, i1 false)", x.v))
+                    }
+                };
+                // The count, at most 128, as a `u32`.
+                let v = match ty.as_str() {
+                    "i32" => n,
+                    "i8" | "i16" => self.expr(format!("zext {ty} {n} to i32")),
+                    _ => self.expr(format!("trunc {ty} {n} to i32")),
+                };
+                Val { ty: expected, v }
+            }
+            Value::Not(o) => {
+                let x = self.operand(o);
+                let ty = scalar(self.p, x.ty).unwrap();
+                let v = if self.p.types[x.ty.0] == Type::Bool {
+                    self.expr(format!("xor i8 {}, 1", x.v))
+                } else {
+                    self.expr(format!("xor {ty} {}, -1", x.v))
+                };
+                Val { ty: expected, v }
+            }
+            Value::Neg(mode, o) => {
+                let x = self.operand(o);
+                let ty = scalar(self.p, x.ty).unwrap();
+                let v = match mode {
+                    Overflow::Checked | Overflow::Flag => {
+                        let pair = self.expr(format!(
+                            "call {{ {ty}, i1 }} @llvm.ssub.with.overflow.{ty}({ty} 0, {ty} {})",
+                            x.v
+                        ));
+                        let overflow = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 1"));
+                        let fits = self.expr(format!("xor i1 {overflow}, true"));
+                        let value = self.expr(format!("extractvalue {{ {ty}, i1 }} {pair}, 0"));
+                        self.overflow(*mode, value, &fits, 10)
+                    }
+                    Overflow::Proved => self.expr(format!("sub nsw {ty} 0, {}", x.v)),
+                    Overflow::Wrapping => self.expr(format!("sub {ty} 0, {}", x.v)),
+                };
+                Val { ty: expected, v }
+            }
+            Value::Convert(mode, o, to) => {
+                let x = self.operand(o);
+                let shape = |t: &Type| match *t {
+                    Type::U32 => (32, false),
+                    Type::Integer { bits, signed } => (bits, signed),
+                    _ => unreachable!("verified conversion"),
+                };
+                let (fb, fs) = shape(&self.p.types[x.ty.0]);
+                let (tb, ts) = shape(&self.p.types[to.0]);
+                let (from, target) = (format!("i{fb}"), format!("i{tb}"));
+                let v = if tb == fb {
+                    x.v.clone()
+                } else if tb < fb {
+                    self.expr(format!("trunc {from} {} to {target}", x.v))
+                } else {
+                    let ext = if fs { "sext" } else { "zext" };
+                    self.expr(format!("{ext} {from} {} to {target}", x.v))
+                };
+                let v = if matches!(mode, Overflow::Checked | Overflow::Flag) {
+                    // Compare in a type wide enough for both ranges.
+                    let wide = format!("i{}", fb.max(tb) + 1);
+                    let ext = if fs { "sext" } else { "zext" };
+                    let w = self.expr(format!("{ext} {from} {} to {wide}", x.v));
+                    // The target's range, written out: at 128 bits it is
+                    // past `i128`.
+                    let (lo, hi): (String, String) = if ts {
+                        let half = 1u128 << (tb - 1);
+                        (format!("-{half}"), (half - 1).to_string())
+                    } else {
+                        ("0".into(), (u128::MAX >> (128 - tb)).to_string())
+                    };
+                    let ge = self.expr(format!("icmp sge {wide} {w}, {lo}"));
+                    let le = self.expr(format!("icmp sle {wide} {w}, {hi}"));
+                    let fits = self.expr(format!("and i1 {ge}, {le}"));
+                    self.overflow(*mode, v, &fits, 11)
+                } else {
+                    v
                 };
                 Val { ty: expected, v }
             }
@@ -466,7 +683,7 @@ impl Lower<'_> {
                     self.ins(format!("store i32 {tag}, ptr {ptr}, align 4"));
                 }
                 for (i, o) in os.iter().enumerate() {
-                    let x = self.operand(*o);
+                    let x = self.operand(o);
                     let offset = match v {
                         Value::Struct(..) => self.layouts[expected.0].fields[i],
                         Value::Enum(_, tag, _) => self.layouts[expected.0].variants[*tag][i],
@@ -487,7 +704,7 @@ impl Lower<'_> {
                 let ptr = self.stack(expected);
                 let stride = self.layouts[t.0].size;
                 if stride != 0 {
-                    let elem = self.operand(*o);
+                    let elem = self.operand(o);
                     self.store(&ptr, &elem);
                     let mut filled = 1;
                     while filled < count {
@@ -506,7 +723,7 @@ impl Lower<'_> {
                 }
             }
             Value::Range(place, lo, hi) => {
-                let (ptr, ty) = self.place(*place);
+                let (ptr, ty) = self.place(place);
                 let (base, _) = self.element(&ptr, ty, *lo);
                 let a = self.index(*lo);
                 let b = self.index(*hi);
@@ -522,7 +739,7 @@ impl Lower<'_> {
                 }
             }
             Value::Len(p, bits) => {
-                let (address, ty) = self.place(*p);
+                let (address, ty) = self.place(p);
                 let v = match self.p.types[ty.0] {
                     Type::Array(_, n) => n.to_string(),
                     Type::Slice(_) => {
@@ -543,6 +760,19 @@ impl Lower<'_> {
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
+            Stmt::SlotRelease(mark) => {
+                let mark = self.operand(&mark).v;
+                self.ins(format!("store i64 {mark}, ptr @pv_slot_top, align 8"));
+            }
+            Stmt::CopyBytes(dst, src, n) => {
+                let dst = self.operand(&dst).v;
+                let src = self.operand(&src).v;
+                let n = self.operand(&n).v;
+                // The ranges never overlap; memmove is the declared form.
+                self.ins(format!(
+                    "call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {n}, i1 false)"
+                ));
+            }
             Stmt::Block(ss) => {
                 for s in ss {
                     if !self.stmt(s) {
@@ -551,13 +781,13 @@ impl Lower<'_> {
                 }
             }
             Stmt::Assign(p, v) => {
-                let (_, t) = self.place(p);
+                let (_, t) = self.place(&p);
                 let v = self.value(&v, t);
-                let (ptr, _) = self.place(p);
+                let (ptr, _) = self.place(&p);
                 self.store(&ptr, &v);
             }
             Stmt::If(o, a, b) => {
-                let o = self.operand(o);
+                let o = self.operand(&o);
                 let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));
                 let yes = self.id();
                 let no = self.id();
@@ -582,7 +812,7 @@ impl Lower<'_> {
             | Stmt::CasePlace(_, arms)
             | Stmt::CaseMove(_, arms)
             | Stmt::CaseShared(_, arms) => {
-                let (saved, ty) = match self.f.statements[id.0] {
+                let (saved, ty) = match &self.f.statements[id.0] {
                     Stmt::Case(o, _) => {
                         let value = self.operand(o);
                         let slot = self.stack(value.ty);
@@ -669,7 +899,7 @@ impl Lower<'_> {
                 return false;
             }
             Stmt::Return(o) => {
-                let v = self.operand(o);
+                let v = self.operand(&o);
                 self.return_(v);
                 return false;
             }
@@ -683,13 +913,13 @@ impl Lower<'_> {
             }
             Stmt::End(_) => (),
             Stmt::Assert(o) => {
-                let o = self.operand(o);
+                let o = self.operand(&o);
                 let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));
                 self.require(&bit, 3);
             }
             Stmt::Store(l, o) => {
                 let p = self.load(&self.locals[l.0].clone(), self.f.locals[l.0].ty);
-                let v = self.operand(o);
+                let v = self.operand(&o);
                 self.store(&p.v, &v);
             }
         }

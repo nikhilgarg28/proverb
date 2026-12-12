@@ -1,0 +1,16 @@
+{
+  "question": "Is a fact about trait values' models that does not follow from equal snapshots rejected, since the kernel knows nothing else of its opaque type?",
+  "spec": [
+    "core.any.kernel",
+    "gen.any.model"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nfn same(a: &AnyShow, b: &AnyShow)\n    gives(@(model(a) === model(b)))\n{}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

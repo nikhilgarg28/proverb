@@ -1,0 +1,20 @@
+use std::perm::{Asset, Charter, Deed};
+
+// a deed's indices are logical code: its asset, then its stake
+fn keep<R: ?Discard + Charter, key: Asset<R>, value: R>(
+    input: Deed<R>(key, value)
+) -> Deed<R>(key, value) {
+    input
+}
+
+fn swapped<R: ?Discard + Charter, key: Asset<R>, value: R>(
+    input: Deed<R>(value, key)
+) -> u32 {
+    0
+}
+
+fn numbered<R: ?Discard + Charter, value: R>(
+    input: Deed<R>(0, value)
+) -> u32 {
+    0
+}

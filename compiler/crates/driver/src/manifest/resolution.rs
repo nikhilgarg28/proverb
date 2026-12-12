@@ -259,16 +259,30 @@ impl Resolution {
         };
         let workspace_path = workspace_path.as_deref();
         let root_manifest = workspace_path.unwrap_or(&entry);
+        // Local paths are recorded relative to the root manifest's
+        // directory. The lock and caches live there too, except for a
+        // single-file package, which keeps them in the per-user cache.
         let lock_root = root_manifest
             .parent()
             .expect("root manifest has a directory");
+        let state_root = if super::is_script(root_manifest) {
+            if options.toolchain.is_some() {
+                return Err(bad(
+                    root_manifest,
+                    "a single-file package has no workspace toolchain file; make it a package to pin a toolchain",
+                ));
+            }
+            super::state_root(root_manifest)?
+        } else {
+            lock_root.to_path_buf()
+        };
         let toolchain = options
             .toolchain
             .as_deref()
             .map(|name| Toolchain::load(lock_root, name, options))
             .transpose()?;
-        let cache_root = lock_root.join("target").join("proverb-cache");
-        let lock = Lock::read(lock_root, &cache_root, options.locked)?;
+        let cache_root = state_root.join("target").join("proverb-cache");
+        let lock = Lock::read(&state_root, &cache_root, options.locked)?;
         let workspace_data;
         let root_data = if root_manifest == entry {
             &manifest
@@ -447,18 +461,26 @@ impl Resolution {
                 ));
             }
         }
-        Ok(requests
+        requests
             .into_iter()
             .map(|(path, features)| {
                 let mut config = options.clone();
                 config.manifest = Some(path.clone());
-                config.paths = vec![path.parent().expect("manifest has directory").to_path_buf()];
+                if super::is_script(path) {
+                    // A script's artifact is named for its file and kept
+                    // in its cache directory, not beside it.
+                    config.paths = vec![path.clone()];
+                    config.output_root = Some(super::target_root(path)?);
+                } else {
+                    config.paths =
+                        vec![path.parent().expect("manifest has directory").to_path_buf()];
+                }
                 config.packages.clear();
                 config.workspace = false;
                 config.features = features;
-                config
+                Ok(config)
             })
-            .collect())
+            .collect()
     }
 
     fn named_member<'a>(

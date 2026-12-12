@@ -1,0 +1,17 @@
+{
+  "question": "May a gate on a field be supplied through cfg_attr?",
+  "spec": [
+    "cfg.placement",
+    "cfg.helpers"
+  ],
+  "rfc": "0050",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
+    "app/src/lib.prvb": "pub struct Stats {\n    count: u32,\n    #[cfg_attr(debug_assertions, cfg(unix))]\n    calls: u32,\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "configuration cannot change a signature"
+  }
+}

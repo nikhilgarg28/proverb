@@ -1,0 +1,12 @@
+//~ question: Does a hole prove the equation between an application and its written unfolding?
+//~ spec: logic.unfold.scope
+//~ rfc: 0046
+
+logic fn next(n: Nat) -> Nat { n + 1 }
+
+logic fn law(n: Nat) -> @(next(n) === unfold!(next(n))) { _ }
+
+logic fn used(n: Nat) -> @(next(n) > n) {
+    let e = prove!(next(n) === unfold!(next(n)));   // e: next(n) === n + 1
+    _
+}

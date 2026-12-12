@@ -9,6 +9,7 @@ namespace Reference.Types
 open Reference
 
 private def bound (f : SFile) (n : Nat) (name : String) (negative : Bool := false) : Bool :=
+  if name == "Logical" && !negative && f.isPermRecord n then true else
   match f.child n "Bounds" with
   | none => false
   | some b => (f.nodes b).any fun bd =>

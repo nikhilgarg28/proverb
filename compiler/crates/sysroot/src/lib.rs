@@ -1,0 +1,241 @@
+//! The toolchain's checked standard library (`core.syntax.decls`).
+//!
+//! The standard library is elaborated and checked once and stored without
+//! its proofs: its bodies keep only what erasure reads, and each proof
+//! among its definitions only its statement (`Program::stored_library`).
+//! A chapter 13 build loads it, admits its definitions without checking
+//! them again and checks only its own declarations against it, so no build
+//! checks the standard library again. Beside it the library keeps
+//! elaboration's view of its declarations, which a build extends with its
+//! own instead of building it again from the library's source.
+//!
+//! A stored library is filed under [`STAMP`], a digest of everything that
+//! can change it: the library's source and the compiler crates that make
+//! it (see `build.rs`). [`ensure`] loads the library stored under this
+//! compiler's stamp, or makes and stores it when there is none, so a
+//! rebuilt compiler finds its library without a separate step, and a
+//! rebuild that leaves those crates alone (code generation, the driver)
+//! keeps it.
+//!
+//! The libraries live in one directory: `PROVERB_SYSROOT` if set, else
+//! `proverb-sysroot` beside the running executable. A test executable
+//! (in `deps/`) uses the one beside the compiler of the same profile, so
+//! tests and the `proverb` they run share one library.
+
+use proverb_core::chapter13 as c;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// The digest of the library's source and of the compiler crates that make
+/// it, computed when this crate is built.
+pub const STAMP: [u8; 32] = include!(concat!(env!("OUT_DIR"), "/stamp.rs"));
+
+/// The pointer widths with a library. 32-bit targets wait on a standard
+/// library coverage list of their own.
+pub const WIDTHS: [u32; 1] = [64];
+
+/// What a stored file starts with, before the stamp.
+const MAGIC: &[u8; 8] = b"prvbstd1";
+
+/// The checked standard library for one pointer width.
+#[derive(Serialize, Deserialize)]
+pub struct Library {
+    /// The library's Core program, checked, stored without its proofs.
+    pub program: c::Program,
+    /// Elaboration's view of the library's declarations.
+    pub env: proverb_elab::from_typed::Env,
+}
+
+impl Library {
+    /// The names of the library's functions, whose bodies are checked
+    /// already, and of its logical definitions, admitted without checking.
+    pub fn checked_fns(&self) -> std::collections::HashSet<String> {
+        self.program
+            .fns
+            .iter()
+            .map(|(n, _)| n.clone())
+            .chain(self.program.erased_fns.iter().map(|(n, _)| n.clone()))
+            .chain(self.program.definitions.iter().map(|d| d.name.clone()))
+            .collect()
+    }
+}
+
+/// The standard library resolved and its signatures collected, for a
+/// target: the fixed prefix every program's resolution and type checking
+/// start from (`proverb_resolve::resolve_beside`,
+/// `proverb_types::check_beside_prefix`). Built once per process and
+/// target; building it costs about as little as loading it would, so it is
+/// not stored.
+pub struct Prefix {
+    pub resolved: proverb_resolve::StdPrefix,
+    pub types: proverb_types::TypesPrefix,
+}
+
+/// The [`Prefix`] for `target`, built on first use in this process, of
+/// the library as packages without manifests load it
+/// (`proverb_resolve::resolve_beside`).
+pub fn prefix(target: proverb_target::Target) -> Arc<Prefix> {
+    built(target, false)
+}
+
+/// The [`Prefix`] for `target` of the library as packages with manifests
+/// load it (`proverb_resolve::resolve_organized_beside`).
+pub fn organized_prefix(target: proverb_target::Target) -> Arc<Prefix> {
+    built(target, true)
+}
+
+fn built(target: proverb_target::Target, organized: bool) -> Arc<Prefix> {
+    type Built = std::collections::HashMap<(proverb_target::Target, bool), Arc<Prefix>>;
+    static BUILT: OnceLock<Mutex<Built>> = OnceLock::new();
+    let built = BUILT.get_or_init(Default::default);
+    let mut built = built.lock().unwrap_or_else(|p| p.into_inner());
+    built
+        .entry((target, organized))
+        .or_insert_with(|| {
+            let resolved = if organized {
+                proverb_resolve::StdPrefix::organized(target, 0)
+            } else {
+                proverb_resolve::StdPrefix::new(target, 0)
+            };
+            let types = proverb_types::TypesPrefix::new(&resolved, 0);
+            Arc::new(Prefix { resolved, types })
+        })
+        .clone()
+}
+
+/// Where the libraries are kept.
+pub fn dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("PROVERB_SYSROOT") {
+        return Some(PathBuf::from(d));
+    }
+    let exe = std::env::current_exe().ok()?;
+    let mut beside = exe.parent()?;
+    // a test executable: the compiler of its profile is one level up
+    if beside.file_name().is_some_and(|n| n == "deps") {
+        beside = beside.parent()?;
+    }
+    Some(beside.join("proverb-sysroot"))
+}
+
+fn file(dir: &Path, width: u32) -> PathBuf {
+    dir.join(format!("std-{width}.core"))
+}
+
+/// The library for pointers of `width` bits: the one stored under
+/// [`STAMP`], made and stored first if there is none. Loaded once per
+/// process. If it cannot be stored (a read-only toolchain directory), it
+/// is made and used anyway, and `warn` is told why.
+pub fn ensure(width: u32, warn: &mut dyn FnMut(String)) -> Result<Arc<Library>, String> {
+    static LOADED: OnceLock<Mutex<BTreeMap<u32, Arc<Library>>>> = OnceLock::new();
+    let loaded = LOADED.get_or_init(Default::default);
+    // one width at a time: two threads never make the same library
+    let mut loaded = loaded.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(library) = loaded.get(&width) {
+        return Ok(library.clone());
+    }
+    let dir = dir().ok_or("the toolchain directory cannot be found")?;
+    let library = Arc::new(load_or_make(&dir, width, warn)?);
+    loaded.insert(width, library.clone());
+    Ok(library)
+}
+
+fn load_or_make(dir: &Path, width: u32, warn: &mut dyn FnMut(String)) -> Result<Library, String> {
+    let path = file(dir, width);
+    if let Some(library) = load(&path) {
+        return Ok(library);
+    }
+    // Another process may be making it: wait for it rather than make it
+    // twice. Without a lock (no directory) every process makes its own.
+    let lock = std::fs::create_dir_all(dir)
+        .and_then(|()| File::create(dir.join(format!("std-{width}.lock"))))
+        .and_then(|f| f.lock().map(|()| f));
+    if lock.is_ok()
+        && let Some(library) = load(&path)
+    {
+        return Ok(library);
+    }
+    let library = make(width)?;
+    if let Err(e) = store(&path, &library) {
+        warn(format!(
+            "the standard library is checked but cannot be stored at {}: {e}",
+            path.display()
+        ));
+    }
+    drop(lock);
+    Ok(library)
+}
+
+/// Elaborate and check the standard library this compiler carries.
+pub fn make(width: u32) -> Result<Library, String> {
+    if !WIDTHS.contains(&width) {
+        return Err(format!(
+            "the standard library is not yet available for {width}-bit targets"
+        ));
+    }
+    let resolved =
+        proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+    let checked = proverb_types::check_with_locals(&resolved, 1);
+    if resolved.errors() > 0 || checked.errors() > 0 {
+        return Err("the standard library does not resolve and type check".into());
+    }
+    // checked here, so stored without its proofs (only erasure reads a
+    // library body again)
+    let program =
+        proverb_elab::from_source::std_library(&resolved, &checked, width)?.stored_library()?;
+    let env = proverb_elab::from_source::std_env(&resolved, &checked, width)?;
+    Ok(Library { program, env })
+}
+
+/// Make the library and store it under this compiler's stamp, replacing
+/// any stored one.
+pub fn rebuild(width: u32) -> Result<(PathBuf, u64), String> {
+    let dir = dir().ok_or("the toolchain directory cannot be found")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let library = make(width)?;
+    let path = file(&dir, width);
+    let size = store(&path, &library).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((path, size))
+}
+
+/// Written whole, then moved in place, so no reader sees half a library.
+fn store(path: &Path, library: &Library) -> std::io::Result<u64> {
+    let mut bytes = Vec::with_capacity(1 << 24);
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&STAMP);
+    // field names kept: the library skips empty fields when written
+    rmp_serde::encode::write_named(&mut bytes, library).map_err(std::io::Error::other)?;
+    let part = path.with_extension(format!("part{}", std::process::id()));
+    let mut f = File::create(&part)?;
+    f.write_all(&bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&part, path)?;
+    Ok(bytes.len() as u64)
+}
+
+/// The library at `path` if it is stored under this compiler's stamp.
+fn load(path: &Path) -> Option<Library> {
+    let bytes = std::fs::read(path).ok()?;
+    let rest = bytes.strip_prefix(MAGIC)?.strip_prefix(&STAMP[..])?;
+    decode(rest)
+}
+
+/// Core terms nest deeply: the decoder's depth limit is raised to its
+/// maximum and the decoding thread gets the stack that nesting needs.
+fn decode(bytes: &[u8]) -> Option<Library> {
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn_scoped(s, || {
+                let mut de = rmp_serde::Deserializer::from_read_ref(bytes);
+                de.set_max_depth(usize::MAX);
+                Library::deserialize(&mut de).ok()
+            })
+            .ok()?
+            .join()
+            .ok()?
+    })
+}

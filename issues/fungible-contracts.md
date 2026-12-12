@@ -1,7 +1,8 @@
 # Choices for contracts: fungible entries and capabilities
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0003 on 2026-12-08, after the F23 audit and a fresh review, with every review question answered as the log says
 - **Blocks:** permission lookup in elaboration (`elab.perm-search`); the threading proposal of pull request 39, which rests on calls taking permissions from scope; the contracts of `abort`, `assert`, the integer operators and the containers in `std`; what an entry may need
 - **Rules:** `fn.contract.only`, `fn.contract.discharge`, `fn.contract.return`, `perm.find`, `perm.state.choose`, `elab.perm-search`, `mem.trusted`, `ops.using`, `perm.fungible`, `perm.fungible.builtin`, `fn.contract.fungible`, `fn.contract.determined`, `fn.contract.determined.gives`, `fn.contract.find`, `fn.contract.find.choice`, `overview.rule.signatures`, `ops.split`, `ops.abort`, `ops.assert`, `ops.int.convert`, `mem.containers.sys`, `static.mut.acquire`, `trust.import.all-trusted`, `perm.root`, `fn.entry.roots`, `ops.abort.authority`, `ops.no-test`, `ops.as.value`, `ops.assurance`, `mem.alloc.heap`, `static.mut.globals`, `trust.import.roots`
 
@@ -291,3 +292,70 @@ should supply the fraction so it still reaches the authority error.
 The migration now has one retirement and six rewrites. Their paths and
 changes are listed under Rules in RFC 0003. Submission of the draft
 leaves all decided fixtures intact.
+
+### 2026-12-08, fresh-session adversarial review
+
+A review in a separate session read the RFC, chapter 18, its examples,
+the linked issues and the accepted chapters it revises. It found three
+blockers, eight should-fix items and four nits.
+
+Fixed on the branch: the revision table names `mem.alloc.trait` (not
+`mem.alloc.interface`), adds `mem.containers` (`VecIn` spelled `Vec`),
+`ops.int.div` and the end of "no checked variants" in `ops.assert`, says
+that `abort!()` is a call of `abort` whose `&Abort` is found as any
+`needs` entry is, and drops the row for "entry obligations of the
+executable launcher", which no accepted rule defines. The entry examples
+moved to `src/main.prvb`, so `main` is the selected entry, and two
+rejected examples were added (a root listed twice, a borrowed root). Two
+fungible examples passed `&a` where `a: &T` and now pass `a`. The
+monotonicity claim is limited to the permission step. The F23 reading
+gained the missed `Vec<T>` users, the schematic `Set`/`String` users and
+the retirement of `perm-ambiguous`. Nits corrected: six rewrites, not
+four; roots are `Discard`; this review is recorded.
+
+Answered without change: `extern-cannot-request-root` cites
+`trust.abi.definition` as the rule `fn.entry.roots` defers to.
+`trust.import.roots` counts only the operation the import performs; what
+it does inside the host is part of that operation (`perm.root`).
+`perm.fungible.same.kind`'s purity branch stays untestable until purity
+is designed, as the RFC's open questions say.
+
+Put to the owner: whether a trusted import may give a root it was not
+given; whether `Abort` covers every ending other than returning from the
+entry, `exit` included; whether a generated test entry is a grant point;
+how `Termination::report` obtains `Abort`; that an operator lowers to a
+proved core primitive with the meaning of `add<Proved>`; and whether
+agreement of indices in `fn.contract.determined` is a proof obligation.
+
+### 2026-12-08, owner, answers to the review
+
+The owner agreed with the recommendations on five of the six questions:
+`Abort` covers every ending other than returning from the entry, C
+`exit` and `_exit` and an ending signal included; a generated test entry
+is a grant point as `main` is; `Termination::report` needs `&Abort`, which
+the harness passes; an operator means what its `Proved` method means but
+lowers to a proved core primitive with no dictionary and no branch; and
+agreement of indices in `fn.contract.determined` is an obligation
+discharged as a hole. The revisions of `test.permissions`,
+`test.termination` and `builtin.assert` (its fatal diagnostic is part of
+`abort`) are added to the table. Still open: whether a trusted import may
+give a root it was not given.
+
+### 2026-12-08, owner, trusted imports and roots
+
+The owner agreed that a trusted import may not give a root, or a value of
+a type that holds one, unless its `needs` block takes that root by value.
+Added as `trust.import.roots.give`, checked on the declaration, with one
+accepted and two rejected package examples. All six questions from the
+review are settled.
+
+### 2026-12-08, owner, acceptance
+
+The owner accepted RFC 0003. Before accepting, the owner agreed that the
+guarantee "does not end the process" holds up to exhausting the stack, as
+it does up to `debug`, and that further roots for the host (`Stdio`, `Fs`,
+`Net`, `Env`, `Clock`, `Random`, `Process`, `Threads` later, and a
+catch-all `Host`), with `Heap` widened to all memory from the operating
+system, follow in a separate RFC that extends `perm.root`. The decided
+examples change as the F23 audit lists when the build lands.
+

@@ -3,103 +3,135 @@
 // The methods of `i32`, a 32-bit integer (`types.primitive`). `i32` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow2, shl, shr, count_finite};
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
+use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
+    AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
+    BitAndAssign, BitOrAssign, BitXorAssign};
+use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
 
 impl i32 {
     pub const MIN: i32 = -2147483648i32;
     pub const MAX: i32 = 2147483647i32;
 
     // Arithmetic that does not abort (`ops.int.variants`).
+    #[attr(Lang { item: "intrinsic.add.wrapping.i32" })]
     pub fn wrapping_add(self, b: i32) -> (r: i32)
-        gives(@(r === ((self + b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)))
-    { .. }
+        gives(@(r === ((self + b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
     pub fn checked_add(self, b: i32) -> (r: Option<i32>)
         gives(@(match r {
             Some(v) => v === self + b,
-            None => self + b < 0 - pow2(31) || self + b >= pow2(31),
+            None => self + b < 0 - pow(2, 31) || self + b >= pow(2, 31),
         }))
     { .. }
+    #[attr(Lang { item: "intrinsic.add.overflowing.i32" })]
     pub fn overflowing_add(self, b: i32) -> (r: i32, o: bool)
-        gives(@(r === ((self + b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)
-            && (o <==> self + b < 0 - pow2(31) || self + b >= pow2(31))))
-    { .. }
+        gives(@(r === ((self + b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)
+            && (o <==> self + b < 0 - pow(2, 31) || self + b >= pow(2, 31))));
     pub fn saturating_add(self, b: i32) -> (r: i32)
-        gives(@((self + b < 0 - pow2(31) ==> r === -2147483648)
-            && (self + b >= pow2(31) ==> r === 2147483647)
-            && (0 - pow2(31) <= self + b && self + b < pow2(31) ==> r === self + b)))
+        gives(@((self + b < 0 - pow(2, 31) ==> r === -2147483648)
+            && (self + b >= pow(2, 31) ==> r === 2147483647)
+            && (0 - pow(2, 31) <= self + b && self + b < pow(2, 31) ==> r === self + b)))
     { .. }
 
+    #[attr(Lang { item: "intrinsic.sub.wrapping.i32" })]
     pub fn wrapping_sub(self, b: i32) -> (r: i32)
-        gives(@(r === ((self - b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)))
-    { .. }
+        gives(@(r === ((self - b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
     pub fn checked_sub(self, b: i32) -> (r: Option<i32>)
         gives(@(match r {
             Some(v) => v === self - b,
-            None => self - b < 0 - pow2(31) || self - b >= pow2(31),
+            None => self - b < 0 - pow(2, 31) || self - b >= pow(2, 31),
         }))
     { .. }
+    #[attr(Lang { item: "intrinsic.sub.overflowing.i32" })]
     pub fn overflowing_sub(self, b: i32) -> (r: i32, o: bool)
-        gives(@(r === ((self - b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)
-            && (o <==> self - b < 0 - pow2(31) || self - b >= pow2(31))))
-    { .. }
+        gives(@(r === ((self - b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)
+            && (o <==> self - b < 0 - pow(2, 31) || self - b >= pow(2, 31))));
     pub fn saturating_sub(self, b: i32) -> (r: i32)
-        gives(@((self - b < 0 - pow2(31) ==> r === -2147483648)
-            && (self - b >= pow2(31) ==> r === 2147483647)
-            && (0 - pow2(31) <= self - b && self - b < pow2(31) ==> r === self - b)))
+        gives(@((self - b < 0 - pow(2, 31) ==> r === -2147483648)
+            && (self - b >= pow(2, 31) ==> r === 2147483647)
+            && (0 - pow(2, 31) <= self - b && self - b < pow(2, 31) ==> r === self - b)))
     { .. }
 
+    #[attr(Lang { item: "intrinsic.mul.wrapping.i32" })]
     pub fn wrapping_mul(self, b: i32) -> (r: i32)
-        gives(@(r === ((self * b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)))
-    { .. }
+        gives(@(r === ((self * b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
     pub fn checked_mul(self, b: i32) -> (r: Option<i32>)
         gives(@(match r {
             Some(v) => v === self * b,
-            None => self * b < 0 - pow2(31) || self * b >= pow2(31),
+            None => self * b < 0 - pow(2, 31) || self * b >= pow(2, 31),
         }))
     { .. }
+    #[attr(Lang { item: "intrinsic.mul.overflowing.i32" })]
     pub fn overflowing_mul(self, b: i32) -> (r: i32, o: bool)
-        gives(@(r === ((self * b + pow2(31)) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)
-            && (o <==> self * b < 0 - pow2(31) || self * b >= pow2(31))))
-    { .. }
+        gives(@(r === ((self * b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)
+            && (o <==> self * b < 0 - pow(2, 31) || self * b >= pow(2, 31))));
     pub fn saturating_mul(self, b: i32) -> (r: i32)
-        gives(@((self * b < 0 - pow2(31) ==> r === -2147483648)
-            && (self * b >= pow2(31) ==> r === 2147483647)
-            && (0 - pow2(31) <= self * b && self * b < pow2(31) ==> r === self * b)))
+        gives(@((self * b < 0 - pow(2, 31) ==> r === -2147483648)
+            && (self * b >= pow(2, 31) ==> r === 2147483647)
+            && (0 - pow(2, 31) <= self * b && self * b < pow(2, 31) ==> r === self * b)))
+    { .. }
+
+    // Powers (`ops.int.variants`): `pow` needs the result to fit, like `*`.
+    pub fn pow(self, exp: u32) -> (r: i32)
+        needs(@(0 - pow(2, 31) <= pow_int(self, exp) && pow_int(self, exp) < pow(2, 31)))
+        gives(@(r === pow_int(self, exp)))
+    { .. }
+    pub fn wrapping_pow(self, exp: u32) -> (r: i32)
+        gives(@(r === ((pow_int(self, exp) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)))
+    { .. }
+    pub fn checked_pow(self, exp: u32) -> (r: Option<i32>)
+        gives(@(match r {
+            Some(v) => v === pow_int(self, exp),
+            None => pow_int(self, exp) < 0 - pow(2, 31) || pow_int(self, exp) >= pow(2, 31),
+        }))
+    { .. }
+    pub fn overflowing_pow(self, exp: u32) -> (r: i32, o: bool)
+        gives(@(r === ((pow_int(self, exp) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)
+            && (o <==> pow_int(self, exp) < 0 - pow(2, 31) || pow_int(self, exp) >= pow(2, 31))))
+    { .. }
+    pub fn saturating_pow(self, exp: u32) -> (r: i32)
+        gives(@((pow_int(self, exp) < 0 - pow(2, 31) ==> r === -2147483648)
+            && (pow_int(self, exp) >= pow(2, 31) ==> r === 2147483647)
+            && (0 - pow(2, 31) <= pow_int(self, exp) && pow_int(self, exp) < pow(2, 31) ==> r === pow_int(self, exp))))
     { .. }
 
     pub fn wrapping_neg(self) -> (r: i32)
-        gives(@(r === ((pow2(31) - self) % pow2(32) + pow2(32)) % pow2(32) - pow2(31)))
+        gives(@(r === ((pow(2, 31) - self) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)))
     { .. }
     pub fn checked_neg(self) -> (r: Option<i32>)
         gives(@(match r { Some(v) => v === 0 - self, None => self === -2147483648 }))
     { .. }
     pub fn overflowing_neg(self) -> (r: i32, o: bool)
-        gives(@(r === ((pow2(31) - self) % pow2(32) + pow2(32)) % pow2(32) - pow2(31) && (o <==> self === -2147483648)))
+        gives(@(r === ((pow(2, 31) - self) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) && (o <==> self === -2147483648)))
     { .. }
     pub fn saturating_neg(self) -> (r: i32)
         gives(@((self === -2147483648 ==> r === 2147483647) && (self > -2147483648 ==> r === 0 - self)))
     { .. }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
-    // `ops.int.bits`). The wrapping forms shift by the amount modulo the
-    // width.
+    // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
+    // shift `floor(self / 2^n)`, for every count; a right shift always fits.
+    #[attr(Lang { item: "intrinsic.shl.wrapping.i32" })]
     pub fn wrapping_shl(self, n: u32) -> (r: i32)
-        gives(@(r === ((((self + pow2(32)) % pow2(32)) * pow2((n % 32)) + pow2(31)) % pow2(32) - pow2(31))))
-    { .. }
+        gives(@(r === ((self * pow2(n) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
     pub fn checked_shl(self, n: u32) -> (r: Option<i32>)
-        gives(@(match r { Some(v) => n < 32 && v === ((((self + pow2(32)) % pow2(32)) * pow2(n) + pow2(31)) % pow2(32) - pow2(31)), None => n >= 32 }))
+        gives(@(match r {
+            Some(v) => v === self * pow2(n),
+            None => self * pow2(n) < 0 - pow(2, 31) || self * pow2(n) >= pow(2, 31),
+        }))
     { .. }
+    #[attr(Lang { item: "intrinsic.shl.overflowing.i32" })]
     pub fn overflowing_shl(self, n: u32) -> (r: i32, o: bool)
-        gives(@(r === ((((self + pow2(32)) % pow2(32)) * pow2((n % 32)) + pow2(31)) % pow2(32) - pow2(31)) && (o <==> n >= 32)))
-    { .. }
+        gives(@(r === ((self * pow2(n) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)
+            && (o <==> self * pow2(n) < 0 - pow(2, 31) || self * pow2(n) >= pow(2, 31))));
+    #[attr(Lang { item: "intrinsic.shr.wrapping.i32" })]
     pub fn wrapping_shr(self, n: u32) -> (r: i32)
-        gives(@(r === (self - ((self % pow2((n % 32)) + pow2((n % 32))) % pow2((n % 32)))) / pow2((n % 32))))
-    { .. }
+        gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i32>)
-        gives(@(match r { Some(v) => n < 32 && v === (self - ((self % pow2(n) + pow2(n)) % pow2(n))) / pow2(n), None => n >= 32 }))
+        gives(@(match r { Some(v) => v === self >> n, None => false }))
     { .. }
     pub fn overflowing_shr(self, n: u32) -> (r: i32, o: bool)
-        gives(@(r === (self - ((self % pow2((n % 32)) + pow2((n % 32))) % pow2((n % 32)))) / pow2((n % 32)) && (o <==> n >= 32)))
+        gives(@(r === self >> n && o === false))
     { .. }
 
     // Bits (`ops.int.bit-methods`).
@@ -127,7 +159,7 @@ impl i32 {
 
     // The same bits read with the other sign (`ops.int.convert`).
     pub fn cast_unsigned(self) -> (r: u32)
-        gives(@((self >= 0 ==> r === self) && (self < 0 ==> r === self + pow2(32))))
+        gives(@((self >= 0 ==> r === self) && (self < 0 ==> r === self + pow(2, 32))))
     { .. }
 
     // Bytes, least significant first or last (`ops.int.bytes`).
@@ -149,4 +181,356 @@ impl i32 {
     pub fn to_ne_bytes(self) -> (b: [u8; 4])
         gives(@(forall |i: Nat| i < 4 ==> b[i] === (((self + pow2(32)) % pow2(32)) / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// The comparison traits for `i32` (`gen.std`), so that code generic in
+// `T: PartialEq` or `T: Ord` runs at `T = i32`. Each body is the primitive
+// comparison (`ops.trait.compare`): `a == b` or `a < b` on two `i32`s never
+// calls these.
+impl PartialEq for i32 {
+    fn eq(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self == other))
+    { self == other }
+}
+
+impl Eq for i32 {}
+
+impl PartialOrd for i32 {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+        if self < other { Some(Ordering::Less) }
+        else if self == other { Some(Ordering::Equal) }
+        else { Some(Ordering::Greater) }
+    }
+}
+
+impl Ord for i32 {
+    fn cmp(&self, other: &Self) -> (r: Ordering)
+        gives(@(match r { Ordering::Equal => self == other, _ => !(self == other) }))
+    {
+        if self < other { Ordering::Less }
+        else if self == other { Ordering::Equal }
+        else { Ordering::Greater }
+    }
+}
+
+// The operator traits for `i32` (`ops.trait.prim`, RFC 0037). Their members
+// are also RFC 0003's methods with an assurance (`ops.assurance`):
+// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
+// an operation with a bound are the primitive in the operation's mode, so
+// code generic in `T: Add` compiles, at `T = i32`, to the primitive. An operator on two `i32`s is the primitive itself and
+// never calls these. Each implementation's logic bodies are opaque outside
+// it (`logic.unfold.lookup`), so each exports `<op>_ok_eq`.
+
+impl Add<i32> for i32 {
+    type Output = i32;
+    logic fn add_ok(a: Int, b: Int) -> Prop { 0 - pow(2, 31) <= a + b && a + b < pow(2, 31) }
+    fn add<A: Assurance>(self, rhs: i32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
+        gives(@(Self::add_ok(self, rhs)), @(widen(r) === self + rhs))
+    { .. }
+}
+
+impl AddAssign<i32> for i32 {
+    logic fn add_assign_ok(a: Int, b: Int) -> Prop { 0 - pow(2, 31) <= a + b && a + b < pow(2, 31) }
+    fn add_assign<A: Assurance>(&mut self, rhs: i32)
+        needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
+        gives(@(Self::add_assign_ok(self, rhs)), @(widen(final!(self)) === self + rhs))
+    {
+        let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Add<i32>>::add_ok(self, rhs) === unfold!(<i32 as Add<i32>>::add_ok(self, rhs)));
+        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+    }
+}
+
+impl Sub<i32> for i32 {
+    type Output = i32;
+    logic fn sub_ok(a: Int, b: Int) -> Prop { 0 - pow(2, 31) <= a - b && a - b < pow(2, 31) }
+    fn sub<A: Assurance>(self, rhs: i32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::sub_ok(self, rhs))))
+        gives(@(Self::sub_ok(self, rhs)), @(widen(r) === self - rhs))
+    { .. }
+}
+
+impl SubAssign<i32> for i32 {
+    logic fn sub_assign_ok(a: Int, b: Int) -> Prop { 0 - pow(2, 31) <= a - b && a - b < pow(2, 31) }
+    fn sub_assign<A: Assurance>(&mut self, rhs: i32)
+        needs(&A::Token, bound: @(A::bound(Self::sub_assign_ok(self, rhs))))
+        gives(@(Self::sub_assign_ok(self, rhs)), @(widen(final!(self)) === self - rhs))
+    {
+        let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Sub<i32>>::sub_ok(self, rhs) === unfold!(<i32 as Sub<i32>>::sub_ok(self, rhs)));
+        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+    }
+}
+
+impl Mul<i32> for i32 {
+    type Output = i32;
+    logic fn mul_ok(a: Int, b: Int) -> Prop { 0 - pow(2, 31) <= a * b && a * b < pow(2, 31) }
+    fn mul<A: Assurance>(self, rhs: i32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::mul_ok(self, rhs))))
+        gives(@(Self::mul_ok(self, rhs)), @(widen(r) === self * rhs))
+    { .. }
+}
+
+impl MulAssign<i32> for i32 {
+    logic fn mul_assign_ok(a: Int, b: Int) -> Prop { 0 - pow(2, 31) <= a * b && a * b < pow(2, 31) }
+    fn mul_assign<A: Assurance>(&mut self, rhs: i32)
+        needs(&A::Token, bound: @(A::bound(Self::mul_assign_ok(self, rhs))))
+        gives(@(Self::mul_assign_ok(self, rhs)), @(widen(final!(self)) === self * rhs))
+    {
+        let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Mul<i32>>::mul_ok(self, rhs) === unfold!(<i32 as Mul<i32>>::mul_ok(self, rhs)));
+        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+    }
+}
+
+impl Div<i32> for i32 {
+    type Output = i32;
+    logic fn div_ok(a: Int, b: Int) -> Prop { b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1) }
+    fn div<A: Assurance>(self, rhs: i32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::div_ok(self, rhs))))
+        gives(@(Self::div_ok(self, rhs)), @(widen(r) === self / rhs))
+    { .. }
+}
+
+impl DivAssign<i32> for i32 {
+    logic fn div_assign_ok(a: Int, b: Int) -> Prop { b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1) }
+    fn div_assign<A: Assurance>(&mut self, rhs: i32)
+        needs(&A::Token, bound: @(A::bound(Self::div_assign_ok(self, rhs))))
+        gives(@(Self::div_assign_ok(self, rhs)), @(widen(final!(self)) === self / rhs))
+    {
+        let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Div<i32>>::div_ok(self, rhs) === unfold!(<i32 as Div<i32>>::div_ok(self, rhs)));
+        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+    }
+}
+
+impl Rem<i32> for i32 {
+    type Output = i32;
+    logic fn rem_ok(a: Int, b: Int) -> Prop { b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1) }
+    fn rem<A: Assurance>(self, rhs: i32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::rem_ok(self, rhs))))
+        gives(@(Self::rem_ok(self, rhs)), @(widen(r) === self % rhs))
+    { .. }
+}
+
+impl RemAssign<i32> for i32 {
+    logic fn rem_assign_ok(a: Int, b: Int) -> Prop { b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1) }
+    fn rem_assign<A: Assurance>(&mut self, rhs: i32)
+        needs(&A::Token, bound: @(A::bound(Self::rem_assign_ok(self, rhs))))
+        gives(@(Self::rem_assign_ok(self, rhs)), @(widen(final!(self)) === self % rhs))
+    {
+        let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Rem<i32>>::rem_ok(self, rhs) === unfold!(<i32 as Rem<i32>>::rem_ok(self, rhs)));
+        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+    }
+}
+
+impl Shl<u32> for i32 {
+    type Output = i32;
+    logic fn shl_ok(a: Int, b: Nat) -> Prop { 0 - pow(2, 31) <= a * pow2(b) && a * pow2(b) < pow(2, 31) }
+    fn shl<A: Assurance>(self, rhs: u32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::shl_ok(self, rhs))))
+        gives(@(Self::shl_ok(self, rhs)), @(widen(r) === self << rhs))
+    { .. }
+}
+
+impl ShlAssign<u32> for i32 {
+    logic fn shl_assign_ok(a: Int, b: Nat) -> Prop { 0 - pow(2, 31) <= a * pow2(b) && a * pow2(b) < pow(2, 31) }
+    fn shl_assign<A: Assurance>(&mut self, rhs: u32)
+        needs(&A::Token, bound: @(A::bound(Self::shl_assign_ok(self, rhs))))
+        gives(@(Self::shl_assign_ok(self, rhs)), @(widen(final!(self)) === self << rhs))
+    {
+        let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
+        let op = prove!(<i32 as Shl<u32>>::shl_ok(self, rhs) === unfold!(<i32 as Shl<u32>>::shl_ok(self, rhs)));
+        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+    }
+}
+
+impl Shr<u32> for i32 {
+    type Output = i32;
+    logic fn shr_ok(a: Int, b: Nat) -> Prop { true }
+    fn shr<A: Assurance>(self, rhs: u32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::shr_ok(self, rhs))))
+        gives(@(Self::shr_ok(self, rhs)), @(widen(r) === self >> rhs))
+    {
+        let ok = prove!(Self::shr_ok(self, rhs) === unfold!(Self::shr_ok(self, rhs)));
+        self >> rhs
+    }
+}
+
+impl ShrAssign<u32> for i32 {
+    logic fn shr_assign_ok(a: Int, b: Nat) -> Prop { true }
+    fn shr_assign<A: Assurance>(&mut self, rhs: u32)
+        needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
+        gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
+    {
+        let ok = prove!(Self::shr_assign_ok(self, rhs) === unfold!(Self::shr_assign_ok(self, rhs)));
+        self = self >> rhs;
+    }
+}
+
+impl BitAnd<i32> for i32 {
+    type Output = i32;
+    logic fn bitand_ok(a: Int, b: Int) -> Prop { true }
+    fn bitand<A: Assurance>(self, rhs: i32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::bitand_ok(self, rhs))))
+        gives(@(Self::bitand_ok(self, rhs)), @(widen(r) === self & rhs))
+    {
+        let ok = prove!(Self::bitand_ok(self, rhs) === unfold!(Self::bitand_ok(self, rhs)));
+        self & rhs
+    }
+}
+
+impl BitAndAssign<i32> for i32 {
+    logic fn bitand_assign_ok(a: Int, b: Int) -> Prop { true }
+    fn bitand_assign<A: Assurance>(&mut self, rhs: i32)
+        needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
+        gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
+    {
+        let ok = prove!(Self::bitand_assign_ok(self, rhs) === unfold!(Self::bitand_assign_ok(self, rhs)));
+        self = self & rhs;
+    }
+}
+
+impl BitOr<i32> for i32 {
+    type Output = i32;
+    logic fn bitor_ok(a: Int, b: Int) -> Prop { true }
+    fn bitor<A: Assurance>(self, rhs: i32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::bitor_ok(self, rhs))))
+        gives(@(Self::bitor_ok(self, rhs)), @(widen(r) === self | rhs))
+    {
+        let ok = prove!(Self::bitor_ok(self, rhs) === unfold!(Self::bitor_ok(self, rhs)));
+        self | rhs
+    }
+}
+
+impl BitOrAssign<i32> for i32 {
+    logic fn bitor_assign_ok(a: Int, b: Int) -> Prop { true }
+    fn bitor_assign<A: Assurance>(&mut self, rhs: i32)
+        needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
+        gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
+    {
+        let ok = prove!(Self::bitor_assign_ok(self, rhs) === unfold!(Self::bitor_assign_ok(self, rhs)));
+        self = self | rhs;
+    }
+}
+
+impl BitXor<i32> for i32 {
+    type Output = i32;
+    logic fn bitxor_ok(a: Int, b: Int) -> Prop { true }
+    fn bitxor<A: Assurance>(self, rhs: i32) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::bitxor_ok(self, rhs))))
+        gives(@(Self::bitxor_ok(self, rhs)), @(widen(r) === self ^ rhs))
+    {
+        let ok = prove!(Self::bitxor_ok(self, rhs) === unfold!(Self::bitxor_ok(self, rhs)));
+        self ^ rhs
+    }
+}
+
+impl BitXorAssign<i32> for i32 {
+    logic fn bitxor_assign_ok(a: Int, b: Int) -> Prop { true }
+    fn bitxor_assign<A: Assurance>(&mut self, rhs: i32)
+        needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
+        gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
+    {
+        let ok = prove!(Self::bitxor_assign_ok(self, rhs) === unfold!(Self::bitxor_assign_ok(self, rhs)));
+        self = self ^ rhs;
+    }
+}
+
+impl Neg for i32 {
+    type Output = i32;
+    logic fn neg_ok(a: Int) -> Prop { a != 0 - pow(2, 31) }
+    fn neg<A: Assurance>(self) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::neg_ok(self))))
+        gives(@(Self::neg_ok(self)), @(widen(r) === -self))
+    { .. }
+}
+
+impl Not for i32 {
+    type Output = i32;
+    logic fn not_ok(a: Int) -> Prop { true }
+    logic fn not_value(a: Int) -> Int { !a }
+    fn not<A: Assurance>(self) -> (r: i32)
+        needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
+        gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
+    {
+        let ok = prove!(Self::not_ok(self) === unfold!(Self::not_ok(self)));
+        let value = prove!(Self::not_value(self) === unfold!(Self::not_value(self)));
+        !self
+    }
+}
+
+// The equations of the implementations' bounds, for code that cannot open
+// them (`logic.unfold.lookup`). They are inherent members: an inherent
+// implementation of `i32` in this module shares the trait
+// implementations' context (`logic.unfold.context`), so it may open them.
+impl i32 {
+    pub logic fn add_ok_eq(a: Int, b: Int) -> @(Self::add_ok(a, b) === (0 - pow(2, 31) <= a + b && a + b < pow(2, 31))) {
+        prove!(Self::add_ok(a, b) === unfold!(Self::add_ok(a, b)))
+    }
+    pub logic fn add_assign_ok_eq(a: Int, b: Int) -> @(Self::add_assign_ok(a, b) === (0 - pow(2, 31) <= a + b && a + b < pow(2, 31))) {
+        prove!(Self::add_assign_ok(a, b) === unfold!(Self::add_assign_ok(a, b)))
+    }
+    pub logic fn sub_ok_eq(a: Int, b: Int) -> @(Self::sub_ok(a, b) === (0 - pow(2, 31) <= a - b && a - b < pow(2, 31))) {
+        prove!(Self::sub_ok(a, b) === unfold!(Self::sub_ok(a, b)))
+    }
+    pub logic fn sub_assign_ok_eq(a: Int, b: Int) -> @(Self::sub_assign_ok(a, b) === (0 - pow(2, 31) <= a - b && a - b < pow(2, 31))) {
+        prove!(Self::sub_assign_ok(a, b) === unfold!(Self::sub_assign_ok(a, b)))
+    }
+    pub logic fn mul_ok_eq(a: Int, b: Int) -> @(Self::mul_ok(a, b) === (0 - pow(2, 31) <= a * b && a * b < pow(2, 31))) {
+        prove!(Self::mul_ok(a, b) === unfold!(Self::mul_ok(a, b)))
+    }
+    pub logic fn mul_assign_ok_eq(a: Int, b: Int) -> @(Self::mul_assign_ok(a, b) === (0 - pow(2, 31) <= a * b && a * b < pow(2, 31))) {
+        prove!(Self::mul_assign_ok(a, b) === unfold!(Self::mul_assign_ok(a, b)))
+    }
+    pub logic fn div_ok_eq(a: Int, b: Int) -> @(Self::div_ok(a, b) === (b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1))) {
+        prove!(Self::div_ok(a, b) === unfold!(Self::div_ok(a, b)))
+    }
+    pub logic fn div_assign_ok_eq(a: Int, b: Int) -> @(Self::div_assign_ok(a, b) === (b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1))) {
+        prove!(Self::div_assign_ok(a, b) === unfold!(Self::div_assign_ok(a, b)))
+    }
+    pub logic fn rem_ok_eq(a: Int, b: Int) -> @(Self::rem_ok(a, b) === (b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1))) {
+        prove!(Self::rem_ok(a, b) === unfold!(Self::rem_ok(a, b)))
+    }
+    pub logic fn rem_assign_ok_eq(a: Int, b: Int) -> @(Self::rem_assign_ok(a, b) === (b != 0 && !(a == 0 - pow(2, 31) && b == 0 - 1))) {
+        prove!(Self::rem_assign_ok(a, b) === unfold!(Self::rem_assign_ok(a, b)))
+    }
+    pub logic fn shl_ok_eq(a: Int, b: Nat) -> @(Self::shl_ok(a, b) === (0 - pow(2, 31) <= a * pow2(b) && a * pow2(b) < pow(2, 31))) {
+        prove!(Self::shl_ok(a, b) === unfold!(Self::shl_ok(a, b)))
+    }
+    pub logic fn shl_assign_ok_eq(a: Int, b: Nat) -> @(Self::shl_assign_ok(a, b) === (0 - pow(2, 31) <= a * pow2(b) && a * pow2(b) < pow(2, 31))) {
+        prove!(Self::shl_assign_ok(a, b) === unfold!(Self::shl_assign_ok(a, b)))
+    }
+    pub logic fn shr_ok_eq(a: Int, b: Nat) -> @(Self::shr_ok(a, b) === (true)) {
+        prove!(Self::shr_ok(a, b) === unfold!(Self::shr_ok(a, b)))
+    }
+    pub logic fn shr_assign_ok_eq(a: Int, b: Nat) -> @(Self::shr_assign_ok(a, b) === (true)) {
+        prove!(Self::shr_assign_ok(a, b) === unfold!(Self::shr_assign_ok(a, b)))
+    }
+    pub logic fn bitand_ok_eq(a: Int, b: Int) -> @(Self::bitand_ok(a, b) === (true)) {
+        prove!(Self::bitand_ok(a, b) === unfold!(Self::bitand_ok(a, b)))
+    }
+    pub logic fn bitand_assign_ok_eq(a: Int, b: Int) -> @(Self::bitand_assign_ok(a, b) === (true)) {
+        prove!(Self::bitand_assign_ok(a, b) === unfold!(Self::bitand_assign_ok(a, b)))
+    }
+    pub logic fn bitor_ok_eq(a: Int, b: Int) -> @(Self::bitor_ok(a, b) === (true)) {
+        prove!(Self::bitor_ok(a, b) === unfold!(Self::bitor_ok(a, b)))
+    }
+    pub logic fn bitor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitor_assign_ok(a, b) === (true)) {
+        prove!(Self::bitor_assign_ok(a, b) === unfold!(Self::bitor_assign_ok(a, b)))
+    }
+    pub logic fn bitxor_ok_eq(a: Int, b: Int) -> @(Self::bitxor_ok(a, b) === (true)) {
+        prove!(Self::bitxor_ok(a, b) === unfold!(Self::bitxor_ok(a, b)))
+    }
+    pub logic fn bitxor_assign_ok_eq(a: Int, b: Int) -> @(Self::bitxor_assign_ok(a, b) === (true)) {
+        prove!(Self::bitxor_assign_ok(a, b) === unfold!(Self::bitxor_assign_ok(a, b)))
+    }
+    pub logic fn neg_ok_eq(a: Int) -> @(Self::neg_ok(a) === (a != 0 - pow(2, 31))) {
+        prove!(Self::neg_ok(a) === unfold!(Self::neg_ok(a)))
+    }
+    pub logic fn not_value_eq(a: Int) -> @(Self::not_value(a) === !a) {
+        prove!(Self::not_value(a) === unfold!(Self::not_value(a)))
+    }
 }

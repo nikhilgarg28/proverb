@@ -31,10 +31,12 @@ def primitives : List String :=
 def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
   [("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
-   ("Copy", "class"), ("Discard", "class"), ("Logical", "class"),
-   ("Nat", "logical"), ("Int", "logical"), ("Seq", "logical"), ("Set", "logical"),
+   ("Copy", "marker"), ("Discard", "marker"), ("Logical", "marker"),
+   ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
-   ("model", "logical"), ("snap", "logical"), ("final", "logical")]
+   ("model", "logical"), ("snap", "logical"), ("final", "logical"),
+   ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"), ("Any", "any"),
+   ("Closed", "marker")]
 
 /-- `mod.prelude`: a name, and the module of `std` that declares it. -/
 def prelude : List (String × String) :=
@@ -42,7 +44,8 @@ def prelude : List (String × String) :=
    ("Result", "result"), ("Ok", "result"), ("Err", "result"),
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
    ("Ptr", "mem"), ("size_of", "mem"), ("align_of", "mem"),
-   ("Copy", "class"), ("Discard", "class"), ("Drop", "class"), ("Logical", "class"),
+   ("Copy", "marker"), ("Discard", "marker"), ("Drop", "marker"), ("Logical", "marker"),
+   ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
    ("Iterator", "iter"), ("Iterate", "iter"), ("IterateMut", "iter"), ("Consume", "iter"),
@@ -50,12 +53,13 @@ def prelude : List (String × String) :=
    ("Nat", "logical"), ("Int", "logical"), ("Seq", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"), ("Model", "logical"),
    ("model", "logical"), ("snap", "logical"), ("final", "logical"),
-   ("Lifetime", "lifetime")]
+   ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
+   ("Any", "any")]
 
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
 def codes : List String :=
-  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115"]
+  ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130"]
 
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
@@ -63,7 +67,8 @@ def itemKinds : List String :=
 
 def patternKinds : List String :=
   ["WildPat", "IdentPat", "LitPat", "RefPat", "TuplePat", "PathPat",
-   "TupleStructPat", "StructPat", "RestPat", "WitnessPat"]
+   "TupleStructPat", "StructPat", "RestPat", "WitnessPat", "BindPat", "OrPat", "RangePat",
+   "SlicePat", "ParenPat"]
 
 def isPattern (k : String) : Bool := patternKinds.contains k
 
@@ -85,6 +90,9 @@ structure Item where
   variants : Array String
   /-- whether each variant holds nothing -/
   units : Array Bool
+  /-- a tuple struct: its name is also its constructor, a value
+  (`mod.names.struct`) -/
+  ctor : Bool := false
   deriving Inhabited
 
 structure Module where
@@ -127,6 +135,16 @@ permission families name types; their constructors are values. -/
 def typeKind (k : String) : Bool :=
   !["FnItem", "ConstItem", "StaticItem", "PropItem"].contains k
 
+/-- Whether a declaration is in the type namespace (`ty`) or the value
+namespace; a tuple struct is in both. -/
+def Item.inNs (it : Item) (ty : Bool) : Bool :=
+  it.ctor || typeKind it.kind == ty
+
+/-- Whether two declarations share a namespace, so one name cannot have
+both. -/
+def Item.shareNs (a b : Item) : Bool :=
+  [true, false].any fun ty => a.inNs ty && b.inNs ty
+
 def builtinType (n : String) : Bool :=
   !["size_of", "align_of", "model", "snap", "final", "assert", "unreachable",
     "cell_ref", "cell_mut", "init", "take", "free", "leak", "swap", "replace",
@@ -137,10 +155,14 @@ def builtinType (n : String) : Bool :=
 /-- Namespace recorded separately from a local's stable declaration identity. -/
 def inNamespace (w : World) (locals : Array (Nat × Bool)) (d : Def) (ty : Bool) : Bool :=
   match d with
-  | .item i => typeKind w.items[i]!.kind == ty
+  | .item i => w.items[i]!.inNs ty
   | .variant .. => !ty
   | .module _ | .selfType => ty
+  -- a name in a pattern's `::<..>`: types decide which it is
+  | .loc _ "hidden" => true
   | .loc n _ => (locals.find? (·.1 == n)).map (·.2) |>.getD false |> fun b => b == ty
+  -- `Any` is a type, and its own constructor and pattern
+  | .builtin "any" "Any" => true
   | .builtin _ n | .planned _ n => builtinType n == ty
   | _ => true
 
@@ -220,7 +242,8 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
             let vs := variantsOf f c
             let it : Item :=
               { name := f.text n, kind := f.kind c, vis := visOf f c, file := fi, node := c,
-                nameTok := n, module := m, variants := vs.map (·.1), units := vs.map (·.2) }
+                nameTok := n, module := m, variants := vs.map (·.1), units := vs.map (·.2),
+                ctor := f.kind c == "StructItem" && (f.child c "TupleFieldList").isSome }
             w := { w with items := w.items.push it }
   return w
 
@@ -303,7 +326,7 @@ def headerSegments (f : SFile) (n : Nat) : List String :=
     ((f.children seg).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t))).map f.text
 
 def moduleMember (w : World) (fi m : Nat) (name : String) : Option Def :=
-  ((w.named m name).find? (fun i => typeKind w.items[i]!.kind && w.visible w.items[i]! fi)).map Def.item
+  ((w.named m name).find? (fun i => w.items[i]!.inNs true && w.visible w.items[i]! fi)).map Def.item
     <|> ((w.modules[m]!.children.find? (·.1 == name)).map (fun (_, m) => Def.module m))
     <|> w.byRule m name
 
@@ -365,16 +388,27 @@ def canonical (w : World) (d : Def) (fuel : Nat := w.items.size + 1) : Def :=
         | some target => w.canonical target fuel
   | _, _ => d
 
+/-- Whether a declaration is the prelude's `Any` itself, whose type
+argument is the form of `syntax.any.type`. -/
+def anyBuiltin : Def → Bool
+  | .builtin "any" "Any" => true
+  | _ => false
+
+/-- Whether a declaration names a trait value type: `Any`, or an alias of
+it. -/
+def isAny (w : World) (d : Def) : Bool := anyBuiltin (w.canonical d)
+
 def logicalType (w : World) (d : Def) : Bool :=
   match w.canonical d with
   | .builtin _ n | .planned _ n =>
-    ["Nat", "Int", "Prop", "Seq", "Set", "Lifetime", "AllocId", "Addr", "Loc", "Bool"].contains n
+    ["Nat", "Int", "Prop", "Set", "Lifetime", "AllocId", "Addr", "Asset", "Bool"].contains n
   | .item i =>
     let it := w.items[i]!
     if it.kind == "TraitItem" then false else
     let f := w.files[it.file]!.src
+    f.isPermRecord it.node ||
     ((f.child it.node "Bounds").map fun bs => (f.nodes bs).any fun b =>
-      (f.nodes b).any fun p => w.headerName it.file (headerSegments f p) == some (.builtin "class" "Logical")).getD false
+      (f.nodes b).any fun p => w.headerName it.file (headerSegments f p) == some (.builtin "marker" "Logical")).getD false
   | .loc _ "generic" => true
   | _ => false
 
@@ -390,7 +424,14 @@ def genericType (w : World) (fi g p : Nat) (outer : Array String := #[]) : Bool 
       | _ => ((w.headerName fi words).map w.logicalType).getD false).getD false
 
 def argumentSpaces (w : World) (d : Def) : Array Bool :=
-  match w.canonical d with
+  -- an alias with parameters of its own takes their arguments; one without
+  -- passes its arguments to what it names
+  let own := match d with
+    | .item i =>
+      let it := w.items[i]!
+      it.kind == "TypeItem" && (w.files[it.file]!.src.child it.node "Generics").isSome
+    | _ => false
+  match if own then d else w.canonical d with
   | .item i =>
     let it := w.items[i]!
     let f := w.files[it.file]!.src
@@ -415,6 +456,18 @@ def qualifiedArgumentSpaces (w : World) (interface : Def) (name kind : String) :
     (f.nodes group).filterMap (fun p => (f.child p "Ident").map f.text))
   return (f.nodes g).map (fun p => w.genericType item.file g p (outer.getD #[]))
 
+/-- The argument namespaces of `Self::Name<..>` inside the trait or `impl`
+block `container` of file `fi` that declares the associated type `Name`. -/
+def ownArgumentSpaces (w : World) (fi container : Nat) (name : String) : Option (Array Bool) := do
+  let f := w.files[fi]!.src
+  let items ← f.child container "ItemList"
+  let member ← (f.nodes items).find? (fun m =>
+    f.kind m == "TypeItem" && ((f.child m "Ident").map f.text) == some name)
+  let some g := f.child member "Generics" | return #[]
+  let outer := (f.child container "Generics").map (fun group =>
+    (f.nodes group).filterMap (fun p => (f.child p "Ident").map f.text))
+  return (f.nodes g).map (fun p => w.genericType fi g p (outer.getD #[]))
+
 end World
 
 /-! ## Walking a file -/
@@ -431,6 +484,8 @@ structure St where
   /-- whether `Self` means something: inside an interface or an
   implementation -/
   selfType : Bool := false
+  /-- the trait or `impl` block being walked, whose members `Self::Name` names -/
+  container : Option Nat := none
   /-- the scopes, innermost first; in each, the latest last -/
   scopes : List (Array (String × Def)) := [#[]]
   localTypes : Array (Nat × Bool) := #[]
@@ -448,6 +503,10 @@ structure St where
   /-- the names not found, each with its first use -/
   missing : Array (String × Nat) := #[]
   unsupported : Array String := #[]
+  /-- the names one condition binds so far, `if h:` and `(h: c)` alike,
+  from where the condition began (`logic.facts.flow.named`) -/
+  condNames : Array String := #[]
+  condStart : Option Nat := none
 
 abbrev M := ReaderT Ctx (StateM St)
 
@@ -517,6 +576,45 @@ def declare (name : String) (d : Def) : M Unit :=
     | sc :: rest => { s with scopes := sc.push (name, d) :: rest }
     | [] => { s with scopes := [#[(name, d)]] }
 
+/-- A name's scope ends before the scope it was declared in does: the name
+of an operand, at the end of its chain (`logic.facts.flow.named`). -/
+def forget (d : Def) : M Unit :=
+  modify fun s => { s with scopes := s.scopes.map (·.filter (·.2 != d)) }
+
+/-- Begin the names of one condition; what `endCondition` takes back. -/
+def beginCondition : M (Option Nat) := do
+  let s ← get
+  set { s with condStart := some s.condNames.size }
+  return s.condStart
+
+def endCondition (outer : Option Nat) : M Unit :=
+  modify fun s =>
+    let names := match s.condStart with
+      | some start => s.condNames.extract 0 start
+      | none => s.condNames
+    { s with condNames := names, condStart := outer }
+
+/-- A name one condition binds: once only (`logic.facts.flow.named`). -/
+def conditionName (tok : Nat) : M Unit := do
+  let f := (← read).f
+  let s ← get
+  let start := s.condStart.getD s.condNames.size
+  if (s.condNames.extract start s.condNames.size).contains (f.text tok) then report "P0101" tok
+  modify fun st => { st with condNames := st.condNames.push (f.text tok) }
+
+/-- The operator of a chain whose operands may be named: `&&`, `||` or
+`==>` (`logic.facts.flow`). -/
+def chainOp (f : SFile) (n : Nat) : Option String :=
+  let op := ((f.children n).filter (f.isToken ·)).foldl (fun acc t => acc ++ f.text t) ""
+  if ["&&", "||", "==>"].contains op then some op else none
+
+/-- The operands of a chain of one operator, read without regard to
+associativity; a parenthesized operand is a chain of its own. -/
+partial def chainOperands (f : SFile) (n : Nat) (op : String) : Array Nat :=
+  (f.nodes n).foldl (fun acc c =>
+    if f.kind c == "BinExpr" && chainOp f c == some op then acc ++ chainOperands f c op
+    else acc.push c) #[]
+
 /-- Declare the names of one list: the parameters of a function, the
 generic parameters of a declaration, the names of one pattern. A name may
 not repeat in it (`P0101`). -/
@@ -551,12 +649,12 @@ def lookupLocal (name : String) (ty : Bool := false) : M (Option Def) := do
 can see. -/
 def inModule (m : Nat) (name : String) (ty : Bool := false) : M (Option Def) := do
   let c ← read
-  return ((c.w.named m name).find? (fun i => c.w.visible c.w.items[i]! c.fi && typeKind c.w.items[i]!.kind == ty)).map Def.item
+  return ((c.w.named m name).find? (fun i => c.w.visible c.w.items[i]! c.fi && c.w.items[i]!.inNs ty)).map Def.item
 
 /-- A declaration of a module the file cannot see. -/
 def hidden (m : Nat) (name : String) (ty : Bool := false) : M (Option Nat) := do
   let c ← read
-  return ((c.w.named m name).filter (fun i => typeKind c.w.items[i]!.kind == ty)).head?
+  return ((c.w.named m name).filter (fun i => c.w.items[i]!.inNs ty)).head?
 
 /-- The first name of a path. A declaration of the module hides a standard
 name even where the file cannot see it (`mod.prelude`), and is then not
@@ -644,69 +742,83 @@ def path (segs : Array Nat) (ty : Bool := false) : M Def := do
 def notModule (d : Def) (tok : Nat) : M Unit := do
   if let .module _ := d then report "P0108" tok
 
-/-- The names of a pattern written as bare tokens: `Shape::Square`. -/
-def patPath (n : Nat) : M Unit := do
-  let f := (← read).f
-  let toks := (f.children n).toList.takeWhile
-    (fun t => ["Ident", "SelfUpper", "ColonColon"].contains (f.kind t))
-  let segs := (toks.filter (fun t => f.kind t != "ColonColon")).toArray
-  if segs.isEmpty then return
-  notModule (← path segs (f.kind n == "StructPat")) segs.back!
+/-- The names of a pattern's path: `Shape::Square`, `Opt<T>::Some`. -/
+def patSegs (f : SFile) (n : Nat) : Array Nat :=
+  ((f.children n).toList.takeWhile (fun t => !["LParen", "LBrace"].contains (f.kind t))
+    |>.filter (fun t => ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t))).toArray
 
-/-- A pattern: the names it binds, with their tokens. The names it matches
-against are recorded as uses (choice 4). -/
-partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × String)) := do
+/-- What a single name in a pattern is matched against: a constant or a
+variant (`ops.pat.const`); `none` when the name binds. -/
+def matchedName (tok : Nat) : M (Option Def) := do
   let c ← read
-  let f := c.f
-  let sub : M (Array (String × Nat × String)) := do
-    let mut out := #[]
-    for x in f.nodes n do out := out ++ (← pattern x kind)
-    return out
-  match f.kind n with
-  | "IdentPat" =>
-    let some tok := f.child n "Ident" | sub
-    let name := f.text tok
-    let matched ← do
-      match (← lookup name tok (quiet := true)) with
-      | some (.item i) =>
-        let k := c.w.items[i]!.kind
-        if k == "StaticItem" then report "P0108" tok
-        pure (if k == "ConstItem" || k == "StaticItem" then some (Def.item i) else none)
-      | some (.variant i v) =>
-        if !c.w.items[i]!.units[v]! then report "P0108" tok
-        pure (some (Def.variant i v))
-      | _ => pure none
-    match matched with
-    | some d =>
-      use tok d
-      return #[]
-    | none => return #[(name, tok, kind)] ++ (← sub)
-  | "PathPat" =>
-    patPath n
-    return #[]
-  | "TupleStructPat" =>
-    patPath n
-    sub
-  | "StructPat" =>
-    patPath n
-    let mut out := #[]
-    for fp in f.nodes n do
-      if f.kind fp == "FieldPat" then
-        match (f.nodes fp)[0]? with
-        | some p => out := out ++ (← pattern p kind)
-        | none =>
-          if let some tok := f.child fp "Ident" then out := out.push (f.text tok, tok, kind)
-    return out
-  | "WitnessPat" =>
-    let mut out ← sub
-    for t in f.children n do
-      if f.kind t == "Ident" then out := out.push (f.text t, t, "held")
-    return out
-  | _ => sub
+  match (← lookup (c.f.text tok) tok (quiet := true)) with
+  | some (.item i) =>
+    let k := c.w.items[i]!.kind
+    if k == "StaticItem" then report "P0108" tok
+    pure (if k == "ConstItem" || k == "StaticItem" then some (Def.item i) else none)
+  | some (.variant i v) =>
+    if !c.w.items[i]!.units[v]! then report "P0108" tok
+    pure (some (Def.variant i v))
+  | _ => pure none
 
 inductive DeclarationOrigin where
   | source | header | localHeader
   deriving BEq, Inhabited
+
+/-- The default a generic parameter declares after `=`. -/
+def genericDefault (f : SFile) (p : Nat) : Option Nat :=
+  if f.kind p != "GenericParam" && f.kind p != "ConstParam" then none else
+  let after := (f.children p).toList.dropWhile (fun c => f.kind c != "Eq")
+  after.find? (fun c => !f.isToken c)
+
+/-- `gen.param.default`: a list whose parameters take no default. -/
+def noDefaults (g : Nat) : M Unit := do
+  let f := (← read).f
+  for p in f.nodes g do
+    if let some d := genericDefault f p then report "P0116" d
+
+/-- The paths of the bounds of an entry between a closure type's bars: one
+type alone, or bounds (`syntax.any.type`). -/
+def entryBoundPaths (f : SFile) (p : Nat) : Array Nat :=
+  let listed := match f.child p "Bounds" with
+    | some bs => (f.nodes bs).foldl (fun acc b => acc ++ (f.nodes b).filter (f.kind · == "PathType")) #[]
+    | none => #[]
+  (f.child p "PathType").toArray ++ listed
+
+/-- Whether an entry between a closure type's bars says more than one type:
+a second bound, `?` or `!` before a path, or a binding. -/
+def entryHasBounds (f : SFile) (p : Nat) : Bool :=
+  (f.child p "Bounds").isSome ||
+  ((f.child p "PathType").map fun t => (f.nodes t).any fun seg =>
+    f.kind seg == "PathSeg" && (f.nodes seg).any fun a =>
+      f.kind a == "GenericArgs" && (f.child a "TypeBinding").isSome).getD false
+
+/-- Whether a list of type arguments is the form of a trait value type's. -/
+def closureForm (f : SFile) (n : Nat) : Bool :=
+  let args := f.nodes n
+  args.size == 1 && f.kind args[0]! == "ClosureType"
+
+/-- Whether a parameter with these bound paths is a type: unless one of them
+is a logical type, which makes it a value. -/
+def boundsType (paths : Array Nat) : M Bool := do
+  let c ← read
+  let f := c.f
+  for bound in paths do
+    let segs := (f.nodes bound).filter (fun s => f.kind s == "PathSeg")
+    let heads := segs.filterMap fun s =>
+      (f.children s).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t))
+    let saved ← get
+    let d ← path heads true
+    set saved
+    if c.w.logicalType d then return false
+  return true
+
+/-- What a path refers to in one namespace, with nothing recorded. -/
+def probe (segs : Array Nat) (ty : Bool) : M Def := do
+  let saved ← get
+  let d ← path segs ty
+  set saved
+  return d
 
 mutual
 
@@ -734,15 +846,233 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
       let st ← get
       let owner := segs.toList.reverse.find? (fun t => t < x)
       let d := owner.bind (fun t => (st.uses.toList.reverse.find? (·.1 == t)).map (·.2))
-      let spaces := d.map (← read).w.argumentSpaces |>.getD #[]
-      genericArguments x spaces
+      let c ← read
+      let own := match d, st.container with
+        | some .member, some k =>
+          if segs.size == 2 && f.kind segs[0]! == "SelfUpper" && owner == some segs[1]! then
+            c.w.ownArgumentSpaces c.fi k (f.text segs[1]!)
+          else none
+        | _, _ => none
+      if d.any World.anyBuiltin then anyArgument x
+      else
+        let spaces := own.getD (d.map c.w.argumentSpaces |>.getD #[])
+        genericArguments x spaces
     else visit x
+
+/-- A called path: a value, or an alias of a trait value type, which is
+that type's constructor though no value has its name (`gen.any.construct`):
+found as a type when no value has the name. -/
+partial def calleePath (n : Nat) : M Unit := do
+  let c ← read
+  let f := c.f
+  let segs := ((f.nodes n).filter (fun s => f.kind s == "PathSeg")).filterMap fun s =>
+    (f.children s).find? (fun t => ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t))
+  let alias ← if segs.isEmpty || f.kind segs[0]! == "SelfLower" then pure false else do
+    let value ← probe segs false
+    if value != .unresolved then pure false else do
+      let ty ← probe segs true
+      pure (c.w.isAny ty)
+  segPath n alias
 
 partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
   let f := (← read).f
   for (arg, index) in (f.nodes n).zipIdx do
     if f.kind arg == "PathType" then segPath arg (spaces[index]?.getD true)
     else visit arg
+
+/-- The one type argument of `Any`: `<|S: B, ..| -> Body>`
+(`syntax.any.type`). Its names are in scope in every bound and the body. -/
+partial def anyArgument (n : Nat) : M Unit := do
+  let c ← read
+  let f := c.f
+  if !closureForm f n then
+    report "P0129" n
+    genericArguments n #[]
+    return
+  let form := (f.nodes n)[0]!
+  let ps := (f.nodes form).filter (fun p => f.kind p == "Param")
+  if ps.isEmpty then report "P0129" form
+  if (f.child form "Arrow").isNone then report "P0129" form
+  push
+  let first := (← get).localTypes.size
+  let mut names := #[]
+  for p in ps do
+    match f.child p "Ident" with
+    | some tok =>
+      names := names.push (f.text tok, tok, "binder")
+      typeLocal tok true
+    | none => report "P0129" p
+  declareAll names
+  -- a bound by a logical type makes a logical value
+  let named := ps.filter (fun p => (f.child p "Ident").isSome)
+  for i in [:named.size] do
+    let ty ← boundsType (entryBoundPaths f named[i]!)
+    modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
+  for x in f.nodes form do
+    if f.kind x == "Param" then
+      for y in f.nodes x do visit y
+    else visit x
+  pop
+
+/-- The type arguments in a pattern's path, each after its segment
+(`syntax.any.pattern`): never new names. -/
+partial def patternArguments (n : Nat) (last : Def) : M Unit := do
+  let c ← read
+  let f := c.f
+  let mut owner : Option Nat := none
+  for x in f.children n do
+    if ["Ident", "SelfUpper", "SelfLower"].contains (f.kind x) then owner := some x
+    else if f.kind x == "GenericArgs" then
+      let st ← get
+      let d := (owner.bind fun t => (st.uses.toList.reverse.find? (·.1 == t)).map (·.2)).getD last
+      if World.anyBuiltin d then
+        if closureForm f x then anyArgument x else report "P0130" x
+      else genericArguments x (c.w.argumentSpaces d)
+
+/-- The path of a pattern, its type arguments and the names in its
+`::<..>`. An alias of a trait value type is found as a type when no value
+has the name (`gen.any.destructure`). -/
+partial def patternPath (n : Nat) : M (Array (String × Nat × String)) := do
+  let c ← read
+  let f := c.f
+  let segs := patSegs f n
+  if segs.isEmpty then return #[]
+  let saved ← get
+  let mut d ← path segs (f.kind n == "StructPat")
+  if d == .unresolved && f.kind n == "TupleStructPat" then
+    let ty ← probe segs true
+    if c.w.isAny ty || ((f.child n "AnyNames").isSome && ty != .unresolved) then
+      set saved
+      d ← path segs true
+  notModule d segs.back!
+  patternArguments n d
+  let some hidden := f.child n "AnyNames" | return #[]
+  if d != .unresolved && !c.w.isAny d then
+    report "P0130" hidden
+    return #[]
+  let mut out := #[]
+  for tok in f.children hidden do
+    if f.kind tok != "Ident" then continue
+    let name := f.text tok
+    -- a name repeated in the list is declared twice, not a clash
+    if out.any (·.1 == name) then
+      out := out.push (name, tok, "hidden")
+      continue
+    let ty ← probe #[tok] true
+    let value ← probe #[tok] false
+    let logical := match value with
+      | .loc _ "generic" | .loc _ "binder" | .loc _ "hidden" => true
+      | _ => false
+    if ty != .unresolved || logical then report "P0130" tok
+    out := out.push (name, tok, "hidden")
+  return out
+
+/-- A pattern: the names it binds, with their tokens. The names it matches
+against are recorded as uses (choice 4). -/
+partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × String)) := do
+  let c ← read
+  let f := c.f
+  let sub : M (Array (String × Nat × String)) := do
+    let mut out := #[]
+    for x in f.nodes n do out := out ++ (← pattern x kind)
+    return out
+  match f.kind n with
+  | "IdentPat" =>
+    let some tok := f.child n "Ident" | sub
+    let name := f.text tok
+    -- a const generic parameter is not a pattern (`ops.pat.const`)
+    if let some (.loc g "generic") ← lookupLocal name then
+      use tok (.loc g "generic")
+      report "P0108" tok
+      return #[]
+    match ← matchedName tok with
+    | some d =>
+      use tok d
+      return #[]
+    | none => return #[(name, tok, kind)] ++ (← sub)
+  | "BindPat" =>
+    -- `x @ p` (`ops.pat.bind`), or a proof pattern `Arm @ h` when the name
+    -- before `@` is a constructor
+    let parts := f.nodes n
+    let some first := parts[0]? | sub
+    let some tok := f.child first "Ident" | sub
+    let after := parts[1]?
+    match ← matchedName tok with
+    | some d =>
+      use tok d
+      match after with
+      | some a =>
+        if f.kind a == "IdentPat" then
+          if let some h := f.child a "Ident" then return #[(f.text h, h, "held")]
+        pattern a kind
+      | none => return #[]
+    | none =>
+      let own := #[(f.text tok, tok, kind)]
+      let some a := after | return own
+      if f.kind a == "IdentPat" then
+        if let some second := f.child a "Ident" then
+          if (← matchedName second).isNone then
+            report "P0119" n
+            return own
+      return own ++ (← pattern a kind)
+  | "OrPat" =>
+    -- every alternative binds the names of the first (`ops.pat.or`)
+    let alts := f.nodes n
+    let some a0 := alts[0]? | return #[]
+    let first ← pattern a0 kind
+    -- one error, at the first name an alternative leaves out or adds
+    let mut problem : Option Nat := none
+    for alt in alts.extract 1 alts.size do
+      let bound ← pattern alt kind
+      for (nm, _, _) in first do
+        if problem.isNone && !bound.any (·.1 == nm) then problem := some alt
+      let mut seen : Array String := #[]
+      for (nm, tok, _) in bound do
+        if nm != "_" then
+          if seen.contains nm then report "P0101" tok
+          seen := seen.push nm
+        match first.find? (·.1 == nm) with
+        | some (_, ftok, fk) => use tok (.loc ftok fk)
+        | none => if problem.isNone then problem := some tok
+    if let some at_ := problem then report "P0119" at_
+    return first
+  | "RangePat" =>
+    -- each end is a literal or a constant (`ops.pat.range`)
+    for e in f.nodes n do
+      if f.kind e == "IdentPat" then
+        if let some tok := f.child e "Ident" then
+          match ← matchedName tok with
+          | some d => use tok d
+          | none =>
+            match ← lookup (f.text tok) tok with
+            | some d =>
+              use tok d
+              if let .loc .. := d then report "P0108" tok
+            | none =>
+              notFound (f.text tok) tok
+              use tok .unresolved
+      else
+        let _ ← pattern e kind
+    return #[]
+  | "PathPat" => patternPath n
+  | "TupleStructPat" =>
+    let hidden ← patternPath n
+    return hidden ++ (← sub)
+  | "StructPat" =>
+    let mut out ← patternPath n
+    for fp in f.nodes n do
+      if f.kind fp == "FieldPat" then
+        match (f.nodes fp)[0]? with
+        | some p => out := out ++ (← pattern p kind)
+        | none =>
+          if let some tok := f.child fp "Ident" then out := out.push (f.text tok, tok, kind)
+    return out
+  | "WitnessPat" =>
+    let mut out ← sub
+    for t in f.children n do
+      if f.kind t == "Ident" then out := out.push (f.text t, t, "held")
+    return out
+  | _ => sub
 
 /-- The names declared directly in a block: in scope throughout it
 (choice 5). -/
@@ -784,8 +1114,25 @@ partial def generics (n : Nat) : M Unit := do
         set saved
         ty := !c.w.logicalType d
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
+  -- `gen.param.default.order`: no default mentions its own parameter or a
+  -- later one, and none is missing after the first
+  let decls := params.filterMap (fun p => f.child p "Ident")
+  let mut defaulted := false
   for p in f.nodes g do
+    let before := (← get).uses.size
     for x in f.nodes p do visit x
+    let some i := params.findIdx? (· == p) | continue
+    match genericDefault f p with
+    | some d =>
+      let stop := f.elems[d]!.next
+      let us := (← get).uses
+      let later := (us.extract before us.size).find? fun (tok, df) =>
+        d ≤ tok && tok < stop && match df with
+          | .loc t "generic" => (decls.extract i decls.size).contains t
+          | _ => false
+      if let some (tok, _) := later then report "P0116" tok
+      defaulted := true
+    | none => if defaulted then report "P0116" p
 
 /-- Parameters in order: each type sees the parameters before it, and a
 name may not repeat (`P0101`). -/
@@ -840,6 +1187,11 @@ partial def function (n : Nat) (origin : DeclarationOrigin) : M Unit := do
   push
   generics n
   if let some ps := f.child n "Params" then params ps "param"
+  -- `#[decreases(e)]`: the measure is over the parameters
+  -- (`logic.fn.total`); it is the one attribute holding a node
+  for a in f.nodes n do
+    if f.kind a == "Attr" then
+      for m in f.nodes a do visit m
   let mut results := #[]
   if let some r := f.child n "Ret" then
     match f.child r "NamedRet" with
@@ -928,8 +1280,16 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
     pop
   | "TraitItem" | "ImplItem" =>
     let outer := (← get).selfType
-    modify fun s => { s with selfType := true }
+    let outerContainer := (← get).container
+    modify fun s => { s with selfType := true, container := some n }
     push
+    if f.kind n == "ImplItem" then
+      if let some g := f.child n "Generics" then noDefaults g
+    if let some l := f.child n "ItemList" then
+      for m in f.nodes l do
+        if let some g := f.child m "Generics" then
+          if f.kind m == "TypeItem" then noDefaults g
+          else if f.kind n == "ImplItem" && f.has n "For" then noDefaults g
     generics n
     let mut heads := #[]
     for x in f.nodes n do
@@ -975,7 +1335,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
     itemList n
     modify fun s => { s with memberVis := none }
     pop
-    modify fun s => { s with selfType := outer }
+    modify fun s => { s with selfType := outer, container := outerContainer }
   | "PropItem" | "PermItem" =>
     push
     generics n
@@ -1012,17 +1372,86 @@ partial def letStmt (n : Nat) : M Unit := do
   let mut pat := none
   for c in f.nodes n do
     if isPattern (f.kind c) && pat.isNone then pat := some c
-    else if f.kind c == "PermBinds" then
-      for t in f.children c do
-        if f.kind t == "Ident" then held := held.push (f.text t, t, "held")
-      if let some named := f.child c "NamedPerms" then
-        for entry in f.nodes named do
-          let names := (f.children entry).filter (fun t => f.kind t == "Ident")
-          if let some binding := names[1]? then
-            held := held.push (f.text binding, binding, "held")
+    else if f.kind c == "PermBinds" then held := held ++ permBindNames f c
     else visit c
+  -- `h: let p = e else { .. };` (`ops.match.named.let`)
+  if let some h := f.child n "Ident" then declare (f.text h) (.loc h "held")
   if let some p := pat then declareAll (← pattern p "let")
   for (nm, t, k) in held do declare nm (.loc t k)
+
+/-- The names `# (..)` or `# {..}` binds after a `let`, a `let` link or a
+`for` pattern (`fn.contract.explicit`). -/
+partial def permBindNames (f : SFile) (c : Nat) : Array (String × Nat × String) := Id.run do
+  let mut held := #[]
+  for t in f.children c do
+    if f.kind t == "Ident" then held := held.push (f.text t, t, "held")
+  if let some named := f.child c "NamedPerms" then
+    for entry in f.nodes named do
+      let names := (f.children entry).filter (fun t => f.kind t == "Ident")
+      if let some binding := names[1]? then
+        held := held.push (f.text binding, binding, "held")
+  return held
+
+/-- Whether a condition has a `let` link (`ops.match.let-chain`). -/
+partial def hasLetLink (f : SFile) (c : Nat) : Bool :=
+  match f.kind c with
+  | "LetExpr" => true
+  | "BinExpr" => (f.nodes c).any (hasLetLink f)
+  | _ => false
+
+/-- `(h: c) && d`: `h` is in scope in the later operands of its chain
+only (`logic.facts.flow.named`). -/
+partial def chain (n : Nat) (op : String) : M Unit := do
+  let f := (← read).f
+  let operands := chainOperands f n op
+  let outer := (← get).condStart
+  let opened := outer.isNone
+  if opened then discard beginCondition
+  let mut named := #[]
+  for i in [0:operands.size] do
+    let o := operands[i]!
+    if f.kind o != "NamedCond" then
+      visit o
+    else
+      for c in f.nodes o do visit c
+      match f.child o "Ident" with
+      | some h =>
+        if i + 1 < operands.size then
+          conditionName h
+          declare (f.text h) (.loc h "held")
+          named := named.push h
+        else report "P0120" o
+      | none => report "P0120" o
+  if opened then endCondition outer
+  -- the names end with the chain; a `let` link's names do not
+  for h in named do forget (.loc h "held")
+
+/-- `if c { a } else { b }` and `while c { a }`: the `let` links of `c`
+bind in the links after them and in `a`, not in `b` (`ops.match.if-let`);
+`if h: c` binds `h` in `a` and `b`, not in `c` (`ops.match.named`). -/
+partial def conditional (n : Nat) : M Unit := do
+  let f := (← read).f
+  -- a loop's `gives` stands between the condition and the body, and sees
+  -- only what is in scope before the loop (`ops.loop.gives`)
+  let parts := (f.nodes n).filter (fun c => f.kind c != "Gives")
+  let (some cond, some first) := (parts[0]?, parts[1]?) | for c in parts do visit c
+  if let some g := f.child n "Gives" then visit g
+  let name := f.child n "Ident"
+  push
+  let outer ← beginCondition
+  if let some h := name then conditionName h
+  visit cond
+  endCondition outer
+  if let some h := name then declare (f.text h) (.loc h "held")
+  visit first
+  pop
+  if let some e := parts[2]? then
+    push
+    -- the `else` of a condition with a `let` knows no name (`ops.match.named.let`)
+    if let some h := name then
+      if !hasLetLink f cond then declare (f.text h) (.loc h "held")
+    visit e
+    pop
 
 /-- Resolve the head of a for or using before declaring its pattern. A head
 may itself be a block. A using statement binds for the enclosing block. -/
@@ -1030,10 +1459,24 @@ partial def bindAfterHead (n : Nat) (inBlock : Bool) : M Unit := do
   let f := (← read).f
   let parts := f.nodes n
   let pat := parts.find? (fun c => isPattern (f.kind c))
-  let expressions := parts.filter (fun c => some c != pat)
+  -- a `using` block's key: `using<k> ..`, bound with the pattern
+  let key := parts.find? (fun c => f.kind c == "UsingKey")
+  -- `for x # (st) in ..` binds the step's proof in the body and the
+  -- `else` block (`ops.for.place`); a loop's `gives` sees only what is in
+  -- scope before the loop (`ops.loop.gives`)
+  let binds := parts.find? (fun c => f.kind c == "PermBinds")
+  let gives := parts.find? (fun c => f.kind c == "Gives")
+  let expressions := parts.filter (fun c =>
+    some c != pat && some c != key && some c != binds && some c != gives)
   if let some head := expressions[0]? then visit head
+  if let some g := gives then visit g
   if inBlock then push
+  if let some k := key then
+    for p in (f.nodes k).filter (fun c => isPattern (f.kind c)) do
+      declareAll (← pattern p "let")
   if let some p := pat then declareAll (← pattern p "let")
+  if let some b := binds then
+    for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   for body in expressions.extract 1 expressions.size do visit body
   if inBlock then pop
 
@@ -1053,6 +1496,9 @@ partial def visit (n : Nat) : M Unit := do
   | "ComputeProof" => pure ()
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
+  | "CallExpr" =>
+    for c in f.nodes n do
+      if f.kind c == "PathExpr" then calleePath c else visit c
   | "QualifiedExpr" | "QualifiedType" =>
     let mut interface := Def.unresolved
     let mut member := none
@@ -1096,7 +1542,25 @@ partial def visit (n : Nat) : M Unit := do
     for c in f.nodes n do visit c
     pop
   | "LetStmt" => letStmt n
-  | "UsingStmt" => bindAfterHead n false
+  | "IfExpr" | "WhileExpr" => conditional n
+  | "BinExpr" =>
+    match chainOp f n with
+    | some op => chain n op
+    | none => for c in f.nodes n do visit c
+  | "NamedCond" =>
+    -- a name anywhere but on a non-last operand of a chain
+    report "P0120" n
+    for c in f.nodes n do visit c
+  | "LetExpr" =>
+    -- a `let` link: its value sees what the links before it bind; its
+    -- pattern binds for those after it
+    for c in f.nodes n do
+      if !isPattern (f.kind c) && f.kind c != "PermBinds" then visit c
+    for c in f.nodes n do
+      if isPattern (f.kind c) then declareAll (← pattern c "let")
+    -- `let p # (st) = e`: its call's proofs (`ops.for.place`)
+    if let some b := f.child n "PermBinds" then
+      for (nm, t, k) in permBindNames f b do declare nm (.loc t k)
   | "UsingExpr" | "ForExpr" => bindAfterHead n true
   | "AssumeExpr" =>
     let owner := (← get).trustedBody
@@ -1110,6 +1574,9 @@ partial def visit (n : Nat) : M Unit := do
     closure n
     modify fun s => { s with trustedBody := owner }
   | "ClosureType" =>
+    -- after any name but `Any`, each entry is one type (`syntax.any.type`)
+    for p in f.nodes n do
+      if f.kind p == "Param" && entryHasBounds f p then report "P0129" p
     push
     params n "param"
     pop
@@ -1135,15 +1602,31 @@ partial def visit (n : Nat) : M Unit := do
           notFound (f.text t) t
           use t .unresolved
   | "MatchArm" =>
+    -- `h: p if g =>`: `h` proves the guard too, so it is in scope in the
+    -- body only (`ops.match.named`)
     push
+    let outer ← beginCondition
+    if let some h := f.child n "Ident" then conditionName h
     let parts := f.nodes n
     if let some p := parts[0]? then
-      if isPattern (f.kind p) then
-        let mut names := #[]
-        if let some h := f.child n "Ident" then names := names.push (f.text h, h, "held")
-        declareAll (names ++ (← pattern p "let"))
+      if isPattern (f.kind p) then declareAll (← pattern p "let")
       else visit p
-    for c in parts.extract 1 parts.size do visit c
+    let rest := parts.extract 1 parts.size
+    for i in [0:rest.size] do
+      if i + 1 == rest.size then
+        endCondition outer
+        if let some h := f.child n "Ident" then declare (f.text h) (.loc h "held")
+      visit rest[i]!
+    if rest.isEmpty then endCondition outer
+    pop
+  | "MatchesExpr" =>
+    -- `matches!(e, p if g)`: `p`'s names are in scope in the guard only
+    let parts := f.nodes n
+    if let some e := parts[0]? then visit e
+    push
+    if let some p := parts[1]? then
+      if isPattern (f.kind p) then declareAll (← pattern p "let") else visit p
+    for c in parts.extract 2 parts.size do visit c
     pop
   | k =>
     if itemKinds.contains k || k == "ImplItem" || k == "UseItem" || k == "ForeignBlock" then item n
@@ -1174,19 +1657,21 @@ def importTargets (m : Nat) (tok : Nat) : M (Array Def) := do
     else
       notFound name tok
       use tok .unresolved
-  for d in ds do use tok d
-  return ds
+  let unique := ds.foldl (fun acc d => if acc.contains d then acc else acc.push d) #[]
+  for d in unique do use tok d
+  return unique
 
 def bring (tok : Nat) (d : Def) : M Unit := do
   let c ← read
   let s ← get
   let name := c.f.text tok
-  let ty := inNamespace c.w s.localTypes d true
+  let share (a b : Def) : Bool :=
+    [true, false].any fun ty => inNamespace c.w s.localTypes a ty && inNamespace c.w s.localTypes b ty
   let fm := c.w.files[c.fi]!.module
   let declared := (c.w.named fm name).any fun i =>
-    c.w.visible c.w.items[i]! c.fi && typeKind c.w.items[i]!.kind == ty
+    c.w.visible c.w.items[i]! c.fi && share (.item i) d
   let imported := s.imports.any fun (nm, old) =>
-    nm == name && inNamespace c.w s.localTypes old ty
+    nm == name && share old d
   if declared || imported then report "P0104" tok
   else modify fun st => { st with imports := st.imports.push (name, d) }
 
@@ -1290,7 +1775,7 @@ def duplicates (w : World) : Array (Nat × String × Nat) := Id.run do
     let a := w.items[i]!
     let clash := (List.range i).any fun j =>
       let b := w.items[j]!
-      b.module == a.module && b.name == a.name && typeKind a.kind == typeKind b.kind &&
+      b.module == a.module && b.name == a.name && a.shareNs b &&
       (a.vis != .file || b.vis != .file || a.file == b.file)
     if clash then out := out.push (a.file, "P0101", a.nameTok)
   return out
