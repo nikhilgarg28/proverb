@@ -1,0 +1,78 @@
+// Static trait values (`gen.some.*`): a `Some` parameter is an anonymous
+// type parameter, a `Some` result hides one type per binder behind an
+// opaque type, and a `let` with a `Some` type hides its initializer's type.
+pub trait Show {
+    fn show(&self) -> u32;
+}
+
+pub struct Num {
+    n: u32,
+}
+
+impl Show for Num {
+    fn show(&self) -> u32 {
+        self.n
+    }
+}
+
+pub struct Text {
+    n: u64,
+}
+
+impl Show for Text {
+    fn show(&self) -> u32 {
+        0
+    }
+}
+
+pub struct Pair<T> {
+    a: T,
+    b: T,
+}
+
+// gen.some.param: any type meeting the bound is accepted.
+fn show_one(x: Some<|S: Show| -> S>) -> u32 {
+    x.show()
+}
+
+fn show_pair(p: Some<|S: Show| -> Pair<S>>) -> u32 {
+    p.a.show() + p.b.show()
+}
+
+// gen.some.hide: hidden by the expected type, no constructor.
+fn one() -> Some<|S: Show| -> S> {
+    Num { n: 1 }
+}
+
+fn two() -> Some<|S: Show| -> Pair<S>> {
+    Pair { a: Num { n: 1 }, b: Num { n: 2 } }
+}
+
+// gen.some.position: inside a result type.
+fn maybe(b: bool) -> Option<Some<|S: Show| -> S>> {
+    if b { Some(Num { n: 5 }) } else { None }
+}
+
+// gen.some.generic: written generics still take explicit arguments.
+fn mixed<A: Show>(a: A, s: Some<|S: Show| -> S>) -> u32 {
+    a.show() + s.show()
+}
+
+// gen.some.let: a let binder is its own opaque type.
+fn through_let() -> Some<|S: Show| -> S> {
+    let a: Some<|T: Show| -> T> = Text { n: 3 };
+    a
+}
+
+// gen.some.identity: two calls of one function share its opaque type.
+fn main() -> u32 {
+    let p = two();
+    let q = two();
+    let r = if true { p } else { q };
+    let k = match maybe(true) {
+        Some(s) => s.show(),
+        None => 0,
+    };
+    let m = mixed<Num>(Num { n: 1 }, Text { n: 2 });
+    show_one(Num { n: 3 }) + show_pair(r) + k + m + one().show() + through_let().show()
+}

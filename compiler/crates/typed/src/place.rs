@@ -280,6 +280,9 @@ impl<'f> Placer<'f, '_> {
                 ret: self.ty(c, *ret)?,
             },
             Ty::Closure(_) => return self.refuse("a closure in the template of a macro"),
+            Ty::Any { .. } | Ty::Bound { .. } => {
+                return self.refuse("a trait value type in the template of a macro");
+            }
             Ty::Proof(term) => Ty::Proof(self.term(c, *term)?),
         };
         let to = self.t.ty(ty);
@@ -452,6 +455,9 @@ impl<'f> Placer<'f, '_> {
     fn pat(&mut self, c: &mut Copy<'_>, p: &Pat) -> R<Pat> {
         let kind = match &p.kind {
             PatKind::Wild => PatKind::Wild,
+            PatKind::Any { .. } => {
+                return self.refuse("a trait value pattern in the template of a macro");
+            }
             PatKind::Bind { local, mode, sub } => PatKind::Bind {
                 local: self.bind(c, *local)?,
                 mode: *mode,
@@ -572,6 +578,7 @@ impl<'f> Placer<'f, '_> {
         use ExprKind as K;
         let kind = match &e.kind {
             K::Lit(l) => K::Lit(l.clone()),
+            K::AnyMk { .. } => return self.refuse("a trait value in the template of a macro"),
             K::Local(l) => K::Local(self.local(c, *l)?),
             K::Static(p) => K::Static(self.path(c, *p)),
             K::FnItem(f) => K::FnItem(self.callee(c, f)?),

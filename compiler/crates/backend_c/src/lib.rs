@@ -127,7 +127,36 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
     Ok(())
 }
 
+/// Whether a parameter is passed: by address always, a zero-sized pointee
+/// included, so code shared across types calls every function through one
+/// convention; by value unless zero-sized.
+pub(crate) fn passed(p: &Program, mode: Mode, ty: TypeId) -> bool {
+    mode != Mode::Value || !p.zero_sized(ty)
+}
+
+/// The internal prototype: a by-address parameter is an opaque `void *`
+/// named `pv_aN`, which the body casts to its own pointer `pv_lN`
+/// ([`emit::function`]); a function pointer type does the same, so calling
+/// a function through a pointer whose pointee is generic is defined C.
 pub(crate) fn prototype(p: &Program, f: &Function, name: &str) -> String {
+    let params = f
+        .params
+        .iter()
+        .filter(|a| passed(p, a.mode, f.locals[a.local.0].ty))
+        .map(|a| {
+            if a.mode == Mode::Value {
+                format!("{} pv_l{}", c_type(f.locals[a.local.0].ty), a.local.0)
+            } else {
+                format!("void * pv_a{}", a.local.0)
+            }
+        })
+        .collect::<Vec<_>>();
+    signature(p, f, name, params)
+}
+
+/// The prototype of a C symbol a trusted binding names: typed pointers, no
+/// zero-sized parameter.
+fn c_prototype(p: &Program, f: &Function, name: &str) -> String {
     let params = f
         .params
         .iter()
@@ -137,6 +166,11 @@ pub(crate) fn prototype(p: &Program, f: &Function, name: &str) -> String {
             format!("{}{star} pv_l{}", c_type(f.locals[p.local.0].ty), p.local.0)
         })
         .collect::<Vec<_>>();
+    signature(p, f, name, params)
+}
+
+fn signature(p: &Program, f: &Function, name: &str, params: Vec<String>) -> String {
+    let _ = p;
     format!(
         "{} {name}({})",
         c_type(f.result),
@@ -196,9 +230,26 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
                 f.name
             ));
         }
-        writeln!(out, "extern {};", prototype(p, f, symbol)).unwrap();
+        writeln!(out, "extern {};", c_prototype(p, f, symbol)).unwrap();
     }
     writeln!(out, "static inline {} {{", prototype(p, f, &c_function(id))).unwrap();
+    for a in &f.params {
+        let t = f.locals[a.local.0].ty;
+        if a.mode != Mode::Value {
+            if p.zero_sized(t) {
+                writeln!(out, "  (void)pv_a{};", a.local.0).unwrap();
+            } else {
+                writeln!(
+                    out,
+                    "  {} *pv_l{} = pv_a{};",
+                    c_type(t),
+                    a.local.0,
+                    a.local.0
+                )
+                .unwrap();
+            }
+        }
+    }
     let arg = |i: usize| format!("pv_l{}", f.params[i].local.0);
     match binding {
         Binding::AllocU32 => out.push_str("  uint32_t *p = malloc(sizeof(uint32_t));\n  if (!p) pv_abort(\"allocation failed\");\n  return p;\n"),
@@ -276,13 +327,13 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         if let Type::FnPtr(args, ret) = &p.types[i] {
             let args = args
                 .iter()
-                .filter(|(_, t)| !p.zero_sized(*t))
+                .filter(|(m, t)| passed(p, *m, *t))
                 .map(|(m, t)| {
-                    format!(
-                        "{}{}",
-                        c_type(*t),
-                        if *m == Mode::Value { "" } else { " *" }
-                    )
+                    if *m == Mode::Value {
+                        c_type(*t)
+                    } else {
+                        "void *".into()
+                    }
                 })
                 .collect::<Vec<_>>();
             writeln!(

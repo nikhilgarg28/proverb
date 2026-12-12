@@ -18,7 +18,7 @@
 
 use crate::check::{Body, CallImpl, ConstValue};
 use crate::items::{FnId, FnSig, GenericKind, Mode, Sigs};
-use crate::ty::{Kind, Std, Ty, View};
+use crate::ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, Kind, Std, Ty, View};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
@@ -364,6 +364,13 @@ struct Emit<'a> {
     body: &'a Body,
     /// the generic parameters in scope
     generics: &'a [crate::items::Generic],
+    /// their names in the typed program (`unique_names`)
+    names: Vec<String>,
+    /// The name of each type parameter a trait value pattern opens, the
+    /// parameters after `generics`, in order (`gen.any.destructure`): its
+    /// name in the pattern, with `$k` added when an earlier parameter has
+    /// that name.
+    opened: Vec<String>,
     file: FileId,
     text: &'a str,
     view: View<'a>,
@@ -500,6 +507,23 @@ fn compound_operator(op: &str) -> Option<&'static str> {
     })
 }
 
+/// The name of each generic parameter, with `$k` added when an earlier
+/// one has that name: a binder of a parameter's `Some` may share a written
+/// parameter's (`gen.some.param`).
+fn unique_names(generics: &[crate::items::Generic]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::with_capacity(generics.len());
+    for g in generics {
+        let mut name = g.name.clone();
+        let mut k = 0;
+        while names.contains(&name) {
+            k += 1;
+            name = format!("{}${k}", g.name);
+        }
+        names.push(name);
+    }
+    names
+}
+
 impl<'a> Emit<'a> {
     fn new(
         resolved: &'a Resolved,
@@ -508,11 +532,25 @@ impl<'a> Emit<'a> {
         generics: &'a [crate::items::Generic],
         file: FileId,
     ) -> Self {
+        let names = unique_names(generics);
+        let mut opened: Vec<String> = Vec::with_capacity(body.opened.len());
+        for o in &body.opened {
+            let taken = |n: &str| names.iter().any(|g| g == n) || opened.iter().any(|m| m == n);
+            let mut name = o.name.clone();
+            let mut k = 0;
+            while taken(&name) {
+                k += 1;
+                name = format!("{}${k}", o.name);
+            }
+            opened.push(name);
+        }
         Emit {
             resolved,
             sigs,
             body,
             generics,
+            names,
+            opened,
             file,
             text: &resolved.world.file(file).text,
             view: View {
@@ -666,6 +704,22 @@ impl<'a> Emit<'a> {
             Kind::Lent(..) => {
                 return unsupported(at, "a lent parameter outside a function pointer");
             }
+            // an opaque type is the type its function hides, at the
+            // call's arguments: Core sees it (`gen.some.compile`)
+            Kind::Opaque(f, k, l) => {
+                let Some(&hidden) = self
+                    .sigs
+                    .hidden
+                    .get(&f)
+                    .and_then(|types| types.get(k as usize))
+                else {
+                    return unsupported(at, "an opaque type whose hidden type is not known here");
+                };
+                let parts = self.view.list(l).to_vec();
+                let lowered = self.ty_list_in(at, &parts, args)?;
+                return self.ty_in(at, hidden, Some(&lowered));
+            }
+            Kind::Some(..) => return unsupported(at, "a `Some` type out of place"),
             Kind::FnPtr(_, _, true) => {
                 return unsupported(at, "an `extern fn` pointer type");
             }
@@ -764,6 +818,23 @@ impl<'a> Emit<'a> {
                     });
             }
             Kind::Param(_) if matches!(self.form, Form::Run { .. }) => t::Ty::Tuple(Vec::new()),
+            Kind::Param(i) if i as usize >= self.generics.len() => {
+                // a `let`'s opaque type is the type it hides: Core sees it
+                // (`gen.some.compile`)
+                if let Some(&(_, hidden)) = self.body.let_hidden.iter().find(|(p, _)| *p == i) {
+                    return self.ty_in(at, hidden, args);
+                }
+                let Some(name) = self
+                    .body
+                    .opened
+                    .iter()
+                    .position(|o| o.index == i)
+                    .and_then(|j| self.opened.get(j))
+                else {
+                    return unsupported(at, "a type parameter out of place");
+                };
+                t::Ty::Param(name.clone())
+            }
             Kind::Param(i) => {
                 let Some(g) = self.generics.get(i as usize) else {
                     return unsupported(at, "a type parameter out of place");
@@ -771,7 +842,7 @@ impl<'a> Emit<'a> {
                 if g.kind != GenericKind::Type {
                     return unsupported(at, "a type that depends on a logical parameter");
                 }
-                t::Ty::Param(g.name.clone())
+                t::Ty::Param(self.names[i as usize].clone())
             }
             Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => t::Ty::Adt {
                 path: self.path(format!("std::perm::{}", s.name())),
@@ -817,17 +888,87 @@ impl<'a> Emit<'a> {
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
-            Kind::Any(..)
-            | Kind::Hidden(..)
-            | Kind::HiddenValue(_)
-            | Kind::Trait(..)
-            | Kind::Equal(..)
-            | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
+            Kind::Any(l, body) => {
+                let hidden = self.view.list(l).to_vec();
+                let mut binders = Vec::with_capacity(hidden.len());
+                for h in hidden {
+                    binders.push(self.any_binder(at, h, args)?);
+                }
+                t::Ty::Any {
+                    binders,
+                    body: self.ty_in(at, body, args)?,
+                }
+            }
+            Kind::BoundVar(depth, index) => t::Ty::Bound { depth, index },
+            Kind::Hidden(..) | Kind::HiddenValue(_) | Kind::Trait(..) | Kind::Equal(..) => {
+                return unsupported(at, "a part of a trait value type out of place");
+            }
             Kind::Var(_) => return unsupported(at, "a type inference could not settle"),
             Kind::Unknown => return unsupported(at, "a type this stage does not check yet"),
             Kind::Error => return unsupported(at, "a type with an error"),
         };
         Ok(self.intern(out))
+    }
+
+    /// A type binder of a trait value type: its traits, with the
+    /// associated types its bound fixes as their bindings.
+    fn any_binder(&mut self, at: Node<'_>, h: Ty, args: Option<&[t::TyId]>) -> R<t::AnyBinder> {
+        let Kind::Hidden(entries, flags) = self.view.kind(h) else {
+            return unsupported(at, "a trait value type with a logical binder");
+        };
+        if flags & HIDDEN_LOGICAL != 0 {
+            return unsupported(at, "a trait value type whose hidden type is logical");
+        }
+        let mut bounds: Vec<(ItemId, t::TraitRef)> = Vec::new();
+        for e in self.view.list(entries).to_vec() {
+            match self.view.kind(e) {
+                Kind::Trait(item, l) => {
+                    // a trait value's binders carry no index terms in Core
+                    // yet (`core.any.type`)
+                    let logical = self.sigs.traits.get(&item).is_some_and(|tr| {
+                        tr.generics.iter().any(|g| g.kind == GenericKind::Logical)
+                    });
+                    if logical {
+                        return unsupported(
+                            at,
+                            "a trait value type whose bound has a logical argument",
+                        );
+                    }
+                    let parts = self.view.list(l).to_vec();
+                    let r = t::TraitRef {
+                        r#trait: self.path(item_path(self.resolved, item)),
+                        args: self.ty_list_in(at, &parts, args)?,
+                        indices: Vec::new(),
+                        bindings: Vec::new(),
+                    };
+                    bounds.push((item, r));
+                }
+                Kind::Equal(projection, value) => {
+                    let Kind::Associated(item, member, _) = self.view.kind(projection) else {
+                        return unsupported(
+                            at,
+                            "an equality on a type that is not an associated type",
+                        );
+                    };
+                    let file = self
+                        .resolved
+                        .world
+                        .file(self.resolved.world.item(item).file);
+                    let name = file.parsed.tree.node(member).text(&file.text).to_string();
+                    let value = self.ty_in(at, value, args)?;
+                    let Some((_, r)) = bounds.iter_mut().find(|(i, _)| *i == item) else {
+                        return unsupported(at, "an equality on a trait the bound does not name");
+                    };
+                    r.bindings.push((name, value));
+                }
+                _ => return unsupported(at, "a part of a trait value type out of place"),
+            }
+        }
+        Ok(t::AnyBinder {
+            bounds: bounds.into_iter().map(|(_, r)| r).collect(),
+            maybe_linear: flags & HIDDEN_LINEAR != 0,
+            copy: flags & HIDDEN_COPY != 0,
+        })
     }
 
     fn ty_list(&mut self, at: Node<'_>, tys: &[Ty]) -> R<Vec<t::TyId>> {
@@ -1231,7 +1372,8 @@ impl<'a> Emit<'a> {
         let mut wheres = Vec::new();
         // a generic's position among the type parameters
         let mut position = Vec::new();
-        for g in generics {
+        let names = unique_names(generics);
+        for (g, name) in generics.iter().zip(names) {
             // a logical parameter is not a type parameter: a function's
             // are locals, an opaque index (`k: Lifetime`) is an index of
             // any declaration (`types.logical.opaque`)
@@ -1248,11 +1390,12 @@ impl<'a> Emit<'a> {
                 None => None,
             };
             type_params.push(t::TyParam {
-                name: g.name.clone(),
+                name,
                 bounds: Vec::new(),
                 default,
                 maybe_linear: g.maybe_linear,
                 copy: g.copy,
+                closed: g.closed,
             });
         }
         for b in bounds {
@@ -1845,6 +1988,24 @@ impl<'a> Emit<'a> {
                 };
                 let arity = self.view.list(l).len();
                 t::PatKind::Tuple(self.with_rest(p, &subs(p), arity)?)
+            }
+            // `Any::<S..>(p)`: a trait value taken apart
+            K::TupleStructPat if matches!(self.view.kind(ty), Kind::Any(..)) => {
+                let [sub] = subs(p)[..] else {
+                    return unsupported(p, "a trait value pattern with other than one part");
+                };
+                let params = self
+                    .body
+                    .opened
+                    .iter()
+                    .zip(&self.opened)
+                    .filter(|(o, _)| o.pattern == p.index())
+                    .map(|(_, name)| name.clone())
+                    .collect();
+                t::PatKind::Any {
+                    params,
+                    sub: Box::new(self.pattern(sub)?),
+                }
             }
             K::TupleStructPat
                 if matches!(self.variant_def(p), Some(Def::Item(id))
@@ -3957,6 +4118,12 @@ impl<'a> Emit<'a> {
                     what: "a named arm with a slice pattern".into(),
                 });
             }
+            t::PatKind::Any { .. } => {
+                return Err(Unsupported {
+                    node: p.node.0,
+                    what: "a named arm with a trait value pattern".into(),
+                });
+            }
         };
         Ok(t::Pat {
             node: p.node,
@@ -4492,6 +4659,26 @@ impl<'a> Emit<'a> {
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        // `Any<..>(e)`: a trait value built (`gen.any.construct`)
+        if let Ok(i) = self
+            .body
+            .constructions
+            .binary_search_by_key(&n.index(), |c| c.node)
+        {
+            let c = &self.body.constructions[i];
+            let witnesses = self.ty_list(n, &c.witnesses)?;
+            let [value] = n
+                .child(K::Args)
+                .map(|l| l.children().filter(|c| !c.is_token()).collect::<Vec<_>>())
+                .unwrap_or_default()[..]
+            else {
+                return unsupported(n, "a trait value built from other than one value");
+            };
+            return Ok(t::ExprKind::AnyMk {
+                witnesses,
+                value: Box::new(self.value(value)?),
+            });
+        }
         if let Some(f) = n.children().find(|c| !c.is_token())
             && f.kind() == K::PathExpr
             && let Some(Def::Item(id)) = self.variant_def(f)

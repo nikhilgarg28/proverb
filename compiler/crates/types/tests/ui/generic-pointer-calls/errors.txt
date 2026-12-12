@@ -1,0 +1,72 @@
+error[P0225]: `T` is not `Closed`, and this call through a function pointer passes it by value
+  --> app/main.prvb:23:38
+   |
+23 | fn call_open<T>(f: fn() -> T) -> T { f() }
+   |                                      ^ called here
+   |
+   = a function pointer is called with the calling convention of its signature, which depends on how `T` is laid out; code compiled once for all choices of `T` does not know it
+help: bound `T` by `Closed`, or pass it by `&` or `&mut`
+
+error[P0225]: `T` is not `Closed`, and this call through a function pointer passes it by value
+  --> app/main.prvb:26:56
+   |
+26 | fn pair<T>(x: (T, u8), f: fn((T, u8)) -> u32) -> u32 { f(x) }
+   |                                                        ^ called here
+   |
+   = a function pointer is called with the calling convention of its signature, which depends on how `T` is laid out; code compiled once for all choices of `T` does not know it
+help: bound `T` by `Closed`, or pass it by `&` or `&mut`
+
+error[P0225]: `T` is not `Closed`, and this call through a function pointer passes it by value
+  --> app/main.prvb:31:53
+   |
+31 | fn wrapped<T>(f: fn() -> Wrap<T>) -> u32 { let _w = f(); 0 }
+   |                                                     ^ called here
+   |
+   = a function pointer is called with the calling convention of its signature, which depends on how `T` is laid out; code compiled once for all choices of `T` does not know it
+help: bound `T` by `Closed`, or pass it by `&` or `&mut`
+
+error[P0225]: `X` is not `Closed`, and this call through a function pointer passes it by value
+  --> app/main.prvb:37:37
+   |
+37 |     fn with<X>(f: fn() -> X) -> X { f() }
+   |                                     ^ called here
+   |
+   = a function pointer is called with the calling convention of its signature, which depends on how `X` is laid out; code compiled once for all choices of `X` does not know it
+help: bound `X` by `Closed`, or pass it by `&` or `&mut`
+
+error[P0225]: `S` is not `Closed`, and this call through a function pointer passes it by value
+  --> app/main.prvb:48:21
+   |
+48 |             let s = f();
+   |                     ^ called here
+   |
+   = a function pointer is called with the calling convention of its signature, which depends on how `S` is laid out; code compiled once for all choices of `S` does not know it
+help: pass `S` by `&` or `&mut`
+
+error[P0254]: a function pointer in the body passes `S` by value
+  --> app/main.prvb:68:18
+   |
+68 | type Maker = Any<|S: Show| -> fn() -> S>;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^ the hidden types and the body
+   |
+   = the code that takes a trait value apart is compiled once for every type it hides, and a call through a function pointer needs to know how `S` is passed
+help: pass `S` by `&` or `&mut`, or behind a pointer, as `Ptr<S>` does
+
+error[P0254]: a function pointer in the body passes `S` by value
+  --> app/main.prvb:70:18
+   |
+70 | type Maybe = Any<|S: Show| -> Option<fn() -> S>>;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the hidden types and the body
+   |
+   = the code that takes a trait value apart is compiled once for every type it hides, and a call through a function pointer needs to know how `S` is passed
+help: pass `S` by `&` or `&mut`, or behind a pointer, as `Ptr<S>` does
+
+error[P0254]: a function pointer in the body passes `S` by value
+  --> app/main.prvb:73:22
+   |
+73 | type Factories = Any<|S: Show| -> Factory<S>>;
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^ the hidden types and the body
+   |
+   = the code that takes a trait value apart is compiled once for every type it hides, and a call through a function pointer needs to know how `S` is passed
+help: pass `S` by `&` or `&mut`, or behind a pointer, as `Ptr<S>` does
+

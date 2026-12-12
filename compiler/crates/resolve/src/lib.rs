@@ -551,6 +551,7 @@ impl Resolved {
             || world
                 .prelude
                 .values()
+                .flatten()
                 .any(|def| *def == Def::Item(trait_id))
             || world
                 .imports

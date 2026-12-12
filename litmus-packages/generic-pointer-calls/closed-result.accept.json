@@ -1,0 +1,11 @@
+{
+  "question": "May a generic function call a pointer that returns its type parameter, when the parameter is Closed?",
+  "spec": [
+    "fn.pointer.generic"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Num { n: u32 }\n\nfn mk() -> Num { Num { n: 7 } }\n\nfn call<T: Closed>(f: fn() -> T) -> T {\n    f()\n}\n\nfn main() -> u32 {\n    let s = call(mk);\n    s.n\n}\n"
+  }
+}

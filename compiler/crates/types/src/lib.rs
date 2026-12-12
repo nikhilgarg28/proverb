@@ -26,7 +26,7 @@ mod specs;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, BodyOpened, Lending};
+pub use check::{Body, BodyCall, BodyConstruction, BodyLocal, BodyOpened, Lending};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
@@ -339,7 +339,19 @@ fn run(
         let mut body = || {
             let id = FnId(i as u32);
             if skipped(sigs.fns[i].file) {
-                return (check::FnResult::default(), None);
+                // what a `Some` result hides is part of what a caller sees
+                // of the function (`gen.some.result`), found from its body
+                if sigs.fns[i].opaques.is_empty() {
+                    return (check::FnResult::default(), None);
+                }
+                let hidden = check::check_fn(&cx, id).hidden;
+                return (
+                    check::FnResult {
+                        hidden,
+                        ..Default::default()
+                    },
+                    None,
+                );
             }
             let Some((cache, revisions)) = incremental else {
                 return (check::check_fn(&cx, id), None);
@@ -510,6 +522,7 @@ fn run(
         vec![]
     };
     let mut differs = Vec::new();
+    let mut hidden = Vec::new();
     let mut body_keys = Vec::with_capacity(results.len());
     let mut contents = Vec::with_capacity(results.len());
     for (i, (f, (r, status, used, text))) in sigs.fns.iter().zip(results).enumerate() {
@@ -531,6 +544,9 @@ fn run(
             files[file.0 as usize].diags.push(d);
         }
         files[f.file.0 as usize].locals.extend(r.locals);
+        if let Some(h) = r.hidden {
+            hidden.push((FnId(i as u32), h));
+        }
         bodies.push(r.body);
         logical.push(r.logical);
         callees.push(r.callees);
@@ -568,6 +584,24 @@ fn run(
     drop(current);
     drop(lookup);
     drop(foreign);
+    // the hidden types of `Some` results, in the declarations' types, and
+    // the results that hold their own (`gen.some.result`)
+    for (f, h) in hidden {
+        let mut memo = FastMap::default();
+        let types = h
+            .types
+            .iter()
+            .map(|&t| ty::import_type(&mut sigs.interner, h.view(), t, &mut memo))
+            .collect();
+        sigs.hidden.insert(f, types);
+    }
+    // such a result's type has no end, so later stages do not see it
+    for (f, file, d) in check::own_results(&sigs) {
+        sigs.hidden.remove(&f);
+        let diags = &mut files[file.0 as usize].diags;
+        diags.push(d);
+        diags.sort_by_key(|d| d.primary.span.start);
+    }
     (
         Checked {
             files,
@@ -741,15 +775,18 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
         .filter(|(_, file, _)| !sigs.done(*file))
         .copied()
         .collect();
+    let at_call = finite::at_call(sigs, &inline);
     finite.extend(finite::trait_values(
         reader,
         &sigs.interner,
         &inline,
+        &at_call,
         &written,
     ));
     finite.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(finite);
     sigs.held_inline = inline;
+    sigs.held_at_call = at_call;
     implied_equalities(sigs);
     defaults::lower(reader, sigs);
     specs::check(reader, sigs);

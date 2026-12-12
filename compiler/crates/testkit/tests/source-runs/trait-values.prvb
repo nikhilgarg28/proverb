@@ -1,0 +1,83 @@
+//~ exit 42
+// Trait values at two witnesses: members called through the table, a
+// generic function called at the opened type, a payload field read
+// through a borrow, and a value whose body has a drop, dropped.
+trait Named {
+    fn id() -> u32;
+}
+
+struct A {}
+
+impl Named for A {
+    fn id() -> u32 {
+        7u32
+    }
+}
+
+struct B {}
+
+impl Named for B {
+    fn id() -> u32 {
+        20u32
+    }
+}
+
+struct Tag<T> {
+    n: u32,
+}
+
+fn tag<T: Named>(n: u32) -> Tag<T> {
+    Tag { n: n }
+}
+
+struct Owned<T> {
+    n: u32,
+}
+
+impl<T> Drop for Owned<T> {
+    fn drop(&mut self) {}
+}
+
+fn owned<T: Named>(n: u32) -> Owned<T> {
+    Owned { n: n }
+}
+
+type Tagged = Any<|S: Named| -> Tag<S>>;
+
+type Kept = Any<|S: Named| -> Owned<S>>;
+
+fn id_of<T: Named>() -> u32 {
+    T::id()
+}
+
+fn ident(v: &Tagged) -> u32 {
+    match &v {
+        Any::<S>(_t) => id_of<S>(),
+    }
+}
+
+fn n_of(v: &Tagged) -> u32 {
+    match &v {
+        Any::<S>(t) => t.n,
+    }
+}
+
+fn kept_id(v: Kept) -> u32 {
+    match v {
+        Any::<S>(_o) => S::id(),
+    }
+}
+
+fn main() -> u32 {
+    let a: Tagged = Any(tag<A>(3u32));
+    let b: Tagged = Any(tag<B>(4u32));
+    let k: Kept = Any(owned<B>(5u32));
+    let _dropped: Kept = Any(owned<A>(6u32));
+    if ident(&a) == 7u32 && ident(&b) == 20u32 && n_of(&a) == 3u32 && n_of(&b) == 4u32
+        && kept_id(k) == 20u32
+    {
+        42u32
+    } else {
+        0u32
+    }
+}
