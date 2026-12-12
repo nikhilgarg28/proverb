@@ -1,5 +1,5 @@
-trees: 404
-22: a type this stage does not check yet
+trees: 426
+23: a type this stage does not check yet
 4: a declaration with a logical or const parameter
 4: this logical expression (TupleExpr)
 3: a call this stage did not resolve to a function
