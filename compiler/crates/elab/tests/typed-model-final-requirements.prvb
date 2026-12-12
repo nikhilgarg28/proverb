@@ -1,13 +1,13 @@
-use std::logical::{False as Empty, model as capture};
+use std::logical::False as Empty;
 
 fn only_if_false() -> u32 needs(@Empty) gives(@Empty) { 42 }
 fn write(n: &mut u32) -> (r: u32)
-    gives(@(final(n) === 41), @(capture(r) === 42)) {
+    gives(@(final(n) === 41), @(model!(r) === 42)) {
     n = 41;
     42
 }
-fn required(n: u32) -> u32 needs(@(capture(n) === 42)) { n }
-fn within(n: u32) -> u32 needs(@(capture(n) < 18446744073709551616)) { n }
+fn required(n: u32) -> u32 needs(@(model!(n) === 42)) { n }
+fn within(n: u32) -> u32 needs(@(model!(n) < 18446744073709551616)) { n }
 fn entry(h: @(0 === 0)) -> u32 {
     let mut n = required(42);
     let r = write(&mut n);
