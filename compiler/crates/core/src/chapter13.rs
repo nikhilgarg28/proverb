@@ -20,6 +20,7 @@
 //! with the length of a body; serde_json's default nesting limit of 128
 //! bounds what can be read today.
 
+use crate::layered::LayeredVec;
 use crate::proof_kernel::Definition;
 use serde::{Deserialize, Serialize};
 
@@ -1204,24 +1205,24 @@ pub struct Program {
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
     #[serde(default)]
-    pub inductives: Vec<crate::proof_kernel::Inductive>,
-    pub definitions: Vec<Definition>,
-    pub structs: Vec<StructDecl>,
-    pub enums: Vec<EnumDecl>,
-    pub traits: Vec<TraitDecl>,
-    pub impls: Vec<Impl>,
+    pub inductives: LayeredVec<crate::proof_kernel::Inductive>,
+    pub definitions: LayeredVec<Definition>,
+    pub structs: LayeredVec<StructDecl>,
+    pub enums: LayeredVec<EnumDecl>,
+    pub traits: LayeredVec<TraitDecl>,
+    pub impls: LayeredVec<Impl>,
     /// Permission types, with whether each is linear.
-    pub perms: Vec<(String, bool)>,
-    pub records: Vec<PermRecord>,
-    pub fns: Vec<(String, FnSig)>,
+    pub perms: LayeredVec<(String, bool)>,
+    pub records: LayeredVec<PermRecord>,
+    pub fns: LayeredVec<(String, FnSig)>,
     /// Trusted erased functions, with no body: the deed rules.
-    pub trusted: Vec<(String, FnSig)>,
+    pub trusted: LayeredVec<(String, FnSig)>,
     /// Erased functions that must have a body; they call each other with
     /// no cycle (`fn.erase.body`).
-    pub erased_fns: Vec<(String, (FnSig, Option<Stmt>))>,
-    pub bodies: Vec<(String, Stmt)>,
+    pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
+    pub bodies: LayeredVec<(String, Stmt)>,
     #[serde(default)]
-    pub statics: Vec<StaticDecl>,
+    pub statics: LayeredVec<StaticDecl>,
     /// The standard library definitions the core states facts with.
     #[serde(default)]
     pub lang: Lang,
@@ -1272,7 +1273,7 @@ impl Program {
     /// in as `fills` resolves them (`elab.hole`).
     pub fn filled(mut self, st: &mut proverb_store::terms::Store, fills: &Fills) -> Program {
         for (name, fs) in fills {
-            if let Some(b) = self.bodies.iter_mut().find(|b| b.0 == *name) {
+            if let Some(b) = self.bodies.find_mut(|b| b.0 == *name) {
                 b.1.fill(st, fs);
             }
         }
@@ -1333,6 +1334,24 @@ impl Program {
     /// This program after `library`, leaving out what the library already
     /// declares under the same name: the primitive operations and model
     /// types that elaboration declares in every program it makes.
+    /// The same program, all of it shared by its clones and by the
+    /// programs after it ([`crate::layered`]).
+    pub fn freeze(&mut self) {
+        self.inductives.freeze();
+        self.definitions.freeze();
+        self.structs.freeze();
+        self.enums.freeze();
+        self.traits.freeze();
+        self.impls.freeze();
+        self.perms.freeze();
+        self.records.freeze();
+        self.fns.freeze();
+        self.trusted.freeze();
+        self.erased_fns.freeze();
+        self.bodies.freeze();
+        self.statics.freeze();
+    }
+
     pub fn linked_after(mut self, library: &Program) -> Program {
         let fns: std::collections::HashSet<&str> =
             library.fns.iter().map(|(n, _)| n.as_str()).collect();
@@ -1344,24 +1363,24 @@ impl Program {
         self.after(library)
     }
 
+    /// The program after `prelude`: its declarations follow the
+    /// prelude's, which are shared, not copied, when the prelude is frozen
+    /// ([`Program::freeze`]).
     pub fn after(self, prelude: &Program) -> Program {
-        fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
-            first.iter().cloned().chain(rest).collect()
-        }
         Program {
-            inductives: join(&prelude.inductives, self.inductives),
-            definitions: join(&prelude.definitions, self.definitions),
-            structs: join(&prelude.structs, self.structs),
-            enums: join(&prelude.enums, self.enums),
-            traits: join(&prelude.traits, self.traits),
-            impls: join(&prelude.impls, self.impls),
-            perms: join(&prelude.perms, self.perms),
-            records: join(&prelude.records, self.records),
-            fns: join(&prelude.fns, self.fns),
-            trusted: join(&prelude.trusted, self.trusted),
-            erased_fns: join(&prelude.erased_fns, self.erased_fns),
-            bodies: join(&prelude.bodies, self.bodies),
-            statics: join(&prelude.statics, self.statics),
+            inductives: self.inductives.after(&prelude.inductives),
+            definitions: self.definitions.after(&prelude.definitions),
+            structs: self.structs.after(&prelude.structs),
+            enums: self.enums.after(&prelude.enums),
+            traits: self.traits.after(&prelude.traits),
+            impls: self.impls.after(&prelude.impls),
+            perms: self.perms.after(&prelude.perms),
+            records: self.records.after(&prelude.records),
+            fns: self.fns.after(&prelude.fns),
+            trusted: self.trusted.after(&prelude.trusted),
+            erased_fns: self.erased_fns.after(&prelude.erased_fns),
+            bodies: self.bodies.after(&prelude.bodies),
+            statics: self.statics.after(&prelude.statics),
             // A program's own language items, else those of what it follows.
             lang: Lang {
                 pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),

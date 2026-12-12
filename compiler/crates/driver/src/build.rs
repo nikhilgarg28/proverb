@@ -142,7 +142,7 @@ fn build(
     evaluated: &mut Option<Evaluated>,
 ) -> Result<Option<PathBuf>> {
     let program = match &loaded.core {
-        Core::Legacy(program) => program,
+        Core::Legacy(program) => &**program,
         Core::Chapter13(source) => {
             return build_chapter13(source, loaded, options, timings, toolchain, evaluated);
         }

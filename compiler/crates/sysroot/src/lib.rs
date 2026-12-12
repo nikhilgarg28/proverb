@@ -63,7 +63,14 @@ pub struct Library {
 impl Library {
     /// The library of a program and view whose terms are in `terms`, its
     /// logical declarations admitted in a layer over `terms`.
-    fn new(terms: Arc<Store>, program: c::Program, env: proverb_elab::from_typed::Env) -> Library {
+    fn new(
+        terms: Arc<Store>,
+        mut program: c::Program,
+        mut env: proverb_elab::from_typed::Env,
+    ) -> Library {
+        // shared by each build's view, not copied into it
+        env.freeze();
+        program.freeze();
         let mut top = Store::over_sealed(terms.clone());
         let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
             .ok()
