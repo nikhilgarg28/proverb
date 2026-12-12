@@ -1,9 +1,9 @@
 {
-  "question": "Is a direct self glob rejected?",
+  "question": "Is a glob of the current module rejected as a glob, like any other?",
   "spec": [
     "mod.use.glob"
   ],
-  "rfc": "0006",
+  "rfc": "0050",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname=\"app\"\nversion=\"1.0.0\"\n",
@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "cannot glob-import a module into itself"
+    "contains": "glob imports are not supported"
   }
 }

@@ -1,6 +1,6 @@
 // Permissions (chapter 8 of the specification).
 //
-use std::class::{Copy, Logical};
+use std::marker::{Copy, Logical};
 use std::logical::Nat;
 
 pub trait Fungible: Logical {
@@ -11,7 +11,8 @@ impl Fungible for () {
     logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
 }
 
-pub trait Resource: Logical {
+#[attr(Lang { item: "charter" })]
+pub trait Charter: Logical {
     logic fn join(a: Self, b: Self) -> Self;
     logic fn valid(a: Self) -> Prop;
     logic fn empty() -> Self;
@@ -26,33 +27,41 @@ pub trait Resource: Logical {
 }
 
 #[derive(Logical, Copy)]
-pub struct Loc<R: ?Discard + Resource> { key: Nat }
+#[attr(Lang { item: "asset" })]
+pub struct Asset<C: ?Discard + Charter> { key: Nat }
 
-pub perm Token<R: ?Discard + Resource>(loc: Loc<R>, value: R);
+#[attr(Lang { item: "deed" })]
+pub perm Deed<C: ?Discard + Charter>(asset: Asset<C>, stake: C);
 
-impl<R: ?Discard + Resource, prior: Loc<R>, old: R> Token<R>(prior, old) {
-    pub trusted "Create supplies a fresh resource location" logic fn create(
-        value: R, valid: @(R::valid(value))
-    ) -> (at: Loc<R>, token: Token<R>(at, value));
+impl<C: ?Discard + Charter, prior: Asset<C>, old: C> Deed<C>(prior, old) {
+    #[attr(Lang { item: "deed.create" })]
+    pub trusted "Create supplies a fresh asset" logic fn create(
+        stake: C, valid: @(C::valid(stake))
+    ) -> (at: Asset<C>, deed: Deed<C>(at, stake));
 
-    pub trusted "Validate proves validity of the borrowed resource contribution" logic fn validate(
-        token: &Token<R>(prior, old)
-    ) -> @(R::valid(old));
+    #[attr(Lang { item: "deed.validate" })]
+    pub trusted "Validate proves validity of the borrowed charter stake" logic fn validate(
+        deed: &Deed<C>(prior, old)
+    ) -> @(C::valid(old));
 
-    pub trusted "Split separates a combined contribution" logic fn split(
-        a: R, b: R, token: Token<R>(prior, R::join(a, b))
-    ) -> (left: Token<R>(prior, a), right: Token<R>(prior, b));
+    #[attr(Lang { item: "deed.split" })]
+    pub trusted "Split separates a combined stake" logic fn split(
+        a: C, b: C, deed: Deed<C>(prior, C::join(a, b))
+    ) -> (left: Deed<C>(prior, a), right: Deed<C>(prior, b));
 
-    pub trusted "Join combines two owned contributions at one location" logic fn join<other: R>(
-        first: Token<R>(prior, old), second: Token<R>(prior, other)
-    ) -> Token<R>(prior, R::join(old, other));
+    #[attr(Lang { item: "deed.join" })]
+    pub trusted "Join combines two owned stakes at one asset" logic fn join<other: C>(
+        first: Deed<C>(prior, old), second: Deed<C>(prior, other)
+    ) -> Deed<C>(prior, C::join(old, other));
 
+    #[attr(Lang { item: "deed.update" })]
     pub trusted "Update preserves validity for every frame" logic fn update(
-        token: Token<R>(prior, old), value: R,
-        frame: @(forall |f: R| R::valid(R::join(old, f)) ==> R::valid(R::join(value, f)))
-    ) -> Token<R>(prior, value);
+        deed: Deed<C>(prior, old), stake: C,
+        frame: @(forall |f: C| C::valid(C::join(old, f)) ==> C::valid(C::join(stake, f)))
+    ) -> Deed<C>(prior, stake);
 
-    pub trusted "Validate-two proves the join of distinct borrowed contributions valid" logic fn validate_two<other: R>(
-        first: &Token<R>(prior, old), second: &Token<R>(prior, other), distinct: @(old !== other)
-    ) -> @(R::valid(R::join(old, other)));
+    #[attr(Lang { item: "deed.validate_two" })]
+    pub trusted "Validate-two proves the join of distinct borrowed stakes valid" logic fn validate_two<other: C>(
+        first: &Deed<C>(prior, old), second: &Deed<C>(prior, other), distinct: @(old !== other)
+    ) -> @(C::valid(C::join(old, other)));
 }

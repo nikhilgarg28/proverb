@@ -1,0 +1,17 @@
+{
+  "question": "Is a name inside a parenthesized operand out of scope in the branch?",
+  "spec": [
+    "logic.facts.flow.named"
+  ],
+  "rfc": "0042",
+  "issue": "issues/operand-facts.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn pick(v: &[u32], i: usize) -> u32 needs(@(i < v.len())) { v[i] }\nfn f(v: &[u32], i: usize, b: bool) -> u32 {\n    if b && ((h: i < v.len()) && v.len() > 1) { pick(&v, i)#(h) } else { 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "nothing named `h` is in scope"
+  }
+}

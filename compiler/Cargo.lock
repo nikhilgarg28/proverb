@@ -577,6 +577,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-diag"
+version = "0.0.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "proverb-driver"
 version = "0.0.0"
 dependencies = [
@@ -592,8 +599,10 @@ dependencies = [
  "proverb-package",
  "proverb-resolve",
  "proverb-syntax",
+ "proverb-sysroot",
  "proverb-target",
  "proverb-testkit",
+ "proverb-typed",
  "proverb-types",
  "semver",
  "serde",
@@ -607,11 +616,15 @@ name = "proverb-elab"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "num-bigint",
+ "num-traits",
  "proverb-core",
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
+ "proverb-typed",
  "proverb-types",
+ "rmp-serde",
  "serde",
  "serde_json",
 ]
@@ -620,6 +633,7 @@ dependencies = [
 name = "proverb-erase"
 version = "0.0.0"
 dependencies = [
+ "proverb-codegen",
  "proverb-core",
  "proverb-target",
  "serde",
@@ -656,6 +670,21 @@ dependencies = [
 name = "proverb-syntax"
 version = "0.0.0"
 dependencies = [
+ "proverb-diag",
+ "serde",
+]
+
+[[package]]
+name = "proverb-sysroot"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "proverb-core",
+ "proverb-elab",
+ "proverb-resolve",
+ "proverb-target",
+ "proverb-types",
+ "rmp-serde",
  "serde",
 ]
 
@@ -684,6 +713,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-typed"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "proverb-types"
 version = "0.0.0"
 dependencies = [
@@ -693,7 +730,9 @@ dependencies = [
  "proverb-resolve",
  "proverb-syntax",
  "proverb-target",
+ "proverb-typed",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -718,6 +757,25 @@ dependencies = [
  "rustc-hash",
  "serde",
  "smallvec",
+]
+
+[[package]]
+name = "rmp"
+version = "0.8.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4ba8be72d372b2c9b35542551678538b562e7cf86c3315773cae48dfbfe7790c"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "rmp-serde"
+version = "1.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72f81bee8c8ef9b577d1681a70ebbc962c232461e397b22c208c43c04b67a155"
+dependencies = [
+ "rmp",
+ "serde",
 ]
 
 [[package]]

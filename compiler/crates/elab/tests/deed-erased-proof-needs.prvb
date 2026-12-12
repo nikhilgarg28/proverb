@@ -1,0 +1,22 @@
+use std::perm::{Asset, Deed};
+
+logic fn answer() -> @(42 === 42) { _ }
+
+logic fn confirm<k: Asset<Piece>, n: Nat>() -> @(n === 42)
+    needs(evidence: @(n === 42), held: &Deed<Piece>(k, Piece::empty()))
+{
+    evidence
+}
+
+logic fn relay<k: Asset<Piece>, n: Nat>(
+    evidence: @(n === 42), held: &Deed<Piece>(k, Piece::empty())
+) -> @(n === 42) {
+    confirm<k, n>() # {held: &held}
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let first = confirm<key, 42>() # {held: &deed, evidence: answer()};
+    let second = relay<key, 42>(first, &deed);
+    42
+}

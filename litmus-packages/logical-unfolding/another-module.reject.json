@@ -9,11 +9,11 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "mod a;\nuse crate::a::S;\nimpl S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using unfold!(S::p(n)); _ } }\n",
+    "app/src/lib.prvb": "mod a;\nuse crate::a::S;\nimpl S { logic fn law(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using prove!(S::p(n) === unfold!(S::p(n))); _ } }\n",
     "app/src/a.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "neither the defining module nor a descendant"
+    "contains": "an implementation's member may be opened only in the implementation's module and the modules inside it"
   }
 }

@@ -1,0 +1,17 @@
+//~ question: Is a proof of an application accepted where its written unfolding is expected?
+//~ spec: logic.unfold.open
+//~ rfc: 0046
+
+logic fn small(n: Nat) -> Prop { n < 10 }
+
+fn get(v: &[u32; 10], i: usize, h: @(small(i))) -> u32 {
+    let k: @(unfold!(small(i))) = h;     // k proves i < 10
+    v[i]
+}
+
+fn main() -> u32 {
+    let v = [7u32; 10];
+    get(&v, 3, prove!(unfold!(small(3))))
+}
+
+//~ run: main() => 7

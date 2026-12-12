@@ -1,0 +1,69 @@
+error[P0225]: `C` is not `Closed`
+  --> app/main.prvb:41:5
+   |
+41 |     AnyShow(h)
+   |     ^^^^^^^^^^ `C` is hidden as `S`
+   |
+   = `C` mentions `C`, which stands for a type the caller chooses; a trait value hides only closed types
+help: bound `C` by `Closed`, so that each caller gives a type that names nothing of its context
+
+error[P0225]: `T` is not `Closed`, and `marked` requires it
+  --> app/main.prvb:50:5
+   |
+44 | pub fn marked<C: Show + Closed>(h: Holder<C>) -> AnyShow {
+   |               - `C` is bounded `Closed` here
+...
+50 |     marked(h)
+   |     ^^^^^^^^^ `T` is given for `C`
+   |
+   = `T` mentions `T`, which names something of this context
+help: give an argument that mentions no parameter or key of this context
+
+error[P0225]: `Keep<k>` mentions `k`, which the trait value type does not
+  --> app/main.prvb:54:5
+   |
+54 |     AnyShow(h)
+   |     ^^^^^^^^^^ `Keep<k>` is hidden as `S`
+   |
+   = hiding `Keep<k>` in `Any<|S: Show| -> Holder<S>>` would hide `k`, so its scope could not be checked
+help: name `k` in the trait value type, for example through an associated type such as `Needs = Alive(k)`
+
+error[P0225]: `k` is not closed, so it cannot be hidden
+  --> app/main.prvb:66:5
+   |
+66 |     Any(r)
+   |     ^^^^^^ `k` is hidden as `S`
+   |
+   = a trait value may hide a logical value only when it names nothing of the context it is built in
+help: hide a value that mentions no parameter or key of this context, or keep it in the trait value type
+
+error[P0225]: `k` is not `Closed`, and `closed_key` requires it
+  --> app/main.prvb:70:5
+   |
+61 | pub fn closed_key<k: Lifetime + Closed>(h: Holder<Keep<k>>) -> AnyShow {
+   |                   - `k` is bounded `Closed` here
+...
+70 |     closed_key(h)
+   |     ^^^^^^^^^^^^^ `k` is given for `k`
+   |
+   = `k` mentions `k`, which names something of this context
+help: give an argument that mentions no parameter or key of this context
+
+error[P0225]: a trait method's parameter cannot be bounded `Closed`
+  --> app/main.prvb:74:13
+   |
+74 |     fn make<C: Show + Closed>(&self, h: Holder<C>) -> AnyShow;
+   |             ^ `C` is bounded `Closed`
+   |
+   = a trait method is called through a trait value's member table, which holds one body for every argument
+help: remove `Closed` from the bound of `C`
+
+error[P0225]: `Self` is not `Closed`
+  --> app/main.prvb:79:9
+   |
+79 |         Any(h)
+   |         ^^^^^^ `Self` is hidden as `S`
+   |
+   = `Self` mentions `Self`, which stands for a type the caller chooses; a trait value hides only closed types
+help: build the trait value in an implementation, where `Self` is the implementing type
+

@@ -124,36 +124,36 @@ fn diagnoses_statement_graph_and_loop_scope() {
 fn diagnoses_runtime_types_places_and_pointer_operations() {
     statement(
         Stmt::Assign(
-            Place::Local(LocalId(1)),
+            Place::local(LocalId(1)),
             Value::PointerCast(Operand::U32(0), TypeId(4)),
         ),
         "layout casts require object pointer types",
     );
     statement(
         Stmt::Assign(
-            Place::Local(LocalId(0)),
-            Value::PointerCast(Operand::Read(Place::Local(LocalId(1))), TypeId(0)),
+            Place::local(LocalId(0)),
+            Value::PointerCast(Operand::Read(Place::local(LocalId(1))), TypeId(0)),
         ),
         "layout casts require object pointer types",
     );
     statement(
         Stmt::Assign(
-            Place::Local(LocalId(1)),
-            Value::PointerCast(Operand::Read(Place::Local(LocalId(1))), TypeId(999)),
+            Place::local(LocalId(1)),
+            Value::PointerCast(Operand::Read(Place::local(LocalId(1))), TypeId(999)),
         ),
         "layout casts require object pointer types",
     );
     statement(Stmt::Return(Operand::Bool(true)), "type mismatch");
     statement(
-        Stmt::Return(Operand::Read(Place::Local(LocalId(99)))),
+        Stmt::Return(Operand::Read(Place::local(LocalId(99)))),
         "unknown local",
     );
     statement(
-        Stmt::Return(Operand::Read(Place::Field(LocalId(0), 0))),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)).field(0))),
         "non-struct",
     );
     statement(
-        Stmt::Return(Operand::Read(Place::Field(LocalId(2), 1))),
+        Stmt::Return(Operand::Read(Place::local(LocalId(2)).field(1))),
         "unknown field",
     );
     statement(Stmt::Assert(Operand::U32(1)), "type mismatch");
@@ -166,41 +166,46 @@ fn diagnoses_runtime_types_places_and_pointer_operations() {
         "type mismatch",
     );
     statement(
-        Stmt::Assign(Place::Local(LocalId(0)), Value::Load(LocalId(0))),
+        Stmt::Assign(Place::local(LocalId(0)), Value::Load(LocalId(0))),
         "requires a pointer",
     );
     statement(
         Stmt::Assign(
-            Place::Local(LocalId(0)),
-            Value::Prim(Op::Add, Operand::Bool(true), Operand::U32(1)),
+            Place::local(LocalId(0)),
+            Value::Prim(
+                Op::Add,
+                Overflow::Checked,
+                Operand::Bool(true),
+                Operand::U32(1),
+            ),
         ),
         "type mismatch",
     );
     statement(
         Stmt::Assign(
-            Place::Local(LocalId(0)),
-            Value::Address(Place::Local(LocalId(0))),
+            Place::local(LocalId(0)),
+            Value::Address(Place::local(LocalId(0))),
         ),
         "type mismatch",
     );
     statement(
-        Stmt::Assign(Place::Local(LocalId(2)), Value::Struct(0, vec![])),
+        Stmt::Assign(Place::local(LocalId(2)), Value::Struct(0, vec![])),
         "missing aggregate fields",
     );
     statement(
         Stmt::Assign(
-            Place::Local(LocalId(2)),
+            Place::local(LocalId(2)),
             Value::Struct(0, vec![Operand::Bool(true)]),
         ),
         "type mismatch",
     );
     statement(
-        Stmt::Assign(Place::Local(LocalId(3)), Value::Enum(0, 1, vec![])),
+        Stmt::Assign(Place::local(LocalId(3)), Value::Enum(0, 1, vec![])),
         "unknown variant",
     );
     statement(
         Stmt::CaseMove(
-            Place::Local(LocalId(3)),
+            Place::local(LocalId(3)),
             vec![Arm {
                 variant: 0,
                 binds: vec![LocalId(0), LocalId(1)],
@@ -211,7 +216,7 @@ fn diagnoses_runtime_types_places_and_pointer_operations() {
     );
     statement(
         Stmt::CasePlace(
-            Place::Local(LocalId(3)),
+            Place::local(LocalId(3)),
             vec![Arm {
                 variant: 0,
                 binds: vec![LocalId(0)],
@@ -222,7 +227,7 @@ fn diagnoses_runtime_types_places_and_pointer_operations() {
     );
     statement(
         Stmt::CaseShared(
-            Place::Local(LocalId(3)),
+            Place::local(LocalId(3)),
             vec![Arm {
                 variant: 0,
                 binds: vec![LocalId(0)],
@@ -233,19 +238,19 @@ fn diagnoses_runtime_types_places_and_pointer_operations() {
     );
     statement(Stmt::Case(Operand::U32(1), vec![]), "case requires an enum");
     statement(
-        Stmt::Case(Operand::Read(Place::Local(LocalId(3))), vec![]),
+        Stmt::Case(Operand::Read(Place::local(LocalId(3))), vec![]),
         "not exhaustive",
     );
 }
 #[test]
 fn diagnoses_call_signatures_and_parameter_storage() {
     statement(
-        Stmt::Assign(Place::Local(LocalId(0)), Value::Call(9, vec![])),
+        Stmt::Assign(Place::local(LocalId(0)), Value::Call(9, vec![])),
         "unknown function",
     );
     statement(
         Stmt::Assign(
-            Place::Local(LocalId(0)),
+            Place::local(LocalId(0)),
             Value::Call(0, vec![Arg::Value(Operand::U32(1))]),
         ),
         "argument count",
@@ -257,7 +262,7 @@ fn diagnoses_call_signatures_and_parameter_storage() {
                 mode: Mode::Shared,
             }];
             p.functions[0].statements[0] = Stmt::Assign(
-                Place::Local(LocalId(0)),
+                Place::local(LocalId(0)),
                 Value::Call(0, vec![Arg::Value(Operand::U32(1))]),
             );
         },
@@ -384,7 +389,7 @@ fn diagnoses_revised_runtime_representation_and_constants() {
         revised_rejection(
             |p| {
                 p.functions[0].statements[0] = Stmt::Assign(
-                    Place::Local(LocalId(7)),
+                    Place::local(LocalId(7)),
                     Value::Use(Operand::Integer {
                         bits: 8,
                         signed: true,
@@ -400,8 +405,8 @@ fn diagnoses_revised_runtime_representation_and_constants() {
         "initializer length",
     );
     revised_rejection(
-        |p| p.statics[0].init[0] = Operand::Read(Place::Local(LocalId(0))),
-        "closed scalar constant",
+        |p| p.statics[0].init[0] = Operand::Read(Place::local(LocalId(0))),
+        "closed constant",
     );
     revised_rejection(
         |p| p.statics[0].init[0] = Operand::Bool(true),
@@ -410,14 +415,14 @@ fn diagnoses_revised_runtime_representation_and_constants() {
     revised_rejection(
         |p| {
             p.functions[0].statements[0] = Stmt::Assign(
-                Place::StaticElement(0, Index::Literal(0)),
+                Place::static_(0).element(Index::Literal(0)),
                 Value::Use(Operand::U32(3)),
             )
         },
         "read-only",
     );
     revised_rejection(
-        |p| p.functions[0].statements[0] = Stmt::Return(Operand::Read(Place::Static(99))),
+        |p| p.functions[0].statements[0] = Stmt::Return(Operand::Read(Place::static_(99))),
         "unknown static",
     );
 }
@@ -426,41 +431,41 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
     for (s, message) in [
         (
             Stmt::Assign(
-                Place::Local(LocalId(4)),
+                Place::local(LocalId(4)),
                 Value::Array(vec![Operand::U32(1)]),
             ),
             "array literal length",
         ),
         (
             Stmt::Assign(
-                Place::Local(LocalId(4)),
+                Place::local(LocalId(4)),
                 Value::Array(vec![Operand::U32(1), Operand::Bool(true)]),
             ),
             "type mismatch",
         ),
         (
-            Stmt::Return(Operand::Read(Place::Element(LocalId(4), Index::Literal(2)))),
+            Stmt::Return(Operand::Read(
+                Place::local(LocalId(4)).element(Index::Literal(2)),
+            )),
             "out of bounds",
         ),
         (
-            Stmt::Return(Operand::Read(Place::Element(
-                LocalId(4),
-                Index::Local(LocalId(99)),
-            ))),
+            Stmt::Return(Operand::Read(
+                Place::local(LocalId(4)).element(Index::Local(LocalId(99))),
+            )),
             "unknown local",
         ),
         (
-            Stmt::Return(Operand::Read(Place::Element(
-                LocalId(4),
-                Index::Deref(LocalId(0)),
-            ))),
+            Stmt::Return(Operand::Read(
+                Place::local(LocalId(4)).element(Index::Deref(LocalId(0))),
+            )),
             "requires a pointer",
         ),
         (
             Stmt::Assign(
-                Place::Local(LocalId(5)),
+                Place::local(LocalId(5)),
                 Value::Range(
-                    Place::Local(LocalId(4)),
+                    Place::local(LocalId(4)),
                     Index::Literal(0),
                     Index::Literal(3),
                 ),
@@ -469,9 +474,9 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
         ),
         (
             Stmt::Assign(
-                Place::Local(LocalId(5)),
+                Place::local(LocalId(5)),
                 Value::Range(
-                    Place::Local(LocalId(4)),
+                    Place::local(LocalId(4)),
                     Index::Literal(2),
                     Index::Literal(1),
                 ),
@@ -480,28 +485,28 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
         ),
         (
             Stmt::Assign(
-                Place::Local(LocalId(0)),
-                Value::Len(Place::Local(LocalId(0)), 32),
+                Place::local(LocalId(0)),
+                Value::Len(Place::local(LocalId(0)), 32),
             ),
             "length requires",
         ),
         (
             Stmt::Assign(
-                Place::Local(LocalId(0)),
+                Place::local(LocalId(0)),
                 Value::CallPtr(Operand::U32(0), vec![]),
             ),
             "requires a function pointer",
         ),
         (
             Stmt::Assign(
-                Place::Local(LocalId(0)),
+                Place::local(LocalId(0)),
                 Value::CallPtr(Operand::Function(99), vec![]),
             ),
             "unknown function",
         ),
         (
             Stmt::Assign(
-                Place::Local(LocalId(0)),
+                Place::local(LocalId(0)),
                 Value::CallPtr(Operand::Function(0), vec![Arg::Value(Operand::U32(1))]),
             ),
             "argument count",
@@ -511,7 +516,7 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
     }
     let mut p = revised_program();
     p.functions[0].statements[0] = Stmt::Assign(
-        Place::Local(LocalId(0)),
+        Place::local(LocalId(0)),
         Value::CallPtr(Operand::Function(0), vec![]),
     );
     verify(&p, 2).unwrap();
@@ -521,10 +526,10 @@ fn diagnoses_arrays_slices_and_indirect_call_shapes() {
     });
     p.types[8] = Type::FnPtr(vec![(Mode::Mutable, TypeId(0))], TypeId(0));
     p.functions[0].statements[0] = Stmt::Assign(
-        Place::Local(LocalId(0)),
+        Place::local(LocalId(0)),
         Value::CallPtr(
             Operand::Function(0),
-            vec![Arg::Mutable(Place::StaticElement(0, Index::Literal(0)))],
+            vec![Arg::Mutable(Place::static_(0).element(Index::Literal(0)))],
         ),
     );
     assert!(verify(&p, 1).unwrap_err().contains("read-only"));
@@ -538,7 +543,7 @@ fn taking_a_trusted_function_address_requires_its_binding() {
     helper.statements.clear();
     p.functions.push(helper);
     p.functions[0].statements[0] =
-        Stmt::Assign(Place::Local(LocalId(6)), Value::Use(Operand::Function(1)));
+        Stmt::Assign(Place::local(LocalId(6)), Value::Use(Operand::Function(1)));
     let mut options = Options::default();
     assert_eq!(
         Prepared::new(&p, &options).err().unwrap(),
@@ -553,32 +558,42 @@ fn taking_a_trusted_function_address_requires_its_binding() {
 }
 
 #[test]
-fn bitwise_results_keep_operand_types_and_shifts_require_u32() {
+fn bitwise_results_keep_operand_types_and_shifts_take_integers() {
     for op in [Op::Mod, Op::Shl, Op::Shr, Op::BitAnd, Op::BitOr, Op::BitXor] {
         statement(
             Stmt::Assign(
-                Place::Local(LocalId(0)),
-                Value::Prim(op, Operand::U32(1), Operand::Bool(true)),
+                Place::local(LocalId(0)),
+                Value::Prim(op, Overflow::Checked, Operand::U32(1), Operand::Bool(true)),
             ),
             "type mismatch",
         );
         statement(
             Stmt::Assign(
-                Place::Local(LocalId(0)),
-                Value::Prim(op, Operand::Bool(true), Operand::Bool(false)),
+                Place::local(LocalId(0)),
+                Value::Prim(
+                    op,
+                    Overflow::Checked,
+                    Operand::Bool(true),
+                    Operand::Bool(false),
+                ),
             ),
             "type mismatch",
         );
         let mut p = program();
         p.functions[0].statements[0] = Stmt::Assign(
-            Place::Local(LocalId(0)),
-            Value::Prim(op, Operand::U32(1), Operand::U32(1)),
+            Place::local(LocalId(0)),
+            Value::Prim(op, Overflow::Checked, Operand::U32(1), Operand::U32(1)),
         );
         verify(&p, 1).unwrap();
         p.functions[0].locals[0].ty = TypeId(1);
         p.functions[0].statements[0] = Stmt::Assign(
-            Place::Local(LocalId(0)),
-            Value::Prim(op, Operand::Bool(true), Operand::Bool(false)),
+            Place::local(LocalId(0)),
+            Value::Prim(
+                op,
+                Overflow::Checked,
+                Operand::Bool(true),
+                Operand::Bool(false),
+            ),
         );
         assert_eq!(
             verify(&p, 1).is_ok(),
@@ -615,14 +630,33 @@ fn finite_integer_primitive_signatures_are_verified() {
     ] {
         let shift = matches!(op, Op::Shl | Op::Shr);
         p.functions[0].statements[0] = Stmt::Assign(
-            Place::Local(LocalId(0)),
-            Value::Prim(op, a, if shift { Operand::U32(1) } else { a }),
+            Place::local(LocalId(0)),
+            Value::Prim(
+                op,
+                Overflow::Checked,
+                a.clone(),
+                if shift { Operand::U32(1) } else { a.clone() },
+            ),
         );
         verify(&p, 1).unwrap();
+        // A shift counts by an integer of any type up to 64 bits; any
+        // other operation takes two operands of one type.
         p.functions[0].statements[0] = Stmt::Assign(
-            Place::Local(LocalId(0)),
-            Value::Prim(op, a, if shift { a } else { Operand::U32(1) }),
+            Place::local(LocalId(0)),
+            Value::Prim(
+                op,
+                Overflow::Checked,
+                a.clone(),
+                if shift { a.clone() } else { Operand::U32(1) },
+            ),
         );
+        if shift {
+            verify(&p, 1).unwrap();
+            p.functions[0].statements[0] = Stmt::Assign(
+                Place::local(LocalId(0)),
+                Value::Prim(op, Overflow::Checked, a.clone(), Operand::Bool(true)),
+            );
+        }
         assert!(verify(&p, 1).unwrap_err().contains("type mismatch"));
     }
 }

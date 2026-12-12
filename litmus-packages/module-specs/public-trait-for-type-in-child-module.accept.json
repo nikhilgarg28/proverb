@@ -1,0 +1,12 @@
+{
+  "question": "Is a type written `pub` in a private child module of an implementation still a type no other module can name?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub trait Tag { fn id() -> u32; }\n}\nimpl mod m {\n    mod h { pub struct X { pub n: u32 }\n        impl super::Tag for X { fn id() -> u32 { 0 } } }\n}\n"
+  }
+}

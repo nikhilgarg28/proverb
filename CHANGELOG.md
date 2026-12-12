@@ -3,6 +3,320 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-10
+
+### How trait values are written ([RFC 0057](design/rfcs/0057-trait-value-syntax.md))
+
+- The type is written with an arrow, `Any<|S: B| -> Body>`. Its argument
+  has the form of a closure's type with a result; the closure type's
+  production takes bounds between the bars, and name resolution reads
+  the entries as hidden types under `Any` (`syntax.any.type`).
+- A pattern introduces names for hidden types with `::<..>`, after `Any`
+  and after an alias: `Any::<S>(b)`, `Node<a>::<S>(b)`
+  (`syntax.any.pattern`). In an expression `::<` stays an error.
+- `gen.any.construct`: `Any<|S: Show| -> Box<S>>(e)` is the constructor
+  with its type written.
+- The 96 decided trait value examples are respelled with the arrow; no
+  verdict changes.
+- The owner accepted the RFC on PR #176.
+
+### Trait values in the core (RFC 0022)
+
+- New chapter 25: `core.any.type` (binders by position, one bound per trait,
+  bounds in trait declaration order, equality is plain equality),
+  `core.any.construct`, `core.any.witness` (open names and `Closed` checked
+  wherever a bound is), `core.any.open` (one block-scoped open of a place),
+  `core.any.close` (`pack`), `core.any.exit` (including a borrow into the
+  payload returned through an accessor), `core.any.held` (logical trait
+  values always held in `L`), `core.any.kernel` (one opaque kernel type) and
+  `core.any.dyn` (the core's run time carries witnesses; tables are
+  erasure's).
+- Chapter 13: trait value forms in `core.syntax.*`; `core.check.take` and
+  `core.check.put` treat a logical trait value type as a permission type;
+  `core.dyn.state` gains witness cells and type bindings in frames;
+  `core.dyn.erasure` and `core.dyn.steps` gain the new forms.
+- `gen.any.type`: a binder's bound names each trait at most once. Before:
+  repeats with different arguments were allowed.
+- `core.any.held` and `core.any.kernel`, after acceptance and by the
+  owner's decision: the snapshot of a logical trait value has the unit
+  type, as a permission's does. Before: the opaque kernel type of its trait
+  value type. Found while building the Lean model: the opaque constant
+  would have to abstract terms, which needs their types.
+- `core.any.open`, after acceptance and by the owner's decision: the
+  statement writes the type of the place it opens, `open p: U as <S..> { s }`,
+  and is rejected when `U` is not the place's type. Before: `open p as
+  <S..> { s }`. Found while building the Lean model: with the type written,
+  the opened names and their bounds are known before the body is checked.
+
+### Trait values amended (RFC 0053)
+
+- `gen.any.compile`: a trait value carries the addresses of its witnesses'
+  member tables and each destructure is compiled once. Before: one copy of
+  each destructure per witness list, which needed the whole program.
+- `gen.any.layout`: the body holds no bound type name inline, by the
+  finite-types relation. `gen.any.layout.marker` and the derive
+  `LayoutIndependent` are removed. Before: a holder declared the marker.
+- The class `Prebuilt` is renamed `Closed` and `gen.any.prebuilt` becomes
+  `gen.any.closed`. Open names are defined by exclusion: every type, const
+  and logical variable except a `Closed` parameter and a logical result
+  declared `Closed`. `Closed` may bound const and logical parameters and
+  logical results, and not a trait method's own parameters.
+- `gen.any.keys`: a trait value type mentions every open logical name its
+  witnesses mention. Before: only `using` keys counted, so a generic
+  function's lifetime parameter, a closure's parameter or a trait's `Self`
+  could hide a key.
+- `gen.any.construct`: a destructured type is hidden again only under
+  traits of the bound it was destructured with and their supertraits.
+- `gen.any.held`: a logical trait value hides what a trait value may hide.
+- The owner accepted the RFC on PR #166.
+
+### Language changes for compile time (RFC 0050)
+
+- Remove glob imports. `mod.use.glob` now rejects every `*` in a use tree,
+  for a module's contents, an enum's variants, a brace-list entry and a
+  re-export. Before, a final `*` imported the accessible contents of a
+  module or the variants of an enum, with shadowing by named bindings,
+  ambiguity reported at a use and a fixpoint for cycles.
+  `mod.names.collision`, `mod.names.lookup` and `mod.vis.local` lose the
+  sentences that deferred to the glob rule.
+- `mod.use.forms` states that an enum's variants are imported by name and
+  that trait associated items and other type members are not imported.
+  Before, only the glob rule said either.
+- `cfg.placement`: nothing inside a declaration is gated except an impl
+  member and the contents of a body. Before, `cfg` could gate a parameter,
+  a field, a variant and a trait member. A field of a struct literal and
+  of a pattern can still be gated.
+- The compiler is to warn about unused imports, unused parameters, `needs`
+  entries and local names, and a binding pattern name that is also a
+  variant of the matched enum. These are the first warnings about source
+  code and add no rule.
+- The owner accepted the RFC on PR #163. Nothing is implemented yet.
+
+### `unfold!` names a body ([RFC 0046](design/rfcs/0046-unfold-term.md))
+
+- `unfold!(f(args))` is a logical term for one layer of `f`'s body, under
+  RFC 0008's unchanged access rules (`logic.unfold.application`); it no
+  longer is a proof of an equation.
+- The equation `f(args) === unfold!(f(args))` is proved by a hole
+  (`logic.unfold.scope`); a fact opens or folds where the expected type
+  writes `unfold!` (`logic.unfold.open`).
+- A signature may write `unfold!`, expanded at its declaration, so callers
+  see the body; restated contracts use it instead of copied bodies
+  (`logic.unfold.signature`, `gen.trait.contract.restate`).
+
+## 2026-12-09
+
+### `std::class` is `std::marker`
+
+- The module that declares `Copy`, `Discard`, `Drop` and `Logical` is
+  renamed `std::marker` (owner's decision, 2026-12-09), the name Rust uses
+  for its marker traits. `mod.std.builtin` and the prelude table of
+  `mod.prelude` say so; nothing else changes.
+
+### Facts of left operands, and their names ([RFC 0042](design/rfcs/0042-operand-facts.md))
+
+- In a chain of `&&`, `||` or `==>`, each operand is checked knowing the
+  operands before it: true for `&&` and `==>`, false for `||`
+  (`logic.facts.flow`, now covering `==>`).
+- `(h: c)` names an operand other than the last: `h` proves `c` (`!c`
+  for `||`) in the later operands of its chain and nowhere else. A
+  guarded branch gets the whole condition's proof through `if g: c`,
+  and names a part with `prove!` (`logic.facts.flow.named`).
+
+### Range loops through `Range<T>` ([RFC 0041](design/rfcs/0041-range-loops.md))
+
+- The built-in `for i in a..b` (`ops.for`) is retired: `a..b` builds
+  std's `Range<T>` (`ops.range`), and `for` steps it like any iterator.
+- `Iterator` gains `within(origin, now)` and two laws; a loop knows
+  `within(start, it)` at every step, so a range loop's body knows
+  `a <= i && i < b` (`gen.std.iter.within`).
+- An implementation may restate a member's signature with its own logic
+  members written out; a call that selects it sees the restatement
+  (`gen.trait.contract.restate`). RFC 0008's opening rules are unchanged.
+
+### What a loop's exits prove ([RFC 0040](design/rfcs/0040-loop-exits.md))
+
+- `while h: c` names the condition: `@C` in the body, `@!C` in the loop's
+  `else` block; a loop's names are never in scope after it
+  (`ops.loop.named`).
+- `while`, `while let`, `for` and `loop` take a `gives` of proofs and
+  permissions, proved at every exit; a loop binds them like a call
+  (`let r # (e) = loop ..;`), `break v # (p)` passes them, and an `else`
+  block after a `while` or `for` body runs at the condition-false exit,
+  giving the loop's value and entries (`ops.loop.gives`).
+- `for x # (st) in &mut it` iterates a named iterator in place, so kept
+  bindings can state facts about the loop's position; `st` names each
+  step's `next` proof (`ops.for.place`). There is no loop-invariant
+  construct: kept bindings serve.
+
+### `matches!`, and named arms of any shape ([RFC 0039](design/rfcs/0039-logical-matches.md))
+
+- `matches!(e, p)` and `matches!(e, p if c)`: a proposition in logic, a
+  `bool` at run time (`logic.matches`, `ops.matches`). As a condition the
+  run-time form makes the proposition known.
+- A proof of `matches!` is used through its meaning, a logical `match`:
+  excluded arms close with `unreachable(_)`, the selected arm knows its
+  guard (`logic.matches.use`). Arms of a match on a run-time place see
+  their facts refined (`logic.match.refine`); a hole takes a goal at `v`
+  for a known `x === v` with `v` closed or constructor-headed
+  (`logic.hole`).
+- Named arms may hold `_`, `..`, `@`, ranges and alternatives, proving a
+  `matches!` with each name tied; a fully named arm proves `s === p`
+  (was `s == p`) (`ops.match.named`). Every arm knows its proposition
+  (`ops.match.facts`).
+
+### Trait interfaces over model types (`core.check.trait`)
+
+- A trait's logical members see each type by its model: an
+  implementation's witness has the interface at the model types of its
+  receiver, arguments and associated types, so `impl Add for u32` states
+  `add_ok` over `Nat`. Structs and enums name their model inductive.
+- A type parameter brings a model type variable and a model function
+  besides its snapshot type, which instantiation replaces by the argument's
+  model type and model, so a member contract over `ModelOf<Self>` holds at
+  `u32` as a statement about `Nat`.
+- An implementation's function matches its member's contract up to
+  conversion, so it may restate the contract with logic fns unfolded
+  (`gen.trait.contract.restate`, RFC 0041).
+
+### Termination of implementations by their form ([RFC 0044](design/rfcs/0044-impl-termination.md))
+
+- An implementation's bounds, and the projections in its associated type
+  definitions, must be below its head: a smaller receiver, or a receiver
+  no larger and a smaller whole goal (`core.check.impl.founded`,
+  `core.check.impl.founded.assoc`). No projection appears in a bound or
+  head, and a bound fixes an associated type only to types built from the
+  head's parameters.
+- The traits a trait requires, through supertraits and `where` clauses,
+  form no cycle (`core.check.trait.acyclic`).
+- A derived implementation is bounded `P: Tr` for each parameter its
+  fields mention (`gen.derive.impl`); a type's structural model is
+  indexed by its own parameters.
+- The size-change analysis is gone: trait resolution needs no
+  termination check beyond these forms.
+
+### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
+
+- `abort &k` borrows the root permission `Abort`; `absurd t` ends a path
+  with a proof of `False` (`unreachable(p)`, a loop no `break` leaves).
+- A proved primitive's proof parameter must have the obligation of
+  `ops.by.prop`, which the core computes from the operation and operand
+  types (`core.check.prim`).
+
+### Where the root permissions are declared
+
+- `mod.std.builtin` now names the module of `perm.root`'s root
+  permissions: `Abort`, `Heap` and `Globals` are declared by rule in
+  `std::perm`, beside `Deed`, and `mod.prelude` lists them, as RFC 0003's
+  accepted examples use them with no import. `perm.root` said they are
+  declared by the specification but named no module.
+
+### Copy in the core (owner decision)
+
+- Define *Copy* in chapter 13: primitives, pointers, function pointers,
+  tuples and arrays of Copy types, a type parameter bounded `Copy`, and a
+  struct or enum declared `Copy` whose fields are Copy at its arguments.
+  Before, the core treated only primitives and pointers as Copy, so a
+  `T: Copy` value could be neither moved nor returned.
+- A type parameter bounded `Copy` is plain. A Copy type has no cleanup:
+  declaring a type `Copy` together with `!Discard` or `Drop`, or a
+  parameter `Copy` together with `?Discard`, is an error.
+  `types.class.copy` states the same for source types.
+
+### Moves on some paths only (owner decisions)
+
+- `values.match.move`: a by-value `match` on a value that is not plain
+  moves it in every arm once one arm does; an arm drops the payload it does
+  not bind when the arm ends (K2 of RFC 0034's issue, decided 2026-12-09).
+- `values.open.join`: an owned local that is not plain, moved on some paths
+  and whole on others, is dropped at the end of each path that has it
+  whole, instead of being rejected. There are still no run-time drop flags;
+  a value is dropped at the end of the branch rather than of the scope.
+
+### The surface grammar (RFC 0028)
+
+- Chapter 30 states the grammar: words and marks, declarations, types,
+  patterns, statements and expressions, each production naming its rule.
+- The attributes are a closed set: `derive`, `cfg`, `cfg_attr`, `test`,
+  `path`, `decreases` and `attr`. `#[ignore]` is `#[test(ignore)]`, and
+  `#[model(derive(..))]` is `#[derive(Model(derive(..)))]`, since a derive
+  may take arguments (`gen.derive.args`). An unknown attribute is an error.
+- `@true` and `@false` are proof types; ranges do not chain; an `else`
+  branch knows the negation of its condition (`logic.facts.flow`).
+- The owner accepted the RFC on PR #140 (2026-12-09).
+
+### Comparison chains (RFC 0035)
+
+- Comparisons chain in one direction: `0 <= i < n` is `0 <= i && i < n`,
+  `a == b == c` is `a == b && b == c`. A chain holds `<`, `<=` and `==`,
+  or `>`, `>=` and `==` (`===` as `==`); `!=` and `!==` never chain, and
+  a mixed direction is an error.
+- Each operand is evaluated at most once, left to right, stopping at the
+  first false link; a middle place is borrowed until its second link.
+- The owner accepted the RFC on PR #141 (2026-12-09).
+
+### Patterns and matching (RFC 0029)
+
+- Chapter 31 states the patterns (or, ranges, slices, `n @ pattern`,
+  constants), the order arms are tried, exhaustiveness, what each arm
+  knows, `if let` with let chains, `let .. else` and `while let`.
+- Named branches: `if h: c` gives `h` a proof of `c` in its branch and of
+  `!c` in later branches; `h: pat =>` proves the scrutinee equals the
+  pattern.
+- The owner accepted the RFC on PR #136 (2026-12-09).
+
+## 2026-12-08
+
+### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)
+
+- Rename the permission algebra: `Resource` is `Charter`, `Loc<R>` is
+  `Asset<C>`, `Token<R>(loc, v)` is `Deed<C>(asset, stake)`, and a
+  contribution is a stake. The token rules are the deed rules. A resource
+  step is a permission step. `Scope::Token<k>` and `Assurance::Token` are
+  `Scope::Deed<k>` and `Assurance::Deed`.
+- Rename rule identifiers: `perm.resource`, `perm.resource.empty`,
+  `perm.loc`, `perm.token`, `logic.kept.token`, `ops.using.token`,
+  `mem.tokens` and `core.check.enter.token` become `perm.charter`,
+  `perm.charter.empty`, `perm.asset`, `perm.deed`, `logic.kept.deed`,
+  `ops.using.deed`, `mem.deeds` and `core.check.enter.pinned`.
+- Add `perm.record`: a record with indices is declared
+  `perm Name(indices) { fields }` and is always `Logical`. It was written
+  `#[derive(Logical)] struct Name(indices) { fields }`, which is now
+  rejected.
+
+### Contracts, fungibility and capabilities ([RFC 0003](design/rfcs/0003-fungible-contracts.md))
+
+- Accepted, not yet in force: every `needs` and `gives` entry is
+  `Fungible`, and its type is determined by what a call writes, never by
+  what is in scope; `#` passes a permission explicitly.
+- Root permissions `Abort`, `Heap` and `Globals` exist only because an
+  entry (`main` or a generated test entry) was granted them. `abort` and
+  `assert` need `&Abort`, allocation needs the allocator's `Needs`
+  (`Heap` for `System`), and acquiring a `static mut` needs `&Globals`. A
+  trusted import names the root of each effect and may not give a root it
+  does not take.
+- No built-in operation tests at run time: arithmetic, narrowing `as` and
+  signed `MIN / -1` are proved; a test is written with `assert` or an
+  `Asserted` assurance. The checked column of `ops.split` is withdrawn.
+- One container family: `VecIn<a, T>` becomes `Vec<a, T>`, there is no
+  `Vec<T>` bound to `System`, and no container implements `Drop`.
+- The decided examples change as the F23 audit in
+  `issues/assurance-arithmetic.md` lists, when the build lands.
+
+## 2026-12-07
+
+### Trait values (RFC 0012)
+
+- Add trait value types `Any<|S: B| Body>`, built by the type itself as a
+  tuple struct's constructor and taken apart by an irrefutable pattern.
+  Hidden types are fresh and scoped; bodies are `LayoutIndependent` in them;
+  witnesses are exact destructured types or `Prebuilt`; keys a hidden value
+  may depend on stay in the type; a trait value's `Held` is a logical trait
+  value so arenas can release them.
+- Revise `gen.no-dyn` and `core.syntax.none` accordingly.
+- The owner accepted the RFC on PR #104. `Some`, tuple structs, type-equality
+  tests and frame-local dictionaries remain separate work.
+
 ## 2026-12-05
 
 ### Local proof assumptions (proposed RFC 0011)

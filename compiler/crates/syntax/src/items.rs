@@ -14,6 +14,8 @@ pub(crate) const ITEM_START: &[Kind] = &[
 impl P<'_> {
     pub(crate) fn file(&mut self) {
         let m = self.open();
+        self.eat(Shebang);
+        self.eat(Frontmatter);
         while !self.at(Eof) {
             if self.at_item_start() {
                 self.item();
@@ -46,7 +48,32 @@ impl P<'_> {
             || (self.at(Hash) && self.nth(1) == LBracket)
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
+            || self.at_spec_mod()
             || self.word_from_rust().is_some()
+    }
+
+    /// `spec mod name`: `spec` is a word only here (`syntax.lex.contextual`).
+    fn at_spec_mod(&self) -> bool {
+        self.explicit_modules
+            && self.at_word(0, "spec")
+            && self.at_word(1, "mod")
+            && self.nth(2) == Ident
+    }
+
+    /// `impl mod name` starts a module's implementation block, not an
+    /// implementation for a type (`mod.spec.syntax`).
+    fn at_impl_mod(&self) -> bool {
+        self.explicit_modules && self.at(Impl) && self.at_word(1, "mod") && self.nth(2) == Ident
+    }
+
+    /// The name and the inline body or `;` of a module declaration.
+    fn module_rest(&mut self) {
+        self.expect(Ident, "the module name");
+        if self.at(LBrace) {
+            self.item_list();
+        } else {
+            self.expect(Semi, "`;` or a module body");
+        }
     }
 
     /// Something that is not a declaration stands where one must. Report it
@@ -233,6 +260,22 @@ impl P<'_> {
             Struct => self.structure(),
             Enum | Union => self.enumeration(),
             Trait => self.interface(),
+            Impl if self.at_impl_mod() => {
+                if vis {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "an implementation block takes no visibility",
+                            p.tok(0).span(),
+                            "the module's visibility is written on its `spec mod`",
+                        )
+                    });
+                }
+                self.bump();
+                self.bump();
+                self.module_rest();
+                ImplModItem
+            }
             Impl => self.implementation(),
             Type => self.type_item(),
             Const | Static => self.constant(),
@@ -244,13 +287,14 @@ impl P<'_> {
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
             Ident if self.explicit_modules && self.at_word(0, "mod") => {
                 self.bump();
-                self.expect(Ident, "the module name");
-                if self.at(LBrace) {
-                    self.item_list();
-                } else {
-                    self.expect(Semi, "`;` or a module body");
-                }
+                self.module_rest();
                 ModItem
+            }
+            Ident if self.at_spec_mod() => {
+                self.bump();
+                self.bump();
+                self.module_rest();
+                SpecModItem
             }
             Ident if self.word_from_rust().is_some() => self.rust_word(),
             _ => {
@@ -327,12 +371,21 @@ impl P<'_> {
                 ))
     }
 
-    /// `#[...]`: its contents are kept as tokens.
+    /// `#[...]`: its contents are kept as tokens, but for the measure of
+    /// `#[decreases(e)]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
         let open = self.tok(0);
         self.bump();
+        // `#[decreases(e)]`: the measure is an expression of the function's
+        // parameters (logic.fn.total), so it is parsed as one.
+        if self.at_word(0, "decreases") && self.nth(1) == LParen {
+            self.bump();
+            self.bump();
+            self.expr();
+            self.expect(RParen, "`)`");
+        }
         let mut depth = 1;
         while depth > 0 {
             match self.nth(0) {
@@ -370,20 +423,58 @@ impl P<'_> {
         self.bump(); // [
         self.bump(); // derive
         self.bump(); // (
+        self.derive_list();
+        if !self.eat(RBracket) {
+            self.unclosed(open, "the attribute");
+        }
+        self.close(m, Bounds);
+    }
+
+    /// `A, !B, Model(derive(C)))`: the derives of a list and its `)`; the
+    /// `(` has been taken. A derive named by a path may take arguments
+    /// (`gen.derive.args`), so a `(` after its name starts them rather
+    /// than indices.
+    fn derive_list(&mut self) {
         while !self.at_any(&[RParen, RBracket, Eof]) {
             let b = self.open();
             self.eat(Bang);
-            self.ty_no_arrow();
+            if self.at_any(&[Ident, SelfUpper]) || self.anchored_type() {
+                let t = self.open();
+                self.path_type_here(false);
+                self.close(t, PathType);
+                if self.at(LParen) {
+                    self.derive_args();
+                }
+            } else {
+                self.ty_no_arrow();
+            }
             self.close(b, Bound);
             if !self.eat(Comma) {
                 break;
             }
         }
         self.expect(RParen, "`)`");
-        if !self.eat(RBracket) {
-            self.unclosed(open, "the attribute");
+    }
+
+    /// `(derive(A, B))`: the arguments of a derive, each a name with an
+    /// optional list of derives.
+    fn derive_args(&mut self) {
+        let m = self.open();
+        self.bump(); // (
+        while self.at(Ident) {
+            let a = self.open();
+            self.bump();
+            if self.at(LParen) {
+                self.bump();
+                self.derive_list();
+            }
+            self.close(a, DeriveArg);
+            if !self.eat(Comma) {
+                break;
+            }
         }
-        self.close(m, Bounds);
+        self.expect(RParen, "`)`");
+        self.close(m, DeriveArgs);
     }
 
     fn import(&mut self) -> Kind {
@@ -626,7 +717,7 @@ impl P<'_> {
     }
 
     /// `needs(..)` or `gives(..)`, with the current token the word.
-    fn contract(&mut self) {
+    pub(crate) fn contract(&mut self) {
         let m = self.open();
         let kind = if self.at_word(0, "needs") {
             Needs
@@ -693,6 +784,24 @@ impl P<'_> {
                 p.expect(Ident, "the name of the parameter");
                 p.expect(Colon, "`:` and the parameter's type");
                 p.ty();
+                if p.at(Eq) {
+                    // `gen.param.default`: only a generic parameter has a default
+                    let e = p.open();
+                    p.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "a parameter takes no default; only a generic parameter does",
+                            p.tok(0).span(),
+                            "a default here",
+                        )
+                        .help("declare it among the generic parameters, as in `fn read<f: Frac = 1>(..)`")
+                    });
+                    p.bump();
+                    if p.at_expr_start() {
+                        p.expr();
+                    }
+                    p.close(e, Error);
+                }
                 p.close(m, Param);
             },
         );
@@ -711,6 +820,7 @@ impl P<'_> {
                     p.expect(Ident, "the name of the constant parameter");
                     p.expect(Colon, "`:` and the parameter's type");
                     p.ty();
+                    p.generic_default();
                     p.close(m, ConstParam);
                     return;
                 }
@@ -718,29 +828,46 @@ impl P<'_> {
                 if p.eat(Colon) {
                     p.bounds();
                 }
-                if p.eat(Eq) {
-                    p.ty();
-                }
+                p.generic_default();
                 p.close(m, GenericParam);
             },
         );
     }
 
+    /// `= default` after a generic parameter (`gen.param.default`).
+    fn generic_default(&mut self) {
+        if self.eat(Eq) {
+            if self.at_generic_arg() {
+                self.generic_arg();
+            } else {
+                self.expected("the parameter's default: a type, a literal or a block");
+            }
+        }
+    }
+
     /// `A + ?B + !C`
-    fn bounds(&mut self) {
+    pub(crate) fn bounds(&mut self) {
         let m = self.open();
         loop {
-            let b = self.open();
-            if !self.eat(Question) {
-                self.eat(Bang);
-            }
-            self.ty_no_arrow();
-            self.close(b, Bound);
+            self.bound();
             if !self.eat(Plus) {
                 break;
             }
         }
         self.close(m, Bounds);
+    }
+
+    /// One bound: `A`, `?A` or `!A`.
+    pub(crate) fn bound(&mut self) {
+        let b = self.open();
+        if !self.eat(Question) {
+            self.eat(Bang);
+        }
+        // the trait of a bound may fix its associated types
+        self.bound_args = self.at_any(&[Ident, SelfUpper, ColonColon]);
+        self.ty_no_arrow();
+        self.bound_args = false;
+        self.close(b, Bound);
     }
 
     fn where_clause(&mut self) {
@@ -761,14 +888,35 @@ impl P<'_> {
 
     /// What follows the name of a struct, enum, union or trait, up to
     /// its body: generic parameters, logical indices, bounds, `where`.
-    fn header(&mut self, what: &str, indices: bool) {
+    /// Returns whether it read the fields of a tuple struct.
+    fn header(&mut self, what: &str, indices: bool) -> bool {
+        let mut tuple = false;
         let class = !self.at(Trait) && !self.at(OldInterface);
+        let keyword = self.tok(0);
         self.bump();
         self.expect(Ident, what);
         if self.at(Lt) {
             self.generics();
         }
-        if indices && self.at(LParen) {
+        if indices && self.at(LParen) && keyword.kind == Struct && !self.at_indexed_list() {
+            self.tuple_fields();
+            tuple = true;
+        } else if indices && self.at(LParen) {
+            if keyword.kind == Struct {
+                // `struct Name(index: T) { .. }` was the spelling of a
+                // permission record. It is still parsed, for one error.
+                self.report(|_| {
+                    let span = keyword.span();
+                    Diagnostic::new(
+                        codes::OLD_SPELLING,
+                        "a record with indices is a permission, declared with `perm`",
+                        span,
+                        "not written so",
+                    )
+                    .fix("write `perm`".to_string(), span, "perm")
+                    .note("a `perm` is always `Logical`, so `#[derive(Logical)]` is not written on it")
+                });
+            }
             self.params(RParen);
         }
         if self.at(Colon) {
@@ -795,42 +943,128 @@ impl P<'_> {
         if self.at(Where) {
             self.where_clause();
         }
+        tuple
     }
 
     fn structure(&mut self) -> Kind {
-        self.header("the name of the struct", true);
-        if self.at(LBrace) {
-            self.list(RBrace, FieldList, "the fields", P::at_field, |p| {
-                if p.at(DotDot) {
-                    let m = p.open();
-                    p.bump();
-                    p.close(m, Elided);
-                    return;
-                }
-                let m = p.open();
-                while p.at(Hash) {
-                    p.attr();
-                }
-                if p.at(Pub) && p.explicit_modules {
-                    p.module_visibility();
-                } else if p.at(Pub) {
-                    let v = p.open();
-                    p.bump();
-                    if p.eat(LParen) {
-                        p.eat(Ident);
-                        p.expect(RParen, "`)`");
-                    }
-                    p.close(v, Vis);
-                }
-                p.expect(Ident, "the name of the field");
-                p.expect(Colon, "`:` and the field's type");
-                p.ty();
-                p.close(m, Field);
+        let tuple = self.header("the name of the struct", true);
+        if tuple && self.at(LBrace) {
+            // `types.struct.tuple`: positional fields, or named ones, not both
+            let m = self.open();
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a tuple struct has no body in braces",
+                    p.tok(0).span(),
+                    "a body after the positional fields",
+                )
+                .help("end the declaration with `;`, or give every field a name in braces and no list")
             });
+            self.fields();
+            self.close(m, Error);
+        } else if self.at(LBrace) {
+            self.fields();
+        } else if tuple {
+            self.expect_after(Semi, "after the tuple struct's fields");
         } else if !self.eat(Semi) {
             self.expected("`{` and the struct's fields, or `;`");
         }
         StructItem
+    }
+
+    /// Whether the `(` here opens a list with an entry `name: T`: the
+    /// indices of a permission record, not the fields of a tuple struct.
+    fn at_indexed_list(&self) -> bool {
+        let mut depth = 0usize;
+        let mut k = 0;
+        let mut prev = Eof;
+        loop {
+            let here = self.nth(k);
+            match here {
+                LParen | LBracket | LBrace | Lt => depth += 1,
+                RParen | RBracket | RBrace | Gt => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                Eof | Semi => return false,
+                Ident
+                    if depth == 1 && matches!(prev, LParen | Comma) && self.nth(k + 1) == Colon =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            prev = here;
+            k += 1;
+        }
+    }
+
+    /// `(V T, ..)`: the fields of a tuple struct (`types.struct.tuple`).
+    fn tuple_fields(&mut self) {
+        let open = self.tok(0);
+        let m = self.open();
+        let mut count = 0;
+        self.list_here(
+            RParen,
+            "the fields",
+            |p| p.at(Pub) || p.at_type_start() || p.at_attribute(),
+            |p| {
+                count += 1;
+                let f = p.open();
+                p.attributes();
+                p.field_visibility();
+                p.ty();
+                p.close(f, TupleField);
+            },
+        );
+        if count == 0 && self.tok_before().kind == RParen {
+            self.report(|p| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "a struct with no fields is written `struct Name {}`",
+                    Span::new(open.start, p.tok_before().end),
+                    "an empty list of fields",
+                )
+            });
+        }
+        self.close(m, TupleFieldList);
+    }
+
+    fn field_visibility(&mut self) {
+        if self.at(Pub) && self.explicit_modules {
+            self.module_visibility();
+        } else if self.at(Pub) {
+            let v = self.open();
+            self.bump();
+            if self.eat(LParen) {
+                self.eat(Ident);
+                self.expect(RParen, "`)`");
+            }
+            self.close(v, Vis);
+        }
+    }
+
+    /// `{ name: Type, .. }`: the fields of a struct or of a permission record.
+    fn fields(&mut self) {
+        self.list(RBrace, FieldList, "the fields", P::at_field, |p| {
+            if p.at(DotDot) {
+                let m = p.open();
+                p.bump();
+                p.close(m, Elided);
+                return;
+            }
+            let m = p.open();
+            while p.at(Hash) {
+                p.attr();
+            }
+            p.field_visibility();
+            p.expect(Ident, "the name of the field");
+            p.expect(Colon, "`:` and the field's type");
+            p.ty();
+            p.close(m, Field);
+        });
     }
 
     fn at_field(&self) -> bool {
@@ -840,7 +1074,7 @@ impl P<'_> {
 
     fn enumeration(&mut self) -> Kind {
         let kind = if self.at(Enum) { EnumItem } else { UnionItem };
-        self.header("the name of the type", false);
+        let _ = self.header("the name of the type", false);
         if self.at(LBrace) {
             self.list(
                 RBrace,
@@ -870,7 +1104,7 @@ impl P<'_> {
     }
 
     fn interface(&mut self) -> Kind {
-        self.header("the name of the trait", false);
+        let _ = self.header("the name of the trait", false);
         if self.at(LBrace) {
             self.item_list();
         } else {
@@ -937,9 +1171,25 @@ impl P<'_> {
         kind
     }
 
-    /// `prop P(params) { Ctor(params) => { .. } .. }` or `perm K(params);`
+    /// `prop P(params) { Ctor(params) => { .. } .. }`, `perm K(params);` or
+    /// `perm K(params) { fields }`. The last is a permission record: a
+    /// logical struct with indices, and a `StructItem` in the tree.
     fn proposition(&mut self) -> Kind {
         let kind = if self.at(Prop) { PropItem } else { PermItem };
+        if kind == PermItem && self.at_perm_record() {
+            // The word is a node of its own, so that the name is the
+            // declaration's first identifier, as it is in a struct.
+            let word = self.open();
+            self.bump();
+            self.close(word, PermWord);
+            self.expect(Ident, "the name");
+            if self.at(Lt) {
+                self.generics();
+            }
+            self.params(RParen);
+            self.fields();
+            return StructItem;
+        }
         self.bump();
         self.expect(Ident, "the name");
         if self.at(Lt) {
@@ -985,6 +1235,22 @@ impl P<'_> {
         kind
     }
 
+    /// Whether the `perm` here declares a record: indices, then `{`.
+    fn at_perm_record(&mut self) -> bool {
+        let state = self.save();
+        self.bump();
+        self.eat(Ident);
+        if self.at(Lt) {
+            self.generics();
+        }
+        let record = self.at(LParen) && {
+            self.params(RParen);
+            self.at(LBrace)
+        };
+        self.restore(state);
+        record
+    }
+
     // Lists.
 
     /// A bracketed list with commas between its elements. The current token
@@ -1013,7 +1279,7 @@ impl P<'_> {
         let open = self.tok(0);
         self.bump();
         // inside brackets, `{` after a path is a struct literal again
-        let no_struct = std::mem::replace(&mut self.no_struct, false);
+        let no_struct = self.enter_brackets();
         loop {
             if self.eat(close) {
                 break;
@@ -1046,7 +1312,7 @@ impl P<'_> {
             self.expected(&format!("`,` or {closer} in {what}"));
             self.skip();
         }
-        self.no_struct = no_struct;
+        self.leave_brackets(no_struct);
     }
 
     /// Whether the current token cannot be inside a list closed by `close`,

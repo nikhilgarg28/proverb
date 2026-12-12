@@ -1,0 +1,13 @@
+{
+  "question": "May an associated type be a larger type when it names no associated type?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0044",
+  "issue": "issues/impl-termination.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Grow { type Next; }\nstruct Wrap<T> { v: T }\nimpl<T> Grow for Wrap<T> { type Next = Wrap<Wrap<T>>; }\n"
+  }
+}

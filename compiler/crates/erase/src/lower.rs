@@ -1,14 +1,14 @@
 use super::*;
 use proverb_core as c;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Binding {
     Local(LocalId),
     Alias(Place),
     Infer,
     Ghost,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Change<'p> {
     name: &'p str,
     old: Option<Binding>,
@@ -57,7 +57,7 @@ impl<'a, 'p> Lower<'a, 'p> {
     }
     fn bind(&mut self, name: &'p str, new: Option<Binding>) {
         let old = match new {
-            Some(b) => self.env.insert(name, b),
+            Some(ref b) => self.env.insert(name, b.clone()),
             None => self.env.remove(name),
         };
         self.changes.push(Change { name, old, new });
@@ -77,7 +77,7 @@ impl<'a, 'p> Lower<'a, 'p> {
     }
     fn replay(&mut self, changes: &[Change<'p>]) {
         for c in changes {
-            self.bind(c.name, c.new);
+            self.bind(c.name, c.new.clone());
         }
     }
     fn slot(&mut self, name: &'p str, ty: TypeId) -> LocalId {
@@ -132,12 +132,10 @@ impl<'a, 'p> Lower<'a, 'p> {
         if !p.is_static()
             && let Some(Binding::Alias(alias)) = self.env.get(p.root())
         {
-            if matches!(p, c::Place::Loc(_)) {
-                return Ok(*alias);
-            }
-            return match (*alias, p) {
-                (Place::Local(id) | Place::Deref(id), c::Place::Field(_, name)) => {
-                    let Type::Struct(shape) = self.node(self.place_ty(*alias)) else {
+            return match p {
+                c::Place::Loc(_) => Ok(alias.clone()),
+                c::Place::Field(_, name) => {
+                    let Type::Struct(shape) = self.node(self.place_ty(alias)) else {
                         return Err(Error::new("field of a non-struct hold"));
                     };
                     let field = self.checked.program.structs[*shape]
@@ -145,18 +143,9 @@ impl<'a, 'p> Lower<'a, 'p> {
                         .iter()
                         .position(|field| field.name == *name)
                         .ok_or_else(|| Error::new("missing held field"))?;
-                    Ok(if matches!(alias, Place::Deref(_)) {
-                        Place::DerefField(id, field)
-                    } else {
-                        Place::Field(id, field)
-                    })
+                    Ok(alias.clone().field(field))
                 }
-                (Place::Local(id), c::Place::Elem(_, ix)) => {
-                    Ok(Place::Element(id, self.index(ix)?))
-                }
-                (Place::Deref(id), c::Place::Elem(_, ix)) => {
-                    Ok(Place::DerefElement(id, self.index(ix)?))
-                }
+                c::Place::Elem(_, ix) => Ok(alias.clone().element(self.index(ix)?)),
                 _ => Err(Error::new("this projection of a hold is not implemented")),
             };
         }
@@ -169,15 +158,15 @@ impl<'a, 'p> Lower<'a, 'p> {
                 .position(|s| s.name == p.root())
                 .ok_or_else(|| Error::new("unknown static"))?;
             return match p {
-                c::Place::Stat(_) => Ok(Place::Static(i)),
-                c::Place::Elem(_, ix) => Ok(Place::StaticElement(i, self.index(ix)?)),
+                c::Place::Stat(_) => Ok(Place::static_(i)),
+                c::Place::Elem(_, ix) => Ok(Place::static_(i).element(self.index(ix)?)),
                 _ => Err(Error::new("unsupported static projection")),
             };
         }
         let id = self.local(p.root())?;
         match p {
-            c::Place::Loc(_) => Ok(Place::Local(id)),
-            c::Place::Elem(_, ix) => Ok(Place::Element(id, self.index(ix)?)),
+            c::Place::Loc(_) => Ok(Place::local(id)),
+            c::Place::Elem(_, ix) => Ok(Place::local(id).element(self.index(ix)?)),
             c::Place::Range(..) | c::Place::Stat(..) => Err(Error::new("this place needs a view")),
             c::Place::Field(_, name) => {
                 let Type::Struct(s) = self.node(self.locals[id.0].ty) else {
@@ -188,7 +177,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .iter()
                     .position(|f| f.name == *name)
                     .ok_or_else(|| Error::new(format!("{name} is not a runtime field")))?;
-                Ok(Place::Field(id, field))
+                Ok(Place::local(id).field(field))
             }
         }
     }
@@ -224,14 +213,14 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .is_some_and(|d| d.ty == c::Ty::Str) =>
             {
                 let base = self.place(p)?;
-                let Type::Array(_, len) = self.node(self.place_ty(base)) else {
+                let Type::Array(_, len) = self.node(self.place_ty(&base)) else {
                     return Err(Error::new("a text literal needs a byte array"));
                 };
                 (base, Index::Literal(0), Index::Literal(*len))
             }
             _ => return self.place(p),
         };
-        let element = match self.node(self.place_ty(base)) {
+        let element = match self.node(self.place_ty(&base)) {
             Type::Array(t, _) | Type::Slice(t) => *t,
             _ => return Err(Error::new("range needs an array or slice")),
         };
@@ -243,48 +232,36 @@ impl<'a, 'p> Lower<'a, 'p> {
         });
         let stmt = StmtId(self.statements.len());
         self.statements
-            .push(Stmt::Assign(Place::Local(tmp), Value::Range(base, lo, hi)));
+            .push(Stmt::Assign(Place::local(tmp), Value::Range(base, lo, hi)));
         self.pending.push(stmt);
-        Ok(Place::Local(tmp))
+        Ok(Place::local(tmp))
     }
     fn index(&self, ix: &c::Ix) -> Result<Index> {
         Ok(match ix {
             c::Ix::Lit(i) => Index::Literal(*i),
             c::Ix::Loc(x) => match self.env.get(x.as_str()) {
-                Some(Binding::Local(id) | Binding::Alias(Place::Local(id))) => Index::Local(*id),
-                Some(Binding::Alias(Place::Deref(id))) => Index::Deref(*id),
+                Some(Binding::Local(id)) => Index::Local(*id),
+                Some(Binding::Alias(p)) if let Some(ix) = Index::of_place(p) => ix,
                 _ => return Err(Error::new(format!("{x} has no addressable index value"))),
             },
         })
     }
-    fn place_ty(&self, p: Place) -> TypeId {
-        match p {
-            Place::Static(i) => self.checked.program.statics[i].ty,
-            Place::StaticElement(i, _) => match self.node(self.checked.program.statics[i].ty) {
-                Type::Array(t, _) => *t,
-                _ => unreachable!(),
-            },
-            Place::Local(id) => self.locals[id.0].ty,
-            Place::Deref(id) | Place::Element(id, _) => match self.node(self.locals[id.0].ty) {
-                Type::Pointer(t) | Type::Array(t, _) | Type::Slice(t) => *t,
-                _ => unreachable!(),
-            },
-            Place::DerefElement(id, _) => match self.node(self.place_ty(Place::Deref(id))) {
-                Type::Array(t, _) | Type::Slice(t) => *t,
-                _ => unreachable!(),
-            },
-            Place::Field(id, f) | Place::DerefField(id, f) => {
-                let owner = if matches!(p, Place::DerefField(..)) {
-                    self.place_ty(Place::Deref(id))
-                } else {
-                    self.locals[id.0].ty
-                };
-                let Type::Struct(s) = self.node(owner) else {
-                    unreachable!()
-                };
-                self.checked.program.structs[*s].fields[f].ty
-            }
-        }
+    fn place_ty(&self, p: &Place) -> TypeId {
+        let root = match p.root {
+            Root::Local(id) => self.locals[id.0].ty,
+            Root::Static(i) => self.checked.program.statics[i].ty,
+        };
+        p.path
+            .iter()
+            .fold(root, |t, proj| match (self.node(t), proj) {
+                (Type::Pointer(t), Proj::Deref) => *t,
+                (Type::Array(t, _) | Type::Slice(t), Proj::Element(_)) => *t,
+                (Type::Struct(s), Proj::Field(f)) => self.checked.program.structs[*s].fields[*f].ty,
+                (Type::Enum(e), Proj::Payload { variant, field }) => {
+                    self.checked.program.enums[*e].variants[*variant].fields[*field]
+                }
+                _ => unreachable!("ill-typed place"),
+            })
     }
     fn operand(&self, o: &c::Operand) -> Result<Operand> {
         Ok(match o {
@@ -326,8 +303,8 @@ impl<'a, 'p> Lower<'a, 'p> {
             c::Operand::Unit => Operand::Unit,
         })
     }
-    fn operand_ty(&self, o: Operand) -> TypeId {
-        match o {
+    fn operand_ty(&self, o: &Operand) -> TypeId {
+        match *o {
             Operand::Function(id) => {
                 let f = &self.checked.source.fns[id];
                 self.checked
@@ -338,7 +315,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .unwrap()
                     .unwrap()
             }
-            Operand::Read(p) => self.place_ty(p),
+            Operand::Read(ref p) => self.place_ty(p),
             Operand::Integer { bits, signed, .. } => {
                 self.checked.types[&Type::Integer { bits, signed }]
             }
@@ -346,6 +323,12 @@ impl<'a, 'p> Lower<'a, 'p> {
             Operand::Bool(_) => self.checked.types[&Type::Bool],
             Operand::Char(_) => self.checked.types[&Type::Char],
             Operand::Unit => self.checked.types[&Type::Unit],
+            Operand::SizeOf(_) | Operand::AlignOf(_) => {
+                self.checked.types[&Type::Integer {
+                    bits: 64,
+                    signed: false,
+                }]
+            }
         }
     }
     fn value(&mut self, r: &c::RVal) -> Result<(Value, TypeId)> {
@@ -357,7 +340,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::RVal::Use(o) => {
                 let o = self.operand(o)?;
-                (Value::Use(o), self.operand_ty(o))
+                (Value::Use(o.clone()), self.operand_ty(&o))
             }
             c::RVal::Unary(op, a) => {
                 let operand = self.operand(a)?;
@@ -365,7 +348,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     c::UnaryOp::CharCode => (Value::CharConversion(operand), Type::U32),
                     c::UnaryOp::CharFrom => (Value::CharConversion(operand), Type::Char),
                     c::UnaryOp::FloatFromBits | c::UnaryOp::FloatToBits => {
-                        let result = match self.node(self.operand_ty(operand)) {
+                        let result = match self.node(self.operand_ty(&operand)) {
                             Type::U32 => Type::Float(32),
                             Type::Integer {
                                 bits: 64,
@@ -407,9 +390,9 @@ impl<'a, 'p> Lower<'a, 'p> {
                 let ty = if matches!(op, Op::Eq | Op::Lt | Op::Ne) {
                     self.type_id(Type::Bool)?
                 } else {
-                    self.operand_ty(a)
+                    self.operand_ty(&a)
                 };
-                (Value::Prim(op, a, b), ty)
+                (Value::Prim(op, legacy_overflow(op), a, b), ty)
             }
             c::RVal::Call(name, args, _, _) => {
                 let id = *self
@@ -463,7 +446,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     .collect::<Result<Vec<_>>>()?;
                 let t = os
                     .first()
-                    .map(|o| self.operand_ty(*o))
+                    .map(|o| self.operand_ty(o))
                     .ok_or_else(|| Error::new("empty array needs an explicit element type"))?;
                 (
                     Value::Array(os.clone()),
@@ -480,8 +463,8 @@ impl<'a, 'p> Lower<'a, 'p> {
             c::RVal::ArrayRepeat(o, n) => {
                 let o = self.operand(o)?;
                 (
-                    Value::ArrayRepeat(o),
-                    self.type_id(Type::Array(self.operand_ty(o), *n))?,
+                    Value::ArrayRepeat(o.clone()),
+                    self.type_id(Type::Array(self.operand_ty(&o), *n))?,
                 )
             }
             c::RVal::Len(p) => {
@@ -522,7 +505,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::RVal::CallPtr(o, args) => {
                 let o = self.operand(o)?;
-                let Type::FnPtr(_, ret) = self.node(self.operand_ty(o)).clone() else {
+                let Type::FnPtr(_, ret) = self.node(self.operand_ty(&o)).clone() else {
                     return Err(Error::new("indirect call needs a function pointer"));
                 };
                 let args = args
@@ -555,9 +538,9 @@ impl<'a, 'p> Lower<'a, 'p> {
             .ok_or_else(|| Error::new("missing projection output parameter"))?;
         let target = self.local(&output.name)?;
         Ok(Stmt::Assign(
-            Place::Local(target),
+            Place::local(target),
             Value::PointerCast(
-                Operand::Read(Place::Local(address)),
+                Operand::Read(Place::local(address)),
                 self.locals[target.0].ty,
             ),
         ))
@@ -570,7 +553,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             self.slot(name, ty);
         }
         let place = self.place(place)?;
-        if self.place_ty(place) != ty {
+        if self.place_ty(&place) != ty {
             return Err(Error::new("assignment changes erased type"));
         }
         Ok(Stmt::Assign(place, value))
@@ -586,7 +569,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     empty()
                 } else {
                     let place = self.place(p)?;
-                    if !self.empty_drop(self.place_ty(place)) {
+                    if !self.empty_drop(self.place_ty(&place)) {
                         return Err(Error::new(
                             "a nontrivial Discard implementation needs runtime drop glue",
                         ));
@@ -594,18 +577,18 @@ impl<'a, 'p> Lower<'a, 'p> {
                     empty()
                 }
             }
-            c::Stmt::TokenStep(step) => match step.as_ref() {
-                c::TokenStep::RuntimeReturn(value, ..) => {
+            c::Stmt::DeedStep(step) => match step.as_ref() {
+                c::DeedStep::RuntimeReturn(value, ..) => {
                     (Stmt::Return(self.operand(value)?), false)
                 }
-                c::TokenStep::RuntimeCall(destination, name, args, ..) => {
+                c::DeedStep::RuntimeCall(destination, name, args, ..) => {
                     let (value, ty) =
                         self.value(&c::RVal::Call(name.clone(), args.clone(), vec![], vec![]))?;
                     (self.assignment(destination, value, ty)?, true)
                 }
-                c::TokenStep::RuntimeCallInstance(..) => {
+                c::DeedStep::RuntimeCallInstance(..) => {
                     return Err(Error::new(
-                        "a runtime token call instance needs generic lowering",
+                        "a runtime deed call instance needs generic lowering",
                     ));
                 }
                 _ => empty(),
@@ -681,11 +664,11 @@ impl<'a, 'p> Lower<'a, 'p> {
                     c::Stmt::CaseE(o, _) => (self.operand(o)?, None),
                     c::Stmt::CasePlace(access, p, _) => {
                         let place = self.place(p)?;
-                        (Operand::Read(place), Some((*access, place)))
+                        (Operand::Read(place.clone()), Some((*access, place)))
                     }
                     _ => unreachable!(),
                 };
-                if *self.node(self.operand_ty(o)) == Type::Bool {
+                if *self.node(self.operand_ty(&o)) == Type::Bool {
                     let yes = arms
                         .iter()
                         .find(|a| a.variant == "true")
@@ -709,7 +692,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                     self.statements.push(Stmt::If(o, a, b));
                     return Ok((id, af || bf));
                 }
-                let Type::Enum(id) = *self.node(self.operand_ty(o)) else {
+                let Type::Enum(id) = *self.node(self.operand_ty(&o)) else {
                     return Err(Error::new("case on non-enum"));
                 };
                 let decl = &self.checked.source.enums[id];
@@ -755,7 +738,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                             if binds_addresses {
                                 let ptr = self.pointer_type(t);
                                 let local = self.slot(name, ptr);
-                                self.bind(name, Some(Binding::Alias(Place::Deref(local))));
+                                self.bind(name, Some(Binding::Alias(Place::local(local).deref())));
                                 binds.push(local);
                             } else {
                                 binds.push(self.slot(name, t));
@@ -842,7 +825,7 @@ impl<'a, 'p> Lower<'a, 'p> {
             }
             c::Stmt::ReturnPlace(p, _) => {
                 let place = self.place(p)?;
-                let ty = self.pointer_type(self.place_ty(place));
+                let ty = self.pointer_type(self.place_ty(&place));
                 let pointer = LocalId(self.locals.len());
                 self.locals.push(Local {
                     name: "returned address".into(),
@@ -850,15 +833,15 @@ impl<'a, 'p> Lower<'a, 'p> {
                 });
                 self.pending.push(StmtId(self.statements.len()));
                 self.statements
-                    .push(Stmt::Assign(Place::Local(pointer), Value::Address(place)));
-                (Stmt::Return(Operand::Read(Place::Local(pointer))), false)
+                    .push(Stmt::Assign(Place::local(pointer), Value::Address(place)));
+                (Stmt::Return(Operand::Read(Place::local(pointer))), false)
             }
             c::Stmt::Ret(o, _) => (Stmt::Return(self.operand(o)?), false),
             c::Stmt::EliminateFalse => (Stmt::Unreachable, false),
             c::Stmt::Abort => (Stmt::Abort, false),
             c::Stmt::Assert(o) => (Stmt::Assert(self.operand(o)?), true),
             c::Stmt::End(name) => {
-                let b = self.env.get(name.as_str()).copied();
+                let b = self.env.get(name.as_str()).cloned();
                 self.bind(name, None);
                 match b {
                     Some(Binding::Local(id)) => (Stmt::End(id), true),
@@ -871,25 +854,25 @@ impl<'a, 'p> Lower<'a, 'p> {
                     self.projection_outputs
                 {
                     self.projection_outputs = None;
-                    let ty = self.pointer_type(self.place_ty(p));
+                    let ty = self.pointer_type(self.place_ty(&p));
                     let pointer = self.slot(name, ty);
                     self.pending.push(StmtId(self.statements.len()));
                     self.statements
-                        .push(Stmt::Assign(Place::Local(pointer), Value::Address(p)));
+                        .push(Stmt::Assign(Place::local(pointer), Value::Address(p)));
                     (self.projection_store(*parameter, pointer)?, true)
                 } else {
-                    match p {
-                        Place::Local(_) | Place::Deref(_) => {
+                    match (p.root, p.path.as_slice()) {
+                        (Root::Local(_), [] | [Proj::Deref]) => {
                             self.bind(name, Some(Binding::Alias(p)));
                             empty()
                         }
                         _ => {
                             // Keep the address reached at this hold. A later projection
                             // starts from it, even if an index local has since changed.
-                            let ty = self.pointer_type(self.place_ty(p));
+                            let ty = self.pointer_type(self.place_ty(&p));
                             let pointer = self.slot(name, ty);
-                            self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
-                            (Stmt::Assign(Place::Local(pointer), Value::Address(p)), true)
+                            self.bind(name, Some(Binding::Alias(Place::local(pointer).deref())));
+                            (Stmt::Assign(Place::local(pointer), Value::Address(p)), true)
                         }
                     }
                 }
@@ -911,9 +894,9 @@ impl<'a, 'p> Lower<'a, 'p> {
                     let ty = self.pointer_type(pointee);
                     let arguments = self.call_args(&f.params, args)?;
                     let pointer = self.slot(name, ty);
-                    self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
+                    self.bind(name, Some(Binding::Alias(Place::local(pointer).deref())));
                     let call = Stmt::Assign(
-                        Place::Local(pointer),
+                        Place::local(pointer),
                         Value::Call(self.checked.functions[callee.as_str()], arguments),
                     );
                     if let Some(dictionary::ProjectionOutputs::Hold(parameter)) =
@@ -936,16 +919,17 @@ impl<'a, 'p> Lower<'a, 'p> {
                         let value = match (mode, args.as_slice()) {
                             (c::Mode::Shr, [c::Arg::Val(reference)]) => {
                                 let reference = self.operand(reference)?;
-                                if let Operand::Read(Place::Local(local)) = reference {
-                                    Value::Use(Operand::Read(Place::Field(local, 0)))
+                                if let Some(local) = reference.as_place().and_then(Place::as_local)
+                                {
+                                    Value::Use(Operand::Read(Place::local(local).field(0)))
                                 } else {
                                     Value::Call(callee, vec![Arg::Value(reference)])
                                 }
                             }
                             (c::Mode::Mut, [c::Arg::Mut(reference)]) => {
                                 let reference = self.borrow_place(reference)?;
-                                if let Place::Local(local) = reference {
-                                    Value::Use(Operand::Read(Place::Field(local, 0)))
+                                if let Some(local) = reference.as_local() {
+                                    Value::Use(Operand::Read(Place::local(local).field(0)))
                                 } else {
                                     Value::Call(callee, vec![Arg::Mutable(reference)])
                                 }
@@ -955,8 +939,8 @@ impl<'a, 'p> Lower<'a, 'p> {
                         let pointer = self.slot(name, pointer_ty);
                         let statement = StmtId(self.statements.len());
                         self.statements
-                            .push(Stmt::Assign(Place::Local(pointer), value));
-                        self.bind(name, Some(Binding::Alias(Place::Deref(pointer))));
+                            .push(Stmt::Assign(Place::local(pointer), value));
+                        self.bind(name, Some(Binding::Alias(Place::local(pointer).deref())));
                         return Ok((statement, true));
                     }
                     if f.body.is_some() {
@@ -976,7 +960,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                             c::Arg::Shr(p) | c::Arg::Mut(p) => self.place(p)?,
                             _ => return Err(Error::new("invalid model lending binding")),
                         };
-                        if self.checked.ty(&f.ret)? != Some(self.place_ty(place)) {
+                        if self.checked.ty(&f.ret)? != Some(self.place_ty(&place)) {
                             return Err(Error::new("model lending binding changes runtime type"));
                         }
                         place
@@ -988,7 +972,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                             return Err(Error::new("invalid model deref binding"));
                         };
                         let o = self.operand(o)?;
-                        let ty = self.operand_ty(o);
+                        let ty = self.operand_ty(&o);
                         let Type::Pointer(target) = self.node(ty) else {
                             return Err(Error::new("invalid model reference layout"));
                         };
@@ -998,8 +982,8 @@ impl<'a, 'p> Lower<'a, 'p> {
                         let id = self.slot(name, ty);
                         let s = StmtId(self.statements.len());
                         self.statements
-                            .push(Stmt::Assign(Place::Local(id), Value::Use(o)));
-                        self.bind(name, Some(Binding::Alias(Place::Deref(id))));
+                            .push(Stmt::Assign(Place::local(id), Value::Use(o)));
+                        self.bind(name, Some(Binding::Alias(Place::local(id).deref())));
                         return Ok((s, true));
                     } else {
                         return Err(Error::new("no runtime accessor binding was supplied"));
@@ -1022,7 +1006,7 @@ impl<'a, 'p> Lower<'a, 'p> {
                         vec![],
                     ))?;
                     let local = self.slot(name, ty);
-                    (Stmt::Assign(Place::Local(local), value), true)
+                    (Stmt::Assign(Place::local(local), value), true)
                 } else {
                     if !(callee.starts_with("Lending.enter.")
                         || callee.starts_with("LendingMut.enter."))
@@ -1030,12 +1014,12 @@ impl<'a, 'p> Lower<'a, 'p> {
                         return Err(Error::new("no runtime scope binding was supplied"));
                     }
                     let p = self.place(&c::Place::Loc(held.clone()))?;
-                    let ty = self.pointer_type(self.place_ty(p));
+                    let ty = self.pointer_type(self.place_ty(&p));
                     if self.checked.ty(&f.ret)? != Some(ty) {
                         return Err(Error::new("model scope enter result has the wrong type"));
                     }
                     let id = self.slot(name, ty);
-                    (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
+                    (Stmt::Assign(Place::local(id), Value::Address(p)), true)
                 }
             }
             c::Stmt::EnterInstance(..)
@@ -1046,10 +1030,10 @@ impl<'a, 'p> Lower<'a, 'p> {
                 ));
             }
             c::Stmt::Lend(name, target, _, _) => {
-                let p = Place::Local(self.local(target)?);
-                let ty = self.pointer_type(self.place_ty(p));
+                let p = Place::local(self.local(target)?);
+                let ty = self.pointer_type(self.place_ty(&p));
                 let id = self.slot(name, ty);
-                (Stmt::Assign(Place::Local(id), Value::Address(p)), true)
+                (Stmt::Assign(Place::local(id), Value::Address(p)), true)
             }
             c::Stmt::Store(name, o, _) => (Stmt::Store(self.local(name)?, self.operand(o)?), true),
         };
@@ -1109,7 +1093,7 @@ pub(super) fn function<'p>(
         result = l.pointer_type(result);
     }
     let body = match f.intrinsic {
-        None if f.resource_step => {
+        None if f.permission_step => {
             // Ghost steps are erased at the call. Reserve the function index
             // with an inert body so it cannot become an external binding.
             l.statements.push(Stmt::Return(Operand::Unit));
@@ -1135,7 +1119,7 @@ pub(super) fn function<'p>(
             if l.node(pointer_ty) != &Type::Pointer(result) {
                 return Err(Error::new("shared reference read has the wrong pointee"));
             }
-            let member = Place::Field(reference.local, 0);
+            let member = Place::local(reference.local).field(0);
             if f.intrinsic.is_some_and(|i| i.lifetime_accessor().is_some()) {
                 result = pointer_ty;
                 l.statements.push(Stmt::Return(Operand::Read(member)));
@@ -1143,11 +1127,11 @@ pub(super) fn function<'p>(
             } else {
                 let pointer = l.slot("$reference pointer", pointer_ty);
                 l.statements.push(Stmt::Assign(
-                    Place::Local(pointer),
+                    Place::local(pointer),
                     Value::Use(Operand::Read(member)),
                 ));
                 l.statements
-                    .push(Stmt::Return(Operand::Read(Place::Deref(pointer))));
+                    .push(Stmt::Return(Operand::Read(Place::local(pointer).deref())));
                 l.statements.push(Stmt::Block(vec![StmtId(1), StmtId(2)]));
                 Some(StmtId(3))
             }
@@ -1161,11 +1145,14 @@ pub(super) fn function<'p>(
             };
             let frozen = l.slot("$frozen reference", result);
             l.statements.push(Stmt::Assign(
-                Place::Local(frozen),
-                Value::Struct(shape, vec![Operand::Read(Place::Field(reference.local, 0))]),
+                Place::local(frozen),
+                Value::Struct(
+                    shape,
+                    vec![Operand::Read(Place::local(reference.local).field(0))],
+                ),
             ));
             l.statements
-                .push(Stmt::Return(Operand::Read(Place::Local(frozen))));
+                .push(Stmt::Return(Operand::Read(Place::local(frozen))));
             l.statements.push(Stmt::Block(vec![StmtId(1), StmtId(2)]));
             Some(StmtId(3))
         }
@@ -1190,15 +1177,15 @@ pub(super) fn function<'p>(
             let pointer = l.slot("$borrow pointer", field.ty);
             let reference = l.slot("$reference", result);
             l.statements.push(Stmt::Assign(
-                Place::Local(pointer),
-                Value::Address(Place::Local(held.local)),
+                Place::local(pointer),
+                Value::Address(Place::local(held.local)),
             ));
             l.statements.push(Stmt::Assign(
-                Place::Local(reference),
-                Value::Struct(shape, vec![Operand::Read(Place::Local(pointer))]),
+                Place::local(reference),
+                Value::Struct(shape, vec![Operand::Read(Place::local(pointer))]),
             ));
             l.statements
-                .push(Stmt::Return(Operand::Read(Place::Local(reference))));
+                .push(Stmt::Return(Operand::Read(Place::local(reference))));
             l.statements
                 .push(Stmt::Block(vec![StmtId(1), StmtId(2), StmtId(3)]));
             Some(StmtId(4))
@@ -1224,4 +1211,14 @@ pub(super) fn function<'p>(
         },
         l.extra_types,
     ))
+}
+
+/// The mode of an operation of the old core: it tested every overflow at
+/// run time except a left shift's, which truncated.
+pub(crate) fn legacy_overflow(op: Op) -> Overflow {
+    if op == Op::Shl {
+        Overflow::Wrapping
+    } else {
+        Overflow::Checked
+    }
 }

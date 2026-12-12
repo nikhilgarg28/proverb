@@ -1,0 +1,7 @@
+//~ question: Is a fact `!(a === b)` split into `a < b` and `b < a`?
+//~ spec: logic.hole.linear.split
+//~ rfc: 0047
+
+logic fn above(i: Nat, n: Nat, a: @(i <= n), b: @(!(i === n))) -> @(i < n) { _ }
+
+fn main() {}

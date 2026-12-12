@@ -1,0 +1,11 @@
+{
+  "question": "Do facts about a destructured type's model hold until the end of the block that introduced it?",
+  "spec": [
+    "gen.any.scope"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Gauge {\n    logic fn level(m: ModelOf<Self>) -> Nat;\n    fn read(&self) -> (n: u32) gives(@(n === Self::level(self)));\n}\n\nfn twice(g: &Any<|S: Gauge| -> Box<S>>) -> (a: u32, c: u32) gives(@(a === c)) {\n    let Any(b) = g;\n    let a = b.read();\n    let c = b.read();\n    (a, c)\n}\n"
+  }
+}

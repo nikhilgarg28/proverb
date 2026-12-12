@@ -1,0 +1,41 @@
+// An implementation's members have the signatures their traits declare
+// (`gen.trait.contract`).
+
+trait Shape {
+    type Unit;
+    fn area(&self, scale: u32) -> u32;
+    fn grow(&mut self, by: u32);
+    fn unit(&self) -> Unit;
+    fn pick<T>(&self, value: T) -> T;
+    logic fn size(n: Nat) -> Nat;
+}
+
+struct Square { side: u32 }
+
+impl Shape for Square {
+    type Unit = bool;
+    // the parameter's type differs
+    fn area(&self, scale: bool) -> u32 { self.side }
+    // the receiver's mode differs
+    fn grow(&self, by: u32) {}
+    // the result differs from the associated value
+    fn unit(&self) -> u32 { 0 }
+    // a missing generic parameter
+    fn pick(&self, value: u32) -> u32 { value }
+    // not a logic function
+    fn size(n: u32) -> u32 { n }
+}
+
+struct Circle { radius: u32 }
+
+impl Shape for Circle {
+    type Unit = u32;
+    // an argument too many
+    fn area(&self, scale: u32, extra: u32) -> u32 { self.radius }
+    // the parameter's mode differs
+    fn grow(&mut self, by: &u32) {}
+    // the associated value is the result
+    fn unit(&self) -> Self::Unit { 0 }
+    fn pick<U>(&self, value: U) -> U { value }
+    logic fn size(n: Nat) -> Nat { n }
+}

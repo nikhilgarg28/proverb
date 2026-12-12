@@ -114,3 +114,5 @@ fn linear(a: Phantom<Linear>, b: Phantom<Linear>) -> bool { a == b }
 fn other_bound<T: CanCompare>(a: OnEquality<u32>, b: OnEquality<u32>) -> bool { a == b }
 fn other_bound_nested<T: CanCompare>(a: OnEquality<Conditional<Good>>, b: OnEquality<Conditional<Good>>) -> bool { a == b }
 fn other_bound_missing<T: CanCompare>(a: Conditional<Missing>, b: Conditional<Missing>) -> bool { a == b }
+
+fn read_through(n: &mut u32, r: &u32) -> u32 { *n = *r + 1u32; *n }

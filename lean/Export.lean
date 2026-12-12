@@ -3,6 +3,9 @@ Writes core programs in the serialized form of
 `compiler/crates/core/SCHEMA.md`, with what the model says about each.
 
   export litmus <dir>        one file per litmus program
+  export chapter13 <dir>     the chapter 13 programs (`CoreSpec.Export`), each
+                             with its text (`CoreSpec.Print`): a
+                             prelude and one file per program
   export fuzz <n> <file>     n random programs, one per line
   export search <n> <file>   n random questions for the proof search, one per line
 
@@ -143,35 +146,35 @@ def rval : RVal → String
   | .len p => con "Len" [place p]
   | .callPtr o args => con "CallPtr" [operand o, jarr (args.map arg)]
 
-private def tokenProof (proof : TokenProof) : String :=
+private def deedProof (proof : DeedProof) : String :=
   let predicate := (Lean.toJson proof.predicate).compress
   if proof.captures.isEmpty then predicate
   else jobj [("predicate",predicate),("captures",strs proof.captures)]
 
-private def tokenInput : TokenInput → String
+private def deedInput : DeedInput → String
   | .term proof => (Lean.toJson proof).compress
-  | .required site proof => jobj [("required",jstr site),("proof",tokenProof proof)]
+  | .required site proof => jobj [("required",jstr site),("proof",deedProof proof)]
 
-private def tokenIndex (index : TokenIndex) : String :=
+private def deedIndex (index : DeedIndex) : String :=
   jobj [("value", (Lean.toJson index.value).compress),
     ("equality", jopt (index.equality.map fun proof => (Lean.toJson proof).compress))]
 
-private def tokenType (t : TokenType) : String := jobj [("carrier",ty t.carrier),
-  ("location",(Lean.toJson t.location).compress), ("contribution",(Lean.toJson t.contribution).compress)]
+private def deedType (t : DeedType) : String := jobj [("carrier",ty t.carrier),
+  ("asset",(Lean.toJson t.asset).compress), ("stake",(Lean.toJson t.stake).compress)]
 
-private def packProofs (proofs : List (String × TokenEquality)) : String :=
+private def packProofs (proofs : List (String × DeedEquality)) : String :=
   jarr (proofs.map fun (field,p) => jarr [jstr field,
-    jobj [("location",jopt (p.location.map fun e => (Lean.toJson e).compress)),
-      ("contribution",jopt (p.contribution.map fun e => (Lean.toJson e).compress))]])
+    jobj [("asset",jopt (p.asset.map fun e => (Lean.toJson e).compress)),
+      ("stake",jopt (p.stake.map fun e => (Lean.toJson e).compress))]])
 
-private def tokenRecord : TokenRecordStep → String
+private def deedRecord : DeedRecordStep → String
   | .declare name fields => con "Declare" [jstr name,
-      jarr (fields.map fun (field,t) => jarr [jstr field,tokenType t])]
+      jarr (fields.map fun (field,t) => jarr [jstr field,deedType t])]
   | .declareLinear name fields => con "DeclareLinear" [jstr name,
-      jarr (fields.map fun (field,t) => jarr [jstr field,tokenType t])]
+      jarr (fields.map fun (field,t) => jarr [jstr field,deedType t])]
   | .end_ name => con "End" [jstr name]
-  | .put name field token => con "Put" [jstr name,jstr field,jstr token]
-  | .take name field token => con "Take" [jstr name,jstr field,jstr token]
+  | .put name field deed => con "Put" [jstr name,jstr field,jstr deed]
+  | .take name field deed => con "Take" [jstr name,jstr field,jstr deed]
   | .pack name proofs => con "Pack" [jstr name,packProofs proofs]
   | .packAs name permission values proofs => con "PackAs"
       [jstr name,ty permission,jarr (values.map fun value => (Lean.toJson value).compress),packProofs proofs]
@@ -193,55 +196,55 @@ partial def stmt : Stmt → String
   | .stepInstance f largs binds => con "StepInstance" [target f, jarr (largs.map larg), strs binds]
   | .logicalIf condition yes no =>
       con "LogicalIf" [(Lean.toJson condition).compress, stmt yes, stmt no]
-  | .tokenStep (.snapshot name t) => con "TokenStep" [con "Snapshot" [jstr name, ty t]]
-  | .tokenStep (.captureSnapshot name t capture) =>
-      con "TokenStep" [con "CaptureSnapshot" [jstr name, ty t, jstr capture]]
-  | .tokenStep (.create carrier value validity location token) =>
-      con "TokenStep" [con "Create" [ty carrier, (Lean.toJson value).compress,
-        tokenInput validity, jstr location, jstr token]]
-  | .tokenStep (.split token left right first second) =>
-      con "TokenStep" [con "Split" [jstr token, (Lean.toJson left).compress,
+  | .deedStep (.snapshot name t) => con "DeedStep" [con "Snapshot" [jstr name, ty t]]
+  | .deedStep (.captureSnapshot name t capture) =>
+      con "DeedStep" [con "CaptureSnapshot" [jstr name, ty t, jstr capture]]
+  | .deedStep (.create carrier value validity asset deed) =>
+      con "DeedStep" [con "Create" [ty carrier, (Lean.toJson value).compress,
+        deedInput validity, jstr asset, jstr deed]]
+  | .deedStep (.split deed left right first second) =>
+      con "DeedStep" [con "Split" [jstr deed, (Lean.toJson left).compress,
         (Lean.toJson right).compress, jstr first, jstr second]]
-  | .tokenStep (.join first second token) => con "TokenStep" [con "Join" [jstr first, jstr second, jstr token]]
-  | .tokenStep (.transfer source indices destination) =>
-      con "TokenStep" [con "Transfer" [jstr source,
-        jopt (indices.map fun (location, contribution) => jarr [tokenIndex location, tokenIndex contribution]),
+  | .deedStep (.join first second deed) => con "DeedStep" [con "Join" [jstr first, jstr second, jstr deed]]
+  | .deedStep (.transfer source indices destination) =>
+      con "DeedStep" [con "Transfer" [jstr source,
+        jopt (indices.map fun (asset, stake) => jarr [deedIndex asset, deedIndex stake]),
         jstr destination]]
-  | .tokenStep (.record operation) => con "TokenStep" [con "Record" [tokenRecord operation]]
-  | .tokenStep (.validate token proof) => con "TokenStep" [con "Validate" [jstr token, jstr proof]]
-  | .tokenStep (.validateProof token proof predicate) =>
-      con "TokenStep" [con "ValidateProof" [jstr token, jstr proof, tokenProof predicate]]
-  | .tokenStep (.exportProof name evidence predicate) =>
-      con "TokenStep" [con "ExportProof" [jstr name, (Lean.toJson evidence).compress, tokenProof predicate]]
-  | .tokenStep (.exportValue name index domain) =>
-      con "TokenStep" [con "ExportValue" [jstr name, toString index, tokenProof domain]]
-  | .tokenStep (.importProof site name predicate) =>
-      con "TokenStep" [con "ImportProof" [jstr site, jstr name, tokenProof predicate]]
-  | .tokenStep (.update token value frame result) =>
-      con "TokenStep" [con "Update" [jstr token, (Lean.toJson value).compress,
-        tokenInput frame, jstr result]]
-  | .tokenStep (.validateTwo first second distinct proof) =>
-      con "TokenStep" [con "ValidateTwo" [jstr first, jstr second, tokenInput distinct, jstr proof]]
-  | .tokenStep (.validateTwoProof first second distinct proof predicate) =>
-      con "TokenStep" [con "ValidateTwoProof" [jstr first, jstr second, tokenInput distinct,
-        jstr proof, tokenProof predicate]]
-  | .tokenStep (.call name arguments tokens results) =>
-      con "TokenStep" [con "Call" [jstr name, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
-        jarr (tokens.map larg), strs results]]
-  | .tokenStep (.callInstance f arguments tokens results) =>
-      con "TokenStep" [con "CallInstance" [target f, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
-        jarr (tokens.map larg), strs results]]
-  | .tokenStep (.runtimeCall destination name runtime logical tokens results) =>
-      con "TokenStep" [con "RuntimeCall" [place destination, jstr name, jarr (runtime.map arg),
-        jarr (logical.map fun value => (Lean.toJson value).compress), jarr (tokens.map larg), strs results]]
-  | .tokenStep (.runtimeCallInstance destination receiver runtime logical tokens results) =>
-      con "TokenStep" [con "RuntimeCallInstance" [place destination, target receiver, jarr (runtime.map arg),
-        jarr (logical.map fun value => (Lean.toJson value).compress), jarr (tokens.map larg), strs results]]
-  | .tokenStep (.return_ values tokens) =>
-      con "TokenStep" [con "Return" [jarr (values.map fun value => (Lean.toJson value).compress), strs tokens]]
-  | .tokenStep (.runtimeReturn value logical tokens) =>
-      con "TokenStep" [con "RuntimeReturn" [operand value,
-        jarr (logical.map fun result => (Lean.toJson result).compress), strs tokens]]
+  | .deedStep (.record operation) => con "DeedStep" [con "Record" [deedRecord operation]]
+  | .deedStep (.validate deed proof) => con "DeedStep" [con "Validate" [jstr deed, jstr proof]]
+  | .deedStep (.validateProof deed proof predicate) =>
+      con "DeedStep" [con "ValidateProof" [jstr deed, jstr proof, deedProof predicate]]
+  | .deedStep (.exportProof name evidence predicate) =>
+      con "DeedStep" [con "ExportProof" [jstr name, (Lean.toJson evidence).compress, deedProof predicate]]
+  | .deedStep (.exportValue name index domain) =>
+      con "DeedStep" [con "ExportValue" [jstr name, toString index, deedProof domain]]
+  | .deedStep (.importProof site name predicate) =>
+      con "DeedStep" [con "ImportProof" [jstr site, jstr name, deedProof predicate]]
+  | .deedStep (.update deed value frame result) =>
+      con "DeedStep" [con "Update" [jstr deed, (Lean.toJson value).compress,
+        deedInput frame, jstr result]]
+  | .deedStep (.validateTwo first second distinct proof) =>
+      con "DeedStep" [con "ValidateTwo" [jstr first, jstr second, deedInput distinct, jstr proof]]
+  | .deedStep (.validateTwoProof first second distinct proof predicate) =>
+      con "DeedStep" [con "ValidateTwoProof" [jstr first, jstr second, deedInput distinct,
+        jstr proof, deedProof predicate]]
+  | .deedStep (.call name arguments deeds results) =>
+      con "DeedStep" [con "Call" [jstr name, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
+        jarr (deeds.map larg), strs results]]
+  | .deedStep (.callInstance f arguments deeds results) =>
+      con "DeedStep" [con "CallInstance" [target f, jarr (arguments.map fun arg => (Lean.toJson arg).compress),
+        jarr (deeds.map larg), strs results]]
+  | .deedStep (.runtimeCall destination name runtime logical deeds results) =>
+      con "DeedStep" [con "RuntimeCall" [place destination, jstr name, jarr (runtime.map arg),
+        jarr (logical.map fun value => (Lean.toJson value).compress), jarr (deeds.map larg), strs results]]
+  | .deedStep (.runtimeCallInstance destination receiver runtime logical deeds results) =>
+      con "DeedStep" [con "RuntimeCallInstance" [place destination, target receiver, jarr (runtime.map arg),
+        jarr (logical.map fun value => (Lean.toJson value).compress), jarr (deeds.map larg), strs results]]
+  | .deedStep (.return_ values deeds) =>
+      con "DeedStep" [con "Return" [jarr (values.map fun value => (Lean.toJson value).compress), strs deeds]]
+  | .deedStep (.runtimeReturn value logical deeds) =>
+      con "DeedStep" [con "RuntimeReturn" [operand value,
+        jarr (logical.map fun result => (Lean.toJson result).compress), strs deeds]]
   | .take k p => con "Take" [jstr k, place p]
   | .put p k => con "Put" [place p, jstr k]
   | .unpack x => con "Unpack" [jstr x]
@@ -306,12 +309,12 @@ def fnDecl (f : FnDecl) : String := jobj ([
   ("body", jopt (f.body.map stmt))] ++
   (f.trusted.toList.map fun reason => ("trusted",jstr reason)) ++
   (f.intrinsic.toList.map fun binding => ("intrinsic",intrinsic binding)) ++
-  (if f.resourceStep then [("resource_step","true")] else []) ++
-  (f.tokenContract.toList.map fun c =>
-    ("token_contract", jobj ([
+  (if f.permissionStep then [("permission_step","true")] else []) ++
+  (f.deedContract.toList.map fun c =>
+    ("deed_contract", jobj ([
       ("domains",jarr (c.domains.map fun d => (Lean.toJson d).compress)),
-      ("needs",jarr (c.needs.map fun n => jobj [("name",jstr n.name),("mode",mode n.mode),("ty",tokenType n.ty)])),
-      ("gives",jarr (c.gives.map tokenType))] ++
+      ("needs",jarr (c.needs.map fun n => jobj [("name",jstr n.name),("mode",mode n.mode),("ty",deedType n.ty)])),
+      ("gives",jarr (c.gives.map deedType))] ++
       (if c.sharedRecords.isEmpty then [] else [("shared_records",jarr (c.sharedRecords.map fun (n,t) => jarr [jstr n,ty t]))]) ++
       (if c.ownedRecords.isEmpty then [] else [("owned_records",jarr (c.ownedRecords.map fun (n,t) => jarr [jstr n,ty t]))]) ++
       (if c.mutableRecords.isEmpty then [] else [("mutable_records",jarr (c.mutableRecords.map fun (n,t) => jarr [jstr n,ty t]))]) ++
@@ -371,8 +374,8 @@ def genericEnum (d : GenericEnumDecl) : String := jobj [
   ("bounds",jarr (d.bounds.map application)),("linear",jbool d.linear),("definition",enumDecl d.definition)]
 
 def traitDecl (d : TraitDecl) : String := jobj (
-  (if d.resource then [("resource",jbool true)] else []) ++
-  (d.resourceLocation.toList.map fun name => ("resource_location",jstr name)) ++
+  (if d.charter then [("charter",jbool true)] else []) ++
+  (d.charterAsset.toList.map fun name => ("charter_asset",jstr name)) ++
   (if d.logicalModels.isEmpty then [] else [("logical_models",strs d.logicalModels)]) ++
   (if d.logicalSelfSnapshot then [("logical_self_snapshot",jbool true)] else []) ++
   (d.logicalInterface.toList.map fun t => ("logical_interface", (Lean.toJson t).compress)) ++ [
@@ -396,7 +399,7 @@ def implDecl (d : ImplDecl) : String := jobj (
 private def permissionLayout (layout : PermissionRecordLayout) : String := jobj [
   ("indices",jarr (layout.indices.map fun ty => (Lean.toJson ty).compress)),
   ("values",jarr (layout.values.map fun (name,ty) => jarr [jstr name,(Lean.toJson ty).compress])),
-  ("fields",jarr (layout.fields.map fun (name,ty) => jarr [jstr name,tokenType ty]))]
+  ("fields",jarr (layout.fields.map fun (name,ty) => jarr [jstr name,deedType ty]))]
 
 private def genericPermission (d : GenericPermissionDecl) : String := jobj ([
   ("name",jstr d.name), ("parameters",jarr (d.parameters.map typeParameter)),
@@ -560,6 +563,34 @@ def main (args : List String) : IO UInt32 := do
         let kind := if t.accept then "accept" else "reject"
         IO.FS.writeFile s!"{dir}/{Export.slug t.name}.{kind}.json" (Export.fixture t (some env) ++ "\n")
       IO.println s!"wrote {tests.length} programs to {dir}"
+      pure 0
+  | ["chapter13", dir] =>
+      Lean.initSearchPath (← Lean.findSysroot)
+      let env ← Lean.importModules #[{module := `Init}] {}
+      IO.FS.createDirAll dir
+      let base := CoreSpec.Kernel.Integers.withIntegers (CoreSpec.Kernel.Pointers.withPointers (CoreSpec.Kernel.DeedLitmus.withWitnesses (CoreSpec.Kernel.Deeds.withDeeds {env})))
+      let prelude := base.exported
+      IO.FS.writeFile s!"{dir}/prelude.json" ((Lean.toJson prelude).compress ++ "\n")
+      let programs := CoreSpec.Kernel.DeedLitmus.programs base ++ CoreSpec.Kernel.KernelLitmus.programs base
+        ++ CoreSpec.Kernel.PrimRunLitmus.programs base
+        ++ CoreSpec.Kernel.GenericRunLitmus.programs base
+        ++ CoreSpec.Kernel.TraitValueLitmus.programs base
+      for (name, P) in programs do
+        let f ← match CoreSpec.Kernel.fixture prelude name P with
+          | .ok f => pure f
+          | .error e => throw (IO.userError s!"{name}: {e}")
+        let kind := if f.accept then "accept" else "reject"
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.core" (CoreSpec.Print.program f.program)
+      let fills := CoreSpec.Kernel.KernelLitmus.fillPrograms base
+      for (name, P) in fills do
+        let f ← match CoreSpec.Kernel.fillFixture prelude name P with
+          | .ok f => pure f
+          | .error e => throw (IO.userError s!"{name}: {e}")
+        let kind := if f.accept then "accept" else "reject"
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
+        IO.FS.writeFile s!"{dir}/{Export.slug name}.{kind}.core" (CoreSpec.Print.program f.program)
+      IO.println s!"wrote {programs.length + fills.length} programs to {dir}"
       pure 0
   | ["fuzz", n, file] =>
       let some count := n.toNat? | do IO.eprintln "fuzz: the count is not a number"; pure 1

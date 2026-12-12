@@ -82,14 +82,14 @@ values, so the names prove nothing about distinctness.
 The rules are stated over any permission, not only memory.
 
 r[life.final]
-`final(r)` for a `RefMut` `r` is the value the referent has when the borrow
+`final!(r)` for a `RefMut` `r` is the value the referent has when the borrow
 ends. It is subject to [logic.final.pending](05-logic.md).
 
 ```
 fn smaller_mut<k: Lifetime>(a: RefMut<k, u32>, b: RefMut<k, u32>) -> (r: RefMut<k, u32>)
     needs(&Alive(k))
-    gives(@(if a <= b { r === a && final(a) === final(r) && final(b) === b }
-            else      { r === b && final(b) === final(r) && final(a) === a }))
+    gives(@(if a <= b { r === a && final!(a) === final!(r) && final!(b) === b }
+            else      { r === b && final!(b) === final!(r) && final!(a) === a }))
 { if *a <= *b { a } else { b } }
 ```
 
@@ -136,7 +136,7 @@ trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
 impl<T: ?Discard> Scope for Lending<T> {
     type Key = Lifetime;
     type Inside<k> = Ref<k, T>;
-    type Token<k> = Alive(k);
+    type Deed<k> = Alive(k);
 
     fn enter(&self) -> (k: Lifetime, r: Ref<k, T>) gives(Alive(k));
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) { end(alive); }
@@ -154,7 +154,7 @@ let mut n = 5u32;
 `enter` functions are trusted; they are the rule *Lend held*. Its condition
 holds because `using` holds the place for the block and consumes
 `Alive(k)` at every exit from it: the core checks both, by
-[core.check.hold](13-core.md) and [core.check.enter.token](13-core.md),
+[core.check.hold](13-core.md) and [core.check.enter.pinned](13-core.md),
 without knowing that the scope is a lifetime.
 
 r[life.lend.several]

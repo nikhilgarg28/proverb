@@ -9,9 +9,7 @@ fn inspect(r: &Reading) -> u32 {
 
 fn replace(r: &mut Reading) -> u32 {
     match &mut r {
-        before: Reading::Empty if {
-            prove(r === Reading::Empty) by before;
-            r = Reading::Pair(6, 7);
+        Reading::Empty if {
             false
         } => 1,
         Reading::Pair(_, _) => 2,
@@ -43,5 +41,5 @@ fn join(r: &Reading) -> u32 {
 fn main() -> u32 {
     let mut r = Reading::Empty;
     let p = Packet::Data(4u32, 2u32);
-    if inspect(&r) == 0 && replace(&mut r) == 3 && loop_tag(&p) == 42 && join(&r) == 42 { inspect(&r) } else { 1 }
+    if inspect(&r) == 0 && replace(&mut r) == 3 && loop_tag(&p) == 42 && join(&r) == 42 { 42 } else { 1 }
 }

@@ -1,0 +1,4 @@
+// A `()` entry in `needs` is a permission of type `()`: an implementation
+// whose trait asks for `&Self::Needs` with `Needs = ()` writes `&()`.
+fn quiet(x: u32) -> u32 needs(&()) { x }
+fn caller(x: u32) -> u32 needs(&()) { quiet(x) }

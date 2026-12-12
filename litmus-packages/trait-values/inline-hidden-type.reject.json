@@ -1,0 +1,15 @@
+{
+  "question": "Is a trait value type that stores its hidden type inline rejected?",
+  "spec": [
+    "gen.any.layout"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn g(d: Any<|S: Show| -> (S, u32)>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "holds `S` inline"
+  }
+}

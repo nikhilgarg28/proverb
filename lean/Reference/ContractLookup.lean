@@ -11,7 +11,7 @@ structure Candidate (α : Type) where
   mutable : Bool
   unnamed : Bool
 
-/-- Primitive token candidates are listed from newest to oldest. Their types
+/-- Primitive deed candidates are listed from newest to oldest. Their types
 have already been fixed by the signature. Core checks the resulting arguments. -/
 def select [BEq α] (scope : List (Candidate α)) (taken : List (String × Mode))
     (mode : Mode) (ty : α) : Option String :=
@@ -66,7 +66,7 @@ example : (unitInputs [("left", .mut)] [("left", "a"), ("left", "b")]).isNone :=
 
 example : (unitInputs [("left", .mut)] [("right", "a")]).isNone := by decide
 
-/-- A direct parameter occurrence in a written token type fixes that
+/-- A direct parameter occurrence in a written deed type fixes that
 parameter. Candidates in the ambient scope cannot contribute evidence. -/
 def directIndex [BEq α] (parameter : Nat) (written : Option α)
     (arguments : List (Nat × α)) : Option α := do

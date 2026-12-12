@@ -26,7 +26,7 @@ structure Gen where
   deadPtrs : List (String × String × PState) := []
   /-- locals holding a number the checker knows nothing about -/
   ints : List String := []
-  /-- a lent local, its reference and its token, and the hold that lends it -/
+  /-- a lent local, its reference and its deed, and the hold that lends it -/
   lends : List (String × String × String × String) := []
   deadLends : List (String × String × String × String) := []
   /-- a local held by `&mut`, and the hold's name -/
@@ -154,7 +154,7 @@ def Gen.step (g : Gen) (slip : Nat) : Gen :=
       if pool.isEmpty then g else
       let (_, r, a, _) := pick pool i
       let (v, g) := g.name "v"
-      -- directly, or by a function that takes the reference and the token
+      -- directly, or by a function that takes the reference and the deed
       if i % 2 == 0 then g.emit (readRef "u32" v r a)
       else g.emit [letv v u32 (call "get" [.val (cp r)] [.shr a])]
   | 17 =>
@@ -310,34 +310,34 @@ def genWidePrimitive (seed : Nat) : Program :=
 
 def genProgram (seed : Nat) : Program :=
   if seed % 211 == 0 then
-    let test := pick [GenericLitmus.GenericTokenCallCase.create, .forward, .missingResource,
+    let test := pick [GenericLitmus.GenericDeedCallCase.create, .forward, .missingCharter,
       .incorrectProof, .wrongArity, .untypedCall, .cycle] (seed / 211)
-    GenericLitmus.genericTokenCallProgram test
+    GenericLitmus.genericDeedCallProgram test
   else
   if seed % 199 == 0 then
-    let test := pick [GenericLitmus.TokenResultCase.create, .validate, .wrongLocation, .separateLocations,
+    let test := pick [GenericLitmus.DeedResultCase.create, .validate, .wrongAsset, .separateAssets,
       .wrongProof, .missingProof, .reusedName, .malformedDomain, .untypedReturn] (seed / 199)
-    GenericLitmus.tokenResultProgram test
+    GenericLitmus.deedResultProgram test
   else
   if seed % 197 == 0 then
-    let test := pick [GenericLitmus.TokenCallCase.forward,.borrow,.borrowedAlias,.wrongLocation,
-      .wrongContribution,.wrongArgument,.useAfterMove,.duplicateInput,.duplicateReturn,.borrowedReturn,
+    let test := pick [GenericLitmus.DeedCallCase.forward,.borrow,.borrowedAlias,.wrongAsset,
+      .wrongStake,.wrongArgument,.useAfterMove,.duplicateInput,.duplicateReturn,.borrowedReturn,
       .borrowedSplit,.bypass,.cycle,.bodyless,.address,.wrongReturn,.dependent,.wrongProof,.sharedThenOwned] (seed / 197)
-    GenericLitmus.tokenCallProgram test
+    GenericLitmus.deedCallProgram test
   else
   if seed % 191 == 0 then
-    let tests := GenericLitmus.tokenFlowCases
+    let tests := GenericLitmus.deedFlowCases
     (tests[seed / 191 % tests.length]?.map Test.prog).getD (genPrimitive seed)
   else
   if seed % 179 == 0 then
-    let test := pick [GenericLitmus.TokenPairCase.update, .noFrame, .wrongOld, .wrongNew, .stale, .wrongCarrier,
-      .pair, .alias, .equalContributions, .differentLocations, .wrongProof, .wrongConclusion, .preservesLocation] (seed / 179)
-    GenericLitmus.tokenPairProgram test
+    let test := pick [GenericLitmus.DeedPairCase.update, .noFrame, .wrongOld, .wrongNew, .stale, .wrongCarrier,
+      .pair, .alias, .equalStakes, .differentAssets, .wrongProof, .wrongConclusion, .preservesAsset] (seed / 179)
+    GenericLitmus.deedPairProgram test
   else
   if seed % 163 == 0 then
-    let test := pick [GenericLitmus.TokenStepCase.accept, .missing, .duplicateLocation, .duplicateToken,
-      .unrelatedProof, .wrongCarrier, .roundTrip, .differentLocations, .alias, .consumed, .wrongSplit] (seed / 163)
-    GenericLitmus.tokenStepProgram test
+    let test := pick [GenericLitmus.DeedStepCase.accept, .missing, .duplicateAsset, .duplicateDeed,
+      .unrelatedProof, .wrongCarrier, .roundTrip, .differentAssets, .alias, .consumed, .wrongSplit] (seed / 163)
+    GenericLitmus.deedStepProgram test
   else
   if seed % 127 == 0 then
     let g : Gen := { seed := seed * 7919 + 17 }

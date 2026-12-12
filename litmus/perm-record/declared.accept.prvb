@@ -1,0 +1,16 @@
+//~ question: Is a record with indices declared with `perm`, and logical without saying so?
+//~ spec: perm.record
+//~ rfc: 0017
+use std::perm::{Asset, Charter, Deed};
+
+#[derive(Logical)]
+struct Credits { n: Nat }
+
+impl Charter for Credits { .. }
+
+perm Budget(pool: Asset<Credits>) {
+    left: Nat,
+    deed: Deed<Credits>(pool, Credits { n: left }),
+}
+
+logic fn remaining<pool: Asset<Credits>>(b: &Budget(pool)) -> Nat { b.left }

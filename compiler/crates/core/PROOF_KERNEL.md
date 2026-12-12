@@ -24,7 +24,28 @@ Terms use de Bruijn binders and concrete universe levels. The current vocabulary
 contains sorts, dependent functions, lambdas, applications, lets, unbounded
 natural literals and a fixed logical prelude. The prelude includes Nat/Bool
 constructors and recursors, mathematical Int constructors, their represented operations, propositional
-constructors/eliminators, natural order, dependent pairs and equality transport. User constants require bodies;
+constructors/eliminators, natural order, dependent pairs and equality transport.
+A request may also admit inductive types (RFC 0031), before its definitions:
+a type in `Type` with parameters and no indices, whose constructors' fields
+are strictly positive. Admission adds the type, its constructors and the
+recursor `T.rec` (one universe parameter, the motive's), of Lean 4's shape,
+with iota reduction. Mutual and nested types are refused. A single-constructor
+non-recursive type (a structure) is admitted without Lean's structure eta and
+projections, so this kernel accepts fewer conversions on it than Lean's.
+The bit operations (`Nat.land`, `Nat.lor`, `Nat.xor`) compute on numerals
+only, as Lean's kernel does. Natural division and remainder are not
+primitives: `Nat.div` and `Nat.mod` are prelude definitions, by recursion on
+a fuel with the divisor doubled at each step (`Nat.divGo`, `Nat.modGo`),
+with `n / 0 = 0` and `n % 0 = n`, and the prelude proves `Nat.mod_lt` and
+`Nat.div_mod_eq` about them. When the admitted definitions are exactly the
+prelude's (`prelude::quotient_definitions`), weak-head reduction computes a
+quotient whose arguments reduce to numerals natively, before unfolding; the
+Lean model has no such fast path and unfolds, and a test checks that the two
+agree. The deciders
+`Nat.beq` and `Nat.ble` (`Nat -> Nat -> Bool`) compute on numerals and take
+Lean's defining equations on constructors (`beq (n+1) (m+1) = beq n m`,
+`ble 0 m = true`, and so on), which is what the prelude's reflection lemmas
+need. User constants require bodies;
 there are no user axioms, metavariables or unchecked recursive declarations.
 Opaque definitions are checked before their bodies become unavailable to
 conversion. Definitions must be supplied in dependency order; recursion must
@@ -89,7 +110,7 @@ This fragment supports unsigned/signed integer, Boolean and nonrecursive
 struct/enum models, value/shared parameters, abstract generic model parameters,
 straight-line statements, Boolean branches, enum matches (with explicit arm transport in loop-bearing source)
 and ordinary/direct generic/trait-member typed calls.
-It rejects mutable/resource contracts, mixed legacy contracts,
+It rejects mutable/charter contracts, mixed legacy contracts,
 unsupported statements and missing bodies. Source elaboration currently selects
 it for a guarantee containing a resolved pure logical call or a deferred trait
 member call. The latter's actual logical declaration is resolved on this path. The complete
@@ -154,7 +175,7 @@ kernel. These comparisons are not a source-to-core preservation proof.
 
 Trait/member ordinary or logical parameters in source logical interfaces,
 associated/indexed/recursive models, general source
-type aliases and resource inputs remain integration work. A source type parameter with
+type aliases and charter inputs remain integration work. A source type parameter with
 both a pure logical carrier and trait evidence remains outside this fragment.
 The default demand scan conservatively requires a full witness when an ordinary
 helper takes abstract Self as an argument; ModelOf<Self> consumes no witness.
@@ -187,7 +208,7 @@ entry captures; the ownership checker still requires Discard evidence.
 
 The generated certificate corpus varies model telescopes, model positions and
 which input is promised/returned. These are additional planted checks, not a
-source-to-core theorem. Recursive, indexed and associated models, mutable/resource
+source-to-core theorem. Recursive, indexed and associated models, mutable/charter
 contracts, generic runtime implementation proof adaptation and totality remain separate work.
 
 Enum models encode a finite tagged payload sum with the existing Boolean and
@@ -348,7 +369,7 @@ hidden. Rust/Lean generic helper tests reconstruct certificates admitted by the
 ordinary whole-program checker. Source traversal invokes the shared head/exit
 helpers for represented loops, including nested control, kept-proof updates and
 mixed proof blocks; their generic fixtures execute in both profiles through C,
-Cranelift and LLVM. Projected/mutable/resource effects, linear logical loop values
+Cranelift and LLVM. Projected/mutable/charter effects, linear logical loop values
 and changing availability of carried places at a jump remain representation gaps.
 
 Named proof joins preserve immutable historical captures even after their source
@@ -421,7 +442,7 @@ models. This metadata carries neither values nor proof facts; all generated
 projections still check against their actual model types. Unfolding an observer
 produces an ordinary equality usable by the existing rewrite helpers.
 Indexed/associated/recursive models, custom `Model` implementations,
-general logical carrier values and mutable/projected resource effects remain
+general logical carrier values and mutable/projected charter effects remain
 explicit integration work. Model-returning trait members and arbitrary
 higher-order calls still need source provenance beyond the represented named
 free-function path.

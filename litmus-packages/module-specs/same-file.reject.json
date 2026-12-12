@@ -1,0 +1,17 @@
+{
+  "question": "Are a spec and an implementation that load the same file rejected?",
+  "spec": [
+    "mod.spec.syntax"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod arith;\nimpl mod arith;\n",
+    "app/src/arith.prvb": ""
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the spec and the implementation of `arith` load the same file"
+  }
+}

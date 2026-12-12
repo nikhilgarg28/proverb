@@ -1,0 +1,43 @@
+use std::perm::{Asset, Deed};
+
+fn relay<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(held: Deed<R>(k, R::empty()))
+    gives(Deed<R>(k, R::empty()))
+{
+    let valid = Deed<R>::validate(&held);
+    data
+}
+
+fn observe<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(held: &Deed<R>(k, R::empty()))
+{
+    let valid = Deed<R>::validate(&held);
+    data
+}
+
+fn observe_twice<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(&Deed<R>(k, R::empty()))
+{
+    let first = observe<R, k>(data);
+    let second = observe<R, k>(first);
+    second
+}
+
+fn forward<R: ?Discard + Charter, k: Asset<R>>(data: u32) -> u32
+    needs(Deed<R>(k, R::empty()))
+    gives(Deed<R>(k, R::empty()))
+{
+    let value = relay<R, k>(data);
+    let seen = observe_twice<R, k>(value);
+    seen
+}
+
+fn main() -> u32 {
+    let (other, distractor) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (key, original) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let data = forward<Piece, key>(42);
+    let later # restored = relay<Piece, key>(41);
+    let validity = Deed<Piece>::validate(&restored);
+    let other_validity = Deed<Piece>::validate(&distractor);
+    if later == 41 { data } else { 0 }
+}

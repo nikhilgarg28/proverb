@@ -1,0 +1,29 @@
+error[P0225]: `<Keep<k> as Handler>::Out` is `Ref<k, u32>`, and `need` requires `Ref<j, u32>`
+  --> app/main.prvb:37:5
+   |
+26 | pub fn need<k: Lifetime, H: Handler<Out = Ref<k, u32>>>(_h: Holder<H>) -> u32 {
+   |                                     ----------------- the signature requires `Out = Ref<k, u32>`
+...
+37 |     need<j, Keep<k>>(h)
+   |     ^^^^^^^^^^^^^^^^^^^ this is `Ref<k, u32>`
+help: use a type whose associated type is the one required
+
+error[P0225]: `<Keep<k> as Guarded>::Needs` is `Alive(k)`, and `guard` requires `Alive(j)`
+  --> app/main.prvb:70:5
+   |
+59 | pub fn guard<k: Lifetime, G: Guarded<Needs = Alive(k)>>(_g: Holder<G>) -> u32 {
+   |                                      ---------------- the signature requires `Needs = Alive(k)`
+...
+70 |     guard<j, Keep<k>>(h)
+   |     ^^^^^^^^^^^^^^^^^^^^ this is `Alive(k)`
+help: use a type whose associated type is the one required
+
+error[P0225]: `Alive(k)` is linear, and `Needs` is not declared `?Discard`
+  --> app/main.prvb:79:18
+   |
+74 |     type Needs;
+   |     ----------- declared here
+...
+79 |     type Needs = Alive(k);
+   |                  ^^^^^^^^ `Alive(k)` is linear
+

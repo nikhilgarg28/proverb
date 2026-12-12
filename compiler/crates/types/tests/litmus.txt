@@ -9,14 +9,18 @@ conservative-extern/linear-value.reject.prvb: P0222
 conservative-extern/needs-proof.reject.prvb: P0221
 conservative-extern/nested-logical.reject.prvb: P0222
 conservative-extern/nested-opt-in.reject.prvb: P0222
+conservative-extern/ordinary-callback.reject.prvb: P0200
 conservative-extern/ordinary-type.reject.prvb: P0221
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
+fn-pointer/fn-pointer-compare.reject.prvb: P0206
+fn-pointer/fn-pointer-contract.reject.prvb: P0226
 gen-assoc/abstract-in-generic.reject.prvb: P0200
 gen-assoc/definition-names-itself.reject.prvb: P0236
-gen-assoc/definitions-name-each-other.reject.prvb: P0236
-gen-assoc/linear-item-undeclared.reject.prvb: P0200
+gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
+gen-assoc/linear-item-undeclared.reject.prvb: P0225
 gen-assoc/two-bounds-two-types.reject.prvb: P0200
+gen-impl/identity-differs.reject.prvb: P0225
 gen-impl/overlapping.reject.prvb: P0235
 gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
@@ -29,7 +33,8 @@ name-binding/ordinary-method-other-file.reject.prvb: P0204
 name-binding/struct-field-hidden.reject.prvb: P0204
 ops-int/shift-by-usize.reject.prvb: P0200
 ops-int/shift-on-bool.reject.prvb: P0206
-ops-using/token-borrowed-by-helper.accept.prvb: P0203
+ops-using/deed-borrowed-by-helper.accept.prvb: P0203
+trust-abi/extern-fn-call-untrusted.reject.prvb: P0231
 type-numeric/accessor-dependent-parent.reject.prvb: P0217 P0217
 type-numeric/accessor-forward.accept.prvb: P0217 P0217 P0217 P0217 P0220
 type-numeric/accessor-forward.reject.prvb: P0217 P0217 P0217 P0217
@@ -55,6 +60,9 @@ type-numeric/tuple-accessor.reject.prvb: P0217 P0217
 type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
 types-class/linear-field-undeclared.reject.prvb: P0216
+types-finite/direct.reject.prvb: P0248
+types-finite/through-argument.reject.prvb: P0248
+types-finite/through-associated.reject.prvb: P0248
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 values-drop/not-discard-with-drop.reject.prvb: P0216
 values-second-class/ref-not-storable.reject.prvb: P0217

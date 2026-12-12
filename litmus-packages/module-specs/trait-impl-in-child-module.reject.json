@@ -1,0 +1,16 @@
+{
+  "question": "Is an undeclared trait impl for a spec type rejected when a child module of the implementation writes it?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub trait Tag { fn tag(&self) -> u32; }\n    pub struct Id { pub n: u32 }\n}\nimpl mod m {\n    mod sneaky { impl super::Tag for super::Id { fn tag(&self) -> u32 { self.n } } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "declare `impl Tag for Id` in the spec"
+  }
+}

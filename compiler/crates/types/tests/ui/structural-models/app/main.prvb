@@ -1,0 +1,27 @@
+// `<T as Model>::M` of a type no implementation of `Model` replaces is its
+// structural model (`types.logical.model.structural`); a written
+// implementation's `M` replaces it (`types.logical.model.replace`).
+use std::logical::Model;
+
+type ModelOf<T> = <T as Model>::M;
+
+struct Plain { a: u32 }
+struct Wrapped { a: u32 }
+impl Model for Wrapped {
+    type M = Int;
+    logic fn model(s: Snap<Self>) -> Int { 0 }
+}
+
+logic fn unsigned(x: ModelOf<u32>) -> Nat { x }
+logic fn runtime(x: u32) -> ModelOf<u32> { x }
+logic fn pair(x: ModelOf<(u8, i8)>) -> (Nat, Int) { x }
+logic fn plain(p: Plain) -> ModelOf<Plain> { p }
+logic fn wrapped(x: ModelOf<Wrapped>) -> Int { x }
+logic fn param<T>(x: T) -> ModelOf<T> { x }
+
+// rejected: the parts' models are `Nat` and `Int`
+logic fn wrong_pair(x: ModelOf<(u8, i8)>) -> (Nat, Nat) { x }
+// rejected: `Wrapped`'s model is `Int`
+logic fn wrong_wrapped(x: ModelOf<Wrapped>) -> Prop { x }
+
+fn main() {}

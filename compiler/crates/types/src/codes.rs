@@ -34,6 +34,45 @@ pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
+/// a function whose name cannot give a function pointer (`fn.pointer.from`)
+pub const FN_POINTER: Code = Code(226);
+/// a C function called with nothing `trusted` to vouch for it
+/// (`trust.abi.call`)
+pub const UNTRUSTED_FOREIGN: Code = Code(231);
+/// `by` after an operation that owes no proof (`ops.by.ops`)
+pub const NO_PROOF_SLOT: Code = Code(323);
+/// a proof term about an operand with no name in logic (`ops.by.operands`)
+pub const UNNAMED_OPERAND: Code = Code(324);
+pub const DERIVE_ARGUMENT: Code = Code(240);
+pub const UNREACHABLE: Code = Code(241);
+pub const EMPTY_RANGE: Code = Code(242);
+pub const GUARD_CHANGES: Code = Code(243);
+pub const NAMED_BRANCH: Code = Code(244);
+pub const LINEAR_UNBOUND: Code = Code(245);
+/// a pattern `matches!` does not take in logical code (`logic.matches`)
+pub const LOGICAL_PATTERN: Code = Code(246);
+pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
+pub const INFINITE_SIZE: Code = Code(248);
+pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
+pub const UNFOLD_ACCESS: Code = Code(250);
+/// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
+/// function, or a restating `impl` block, differs from the spec
+pub const SPEC_RESTATE: Code = Code(251);
+/// RFC 0051 `mod.spec.fields`: an open struct's listed fields differ
+pub const SPEC_FIELDS: Code = Code(252);
+/// RFC 0051 `mod.spec.complete`: a use needs a fact that depends on the
+/// hidden fields of an open struct whose module has no implementation
+pub const SPEC_INCOMPLETE: Code = Code(253);
+/// A trait value type written against `gen.any.type` or
+/// `gen.any.layout`
+pub const TRAIT_VALUE_TYPE: Code = Code(254);
+/// RFC 0050 U2: a parameter nothing uses
+pub const UNUSED_PARAMETER: Code = Code::warning(2);
+/// RFC 0050 U2: a local name nothing uses
+pub const UNUSED_LOCAL: Code = Code::warning(3);
+/// A pattern name that binds and is also a variant of the matched enum
+/// (RFC 0050 G5). `W0004` is kept for an unused `needs` entry.
+pub const BINDING_NAMED_AS_VARIANT: Code = Code::warning(5);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -65,4 +104,26 @@ pub const ALL: &[Code] = &[
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
+    FN_POINTER,
+    UNTRUSTED_FOREIGN,
+    NO_PROOF_SLOT,
+    UNNAMED_OPERAND,
+    DERIVE_ARGUMENT,
+    UNREACHABLE,
+    EMPTY_RANGE,
+    GUARD_CHANGES,
+    NAMED_BRANCH,
+    LINEAR_UNBOUND,
+    LOGICAL_PATTERN,
+    TRAIT_REQUIRES_ITSELF,
+    INFINITE_SIZE,
+    UNFOLD_NOT_OPENABLE,
+    UNFOLD_ACCESS,
+    SPEC_RESTATE,
+    SPEC_FIELDS,
+    SPEC_INCOMPLETE,
+    UNUSED_PARAMETER,
+    UNUSED_LOCAL,
+    BINDING_NAMED_AS_VARIANT,
+    TRAIT_VALUE_TYPE,
 ];

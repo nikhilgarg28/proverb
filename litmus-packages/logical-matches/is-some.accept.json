@@ -1,0 +1,13 @@
+{
+  "question": "Does `matches!(e, p)` state that a value has a shape, and does an arm with that shape prove it?",
+  "spec": [
+    "logic.matches"
+  ],
+  "rfc": "0039",
+  "issue": "issues/logical-matches.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) { 1 }\nfn f(m: Option<u32>) -> u32 {\n    match m {\n        Some(_) => get(m),\n        None => 0,\n    }\n}\n"
+  }
+}

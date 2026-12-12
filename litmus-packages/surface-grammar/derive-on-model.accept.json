@@ -1,0 +1,12 @@
+{
+  "question": "Does `derive(..)` as an argument of `Model` derive relations on the structural model?",
+  "spec": [
+    "gen.derive.args"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Clone)]\nstruct Point { x: u32, y: u32 }\nfn same(p: Point, q: Point) -> bool\n    gives(@(model!(p) == model!(q)) if result)\n{ p == q }\n"
+  }
+}

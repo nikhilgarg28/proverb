@@ -1,0 +1,15 @@
+{
+  "question": "Is wrapping a handler that needs `Alive(k)` into a trait value with `Needs = ()` rejected?",
+  "spec": [
+    "gen.any.construct"
+  ],
+  "rfc": "0012",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\ntrait Handler {\n    type Needs;\n    fn handle(&mut self, ev: u32) needs(&Needs);\n}\n\nstruct Peek<k: Lifetime> { r: Ref<k, u32> }\nimpl<k: Lifetime> Handler for Peek<k> {\n    type Needs = Alive(k);\n    fn handle(&mut self, ev: u32) needs(&Alive(k)) { let seen = *self.r; }\n}\n\nfn keep<k: Lifetime + Closed>(p: Peek<k>) -> Any<|S: Handler<Needs = ()>| -> Box<S>> { Any(Box::new(p)) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Needs` of `Peek<k>` is `Alive(k)`"
+  }
+}

@@ -2,6 +2,7 @@
 //~ spec: fn.closure.move.needs
 
 fn bad(io: &mut Io, set: &Set<u32>) {
-    using set = set.lend();
-    io.spawn(move |io| { let _ = set.len(); }); //~ error[P0225]: spawn requires Needs = (); the body borrows Alive(k)
+    using set.lend() as set {
+        io.spawn(move |io| { let _ = set.len(); }); //~ error[P0225]: spawn requires Needs = (); the body borrows Alive(k)
+    }
 }

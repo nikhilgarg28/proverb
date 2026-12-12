@@ -1,0 +1,22 @@
+use std::perm::{Asset, Deed};
+
+logic fn snapshot_value<R: ?Discard + Charter, k: Asset<R>>(a: &Deed<R>(k, R::empty()))
+    -> (view: Snap<Deed<R>(k, R::empty())>, certified: @(view === ()))
+{
+    (snap!(a), _)
+}
+
+logic fn snapshot_unique<R: ?Discard + Charter, k: Asset<R>>(
+    a: &Deed<R>(k, R::empty()), view: Snap<Deed<R>(k, R::empty())>,
+    proof: @(view === ())
+) -> @(view === snap!(a)) {
+    proof
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let (view, certified) = snapshot_value<Piece, key>(&deed);
+    let equal_view = snapshot_unique<Piece, key>(&deed, view, certified);
+    let valid = Deed<Piece>::validate(&deed);
+    42
+}
