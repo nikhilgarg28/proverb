@@ -2,5 +2,6 @@
 //~ spec: ops.int.bits
 //~ rfc: 0033
 
-fn f(x: u64, n: usize) -> u64 { x << n }
+fn f(x: u64, n: usize) -> u64 { x >> n }
+fn h(x: u8, n: u64) -> u8 needs(@(x === 0)) { x << n }
 fn g(x: i8, n: u8) -> i8 { x >> n }
