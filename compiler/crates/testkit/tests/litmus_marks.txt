@@ -123,7 +123,7 @@ ops-using/using-place-held.reject.prvb:6 P0307: not yet: a value of a type other
 perm-record/struct-with-indices.reject.prvb:12 P0017: reported
 range-loops/for-range-bound-past.reject.prvb:9 P0312: not yet: this expression
 range-loops/not-restated.reject.prvb:33 P0312: not yet: this logical witness receiver
-range-loops/range-ends-differ.reject.prvb:6 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+range-loops/range-ends-differ.reject.prvb:6 P0200: reported
 range-loops/range-inclusive-value.reject.prvb:6 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 range-loops/restated-generic.reject.prvb:9 P0312: not yet: this logical witness receiver
 range-loops/restated-stronger.reject.prvb:23 P0200: wrong: reported on line 17

@@ -5023,17 +5023,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.unknown()
             }
-            K::RangeExpr => {
-                for e in exprs(n) {
-                    let t = self.check(e, None);
-                    self.absorb(t);
-                }
-                self.unknown()
-            }
+            K::RangeExpr => self.range_value(n),
             // logical code and closures: not this stage's
             K::ClosureExpr | K::QuantExpr | K::TakeExpr | K::Hole => self.unknown(),
             _ => self.unknown(),
         }
+    }
+
+    /// `a..b` as a value: std's `Range { start: a, end: b }`, its ends of
+    /// one type (`ops.range`). Other forms are not values yet.
+    fn range_value(&mut self, n: Node<'r>) -> Ty {
+        let ends = exprs(n);
+        let range = self.cx.reader.std().lang_item("range");
+        let (Some(range), [start, end], None) = (range, ends.as_slice(), n.child(K::DotDotEq))
+        else {
+            for e in ends {
+                let t = self.check(e, None);
+                self.absorb(t);
+            }
+            return self.unknown();
+        };
+        let item = self.fresh(VarKind::Any);
+        let exp = Exp {
+            ty: item,
+            why: self.why(n.span(), Reason::Said("the ends of a range have one type")),
+        };
+        self.check(*start, Some(&exp));
+        self.check(*end, Some(&exp));
+        let args = self.tys.mk_list(&[item]);
+        self.mk(Kind::Adt(range, args))
     }
 
     /// `while` (`ops.loop`, `ops.loop.named`).

@@ -1,5 +1,5 @@
-trees: 394
-23: a type this stage does not check yet
+trees: 396
+22: a type this stage does not check yet
 4: a declaration with a logical or const parameter
 4: an operator on a type that is not primitive
 4: this logical expression (TupleExpr)
@@ -19,7 +19,6 @@ trees: 394
 1: an index of a value that is not a place
 1: an index that is not a parameter in scope
 1: this expression (ClosureExpr)
-1: this expression (RangeExpr)
 1: this expression (SnapExpr)
 1: this name as a value
 1: this statement
