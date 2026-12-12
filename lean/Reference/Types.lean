@@ -413,6 +413,11 @@ structure FnSig where
 structure World where
   files : Array TFile
   pointerBits : Nat := 64
+  /-- Which parameters each struct, enum or union holds inline
+  (`types.decl.finite`), by position. -/
+  inline : Std.HashMap String (Array Bool) := {}
+  /-- Which parameters each holds at a call boundary (`gen.any.fn-type`). -/
+  atCall : Std.HashMap String (Array Bool) := {}
   byPath : Std.HashMap String Nat
   adts : Std.HashMap String Adt
   fns : Array FnSig

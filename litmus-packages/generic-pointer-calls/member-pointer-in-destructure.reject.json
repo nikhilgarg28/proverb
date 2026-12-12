@@ -8,9 +8,6 @@
   "files": {
     "app/main.prvb": "trait Make { fn maker() -> fn() -> Self; fn size(&self) -> u32; }\nstruct Tag<T> { n: u32 }\n\ntype Made = Any<|S: Make| -> Tag<S>>;\n\nfn fresh(v: Made) -> u32 {\n    match v {\n        Any::<S>(_t) => {\n            let f = S::maker();\n            let s = f();\n            s.size()\n        }\n    }\n}\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0057 syntax (`Any<|S: B| -> Body>`, `Any(e)`, `Any::<S>(b)`) and `Closed` are not on this branch; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "the layout of `S` decides how this call passes values"

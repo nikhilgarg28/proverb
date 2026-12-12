@@ -25,6 +25,10 @@ enum Node {
 /// (`types.decl.finite`), by position.
 pub(crate) type HeldInline = HashMap<ItemId, Vec<bool>>;
 
+/// Which parameters each run-time struct and enum holds at a call
+/// boundary (`gen.any.fn-type`), by position.
+pub(crate) type HeldAtCall = HashMap<ItemId, Vec<bool>>;
+
 /// The errors of `types.decl.finite`, and what each declaration holds
 /// inline, which `gen.any.layout` reads.
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, HeldInline) {
@@ -185,6 +189,260 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnosti
     (out, inline)
 }
 
+/// Which parameters each run-time struct and enum holds at a call
+/// boundary (`gen.any.fn-type`), to a fixed point: those a function
+/// pointer in a part passes by value, through the arguments of what it
+/// holds there.
+pub(crate) fn at_call(sigs: &Sigs, inline: &HeldInline) -> HeldAtCall {
+    let store = &sigs.interner;
+    let mut adts: Vec<ItemId> = sigs
+        .adts
+        .iter()
+        .filter(|(_, a)| !a.logical)
+        .map(|(id, _)| *id)
+        .collect();
+    adts.sort_by_key(|id| id.0);
+    let parts = |id: &ItemId| -> Vec<Ty> {
+        let a = &sigs.adts[id];
+        let fields = a.fields.iter().filter(|f| !f.logical).map(|f| f.ty);
+        let payloads = a.variants.iter().flat_map(|v| v.payload.iter().copied());
+        fields
+            .chain(payloads)
+            .filter(|t| !store.kind(*t).logical())
+            .collect()
+    };
+    let mut at: HeldAtCall = adts
+        .iter()
+        .map(|id| (*id, vec![false; sigs.adts[id].generics.len()]))
+        .collect();
+    loop {
+        let mut changed = false;
+        for id in &adts {
+            let mut held = Vec::new();
+            for t in parts(id) {
+                let mut found = Vec::new();
+                boundary(store, &at, None, 0, t, &mut found);
+                for (u, _, all) in found {
+                    if all {
+                        mentioned_params(store, u, &mut held);
+                    } else {
+                        reach(store, inline, u, &mut |n| {
+                            if let Reach::Param(i) = n {
+                                held.push(i)
+                            }
+                        });
+                    }
+                }
+            }
+            let own = at.get_mut(id).expect("every run-time declaration");
+            for i in held {
+                let i = i as usize;
+                if i < own.len() && !own[i] {
+                    own[i] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    at
+}
+
+/// What `t` holds at a call boundary (`gen.any.fn-type`): each type passed
+/// by value through a function pointer in it, with how many trait value
+/// types out from `t` it stands and whether every name it mentions counts
+/// (`true`, an associated type's argument) or only what it holds inline
+/// (`false`). A struct or enum passes its arguments for the parameters it
+/// holds at a call boundary; an associated type that a binder of
+/// `binders` fixes is its definition, in the binders' own frame.
+pub(crate) fn boundary(
+    store: &impl Store,
+    at: &HeldAtCall,
+    binders: Option<crate::ty::List>,
+    depth: u32,
+    t: Ty,
+    out: &mut Vec<(Ty, u32, bool)>,
+) {
+    let list = |l| {
+        (0..store.len(l))
+            .map(|k| store.at(l, k))
+            .collect::<Vec<_>>()
+    };
+    match store.kind(t) {
+        Kind::FnPtr(l, r, _) => {
+            let ps = list(l);
+            for &p in &ps {
+                if !matches!(store.kind(p), Kind::Lent(..)) {
+                    out.push((p, depth, false));
+                }
+            }
+            out.push((r, depth, false));
+            for p in ps.into_iter().chain([r]) {
+                boundary(store, at, binders, depth, p, out);
+            }
+        }
+        Kind::Lent(e, _) | Kind::Array(e, _) | Kind::Slice(e) => {
+            boundary(store, at, binders, depth, e, out)
+        }
+        Kind::Std(crate::ty::Std::Ptr, l) | Kind::Tuple(l) => {
+            for p in list(l) {
+                boundary(store, at, binders, depth, p, out);
+            }
+        }
+        Kind::Adt(id, l) => {
+            let parts = list(l);
+            if let Some(own) = at.get(&id) {
+                for (&p, &h) in parts.iter().zip(own) {
+                    if h {
+                        out.push((p, depth, false));
+                    }
+                }
+            }
+            for p in parts {
+                boundary(store, at, binders, depth, p, out);
+            }
+        }
+        Kind::Associated(tr, member, l) => {
+            let parts = list(l);
+            if let Some(binders) = binders
+                && let Some(&receiver) = parts.first()
+                && let Kind::BoundVar(d, i) = store.kind(receiver)
+                && d == depth
+                && let Some(value) = fixed(store, binders, i, tr, member)
+            {
+                boundary(store, at, Some(binders), 0, value, out);
+                return;
+            }
+            for &p in &parts {
+                out.push((p, depth, true));
+            }
+            for p in parts {
+                boundary(store, at, binders, depth, p, out);
+            }
+        }
+        Kind::Any(_, b) => boundary(store, at, binders, depth + 1, b, out),
+        _ => {}
+    }
+}
+
+/// The parameters `t` mentions.
+fn mentioned_params(store: &impl Store, t: Ty, out: &mut Vec<u32>) {
+    let list = |l| {
+        (0..store.len(l))
+            .map(|k| store.at(l, k))
+            .collect::<Vec<_>>()
+    };
+    match store.kind(t) {
+        Kind::Param(i) => out.push(i),
+        Kind::Tuple(l)
+        | Kind::Adt(_, l)
+        | Kind::Std(_, l)
+        | Kind::Associated(_, _, l)
+        | Kind::Hidden(l, _)
+        | Kind::Trait(_, l) => {
+            for p in list(l) {
+                mentioned_params(store, p, out);
+            }
+        }
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => {
+            mentioned_params(store, e, out)
+        }
+        Kind::Arrow(a, b) | Kind::Equal(a, b) => {
+            mentioned_params(store, a, out);
+            mentioned_params(store, b, out);
+        }
+        Kind::Any(l, b) | Kind::FnPtr(l, b, _) => {
+            for p in list(l) {
+                mentioned_params(store, p, out);
+            }
+            mentioned_params(store, b, out);
+        }
+        _ => {}
+    }
+}
+
+/// A binder of the trait value type `depth` levels out that `t` mentions.
+fn mentioned_bound(store: &impl Store, depth: u32, t: Ty) -> Option<u32> {
+    let list = |l| {
+        (0..store.len(l))
+            .map(|k| store.at(l, k))
+            .collect::<Vec<_>>()
+    };
+    match store.kind(t) {
+        Kind::BoundVar(d, i) => (d == depth).then_some(i),
+        Kind::Tuple(l)
+        | Kind::Adt(_, l)
+        | Kind::Std(_, l)
+        | Kind::Associated(_, _, l)
+        | Kind::Hidden(l, _)
+        | Kind::Trait(_, l) => list(l)
+            .into_iter()
+            .find_map(|p| mentioned_bound(store, depth, p)),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::HiddenValue(e) | Kind::Lent(e, _) => {
+            mentioned_bound(store, depth, e)
+        }
+        Kind::Arrow(a, b) | Kind::Equal(a, b) => {
+            mentioned_bound(store, depth, a).or_else(|| mentioned_bound(store, depth, b))
+        }
+        Kind::FnPtr(l, b, _) => list(l)
+            .into_iter()
+            .chain([b])
+            .find_map(|p| mentioned_bound(store, depth, p)),
+        Kind::Any(l, b) => list(l)
+            .into_iter()
+            .chain([b])
+            .find_map(|p| mentioned_bound(store, depth + 1, p)),
+        _ => None,
+    }
+}
+
+/// The parameters a call through a function pointer with parameters `ps`
+/// and result `r` needs the layout of: those its by-value parameters and
+/// its result hold inline (`fn.pointer.generic`).
+pub(crate) fn call_boundary(store: &impl Store, inline: &HeldInline, ps: &[Ty], r: Ty) -> Vec<u32> {
+    let mut out = Vec::new();
+    for &t in ps
+        .iter()
+        .filter(|p| !matches!(store.kind(**p), Kind::Lent(..)))
+        .chain([&r])
+    {
+        reach(store, inline, t, &mut |n| {
+            if let Reach::Param(i) = n
+                && !out.contains(&i)
+            {
+                out.push(i)
+            }
+        });
+    }
+    out
+}
+
+/// The first binder of a trait value type that its body holds at a call
+/// boundary (`gen.any.fn-type`).
+pub(crate) fn at_call_binder(
+    store: &impl Store,
+    inline: &HeldInline,
+    at: &HeldAtCall,
+    any: Ty,
+) -> Option<u32> {
+    let Kind::Any(binders, body) = store.kind(any) else {
+        return None;
+    };
+    let mut found = Vec::new();
+    boundary(store, at, Some(binders), 0, body, &mut found);
+    found.into_iter().find_map(|(u, d, all)| {
+        if all {
+            mentioned_bound(store, d, u)
+        } else {
+            let mut hit = None;
+            held(store, inline, binders, u, d, None, 0, &mut hit);
+            hit.map(|(i, _)| i)
+        }
+    })
+}
+
 /// `gen.any.layout`: the body of each trait value type written in
 /// `written` holds none of its binders inline, after each associated type
 /// its bound fixes is replaced by its definition. A trait value type holds
@@ -193,12 +451,17 @@ pub(crate) fn trait_values(
     reader: &Reader<'_>,
     store: &impl Store,
     inline: &HeldInline,
+    at: &HeldAtCall,
     written: &[(Ty, FileId, u32)],
 ) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     for &(ty, file, node) in written {
-        let Some((i, holder)) = held_binder(store, inline, ty) else {
-            continue;
+        let (i, holder) = match held_binder(store, inline, ty) {
+            Some((i, holder)) => (i, Some(holder)),
+            None => match at_call_binder(store, inline, at, ty) {
+                Some(i) => (i, None),
+                None => continue,
+            },
         };
         let form = reader.node(file, node);
         let text = reader.text(file);
@@ -209,6 +472,21 @@ pub(crate) fn trait_values(
             .and_then(|p| p.child(K::Ident))
             .map(|n| n.text(text))
         else {
+            continue;
+        };
+        let Some(holder) = holder else {
+            // `gen.any.fn-type`
+            out.push((
+                file,
+                Diagnostic::new(
+                    codes::TRAIT_VALUE_TYPE,
+                    format!("a function pointer in the body passes `{name}` by value"),
+                    form.span(),
+                    "the hidden types and the body",
+                )
+                .note(format!("the code that takes a trait value apart is compiled once for every type it hides, and a call through a function pointer needs to know how `{name}` is passed"))
+                .help(format!("pass `{name}` by `&` or `&mut`, or behind a pointer, as `Ptr<{name}>` does")),
+            ));
             continue;
         };
         let what = match holder {

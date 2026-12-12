@@ -1,0 +1,81 @@
+// fn.pointer.generic and gen.any.fn-type (RFC 0062)
+use std::mem::Ptr;
+
+trait Show { fn show(&self) -> u32; }
+struct Num { n: u32 }
+impl Show for Num { fn show(&self) -> u32 { self.n } }
+
+fn mk() -> Num { Num { n: 7 } }
+
+// accepted: the parameter passed by value is Closed
+fn call<T: Closed>(f: fn() -> T) -> T { f() }
+
+// accepted: Closed passed on to a Closed callee
+fn twice<T: Closed>(f: fn() -> T) -> (T, T) { (call(f), call(f)) }
+
+// accepted: by address
+fn each<T>(x: &T, f: fn(&T) -> u32) -> u32 { f(&x) }
+
+// accepted: behind a pointer
+fn at<T>(p: Ptr<T>, f: fn(Ptr<T>) -> u32) -> u32 { f(p) }
+
+// rejected: the result is a parameter that is not Closed
+fn call_open<T>(f: fn() -> T) -> T { f() }
+
+// rejected: held inline by a tuple argument
+fn pair<T>(x: (T, u8), f: fn((T, u8)) -> u32) -> u32 { f(x) }
+
+struct Wrap<T> { inner: T }
+
+// rejected: held inline by a struct
+fn wrapped<T>(f: fn() -> Wrap<T>) -> u32 { let _w = f(); 0 }
+
+// rejected: a trait member's own parameter is never Closed
+trait Run { fn with<X>(f: fn() -> X) -> X; }
+struct Unit {}
+impl Run for Unit {
+    fn with<X>(f: fn() -> X) -> X { f() }
+}
+
+// rejected: a type a destructure introduced
+trait Make { fn maker() -> fn() -> Self; fn size(&self) -> u32; }
+struct Tag<T> { at: Ptr<T>, n: u32 }
+type Made = Any<|S: Make| -> Tag<S>>;
+fn fresh(v: Made) -> u32 {
+    match v {
+        Any::<S>(_t) => {
+            let f = S::maker();
+            let s = f();
+            s.size()
+        }
+    }
+}
+
+// accepted: the hidden type is passed by address
+struct Visit<T> { at: Ptr<T>, f: fn(&T) -> u32 }
+type Visitor = Any<|S: Show| -> Visit<S>>;
+
+// accepted: the pointer does not mention the hidden type
+struct Scaled<T> { at: Ptr<T>, scale: fn(u32) -> u32 }
+type AnyScaled = Any<|S: Show| -> Scaled<S>>;
+fn apply(v: &AnyScaled, n: u32) -> u32 {
+    match &v {
+        Any::<S>(s) => (s.scale)(n),
+    }
+}
+
+// rejected: a trait value body returns the hidden type through a pointer
+type Maker = Any<|S: Show| -> fn() -> S>;
+// rejected: inside an enum
+type Maybe = Any<|S: Show| -> Option<fn() -> S>>;
+// rejected: through a struct field
+struct Factory<T> { f: fn() -> T }
+type Factories = Any<|S: Show| -> Factory<S>>;
+
+fn uses(_a: Visitor, _b: Maker, _c: Maybe, _d: Factories) -> u32 { 0 }
+
+fn main() -> u32 {
+    let s = call(mk);
+    let (a, _b) = twice(mk);
+    s.n + a.n
+}

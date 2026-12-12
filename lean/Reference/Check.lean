@@ -20,6 +20,97 @@ namespace Reference.Types
 
 open Reference
 
+/-! ## What a type holds inline and at call boundaries
+
+Read by the body checks (`fn.pointer.generic`) and by the passes over the
+declarations (`gen.any.layout`, `gen.any.fn-type`, `types.decl.finite`). -/
+namespace Finite
+
+/-- What a type holds inline: nodes (declarations by key, associated types
+as `trait|member`) and parameters. -/
+partial def reach (inline : Std.HashMap String (Array Bool)) : Ty → List String × List Nat
+  | .param i => ([], [i])
+  | .tuple ts => all inline ts
+  | .array e _ | .slice e => reach inline e
+  | .adt k ts =>
+    match inline[k]? with
+    | none => ([], [])
+    | some held =>
+      let (ns, ps) := all inline ((ts.zip held.toList).filterMap fun (t, h) => if h then some t else none)
+      (("adt " ++ k) :: ns, ps)
+  | .assoc key m ts =>
+    let (ns, ps) := all inline ts
+    (("assoc " ++ key ++ "|" ++ m) :: ns, ps)
+  | _ => ([], [])
+where
+  all (inline : Std.HashMap String (Array Bool)) (ts : List Ty) : List String × List Nat :=
+    ts.foldl (fun (ns, ps) t => let (n, p) := reach inline t; (ns ++ n, ps ++ p)) ([], [])
+
+/-- What binder `i`'s bound fixes `<S as tr>::member` to, in the binders'
+own frame. -/
+def fixedValue (binders : List Ty) (i : Nat) (key member : String) : Option Ty := do
+  let .hidden entries _ ← binders[i]? | none
+  entries.findSome? fun
+    | .equal (.assoc k m _) v => if k == key && m == member then some v else none
+    | _ => none
+
+/-- The parameters `t` mentions. -/
+partial def mentionedParams : Ty → List Nat
+  | .param i => [i]
+  | .tuple ts | .adt _ ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.flatMap mentionedParams
+  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => mentionedParams e
+  | .arrow a b | .equal a b => mentionedParams a ++ mentionedParams b
+  | .any bs b | .fnPtr bs b _ => bs.flatMap mentionedParams ++ mentionedParams b
+  | _ => []
+
+/-- A binder of the trait value type `depth` levels out that `t` mentions. -/
+partial def mentionedBound (depth : Nat) : Ty → Option Nat
+  | .bound d i => if d == depth then some i else none
+  | .tuple ts | .adt _ ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.findSome? (mentionedBound depth)
+  | .array e _ | .slice e | .ptr e | .snap e | .hiddenValue e | .lent e _ => mentionedBound depth e
+  | .arrow a b | .equal a b => (mentionedBound depth a).orElse fun _ => mentionedBound depth b
+  | .fnPtr bs b _ => (bs ++ [b]).findSome? (mentionedBound depth)
+  | .any bs b => (bs ++ [b]).findSome? (mentionedBound (depth + 1))
+  | _ => none
+
+/-- What `t` holds at a call boundary (`gen.any.fn-type`): each type passed
+by value through a function pointer in it, with how many trait value types
+out from `t` it stands and whether every name it mentions counts (`true`,
+an associated type's argument) or only what it holds inline (`false`). A
+struct, enum or union passes its arguments for the parameters it holds at
+a call boundary (`atCall`); an associated type that a binder's bound fixes
+is its definition, in the binders' own frame. -/
+partial def boundary (atCall : Std.HashMap String (Array Bool)) (binders : List Ty)
+    (depth : Nat) (t : Ty) : List (Ty × Nat × Bool) :=
+  let go := boundary atCall binders depth
+  match t with
+  | .fnPtr ps r _ =>
+    let byValue := (ps.filter fun p => match p with | .lent .. => false | _ => true) ++ [r]
+    byValue.map (fun u => (u, depth, false)) ++ (ps ++ [r]).flatMap go
+  | .lent e _ | .array e _ | .slice e | .ptr e => go e
+  | .tuple ts => ts.flatMap go
+  | .adt k ts =>
+    let own := (atCall[k]?).getD #[]
+    let held := (ts.zip own.toList).filterMap fun (u, h) => if h then some (u, depth, false) else none
+    held ++ ts.flatMap go
+  | .assoc key m ts =>
+    let fixed := match ts.head? with
+      | some (.bound d i) => if d == depth then fixedValue binders i key m else none
+      | _ => none
+    match fixed with
+    | some v => boundary atCall binders 0 v
+    | none => ts.map (fun u => (u, depth, true)) ++ ts.flatMap go
+  | .any _ b => boundary atCall binders (depth + 1) b
+  | _ => []
+
+/-- The parameters a call through a function pointer with parameters `ps`
+and result `r` needs the layout of: those its by-value parameters and its
+result hold inline (`fn.pointer.generic`). -/
+def callBoundary (inline : Std.HashMap String (Array Bool)) (ps : List Ty) (r : Ty) : List Nat :=
+  ((ps.filter fun p => match p with | .lent .. => false | _ => true) ++ [r]).flatMap fun u => (reach inline u).2
+
+end Finite
+
 /-- What a variable of a body may be bound to. -/
 inductive VKind | any | int | float
   deriving BEq, Inhabited
@@ -3251,7 +3342,8 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
               return r
         let sc := (← scope)
         let abstractReceiver := match ← nameOf toks[0]! with
-          | .loc d "generic" => sc.generics.findIdx? (·.decl == d) |>.map Ty.param
+          -- a type parameter, or a type a destructure introduced
+          | .loc d "generic" | .loc d "hidden" => sc.generics.findIdx? (·.decl == d) |>.map Ty.param
           | .selfType => match sc.selfTy with
             | some t@(.param _) | some t@(.assoc ..) => some t
             | _ => none
@@ -3350,6 +3442,12 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let sig := (← read).sig
     if ext && !((← read).w.files[sig.file]!.src.has sig.node "TrustedNote") then
       report "P0231" callee
+    -- `fn.pointer.generic`: what the call passes by value has a layout
+    -- known where the body is compiled
+    let ps' ← ps.mapM zonk
+    let held := Finite.callBoundary (← read).w.inline ps' (← zonk r)
+    let gs := (← scope).generics
+    if held.any fun i => !(gs[i]?.map (·.closed)).getD true then report "P0225" callee
     args n (ps.toArray.map fun p => match p with
       | .lent t true => (Mode.mut, t)
       | .lent t false => (Mode.shr, t)
@@ -4924,26 +5022,6 @@ and an associated type holds every part of its receiver and arguments and
 what each definition of it holds inline. -/
 namespace Finite
 
-/-- What a type holds inline: nodes (declarations by key, associated types
-as `trait|member`) and parameters. -/
-partial def reach (inline : Std.HashMap String (Array Bool)) : Ty → List String × List Nat
-  | .param i => ([], [i])
-  | .tuple ts => all inline ts
-  | .array e _ | .slice e => reach inline e
-  | .adt k ts =>
-    match inline[k]? with
-    | none => ([], [])
-    | some held =>
-      let (ns, ps) := all inline ((ts.zip held.toList).filterMap fun (t, h) => if h then some t else none)
-      (("adt " ++ k) :: ns, ps)
-  | .assoc key m ts =>
-    let (ns, ps) := all inline ts
-    (("assoc " ++ key ++ "|" ++ m) :: ns, ps)
-  | _ => ([], [])
-where
-  all (inline : Std.HashMap String (Array Bool)) (ts : List Ty) : List String × List Nat :=
-    ts.foldl (fun (ns, ps) t => let (n, p) := reach inline t; (ns ++ n, ps ++ p)) ([], [])
-
 def adtsOf (w : World) : List Adt :=
   (w.adts.toList.filter fun (_, a) => !hasClass w a.file a.node "Logical").map (·.2)
 
@@ -4968,13 +5046,26 @@ def inlineOf (w : World) : Std.HashMap String (Array Bool) := Id.run do
         changed := true
   return inline
 
-/-- What binder `i`'s bound fixes `<S as tr>::member` to, in the binders'
-own frame. -/
-def fixedValue (binders : List Ty) (i : Nat) (key member : String) : Option Ty := do
-  let .hidden entries _ ← binders[i]? | none
-  entries.findSome? fun
-    | .equal (.assoc k m _) v => if k == key && m == member then some v else none
-    | _ => none
+/-- Which parameters each struct, enum or union holds at a call boundary
+(`gen.any.fn-type`), to a fixed point: those a function pointer in a field
+passes by value, through the arguments of what it holds there. -/
+def atCallOf (w : World) (inline : Std.HashMap String (Array Bool)) : Std.HashMap String (Array Bool) := Id.run do
+  let adts := adtsOf w
+  let mut atCall : Std.HashMap String (Array Bool) :=
+    adts.foldl (fun m a => m.insert a.key (Array.replicate a.generics.size false)) {}
+  let mut changed := true
+  while changed do
+    changed := false
+    for a in adts do
+      let held := (partsOf a).flatMap fun t =>
+        (boundary atCall [] 0 t).flatMap fun (u, _, all) =>
+          if all then mentionedParams u else (reach inline u).2
+      let own := atCall.getD a.key #[]
+      let own' := own.mapIdx fun i h => h || held.contains i
+      if own' != own then
+        atCall := atCall.insert a.key own'
+        changed := true
+  return atCall
 
 /-- The first binder of a trait value type that its body holds inline, and
 the outermost struct or enum of the body through which it does
@@ -5006,6 +5097,7 @@ body holds a hidden type inline (`gen.any.layout`), where it is first
 written. -/
 def traitValues (w : World) (skipped : Nat → Bool) : Array (Nat × String × Nat) := Id.run do
   let inline := inlineOf w
+  let atCall := atCallOf w inline
   let mut seen : Array Ty := #[]
   let mut out := #[]
   for fi in [:w.files.size] do
@@ -5017,7 +5109,9 @@ def traitValues (w : World) (skipped : Nat → Bool) : Array (Nat × String × N
       let .any binders body := t | continue
       if seen.contains t then continue
       seen := seen.push t
-      if (held inline binders body 0 none 0).isSome then out := out.push (fi, "P0254", form)
+      let atCall := (boundary atCall binders 0 body).any fun (u, d, all) =>
+        if all then (mentionedBound d u).isSome else (held inline binders u d none 0).isSome
+      if (held inline binders body 0 none 0).isSome || atCall then out := out.push (fi, "P0254", form)
   return out
 
 /-- `P0248`, as (file, code, node), for each struct, enum or union on a
@@ -5167,6 +5261,8 @@ def impliedEqualities (w : World) (tb : Founded.Tables) : World := Id.run do
 
 def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
   let mut w := build files pointerBits
+  w := { w with inline := Finite.inlineOf w }
+  w := { w with atCall := Finite.atCallOf w w.inline }
   let mut out : Array FileResult := files.map fun tf =>
     { pkg := tf.pkg, path := tf.path, uses := #[], errors := #[], skipped := #[] }
   -- These compiler-known classes have no ordinary or logical arguments.

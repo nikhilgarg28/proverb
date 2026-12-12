@@ -374,6 +374,10 @@ pub struct Sigs {
     /// (`gen.any.layout`).
     #[serde(skip)]
     pub(crate) held_inline: crate::finite::HeldInline,
+    /// What each struct and enum holds at a call boundary
+    /// (`gen.any.fn-type`).
+    #[serde(skip)]
+    pub(crate) held_at_call: crate::finite::HeldAtCall,
     /// How many files, from the first, the passes over every declaration
     /// have been through already: a prefix's (`TypesPrefix`). What those
     /// passes find of a declaration there reads only declarations there.

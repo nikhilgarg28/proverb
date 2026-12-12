@@ -365,7 +365,18 @@ pub enum Specialization {
 
 impl Specialization {
     /// How an instance of the generic function `name` is compiled.
+    /// A function with a type parameter bounded `Closed` is compiled once
+    /// per argument whatever the policy (`gen.any.compile`), so a call
+    /// through a function pointer at that parameter knows its convention
+    /// (`fn.pointer.generic`).
     pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
+        if cx
+            .fns
+            .get(name)
+            .is_some_and(|sig| sig.type_params.iter().any(|q| sig.closed.contains(&q.name)))
+        {
+            return Compile::Specialized;
+        }
         match self {
             Specialization::AlwaysSpecialize => Compile::Specialized,
             Specialization::AlwaysShare => Compile::Shared,

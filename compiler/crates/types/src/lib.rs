@@ -741,15 +741,18 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
         .filter(|(_, file, _)| !sigs.done(*file))
         .copied()
         .collect();
+    let at_call = finite::at_call(sigs, &inline);
     finite.extend(finite::trait_values(
         reader,
         &sigs.interner,
         &inline,
+        &at_call,
         &written,
     ));
     finite.retain(|(file, _)| !sigs.done(*file));
     sigs.diags.extend(finite);
     sigs.held_inline = inline;
+    sigs.held_at_call = at_call;
     implied_equalities(sigs);
     defaults::lower(reader, sigs);
     specs::check(reader, sigs);

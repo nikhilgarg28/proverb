@@ -3264,6 +3264,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             &self.cx.reader,
             &self.tys,
             &self.cx.sigs.held_inline,
+            &self.cx.sigs.held_at_call,
             self.tys.written_here(),
         );
         self.diags.extend(held);
@@ -10175,6 +10176,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let params = self.tys.list(params).to_vec();
         let name = at.text(self.text).to_string();
+        self.pointer_call_boundary(callee.span(), &params, ret);
         if args.len() != params.len() {
             let given = args.len();
             self.report(Diagnostic::new(
@@ -10200,6 +10202,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         ret
+    }
+
+    /// `fn.pointer.generic`: each type or const parameter whose layout a
+    /// call through a pointer with parameters `params` and result `ret`
+    /// needs, what they pass by value holding it inline, is bounded
+    /// `Closed`. A type a destructure introduced never is.
+    fn pointer_call_boundary(&mut self, span: Span, params: &[Ty], ret: Ty) {
+        let params: Vec<Ty> = params.iter().map(|&p| self.final_type(p)).collect();
+        let ret = self.final_type(ret);
+        let held = crate::finite::call_boundary(&self.tys, &self.cx.sigs.held_inline, &params, ret);
+        let Some(&i) = held
+            .iter()
+            .find(|&&i| self.f.generics.get(i as usize).is_some_and(|g| !g.closed))
+        else {
+            return;
+        };
+        let p = self.mk(Kind::Param(i));
+        let param = self.show(p);
+        let help = if self.opened_as(p).is_some() {
+            format!("pass `{param}` by `&` or `&mut`")
+        } else if param == "Self" {
+            format!("pass `{param}` by `&` or `&mut`; a trait's `Self` is not `Closed`")
+        } else {
+            format!("bound `{param}` by `Closed`, or pass it by `&` or `&mut`")
+        };
+        self.report(
+            Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("`{param}` is not `Closed`, and this call through a function pointer passes it by value"),
+                span,
+                "called here",
+            )
+            .note(format!("a function pointer is called with the calling convention of its signature, which depends on how `{param}` is laid out; code compiled once for all choices of `{param}` does not know it"))
+            .help(help),
+        );
     }
 
     /// The destructure that introduced `t`, when `t` is exactly such a

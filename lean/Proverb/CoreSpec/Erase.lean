@@ -457,8 +457,15 @@ def placeArmsCount {Tm LT : Type} : List (String × Stmt Tm LT) → Nat
 end
 
 /-- Whether an instance of the generic function `name` goes through its
-shared body. -/
+shared body. A function with a type parameter bounded `Closed` is compiled
+once per argument whatever the policy (`gen.any.compile`), so a call
+through a function pointer at that parameter knows its convention
+(`fn.pointer.generic`). -/
 def Specialization.shares (s : Specialization) (P : Kernel.Program) (name : String) : Bool :=
+  let closed := match P.fns.lookup name with
+    | some sig => sig.typeParams.any fun q => sig.closed.contains q.name
+    | none => false
+  if closed then false else
   match s with
   | .alwaysSpecialize => false
   | .alwaysShare => true

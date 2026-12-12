@@ -8,8 +8,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nuse std::mem::Ptr;\n\nstruct Scaled<T> { at: Ptr<T>, scale: fn(u32) -> u32 }\n\ntype AnyScaled = Any<|S: Show| -> Scaled<S>>;\n\nfn apply(v: &AnyScaled, n: u32) -> u32 {\n    match &v {\n        Any::<S>(s) => (s.scale)(n),\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0057 syntax (`Any<|S: B| -> Body>`, `Any(e)`, `Any::<S>(b)`) and `Closed` are not on this branch; this is paper source."
   }
 }

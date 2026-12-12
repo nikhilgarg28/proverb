@@ -1263,6 +1263,7 @@ impl<'a> Emit<'a> {
                 default,
                 maybe_linear: g.maybe_linear,
                 copy: g.copy,
+                closed: g.closed,
             });
         }
         for b in bounds {

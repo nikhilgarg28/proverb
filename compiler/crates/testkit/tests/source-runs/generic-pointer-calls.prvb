@@ -1,0 +1,39 @@
+//~ exit 23
+// Calls through function pointers at generic types (`fn.pointer.generic`):
+// a `Closed` parameter passed by value, compiled once per argument in
+// every profile.
+struct Num {
+    n: u32,
+}
+
+struct Big {
+    a: u64,
+    b: u64,
+    c: u64,
+}
+
+fn seven() -> Num {
+    Num { n: 7 }
+}
+
+fn big() -> Big {
+    Big { a: 1, b: 2, c: 3 }
+}
+
+fn call<T: Closed>(f: fn() -> T) -> T {
+    f()
+}
+
+fn twice<T: Closed>(f: fn() -> T) -> (T, T) {
+    (call(f), call(f))
+}
+
+fn main() -> u32 {
+    let (a, b) = twice(seven);
+    let g = call(big);
+    if a.n == 7 && b.n == 7 && g.a == 1 && g.c == 3 {
+        23
+    } else {
+        1
+    }
+}

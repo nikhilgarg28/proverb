@@ -116,6 +116,9 @@ pub struct TyParam {
     /// `T: Copy`: a value of the parameter is copied, not moved.
     #[serde(default)]
     pub copy: bool,
+    /// `T: Closed` (`gen.any.closed`): compiled once per argument.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.

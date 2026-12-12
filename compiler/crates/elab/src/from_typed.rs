@@ -2963,7 +2963,13 @@ impl Types<'_> {
             drop_def: false,
             erased: f.attrs.erased,
             intrinsic,
-            closed: vec![],
+            // compiled once per argument (`gen.any.compile`)
+            closed: f
+                .type_params
+                .iter()
+                .filter(|p| p.closed)
+                .map(|p| p.name.clone())
+                .collect(),
         };
         Ok((sig, sig_holes))
     }
