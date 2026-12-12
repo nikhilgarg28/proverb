@@ -1,0 +1,16 @@
+{
+  "question": "Is a trait's `open` default body, inherited by an implementation, seen where that implementation is selected?",
+  "spec": [
+    "logic.fn.open",
+    "logic.unfold.defaults"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub trait Small { open logic fn small(n: Nat) -> Prop { n < 10 } }\npub struct S {}\nimpl Small for S {}\nlogic fn law(n: Nat, h: @(<S as Small>::small(n))) -> @(n < 10) { _ }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  }
+}

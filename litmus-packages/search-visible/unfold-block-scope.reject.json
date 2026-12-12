@@ -1,0 +1,17 @@
+{
+  "question": "Does `rewrite E => unfold!(E);` end with its enclosing block?",
+  "spec": [
+    "logic.rewrite.unfold",
+    "logic.rewrite"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn small(n: Nat) -> Prop { n < 10 }\n\nlogic fn law(n: Nat, h: @(small(n))) -> @(n < 10) {\n    {\n        rewrite small(n) => unfold!(small(n));\n    }\n    _\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

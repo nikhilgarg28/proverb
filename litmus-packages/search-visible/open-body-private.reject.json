@@ -1,0 +1,20 @@
+{
+  "question": "Is an `open` fn's body rejected when it names a declaration less visible than the fn?",
+  "spec": [
+    "logic.fn.open.privacy"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod m;\nlogic fn use_it(n: Nat) -> Nat { crate::m::shown(n) }\n",
+    "app/src/m.prvb": "logic fn hidden(n: Nat) -> Nat { n + 1 }\npub open logic fn shown(n: Nat) -> Nat { hidden(n) }\n"
+  },
+  "unparsed": {
+    "app/src/m.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/src/m.prvb",
+    "contains": "less visible"
+  }
+}

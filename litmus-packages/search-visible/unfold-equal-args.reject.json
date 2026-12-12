@@ -1,0 +1,17 @@
+{
+  "question": "Does a proof that `a === b` leave `f(b)` closed beside `rewrite f(a) => unfold!(f(a));`?",
+  "spec": [
+    "logic.rewrite.unfold",
+    "logic.rewrite.limits"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn small(n: Nat) -> Prop { n < 10 }\n\nlogic fn law(a: Nat, b: Nat, e: @(a === b), h: @(small(b))) -> @(b < 10) {\n    rewrite small(a) => unfold!(small(a));\n    _\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

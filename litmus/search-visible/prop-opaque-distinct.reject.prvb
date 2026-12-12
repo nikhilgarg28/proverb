@@ -1,0 +1,9 @@
+//~ question: Are two opaque propositions with the same placeholder value still different?
+//~ spec: logic.prop.opaque
+//~ rfc: 0063
+
+prop Started(n: Nat);
+prop Done(n: Nat);
+
+logic fn swap(n: Nat, s: @Started(n)) -> @Done(n) { _ }   //~ error[P0312]: cannot prove
+//~ if-run: both would convert to `True`, and to each other

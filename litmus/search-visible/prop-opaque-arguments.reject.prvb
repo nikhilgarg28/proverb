@@ -1,0 +1,8 @@
+//~ question: Are an opaque proposition's applications at different arguments different propositions?
+//~ spec: logic.prop.opaque
+//~ rfc: 0063
+
+prop Done(n: Nat);
+
+logic fn shift(d: @Done(1)) -> @Done(2) { _ }   //~ error[P0312]: cannot prove
+//~ if-run: the core's placeholder `True` would equate every application
