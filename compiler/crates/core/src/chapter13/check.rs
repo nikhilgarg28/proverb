@@ -745,14 +745,34 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
-    /// `t` with the part at a path replaced, composed along the path.
-    fn with_path(&mut self, t: &Tm, path: &[RProj], v: Tm) -> Tm {
+    /// The type of the part of a value of type `t` at one step of a path
+    /// that `through` allows (`stepTy`).
+    fn step_ty(&mut self, t: &Ty, j: &RProj) -> Ty {
+        let found = match j {
+            RProj::Field(f) => self
+                .k
+                .fields_of(self.st, t)
+                .and_then(|fs| lookup(&fs, f.as_str()).cloned()),
+            RProj::Elem(_) => elem_ty(t).cloned(),
+            RProj::Range(..) => elem_ty(t).map(|u| Ty::Slice {
+                elem: Box::new(u.clone()),
+            }),
+            RProj::Payload(v) => self.payload_of(t, v).map(|us| Ty::Tuple { elems: us }),
+            RProj::Any => None,
+        };
+        found.unwrap_or_else(|| t.clone())
+    }
+
+    /// `t`, of type `ty`, with the part at a path replaced by `v`, composed
+    /// along the path (`withPath`).
+    fn with_path(&mut self, ty: &Ty, t: &Tm, path: &[RProj], v: Tm) -> Tm {
         match path.split_first() {
             None => v,
             Some((j, rest)) => {
-                let part = self.k.part(self.st, t, j);
-                let inner = self.with_path(&part, rest, v);
-                self.k.with_part(self.st, t, j, inner)
+                let u = self.step_ty(ty, j);
+                let part = self.k.part_written(self.st, t, j);
+                let inner = self.with_path(&u, &part, rest, v);
+                self.k.with_part(self.st, ty, t, j, inner)
             }
         }
     }
@@ -791,7 +811,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckCallPart,
                     "the path leaves the value or goes through a field a sibling's type mentions"
                 );
-                Ok(Content::Whole(self.with_path(whole, path, v)))
+                Ok(Content::Whole(self.with_path(t, whole, path, v)))
             }
             _ => fail!(
                 Rule::CheckMove,
@@ -908,7 +928,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn elems(&mut self, ty: &Ty, t: &Tm) -> Option<(Ty, Tm)> {
         match ty {
             Ty::Array { elem, len } => Some(((**elem).clone(), self.k.len_of(self.st, len))),
-            Ty::Slice { elem } => Some(((**elem).clone(), self.k.len(self.st, t))),
+            Ty::Slice { .. } => Some((elem_ty(ty)?.clone(), self.k.count(self.st, ty, t))),
             _ => None,
         }
     }
@@ -1027,9 +1047,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckElement,
                     "the index is not shown in bounds"
                 );
-                let j = RProj::Elem(i);
-                let part = k.part(self.st, &w, &j);
-                Ok((rp.push(j), u, Content::Whole(part)))
+                let part = k.elem(self.st, &t, &w, &i, proof);
+                Ok((rp.push(RProj::Elem(i)), u, Content::Whole(part)))
             }
             Place::Range { p, lo, hi, proof } => {
                 let (rp, t, c) = self.place(s, p)?;
@@ -1052,6 +1071,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the bounds are not unsigned integers of one type"
                     )
                 };
+                let fits = k.index_fits(self.st, iw, &hi);
                 let (lo, hi) = (
                     k.index_model(self.st, iw, &lo),
                     k.index_model(self.st, iw, &hi),
@@ -1063,10 +1083,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckElement,
                     "the range is not shown in bounds"
                 );
-                let j = RProj::Range(lo, hi);
-                let part = k.part(self.st, &w, &j);
+                let part = k.range(self.st, &t, &w, &lo, &hi, fits);
                 Ok((
-                    rp.push(j),
+                    rp.push(RProj::Range(lo, hi)),
                     Ty::Slice { elem: Box::new(u) },
                     Content::Whole(part),
                 ))
@@ -2358,7 +2377,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Ok((t, v, s1))
             }
             RVal::Array { elem, elems } => {
-                let (types, _, s1) = self.operands(s, elems)?;
+                let (types, ts, s1) = self.operands(s, elems)?;
                 need!(
                     types.iter().all(|t| k.conv_ty(self.st, t, elem)),
                     Rule::SyntaxStatements,
@@ -2371,23 +2390,24 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             n: elems.len() as u64,
                         },
                     },
-                    k.array(self.st),
+                    k.array(self.st, elem, &ts),
                     s1,
                 ))
             }
             RVal::Repeated { o, n } => {
-                let (t, _, s1) = self.operand(s, o)?;
+                let (t, v, s1) = self.operand(s, o)?;
                 need!(
                     k.copy(self.st, &t) || *n == 1,
                     Rule::SyntaxStatements,
                     "[o; n] copies a value that is not Copy"
                 );
+                let v = k.repeated(self.st, &t, &v, *n);
                 Ok((
                     Ty::Array {
                         elem: Box::new(t),
                         len: super::Len::Lit { n: *n },
                     },
-                    k.repeated(self.st),
+                    v,
                     s1,
                 ))
             }
@@ -2408,7 +2428,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         signed: false,
                         size: true,
                     },
-                    k.len(self.st, &w),
+                    k.len(self.st, &t, &w),
                     s.clone(),
                 ))
             }

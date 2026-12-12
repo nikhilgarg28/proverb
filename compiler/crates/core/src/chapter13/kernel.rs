@@ -296,22 +296,70 @@ pub fn array_range(e: Tm, n: Tm) -> Tm {
     }
 }
 
+/// A sequence's snapshot type: its list of elements of snapshot type `E`
+/// with the proof that `R` holds of it, as an integer's snapshot is its
+/// value with the proof of its range (`Kernel.seqTy`).
+pub fn seq_ty(st: &mut Store, e: Tm, r: Tm) -> Tm {
+    let f = c(st, "PSigma", &[1, 0]);
+    let l = list_ty(st, e);
+    apps(st, f, [l, r])
+}
+
+/// The list of a sequence's snapshot `x`.
+pub fn seq_list(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+    let f = c(st, "PSigma.fst", &[1, 0]);
+    let l = list_ty(st, e);
+    apps(st, f, [l, r, x])
+}
+
+/// The proof a sequence's snapshot `x` carries, of `R` at its list.
+pub fn seq_proof(st: &mut Store, e: Tm, r: Tm, x: Tm) -> Tm {
+    let f = c(st, "PSigma.snd", &[1, 0]);
+    let l = list_ty(st, e);
+    apps(st, f, [l, r, x])
+}
+
+/// A sequence's snapshot from its list `l` and a proof `h` of `R l`.
+pub fn seq_mk(st: &mut Store, e: Tm, r: Tm, l: Tm, h: Tm) -> Tm {
+    let f = c(st, "PSigma.mk", &[1, 0]);
+    let lt = list_ty(st, e);
+    apps(st, f, [lt, r, l, h])
+}
+
 /// The snapshot type of an array of `n` elements of snapshot type `E`: its
-/// list with the proof of its length, as an integer's snapshot is its value
-/// with the proof of its range.
-pub fn array_ty(e: Tm, n: Tm) -> Tm {
-    apps(
-        c("PSigma", &[1, 0]),
-        [list_ty(e.clone()), array_range(e, n)],
-    )
+/// list with the proof of its length.
+pub fn array_ty(st: &mut Store, e: Tm, n: Tm) -> Tm {
+    let r = array_range(st, e, n);
+    seq_ty(st, e, r)
 }
 
 /// The list of an array's snapshot `x`.
-pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
-    apps(
-        c("PSigma.fst", &[1, 0]),
-        [list_ty(e.clone()), array_range(e, n), x],
-    )
+pub fn array_list(st: &mut Store, e: Tm, n: Tm, x: Tm) -> Tm {
+    let r = array_range(st, e, n);
+    seq_list(st, e, r, x)
+}
+
+/// The width of `usize` that snapshots are stated at (`Kernel::usize`).
+pub const USIZE_WIDTH: u32 = 64;
+
+/// `usize`'s largest value.
+pub const USIZE_MAX: u128 = u64::MAX as u128;
+
+/// What a slice's snapshot proves of its list: its length fits `usize`
+/// (`core.check.len`), so that `len(&p)` has a `usize` content.
+pub fn slice_range(st: &mut Store, e: Tm) -> Tm {
+    let domain = list_ty(st, e);
+    let fits = c(st, &fits_name(USIZE_WIDTH, false), &[]);
+    let b0 = mk::bound(st, 0);
+    let len = list_len(st, e, b0);
+    let body = app(st, fits, len);
+    mk::lam(st, domain, body)
+}
+
+/// The snapshot type of a slice of elements of snapshot type `E`.
+pub fn slice_ty(st: &mut Store, e: Tm) -> Tm {
+    let r = slice_range(st, e);
+    seq_ty(st, e, r)
 }
 
 /// `f` applied to each element of `xs : List E`, a `List M`, by the list's
@@ -354,6 +402,12 @@ pub fn pow2(st: &mut Store, n: u32) -> Tm {
 
 pub fn nat(st: &mut Store, n: u128) -> Tm {
     mk::nat(st, n)
+}
+
+/// `Eq.refl A a`.
+pub fn refl(st: &mut Store, a_ty: Tm, a: Tm) -> Tm {
+    let r = c(st, "Eq.refl", &[1]);
+    apps(st, r, [a_ty, a])
 }
 
 /// `a = b` at `A`, a type in `Type`.
@@ -2250,10 +2304,13 @@ impl<'p> Kernel<'p> {
                 u => self.shape_of_ty_fuel(st, fuel - 1, &u),
             },
             // RFC 0031: a slice's contents are a list of its elements'
-            // snapshots, an array's that list with the proof of its length
+            // snapshots with the proof that its length fits `usize`, an
+            // array's that list with the proof of its length
             Ty::Slice { elem } if fuel > 0 => {
-                let e = self.shape_of_ty_fuel(fuel - 1, elem)?;
-                scalar(list_ty(Shape::as_type(Some(e))))
+                let e = self.shape_of_ty_fuel(st, fuel - 1, elem)?;
+                let e = Shape::as_type(st, Some(e));
+                let l = slice_ty(st, e);
+                scalar(st, l)
             }
             Ty::Array { elem, len } if fuel > 0 => {
                 let e = self.shape_of_ty_fuel(fuel - 1, elem)?;
@@ -2383,10 +2440,18 @@ impl<'p> Kernel<'p> {
         };
         match self.norm_ty(t) {
             Ty::Array { elem, len } => {
-                return seq(
-                    &elem,
-                    array_list(self.image(&elem), self.len_of(&len), Tm::Bound { i: 0 }),
-                );
+                let e = self.image(st, &elem);
+                let n = self.len_of(st, &len);
+                let b0 = mk::bound(st, 0);
+                let xs = array_list(st, e, n, b0);
+                return seq(st, &elem, xs);
+            }
+            Ty::Slice { elem } => {
+                let e = self.image(st, &elem);
+                let r = slice_range(st, e);
+                let b0 = mk::bound(st, 0);
+                let xs = seq_list(st, e, r, b0);
+                return seq(st, &elem, xs);
             }
             Ty::Slice { elem } => return seq(&elem, Tm::Bound { i: 0 }),
             _ => {}
@@ -2865,7 +2930,9 @@ impl<'p> Kernel<'p> {
                 }
                 mk::field(st, *t, f)
             }
-            RProj::Elem(_) | RProj::Range(..) => mk::unrepresented(st, "an element of a sequence"),
+            RProj::Elem(_) | RProj::Range(..) => {
+                mk::unrepresented(st, "an element of a sequence, read by elem")
+            }
             RProj::Payload(w) => {
                 let View::Variant { s, v, values } = view else {
                     return mk::unrepresented(
@@ -2894,15 +2961,163 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn with_part(&self, st: &mut Store, t: &Tm, j: &RProj, v: Tm) -> Tm {
-        match j {
-            RProj::Field(f) => mk::set_field(st, *t, f, v),
-            _ => mk::unrepresented(st, "a sequence or a variant with a part replaced"),
+    /// An array's or a slice's snapshot parts: the elements' snapshot type
+    /// `E`, what its proof states of its list `R`, the same as a predicate
+    /// of the list's length, and an array's length (`Kernel.seqParts`).
+    fn seq_parts(&self, st: &mut Store, t: &Ty) -> Option<(Tm, Tm, Tm, Option<Tm>)> {
+        match t {
+            Ty::Array { elem, len } => {
+                let e = self.image(st, elem);
+                let n = self.len_of(st, len);
+                let r = array_range(st, e, n);
+                let nat = c(st, "Nat", &[]);
+                let b0 = mk::bound(st, 0);
+                let body = eq(st, nat, b0, n);
+                let l = mk::lam(st, nat, body);
+                Some((e, r, l, Some(n)))
+            }
+            Ty::Slice { elem } => {
+                let e = self.image(st, elem);
+                let r = slice_range(st, e);
+                let l = c(st, &fits_name(USIZE_WIDTH, false), &[]);
+                Some((e, r, l, None))
+            }
+            _ => None,
         }
     }
 
-    pub fn len(&self, st: &mut Store, _t: &Tm) -> Tm {
-        mk::unrepresented(st, "the length of a sequence")
+    /// The term a write through the part of `t`, of type `ty`, at `j`
+    /// replaces: the field itself, or at an element the bound variable of
+    /// the function [`Kernel::with_part`] applies to it.
+    pub fn part_written(&self, st: &mut Store, t: &Tm, j: &RProj) -> Tm {
+        match j {
+            RProj::Elem(_) => mk::bound(st, 0),
+            _ => self.part(st, t, j),
+        }
+    }
+
+    /// `t`, of type `ty`, with its part at `j` replaced by `inner`, a term
+    /// of [`Kernel::part_written`]: at a field `t{f := inner}`, at an
+    /// element the list with that element `x` replaced by `inner` at `x`
+    /// (`Logic.withPart`).
+    pub fn with_part(&self, st: &mut Store, ty: &Ty, t: &Tm, j: &RProj, inner: Tm) -> Tm {
+        match j {
+            RProj::Field(f) => mk::set_field(st, *t, f, inner),
+            RProj::Elem(i) => match self.seq_parts(st, ty) {
+                Some((e, r, l, _)) => {
+                    let xs = seq_list(st, e, r, *t);
+                    let f = mk::lam(st, e, inner);
+                    let modify = c(st, "List.modify", &[]);
+                    let ys = apps(st, modify, [e, xs, *i, f]);
+                    let keeps = c(st, "List.modify_keeps", &[]);
+                    let h = seq_proof(st, e, r, *t);
+                    let h = apps(st, keeps, [e, l, xs, *i, f, h]);
+                    seq_mk(st, e, r, ys, h)
+                }
+                None => {
+                    mk::unrepresented(st, "an element of a value that is not an array or a slice")
+                }
+            },
+            _ => mk::unrepresented(st, "a range or a variant with a part replaced"),
+        }
+    }
+
+    /// `len(&p)` of a slice of content `t`: its length, a `usize`.
+    pub fn len(&self, st: &mut Store, ty: &Ty, t: &Tm) -> Tm {
+        match (ty, self.seq_parts(st, ty)) {
+            (Ty::Slice { .. }, Some((e, r, _, _))) => match int_parts(USIZE_WIDTH, false) {
+                Ok((domain, range)) => {
+                    let xs = seq_list(st, e, r, *t);
+                    let n = list_len(st, e, xs);
+                    let h = seq_proof(st, e, r, *t);
+                    let f = c(st, "PSigma.mk", &[1, 0]);
+                    let (d, rg) = (embed(st, &domain), embed(st, &range));
+                    apps(st, f, [d, rg, n, h])
+                }
+                Err(e) => mk::unrepresented(st, &e),
+            },
+            _ => mk::unrepresented(st, "the length of text"),
+        }
+    }
+
+    /// The number of elements of a slice of content `t`, the model of its
+    /// `len`.
+    pub fn count(&self, st: &mut Store, ty: &Ty, t: &Tm) -> Tm {
+        match self.seq_parts(st, ty) {
+            Some((e, r, _, _)) => {
+                let xs = seq_list(st, e, r, *t);
+                list_len(st, e, xs)
+            }
+            None => mk::unrepresented(st, "the length of text"),
+        }
+    }
+
+    /// The element at the index model `i` of an array or a slice of
+    /// content `t`, given `h : @(i < len)`.
+    pub fn elem(&self, st: &mut Store, ty: &Ty, t: &Tm, i: &Tm, h: Tm) -> Tm {
+        match self.seq_parts(st, ty) {
+            Some((e, r, _, n)) => {
+                let xs = seq_list(st, e, r, *t);
+                // an array's bound is its type's length, which its proof
+                // equates with its list's
+                let h = match n {
+                    Some(n) => {
+                        let lt = c(st, "List.index_lt", &[]);
+                        let pf = seq_proof(st, e, r, *t);
+                        apps(st, lt, [e, xs, *i, n, h, pf])
+                    }
+                    None => h,
+                };
+                let get = c(st, "List.get", &[]);
+                apps(st, get, [e, xs, *i, h])
+            }
+            None => mk::unrepresented(st, "an element of a value that is not an array or a slice"),
+        }
+    }
+
+    /// The range `lo..hi` of an array or a slice of content `t`, a slice,
+    /// given `f`, a proof that `hi` fits `usize`.
+    pub fn range(&self, st: &mut Store, ty: &Ty, t: &Tm, lo: &Tm, hi: &Tm, f: Tm) -> Tm {
+        match self.seq_parts(st, ty) {
+            Some((e, r, _, _)) => {
+                let xs = seq_list(st, e, r, *t);
+                let (take, drop) = (c(st, "List.take", &[]), c(st, "List.drop", &[]));
+                let taken = apps(st, take, [e, *hi, xs]);
+                let sub = apps(st, drop, [e, *lo, taken]);
+                // the range is at most `hi` long, and `hi` fits `usize`
+                let len = list_len(st, e, sub);
+                let max = mk::nat(st, USIZE_MAX);
+                let range_le = c(st, "List.range_le", &[]);
+                let le = apps(st, range_le, [e, *lo, *hi, xs]);
+                let trans = c(st, "Nat.le_trans", &[]);
+                let h = apps(st, trans, [len, *hi, max, le, f]);
+                let sr = slice_range(st, e);
+                seq_mk(st, e, sr, sub, h)
+            }
+            None => mk::unrepresented(st, "a range of a value that is not an array or a slice"),
+        }
+    }
+
+    /// The proof that the model of an index, a snapshot `t` of the unsigned
+    /// type of width `w`, fits `usize`.
+    pub fn index_fits(&self, st: &mut Store, w: u32, t: &Tm) -> Tm {
+        let (domain, range) = match int_parts(w, false) {
+            Ok(p) => p,
+            Err(e) => return mk::unrepresented(st, &e),
+        };
+        let (d, r) = (embed(st, &domain), embed(st, &range));
+        let snd = c(st, "PSigma.snd", &[1, 0]);
+        let fits = apps(st, snd, [d, r, *t]);
+        if w == USIZE_WIDTH {
+            return fits;
+        }
+        let max = (1u128 << w) - 1;
+        let fst = c(st, "PSigma.fst", &[1, 0]);
+        let value = apps(st, fst, [d, r, *t]);
+        let (m, um) = (mk::nat(st, max), mk::nat(st, USIZE_MAX));
+        let le = embed(st, &numeral_le(max, USIZE_MAX));
+        let trans = c(st, "Nat.le_trans", &[]);
+        apps(st, trans, [value, m, um, fits, le])
     }
 
     pub fn len_of(&self, st: &mut Store, n: &Len) -> Tm {
@@ -2986,8 +3201,21 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn array(&self, st: &mut Store) -> Tm {
-        mk::unrepresented(st, "an array value")
+    /// An array value of the element type `u`, from its elements; the
+    /// kernel computes the length of the list it is given.
+    pub fn array(&self, st: &mut Store, u: &Ty, ts: &[Tm]) -> Tm {
+        let e = self.image(st, u);
+        let n = mk::nat(st, ts.len());
+        let r = array_range(st, e, n);
+        let nil = c(st, "List.Nil", &[]);
+        let mut xs = app(st, nil, e);
+        for x in ts.iter().rev() {
+            let cons = c(st, "List.Cons", &[]);
+            xs = apps(st, cons, [e, *x, xs]);
+        }
+        let nat = c(st, "Nat", &[]);
+        let h = refl(st, nat, n);
+        seq_mk(st, e, r, xs, h)
     }
 
     pub fn is_variant(&self, st: &mut Store, t: &Tm, v: &str) -> LogicalTy {
@@ -2996,8 +3224,16 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn repeated(&self, st: &mut Store) -> Tm {
-        self.array(st)
+    /// `[t; n]`, of the element type `u`.
+    pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: u64) -> Tm {
+        let e = self.image(st, u);
+        let n = mk::nat(st, n);
+        let r = array_range(st, e, n);
+        let rep = c(st, "List.replicate", &[]);
+        let xs = apps(st, rep, [e, n, *t]);
+        let len = c(st, "List.length_replicate", &[]);
+        let h = apps(st, len, [e, n, *t]);
+        seq_mk(st, e, r, xs, h)
     }
 
     /// `@False`, what `absurd` takes a proof of (`core.check.absurd`).
