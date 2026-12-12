@@ -283,12 +283,16 @@ The run-time rules are RFC 0058's `ops.float.exact` and this RFC's
 multiply and add are fused unless written as `mul_add`, subnormal inputs
 and results are kept (no flush to zero), the rounding mode is always to
 nearest even, and the floating-point environment (rounding mode,
-exception flags, traps) cannot be read or changed (F9). A caller's
-environment is not reset: foreign code that calls Proverb, and C code
-that Proverb calls, must keep the default environment (no other rounding
-mode, no flush to zero). Rust, C++ and Java assume the same; it is a
-trusted obligation of the foreign boundary, like an `extern` contract,
-and costs nothing per call. Backends compile
+exception flags, traps) cannot be read or changed (F9). Foreign code can
+change the hardware's environment (MXCSR, FPCR): audio and game code turn
+on flush-to-zero, and a library built with `-ffast-math` does so for the
+whole process when loaded. So every entry from foreign code (an exported
+function, or a callback passed to C) reads the control register and, only
+when it differs from the default, sets the default and restores the
+caller's on return (F15): a read of about a cycle in the common case. A C
+function Proverb calls must return with the environment it was given, a
+trusted obligation like its contract. Rust instead assumes the default
+everywhere and leaves a changed one undefined. Backends compile
 accordingly: LLVM without fast-math flags, C with `-ffp-contract=off`,
 without `-ffast-math`, and with `FLT_EVAL_METHOD == 0`.
 

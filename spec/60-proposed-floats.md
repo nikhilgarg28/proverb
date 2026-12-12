@@ -142,12 +142,13 @@ r[ops.float.env]
 Every float operation rounds to nearest, ties to even. Subnormal inputs
 and results are kept. The floating-point environment (rounding mode,
 exception flags, traps) cannot be read or changed by a program, and no
-operation's result depends on it. Every Proverb function may assume, on
-entry and on return from any function it calls through `extern`, that the
-environment is the default one (round to nearest, ties to even; no flush
-of subnormals to zero; exceptions masked): foreign code that calls
-Proverb, or that Proverb calls, must keep it so. This is an obligation of
-the foreign boundary, trusted like an `extern` contract. Every backend compiles every float
+operation's result depends on it. Every place where foreign code can
+enter Proverb (an exported function, or a Proverb function passed to
+foreign code as a callback) sets the default environment (round to
+nearest, ties to even; no flush of subnormals to zero; exceptions masked)
+on entry when it differs, and puts the caller's back on return. A
+function called through `extern` must return with the environment it was
+called with, an obligation trusted like its contract. Every backend compiles every float
 operation with these semantics on every target: where a target lacks an
 instruction that gives the exact result, or carries floats in registers
 that change them (x87), the operation is carried out by a routine
