@@ -1,0 +1,8 @@
+//~ question: Does `as_ptr` on a handle to text give the address of its first byte?
+//~ spec: types.static.read
+//~ rfc: 0052
+
+fn greeting() -> Ptr<u8> {
+    let s: Static<str> = "hello";
+    s.as_ptr()
+}
