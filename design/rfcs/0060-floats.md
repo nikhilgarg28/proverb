@@ -38,12 +38,11 @@ Accepting this RFC authorizes the proposed rules in
 a build in slices: logic and Lean model first, then the core, elaboration,
 erasure, backends and evaluator. It answers
 [floating-point-runtime-semantics](../../issues/floating-point-runtime-semantics.md).
-It revises `types.primitive`, `types.float.opaque`, `ops.float.bits`,
-`ops.int.convert`, `ops.as.value` and the sentence on floats in
-`gen.std`, and extends RFC 0058's `ops.float.exact` and
-`const.eval.supplied`. Every decision it needed (F1 to F13 of
-[issues/floats.md](../../issues/floats.md)) was taken by the owner on
-2026-12-12; the text states the chosen options.
+It revises the rules listed under [Rules](#rules). Decisions F1 to F13 of
+[issues/floats.md](../../issues/floats.md) were taken by the owner on
+2026-12-12 and the text states the chosen options; F14 (exact operations
+on targets without an instruction), raised by review, is open and the
+text states its recommendation.
 
 Nothing here is implemented. What exists today, read on 2026-12-11 from
 the branches of the new pipeline:
@@ -56,7 +55,7 @@ the branches of the new pipeline:
 | Erasure IR | `Type::Float(w)` and `FloatBitConversion`; no float operand, no arithmetic |
 | Backends | float storage and ABI only; no chapter-13 float operation |
 | Evaluator (`eval`, `TreeRun.lean`) | stuck on any float operation |
-| RFC 0058 | decided: constants evaluate `+ - * /`, negation and comparison exactly; a NaN result is a compile error |
+| RFC 0058 (proposed) | constants evaluate every float primitive of this RFC exactly (`const.eval.supplied`, after F12); a NaN result is a compile error; `ops.float.exact` binds run time too |
 
 ## Motivation
 
@@ -124,7 +123,8 @@ pub logic enum Ieee<const EXP: u32, const PREC: u32> {
 
 The model collapses every NaN into `Nan`, keeps both zeros, and is
 otherwise the number. `EXP` is the exponent width and `PREC` the precision
-counting the hidden bit (const parameters, RFC 0058); std names
+counting the hidden bit (const parameters, RFC 0058, or the core's
+logical indices if the surface admits them on a logical enum); std names
 `Ieee32 = Ieee<8, 24>` and `Ieee64 = Ieee<11, 53>` (owner, 2026-12-12);
 a later width is one more alias. If RFC 0058 is not
 accepted when this is built, format marker types stand in for the two
@@ -142,29 +142,35 @@ impl Model for f32 {
 }
 ```
 
-The library
-defines, as ordinary logic code with checked bodies, the IEEE operations
-on models: `add`, `sub`, `mul`, `div`, `rem`, `sqrt`, `fma`, `neg`, the
-conversions, the comparisons `eq`, `lt`, `le`, `total_le`, and `round`, the
-rounding of an exact dyadic value (an `Int` times a power of two) to the
-format, from which the arithmetic is built. These are the semantics.
-The core owns the operations on bits: its prelude defines
-`Float.add_bits(e, p, a, b)` (the bits of the IEEE sum, one canonical NaN
-pattern when the value is NaN), `Float.lt_bits`, `Float.is_nan_bits` and
-the rest, written in Lean and exported like the prelude's other
-definitions, so both kernels check them. The core states each primitive's
-result with them and names no std definition (the owner's direction of
-2026-12-12: the core does not name std definitions, as with `pow2`). std's
-`Ieee` operations are defined over them through `decode` and `encode`
-(`Ieee32::add(x, y)` is `decode(Float.add_bits(8, 24, encode(x),
-encode(y)))`), and search gets the built-in facts that relate the two
-forms. The prelude never mentions `Ieee`.
+The semantics live in the core's prelude (F11). Its bit-level
+definitions, `Float.add_bits(e, p, a, b)` (the bits of the IEEE sum, one
+fixed NaN pattern when the value is a NaN), `Float.lt_bits`,
+`Float.is_nan_bits`, `Float.total_le_bits` and the rest, are built on one
+`Float.round`, the rounding of an exact dyadic value (an `Int` times a
+power of two) to the format. They are written in Lean, proved there
+against a relational statement of IEEE rounding, and exported like the
+prelude's other definitions, so both kernels check them. The core states
+each primitive's result with them and names no std definition (the
+owner's direction of 2026-12-12, as with `pow2`). The prelude never
+mentions `Ieee`.
+
+std's `Ieee` and its operations are defined over the prelude's through
+`decode` and `encode` (`Ieee32::add(x, y)` is
+`decode(Float.add_bits(8, 24, encode(x), encode(y)))`), so every one of
+them is total on every `Ieee` value, normalized or not, and the laws of
+`gen.std.logical` hold for all values. The facts that relate the two
+forms are std lemmas with checked proofs, which search is given; they
+add no trust.
 
 In contracts, `x == y` on floats is the model's equivalence, IEEE
 equality: `NaN == NaN` is false and `0.0 == -0.0` is true. It is a partial
-equivalence relation, as `PartialEq` requires (`gen.std.compare`).
-`x < y` is IEEE less-than. Logic code may write `x + y` on models, meaning
-IEEE `add` (`ops.trait.model`).
+equivalence relation, as `PartialEq` requires (`gen.std`). `x < y` is
+IEEE less-than, from a new logical trait `PartialOrder` that `Ieee`
+implements (`logic.eq.equiv` and `gen.std.logical`, revised: today `<` in
+logic comes only from `TotalOrder`, which needs a reflexive `==`). Logic
+code may write `x + y` on models, meaning IEEE `add`, by RFC 0037's
+operator traits on models (`ops.trait.model`, accepted tentatively, on
+its own branch).
 
 Because the logic computes, a closed float expression is decided by
 evaluation:
@@ -209,7 +215,7 @@ is known to be a NaN and nothing more. Each operation has its own `n`,
 so two evaluations of `0.0 / 0.0` are not known to give the same bits,
 which is true of real machines and of constant folding.
 
-Moves, copies, `to_bits`, `from_bits`, negation, `abs` and `copysign`
+Moves, copies, `to_bits`, `from_bits`, negation, and std's `abs` and `copysign`
 keep or change exactly the bits they say (F3): NaN boxing can be proved.
 
 ```
@@ -226,8 +232,10 @@ fn nan_bits() -> (r: u32) gives(@(r === 0x7FC0_0000)) {
 }
 ```
 
-RFC 0058's constants keep their rule: an evaluated `+ - * /` that gives a
-NaN is a compile error, since the core could not name the constant's bits.
+RFC 0058's constants keep their rule: an evaluated operation of this list
+that gives a NaN is a compile error, since the core could not name the
+constant's bits. Negation and `from_bits` are not in the list: they give
+known bits, so a constant may be a NaN through them (std's `NAN`).
 
 ### Operations
 
@@ -236,8 +244,8 @@ The core primitives on a float format `F` (F5):
 | Operation | Written | Result |
 |---|---|---|
 | `+ - * /` | `a + b` | IEEE, round to nearest even |
-| `%` | `a % b` | IEEE-style remainder with the sign of `a` (C `fmod`), which is exact |
-| `sqrt` | `x.sqrt()` | correctly rounded |
+| `%` | `a % b` | exactly `a - trunc(a / b) * b`, always representable (C's `fmod`, not IEEE `remainder`); NaN for `x % 0` and `inf % y`; `x % inf` is `x` |
+| `sqrt` | `x.sqrt()` | correctly rounded; `sqrt(-0.0)` is `-0.0` |
 | `mul_add` | `a.mul_add(b, c)` | `a * b + c` rounded once |
 | negation | `-a` | flips the sign bit only |
 | comparisons | `== != < <= > >=` | IEEE: NaN unordered, `-0.0 == 0.0` |
@@ -247,8 +255,8 @@ The core primitives on a float format `F` (F5):
 | float to int | `as` proved, `T::try_from`, `T::saturating_from` | see F7 |
 | bits | `to_bits`, `from_bits` | every bit kept |
 
-None aborts or needs a proof: division by zero gives an infinity or NaN,
-as IEEE says. Each is reached only through a std method or operator whose
+None aborts. Only `as` from a float to an integer has an obligation;
+division by zero gives an infinity or NaN, as IEEE says. Each is reached only through a std method or operator whose
 body is the primitive, as for integers.
 
 Everything else is std code with an ordinary checked body, and std offers
@@ -258,22 +266,49 @@ constants (`MIN`, `MAX`, `MIN_POSITIVE`, `EPSILON`, `INFINITY`,
 `MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`) and `consts` (`PI`, `E`, `LN_2`,
 ...); `abs`, `copysign`, `signum`, `is_sign_positive`,
 `is_sign_negative` over the bits; `is_nan`, `is_infinite`, `is_finite`,
-`is_normal`, `is_subnormal`, `classify`; `min`, `max` (NaN-ignoring, as
-IEEE `minNum`), `minimum`, `maximum` (NaN-propagating), `clamp`,
+`is_normal`, `is_subnormal`, `classify`; `min`, `max` (IEEE 754-2019
+`minimumNumber`/`maximumNumber`: a NaN operand is ignored, `-0.0` is below
+`0.0`), `minimum`, `maximum` (IEEE 754-2019, NaN-propagating), `clamp`,
 `total_cmp`; `recip`, `powi`, `to_degrees`, `to_radians`, `div_euclid`,
 `rem_euclid`, `fract`, written over the primitives; `next_up`, `next_down` over the bits;  the
 elementary functions (`sin`, `cos`, `tan`, `exp`, `exp2`, `ln`, `log2`,
 `log10`, `powf`, `cbrt`, `hypot`, ...) come later (F10).
 
-The run-time rules (`ops.float.exact`, extended): no operation is carried
-out at a wider precision, no multiply and add are fused unless written as
-`mul_add`, subnormal inputs and results are kept (no flush to zero), the
-rounding mode is always to nearest even, and the floating-point
-environment (rounding mode, exception flags, traps) cannot be read or
-changed (F9). Backends must compile accordingly: LLVM without fast-math
-flags, C with `-ffp-contract=off` and without `-ffast-math`, and a target
-whose float moves can change a NaN's bits (x87 return values) is not
-supported.
+The run-time rules are RFC 0058's `ops.float.exact` and this RFC's
+`ops.float.env`: no operation is carried out at a wider precision, no
+multiply and add are fused unless written as `mul_add`, subnormal inputs
+and results are kept (no flush to zero), the rounding mode is always to
+nearest even, and the floating-point environment (rounding mode,
+exception flags, traps) cannot be read or changed (F9). Backends compile
+accordingly: LLVM without fast-math flags, C with `-ffp-contract=off`,
+without `-ffast-math`, and with `FLT_EVAL_METHOD == 0`.
+
+### Targets without an instruction
+
+Proverb runs wherever Rust runs (owner, 2026-12-12), so some targets lack
+an exact instruction for some primitive:
+
+- `%` has no instruction anywhere; LLVM's `frem` and C's `fmod` call the C
+  math library.
+- `mul_add` on x86-64 without FMA3, and the roundings to an integral value
+  without SSE4.1, are library calls in LLVM.
+- Cranelift has no `frem` and no round-ties-away instruction.
+- Targets with no FPU (`thumbv6m`, `riscv32imac`, ...) have no float
+  instruction at all, and LLVM calls `compiler-rt`/`libgcc` soft-float.
+- i686 returns floats from C functions in x87 registers, which quiet a
+  signalling NaN; i586 has no SSE and computes in x87's wider precision.
+
+Decision F14 (`ops.float.routines`): every such operation is carried out
+by a routine written in Proverb, in std, proved against the prelude's
+definition, and never by the C math library or a C soft-float runtime.
+This keeps F10's "no C math library" true of the backends too, and adds no
+trust. Proverb's own calling convention never passes a float through x87
+registers, and i586 uses the routines for everything. A float returned
+from C through x87 registers may have had a signalling NaN quieted, so a
+trusted contract of an `extern fn` cannot state the bits of a NaN it
+returns there. The cost is the routines themselves: the arithmetic of a
+soft-float library, written once and proved, and slower than hardware on
+the targets that need it.
 
 ### Elementary functions
 
@@ -292,9 +327,10 @@ impl PartialEq for f32 { .. }       // IEEE ==
 impl PartialOrd for f32 { .. }      // IEEE order; None when either is NaN
 // no Eq, no Ord, no Hash on f32
 
-pub struct Total<F>(F);             // same layout as F; model: the bits
-impl Eq for Total<f32> {}  impl Ord for Total<f32> { .. }  impl Hash for Total<f32> { .. }
-impl Structural for Total<f32> { .. }
+pub struct Total<F>(pub F);         // same layout as F; model: TotalBits<32>, the bits
+impl PartialEq for Total<f32> { .. }  impl Eq for Total<f32> {}
+impl PartialOrd for Total<f32> { .. } impl Ord for Total<f32> { .. }
+impl Hash for Total<f32> { .. }       impl Structural for Total<f32> { .. }
 ```
 
 `f32` implements `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` with no
@@ -308,20 +344,26 @@ which is all `Total<F>` is.
 
 The order is IEEE `totalOrder`:
 `-NaN < -inf < ... < -0.0 < +0.0 < ... < +inf < +NaN`, equal exactly when
-the bits are, so `Total(0.0) != Total(-0.0)`. It is defined once in the
-logic, on bits (`Float.total_le_bits`, with the core's other bit-level
-definitions) and on `Ieee` (`Ieee::total_le`, where the one `Nan` sits
-above everything), with lemmas that each is a total order. `x.total_cmp(&y)`
-and `Total<f32>::cmp` run Rust's algorithm, written in Proverb: take the
-bits as a signed integer, flip the magnitude bits when the sign is set
-(`x ^ (((x >> 31) as u32) >> 1) as i32`), and compare the integers; the
-body is proved against `total_le_bits` once in std. `Hash` feeds the bits,
+the bits are, so `Total(0.0) != Total(-0.0)`. It is defined in the
+prelude on bits (`Float.total_le_bits`). `Total<F>`'s model is the
+logical type `TotalBits<W>`, a newtype over the bits whose `Equiv` is
+`===` and whose `TotalOrder` is `Float.total_le_bits`, so `Ord`'s law in
+`gen.std` holds (the plain `Nat` order of the bits would not: `-1.0` has
+larger bits than `1.0`). `Ieee` has its own total order, `Ieee::total_le`,
+in which the one `Nan` sits above everything; it agrees with
+`total_le_bits` on non-NaN operands only, and std's lemma relating them
+says so. `x.total_cmp(&y)` and `Total<f32>::cmp` run Rust's algorithm,
+written in Proverb: take the bits as an `i32`, flip the magnitude bits
+when the sign is set
+(`x ^ (x >> 31).cast_unsigned().wrapping_shr(1).cast_signed()`), and
+compare the integers; the body is proved against `total_le_bits` once in
+std. `Hash` feeds the bits,
 which agrees with `Eq`. `Total<f32>` is `Structural` and `Literal`, so it
 may be a const parameter's type under RFC 0058; `f32` may not.
 
 ### Core
 
-`core.syntax.types` keeps `float(w)` for `w` in 16, 32, 64, 128. Added:
+`core.syntax.types` keeps `float(w)`, for `w` in 32 and 64. Added:
 
 - a float constant `float(w, bits)`, validated like an integer constant;
 - primitives `fadd`, `fsub`, `fmul`, `fdiv`, `frem`, `fsqrt`, `ffma`,
@@ -331,33 +373,34 @@ may be a const parameter's type under RFC 0058; `f32` may not.
   (`core.check.prim`);
 - the result rule above: a comparison's result is the decider applied to
   bits (`lt_bits(a, b)`), like integer comparisons, so a `case` arm knows
-  the outcome; an arithmetic result is the bits, or its own fresh NaN
-  variable. This is the one primitive result that is not a closed
-  function of its operands; the core states it so.
+  the outcome; negation flips the sign bit; `to_bits` and `from_bits` are
+  the identity on content; the result of every other operation that can
+  give a NaN (`fadd fsub fmul fdiv frem fsqrt ffma fround fconv`) is the
+  bits, or its own NaN variable. That variable is new in the core: an
+  opaque variable with one fact, `is_nan_bits(n)` (and `n < 2^w`), so
+  `core.check.prim`'s "a primitive's result is a definition" is revised
+  for these operations.
 
-The Lean model (`CoreSpec`) gets the same definitions, proved there
-against a relational statement of IEEE rounding (the result is the
-representable value nearest the exact one, ties to even), and exported to
-both kernels like the prelude's other lemmas.
+The Lean model (`CoreSpec`) owns the prelude definitions above.
 
 ### Erasure, backends and evaluator
 
 The erase IR gets `Operand::Float { width, bits }` and the primitives
 above. LLVM maps them to `fadd`, `fcmp`, `llvm.sqrt`, `llvm.fma`, `fptrunc`
 and so on with no fast-math flags; Cranelift to its float instructions;
-C to the C operators and `sqrt`/`fma`/`fmod` from `<math.h>` on `float`
-and `double`. Every target Rust supports has IEEE binary32 and binary64
-in hardware or in its standard soft-float runtime; a target where an
-operation is not exact in a backend's native lowering gets a software
-routine, never an approximation, and one whose float moves change a NaN's
-bits is reported rather than miscompiled.
+C to the C operators and compiler builtins (`__builtin_sqrt`,
+`__builtin_fma` only where the target has the instruction). Every
+operation without an exact instruction on the target calls its std
+routine (F14); none calls `<math.h>` or a soft-float runtime.
 
 The evaluator (`compiler/crates/eval`, `TreeRun.lean`) evaluates
-everything in the primitive table, by the host's IEEE instructions for
-`f32` and `f64`. Decision
-F12 widens RFC 0058's `const.eval.supplied` from `+ - * /`, negation,
-comparison and the bit conversions to every float primitive of F5, all
-exact; a NaN result in a constant stays a compile error.
+everything in the primitive table on bits, by a Rust implementation of
+the prelude's definitions (or `rustc_apfloat`), as rustc's constant
+evaluation does. It may use a host instruction only for an operation that
+is exact on every supported compiler host (`+ - * / sqrt` on SSE2 and
+NEON hosts), and never the host's C math library, so a constant does not
+depend on the machine that compiled it. RFC 0058's `const.eval.supplied`
+already lists every primitive (F12).
 
 ### Testing
 
@@ -376,28 +419,47 @@ more oracle that the integers never had, the hardware:
 
 All in [chapter 60](../../spec/60-proposed-floats.md). New:
 `types.float.literal`, `types.float.model`, `ops.float.prims`,
-`ops.float.nan`, `ops.float.env`, `ops.float.convert`,
-`ops.float.pattern`, `gen.std.float`, `core.syntax.float`,
-`core.check.float`. Revised: `types.primitive`, `types.float.opaque`,
-`ops.float.bits`, `ops.int.convert`, `ops.as.value`. Extended, as prose
-because RFC 0058 is not on the main branch: `ops.float.exact` and
-`const.eval.supplied` (their cases cite `ops.float.prims`).
+`ops.float.nan`, `ops.float.env`, `ops.float.routines`,
+`ops.float.convert`, `ops.float.pattern`, `gen.std.float`,
+`core.syntax.float`, `core.check.float`. Revised: `types.primitive`,
+`types.float.opaque`, `logic.eq.equiv`, `gen.std.logical`, `gen.std`
+(its sentence on floats), `ops.float.bits`, `ops.int.convert`,
+`ops.as.value` and `ops.split` (both RFC 0003, proposed),
+`core.check.prim` and `core.check.literal`. RFC 0058 (proposed) states
+`ops.float.exact` and `const.eval.supplied` for this RFC's primitives;
+this RFC relies on them and changes neither, except that RFC 0058's
+NaN-in-a-constant error must exempt negation and `from_bits`, and its
+sentence that floats stay opaque in the logic must go (both raised with
+RFC 0058's thread).
 
 Every example is a package case, parsed and never run; two wait for a
-lexer that reads hexadecimal float literals. `core.syntax.float` has no
-rejected source example: what it rejects (a constant's bits out of range)
-is malformed core, which only a compiler defect produces.
+lexer that reads hexadecimal float literals. Rationales for one-sided
+rules: `core.syntax.float` rejects only malformed core (a constant's bits
+out of range), which only a compiler defect produces; `ops.float.env` and
+`ops.float.routines` state how programs are compiled, and no source
+program is rejected by them; the revisions to `logic.eq.equiv` and
+`gen.std.logical` are exercised by the `types.float.model` cases.
+
+Existing decided examples: `litmus/types-float/float-arithmetic-fact.reject.prvb`
+keeps its verdict (`x + 0.0 === x` is false for `x = -0.0`), but its
+expected message, "nothing is known about float arithmetic", becomes
+untrue; accepting this RFC is the owner's authorization to change that
+message in the build. `litmus/ops-float/float-bits-round-trip.accept.prvb`
+is unchanged: the lemma `bits_round_trip` keeps its name.
 
 | Rule | Examples |
 |---|---|
 | `types.float.literal` | `litmus-packages/floats/literal-hex-exact.accept.json`, `litmus-packages/floats/literal-hex-inexact.reject.json`, `litmus-packages/floats/literal-nearest.accept.json`, `litmus-packages/floats/literal-overflow.reject.json`, `litmus-packages/floats/literal-underflow.reject.json`, `litmus-packages/floats/literal-zero.accept.json` |
 | `types.float.model` | `litmus-packages/floats/clamp-nan-forgotten.reject.json`, `litmus-packages/floats/clamp-nan-handled.accept.json`, `litmus-packages/floats/constant-sum.accept.json`, `litmus-packages/floats/rounding-not-real.reject.json`, `litmus-packages/floats/signed-zeros-distinct.reject.json`, `litmus-packages/floats/signed-zeros-equal.accept.json` |
-| `ops.float.prims` | `litmus-packages/floats/arithmetic.accept.json`, `litmus-packages/floats/const-nan.reject.json`, `litmus-packages/floats/const-sqrt.accept.json`, `litmus-packages/floats/divide-by-zero.accept.json`, `litmus-packages/floats/no-elementary.reject.json`, `litmus-packages/floats/sqrt-mul-add.accept.json` |
+| `logic.eq.equiv` | `litmus-packages/floats/clamp-nan-forgotten.reject.json`, `litmus-packages/floats/clamp-nan-handled.accept.json` |
+| `gen.std.logical` | `litmus-packages/floats/clamp-nan-handled.accept.json` |
+| `ops.float.prims` | `litmus-packages/floats/arithmetic.accept.json`, `litmus-packages/floats/divide-by-zero.accept.json`, `litmus-packages/floats/mul-add-every-target.accept.json`, `litmus-packages/floats/no-shift.reject.json`, `litmus-packages/floats/sqrt-mul-add.accept.json` |
 | `ops.float.nan` | `litmus-packages/floats/nan-bits-unknown.reject.json`, `litmus-packages/floats/nan-boxing.accept.json`, `litmus-packages/floats/nan-is-nan.accept.json`, `litmus-packages/floats/neg-flips-sign.accept.json` |
-| `ops.float.env` | `litmus-packages/floats/no-rounding-mode.reject.json`, `litmus-packages/floats/subnormal-kept.accept.json` |
+| `ops.float.env` | `litmus-packages/floats/subnormal-kept.accept.json` |
+| `ops.float.routines` | `litmus-packages/floats/mul-add-every-target.accept.json` |
 | `ops.float.bits` | `litmus-packages/floats/bits-wrong-width.reject.json`, `litmus-packages/floats/nan-boxing.accept.json` |
 | `ops.float.convert` | `litmus-packages/floats/float-narrow.reject.json`, `litmus-packages/floats/float-widen.accept.json`, `litmus-packages/floats/int-inexact.reject.json`, `litmus-packages/floats/int-widen.accept.json`, `litmus-packages/floats/round-from.accept.json`, `litmus-packages/floats/to-int-proved.accept.json`, `litmus-packages/floats/to-int-unproved.reject.json` |
-| `ops.float.pattern` | `litmus-packages/floats/compare-instead.accept.json`, `litmus-packages/floats/literal-pattern.reject.json` |
+| `ops.float.pattern` | `litmus-packages/floats/compare-instead.accept.json`, `litmus-packages/floats/constant-pattern.reject.json`, `litmus-packages/floats/literal-pattern.reject.json` |
 | `gen.std.float` | `litmus-packages/floats/not-eq.reject.json`, `litmus-packages/floats/not-ord.reject.json`, `litmus-packages/floats/partial-ord.accept.json`, `litmus-packages/floats/total-ord.accept.json`, `litmus-packages/floats/total-zeros-differ.accept.json` |
 | `core.syntax.float` | `litmus-packages/floats/literal-nearest.accept.json` |
 | `core.check.float` | `litmus-packages/floats/comparison-arm.accept.json`, `litmus-packages/floats/constant-sum.accept.json`, `litmus-packages/floats/nan-bits-unknown.reject.json`, `litmus-packages/floats/nan-is-nan.accept.json`, `litmus-packages/floats/rounding-not-real.reject.json`, `litmus-packages/floats/subnormal-kept.accept.json` |
@@ -448,7 +510,7 @@ is malformed core, which only a compiler defect produces.
 
 ## Unresolved questions
 
-None of this RFC's own: F1 to F13 are decided. Left to later RFCs, by
+F14 is open (see [Targets without an instruction](#targets-without-an-instruction)). Left to later RFCs, by
 decision: `f16`, `f128` and `bf16`
 ([float-extra-widths](../../issues/float-extra-widths.md)); correctly
 rounded elementary functions

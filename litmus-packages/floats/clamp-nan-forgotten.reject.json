@@ -1,7 +1,8 @@
 {
   "question": "Does a contract on a float catch the NaN case a body forgot?",
   "spec": [
-    "types.float.model"
+    "types.float.model",
+    "logic.eq.equiv"
   ],
   "rfc": "0060",
   "entry": "app",

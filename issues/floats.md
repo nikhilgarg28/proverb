@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0060; every float operation past type checking (elaboration refuses float literals today); proofs about floats; float support in the three backends and the evaluator
-- **Rules:** `types.primitive`, `types.float.opaque`, `ops.float.bits`, `ops.int.convert`, `gen.std`, `core.syntax.types`, `core.check.prim`, `core.check.literal`
+- **Rules:** `types.primitive`, `logic.eq.equiv`, `gen.std.logical`, `ops.split`, `types.float.opaque`, `ops.float.bits`, `ops.int.convert`, `gen.std`, `core.syntax.types`, `core.check.prim`, `core.check.literal`
 
 ## Scope
 
@@ -33,6 +33,7 @@ constant is a compile error). It answers
 | F11 | Where are the IEEE definitions declared? | (a) the operations on bits (`Float.add_bits`, `Float.lt_bits`, `Float.is_nan_bits`, ...) in the core's prelude, written in Lean, checked by both kernels; the core states float primitives with them and names no std definition; `Ieee` and its operations in std, defined over the prelude's through `decode`/`encode`, with search facts relating the two; (b) the bit-level operations in std, named by the core through lang items | (a): the owner's direction of 2026-12-12 that the core names no std definition (the removal of the core's lookup of std's `pow`) | Decided (a) in discussion, 2026-12-12 |
 | F12 | Which float operations may a constant evaluate? | (a) RFC 0058's narrow set (`+ - * /`, negation, comparisons, bits); (b) the whole primitive table of F5, all exact | (b): every primitive is deterministic except for NaN bits, which already make a constant an error. Changes one sentence of RFC 0058's `const.eval.supplied` | Decided (b), 2026-12-12 |
 | F13 | May a float literal be a pattern? | (a) no: compare with `==`; (b) yes, except NaN, matching by `==` | (a): `-0.0` and `0.0` would match each other's arm, and NaN cannot be matched | Decided (a), 2026-12-12 |
+| F14 | How is a float operation carried out on a target with no exact instruction for it (`%` everywhere; `mul_add` without FMA3; rounding without SSE4.1; every operation on FPU-less targets; i586)? | (a) by a routine written in Proverb, in std, proved against the prelude's definition; no C math library or soft-float runtime; (b) by the C math library and `compiler-rt`/`libgcc` soft-float, trusted (a TRUST row); (c) (b) now, (a) later | (a): keeps F10's "no C math library" true of the backends and adds no trust; the cost is writing and proving a soft-float library | Open |
 
 ## Log
 
@@ -109,3 +110,14 @@ sentence of RFC 0058's `const.eval.supplied`.
 
 The owner chose F13 (a) (16:15Z): a float literal is not a pattern.
 Every decision of this issue is now taken.
+
+### 2026-12-12, fresh review
+
+A fresh adversarial review found 29 problems (4 high), none reopening a
+decision: `Total`'s model had to be a newtype with the totalOrder relation
+(not `Nat`), the core rule gave negation a fresh NaN, x87 targets were
+handled three different ways, and the backends silently relied on the C
+math library and soft-float runtimes. All fixed in the text except the
+last, which is new decision F14. The review also asked for the owner's
+explicit confirmation of two readings: F6 as `f32` and `f64` (he wrote
+"f16 and f32"), and F11 (a) as corrected after his lang-item answer.

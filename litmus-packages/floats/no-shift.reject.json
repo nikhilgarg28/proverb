@@ -1,16 +1,16 @@
 {
-  "question": "Can a program set the rounding mode?",
+  "question": "Is a shift defined on a float?",
   "spec": [
-    "ops.float.env"
+    "ops.float.prims"
   ],
   "rfc": "0060",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn up() { std::float::set_rounding_mode(1) }\n"
+    "app/src/lib.prvb": "fn twice(x: f64) -> f64 { x << 1 }\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "set_rounding_mode"
+    "contains": "`<<`"
   }
 }

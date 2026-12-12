@@ -3,14 +3,14 @@
 **Every rule in this chapter is proposed by
 [RFC 0060](../design/rfcs/0060-floats.md), which is a draft. None is
 accepted and none is implemented.** If the RFC is accepted, the `types.`
-rules join chapter 2, the `ops.` rules join chapter 6, `gen.std.float`
-joins chapter 7, and the `core.` rules join chapter 13. Revised rules are
-marked "revised" and replace their namesakes. The chapter also extends
-two rules of RFC 0058 (proposed), `ops.float.exact` and
-`const.eval.supplied`; the extensions are stated in prose below, since
-those rules are not yet on the main branch.
+rules join chapter 2, the `ops.` rules join chapter 6, the `gen.` rules
+join chapter 7, `logic.eq.equiv` replaces its namesake in chapter 5, and
+the `core.` rules join chapter 13. Revised rules are marked "revised" and
+replace their namesakes. RFC 0058 (proposed) already states
+`ops.float.exact` and `const.eval.supplied` for every primitive of
+`ops.float.prims`; this chapter relies on them and does not restate them.
 
-The decisions behind each rule are F1 to F13 of
+The decisions behind each rule are F1 to F14 of
 [issues/floats.md](../issues/floats.md). The floats are `f32` and `f64`;
 other widths are left to
 [float-extra-widths](../issues/float-extra-widths.md), and elementary
@@ -39,9 +39,9 @@ let d = 0x1.8p3f64;      // accept: 12.0 exactly
 ```
 
 `types.float.opaque`, revised: A float has a snapshot and a model
-(`types.float.model`). No law beyond those that follow from its model's
-definitions holds for float arithmetic; in particular none of real
-arithmetic.
+(`types.float.model`). No law holds for float arithmetic beyond those
+that follow from the definitions its model is stated with; in particular
+no law of real arithmetic.
 
 r[types.float.model]
 The snapshot of a float of width `W` is its bit pattern, a `Nat` below
@@ -51,9 +51,12 @@ value of std's logical type `Ieee<EXP, PREC>` (`Ieee32 = Ieee<8, 24>` for
 `f32`, `Ieee64 = Ieee<11, 53>` for `f64`): `Nan`, an infinity of either
 sign, or a finite value with its sign, zeros included. Every NaN has the
 model `Nan`. std implements `Model` for each float type by decoding the
-bits. In contracts, `x == y` on floats is the model's relation, IEEE
-equality, under which `Nan` equals nothing and the two zeros are equal;
-`x < y` is IEEE less-than, false when either side is `Nan`.
+bits. Every relation and operation on `Ieee` is defined through the
+prelude's bit-level definitions after encoding its operands, so it is
+total on every `Ieee` value, normalized or not. In contracts, `x == y` on
+floats is the model's relation, IEEE equality, under which `Nan` equals
+nothing and the two zeros are equal; `x < y` and `x <= y` are IEEE's
+order, false when either side is `Nan` (`logic.eq.equiv`).
 
 ```
 fn clamp01(x: f32) -> (r: f32)
@@ -63,39 +66,57 @@ fn clamp01(x: f32) -> (r: f32)
 }                        // reject: types.float.model (when x is NaN, r is x and 0.0 <= r is false)
 ```
 
-## Operations
+## Logic
 
-`ops.float.exact`, as RFC 0058 states it, extended: the rule covers every
-primitive of `ops.float.prims`, not only `+`, `-`, `*`, `/`, negation and
-the comparisons. Each gives the result IEEE 754 defines for binary32 and
-binary64 with rounding to nearest, ties to even, whenever that result is
-not a NaN, on every target and backend and in the compiler's evaluator.
+`logic.eq.equiv`, revised: as before, except its last sentence: the
+comparisons `<`, `<=`, `>`, `>=` on a logical type are its order, from
+`PartialOrder` (`gen.std.logical`); on `Int` and `Nat` they are built in.
+
+`gen.std.logical`, revised: the table gains a trait between
+`PartialEquiv` and `TotalOrder`.
+
+| Trait | Members and laws |
+|---|---|
+| `PartialOrder: PartialEquiv` | `le(a, b) -> Prop`; transitive; `le(a, b) && le(b, a)` exactly when `equiv(a, b)`. `a < b` is `le(a, b) && !equiv(a, b)` |
+| `TotalOrder: Equiv + PartialOrder` | `le` is total |
+
+`Ieee` implements `PartialEquiv` and `PartialOrder` by IEEE equality and
+order, and neither `Equiv` nor `TotalOrder`.
+
+## Operations
 
 r[ops.float.prims]
 The operations on floats that the language provides as primitives are:
-`+`, `-`, `*`, `/`; `%`, the remainder with the sign of the dividend,
-which is exact; negation, which changes the sign bit only; `sqrt`;
-`mul_add(a, b, c)`, `a * b + c` rounded once; `floor`, `ceil`, `trunc`,
-`round` (ties away from zero) and `round_ties_even`; the comparisons
-`==`, `!=`, `<`, `<=`, `>`, `>=`, by IEEE 754 (a NaN is unordered and
-the two zeros are equal); the conversions of `ops.float.convert`; and
-`to_bits` and `from_bits` (`ops.float.bits`). None aborts or needs a
-proof: a division by zero gives an infinity or a NaN. Each is reached
-through a std method or operator whose body is the primitive. Every
-other float method of std (`abs`, `copysign`, `min`, `max`, `clamp`,
-`total_cmp`, `is_nan`, ...) is std code with a checked body.
+`+`, `-`, `*`, `/`; `%`, whose result is exactly `a - trunc(a / b) * b`
+(always representable), NaN when `b` is a zero or `a` an infinity, and
+`a` when `b` is an infinity and `a` is finite; negation, which changes
+the sign bit only; `sqrt` (`sqrt(-0.0)` is `-0.0`); `mul_add(a, b, c)`,
+`a * b + c` rounded once; `floor`, `ceil`, `trunc`, `round` (ties away
+from zero) and `round_ties_even`; the comparisons `==`, `!=`, `<`, `<=`,
+`>`, `>=`, by IEEE 754 (a NaN is unordered and the two zeros are equal);
+the conversions of `ops.float.convert`; and `to_bits` and `from_bits`
+(`ops.float.bits`). None aborts. Only `as` from a float to an integer has
+an obligation; no other needs a proof, and a division by zero gives an
+infinity or a NaN. Each is reached through a std method or operator whose
+body is the primitive. Every other float method of std (`abs`,
+`copysign`, `min`, `max`, `clamp`, `total_cmp`, `is_nan`, ...) is std
+code with a checked body. `min` and `max` are IEEE 754-2019
+`minimumNumber` and `maximumNumber` (a NaN operand is ignored; `-0.0` is
+below `0.0`), `minimum` and `maximum` its `minimum` and `maximum` (a NaN
+operand gives a NaN).
 
 ```
 fn half_sum(a: f64, b: f64) -> f64 { (a + b) / 2.0 }      // accept
-fn hyp(a: f64, b: f64) -> f64 { (a * a + b * b).sqrt() }  // accept
+fn hyp(a: f64, b: f64) -> f64 { a.mul_add(a, b * b).sqrt() }  // accept
 ```
 
 r[ops.float.nan]
-When an operation of `ops.float.prims` other than negation, `to_bits`
-and `from_bits` gives a NaN, which NaN it gives is chosen when it runs,
-and may differ between two runs of the same operation; a proof knows only
-that it is a NaN. Moves, copies, negation, `to_bits` and `from_bits`
-keep or change exactly the bits they say.
+When `+`, `-`, `*`, `/`, `%`, `sqrt`, `mul_add`, a rounding to an
+integral value, or a conversion between the float types gives a NaN,
+which NaN it gives is chosen when it runs, and may differ between two runs
+of the same operation; a proof knows only that it is a NaN. Moves,
+copies, negation, `to_bits` and `from_bits` keep or change exactly the
+bits they say.
 
 ```
 fn nan_bits() -> (r: u32) gives(@(r === 0x7FC0_0000)) {
@@ -113,28 +134,46 @@ r[ops.float.env]
 Every float operation rounds to nearest, ties to even. Subnormal inputs
 and results are kept. The floating-point environment (rounding mode,
 exception flags, traps) cannot be read or changed by a program, and no
-operation's result depends on it. A backend compiles with these
-semantics or rejects the program for its target.
+operation's result depends on it. Every backend compiles every float
+operation with these semantics on every target: where a target lacks an
+instruction that gives the exact result, or carries floats in registers
+that change them (x87), the operation is carried out by a routine
+(`ops.float.routines`). Proverb's own calling convention never passes a
+float through x87 registers. A float returned by a C function through x87
+registers may have had a signalling NaN quieted; a trusted contract of an
+`extern fn` cannot state the bits of a NaN it returns on such a target.
+
+r[ops.float.routines]
+A float operation that a target cannot carry out exactly in hardware is
+carried out by a routine written in Proverb, in std, whose body is proved
+against the prelude's bit-level definition of the operation. No float
+operation calls the C math library or a C soft-float runtime.
 
 `ops.float.bits`, revised: `f32` converts to and from `u32`, and `f64` to
 and from `u64`, keeping every bit. The snapshot of a float is its bits
 (`types.float.model`), so `to_bits` and `from_bits` are the identity on
-snapshot content, and both round trips hold.
+snapshot content; the lemmas `bits_round_trip` and `float_round_trip`
+keep their names and statements.
 
-`ops.int.convert` and `ops.as.value`, revised: `x as T` is also defined
-between floats and integers and between the two float types, by
-`ops.float.convert`.
+`ops.int.convert` and `ops.as.value` (RFC 0003, proposed), revised:
+`x as T` is also defined between floats and integers and between the two
+float types, by `ops.float.convert`. `ops.split`, revised: a float to
+integer `as` is a proved operation, like a narrowing integer `as` under
+`ops.as.value`.
 
 r[ops.float.convert]
 `as` keeps the value. An integer converts to a float with `as` when every
 value of the integer type is exactly a value of the float type (`i32`,
-`u32` and narrower to `f64`; `i16`, `u16` and narrower to `f32`); `f32`
+`u32` and narrower to `f64`; `i16`, `u16` and narrower to `f32`); `usize`
+and `isize` never do, since their width depends on the target. `f32`
 converts to `f64` with `as`. A float converts to an integer with `as`
 when it is not a NaN and its value rounded toward zero is a value of the
 integer type, an obligation at the use. No other `as` between floats or
 from or to a float is defined. std provides the rest by name:
-`F::round_from(x)` rounds an integer or an `f64` to the nearest float of
-`F`, ties to even; `T::try_from(x)` gives `Some` exactly when `x as T`
+`F::round_from(x)` converts an integer or an `f64` to `F` by IEEE 754
+`convertFromInt` or `convertFormat`, ties to even, an infinity when the
+value is beyond `F`'s range, and a NaN for a NaN; its body is the same
+primitive as `as`. `T::try_from(x)` gives `Some` exactly when `x as T`
 would be defined; `T::saturating_from(x)` clamps to `T`'s range and gives
 `0` for a NaN.
 
@@ -147,7 +186,8 @@ fn count2(x: f64) -> i32 needs(@(0.0 <= x && x < 100.0)) { x as i32 }   // accep
 ```
 
 r[ops.float.pattern]
-A float literal is not a pattern. A comparison with `==` takes its place.
+No pattern matches a float value: neither a literal, nor a named
+constant, nor a range. A comparison takes its place.
 
 ```
 fn is_zero(x: f64) -> bool { match x { 0.0 => true, _ => false } }   // reject: ops.float.pattern
@@ -161,38 +201,27 @@ r[gen.std.float]
 comparison, `Copy`, `Clone`, the operator traits `Add`, `Sub`, `Mul`,
 `Div`, `Rem` and `Neg` with no bound, and none of `Eq`, `Ord`, `Hash` or
 `Structural`. `x.total_cmp(&y)` is IEEE 754 `totalOrder`, under which two
-floats are equal exactly when their bits are. std's `Total<F>` holds an
-`F`, with `F`'s layout; its model is the bits; it implements `Eq`, `Ord`,
-`Hash`, `Literal` and `Structural` by `totalOrder`. The same order is a
-logic fn on `Ieee` (`Ieee::total_le`), where `Nan` is above every other
-value.
+floats are equal exactly when their bits are. std's
+`pub struct Total<F>(pub F)` has `F`'s layout. Its model is the logical
+type `TotalBits<W>`, the bits, whose `Equiv` is `===` and whose
+`TotalOrder` is the prelude's `Float.total_le_bits`; it implements
+`PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, `Literal` and
+`Structural` by `totalOrder`. `Ieee` has a different total order,
+`Ieee::total_le`, with `Nan` above every other value; the two agree on
+non-NaN operands.
 
 ```
-fn sort_keys<T: Ord>(v: &mut [T]) { .. }
-fn a(v: &mut [f64]) { sort_keys(v) }                       // reject: gen.std.float (f64 is not Ord)
-fn b(v: &mut [Total<f64>]) { sort_keys(v) }                // accept
-```
-
-## Constant evaluation
-
-`const.eval.supplied`, as RFC 0058 states it, extended: on `f32` and
-`f64` the compiler evaluates every primitive of `ops.float.prims`, with
-the results `ops.float.exact` gives. A NaN result of any of them other
-than negation and `from_bits` is a compile error at the constant
-expression, as RFC 0058 says for `+ - * /`.
-
-```
-const SQRT2: f64 = 2.0f64.sqrt();                          // accept
-const BAD: f64 = (-1.0f64).sqrt();                         // reject: const.eval.supplied (a NaN)
+fn largest<T: Ord + Copy>(a: T, b: T) -> T { match a.cmp(&b) { Ordering::Less => b, _ => a } }
+fn a(x: f64, y: f64) -> f64 { largest(x, y) }                          // reject: gen.std.float (f64 is not Ord)
+fn b(x: f64, y: f64) -> Total<f64> { largest(Total(x), Total(y)) }     // accept
 ```
 
 ## Core
 
 r[core.syntax.float]
 The core's float type `float(w)` takes `w` in 32 and 64. A float constant
-carries its width and its bits. The primitives of `ops.float.prims` are
-core primitives, declared in `D` like the others (`core.check.prim`),
-each on one width.
+carries its width and its bits, below `2^w`. The primitives of
+`ops.float.prims` are core primitives, each on one width.
 
 r[core.check.float]
 The core states each float primitive's result with the prelude's
@@ -201,8 +230,20 @@ bit-level definitions (`Float.add_bits`, `Float.lt_bits`,
 precision widths as arguments and give the IEEE 754 result's bits, with
 one fixed NaN pattern when the result is a NaN. A comparison's result is
 the prelude's decider applied to the operands' contents, so that each arm
-of a `case` on it knows the outcome. The result of any other primitive
-that can give a NaN is `if is_nan_bits(v) { n } else { v }`, where `v` is
-the definition applied to the operands' contents and `n` is a fresh
-variable of that operation alone with the fact `is_nan_bits(n)`. A float
-constant's bits must be below `2^w`. The core names no std definition.
+of a `case` on it knows the outcome. Negation's result is its operand's
+bits with the sign bit flipped; `to_bits` and `from_bits` give their
+operand's content. The result of each operation that `ops.float.nan`
+lists is `if is_nan_bits(v) { n } else { v }`, where `v` is the
+definition applied to the operands' contents and `n` is a variable of
+that operation alone, below `2^w`, with the fact `is_nan_bits(n)`. A
+float to integer conversion has a proof parameter, its obligation of
+`ops.float.convert`. The core names no std definition.
+
+`core.check.prim`, revised: its sentence "A primitive operation's
+declaration has no `gives`: what it gives is this value" holds for float
+primitives too, except that the value of an operation `ops.float.nan`
+lists mentions its own variable `n`, which the context holds as an opaque
+variable with one fact, `is_nan_bits(n)`.
+
+`core.check.literal`, revised: a float constant carries `f32` or `f64` and
+bits below `2^32` or `2^64`.

@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "Eq"
+    "contains": "`Eq`"
   }
 }

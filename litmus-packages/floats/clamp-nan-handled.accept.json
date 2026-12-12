@@ -1,7 +1,9 @@
 {
   "question": "Does the contract hold once the NaN case is handled?",
   "spec": [
-    "types.float.model"
+    "types.float.model",
+    "logic.eq.equiv",
+    "gen.std.logical"
   ],
   "rfc": "0060",
   "entry": "app",

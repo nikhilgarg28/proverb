@@ -1,0 +1,13 @@
+{
+  "question": "Is mul_add exact on every target, with or without an FMA instruction?",
+  "spec": [
+    "ops.float.routines",
+    "ops.float.prims"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn fused(a: f64, b: f64, c: f64) -> (r: f64)\n    gives(@(r.to_bits() === 4607182418800017409))\n{ (1.0f64 + 2.220446049250313e-16).mul_add(1.0, 0.0) }\n"
+  }
+}
