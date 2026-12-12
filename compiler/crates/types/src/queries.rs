@@ -117,14 +117,46 @@ impl Dependency {
 /// success is kept, so a failure is reported the same way whichever query
 /// meets it first. Termination needs no check here: the form of each
 /// implementation makes every search end (`core.check.impl.founded`).
+///
+/// Within a program, an implementation's own check and each trait's
+/// coherence depend on that implementation, or that trait's
+/// implementations, and what they reach, which every program that holds
+/// them holds as well: each is checked once, in the first program that
+/// holds it, and its verdict kept by name for the rest.
 #[derive(Default)]
-pub(crate) struct CheckedPrograms(std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>);
+pub(crate) struct CheckedPrograms(
+    std::sync::Mutex<std::collections::HashSet<Vec<Dependency>>>,
+    std::sync::Mutex<CheckedParts>,
+);
+
+/// The verdicts [`CheckedPrograms`] keeps by name.
+#[derive(Clone, Default)]
+pub(crate) struct CheckedParts {
+    /// each implementation's own check, by its name
+    impls: std::collections::HashMap<String, std::result::Result<(), String>>,
+    /// the traits whose implementations, these names, do not overlap
+    coherent: std::collections::HashSet<(String, Vec<String>)>,
+}
 
 impl Clone for CheckedPrograms {
     fn clone(&self) -> Self {
         let seen = self.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        CheckedPrograms(std::sync::Mutex::new(seen))
+        let parts = self.1.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        CheckedPrograms(std::sync::Mutex::new(seen), std::sync::Mutex::new(parts))
     }
+}
+
+/// Each trait of `impls` with the names of its implementations there.
+fn impls_by_trait(impls: &[core::ImplDecl]) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = vec![];
+    for d in impls {
+        let t = &d.application.name;
+        match out.iter_mut().find(|(n, _)| n == t) {
+            Some((_, names)) => names.push(d.name.clone()),
+            None => out.push((t.clone(), vec![d.name.clone()])),
+        }
+    }
+    out
 }
 
 struct Builder<'a, 'r, S> {
@@ -895,8 +927,34 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 }
             }
         }
-        matching::check_coherence(&self.program.generics.impls)?;
-        declarations::check(&self.program)?;
+        // what an earlier program checked of the same traits and
+        // implementations holds here: the same verdicts, in the same order
+        let parts = &self.sigs.checked_programs.1;
+        let traits = impls_by_trait(&self.program.generics.impls);
+        let coherent = parts
+            .lock()
+            .is_ok_and(|p| traits.iter().all(|t| p.coherent.contains(t)));
+        if !coherent {
+            matching::check_coherence(&self.program.generics.impls)?;
+            if let Ok(mut p) = parts.lock() {
+                p.coherent.extend(traits);
+            }
+        }
+        let mut env = declarations::check_declarations(&self.program)?;
+        for d in &self.program.generics.impls {
+            let known = parts.lock().ok().and_then(|p| p.impls.get(&d.name).cloned());
+            let verdict = match known {
+                Some(v) => v,
+                None => {
+                    let v = declarations::check_implementation(&mut env, d);
+                    if let Ok(mut p) = parts.lock() {
+                        p.impls.insert(d.name.clone(), v.clone());
+                    }
+                    v
+                }
+            };
+            verdict?;
+        }
         if let Ok(mut c) = checked.lock() {
             c.insert(key);
         }
