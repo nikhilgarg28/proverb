@@ -2256,7 +2256,27 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let (types, terms, s1) = self.operands(s, &os)?;
                 let mut values: Vec<(String, Tm)> =
                     rf.iter().map(|e| e.0.clone()).zip(terms).collect();
-                values.extend(lf.iter().cloned());
+                // Each logical field's term, its holes filled where the
+                // struct is built, at its type over the fields before it
+                // (`elab.hole`).
+                let mut lf_filled: Vec<(String, Tm)> = vec![];
+                for (f, t) in lf {
+                    let t = match lookup(&fs, f.as_str()) {
+                        Some(Ty::Logical { ty: a }) if !k.is_perm(a) => {
+                            let inst = Inst {
+                                types: vec![],
+                                terms: values.clone(),
+                                params: vec![],
+                            };
+                            let want = k.subst(self.st, &inst, a);
+                            self.term_here(s, t, &want)?
+                        }
+                        _ => *t,
+                    };
+                    values.push((f.clone(), t));
+                    lf_filled.push((f.clone(), t));
+                }
+                let lf = &lf_filled;
                 let inst = Inst {
                     types: vec![],
                     terms: values.clone(),
