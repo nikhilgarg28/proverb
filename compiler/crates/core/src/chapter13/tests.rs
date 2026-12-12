@@ -72,7 +72,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         count += 1;
     }
 
-    assert_eq!(count, 680);
+    assert_eq!(count, 685);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -208,7 +208,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
         }
     }
 
-    assert_eq!(paths.len(), 680);
+    assert_eq!(paths.len(), 685);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
@@ -259,8 +259,7 @@ fn an_exact_result_snapshot_checks() {
                 op,
                 mode: OpMode::Proved,
             };
-            let v =
-                prim_value(&mut st, None, i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
+            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
             assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "width {w}");
         }
     }
@@ -268,8 +267,8 @@ fn an_exact_result_snapshot_checks() {
 
 /// A wrapping result's snapshot checks with no proof in scope: its value
 /// is the mathematical result modulo `2^W`, which fits by `Nat.mod_lt`;
-/// an overflowing one's is that value with a `bool`. (A shift's needs the
-/// program's power, `Lang.pow`; the corpus checks it.)
+/// an overflowing one's is that value with a `bool`. A shift's is stated
+/// with the prelude's `pow2`.
 #[test]
 fn a_wrapping_result_snapshot_checks() {
     use super::check::prim_value;
@@ -288,12 +287,18 @@ fn a_wrapping_result_snapshot_checks() {
             ("x".to_string(), snap.clone()),
             ("y".to_string(), snap.clone()),
         ];
-        for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul] {
+        let i = Intrinsic::Arith {
+            op: ArithOp::Shr,
+            mode: OpMode::Wrapping,
+        };
+        let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+        assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "Shr width {w}");
+        for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Shl] {
             let i = Intrinsic::Arith {
                 op,
                 mode: OpMode::Wrapping,
             };
-            let v = prim_value(&mut st, None, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
             assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "{op:?} width {w}");
             let i = Intrinsic::Arith {
                 op,
@@ -302,7 +307,7 @@ fn a_wrapping_result_snapshot_checks() {
             let pair = Ty::Tuple {
                 elems: vec![t.clone(), Ty::Bool],
             };
-            let v = prim_value(&mut st, None, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
             let pair = k.snap(&mut st, &pair);
             assert_eq!(
                 k.check(&mut st, &l, &v, &pair),

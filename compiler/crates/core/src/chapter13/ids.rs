@@ -1,0 +1,266 @@
+//! Every term and shape id a part of a program holds, each replaced as an
+//! [`Ids`] says: for moving what was made in one store into another
+//! ([`Moved`]), where each id names something else.
+
+use super::fill::Map;
+use super::{
+    Bound, BoundDecl, EnumDecl, FnResult, FnSig, Impl, LogicalTy, NeedsParam, PermRecord, Program,
+    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+};
+use proverb_store::terms::{Copying, Store};
+use std::sync::Arc;
+
+/// What [`Program::ids`] and the others do to each term and shape id.
+pub trait Ids {
+    fn tm(&mut self, t: Tm) -> Tm;
+    fn shape(&mut self, s: Shape) -> Shape;
+}
+
+/// The ids of what was made in `from`, made in `into` (a store sharing the
+/// layers under `from`): [`Store::copy`] on each.
+pub struct Moved<'a> {
+    pub from: &'a Store,
+    pub into: &'a mut Store,
+    pub copying: Copying,
+}
+
+impl<'a> Moved<'a> {
+    pub fn new(from: &'a Store, into: &'a mut Store) -> Moved<'a> {
+        let copying = Copying::new(from, into);
+        Moved {
+            from,
+            into,
+            copying,
+        }
+    }
+}
+
+impl Ids for Moved<'_> {
+    fn tm(&mut self, t: Tm) -> Tm {
+        super::terms::TmId(self.into.copy(self.from, t.0, &mut self.copying))
+    }
+    fn shape(&mut self, s: Shape) -> Shape {
+        super::terms::ShapeId(self.into.copy(self.from, s.0, &mut self.copying))
+    }
+}
+
+/// A body's map that replaces every id, types' included.
+struct Every<'a>(&'a mut dyn Ids);
+
+impl Map for Every<'_> {
+    fn tm(&mut self, t: Tm) -> Tm {
+        self.0.tm(t)
+    }
+    fn lty(&mut self, a: &LogicalTy) -> LogicalTy {
+        let mut a = a.clone();
+        a.ids(self.0);
+        a
+    }
+    fn ty(&mut self, t: &mut Ty) {
+        t.ids(self.0)
+    }
+}
+
+fn terms(ts: &mut [Tm], m: &mut dyn Ids) {
+    ts.iter_mut().for_each(|t| *t = m.tm(*t));
+}
+
+fn types(ts: &mut [Ty], m: &mut dyn Ids) {
+    ts.iter_mut().for_each(|t| t.ids(m));
+}
+
+fn named<'a, T: 'a>(
+    xs: impl IntoIterator<Item = &'a mut (String, T)>,
+    m: &mut dyn Ids,
+    f: fn(&mut T, &mut dyn Ids),
+) {
+    xs.into_iter().for_each(|(_, x)| f(x, m));
+}
+
+impl LogicalTy {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        match self {
+            LogicalTy::Ty { r#type } => *r#type = m.tm(*r#type),
+            LogicalTy::Snap { s } => *s = m.shape(*s),
+            LogicalTy::Perm { indices, .. } => terms(indices, m),
+            LogicalTy::Root { .. } | LogicalTy::None => {}
+            LogicalTy::Defined { r#type, value } => {
+                let mut a = (**r#type).clone();
+                a.ids(m);
+                *r#type = Arc::new(a);
+                *value = m.tm(*value);
+            }
+        }
+    }
+}
+
+impl Ty {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        match self {
+            Ty::Int { .. }
+            | Ty::Bool
+            | Ty::Char
+            | Ty::Float { .. }
+            | Ty::Str
+            | Ty::Never
+            | Ty::Param { .. } => {}
+            Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => t.ids(m),
+            Ty::Tuple { elems } => types(elems, m),
+            Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
+                types(args, m);
+                terms(indices, m);
+            }
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+                types(params, m);
+                ret.ids(m);
+            }
+            Ty::Logical { ty } => ty.ids(m),
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => {
+                for (bounds, _) in binders {
+                    named(bounds, m, |args, m| types(args, m));
+                }
+                logicals.iter_mut().for_each(|a| a.ids(m));
+                body.ids(m);
+            }
+        }
+    }
+}
+
+impl Bound {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        types(&mut self.args, m);
+        terms(&mut self.indices, m);
+    }
+}
+
+impl TyParam {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        self.bounds.iter_mut().for_each(|b| b.ids(m));
+    }
+}
+
+fn ty_params(ps: &mut [TyParam], m: &mut dyn Ids) {
+    ps.iter_mut().for_each(|p| p.ids(m));
+}
+
+fn logical(xs: &mut [(String, LogicalTy)], m: &mut dyn Ids) {
+    named(xs, m, LogicalTy::ids);
+}
+
+impl NeedsParam {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        self.ty.ids(m);
+        if let Some(a) = &mut self.after {
+            a.ids(m);
+        }
+    }
+}
+
+impl FnSig {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        ty_params(&mut self.type_params, m);
+        logical(&mut self.generic, m);
+        named(&mut self.params, m, |(_, t), m| t.ids(m));
+        self.needs.iter_mut().for_each(|n| n.ids(m));
+        match &mut self.ret {
+            FnResult::Owned { ty } => ty.ids(m),
+            FnResult::Places { components } => components.iter_mut().for_each(|(_, t)| t.ids(m)),
+        }
+        logical(&mut self.gives, m);
+    }
+}
+
+impl Stmt {
+    /// Every id of the body, types' included.
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        self.map(&mut Every(m));
+    }
+}
+
+impl StructDecl {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        ty_params(&mut self.type_params, m);
+        named(&mut self.fields, m, Ty::ids);
+    }
+}
+
+impl EnumDecl {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        ty_params(&mut self.type_params, m);
+        named(&mut self.variants, m, |ts, m| types(ts, m));
+    }
+}
+
+impl TraitDecl {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        self.interface = m.tm(self.interface);
+        logical(&mut self.indices, m);
+        self.supers.iter_mut().for_each(|b| b.ids(m));
+        named(&mut self.members, m, FnSig::ids);
+    }
+}
+
+impl Impl {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        ty_params(&mut self.type_params, m);
+        logical(&mut self.indices, m);
+        self.ty.ids(m);
+        self.witness = m.tm(self.witness);
+        types(&mut self.args, m);
+        terms(&mut self.trait_indices, m);
+        named(&mut self.assoc_tys, m, Ty::ids);
+    }
+}
+
+impl PermRecord {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        named(&mut self.indices, m, |t, m| *t = m.tm(*t));
+        named(&mut self.values, m, |t, m| *t = m.tm(*t));
+        logical(&mut self.fields, m);
+    }
+}
+
+impl StaticDecl {
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        self.ty.ids(m);
+    }
+}
+
+impl Program {
+    /// Every term and shape id of the program. Its kernel definitions and
+    /// inductives are trees, and hold none.
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        self.structs.iter_mut().for_each(|d| d.ids(m));
+        self.enums.iter_mut().for_each(|d| d.ids(m));
+        self.traits.iter_mut().for_each(|d| d.ids(m));
+        self.impls.iter_mut().for_each(|d| d.ids(m));
+        self.records.iter_mut().for_each(|d| d.ids(m));
+        named(&mut self.fns, m, FnSig::ids);
+        named(&mut self.trusted, m, FnSig::ids);
+        named(&mut self.erased_fns, m, |(sig, body), m| {
+            sig.ids(m);
+            if let Some(b) = body {
+                b.ids(m);
+            }
+        });
+        named(&mut self.bodies, m, Stmt::ids);
+        self.statics.iter_mut().for_each(|d| d.ids(m));
+        self.bound.iter_mut().for_each(|(_, b)| b.ids(m));
+    }
+}
+
+impl BoundDecl {
+    /// Every term and shape id of a bound declaration: a trusted rule's
+    /// signature, a trait's; an inductive is a tree.
+    pub fn ids(&mut self, m: &mut dyn Ids) {
+        match self {
+            BoundDecl::Inductive { .. } => {}
+            BoundDecl::Trusted { sig } => sig.ids(m),
+            BoundDecl::Trait { d } => d.ids(m),
+        }
+    }
+}

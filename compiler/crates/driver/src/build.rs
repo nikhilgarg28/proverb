@@ -141,7 +141,7 @@ fn build(
     toolchain: Option<&Toolchain>,
 ) -> Result<Option<PathBuf>> {
     let program = match &loaded.core {
-        Core::Legacy(program) => program,
+        Core::Legacy(program) => &**program,
         Core::Chapter13(source) => {
             return build_chapter13(source, loaded, options, timings, toolchain);
         }
@@ -279,6 +279,7 @@ fn build_chapter13(
                 &mut joined,
                 &|n| source.checked.contains(n),
                 &proverb_elab::from_typed::FactSearch,
+                source.library_kernel.as_deref(),
             )
         })
         .map_err(|e| {

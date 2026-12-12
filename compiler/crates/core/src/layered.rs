@@ -1,0 +1,615 @@
+//! Lists, maps and sets in two layers: a shared, frozen base and what is
+//! added over it. The standard library's Core program and elaboration's
+//! view of it are made once; a build extends them with its own
+//! declarations, and copying them would cost each build as much as the
+//! library is large. A clone shares the base and copies only what was
+//! added since it was frozen.
+//!
+//! As a value, a layered collection is the one its layers make together:
+//! a list is the base's items then its own; in a map, an entry added over
+//! the base replaces the base's entry for its key, and one removed is
+//! gone. Comparing, printing and serializing see that collection only,
+//! never the layers.
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
+
+/// A map whose entries are a frozen, shared base and those added over it.
+#[derive(Clone)]
+pub struct LayeredMap<K, V> {
+    base: Arc<BTreeMap<K, V>>,
+    own: BTreeMap<K, V>,
+    /// keys of the base that are removed
+    gone: BTreeSet<K>,
+}
+
+impl<K: Ord + Clone, V: Clone> LayeredMap<K, V> {
+    pub fn new() -> Self {
+        LayeredMap {
+            base: Arc::default(),
+            own: BTreeMap::new(),
+            gone: BTreeSet::new(),
+        }
+    }
+
+    /// The same map, every entry in the shared base: clones of it copy
+    /// nothing until an entry is added.
+    pub fn freeze(&mut self) {
+        if self.own.is_empty() && self.gone.is_empty() {
+            return;
+        }
+        let all: BTreeMap<K, V> = self.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        *self = LayeredMap {
+            base: Arc::new(all),
+            own: BTreeMap::new(),
+            gone: BTreeSet::new(),
+        };
+    }
+
+    pub fn get<Q>(&self, k: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        match self.own.get(k) {
+            Some(v) => Some(v),
+            None if self.gone.contains(k) => None,
+            None => self.base.get(k),
+        }
+    }
+
+    pub fn contains_key<Q>(&self, k: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        self.get(k).is_some()
+    }
+
+    /// The entry for `k`, added over the base first if only the base has
+    /// it.
+    pub fn get_mut<Q>(&mut self, k: &Q) -> Option<&mut V>
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        if !self.own.contains_key(k)
+            && !self.gone.contains(k)
+            && let Some((key, v)) = self.base.get_key_value(k)
+        {
+            self.own.insert(key.clone(), v.clone());
+        }
+        self.own.get_mut(k)
+    }
+
+    pub fn insert(&mut self, k: K, v: V) -> Option<V> {
+        let before = self.get(&k).cloned();
+        self.gone.remove(&k);
+        self.own.insert(k, v);
+        before
+    }
+
+    pub fn remove<Q>(&mut self, k: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        let before = self.get(k).cloned();
+        self.own.remove(k);
+        if let Some((key, _)) = self.base.get_key_value(k) {
+            self.gone.insert(key.clone());
+        }
+        before
+    }
+
+    /// Keep only the entries `keep` holds of.
+    pub fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool) {
+        let dropped: Vec<K> = self
+            .iter()
+            .filter(|(k, v)| !keep(k, v))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in dropped {
+            self.remove(&k);
+        }
+    }
+
+    /// Every value, to change: the base's entries are copied over it
+    /// first, so this costs as much as the whole map.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        if !self.base.is_empty() {
+            let all: BTreeMap<K, V> = self.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            *self = LayeredMap {
+                base: Arc::default(),
+                own: all,
+                gone: BTreeSet::new(),
+            };
+        }
+        self.own.values_mut()
+    }
+
+    /// The entries in the order of their keys.
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        Merged {
+            base: self.base.iter().peekable(),
+            own: self.own.iter().peekable(),
+        }
+        .filter(|(k, _)| !self.gone.contains(*k))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.iter().map(|(k, _)| k)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.iter().map(|(_, v)| v)
+    }
+
+    pub fn len(&self) -> usize {
+        self.iter().count()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+}
+
+impl<K: Ord + Clone, V: Clone> Default for LayeredMap<K, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K: Ord + Clone, V: Clone> Extend<(K, V)> for LayeredMap<K, V> {
+    fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, entries: I) {
+        for (k, v) in entries {
+            self.insert(k, v);
+        }
+    }
+}
+
+impl<K: Ord + Clone, V: Clone> FromIterator<(K, V)> for LayeredMap<K, V> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
+        let mut m = Self::new();
+        m.extend(entries);
+        m
+    }
+}
+
+impl<'a, K: Ord + Clone, V: Clone> IntoIterator for &'a LayeredMap<K, V> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = Box<dyn Iterator<Item = (&'a K, &'a V)> + 'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
+}
+
+/// Two maps' entries in key order; of two entries with one key, the
+/// second map's.
+struct Merged<'a, K, V, A: Iterator<Item = (&'a K, &'a V)>, B: Iterator<Item = (&'a K, &'a V)>>
+where
+    K: 'a,
+    V: 'a,
+{
+    base: std::iter::Peekable<A>,
+    own: std::iter::Peekable<B>,
+}
+
+impl<'a, K: Ord, V, A, B> Iterator for Merged<'a, K, V, A, B>
+where
+    A: Iterator<Item = (&'a K, &'a V)>,
+    B: Iterator<Item = (&'a K, &'a V)>,
+{
+    type Item = (&'a K, &'a V);
+    fn next(&mut self) -> Option<Self::Item> {
+        match (self.base.peek(), self.own.peek()) {
+            (Some((a, _)), Some((b, _))) => match a.cmp(b) {
+                std::cmp::Ordering::Less => self.base.next(),
+                std::cmp::Ordering::Greater => self.own.next(),
+                std::cmp::Ordering::Equal => {
+                    self.base.next();
+                    self.own.next()
+                }
+            },
+            (Some(_), None) => self.base.next(),
+            (None, _) => self.own.next(),
+        }
+    }
+}
+
+impl<K: Ord + Clone + Borrow<Q>, V: Clone, Q: Ord + ?Sized> std::ops::Index<&Q>
+    for LayeredMap<K, V>
+{
+    type Output = V;
+    fn index(&self, k: &Q) -> &V {
+        self.get(k).expect("no entry for the key")
+    }
+}
+
+impl<K: Ord + Clone, V: Clone + PartialEq> PartialEq for LayeredMap<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl<K: Ord + Clone, V: Clone + Eq> Eq for LayeredMap<K, V> {}
+
+impl<K: Ord + Clone + fmt::Debug, V: Clone + fmt::Debug> fmt::Debug for LayeredMap<K, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
+
+impl<K: Ord + Clone + Serialize, V: Clone + Serialize> Serialize for LayeredMap<K, V> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = s.serialize_map(Some(self.len()))?;
+        for (k, v) in self.iter() {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de, K, V> Deserialize<'de> for LayeredMap<K, V>
+where
+    K: Ord + Clone + Deserialize<'de>,
+    V: Clone + Deserialize<'de>,
+{
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let all = BTreeMap::deserialize(d)?;
+        Ok(LayeredMap {
+            base: Arc::new(all),
+            own: BTreeMap::new(),
+            gone: BTreeSet::new(),
+        })
+    }
+}
+
+/// A set whose members are a frozen, shared base and those added over it.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct LayeredSet<K: Ord + Clone>(LayeredMap<K, ()>);
+
+impl<K: Ord + Clone> LayeredSet<K> {
+    pub fn new() -> Self {
+        LayeredSet(LayeredMap::new())
+    }
+
+    pub fn freeze(&mut self) {
+        self.0.freeze()
+    }
+
+    pub fn contains<Q>(&self, k: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        self.0.contains_key(k)
+    }
+
+    /// Whether `k` was not a member.
+    pub fn insert(&mut self, k: K) -> bool {
+        self.0.insert(k, ()).is_none()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &K> {
+        self.0.keys()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<K: Ord + Clone> Extend<K> for LayeredSet<K> {
+    fn extend<I: IntoIterator<Item = K>>(&mut self, members: I) {
+        for k in members {
+            self.insert(k);
+        }
+    }
+}
+
+impl<K: Ord + Clone> FromIterator<K> for LayeredSet<K> {
+    fn from_iter<I: IntoIterator<Item = K>>(members: I) -> Self {
+        let mut s = Self::new();
+        s.extend(members);
+        s
+    }
+}
+
+impl<K: Ord + Clone + fmt::Debug> fmt::Debug for LayeredSet<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.iter()).finish()
+    }
+}
+
+impl<K: Ord + Clone + Serialize> Serialize for LayeredSet<K> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = s.serialize_seq(Some(self.len()))?;
+        for k in self.iter() {
+            seq.serialize_element(k)?;
+        }
+        seq.end()
+    }
+}
+
+impl<'de, K: Ord + Clone + Deserialize<'de>> Deserialize<'de> for LayeredSet<K> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let all = BTreeSet::<K>::deserialize(d)?;
+        Ok(LayeredSet(LayeredMap {
+            base: Arc::new(all.into_iter().map(|k| (k, ())).collect()),
+            own: BTreeMap::new(),
+            gone: BTreeSet::new(),
+        }))
+    }
+}
+
+/// A list whose items are a frozen, shared base and those added after it.
+#[derive(Clone)]
+pub struct LayeredVec<T> {
+    base: Arc<Vec<T>>,
+    own: Vec<T>,
+}
+
+impl<T: Clone> LayeredVec<T> {
+    pub fn new() -> Self {
+        LayeredVec {
+            base: Arc::default(),
+            own: Vec::new(),
+        }
+    }
+
+    /// The same list, every item in the shared base.
+    pub fn freeze(&mut self) {
+        if self.own.is_empty() {
+            return;
+        }
+        let all: Vec<T> = self.iter().cloned().collect();
+        *self = LayeredVec {
+            base: Arc::new(all),
+            own: Vec::new(),
+        };
+    }
+
+    /// `first`'s items, then this list's own: shared, not copied, when
+    /// `first` is frozen and this list has no base of its own.
+    pub fn after(self, first: &LayeredVec<T>) -> LayeredVec<T> {
+        if first.own.is_empty() && self.base.is_empty() {
+            return LayeredVec {
+                base: first.base.clone(),
+                own: self.own,
+            };
+        }
+        first.iter().cloned().chain(self).collect()
+    }
+
+    /// Every item in one layer of its own, to change in place: costs as
+    /// much as the whole list.
+    pub fn make_mut(&mut self) -> &mut Vec<T> {
+        if !self.base.is_empty() {
+            let mut all: Vec<T> = self.base.iter().cloned().collect();
+            all.append(&mut self.own);
+            *self = LayeredVec {
+                base: Arc::default(),
+                own: all,
+            };
+        }
+        &mut self.own
+    }
+
+    pub fn iter(&self) -> std::iter::Chain<std::slice::Iter<'_, T>, std::slice::Iter<'_, T>> {
+        self.base.iter().chain(self.own.iter())
+    }
+
+    /// The first item `which` holds of, to change: only an item of the
+    /// base is copied, with the rest of the base.
+    pub fn find_mut(&mut self, mut which: impl FnMut(&T) -> bool) -> Option<&mut T> {
+        if let Some(i) = self.own.iter().position(&mut which)
+            && !self.base.iter().any(&mut which)
+        {
+            return Some(&mut self.own[i]);
+        }
+        self.make_mut().iter_mut().find(|x| which(x))
+    }
+
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        self.make_mut().iter_mut()
+    }
+
+    pub fn len(&self) -> usize {
+        self.base.len() + self.own.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.base.is_empty() && self.own.is_empty()
+    }
+
+    pub fn get(&self, i: usize) -> Option<&T> {
+        match i.checked_sub(self.base.len()) {
+            None => self.base.get(i),
+            Some(j) => self.own.get(j),
+        }
+    }
+
+    pub fn first(&self) -> Option<&T> {
+        self.get(0)
+    }
+
+    pub fn last(&self) -> Option<&T> {
+        self.own.last().or_else(|| self.base.last())
+    }
+
+    pub fn push(&mut self, item: T) {
+        self.own.push(item)
+    }
+
+    pub fn clear(&mut self) {
+        *self = LayeredVec::new();
+    }
+
+    /// Keep only the items `keep` holds of; the base stays shared when it
+    /// keeps all of its own.
+    pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        if self.base.iter().all(&mut keep) {
+            self.own.retain(keep);
+        } else {
+            self.make_mut().retain(keep);
+        }
+    }
+
+    pub fn to_vec(&self) -> Vec<T> {
+        self.iter().cloned().collect()
+    }
+}
+
+impl<T: Clone> Default for LayeredVec<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: Clone> From<Vec<T>> for LayeredVec<T> {
+    fn from(own: Vec<T>) -> Self {
+        LayeredVec {
+            base: Arc::default(),
+            own,
+        }
+    }
+}
+
+impl<T: Clone> std::ops::Index<usize> for LayeredVec<T> {
+    type Output = T;
+    fn index(&self, i: usize) -> &T {
+        self.get(i).expect("an index past the end of the list")
+    }
+}
+
+impl<T: Clone> std::ops::IndexMut<usize> for LayeredVec<T> {
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        &mut self.make_mut()[i]
+    }
+}
+
+impl<T: Clone> Extend<T> for LayeredVec<T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, items: I) {
+        self.own.extend(items)
+    }
+}
+
+impl<T: Clone> FromIterator<T> for LayeredVec<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
+        Vec::from_iter(items).into()
+    }
+}
+
+impl<T: Clone> IntoIterator for LayeredVec<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+    fn into_iter(mut self) -> Self::IntoIter {
+        std::mem::take(self.make_mut()).into_iter()
+    }
+}
+
+impl<'a, T: Clone> IntoIterator for &'a LayeredVec<T> {
+    type Item = &'a T;
+    type IntoIter = std::iter::Chain<std::slice::Iter<'a, T>, std::slice::Iter<'a, T>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a, T: Clone> IntoIterator for &'a mut LayeredVec<T> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl<T: Clone + PartialEq> PartialEq for LayeredVec<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl<T: Clone + Eq> Eq for LayeredVec<T> {}
+
+impl<T: Clone + fmt::Debug> fmt::Debug for LayeredVec<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<T: Clone + Serialize> Serialize for LayeredVec<T> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let mut seq = s.serialize_seq(Some(self.len()))?;
+        for x in self.iter() {
+            seq.serialize_element(x)?;
+        }
+        seq.end()
+    }
+}
+
+impl<'de, T: Clone + Deserialize<'de>> Deserialize<'de> for LayeredVec<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Vec::deserialize(d)?.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Layers make one map: added entries replace the base's, removed ones
+    /// are gone, and order is by key.
+    #[test]
+    fn layers_read_as_one_map() {
+        let mut m: LayeredMap<u32, &str> = [(1, "a"), (3, "c"), (5, "e")].into_iter().collect();
+        m.freeze();
+        let shared = m.clone();
+        m.insert(2, "b");
+        m.insert(3, "C");
+        assert_eq!(m.remove(&5), Some("e"));
+        *m.get_mut(&1).unwrap() = "A";
+        let all: Vec<_> = m.iter().map(|(k, v)| (*k, *v)).collect();
+        assert_eq!(all, [(1, "A"), (2, "b"), (3, "C")]);
+        assert_eq!(m.len(), 3);
+        assert!(!m.contains_key(&5));
+        // the clone taken before is unchanged
+        let before: Vec<_> = shared.iter().map(|(k, v)| (*k, *v)).collect();
+        assert_eq!(before, [(1, "a"), (3, "c"), (5, "e")]);
+        // equal to the same map built in one layer
+        let flat: LayeredMap<u32, &str> = [(1, "A"), (2, "b"), (3, "C")].into_iter().collect();
+        assert_eq!(m, flat);
+        m.insert(5, "E");
+        assert_eq!(m.get(&5), Some(&"E"));
+    }
+
+    /// A list after a frozen one shares it; changing an item copies.
+    #[test]
+    fn a_list_after_a_frozen_one_shares_it() {
+        let mut first: LayeredVec<u32> = vec![1, 2].into();
+        first.freeze();
+        let mut l: LayeredVec<u32> = vec![3].into();
+        l = l.after(&first);
+        assert!(Arc::ptr_eq(&l.base, &first.base));
+        assert_eq!(l.to_vec(), [1, 2, 3]);
+        assert_eq!((l[0], l[2], l.len()), (1, 3, 3));
+        l.retain(|x| *x != 3);
+        assert!(Arc::ptr_eq(&l.base, &first.base));
+        l.retain(|x| *x != 1);
+        assert_eq!(l.to_vec(), [2]);
+        l[0] = 7;
+        assert_eq!(first.to_vec(), [1, 2]);
+        assert_eq!(l, vec![7].into());
+    }
+}

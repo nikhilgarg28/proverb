@@ -205,6 +205,12 @@ struct Kernel {
     // still needs one more binder than can be represented by an index.
     required_binders: Vec<u64>,
     definitions: HashMap<String, Admitted>,
+    /// The definitions of a library checked when it was built
+    /// ([`Kernel::admit_checked`]): admitted by name, and read in (their
+    /// terms taken into `definitions`) only when first used, since a
+    /// program uses few of a library's definitions. Reading in changes no
+    /// judgement: a checked definition is never checked again.
+    checked_defs: HashMap<String, Arc<Definition>>,
     /// Admitted inductive types (RFC 0031): each type's declaration and
     /// type, and each constructor's type and index.
     inductives: HashMap<String, inductive::Admitted>,
@@ -246,6 +252,11 @@ impl Kernel {
         }
         let ok = |i: &Id| i.0 < nodes;
         let ok_opt = |i: &Option<Id>| i.is_none_or(|i| i.0 < nodes);
+        // a checked definition read in past what is kept is read in again
+        // when next used
+        let checked_defs = &self.checked_defs;
+        self.definitions
+            .retain(|name, d| ok(&d.ty) && ok(&d.value) || !checked_defs.contains_key(name));
         for (name, d) in &self.definitions {
             assert!(
                 ok(&d.ty) && ok(&d.value),
@@ -412,6 +423,12 @@ impl Kernel {
     /// Fill the tables of `i`, whose head is `n` and whose parts the kernel
     /// has taken in.
     fn fill(&mut self, i: Id, n: &Node) {
+        if let Node::Constant(name, _) = n {
+            // whether it is contextual depends on its definition's value;
+            // a checked library read in fails only if its build was wrong,
+            // and the constant is then unknown where it is used
+            let _ = self.read_in(name);
+        }
         let binders = |id: Id| self.binders(id);
         let required = match &n {
             Node::Bound(index) => u64::from(*index) + 1,
@@ -455,7 +472,7 @@ impl Kernel {
             if arity != levels {
                 return Err(format!("wrong universe arity for {name}"));
             }
-        } else if self.definitions.contains_key(name) {
+        } else if self.definitions.contains_key(name) || self.checked_defs.contains_key(name) {
             if levels != 0 {
                 return Err(format!(
                     "ordinary definition {name} has no universe parameters"
@@ -767,11 +784,13 @@ impl Kernel {
                     _ => None,
                 },
                 Node::Constant(n, _) if n == "Nat.zero" => Some(self.mk_nat(BigUint::zero())),
-                Node::Constant(n, _) => self
-                    .definitions
-                    .get(n.as_str())
-                    .filter(|d| !d.opaque && !self.preserve_definitions)
-                    .map(|d| d.value),
+                Node::Constant(n, _) => {
+                    self.read_in(&n)?;
+                    self.definitions
+                        .get(n.as_str())
+                        .filter(|d| !d.opaque && !self.preserve_definitions)
+                        .map(|d| d.value)
+                }
                 Node::App(..) if !self.unfold_quotients => {
                     match self.native_quotient(context, value)? {
                         Some(v) => Some(v),
@@ -1192,6 +1211,7 @@ impl Kernel {
                 self.shift(ty, i.checked_add(1).ok_or("binder index overflow")?, 0)?
             }
             Node::Constant(n, us) => {
+                self.read_in(&n)?;
                 if let Some(d) = self.definitions.get(n.as_str()) {
                     d.ty
                 } else if let Some(ty) = self.inductive_constant_type(&n, &self.levels(us))? {
@@ -1439,13 +1459,26 @@ impl Kernel {
     /// (`proverb std build`): its type and value are taken as checked
     /// then, so only read in. A proof's value is not stored: the library
     /// keeps the statement, opaque, so nothing unfolds it.
-    fn admit_checked(&mut self, d: &Definition) -> Result<()> {
+    fn admit_checked(&mut self, d: Arc<Definition>) -> Result<()> {
         if self.definitions.contains_key(&d.name)
+            || self.checked_defs.contains_key(&d.name)
             || prelude::arity(&d.name).is_some()
             || self.inductive_of(&d.name).is_some()
         {
             return Err(format!("duplicate logical definition {}", d.name));
         }
+        self.checked_defs.insert(d.name.clone(), d);
+        Ok(())
+    }
+    /// Read in the checked definition `name` if it is one and is not read
+    /// in yet ([`Kernel::checked_defs`]).
+    fn read_in(&mut self, name: &str) -> Result<()> {
+        if self.definitions.contains_key(name) {
+            return Ok(());
+        }
+        let Some(d) = self.checked_defs.get(name).cloned() else {
+            return Ok(());
+        };
         let ty = self.input(&d.r#type)?;
         let value = self.input(&d.value)?;
         self.definitions.insert(
@@ -1462,6 +1495,7 @@ impl Kernel {
 
     fn admit(&mut self, d: &Definition) -> Result<()> {
         if self.definitions.contains_key(&d.name)
+            || self.checked_defs.contains_key(&d.name)
             || prelude::arity(&d.name).is_some()
             || self.inductive_of(&d.name).is_some()
         {
@@ -1502,7 +1536,7 @@ impl Kernel {
 /// but the declarations and their bodies cannot be replaced after admission.
 pub struct CheckedLogicEnv {
     inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Definition>>,
+    definitions: Arc<Vec<Arc<Definition>>>,
     reserved: Arc<Vec<String>>,
     kernel: Kernel,
     /// A checked telescope kept between calls ([`Self::set_telescope`]):
@@ -1516,7 +1550,7 @@ pub struct CheckedLogicEnv {
 /// of the caller's original request.
 pub struct CheckedTerm {
     inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Definition>>,
+    definitions: Arc<Vec<Arc<Definition>>>,
     reserved: Arc<Vec<String>>,
     term: Term,
     ty: Term,
@@ -1533,7 +1567,7 @@ impl CheckedTerm {
     pub fn request(&self) -> Request {
         Request {
             inductives: self.inductives.to_vec(),
-            definitions: self.definitions.to_vec(),
+            definitions: self.definitions.iter().map(|d| (**d).clone()).collect(),
             reserved: self.reserved.to_vec(),
             term: self.term.clone(),
             r#type: self.ty.clone(),
@@ -1626,21 +1660,22 @@ impl CheckedLogicEnv {
         }
         env.kernel.lineage = env.kernel.store.lineage();
         env.inductives = Arc::new(inductives.to_vec());
-        env.definitions = Arc::new(definitions);
+        env.definitions = Arc::new(definitions.into_iter().map(Arc::new).collect());
         Ok(env)
     }
     /// An environment admitted in `st`, a store the caller keeps: the
     /// environment is then used in `st` or a store over it
     /// ([`Self::with_store`]).
-    pub fn with_inductives_in(
+    pub fn with_inductives_in<'a>(
         st: &mut Store,
-        inductives: &[Inductive],
+        inductives: impl IntoIterator<Item = &'a Inductive>,
         definitions: Vec<Definition>,
     ) -> Result<Self> {
+        let inductives: Vec<Inductive> = inductives.into_iter().cloned().collect();
         let mut kernel = Kernel::default();
         std::mem::swap(&mut kernel.store, st);
         let admitted = (|| {
-            for i in inductives {
+            for i in &inductives {
                 kernel.admit_inductive(i)?;
             }
             for d in &definitions {
@@ -1652,8 +1687,8 @@ impl CheckedLogicEnv {
         std::mem::swap(&mut kernel.store, st);
         admitted?;
         Ok(Self {
-            inductives: Arc::new(inductives.to_vec()),
-            definitions: Arc::new(definitions),
+            inductives: Arc::new(inductives),
+            definitions: Arc::new(definitions.into_iter().map(Arc::new).collect()),
             reserved: Arc::default(),
             kernel,
             telescope: Context::default(),
@@ -1665,6 +1700,52 @@ impl CheckedLogicEnv {
     pub fn reserve(&mut self, names: &[String]) {
         Arc::make_mut(&mut self.reserved).extend(names.iter().cloned());
         self.kernel.reserved.extend(names.iter().cloned());
+    }
+    /// A copy of this environment to extend on its own: its declarations,
+    /// tables and caches, with no store of its own. An environment
+    /// admitted once (a library's) is forked by each use, which admits its
+    /// own declarations after it; nothing a fork admits reaches another.
+    /// The environment must not be in [`Self::with_store`].
+    pub fn fork(&self) -> Self {
+        let k = &self.kernel;
+        Self {
+            inductives: self.inductives.clone(),
+            definitions: self.definitions.clone(),
+            reserved: self.reserved.clone(),
+            kernel: Kernel {
+                store: Store::default(),
+                names: k.names.clone(),
+                numerals: k.numerals.clone(),
+                contextual: k.contextual.clone(),
+                required_binders: k.required_binders.clone(),
+                definitions: k.definitions.clone(),
+                checked_defs: k.checked_defs.clone(),
+                inductives: k.inductives.clone(),
+                inductive_types: k.inductive_types.clone(),
+                ctor_of: k.ctor_of.clone(),
+                primitive_types: k.primitive_types.clone(),
+                contexts: k.contexts.clone(),
+                inferred: k.inferred.clone(),
+                normalized: k.normalized.clone(),
+                comparison_normalized: k.comparison_normalized.clone(),
+                preserve_definitions: k.preserve_definitions,
+                unfold_quotients: k.unfold_quotients,
+                shifted: k.shifted.clone(),
+                substituted: k.substituted.clone(),
+                lineage: k.lineage.clone(),
+                next_context: k.next_context,
+                reserved: k.reserved.clone(),
+            },
+            telescope: Context::default(),
+        }
+    }
+    /// Admit one more inductive type (RFC 0031) after what is admitted. An
+    /// error leaves the environment not to be used again.
+    pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
+        self.own();
+        self.kernel.admit_inductive(&inductive)?;
+        Arc::make_mut(&mut self.inductives).push(inductive);
+        Ok(())
     }
     /// Consume this environment and admit one more definition without
     /// rechecking the unchanged prefix. Existing certificates keep their
@@ -1678,14 +1759,15 @@ impl CheckedLogicEnv {
     pub fn admit(&mut self, definition: Definition) -> Result<()> {
         self.own();
         self.kernel.admit(&definition)?;
-        Arc::make_mut(&mut self.definitions).push(definition);
+        Arc::make_mut(&mut self.definitions).push(Arc::new(definition));
         Ok(())
     }
     /// Admit a definition of a library checked when it was built, without
     /// checking it again: trusted, as the library's build checked it.
     pub fn admit_checked(&mut self, definition: Definition) -> Result<()> {
         self.own();
-        self.kernel.admit_checked(&definition)?;
+        let definition = Arc::new(definition);
+        self.kernel.admit_checked(definition.clone())?;
         Arc::make_mut(&mut self.definitions).push(definition);
         Ok(())
     }
@@ -2001,6 +2083,20 @@ impl CheckedLogicEnv {
         self.in_telescope(&[], |k, c| whnf_opaque(k, c, term))
     }
 
+    /// `term`, an application of the definition `name`, with `name`
+    /// unfolded once and the head then reduced as
+    /// [`Self::whnf_opaque_here`] does.
+    pub fn whnf_unfolding_here(&mut self, term: &Term, name: &str) -> Result<Term> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            let value = match k.definitions.get(name) {
+                Some(a) if !a.opaque => k.output(a.value),
+                _ => return Err(format!("`{name}` is not a definition to unfold")),
+            };
+            whnf_opaque(k, c, &with_head(term, name, value)?)
+        })
+    }
+
     /// [`Self::check_in_context`] under a telescope with `let` entries:
     /// each entry a type and, for a defined variable, its value.
     pub fn check_under(
@@ -2145,6 +2241,19 @@ fn first_equal(
         }
     }
     Ok(None)
+}
+
+/// `term`, an application spine of the constant `name`, with that head
+/// replaced by `value`.
+fn with_head(term: &Term, name: &str, value: Term) -> Result<Term> {
+    match term {
+        Term::Constant { name: n, .. } if n == name => Ok(value),
+        Term::App { r#fn, arg } => Ok(Term::App {
+            r#fn: Box::new(with_head(r#fn, name, value)?),
+            arg: arg.clone(),
+        }),
+        _ => Err(format!("not an application of `{name}`")),
+    }
 }
 
 /// The head normal form of an open term, unfolding no named definition.
