@@ -907,6 +907,12 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     if !wheres.is_empty() {
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
     }
+    if let t::DeclKind::Fn(f) = &d.kind
+        && !f.logical_results.is_empty()
+    {
+        // Core's signatures have no logical results beside `gives` yet.
+        return unsupported(d.node, "a function with logical results");
+    }
     match &d.kind {
         // a trusted std rule bound to the prelude's by language item: its
         // signature as written, for Core to check (`core.check.bound`)
