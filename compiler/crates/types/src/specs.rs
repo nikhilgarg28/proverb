@@ -458,7 +458,8 @@ impl<'a, 'r> Compare<'a, 'r> {
                 return Some("a parameter's type or mode differs");
             }
         }
-        if own.ret_mode != spec.ret_mode || own.ret != spec.ret {
+        if own.ret_mode != spec.ret_mode || own.ret_places != spec.ret_places || own.ret != spec.ret
+        {
             return Some("the results differ");
         }
         let own_decl = self.reader.tree(own.file).node(own.node);

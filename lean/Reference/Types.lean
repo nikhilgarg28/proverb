@@ -399,6 +399,9 @@ structure FnSig where
   params : Array Param
   ret : Ty
   retMode : Mode
+  /-- the mode of each component of a result that is a tuple of places
+  (`fn.accessor.one`); empty for any other result -/
+  retPlaces : List Mode := []
   logic : Bool
   /-- the type of the `impl` block it is in -/
   owner : Option Ty
@@ -1563,8 +1566,16 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
         let (m, ty) := modeTy w sc t
         params := params.push { name := f.text tok, decl := tok, mode := m, ty, mutable := f.has p "Mut" }
-  let (retMode, ret) := match f.child n "Ret" with
-    | none => (Mode.val, unit)
+  -- a tuple whose every component is a place is a tuple of places
+  -- (`fn.accessor.one`): each component keeps its own mode, and the
+  -- result is borrowed `&mut` only when every component is
+  let places (values : List (Mode × Ty)) : Mode × Ty × List Mode :=
+    let modes := values.map Prod.fst
+    if values.length > 1 && modes.all (· != .val) then
+      (if modes.all (· == .mut) then .mut else .shr, .tuple (values.map Prod.snd), modes)
+    else (.val, .tuple (values.map Prod.snd), [])
+  let (retMode, ret, retPlaces) := match f.child n "Ret" with
+    | none => (Mode.val, unit, [])
     | some r => match f.child r "NamedRet" with
       | some nr =>
         let parts := (f.nodes nr).filterMap fun p =>
@@ -1573,13 +1584,17 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
           let (mode, ty) := modeTy w sc t
           (mode, ty)
         match values with
-        | [value] => value
-        | _ => (.val, .tuple (values.map Prod.snd))
+        | [(m, t)] => (m, t, [])
+        | _ => places values
       | none => match (f.nodes r)[0]? with
-        | some t => modeTy w sc t
-        | none => (.val, unit)
+        | some t =>
+          let parts := (f.nodes t).toList
+          if f.kind t == "TupleType" && parts.length > 1 && parts.all (f.kind · == "RefType") then
+            places (parts.map (modeTy w sc ·))
+          else let (m, ty) := modeTy w sc t; (m, ty, [])
+        | none => (.val, unit, [])
   let name := (f.child n "Ident").map f.text |>.getD ""
-  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode,
+  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
            logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc,
            equalities := declarationEqualities w sc n }
 
