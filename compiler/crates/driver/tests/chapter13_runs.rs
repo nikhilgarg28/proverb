@@ -119,3 +119,40 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
     }
     Some(failures)
 }
+
+/// A single file is a package of the organized layout, so it builds
+/// against the library as that layout names it (`std::range::Range`, not
+/// the loose `std::ops::Range`): a range loop in one file runs.
+#[test]
+fn a_single_file_runs_a_range_loop() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-single-file");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("count.prvb"),
+        "fn main() -> u32 {\n    let mut last: u32 = 0u32;\n    for i in 0u32..8u32 {\n        last = i;\n    }\n    last\n}\n",
+    )
+    .unwrap();
+    for (backend, profile) in [("c", "dev"), ("cranelift", "release")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_proverb"))
+            .current_dir(&dir)
+            .env("PROVERB_CACHE_DIR", dir.join("cache"))
+            .args([
+                "run",
+                "--profile",
+                profile,
+                "--chapter13",
+                "--backend",
+                backend,
+                "count.prvb",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(7),
+            "{backend} {profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

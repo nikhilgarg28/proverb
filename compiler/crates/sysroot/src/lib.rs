@@ -17,6 +17,12 @@
 //! rebuild that leaves those crates alone (code generation, the driver)
 //! keeps it.
 //!
+//! The library's item paths depend on how its modules are laid out, so
+//! there is one library per [`Layout`]: a package with a manifest (or a
+//! single source file) reads std's organized module tree, one without reads
+//! its files as the legacy layout does, and each build links the library of
+//! the layout it resolved with.
+//!
 //! The libraries live in one directory: `PROVERB_SYSROOT` if set, else
 //! `proverb-sysroot` beside the running executable. A test executable
 //! (in `deps/`) uses the one beside the compiler of the same profile, so
@@ -40,7 +46,31 @@ pub const STAMP: [u8; 32] = include!(concat!(env!("OUT_DIR"), "/stamp.rs"));
 /// library coverage list of their own.
 pub const WIDTHS: [u32; 1] = [64];
 
-/// The checked standard library for one pointer width.
+/// How a build lays out the standard library's modules, which decides the
+/// library's item paths (`std::range::Range` or `std::ops::Range`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Layout {
+    /// Packages without a manifest: each file of `std/` is a module by its
+    /// path (`proverb_resolve::with_std_for_target`).
+    Loose,
+    /// Packages with a manifest, single source files included: std's own
+    /// module tree (`proverb_resolve::organized_standard`).
+    Organized,
+}
+
+impl Layout {
+    pub const ALL: [Layout; 2] = [Layout::Loose, Layout::Organized];
+
+    /// The stored file's name for pointer width `width`.
+    fn file_name(self, width: u32) -> String {
+        match self {
+            Layout::Loose => format!("std-{width}.core"),
+            Layout::Organized => format!("std-{width}-organized.core"),
+        }
+    }
+}
+
+/// The checked standard library for one pointer width and layout.
 pub struct Library {
     /// The store of the library's own terms, over the prelude's, sealed:
     /// what is stored.
@@ -181,44 +211,55 @@ pub fn dir() -> Option<PathBuf> {
     Some(beside.join("proverb-sysroot"))
 }
 
-fn file(dir: &Path, width: u32) -> PathBuf {
-    dir.join(format!("std-{width}.core"))
+fn file(dir: &Path, width: u32, layout: Layout) -> PathBuf {
+    dir.join(layout.file_name(width))
 }
 
-/// The library for pointers of `width` bits: the one stored under
+/// The library for pointers of `width` bits laid out as `layout`: the one
+/// stored under
 /// [`STAMP`], made and stored first if there is none. Loaded once per
 /// process. If it cannot be stored (a read-only toolchain directory), it
 /// is made and used anyway, and `warn` is told why.
-pub fn ensure(width: u32, warn: &mut dyn FnMut(String)) -> Result<Arc<Library>, String> {
-    static LOADED: OnceLock<Mutex<BTreeMap<u32, Arc<Library>>>> = OnceLock::new();
+pub fn ensure(
+    width: u32,
+    layout: Layout,
+    warn: &mut dyn FnMut(String),
+) -> Result<Arc<Library>, String> {
+    type Loaded = BTreeMap<(u32, Layout), Arc<Library>>;
+    static LOADED: OnceLock<Mutex<Loaded>> = OnceLock::new();
     let loaded = LOADED.get_or_init(Default::default);
-    // one width at a time: two threads never make the same library
+    // one library at a time: two threads never make the same library
     let mut loaded = loaded.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(library) = loaded.get(&width) {
+    if let Some(library) = loaded.get(&(width, layout)) {
         return Ok(library.clone());
     }
     let dir = dir().ok_or("the toolchain directory cannot be found")?;
-    let library = Arc::new(load_or_make(&dir, width, warn)?);
-    loaded.insert(width, library.clone());
+    let library = Arc::new(load_or_make(&dir, width, layout, warn)?);
+    loaded.insert((width, layout), library.clone());
     Ok(library)
 }
 
-fn load_or_make(dir: &Path, width: u32, warn: &mut dyn FnMut(String)) -> Result<Library, String> {
-    let path = file(dir, width);
+fn load_or_make(
+    dir: &Path,
+    width: u32,
+    layout: Layout,
+    warn: &mut dyn FnMut(String),
+) -> Result<Library, String> {
+    let path = file(dir, width, layout);
     if let Some(library) = load(&path, width) {
         return Ok(library);
     }
     // Another process may be making it: wait for it rather than make it
     // twice. Without a lock (no directory) every process makes its own.
     let lock = std::fs::create_dir_all(dir)
-        .and_then(|()| File::create(dir.join(format!("std-{width}.lock"))))
+        .and_then(|()| File::create(path.with_extension("lock")))
         .and_then(|f| f.lock().map(|()| f));
     if lock.is_ok()
         && let Some(library) = load(&path, width)
     {
         return Ok(library);
     }
-    let library = make(width)?;
+    let library = make(width, layout)?;
     if let Err(e) = store(&path, &library, width) {
         warn(format!(
             "the standard library is checked but cannot be stored at {}: {e}",
@@ -229,22 +270,58 @@ fn load_or_make(dir: &Path, width: u32, warn: &mut dyn FnMut(String)) -> Result<
     Ok(library)
 }
 
-/// Elaborate and check the standard library this compiler carries.
-pub fn make(width: u32) -> Result<Library, String> {
+/// Elaborate and check the standard library this compiler carries, laid
+/// out as `layout`.
+pub fn make(width: u32, layout: Layout) -> Result<Library, String> {
     if !WIDTHS.contains(&width) {
         return Err(format!(
             "the standard library is not yet available for {width}-bit targets"
         ));
     }
-    let (st, program, env) = made(width)?;
+    let (st, program, env) = made(width, layout)?;
     Ok(Library::kept(&st, program, env))
 }
 
 /// The library's program and view, and the store elaborating and checking
 /// them made their terms in.
-fn made(width: u32) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
-    let resolved =
-        proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+fn made(
+    width: u32,
+    layout: Layout,
+) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
+    let target = proverb_target::Target {
+        pointer_width: proverb_target::PointerWidth::from_bits(width)
+            .ok_or_else(|| format!("no {width}-bit target"))?,
+        ..proverb_target::Target::host()
+    };
+    // The library resolved as a build of that layout resolves it: beside
+    // one package, since only a world with a package beside the library
+    // names the library's declarations for elaboration.
+    const BESIDE: &str = "fn main() {}";
+    let resolved = match layout {
+        Layout::Loose => {
+            let prefix = proverb_resolve::StdPrefix::new(target, 0);
+            let sources = proverb_resolve::PackageSource::from_example(BESIDE);
+            let parsed = proverb_resolve::parse_all(&sources, 0);
+            proverb_resolve::resolve_beside(&prefix, sources, parsed, 0)
+        }
+        Layout::Organized => {
+            let prefix = proverb_resolve::StdPrefix::organized(target, 0);
+            let script = proverb_resolve::organization::read_embedded_script(
+                "example",
+                BESIDE,
+                &Default::default(),
+            )
+            .map_err(|e| format!("the package beside the library: {e}"))?;
+            proverb_resolve::resolve_organized_beside(
+                &prefix,
+                vec![script.source],
+                script.parsed,
+                script.modules.into_iter().map(Some).collect(),
+                vec![proverb_resolve::CrateEdges::default()],
+                0,
+            )
+        }
+    };
     let checked = proverb_types::check_with_locals(&resolved, 1);
     if resolved.errors() > 0 || checked.errors() > 0 {
         return Err("the standard library does not resolve and type check".into());
@@ -277,11 +354,11 @@ impl Library {
 
 /// Make the library and store it under this compiler's stamp, replacing
 /// any stored one.
-pub fn rebuild(width: u32) -> Result<(PathBuf, u64), String> {
+pub fn rebuild(width: u32, layout: Layout) -> Result<(PathBuf, u64), String> {
     let dir = dir().ok_or("the toolchain directory cannot be found")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let library = make(width)?;
-    let path = file(&dir, width);
+    let library = make(width, layout)?;
+    let path = file(&dir, width, layout);
     let size = store(&path, &library, width).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((path, size))
 }
@@ -369,7 +446,7 @@ mod tests {
     /// build would make it again.
     #[test]
     fn a_stored_library_reads_back() {
-        let (mut st, program, env) = made(64).expect("the standard library is made");
+        let (mut st, program, env) = made(64, Layout::Loose).expect("the standard library is made");
         let library = Library::kept(&st, program.clone(), env.clone());
         assert!(library.terms.len() < st.len());
         assert!(library.kernel.is_some(), "the library is admitted");
@@ -394,5 +471,22 @@ mod tests {
                 .join()
                 .unwrap()
         });
+    }
+
+    /// The two layouts give the library's items different paths, which is
+    /// why each has a library: a build links the one it resolved with.
+    #[test]
+    fn each_layout_has_its_own_item_paths() {
+        let structs = |layout| {
+            let (_, program, _) = made(64, layout).expect("the standard library is made");
+            program
+                .structs
+                .iter()
+                .map(|s| s.name.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let (loose, organized) = (structs(Layout::Loose), structs(Layout::Organized));
+        assert!(loose.contains("std::ops::Range"), "{loose:?}");
+        assert!(organized.contains("std::range::Range"), "{organized:?}");
     }
 }
