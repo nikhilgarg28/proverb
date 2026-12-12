@@ -28,11 +28,14 @@ fn u32_ty() -> c::Ty {
 fn bounds_read_back_with_any_fields_present() {
     let st = &mut c::new_store();
     let key = c::tree::id(st, &c::TmTree::Var { x: "k".into() });
-    for (args, indices) in [
-        (vec![], vec![]),
-        (vec![u32_ty()], vec![]),
-        (vec![], vec![key]),
-        (vec![u32_ty()], vec![key]),
+    let binding = vec![("Item".to_string(), u32_ty())];
+    for (args, indices, bindings) in [
+        (vec![], vec![], vec![]),
+        (vec![u32_ty()], vec![], vec![]),
+        (vec![], vec![key], vec![]),
+        (vec![u32_ty()], vec![key], vec![]),
+        (vec![], vec![], binding.clone()),
+        (vec![u32_ty()], vec![key], binding.clone()),
     ] {
         round_trip(
             st,
@@ -40,6 +43,7 @@ fn bounds_read_back_with_any_fields_present() {
                 r#trait: "T".into(),
                 args,
                 indices,
+                bindings,
             },
         );
     }
