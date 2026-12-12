@@ -154,6 +154,12 @@ pub struct Env {
 
 /// The Core declaration a std language item names, if it binds one.
 impl Env {
+    /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
+    /// the standard library's power is known.
+    pub fn pow2_lemma(&self) -> Option<String> {
+        self.pow_fn.as_deref().map(pow2_lemma)
+    }
+
     /// Every term and shape id it holds, replaced as `m` says; the rest of
     /// what it knows is trees.
     pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
@@ -1034,8 +1040,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
                 None if sig.intrinsic.is_some() && !sig.gives.is_empty() => {
-                    let (body, prims) =
-                        intrinsic_body(st, env.pow_fn.as_deref(), d.node, f, &mut sig)?;
+                    let (body, prims) = intrinsic_body(st, d.node, f, &mut sig)?;
                     (Some(body), Origins::default(), prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -1868,9 +1873,11 @@ pub(crate) fn fill_definitions(
                         p.definitions.push(d);
                     }
                 }
-                // The power Core states shifts with: its recursion
-                // equations, from its equation, and the program names it
-                // (`Lang.pow`).
+                // The standard library's power (language item
+                // `logic.pow`): its recursion equations, from its equation,
+                // and from them `pow(2, n) = pow2(n)` ([`pow2_lemma`]), by
+                // which the search moves between the library's statements
+                // and Core's shifts, stated with the prelude's `pow2`.
                 if pow == Some(name.as_str()) {
                     let named = equation.then(|| pow_equations(&name)).and_then(|ds| {
                         ds.into_iter()
@@ -1888,11 +1895,6 @@ pub(crate) fn fill_definitions(
                     });
                     match named {
                         Some(ds) => {
-                            p.lang.pow = Some(c::LangPow {
-                                name: name.clone(),
-                                zero: ds[0].name.clone(),
-                                succ: ds[1].name.clone(),
-                            });
                             p.definitions.extend(ds);
                         }
                         None => failed.push((
@@ -1978,13 +1980,12 @@ pub(crate) fn fill_definitions(
     Ok(failed)
 }
 
-/// Why a logic fn is left out when the kernel does not admit it.
-/// The recursion equations of the power `f` (`Lang.pow`), by its equation
-/// `f.unfold`: `f.zero : forall b, f b 0 = 1`, by computation, and
-/// `f.succ : forall b e, f b (e + 1) = b * f b e`, where the body's
-/// recursive call is at `(e + 1) - 1` as a `Nat` (`Int.toNat` of
-/// `Int.subNatNat`), which is `e` by the prelude's `Int.toNat_subNatNat_add`.
-/// Each with its type and proof.
+/// The recursion equations of the power `f` (language item `logic.pow`),
+/// by its equation `f.unfold`: `f.zero : forall b, f b 0 = 1`, by
+/// computation, and `f.succ : forall b e, f b (e + 1) = b * f b e`, where
+/// the body's recursive call is at `(e + 1) - 1` as a `Nat` (`Int.toNat` of
+/// `Int.subNatNat`), which is `e` by the prelude's `Int.toNat_subNatNat_add`;
+/// then [`pow2_lemma`] from them. Each with its type and proof.
 fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
     use c::tree::{app, apps, c as k, eq, nat};
     let n = || k("Nat", &[]);
@@ -2052,6 +2053,42 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
             step,
         ],
     );
+    // `pow2_lemma`: `forall n, f 2 n = pow2 n` by recursion on `n`, from
+    // the two equations: `f 2 0 = 1`, which `pow2 0` computes to, and
+    // `f 2 (m + 1) = 2 * f 2 m = 2 * pow2 m`, which `pow2 (m + 1)` computes
+    // to.
+    let p2 = |e: c::TmTree| app(k("pow2", &[]), e);
+    let two = || nat(2);
+    let claim = |e: c::TmTree| eq(n(), pow(two(), e.clone()), p2(e));
+    let mul2 = |x: c::TmTree| apps(k("Nat.mul", &[]), [two(), x]);
+    // Under `m` (#1) and the claim at `m` (#0).
+    let step_body = apps(
+        k("lean.Eq.trans@1", &[]),
+        [
+            n(),
+            pow(two(), app(k("Nat.succ", &[]), b(1))),
+            mul2(pow(two(), b(1))),
+            mul2(p2(b(1))),
+            apps(k(&format!("{f}.succ"), &[]), [two(), b(1)]),
+            apps(
+                k("Eq.congrArg'", &[]),
+                [n(), n(), lam(mul2(b(0))), pow(two(), b(1)), p2(b(1)), b(0)],
+            ),
+        ],
+    );
+    let step = lam(c::TmTree::Lam {
+        domain: Box::new(claim(b(0))),
+        body: Box::new(step_body),
+    });
+    let by_recursion = lam(apps(
+        k("Nat.rec", &[0]),
+        [
+            lam(claim(b(0))),
+            app(k(&format!("{f}.zero"), &[]), two()),
+            step,
+            b(0),
+        ],
+    ));
     vec![
         (
             format!("{f}.zero"),
@@ -2063,7 +2100,17 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
             pi(pi(eq(n(), pow(b(1), se), times(b(1), b(0))))),
             lam(lam(succ)),
         ),
+        (pow2_lemma(f), pi(claim(b(0))), by_recursion),
     ]
+}
+
+/// The name of the theorem `forall n, pow(2, n) = pow2(n)` for the standard
+/// library's power `pow` (language item `logic.pow`), which elaboration
+/// proves from its recursion equations where the library defines it: the
+/// search's link between the library's statements, made with `pow`, and
+/// Core's shifts, stated with the prelude's `pow2`.
+pub fn pow2_lemma(pow: &str) -> String {
+    format!("{pow}.pow2")
 }
 
 fn not_admitted() -> Unsupported {
@@ -2200,13 +2247,12 @@ fn in_dependency_order(
 /// test), and their proof is a hole elaboration cannot fill yet.
 fn prim_sig(
     st: &mut Store,
-    pow: Option<&str>,
     op: t::PrimOp,
     ins: &[c::Ty],
     ret: &c::Ty,
 ) -> Option<(String, c::FnSig)> {
     let (key, i) = prim_op(op);
-    intrinsic_sig(st, pow, key, i, ins, ret)
+    intrinsic_sig(st, key, i, ins, ret)
 }
 
 /// `x as T` between integers (`ops.int.convert`): exact when every value
@@ -2215,16 +2261,9 @@ fn prim_sig(
 fn convert_sig(st: &mut Store, from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) = match intrinsic_sig(
-        st,
-        None,
-        "convert.proved",
-        mode(c::OpMode::Proved),
-        from,
-        to,
-    ) {
+    let (name, sig) = match intrinsic_sig(st, "convert.proved", mode(c::OpMode::Proved), from, to) {
         Some(x) => x,
-        None => intrinsic_sig(st, None, "convert", mode(c::OpMode::Wrapping), from, to)?,
+        None => intrinsic_sig(st, "convert", mode(c::OpMode::Wrapping), from, to)?,
     };
     // Named by the destination too: `$convert.u32.to.u8`.
     Some((format!("{name}.to.{}", c::print::ty(st, to)), sig))
@@ -2277,7 +2316,6 @@ fn prim_op(op: t::PrimOp) -> (&'static str, c::Intrinsic) {
 /// and the operand types, when Core admits it (`core.check.prim`).
 fn intrinsic_sig(
     st: &mut Store,
-    pow: Option<&str>,
     key: &str,
     i: c::Intrinsic,
     ins: &[c::Ty],
@@ -2300,7 +2338,7 @@ fn intrinsic_sig(
             name: "h".to_string(),
             mode: c::Mode::Val,
             ty: c::LogicalTy::Ty {
-                r#type: c::check::prim_bound(st, pow, i, &named, ret)?,
+                r#type: c::check::prim_bound(st, i, &named, ret)?,
             },
             perm: false,
             after: None,
@@ -2990,7 +3028,6 @@ impl Types<'_> {
 /// a bare operator's is (`$add.wrapping.u32.u32`).
 fn intrinsic_body(
     st: &mut Store,
-    pow: Option<&str>,
     node: t::NodeId,
     f: &t::FnDecl,
     sig: &mut c::FnSig,
@@ -3008,7 +3045,7 @@ fn intrinsic_body(
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
         return unsupported(node, "a primitive operation that returns a place");
     };
-    let Some((g, prim)) = intrinsic_sig(st, pow, key, i, &ins, ret) else {
+    let Some((g, prim)) = intrinsic_sig(st, key, i, &ins, ret) else {
         return unsupported(node, "a primitive operation of this signature");
     };
     if prim.needs.len() != sig.needs.len() {
@@ -6119,8 +6156,7 @@ impl<'a> Body<'a> {
             K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
                 let ret = self.ty(e)?;
-                let Some(prim) = prim_sig(self.st, self.tys.env.pow_fn.as_deref(), *op, &ins, &ret)
-                else {
+                let Some(prim) = prim_sig(self.st, *op, &ins, &ret) else {
                     return unsupported(e.node, "this operator on these operands");
                 };
                 self.prim_call(prim, args, proof.as_deref())?
@@ -7152,7 +7188,7 @@ impl<'a> Body<'a> {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
                         let Some((g, sig)) =
-                            prim_sig(self.st, None, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
+                            prim_sig(self.st, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
                         else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
