@@ -8,21 +8,12 @@ error[P0250]: this declaration may not open the body of `triple`
 help: state the fact you need as a lemma beside the function, and use the lemma here
 
 error[P0250]: this declaration may not open the body of `size`
-  --> app/main.prvb:24:48
-   |
-24 | logic fn size_outside(n: Nat) -> Nat { unfold!(S::size(n)) }
-   |                                                ^^^^^^^^^^ opened here
-   |
-   = an implementation's member may be opened only by a member of an implementation for the same type
-help: state the fact you need as a lemma in the implementation, and use the lemma here
-
-error[P0250]: this declaration may not open the body of `size`
   --> app/main.prvb:30:52
    |
 30 |     logic fn from_default(n: Nat) -> Nat { unfold!(S::size(n)) }
    |                                                    ^^^^^^^^^^ opened here
    |
-   = a trait's default has no implementation's context
+   = a trait's default has no permission to open an implementation's member
 help: state the fact you need as a lemma in the implementation, and use the lemma here
 
 error[P0250]: this declaration may not open the body of `twice`

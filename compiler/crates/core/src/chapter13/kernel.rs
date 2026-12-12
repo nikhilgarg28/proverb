@@ -991,6 +991,14 @@ struct Telescope {
     names: Vec<String>,
     /// For each entry of `full`, how many of `names` come before it.
     before: Vec<usize>,
+    /// Terms lowered and interned, by their Core id, one table per length
+    /// of the telescope they were lowered under ([`Kernel::same`],
+    /// [`Kernel::first_same`]): a search compares one term many times,
+    /// and comes back to a shorter telescope after each step it tries. A
+    /// table goes when its telescope does; what the store's lineage no
+    /// longer keeps goes from all of them.
+    ids: Vec<Ids>,
+    lineage: Vec<proverb_store::terms::Layer>,
 }
 
 /// What deciding a type's classes needs: the declarations, the type
@@ -2615,7 +2623,12 @@ impl<'p> Kernel<'p> {
         &self,
         st: &mut Store,
         l: &[(String, LogicalTy)],
-        f: impl FnOnce(&[(String, LogicalTy)], &[String], &mut CheckedLogicEnv) -> Result<T, String>,
+        f: impl FnOnce(
+            &[(String, LogicalTy)],
+            &[String],
+            &mut Ids,
+            &mut CheckedLogicEnv,
+        ) -> Result<T, String>,
     ) -> Result<T, String> {
         let inds = &self.program.inductives;
         let scope = self.scope_context(st);
@@ -2629,6 +2642,17 @@ impl<'p> Kernel<'p> {
             .take_while(|(a, b)| a == b)
             .count();
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
+        let lineage = st.lineage();
+        // the tables of the telescopes `wanted` shares
+        tele.ids.truncate(p + 1);
+        if tele.lineage != lineage {
+            // what the store's new lineage keeps of the old keeps its id
+            let (nodes, ..) = proverb_store::terms::kept(&tele.lineage, &lineage);
+            for ids in &mut tele.ids {
+                ids.retain(|t, id| t.0.0 < nodes && id.0 < nodes);
+            }
+        }
+        tele.lineage = lineage;
         tele.full.truncate(p);
         tele.before.truncate(p);
         tele.names.truncate(keep);
@@ -2654,13 +2678,18 @@ impl<'p> Kernel<'p> {
                 bad = true;
                 return Err(why);
             }
-            f(&tele.full, &tele.names, env)
+            let at = tele.full.len();
+            if tele.ids.len() <= at {
+                tele.ids.resize_with(at + 1, Ids::default);
+            }
+            f(&tele.full, &tele.names, &mut tele.ids[at], env)
         });
         if bad {
             // forget the context: the kernel kept only part of it
             tele.full.truncate(p);
             tele.before.truncate(p);
             tele.names.truncate(keep);
+            tele.ids.truncate(p + 1);
             let _ = self.with_env(st, |env| env.set_telescope(keep, &[]));
         }
         result
@@ -2675,10 +2704,13 @@ impl<'p> Kernel<'p> {
         a: &LogicalTy,
     ) -> Result<(), String> {
         let inds = &self.program.inductives;
-        self.under(st, l, |l, names, env| {
-            let term = lower(env.store(), inds, l, names, &[], *t)?;
-            let ty = lower_ty(env.store(), inds, l, names, &[], a)?;
-            env.check_here(&[], &term, &ty)
+        self.under(st, l, |l, names, ids, env| {
+            let term = interned(ids, env, inds, l, names, *t)?;
+            let ty = match a {
+                LogicalTy::Ty { r#type } => interned(ids, env, inds, l, names, *r#type)?,
+                _ => env.input_here(&lower_ty(env.store(), inds, l, names, &[], a)?)?,
+            };
+            env.check_ids_here(term, ty)
         })
     }
 
@@ -2699,7 +2731,7 @@ impl<'p> Kernel<'p> {
             return Ok(());
         }
         let inds = &self.program.inductives;
-        self.under(st, l, |l, names, env| match (a, b) {
+        self.under(st, l, |l, names, ids, env| match (a, b) {
             (
                 LogicalTy::Perm {
                     name: n,
@@ -2730,6 +2762,15 @@ impl<'p> Kernel<'p> {
                     }
                 }
                 Ok(())
+            }
+            (LogicalTy::Ty { r#type: a }, LogicalTy::Ty { r#type: b }) => {
+                let a = interned(ids, env, inds, l, names, *a)?;
+                let b = interned(ids, env, inds, l, names, *b)?;
+                if env.equal_types_here(a, b)? {
+                    Ok(())
+                } else {
+                    Err("inferred and claimed types differ".into())
+                }
             }
             _ => {
                 let a = lower_ty(env.store(), inds, l, names, &[], a)?;
@@ -2775,16 +2816,15 @@ impl<'p> Kernel<'p> {
             return Some(i);
         }
         let inds = &self.program.inductives;
-        self.under(st, l, |l, names, env| {
-            let lowered = |t: &Tm| lower(env.store(), inds, l, names, &[], *t);
-            let t = lowered(t)?;
+        self.under(st, l, |l, names, ids, env| {
+            let t = interned(ids, env, inds, l, names, *t)?;
             // a candidate the kernel does not represent is left out, by index
-            let (index, us): (Vec<usize>, Vec<Term>) = candidates
+            let (index, us): (Vec<usize>, Vec<_>) = candidates
                 .iter()
                 .enumerate()
-                .filter_map(|(i, u)| Some((i, lowered(u).ok()?)))
+                .filter_map(|(i, u)| Some((i, interned(ids, env, inds, l, names, **u).ok()?)))
                 .unzip();
-            Ok(env.first_equal_here(&t, &us)?.map(|j| index[j]))
+            Ok(env.first_equal_ids_here(t, &us)?.map(|j| index[j]))
         })
         .ok()?
     }
@@ -2795,10 +2835,10 @@ impl<'p> Kernel<'p> {
             return true;
         }
         let inds = &self.program.inductives;
-        self.under(st, l, |l, names, env| {
-            let t = lower(env.store(), inds, l, names, &[], *t)?;
-            let u = lower(env.store(), inds, l, names, &[], *u)?;
-            env.equal_here(&t, &u)
+        self.under(st, l, |l, names, ids, env| {
+            let t = interned(ids, env, inds, l, names, *t)?;
+            let u = interned(ids, env, inds, l, names, *u)?;
+            env.equal_ids_here(t, u)
         })
         .unwrap_or(false)
     }
@@ -2810,7 +2850,7 @@ impl<'p> Kernel<'p> {
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, env| {
+            .under(st, l, |l, names, _, env| {
                 let lowered = lower(env.store(), inds, l, names, &[], *t)?;
                 let w = env.whnf_opaque_here(&lowered)?;
                 Ok(((w != lowered).then_some(w), names.to_vec()))
@@ -2827,7 +2867,7 @@ impl<'p> Kernel<'p> {
     pub fn as_read(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, env| {
+            .under(st, l, |l, names, _, env| {
                 let lowered = lower(env.store(), inds, l, names, &[], *t)?;
                 Ok((lowered, names.to_vec()))
             })
@@ -2849,7 +2889,7 @@ impl<'p> Kernel<'p> {
     ) -> Option<Tm> {
         let inds = &self.program.inductives;
         let (w, names) = self
-            .under(st, l, |l, names, env| {
+            .under(st, l, |l, names, _, env| {
                 let lowered = lower(env.store(), inds, l, names, &[], *t)?;
                 let w = env.whnf_unfolding_here(&lowered, name)?;
                 Ok((w, names.to_vec()))
@@ -3691,6 +3731,21 @@ struct Lo<'a> {
     inds: &'a LayeredVec<Inductive>,
     l: &'a [(String, LogicalTy)],
     names: &'a [String],
+    /// A record shape's field types and pair families at a binder depth,
+    /// built once per lowering: a term reads many fields of one shape.
+    products: RefCell<Products>,
+}
+
+/// [`Lo::products`]: by the fields' shapes, the record's name and the
+/// binder depth.
+type Products = std::collections::HashMap<(Vec<Shape>, String, usize), Rc<Product>>;
+
+/// A record shape's product at a binder depth: its field types, the
+/// family of each pair ([`runtime_model::families`]) and its unit value.
+struct Product {
+    types: Vec<Term>,
+    families: Vec<Term>,
+    unit: Term,
 }
 
 pub(super) fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
@@ -3719,6 +3774,27 @@ pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> 
     lower(st, &LayeredVec::new(), &[], names, &[], t)
 }
 
+/// [`Telescope::ids`].
+type Ids = std::collections::HashMap<Tm, proverb_store::terms::Id>;
+
+/// `t` lowered and interned under the kept telescope, once per telescope.
+fn interned(
+    ids: &mut Ids,
+    env: &mut CheckedLogicEnv,
+    inds: &LayeredVec<Inductive>,
+    l: &[(String, LogicalTy)],
+    names: &[String],
+    t: Tm,
+) -> Result<proverb_store::terms::Id, String> {
+    if let Some(&id) = ids.get(&t) {
+        return Ok(id);
+    }
+    let term = lower(env.store(), inds, l, names, &[], t)?;
+    let id = env.input_here(&term)?;
+    ids.insert(t, id);
+    Ok(id)
+}
+
 pub(super) fn lower(
     st: &Store,
     inds: &LayeredVec<Inductive>,
@@ -3727,7 +3803,14 @@ pub(super) fn lower(
     bound: &[Option<Shape>],
     t: Tm,
 ) -> Result<Term, String> {
-    Lo { st, inds, l, names }.tm(bound, t)
+    Lo {
+        st,
+        inds,
+        l,
+        names,
+        products: RefCell::default(),
+    }
+    .tm(bound, t)
 }
 
 fn lower_ty(
@@ -3738,7 +3821,14 @@ fn lower_ty(
     bound: &[Option<Shape>],
     a: &LogicalTy,
 ) -> Result<Term, String> {
-    Lo { st, inds, l, names }.ty(bound, a)
+    Lo {
+        st,
+        inds,
+        l,
+        names,
+        products: RefCell::default(),
+    }
+    .ty(bound, a)
 }
 
 impl Lo<'_> {
@@ -3810,9 +3900,8 @@ impl Lo<'_> {
             .iter()
             .position(|e| e.0 == f)
             .ok_or_else(|| format!("no field {f}"))?;
-        let types = self.shapes(bound, &fields)?;
-        let tail = runtime_model::marker(&origin(&name))?.0;
-        runtime_model::project(&types, &tail, self.tm(bound, inner)?, i)
+        let product = self.product_of(bound, &name, &fields)?;
+        runtime_model::project_at(&product.types, &product.families, self.tm(bound, inner)?, i)
     }
 
     /// The struct value of shape `name { fields }` with `values`, lowered.
@@ -3823,9 +3912,35 @@ impl Lo<'_> {
         fields: &[(String, Shape)],
         values: &[Term],
     ) -> Result<Term, String> {
+        let p = self.product_of(bound, name, fields)?;
+        runtime_model::product_value_at(&p.types, &p.families, values, p.unit.clone())
+    }
+
+    /// The product of a record shape's fields, built once per lowering.
+    fn product_of(
+        &self,
+        bound: &[Option<Shape>],
+        name: &str,
+        fields: &[(String, Shape)],
+    ) -> Result<Rc<Product>, String> {
+        let key = (
+            fields.iter().map(|f| f.1).collect::<Vec<_>>(),
+            name.to_string(),
+            bound.len(),
+        );
+        if let Some(p) = self.products.borrow().get(&key) {
+            return Ok(Rc::clone(p));
+        }
         let types = self.shapes(bound, fields)?;
         let (tail, unit) = runtime_model::marker(&origin(name))?;
-        runtime_model::product_value(&types, tail, values, unit)
+        let families = runtime_model::families(&types, &tail)?;
+        let p = Rc::new(Product {
+            types,
+            families,
+            unit,
+        });
+        self.products.borrow_mut().insert(key, Rc::clone(&p));
+        Ok(p)
     }
 
     fn tm(&self, bound: &[Option<Shape>], t: Tm) -> Result<Term, String> {

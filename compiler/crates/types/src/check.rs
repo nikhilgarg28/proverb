@@ -2352,6 +2352,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(mark) = decl.child(K::OpenMark) else {
             return;
         };
+        // a measure says it is recursive, reported with the declaration
+        if decl
+            .children()
+            .find_map(proverb_syntax::decreases_measure)
+            .is_some()
+        {
+            return;
+        }
         let sigs = self.cx.sigs;
         let implemented = sig.owner.and_then(|i| {
             let imp = &sigs.impls[i.0 as usize];
@@ -2372,7 +2380,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if callee.trait_owner != Some(tr) || callee.owner.is_some() || callee.name != sig.name {
                 return false;
             }
-            let receiver = callee.bounds.first().map(|b| self.tys.subst(b.receiver, args));
+            let receiver = callee
+                .bounds
+                .first()
+                .map(|b| self.tys.subst(b.receiver, args));
             let receiver = receiver.map(|r| self.final_type(r));
             let head = receiver.and_then(|r| self.head_of(r));
             head.is_some() && head == self.head_of(self_ty)
@@ -2385,6 +2396,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             &sig.name,
             mark.span(),
             "its body calls it, and a recursive body is never seen by proof search",
+            crate::members::RECURSIVE_HELP,
         )
         .also(at, "the recursive call");
         self.report(d);

@@ -2082,6 +2082,66 @@ impl CheckedLogicEnv {
         self.in_telescope(&[], |k, c| equal_terms(k, c, left, right))
     }
 
+    /// `term` interned in the store the environment works in, for the
+    /// `*_ids_here` comparisons: a caller comparing one term many times
+    /// under one telescope interns it once.
+    pub fn input_here(&mut self, term: &Term) -> Result<Id> {
+        self.own();
+        self.kernel.input(term)
+    }
+
+    /// [`Self::check_here`] at interned terms, with no extra entries.
+    pub fn check_ids_here(&mut self, term: Id, ty: Id) -> Result<()> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            k.sort_of(c, ty)?;
+            let inferred = k.infer(c, term)?;
+            if !k.equal(c, inferred, ty)? {
+                return Err("inferred and claimed types differ".into());
+            }
+            Ok(())
+        })
+    }
+
+    /// Two interned types, each well formed, equal under the kept
+    /// telescope.
+    pub fn equal_types_here(&mut self, a: Id, b: Id) -> Result<bool> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            k.sort_of(c, a)?;
+            k.sort_of(c, b)?;
+            k.equal(c, a, b)
+        })
+    }
+
+    /// [`Self::equal_here`] at interned terms ([`Self::input_here`]).
+    pub fn equal_ids_here(&mut self, left: Id, right: Id) -> Result<bool> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            let left_type = k.infer(c, left)?;
+            let right_type = k.infer(c, right)?;
+            Ok(k.equal(c, left_type, right_type)? && k.equal(c, left, right)?)
+        })
+    }
+
+    /// [`Self::first_equal_here`] at interned terms; a candidate that does
+    /// not type check is passed over.
+    pub fn first_equal_ids_here(&mut self, target: Id, candidates: &[Id]) -> Result<Option<usize>> {
+        self.own();
+        self.in_telescope(&[], |k, c| {
+            k.infer(c, target)?;
+            for (i, &u) in candidates.iter().enumerate() {
+                if k.infer(c, u).is_err() {
+                    continue;
+                }
+                if k.equal(c, u, target).unwrap_or(false) {
+                    return Ok(Some(i));
+                }
+            }
+            Ok(None)
+        })
+    }
+
     /// [`Self::first_equal_under`] under the kept telescope.
     pub fn first_equal_here(
         &mut self,

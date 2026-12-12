@@ -370,22 +370,22 @@ fn fact(
         .into_iter()
         .filter(|(p, _)| !matches!(p, c::TmTree::Var { .. }))
         .collect();
+    // the facts' own propositions by their ids, with no tree made
     let mut proofs: Vec<c::TmTree> = vec![];
-    let mut props: Vec<&c::TmTree> = vec![];
-    let own: Vec<(String, c::TmTree)> = l
-        .iter()
-        .rev()
-        .filter_map(|(x, b)| prop_of(st, b).map(|t| (x.clone(), t)))
-        .collect();
-    for (x, t) in &own {
-        proofs.push(c::TmTree::Var { x: x.clone() });
-        props.push(t);
+    let mut props: Vec<c::Tm> = vec![];
+    for (x, b) in l.iter().rev() {
+        if let c::LogicalTy::Ty { r#type } = b {
+            proofs.push(c::TmTree::Var { x: x.clone() });
+            props.push(*r#type);
+        }
     }
     for (p, b) in &parts {
         proofs.push(p.clone());
-        props.push(b);
+        props.push(c::tree::id(st, b));
     }
-    let i = first_same(k, st, l, goal, &props)?;
+    let goal = c::tree::id(st, goal);
+    let refs: Vec<&c::Tm> = props.iter().collect();
+    let i = k.first_same(st, l, &goal, &refs)?;
     Some(proofs.swap_remove(i))
 }
 
@@ -2420,10 +2420,11 @@ fn refine(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Option<c::TmTree> {
-    let want = prop(st, goal);
-    let falsity = prop(st, &konst("False"));
     let props: Vec<(&String, Option<c::TmTree>)> =
         l.iter().map(|(x, b)| (x, prop_of(st, b))).collect();
+    // every fact at each value an equation in scope fixes, with its proof;
+    // compared with the goal, and with `False`, in one pass each
+    let mut refined: Vec<(c::TmTree, c::TmTree)> = vec![];
     for (h, b) in props.iter().rev() {
         let Some(r#type) = b else {
             continue;
@@ -2447,7 +2448,7 @@ fn refine(
             let Some(body) = abstract_var(f, x, 1) else {
                 continue;
             };
-            let at = prop(st, &f.subst(&[(x.clone(), (*v).clone())]));
+            let at = f.subst(&[(x.clone(), (*v).clone())]);
             let var = c::TmTree::Var { x: x.clone() };
             let p = forward(
                 ty,
@@ -2457,15 +2458,21 @@ fn refine(
                 body,
                 c::TmTree::Var { x: (*g).clone() },
             );
-            if k.conv(st, l, &at, &want) {
-                return Some(p);
-            }
-            if k.conv(st, l, &at, &falsity) {
-                return Some(apps(c::tree::c("False.elim", &[0]), [goal.clone(), p]));
-            }
+            refined.push((at, p));
         }
     }
-    None
+    if refined.is_empty() {
+        return None;
+    }
+    let ats: Vec<&c::TmTree> = refined.iter().map(|(at, _)| at).collect();
+    if let Some(i) = first_same(k, st, l, goal, &ats) {
+        return Some(refined.swap_remove(i).1);
+    }
+    let i = first_same(k, st, l, &konst("False"), &ats)?;
+    Some(apps(
+        c::tree::c("False.elim", &[0]),
+        [goal.clone(), refined.swap_remove(i).1],
+    ))
 }
 
 /// A struct or variant value, or a constant applied to terms.

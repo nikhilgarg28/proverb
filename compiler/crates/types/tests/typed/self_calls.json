@@ -192,10 +192,10 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#881c6519",
+    "self_calls::impl#4145599c",
     "self_calls::Same",
     "self_calls::P",
-    "self_calls::impl#881c6519::same"
+    "self_calls::impl#4145599c::same"
   ],
   "file": 33,
   "node": 90,
@@ -230,11 +230,11 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#5cc9a101",
+    "self_calls::impl#6dcdd920",
     "self_calls::Sum",
     "self_calls::P",
-    "self_calls::impl#5cc9a101::ok",
-    "self_calls::impl#5cc9a101::sum"
+    "self_calls::impl#6dcdd920::ok",
+    "self_calls::impl#6dcdd920::sum"
   ],
   "file": 33,
   "node": 223,
@@ -306,11 +306,11 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#8f0005fb",
+    "self_calls::impl#8ff7c284",
     "self_calls::Join",
     "self_calls::E",
-    "self_calls::impl#8f0005fb::join",
-    "self_calls::impl#8f0005fb::comm"
+    "self_calls::impl#8ff7c284::join",
+    "self_calls::impl#8ff7c284::comm"
   ],
   "file": 33,
   "node": 497,
@@ -1350,7 +1350,7 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#881c6519::same",
+    "self_calls::impl#4145599c::same",
     "self_calls::P"
   ],
   "file": 33,
@@ -1488,7 +1488,7 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#5cc9a101::ok"
+    "self_calls::impl#6dcdd920::ok"
   ],
   "file": 33,
   "node": 234,
@@ -1576,10 +1576,10 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#5cc9a101::sum",
+    "self_calls::impl#6dcdd920::sum",
     "self_calls::P",
     "self_calls::Sum::ok",
-    "self_calls::impl#5cc9a101"
+    "self_calls::impl#6dcdd920"
   ],
   "file": 33,
   "node": 271,
@@ -1839,7 +1839,7 @@
     "self_calls::P::twice",
     "self_calls::P",
     "self_calls::Same::same",
-    "self_calls::impl#881c6519"
+    "self_calls::impl#4145599c"
   ],
   "file": 33,
   "node": 354,
@@ -1957,7 +1957,7 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#8f0005fb::join",
+    "self_calls::impl#8ff7c284::join",
     "self_calls::E",
     "std::logical::Model"
   ],
@@ -2058,10 +2058,10 @@
 {
   "path": 0,
   "paths": [
-    "self_calls::impl#8f0005fb::comm",
+    "self_calls::impl#8ff7c284::comm",
     "self_calls::E",
     "self_calls::Join::join",
-    "self_calls::impl#8f0005fb"
+    "self_calls::impl#8ff7c284"
   ],
   "file": 33,
   "node": 540,
@@ -2558,7 +2558,7 @@
     "self_calls::E::left",
     "self_calls::E",
     "self_calls::Join::join",
-    "self_calls::impl#8f0005fb"
+    "self_calls::impl#8ff7c284"
   ],
   "file": 33,
   "node": 657,

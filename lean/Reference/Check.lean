@@ -60,6 +60,8 @@ structure BSt where
   comparisons : Array (Nat × Nat × Ty × Bool) := #[]
   negations : Array (Nat × Ty) := #[]
   requirements : Array (Nat × FnSig × Array Ty) := #[]
+  /-- every call, generic or not: callee and arguments (`logic.fn.recursive`) -/
+  calls : Array (Nat × FnSig × Array Ty) := #[]
   /-- The explicit parameters of calls that take their defaults if the
   body leaves them unfixed: the variable, the default, the call
   (`gen.param.default.call`). -/
@@ -3024,6 +3026,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
       | _, _ => ps
     else ps
   args n ps
+  modify fun st => {st with calls := st.calls.push (n,s,vs)}
   if !s.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,s,vs)}
   let t := s.ret.subst vs
@@ -3457,6 +3460,7 @@ partial def concreteCall (n recv : Nat) (rt : Ty) (choice : Nat × Option Nat)
   if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
   if let some (.mut, _) := sig.receiver then changeable recv recv
   args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
+  modify fun st => {st with calls := st.calls.push (n,sig,vs)}
   if !sig.generics.isEmpty then
     modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
   let result := sig.ret.subst vs
@@ -3508,6 +3512,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
     if let some (.mut, _) := sig.receiver then changeable recv recv
     args n (sig.params.map fun p => (p.mode,p.ty.subst vs))
+    modify fun st => {st with calls := st.calls.push (n,sig,vs)}
     if !sig.generics.isEmpty then
       modify fun st => {st with requirements := st.requirements.push (n,sig,vs)}
     let result := sig.ret.subst vs
@@ -4231,7 +4236,10 @@ def openRecursion (w : World) (s : FnSig) : B Unit := do
   if !s.isOpen then return
   let f := w.files[s.file]!.src
   let some mark := f.child s.node "OpenMark" | return
-  for (_, callee, args) in (← get).requirements do
+  -- a measure says it is recursive, reported with the declaration
+  let measure := ((f.nodes s.node).filter (f.kind · == "Attr")).findSome? fun a => (f.nodes a)[0]?
+  if measure.isSome then return
+  for (_, callee, args) in (← get).calls do
     if callee.file == s.file && callee.node == s.node then
       report "P0255" mark; return
     let (some tr, some owner) := (s.implementedTrait, s.owner) | continue
@@ -4654,7 +4662,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

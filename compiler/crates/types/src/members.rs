@@ -76,28 +76,36 @@ pub(crate) fn open_marks(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagn
             continue;
         };
         let trait_member = f.owner.is_none() && f.trait_owner.is_some();
-        let why = if f.permission_step {
-            Some("a permission step has no body proof search could see")
+        let (why, help) = if f.permission_step {
+            (
+                "a permission step has no body proof search could see",
+                "remove `open`",
+            )
         } else if decl.child(proverb_syntax::Kind::Block).is_none() && !trait_member {
-            Some("it has no body to see")
+            ("it has no body to see", "give it a body, or remove `open`")
         } else if decl
             .children()
             .find_map(proverb_syntax::decreases_measure)
             .is_some()
         {
-            Some("a fn with `#[decreases]` is recursive, and a recursive body is never seen by proof search")
+            (
+                "a fn with `#[decreases]` is recursive, and a recursive body is never seen by proof search",
+                RECURSIVE_HELP,
+            )
         } else {
-            None
+            continue;
         };
-        if let Some(why) = why {
-            out.push((f.file, open_misplaced(&f.name, mark.span(), why)));
-        }
+        out.push((f.file, open_misplaced(&f.name, mark.span(), why, help)));
     }
     out
 }
 
+/// How a recursive fn is opened instead of by `open`.
+pub(crate) const RECURSIVE_HELP: &str =
+    "remove `open`; a proof can still open one application with `rewrite E => unfold!(E);`";
+
 /// P0255 at the `open` word.
-pub(crate) fn open_misplaced(name: &str, at: Span, why: &str) -> Diagnostic {
+pub(crate) fn open_misplaced(name: &str, at: Span, why: &str, help: &str) -> Diagnostic {
     Diagnostic::new(
         codes::OPEN_MISPLACED,
         format!("`{name}` cannot be `open`"),
@@ -105,7 +113,7 @@ pub(crate) fn open_misplaced(name: &str, at: Span, why: &str) -> Diagnostic {
         "written here",
     )
     .note(why.to_string())
-    .help("remove `open`; a proof can still open one application with `rewrite E => unfold!(E);`")
+    .help(help.to_string())
 }
 
 struct Member<'a, 'r> {

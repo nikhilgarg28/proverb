@@ -435,36 +435,6 @@ impl Context<'_> {
                 Some(id),
             ));
         }
-        if let Some(owner) = f.owner
-            && !self.scope().and_then(|f| f.owner).is_some_and(|i| {
-                let caller = crate::logical_access::constructor(
-                    self.checked,
-                    self.checked.sigs.impls[i.0 as usize].self_ty,
-                );
-                let owner = crate::logical_access::constructor(
-                    self.checked,
-                    self.checked.sigs.impls[owner.0 as usize].self_ty,
-                );
-                owner.is_some()
-                    && crate::logical_access::permits(
-                        world,
-                        crate::logical_access::Context {
-                            module: world.file(self.file).module,
-                            receiver: caller,
-                        },
-                        crate::logical_access::Context {
-                            module: world.file(f.file).module,
-                            receiver: owner,
-                        },
-                    )
-            })
-        {
-            return Err(self.denied(
-                at,
-                "opening a member requires an implementation of the same receiver constructor",
-                Some(id),
-            ));
-        }
         let equation = apps(
             c(&unfold::equation_name(name)),
             arguments.into_iter().cloned(),
