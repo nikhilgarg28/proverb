@@ -30,7 +30,7 @@ constant is a compile error). It answers
 | F8 | What does a decimal literal that is not exact mean? | (a) the nearest float, ties to even; an error if it rounds to an infinity or a nonzero literal rounds to zero; (b) an error unless exact (hexadecimal literals for exact values); (c) the nearest float, never an error | (a): (b) rejects `0.1`; (c) lets `1e39f32` silently mean infinity | Open |
 | F9 | Rounding modes and the floating-point environment? | (a) always round to nearest even; flags, traps and modes cannot be read or set; directed rounding later as explicit library operations; (b) expose the C environment | (a): the environment is global hidden state the optimizer and proofs cannot see | Open |
 | F10 | Elementary functions (`sin`, `exp`, `ln`, `powf`)? | (a) now, from the C math library, with an opaque result (some float; nothing known; not in constants), trusted only to return; (b) later, as correctly rounded implementations in Proverb (CORE-MATH style), with exact models; (c) (a) now, replaced by (b) later | (c): users need them now; the trust is narrow; (b) makes them deterministic later without changing signatures | Open |
-| F11 | Where are the IEEE definitions declared? | (a) the twin type `Ieee<F>` and its format markers in the core's prelude, declared again in std with a lang item and checked identical (the owner's twin rule of 2026-12-12); the operations in std as ordinary logic code with checked bodies, named by lang items for the core, like `pow`; (b) everything in the kernel prelude | (a): follows the twin rule, and the rule that library functions have kernel-checked bodies | Open |
+| F11 | Where are the IEEE definitions declared? | (a) the twin type `Ieee<EXP, PREC>` in the core's prelude, declared again in std with a lang item and checked identical (the owner's twin rule of 2026-12-12); the operations in std as ordinary logic code with checked bodies, named by lang items for the core, like `pow`; (b) everything in the kernel prelude | (a): follows the twin rule, and the rule that library functions have kernel-checked bodies | Open |
 | F12 | Which float operations may a constant evaluate? | (a) RFC 0058's narrow set (`+ - * /`, negation, comparisons, bits); (b) the whole primitive table of F5, all exact | (b): every primitive is deterministic except for NaN bits, which already make a constant an error. Changes one sentence of RFC 0058's `const.eval.supplied` | Open |
 | F13 | May a float literal be a pattern? | (a) no: compare with `==`; (b) yes, except NaN, matching by `==` | (a): `-0.0` and `0.0` would match each other's arm, and NaN cannot be matched | Open |
 
@@ -45,3 +45,10 @@ type but no operand; no backend has a chapter-13 float path; the
 evaluator is stuck on floats. RFC 0058's C10, decided earlier the same
 day, already fixes exact IEEE semantics for `+ - * /`, negation and
 comparison and leaves the NaN bits open; F2 and F3 answer that.
+
+### 2026-12-12, owner
+
+The owner agreed to the name `Ieee` with width aliases, generic over the
+format by const parameters (RFC 0058) where available, and asked that it
+follow the convention for logical twins of native types: defined in the
+core's prelude, declared in std with a lang item, checked identical.

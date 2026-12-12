@@ -112,22 +112,25 @@ Every float has two logical views (F1, F3):
 - its **snapshot**, the bit pattern, a `Nat` below `2^W`. Snapshot
   identity `a === b` is equality of bits, so `+0.0 !== -0.0`, and two NaNs
   with different payloads are different snapshots;
-- its **model**, a value of the logical type `Ieee<F>` for its format `F`:
+- its **model**, a value of the logical type `Ieee` at its format's widths:
 
 ```
-pub logic enum Ieee<F: Format> {
+pub logic enum Ieee<const EXP: u32, const PREC: u32> {
     Nan,
     Inf { neg: bool },
-    Fin { neg: bool, exp: Int, sig: Nat },   // (-1)^neg * sig * 2^exp, normalized for F
+    Fin { neg: bool, exp: Int, sig: Nat },   // (-1)^neg * sig * 2^exp, normalized for the format
 }
 ```
 
 The model collapses every NaN into `Nan`, keeps both zeros, and is
-otherwise the number. `F` is a format marker (`Binary16`, `Binary32`,
-`Binary64`, `Binary128`) giving the exponent and significand widths; std
-names `Ieee16`, `Ieee32`, `Ieee64` and `Ieee128`. Like every native type's
+otherwise the number. `EXP` is the exponent width and `PREC` the precision
+counting the hidden bit (const parameters, RFC 0058); std names
+`Ieee16 = Ieee<5, 11>`, `Ieee32 = Ieee<8, 24>`, `Ieee64 = Ieee<11, 53>`
+and `Ieee128 = Ieee<15, 113>` (owner, 2026-12-12). If RFC 0058 is not
+accepted when this is built, format marker types stand in for the two
+values. Like every native type's
 logical twin (the owner's rule of 2026-12-12 for `List`, `Nat`, `Int` and
-`Bool`), `Ieee<F>` and the format markers are defined in the core's
+`Bool`), `Ieee` is defined in the core's
 prelude and declared in std with a lang item, and the compiler checks that
 std's declaration is exactly the prelude's. Only the types are twins: the
 operations on them are ordinary std logic fns. `model(x)` reads it from the bits. The library
@@ -373,7 +376,7 @@ is added with the chapter.
   ([project goal](https://goals.rust-lang.org/2026/stabilizing-f16.html)).
 - Flocq (Coq) and the IEEE model in Isabelle/HOL: floats as a format plus
   a rounding of exact values, with proofs relating it to IEEE's text. The
-  `Ieee<F>` model and `round` follow the same shape.
+  `Ieee` model and `round` follow the same shape.
 - Zig: `f16`, `f32`, `f64`, `f80`, `f128`, software where the target lacks
   them; `@setFloatMode` opts into fast math. Proverb has no fast mode.
 - Why3, SPARK, Frama-C: an IEEE theory in the logic, with float values
