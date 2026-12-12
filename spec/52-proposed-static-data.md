@@ -102,9 +102,10 @@ type parameter stands for `str` or `[U]` only in the declaration of
 `Static` and in its own implementations and members, where it appears
 as the argument of `Static` or `StaticAt`, in a mode (`&T`), and as the
 target of `Deref`; nowhere else is a stored value of an unsized type
-formed. The
-handle is
-an address, and a length when `T` is `str` or `[U]`. It is `Copy` and
+formed. A type parameter of any other declaration stands only for a sized
+type: giving it `str` or `[U]` is rejected (P0263), whether the argument is
+written or inferred. Code generic over handles to text names
+`Static<str>`. The handle is an address, and a length when `T` is `str` or `[U]`. It is `Copy` and
 `Literal`, and it is `Structural` when `T` is. Its model is the model of
 the value it refers to. It is declared in `std::mem` and is in the
 prelude; its fields are not visible.
@@ -114,7 +115,11 @@ the values referred to; the addresses are not compared. The snapshot of
 a `Static<T>` is the snapshot of the value it refers to, and the address
 is no part of it: no permission is stated about that address and no rule
 reasons about it, so the logic identifies the handle with the value.
-That is what lets `Static<T>` meet the law of `Structural`. The address
+That is what lets `Static<T>` meet the law of `Structural`. It is the one
+exception to `types.logical.snapshot`, which otherwise keeps every field,
+and Core keeps it by making the handle a type of its own: `Static<T>` is
+the Core type `static T`, whose snapshot type is `Snap T`; the address
+exists in the value at run time only. The address
 `as_ptr` returns ([types.static.read](#the-type-static)) is known to the
 logic only through the `StaticAt` fact it comes with. The compiler may
 keep two values with the same representation once, so whether two
@@ -181,7 +186,8 @@ static mut COUNT: u32 = 0;
 let e: Static<u32> = COUNT;                 // reject: a `static mut` has no handle
 
 fn g<T: Literal>(x: Static<T>) {}
-g(a);                                       // accept: `a` is already a `Static<str>`
+g(c);                                       // accept: `c` is already a `Static<(u8, bool)>`
+g(a);                                       // reject: `T` would be `str`, and only `Static`'s own items take an unsized type
 g(PRIMES);                                  // reject: `T` is not known, and `[u32; 4]` is not a `Static<T>`
 ```
 
@@ -205,7 +211,10 @@ builds its own type over it. It is defined for text and slices only:
 and `[U]` never unify), so they do not overlap. A handle to a sized
 value has no `as_ptr`: no generic signature can return a `Ptr` to an
 arbitrary `T` without forming `Ptr<str>`, and a sized value that C must
-see is a one-element slice. Two
+see is a one-element slice. For an empty text or slice the pointer is
+still not null and is aligned for the element type; it refers to no
+element, and its `StaticAt` fact is over the empty sequence, so nothing is
+read through it and C receives a valid pointer with a length of zero. Two
 handles that compare equal may or may not give the same address.
 
 ```
@@ -234,14 +243,17 @@ fn name_of(f: Field) -> &str { f.name.get() }       // accept: the place outlive
 | `const.expr` | Inside a constant expression, where a `Static<T>` is expected, a constant expression of type `T` or the name of a static may be written (`types.static.form`). So the initializer of a constant or a static may hold handles. Naming a static in any other way stays outside constant expressions |
 | `const.use` | A use of a constant whose type holds a `Static<T>` copies the handle; the data it refers to is placed once |
 | `text.static` | The proposition is renamed and takes the type of the value: `StaticAt<T>(a, v)` says that a value of type `T` whose model is `v` is at address `a`, is never written and is never freed. The compiler creates it for string and byte literals, for constant expressions placed by `types.static.form`, and for `static` items that are not `static mut`. `static_bytes` is `Static<[u8]>::get` |
-| `text.lit.trait` | The trait is renamed `FromStatic`, since `Literal` now names the class, and its method takes the handle: `fn from_static(s: Static<str>) -> Self`. A string literal may stand where a type that implements `FromStatic` is expected; the compiler forms the `Static<str>` by `types.static.form` and calls `from_static`. An implementation that needs the address, as `CStr` does, calls `s.as_ptr()`. `StaticStr` is removed: it is `Static<str>` |
+| `text.lit.trait` | The trait is renamed `FromStatic`, since `Literal` now names the class, and is declared in `std::text`; it is not in the prelude, so an implementation imports it, and its method takes the handle: `fn from_static(s: Static<str>) -> Self`. A string literal may stand where a type that implements `FromStatic` is expected; the compiler forms the `Static<str>` by `types.static.form` and calls `from_static`. An implementation that needs the address, as `CStr` does, calls `s.as_ptr()`. `StaticStr` is removed: it is `Static<str>` |
 | `builtin.assert` | The optional message is "an f-literal or an expression expected to have type `Static<str>`". The two programs of `litmus-packages/code-organization` that import `std::text::StaticStr` (`assert-borrow.reject`, `assert-evaluation.accept`) write `Static<str>` instead, with the same outcomes. They are edited by the build that removes `StaticStr`, under the expectation-change label, not in this PR |
 | `text.str`, `types.slice` | "`str` is used as `&str` and `&mut str`" and "`[T]` exists only behind a borrow" gain "or as the argument of `Static`" |
 | `types.class.derive.compiler` | The list of classes the compiler derives gains `Literal`. `Structural` is a trait with a law, not a class; its derive is provided with it |
 | `mod.prelude`, `mod.std.builtin` | The prelude gains `Static`, `Literal` and `Structural`; `Static` is declared in `std::mem` and is known to the compiler for `types.static.form` |
 | `fn.accessor.origin`, `core.check.accessor-def` | The list of roots gains "the value a `Static<T>` refers to" |
 | `core.ctx.unsized` | A place of type `[T]` or `str` may also be the place `Static<T>::get` yields |
-| `core.dyn.static` | "a block for each static and each `static mut`" becomes "a block for each static, each `static mut` and each constant placed by `types.static.form`". In Core a `Static<T>` is an ordinary struct of `std::mem` holding an address, and a length where `T` is unsized; forming one is an address constant together with its `StaticAt` fact; `get` and `as_ptr` are trusted functions of `std::mem`, as `static_bytes` is today. Core gains no new form |
+| `core.dyn.static` | "a block for each static and each `static mut`" becomes "a block for each static, each `static mut` and each constant placed by `types.static.form`". A value of type `static T` is the address of such a block, with its length where `T` is unsized; an empty text or slice has a non-null address aligned for its element type and no bytes |
+| `core.syntax.types` | Gains `static T`: a handle to a value of type `T` in the compiled program, `T` sized, `str` or `[U]`. It is not a struct: its run-time value is an address, with a length where `T` is unsized, and `Snap (static T)` is `Snap T`, so the address is in no snapshot. It is formed only by an address constant together with its `StaticAt` fact; `get` (a place of type `T` rooted in the block, read with no permission) and `as_ptr` are trusted functions of `std::mem`, as `static_bytes` is today. The surface `Static<T>` of `std::mem` is this type, as `Ptr<T>` is `Ptr T`. The Lean model gains the type first |
+| `types.logical.snapshot` | Adds: "a `Static<T>` snapshots to the snapshot of the value it refers to; its address is no part of it". This is the only type whose snapshot leaves out part of its run-time value; Core keeps it by `core.syntax.types` |
+| `types.param.type` | Adds: "a type argument is sized, except for the parameter of `Static` and `StaticAt` in their own declarations, implementations and members" (P0263) |
 | `trust.base`, and the row `trusted.static-fact` of `design/TRUST.md` | "the `Static` fact of literals and constants" becomes "the `StaticAt` fact of literals, placed constants and statics". What is assumed grows: today the fact covers bytes of literals and is used by one trusted function over `[u8]`; after this RFC it covers a value of any `Literal` type at its address, in the layout the compiler gives that type, and the trusted `Static<T>::get` reads it for every such `T`. The compiler must place the value so that the place `get` yields has the model the fact states, including that a `str` is valid text |
 
 `values.modes.syntax` and `values.second-class` are unchanged and are what

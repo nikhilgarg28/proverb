@@ -1,0 +1,11 @@
+//~ question: Does `as_ptr` give a pointer for an empty text, with nothing to read through it?
+//~ spec: types.static.read
+//~ rfc: 0052
+
+fn empty() -> usize {
+    let s: Static<str> = "";
+    let p: Ptr<u8> = s.as_ptr();
+    s.len()
+}
+
+//~ run: empty() => 0
