@@ -1726,6 +1726,12 @@ computation. -/
 def factBody (P proof : KTm) : S :=
   .letE "e" (.ty P) proof (.ret (.const (.bool true)) [])
 
+/-- `let n: Nat := 5; let e: @(n = m) := refl 5; return true`: a `let`
+keeps its value for the proofs after it (`core.ctx`). -/
+def letBody (m : Nat) : S :=
+  .letE "n" (.ty (c "Nat")) (.nat 5)
+    (factBody (eq (c "Nat") (.var "n") (.nat m)) (refl (c "Nat") (.nat 5)))
+
 /-- `Int` arithmetic on numerals, `Int.ofNat n` or `Int.negSucc (n - 1)`. -/
 def intNum : Int → KTm
   | .ofNat n => .app (c "Int.ofNat") (.nat n)
@@ -1805,6 +1811,8 @@ def elemCases : List Case := [
 
 /-- Arithmetic of the prelude on numerals, which the kernel computes. -/
 def arithCases : List Case := [
+  ⟨"a let keeps its value", nowSig, letBody 5, "ok"⟩,
+  ⟨"a let's value is not another", nowSig, letBody 6, "core.syntax.terms"⟩,
   ⟨"Int division rounds toward zero", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-2)).1 (intFact "Int.tdiv" (-7) 3 (-2)).2, "ok"⟩,
   ⟨"Int division is not floor division", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-3)).1 (intFact "Int.tdiv" (-7) 3 (-3)).2, "core.syntax.terms"⟩,
   ⟨"the Int remainder has the dividend's sign", nowSig, factBody (intFact "Int.tmod" (-7) 3 (-1)).1 (intFact "Int.tmod" (-7) 3 (-1)).2, "ok"⟩,
