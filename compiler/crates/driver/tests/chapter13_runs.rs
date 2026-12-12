@@ -136,8 +136,14 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
                 ".",
             ],
         );
-        if (compiled.status.code(), &compiled.stdout)
-            != (evaluated.status.code(), &evaluated.stdout)
+        // The evaluator runs only code erased for its exact types; a
+        // program that needs a form shared between types (a trait value's
+        // table, say) is refused, which is its stated limit and no
+        // disagreement (`TreeRun`: shared forms are refused).
+        let refused = String::from_utf8_lossy(&evaluated.stderr).contains("which this run refuses");
+        if !refused
+            && (compiled.status.code(), &compiled.stdout)
+                != (evaluated.status.code(), &evaluated.stdout)
         {
             failures.push(format!(
                 "{name}: the compiled program and the compiler's evaluator differ: compiled {:?} {:?}, evaluated {:?} {:?}\n{}",
