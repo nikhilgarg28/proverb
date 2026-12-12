@@ -1,7 +1,7 @@
 # Which logic bodies proof search sees
 
 - **Kind:** decision
-- **Status:** closed
+- **Status:** open
 - **Blocks:** RFC 0063; std coverage with sealed search (546 declarations on `claude/search-sealing-wip`); `std::logical`'s `open` marks
 - **Rules:** `logic.search.bodies`, `logic.search.opened`, `logic.unfold.open`, `logic.fn.open`, `logic.fn.open.privacy`, `logic.fn.recursive`, `logic.prop.opaque`, `logic.fn.opaque`
 
