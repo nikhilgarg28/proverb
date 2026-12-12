@@ -1,0 +1,21 @@
+//~ exit 107
+// A `for` loop is an expression: its `break`s and its `else` give its value,
+// and its `gives` holds at each exit (`ops.loop.gives`, RFC 0040).
+fn first_at_least(k: u32) -> u32 {
+    for i in 0u32..8u32 {
+        if i >= k { break i; }
+    } else { 99 }
+}
+
+fn count(n: u32) -> u32 {
+    let mut c = 0u32;
+    let _ # (_e) = for i in 0u32..8u32 gives(@(n <= n)) {
+        if i == n { break; }
+        c = c.wrapping_add(1);
+    };
+    c
+}
+
+fn main() -> u32 {
+    first_at_least(3).wrapping_add(first_at_least(20)).wrapping_add(count(5))
+}
