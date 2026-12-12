@@ -27,6 +27,7 @@ fn-closure/closure-needs-kept.reject.prvb:6 P0225: stopped: P0100 on line 4
 fn-closure/move-closure-called-twice.reject.prvb:8 P0310: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 fn-closure/move-closure-captures-borrow.reject.prvb:8 P0233: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 fn-contract/perm-ambiguous.reject.prvb:15 P0224: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
+fn-contract/return-entries-count.reject.prvb:7 P0201: reported
 fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
 fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums

@@ -94,8 +94,6 @@ range-loops/not-restated.reject.prvb:std P0300 [word: core] the compiler cannot 
 range-loops/not-restated.reject.prvb:std P0300 [word: core] the compiler cannot translate this logical witness receiver to the core yet
 range-loops/not-restated.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate a permission in this typed contract to the core yet
 range-loops/not-restated.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this logical witness receiver to the core yet
-range-loops/range-ends-differ.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
-range-loops/range-ends-differ.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 range-loops/range-inclusive-value.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 range-loops/range-inclusive-value.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 range-loops/restated-generic.reject.prvb:7 P0300 [word: core] the compiler cannot translate a permission in this typed contract to the core yet

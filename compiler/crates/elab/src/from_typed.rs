@@ -3591,6 +3591,10 @@ struct Body<'a> {
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
+    /// The entries written for the function's `gives` at the return being
+    /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
+    /// in place of its hole.
+    giving: Option<Vec<t::Entry>>,
     /// The result's name in `gives` and the propositions, where they are
     /// about the result and the parameters alone (no `final` value): a
     /// join that carries the result to the return carries them too.
@@ -3752,6 +3756,7 @@ impl<'a> Body<'a> {
             gives: f.gives.len(),
             result_gives,
             result_temp: None,
+            giving: None,
             accessor: f.ret_mode != t::Mode::Val,
             holds: vec![],
             join_proofs: BTreeMap::new(),
@@ -3850,8 +3855,16 @@ impl<'a> Body<'a> {
             }
             (o, _) => o,
         };
+        // the proofs written are read before the drops
+        let given = match self.giving.take() {
+            Some(entries) => Some(self.entries(self.at, &entries)?),
+            None => None,
+        };
         self.drop_all()?;
-        let gives = self.give_holes();
+        let gives = match given {
+            Some(gives) => gives,
+            None => self.give_holes(),
+        };
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
     }
@@ -4798,6 +4811,11 @@ impl<'a> Body<'a> {
             return unsupported(e.node, "a logical expression");
         }
         use t::ExprKind as K;
+        // `v # (p)` returning `v`: the entries go to the return
+        if let K::Giving { value, entries } = &e.kind {
+            self.giving = Some(entries.clone());
+            return self.expr_into(value, dest);
+        }
         // the place an accessor yields, where it is not chosen by a branch
         if matches!(dest, Dest::Yield)
             && !matches!(
@@ -5391,6 +5409,11 @@ impl<'a> Body<'a> {
     fn operand(&mut self, e: &t::Expr) -> R<c::Operand> {
         use t::ExprKind as K;
         match &e.kind {
+            // `v # (p)` returning `v`: the entries go to the return
+            K::Giving { value, entries } => {
+                self.giving = Some(entries.clone());
+                self.operand(value)
+            }
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
