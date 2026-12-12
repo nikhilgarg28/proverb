@@ -2434,6 +2434,19 @@ impl<'a> Emit<'a> {
             K::CallExpr => self.call(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
+            // `a..b` is std's `Range { start: a, end: b }` (`ops.range`)
+            K::RangeExpr => {
+                let (Some(start), Some(end)) = range_ends(n)? else {
+                    return unsupported(n, "a range with a missing end as a value");
+                };
+                t::ExprKind::Struct {
+                    fields: vec![
+                        ("start".to_string(), self.value(start)?),
+                        ("end".to_string(), self.value(end)?),
+                    ],
+                    base: None,
+                }
+            }
             K::CastExpr => {
                 let value = n.children().find(|c| !c.is_token()).unwrap();
                 t::ExprKind::Cast {
