@@ -103,8 +103,8 @@ the sign bit only; `sqrt` (`sqrt(-0.0)` is `-0.0`); `mul_add(a, b, c)`,
 from zero) and `round_ties_even`; the comparisons `==`, `!=`, `<`, `<=`,
 `>`, `>=`, by IEEE 754 (a NaN is unordered and the two zeros are equal);
 the conversions of `ops.float.convert`; and `to_bits` and `from_bits`
-(`ops.float.bits`). None aborts. Only `as` from a float to an integer has
-an obligation; no other needs a proof, and a division by zero gives an
+(`ops.float.bits`). None aborts. Only `as` from a float to an integer, and
+std's `trunc_from` built on it, have an obligation; no other needs a proof, and a division by zero gives an
 infinity or a NaN. Each is reached through a std method or operator whose
 body is the primitive. Every other float method of std (`abs`,
 `copysign`, `min`, `max`, `clamp`, `total_cmp`, `is_nan`, ...) is std
@@ -144,11 +144,14 @@ and results are kept. The floating-point environment (rounding mode,
 exception flags, traps) cannot be read or changed by a program, and no
 operation's result depends on it. Every place where foreign code can
 enter Proverb (an exported function, or a Proverb function passed to
-foreign code as a callback) sets the default environment (round to
+foreign code as a callback) sets the default control settings (round to
 nearest, ties to even; no flush of subnormals to zero; exceptions masked)
-on entry when it differs, and puts the caller's back on return. A
-function called through `extern` must return with the environment it was
-called with, an obligation trusted like its contract. Every backend compiles every float
+on entry when they differ, and puts the caller's control settings back on
+return. The sticky exception flags are not control settings: no Proverb
+operation reads them, and after a call into Proverb they are unspecified
+(an operation may have raised one). A function called through `extern`
+must return with the control settings it was called with, an obligation
+trusted like its contract; it may change the flags. Every backend compiles every float
 operation with these semantics on every target: where a target lacks an
 instruction that gives the exact result, or carries floats in registers
 that change them (x87), the operation is carried out by a routine
@@ -220,8 +223,11 @@ comparison, `Copy`, `Clone`, the operator traits `Add`, `Sub`, `Mul`,
 `Div`, `Rem` and `Neg` with no bound, and none of `Eq`, `Ord`, `Hash` or
 `Structural`. `x.total_cmp(&y)` is IEEE 754 `totalOrder`, under which two
 floats are equal exactly when their bits are. std's
-`pub struct Total<F>(pub F)` has `F`'s layout and is `Copy` and `Clone`
-when `F` is. Its model is the logical
+`pub struct Total<F>(pub F)` has `F`'s layout. `Total<f32>` and
+`Total<f64>` are `Copy`, and their `Clone` is a copy (`*self`), which
+keeps every bit: a field-wise `Clone` could not be proved, since a
+float's `Clone` contract keeps only its model, under which NaN payloads
+may differ, while `Total`'s model is the bits. Its model is the logical
 type `TotalBits<W>`, the bits, whose `Equiv` is `===` and whose
 `TotalOrder` is the prelude's `Float.total_le_bits`; it implements
 `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, `Literal` and

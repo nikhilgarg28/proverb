@@ -41,8 +41,10 @@ erasure, backends and evaluator. It answers
 It revises the rules listed under [Rules](#rules). Decisions F1 to F13 of
 [issues/floats.md](../../issues/floats.md) were taken by the owner on
 2026-12-12 and the text states the chosen options; F14 (exact operations
-on targets without an instruction), raised by review, is open and the
-owner chose (a) the same day.
+on targets without an instruction) and F15 (the environment at a foreign
+boundary) were raised by reviews and decided the same day, and F7 was
+revisited after review (`as` from a float needs an integral value). The
+rules have 42 package examples in `litmus-packages/floats/`.
 
 Nothing here is implemented. What exists today, read on 2026-12-11 from
 the branches of the new pipeline:
@@ -259,7 +261,8 @@ The core primitives on a float format `F` (F5):
 | float to int | `as` proved (integral and in range), `T::trunc_from` proved (in range), `T::try_from`, `T::saturating_from` | see F7 |
 | bits | `to_bits`, `from_bits` | every bit kept |
 
-None aborts. Only `as` from a float to an integer has an obligation;
+None aborts. Only `as` from a float to an integer, and std's `trunc_from`
+over it, have an obligation;
 division by zero gives an infinity or NaN, as IEEE says. Each is reached only through a std method or operator whose
 body is the primitive, as for integers.
 
@@ -288,10 +291,14 @@ change the hardware's environment (MXCSR, FPCR): audio and game code turn
 on flush-to-zero, and a library built with `-ffast-math` does so for the
 whole process when loaded. So every entry from foreign code (an exported
 function, or a callback passed to C) reads the control register and, only
-when it differs from the default, sets the default and restores the
-caller's on return (F15): a read of about a cycle in the common case. A C
-function Proverb calls must return with the environment it was given, a
-trusted obligation like its contract. Rust instead assumes the default
+when its control settings (rounding mode, flush-to-zero, exception masks)
+differ from the default, sets the default and restores the caller's
+control settings on return (F15): a read of about a cycle in the common
+case. The sticky exception flags in the same register are not control
+settings: Proverb never reads them, and Proverb arithmetic may raise them,
+so after a call into Proverb they are unspecified. A C function Proverb
+calls must return with the control settings it was given, a trusted
+obligation like its contract; it may change the flags. Rust instead assumes the default
 everywhere and leaves a changed one undefined. Backends compile
 accordingly: LLVM without fast-math flags, C with `-ffp-contract=off`,
 without `-ffast-math`, and with `FLT_EVAL_METHOD == 0`.
@@ -340,8 +347,9 @@ impl PartialEq for f32 { .. }       // IEEE ==
 impl PartialOrd for f32 { .. }      // IEEE order; None when either is NaN
 // no Eq, no Ord, no Hash on f32
 
-#[derive(Clone, Copy)]              // when F is
 pub struct Total<F>(pub F);         // same layout as F; model: TotalBits<32>, the bits
+impl Copy for Total<f32> {}
+impl Clone for Total<f32> { fn clone(&self) -> Self { *self } }  // a copy keeps every bit
 impl PartialEq for Total<f32> { .. }  impl Eq for Total<f32> {}
 impl PartialOrd for Total<f32> { .. } impl Ord for Total<f32> { .. }
 impl Hash for Total<f32> { .. }       impl Structural for Total<f32> { .. }
@@ -427,7 +435,13 @@ more oracle that the integers never had, the hardware:
   software reference (`rustc_apfloat`, a port of LLVM's `APFloat`);
 - the evaluator and `TreeRun.lean` against each other and the kernel;
 - programs compiled by the three backends, run, and compared bit for bit
-  on non-NaN results and by "is a NaN" on NaN results.
+  on non-NaN results and by "is a NaN" on NaN results of the operations
+  of `ops.float.nan`; moves, copies, negation, `abs`, `copysign`,
+  `to_bits` and `from_bits` are compared bit for bit on NaNs too, payload
+  and sign included;
+- entry from C with a changed rounding mode and flush-to-zero, checking
+  that the Proverb result is the default-environment one and that the
+  caller's control settings are back on return.
 
 ## Rules
 
@@ -489,7 +503,7 @@ is unchanged: the lemma `bits_round_trip` keeps its name.
 | Modules, compilation and caching | The IEEE library definitions are part of the std sysroot, checked once |
 | C interoperability | `float`, `double`; `long double` stays unsupported |
 | Diagnostics | Literal overflow/underflow; proofs that fail on a NaN case show the NaN case; no core names in messages |
-| Trust model and Lean model | No new trust: the bit-level definitions are the prelude's, checked by both kernels; no C math library (F10) |
+| Trust model and Lean model | No new trust in the checker: the bit-level definitions are the prelude's, checked by both kernels; no C math library (F10). One new obligation at the foreign boundary, trusted like an `extern` contract: a C function Proverb calls returns with the control settings it was given (F15) |
 
 ## Alternatives
 
