@@ -1914,6 +1914,34 @@ def seqCases : List TraitCase :=
    { name := "another element than the one written", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
      body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }]
 
+/-- `replace(&mut p, o)` (`core.check.replace`): the old content is the
+value and the place then holds the operand's. -/
+def replaceCases : List TraitCase :=
+  let E32 := intTy 32 false
+  let lit := RVal.array u32 [u32c 1, u32c 2, u32c 3]
+  let at_ (i : Nat) : Place KTm KTy := .elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 3))
+  /- `var o: u32; o := replace(&mut p, v); rest` -/
+  let repl (p : Place KTm KTy) (val : Operand KTm KTy) (rest : S) : S :=
+    .var "o" u32 (.assign (loc "o") (.replace p val) rest)
+  let retOld (want : Nat) : S := .ret (.copy (loc "o")) [.term (refl E32 (intConst want 32 false))]
+  let case (name : String) (sig : Sig) (body : S) (expect : String) : TraitCase :=
+    { name, sig, body, expect }
+  [case "an element replaced holds the new value" (u32Main 9)
+     (withArray 3 lit (repl (at_ 1) (u32c 9) (readAt 1 (refl E32 (intConst 9 32 false))))) "ok",
+   case "an element beside the one replaced keeps its value" (u32Main 9)
+     (withArray 3 lit (repl (at_ 1) (u32c 9) (readAt 0 (refl E32 (intConst 9 32 false))))) "core.check.join",
+   case "the value of a replace is the old element" (u32Main 2)
+     (withArray 3 lit (repl (at_ 1) (u32c 9) (retOld 2))) "ok",
+   case "the value of a replace said to be the new element" (u32Main 9)
+     (withArray 3 lit (repl (at_ 1) (u32c 9) (retOld 9))) "core.check.join",
+   case "a whole local replaced" (u32Main 5)
+     (.var "x" u32 (.assign (loc "x") (.use (u32c 1)) (repl (loc "x") (u32c 5)
+       (.ret (.copy (loc "x")) [.term (refl E32 (intConst 5 32 false))])))) "ok",
+   case "a moved-out local is not replaced" (u32Main 1)
+     (.var "x" u32 (repl (loc "x") (u32c 5) (retOld 1))) "core.check.replace",
+   case "an element replaced by a value of another type" (u32Main 2)
+     (withArray 3 lit (repl (at_ 1) (.const (.bool true)) (retOld 2))) "core.check.replace"]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -1931,7 +1959,8 @@ def programs (base : Program) : List (String × Program) :=
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
-  seqCases.map fun t => (s!"sequence contents, {t.name}", traitProgram P t)
+  seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
+  replaceCases.map fun t => (s!"replace, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

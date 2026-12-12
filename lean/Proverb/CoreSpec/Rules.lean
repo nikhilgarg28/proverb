@@ -425,6 +425,13 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
       RValOk S (.len p) (.int D.usize false true) (K.len T t) S
+  /-- `core.check.replace`: `o` first, then the whole place it replaces;
+  the old content is the value, and nothing is dropped. -/
+  | replace {S S1 S2 p rp o T U t t0} :
+      OperandOk K D S o U t S1 → PlaceOk K D S1 p rp T (.whole t0) →
+      T.unsized = false → T.isLogical = false → S1.canWrite K rp →
+      K.convTy S1.logic [] U T → Writes K D S1 rp (.whole t) S2 →
+      RValOk S (.replace p o) T t0 S2
   /-- `core.any.construct`, `core.any.witness`: the operand has the body's
   type at the witnesses; each type witness meets its binder's bounds (an
   opened name only by the traits of the bound it was opened with and their
@@ -552,6 +559,7 @@ inductive ErasedRVal : RVal Tm LT → Prop
   | array {T os} : (∀ o ∈ os, o.noStatic = true) → ErasedRVal (.array T os)
   | repeated {o n} : o.noStatic = true → ErasedRVal (.repeated o n)
   | len {p} : p.noStatic = true → ErasedRVal (.len p)
+  | replace {p o} : p.noStatic = true → o.noStatic = true → ErasedRVal (.replace p o)
 
 /-- The body of an erased function (`fn.erase.body`, `core.check.erase`):
 every local erasable; no loop, `abort`, `enter`, accessor call, static or

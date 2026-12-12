@@ -473,6 +473,12 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     | .at _ (.array _ (.lit n)) _ => pure [.int n]
     | .at _ _ (some n) => pure [.int n]
     | _ => stuck "the length of a value P that is not an array"
+  | .replace p o => do
+    let cs ← operand P fr o
+    let b ← place P fr p
+    let old ← read P b
+    write P b cs
+    pure old
   | .anyMk _ Cs _ o => do
     -- `core.any.dyn`: the witness cell, then the body; logical witnesses erase.
     return .types (Cs.map (close P fr)) :: (← operand P fr o)

@@ -2432,6 +2432,31 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s.clone(),
                 ))
             }
+            RVal::Replace { p, o } => {
+                let (u, v, s1) = self.operand(s, o)?;
+                let (rp, t, c) = self.place(&s1, p)?;
+                let Content::Whole(old) = c else {
+                    fail!(Rule::CheckReplace, "the place is not whole")
+                };
+                need!(!t.unsized_(), Rule::CheckReplace, "the place is unsized");
+                need!(
+                    !t.is_logical(),
+                    Rule::CheckReplace,
+                    "the place holds a permission or logical value"
+                );
+                need!(
+                    self.can_write(&s1, &rp),
+                    Rule::CheckHold,
+                    "the place replaced is held, or is not exclusive"
+                );
+                need!(
+                    k.conv_ty(self.st, &u, &t),
+                    Rule::CheckReplace,
+                    "the value has another type"
+                );
+                let s2 = self.writes(s1, &rp, Content::Whole(v))?;
+                Ok((t, old, s2))
+            }
             RVal::AnyMk {
                 ty: t,
                 witnesses: cs,

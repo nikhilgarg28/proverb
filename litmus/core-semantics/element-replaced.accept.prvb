@@ -1,0 +1,12 @@
+//~ question: Does writing an element replace it, leaving the other elements as they were?
+//~ spec: core.check.replace
+//~ rfc: 0067
+
+fn written() -> u32 {
+    let mut a: [u32; 3] = [1, 2, 3];
+    a[1] = 5;
+    a[1] + a[0]
+}
+//~ run: written() => 6
+
+fn main() {}

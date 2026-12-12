@@ -204,6 +204,9 @@ inductive RVal (Tm LT : Type) where
   | repeated (o : Operand Tm LT) (n : Nat)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
+  /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
+  (`core.check.replace`). -/
+  | replace (p : Place Tm LT) (o : Operand Tm LT)
   /-- `Any<|..| T>[C..; t..](o)`: a trait value of type `ty` with its type
   witnesses `C..` and logical witnesses `t..` (`core.any.construct`). -/
   | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (o : Operand Tm LT)
