@@ -1175,21 +1175,6 @@ pub struct Program {
 pub struct Lang {
     #[serde(default)]
     pub pow: Option<LangPow>,
-    #[serde(default)]
-    pub list: Option<Box<LangList>>,
-}
-
-/// The standard library's list (`Kernel.LangList`, RFC 0031,
-/// `types.logical.snapshot`), the logical image of array and slice
-/// contents: the inductive type of one type parameter, its two
-/// constructors, and its length function, whose recursion equations hold by
-/// computation. Its recursor is `name.rec`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LangList {
-    pub name: String,
-    pub nil: String,
-    pub cons: String,
-    pub len: String,
 }
 
 /// The standard library's `pow`, which states shifts (`Kernel.LangPow`): the
@@ -1315,7 +1300,6 @@ impl Program {
             // A program's own language items, else those of what it follows.
             lang: Lang {
                 pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
-                list: self.lang.list.or_else(|| prelude.lang.list.clone()),
             },
         }
     }

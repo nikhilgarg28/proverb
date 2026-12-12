@@ -1,5 +1,3 @@
-def len: (_: Sort 1) -> (_: L #0) -> Nat := @c970427d
-
 linear perm Token;
 
 perm record Box(x: Asset Bool) { tag: Bool; d: Deed(Bool, @b3c4ae0d, x, Bool.true) }
@@ -33,13 +31,10 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (len (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (L (PSigma.{1, 0} Nat u8.fits)) @6ce80f3f b)) 2) {
-    return (true; PSigma.snd.{1, 0} (L (PSigma.{1, 0} Nat u8.fits)) @6ce80f3f b)
+fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)) 2) {
+    return (true; PSigma.snd.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)
 }
 
-@14929c8c := L.rec.{1} #1 (fun _: L #1 => Nat) 0 (fun _: #1 => fun _: L #2 => fun _: Nat => Nat.add #0 1) #0
-@ffb3a3e2 := fun _: L #0 => @14929c8c
-@c970427d := fun _: Sort 1 => @ffb3a3e2
 @7e3c7ce4 := fun _: Bool => Bool.rec.{1} (fun _: Bool => Bool) #0 Bool.true #1
 @ae177031 := fun _: Bool => @7e3c7ce4
 @b5a025f5 := @ae177031 #1 #0
@@ -143,4 +138,4 @@ fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (len (PSigma.{1, 0} Nat
 @7332085f := fun _: Bool => @352f6ff7
 @87348ac4 := fun _: Bool => @7332085f
 @b3c4ae0d := Charter.interface.mk Bool @ae177031 (fun _: Bool => Eq.{1} Bool #0 #0) Bool.false @37eb3e3c @7e65abdc @ee5ced11 @87348ac4 (Eq.refl.{1} Bool Bool.false)
-@6ce80f3f := fun _: L (PSigma.{1, 0} Nat u8.fits) => Eq.{1} Nat (len (PSigma.{1, 0} Nat u8.fits) #0) 2
+@cb73d4ac := fun _: List (PSigma.{1, 0} Nat u8.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) #0) 2

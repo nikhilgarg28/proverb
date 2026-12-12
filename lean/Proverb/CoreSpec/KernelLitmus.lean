@@ -1782,52 +1782,24 @@ def arithCases : List Case := [
 
 /-! ## Array and slice contents (RFC 0031) -/
 
-/-- `inductive L (T : Type) | nil | cons (x : T) (rest : L T)`, a list. -/
-def listInductive : ProofKernel.Inductive :=
-  let ty : KTerm := .sort 1
-  let L (t : KTerm) : KTerm := .app (.constant "L" []) t
-  let nil : ProofKernel.Ctor := { name := "L.nil", type := .pi ty (L (.bound 0)) }
-  let cons : ProofKernel.Ctor := { name := "L.cons", type := .pi ty (.pi (.bound 0) (.pi (L (.bound 1)) (L (.bound 2)))) }
-  { name := "L", params := 1, type := .pi ty ty, ctors := [nil, cons] }
-
-/-- `len T l`, by the recursor: `0`, and `len rest + 1`; or, planted, `0`
-for every list. -/
-def lenDef (honest : Bool := true) : ProofKernel.Definition :=
-  open Integers in
-  let L (t : N) : N := .app (.c "L") t
-  let step : N := if honest then ap (.c "Nat.add") [.v "ih", .nat 1] else .nat 0
-  defn "len" (.pi "T" (.sort 1) (.pi "_" (L (.v "T")) nat))
-    (.lam "T" (.sort 1) (.lam "l" (L (.v "T"))
-      (ap (.c "L.rec" [1]) [.v "T", .lam "_" (L (.v "T")) nat, .nat 0,
-        .lam "x" (.v "T") (.lam "r" (L (.v "T")) (.lam "ih" nat step)), .v "l"])))
-
-def listLang : LangList := { name := "L", nil := "L.nil", cons := "L.cons", len := "len" }
-
-/-- The case with the list array contents are imaged with. -/
-def withList (t : TraitCase) (honest : Bool := true) : TraitCase :=
-  { t with inductives := [listInductive], definitions := t.definitions ++ [lenDef honest], lang := { t.lang with list := some listLang } }
-
-/-- `len (fst b) = n` for `b : [u8; 2]`. -/
+/-- `List.length (fst b) = n` for `b : [u8; 2]`. -/
 def arrayLenIs (n : Nat) : KTm :=
   let E := intTy 8 false
-  apps (c "Eq" [1]) [c "Nat", listLen listLang E (arrayList listLang E (.nat 2) (v "b")), .nat n]
+  apps (c "Eq" [1]) [c "Nat", listLen E (arrayList E (.nat 2) (v "b")), .nat n]
 
 /-- `fn main(b: [u8; 2]) -> bool gives(@(len(b) = n)) { true # (snd b) }`:
-the length of an array's list is its type's, a fact its snapshot carries;
-and a list or a length function that is not the one Core needs. -/
+the length of an array's list is its type's, a fact its snapshot carries.
+The list is the prelude's (`Lists.withLists`). -/
 def listCases : List TraitCase :=
   let arr : Ty := .array u8 (.lit 2)
   let E := intTy 8 false
-  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy listLang E, arrayRange listLang E (.nat 2), v "b"]
+  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, arrayRange E (.nat 2), v "b"]
   let main (n : Nat) : Sig :=
     { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs n))] }
   let case (name : String) (n : Nat) (expect : String) : TraitCase :=
     { name, sig := main n, body := .ret (.const (.bool true)) [.term snd], expect }
-  [withList (case "an array's list has the array's length" 2 "ok"),
-   withList (case "an array's list said to have another length" 3 "core.check.join"),
-   withList (case "a length function that does not count" 2 "core.check.prim") (honest := false),
-   { withList (case "a list whose constructors are named the other way round" 2 "core.check.prim") with lang := { list := some { listLang with nil := "L.cons", cons := "L.nil" } } },
-   case "array contents with no list named" 2 "core.check.join"]
+  [case "an array's list has the array's length" 2 "ok",
+   case "an array's list said to have another length" 3 "core.check.join"]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`

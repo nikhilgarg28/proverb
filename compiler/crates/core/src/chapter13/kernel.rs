@@ -13,8 +13,8 @@
 
 use super::context::RProj;
 use super::{
-    Bound, Callee, Const, EnumDecl, Integer, LangList, Len, LogicalTy, Mode, NeedsParam,
-    PermRecord, Program, Shape, StructDecl, Tm, Ty, TyParam,
+    Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program,
+    Shape, StructDecl, Tm, Ty, TyParam,
 };
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
@@ -330,62 +330,62 @@ pub fn int_model_of(width: u32, signed: bool, t: Tm) -> Tm {
 // Array and slice contents (RFC 0031, `Kernel.listTy` ..).
 
 /// `List E`.
-pub fn list_ty(l: &LangList, e: Tm) -> Tm {
-    app(c(&l.name, &[]), e)
+pub fn list_ty(e: Tm) -> Tm {
+    app(c("List", &[]), e)
 }
 
 /// `len E xs`.
-pub fn list_len(l: &LangList, e: Tm, xs: Tm) -> Tm {
-    apps(c(&l.len, &[]), [e, xs])
+pub fn list_len(e: Tm, xs: Tm) -> Tm {
+    apps(c("List.length", &[]), [e, xs])
 }
 
 /// What an array's snapshot proves of its list: `fun l => len E l = n`.
-pub fn array_range(l: &LangList, e: Tm, n: Tm) -> Tm {
+pub fn array_range(e: Tm, n: Tm) -> Tm {
     Tm::Lam {
-        domain: Box::new(list_ty(l, e.clone())),
-        body: Box::new(eq(c("Nat", &[]), list_len(l, e, Tm::Bound { i: 0 }), n)),
+        domain: Box::new(list_ty(e.clone())),
+        body: Box::new(eq(c("Nat", &[]), list_len(e, Tm::Bound { i: 0 }), n)),
     }
 }
 
 /// The snapshot type of an array of `n` elements of snapshot type `E`: its
 /// list with the proof of its length, as an integer's snapshot is its value
 /// with the proof of its range.
-pub fn array_ty(l: &LangList, e: Tm, n: Tm) -> Tm {
+pub fn array_ty(e: Tm, n: Tm) -> Tm {
     apps(
         c("PSigma", &[1, 0]),
-        [list_ty(l, e.clone()), array_range(l, e, n)],
+        [list_ty(e.clone()), array_range(e, n)],
     )
 }
 
 /// The list of an array's snapshot `x`.
-pub fn array_list(l: &LangList, e: Tm, n: Tm, x: Tm) -> Tm {
+pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
     apps(
         c("PSigma.fst", &[1, 0]),
-        [list_ty(l, e.clone()), array_range(l, e, n), x],
+        [list_ty(e.clone()), array_range(e, n), x],
     )
 }
 
 /// `f` applied to each element of `xs : List E`, a `List M`, by the list's
 /// recursor. `E`, `M` and `f` are closed under the binders it adds.
-pub fn list_map(l: &LangList, e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
+pub fn list_map(e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
     let lam = |domain: Tm, body: Tm| Tm::Lam {
         domain: Box::new(domain),
         body: Box::new(body),
     };
     let b = |i: u32| Tm::Bound { i };
     apps(
-        c(&format!("{}.rec", l.name), &[1]),
+        c("List.rec", &[1]),
         [
             e.clone(),
-            lam(list_ty(l, e.clone()), list_ty(l, m.clone())),
-            app(c(&l.nil, &[]), m.clone()),
+            lam(list_ty(e.clone()), list_ty(m.clone())),
+            app(c("List.Nil", &[]), m.clone()),
             lam(
                 e.clone(),
                 lam(
-                    list_ty(l, e),
+                    list_ty(e),
                     lam(
-                        list_ty(l, m.clone()),
-                        apps(c(&l.cons, &[]), [m, app(f, b(2)), b(0)]),
+                        list_ty(m.clone()),
+                        apps(c("List.Cons", &[]), [m, app(f, b(2)), b(0)]),
                     ),
                 ),
             ),
@@ -2148,14 +2148,12 @@ impl<'p> Kernel<'p> {
             // RFC 0031: a slice's contents are a list of its elements'
             // snapshots, an array's that list with the proof of its length
             Ty::Slice { elem } if fuel > 0 => {
-                let l = self.program.lang.list.as_ref()?;
                 let e = self.shape_of_ty_fuel(fuel - 1, elem)?;
-                scalar(list_ty(l, Shape::as_type(Some(e))))
+                scalar(list_ty(Shape::as_type(Some(e))))
             }
             Ty::Array { elem, len } if fuel > 0 => {
-                let l = self.program.lang.list.as_ref()?;
                 let e = self.shape_of_ty_fuel(fuel - 1, elem)?;
-                scalar(array_ty(l, Shape::as_type(Some(e)), self.len_of(len)))
+                scalar(array_ty(Shape::as_type(Some(e)), self.len_of(len)))
             }
             Ty::Any { .. } if t.is_logical() || fuel > 0 => self.any_shape(t, &|h| {
                 Shape::as_type(self.shape_of_ty_fuel(fuel.saturating_sub(1), h))
@@ -2236,12 +2234,11 @@ impl<'p> Kernel<'p> {
             // an array's or a slice's is the list of its elements' models
             // (`types.logical.model.structural`)
             Ty::Array { elem, .. } | Ty::Slice { elem } if fuel > 0 => {
-                let l = self.program.lang.list.as_ref()?;
                 let m = self.model_of_ty_fuel(fuel - 1, elem).or_else(|| {
                     self.shape_of_ty_fuel(fuel - 1, elem)
                         .map(|s| Shape::as_type(Some(s)))
                 })?;
-                Some(list_ty(l, m))
+                Some(list_ty(m))
             }
             _ => None,
         }
@@ -2266,11 +2263,9 @@ impl<'p> Kernel<'p> {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
         // (RFC 0031)
-        let seq = |l: &LangList, u: &Ty, xs: Tm| {
+        let seq = |u: &Ty, xs: Tm| {
             let body = match (fuel, self.model_of_ty(u)) {
-                (1.., Some(m)) => {
-                    list_map(l, self.image(u), m, self.model_fn_fuel(fuel - 1, u), xs)
-                }
+                (1.., Some(m)) => list_map(self.image(u), m, self.model_fn_fuel(fuel - 1, u), xs),
                 _ => xs,
             };
             Tm::Lam {
@@ -2278,15 +2273,14 @@ impl<'p> Kernel<'p> {
                 body: Box::new(body),
             }
         };
-        match (self.norm_ty(t), self.program.lang.list.as_ref()) {
-            (Ty::Array { elem, len }, Some(l)) => {
+        match self.norm_ty(t) {
+            Ty::Array { elem, len } => {
                 return seq(
-                    l,
                     &elem,
-                    array_list(l, self.image(&elem), self.len_of(&len), Tm::Bound { i: 0 }),
+                    array_list(self.image(&elem), self.len_of(&len), Tm::Bound { i: 0 }),
                 );
             }
-            (Ty::Slice { elem }, Some(l)) => return seq(l, &elem, Tm::Bound { i: 0 }),
+            Ty::Slice { elem } => return seq(&elem, Tm::Bound { i: 0 }),
             _ => {}
         }
         match self.norm_ty(t) {

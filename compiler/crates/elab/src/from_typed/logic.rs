@@ -2229,17 +2229,9 @@ impl Types<'_> {
             // RFC 0031: std's list of the elements' snapshots, an array's
             // with the proof of its length (`Kernel.shapeOfTy`)
             t::Ty::Array { elem, len } => {
-                let l = self.list(node)?;
-                Ok(k::array_ty(
-                    l,
-                    self.snapshot_type(node, *elem)?,
-                    len_tm(len),
-                ))
+                Ok(k::array_ty(self.snapshot_type(node, *elem)?, len_tm(len)))
             }
-            t::Ty::Slice(elem) => {
-                let l = self.list(node)?;
-                Ok(k::list_ty(l, self.snapshot_type(node, *elem)?))
-            }
+            t::Ty::Slice(elem) => Ok(k::list_ty(self.snapshot_type(node, *elem)?)),
             _ => unsupported(node, "the snapshot type of this type"),
         }
     }
@@ -2320,10 +2312,9 @@ impl Types<'_> {
             // the list of the elements' models, each mapped where an
             // element is not its own model (`Kernel.modelFn`)
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
-                let l = self.list(node)?;
                 let e = self.snapshot_type(node, *elem)?;
                 let list = match self.d.ty(ty) {
-                    t::Ty::Array { len, .. } => k::array_list(l, e.clone(), len_tm(len), at),
+                    t::Ty::Array { len, .. } => k::array_list(e.clone(), len_tm(len), at),
                     _ => at,
                 };
                 let m = self.model_type(node, *elem)?;
@@ -2334,7 +2325,7 @@ impl Types<'_> {
                         domain: Box::new(e.clone()),
                         body: Box::new(self.model_of(node, *elem, c::Tm::Bound { i: 0 })?),
                     };
-                    k::list_map(l, e, m, f, list)
+                    k::list_map(e, m, f, list)
                 }
             }
             _ => return unsupported(node, "the model of a value of this type"),
@@ -4103,18 +4094,9 @@ impl Types<'_> {
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(k::unit_ty()),
             // the list of the elements' models (`Kernel::model_of_ty`)
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
-                let l = self.list(node)?;
-                Ok(k::list_ty(l, self.model_type(node, *elem)?))
+                Ok(k::list_ty(self.model_type(node, *elem)?))
             }
             _ => self.logical_type(node, ty),
-        }
-    }
-
-    /// Std's list, which array and slice contents are imaged with.
-    fn list(&self, node: t::NodeId) -> R<&c::LangList> {
-        match &self.env.list {
-            Some(l) => Ok(l),
-            None => unsupported(node, "array or slice contents without std's `List`"),
         }
     }
 

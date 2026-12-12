@@ -5127,7 +5127,6 @@ fn prim_bound_ok(k: &Kernel, i: super::Intrinsic, sig: &FnSig) -> Chk<()> {
 /// `core.check.prim`).
 fn lang_ok(k: &Kernel) -> Chk<()> {
     use super::kernel::{app, apps, c, eq, nat};
-    lang_list_ok(k)?;
     let Some(pw) = &k.program.lang.pow else {
         return Ok(());
     };
@@ -5157,84 +5156,6 @@ fn lang_ok(k: &Kernel) -> Chk<()> {
                 "it is not the power the program names for shifts, or not one of its recursion equations",
             )
             .in_decl(name));
-        }
-    }
-    Ok(())
-}
-
-/// The list the program names for array and slice contents is an
-/// inductive type of one type parameter whose constructors are the two it
-/// names, of the types `List T` and `T -> List T -> List T`, and its length
-/// function computes `0` and `len l + 1` from them
-/// (`Program.langListOk`, `types.logical.snapshot`, RFC 0031).
-fn lang_list_ok(k: &Kernel) -> Chk<()> {
-    use super::kernel::{app, apps, c, eq, nat};
-    let Some(l) = &k.program.lang.list else {
-        return Ok(());
-    };
-    let fail = || {
-        Err(CoreError::new(
-            Rule::CheckPrim,
-            "it is not the list the program names for array and slice contents",
-        )
-        .in_decl(&l.name))
-    };
-    let Some(d) = k.program.inductives.iter().find(|d| d.name == l.name) else {
-        return fail();
-    };
-    let ctors: Vec<&str> = d.ctors.iter().map(|x| x.name.as_str()).collect();
-    if d.params != 1 || ctors != [l.nil.as_str(), l.cons.as_str()] {
-        return fail();
-    }
-    let ty = || Tm::Sort { u: 1 };
-    let b = |i: u32| Tm::Bound { i };
-    let pi = |domain: Tm, body: Tm| Tm::Pi {
-        domain: Box::new(domain),
-        body: Box::new(body),
-    };
-    let lam = |domain: Tm, body: Tm| Tm::Lam {
-        domain: Box::new(domain),
-        body: Box::new(body),
-    };
-    let list = |t: Tm| app(c(&l.name, &[]), t);
-    let n = || c("Nat", &[]);
-    let len = |t: Tm, xs: Tm| apps(c(&l.len, &[]), [t, xs]);
-    let refl = |a: Tm| apps(c("Eq.refl", &[1]), [n(), a]);
-    // `T` is `Bound 0` under one binder; `x`, `l` under three
-    let cons_len = || apps(c("Nat.add", &[]), [len(b(2), b(0)), nat(1)]);
-    let claims = [
-        (c(&l.name, &[]), pi(ty(), ty())),
-        (c(&l.nil, &[]), pi(ty(), list(b(0)))),
-        (
-            c(&l.cons, &[]),
-            pi(ty(), pi(b(0), pi(list(b(1)), list(b(2))))),
-        ),
-        (c(&l.len, &[]), pi(ty(), pi(list(b(0)), n()))),
-        (
-            lam(ty(), refl(nat(0))),
-            pi(ty(), eq(n(), len(b(0), app(c(&l.nil, &[]), b(0))), nat(0))),
-        ),
-        (
-            lam(ty(), lam(b(0), lam(list(b(1)), refl(cons_len())))),
-            pi(
-                ty(),
-                pi(
-                    b(0),
-                    pi(
-                        list(b(1)),
-                        eq(
-                            n(),
-                            len(b(2), apps(c(&l.cons, &[]), [b(2), b(1), b(0)])),
-                            cons_len(),
-                        ),
-                    ),
-                ),
-            ),
-        ),
-    ];
-    for (term, r#type) in claims {
-        if k.check(&[], &term, &LogicalTy::Ty { r#type }).is_err() {
-            return fail();
         }
     }
     Ok(())
