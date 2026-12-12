@@ -944,7 +944,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         let mut env = declarations::check_declarations(&self.program)?;
         for d in &self.program.generics.impls {
-            let known = parts.lock().ok().and_then(|p| p.impls.get(&d.name).cloned());
+            let known = parts
+                .lock()
+                .ok()
+                .and_then(|p| p.impls.get(&d.name).cloned());
             let verdict = match known {
                 Some(v) => v,
                 None => {
