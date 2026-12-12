@@ -7,7 +7,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Skip;\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Rename { to: Static<str> }\n\nmacro fn serial<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    for f in s.fields {\n        if f.attrs.has<Skip>() && f.attrs.has<Rename>() { return Err(Error::at(f, \"a skipped field is not renamed\")); }\n    }\n    Ok(`impl S {}`)\n}\n\n#[derive(serial)]\nstruct P { #[attr(Skip)] #[attr(Rename { to: \"y\" })] x: u32 }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Skip;\n#[derive(Model, PartialEq, Eq, Literal, Structural)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct Rename { to: Static<str> }\n\nmacro fn serial<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    for f in s.fields {\n        if f.attrs.has<Skip>() && f.attrs.has<Rename>() { return Err(Error::at(f, \"a skipped field is not renamed\")); }\n    }\n    let i: Impl<S> = `impl S {}`;\n    Ok(i)\n}\n\n#[derive(serial)]\nstruct P { #[attr(Skip)] #[attr(Rename { to: \"y\" })] x: u32 }\n"
   },
   "error": {
     "path": "app/main.prvb",

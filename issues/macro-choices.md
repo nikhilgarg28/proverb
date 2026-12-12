@@ -1163,3 +1163,39 @@ to match.
 - B10 (against the author's recommendation): macro code that uses a
   macro which must run is refused for now; the extra round comes when a
   real case needs it.
+
+### 2026-12-12, the RFC revised to the owner's choices; the author's readings
+
+RFC 0016 and chapter 21 now state Q1-Q6 and B3, B5-B10. Where the
+decisions left a detail open, the author wrote the following, for the
+owner to confirm or change:
+
+- `concat` takes and gives `Static<str>`, so its signature mentions no
+  code type. It is supplied only at compile time: a function that
+  reaches it may not be called from run-time code
+  (`concat-at-run-time.reject`). This is the one place where something
+  other than a signature makes a function compile-time only. The
+  alternative is a code type for names (`Name`), which would make the
+  signature rule complete at the cost of a second text type.
+- `require_with(m)` adds a message; it replaces `require(X, m)`.
+- A macro is never called as a function, by any code, a macro
+  included. Every former `macro fn` helper in the cases is a plain
+  `fn`; a `macro fn` whose result no use form takes is rejected
+  (`macro-fn-other-result.reject`).
+- A requirement in a `$for` body goes through a helper whose parameter
+  is the bounded type: `$(check(f.require()))`
+  (`fill-for-required-helper.accept`). A typed binder on `$for` itself
+  (`$for g: Some<..> in s.fields`) would be shorter; it is not proposed.
+- `Trait` values (`ConstArray<Trait>` for user-chosen derives, N6) stay:
+  they are the one place a trait is a value, opaque and placed only in a
+  derive list. Q2's rule "a trait is not a type argument or a value"
+  was read as applying to requirements.
+- B5's bytes are the macro evaluator's own measure; RFC 0058's text on
+  constant evaluation speaks of the sizes of values. The two bounds are
+  to be aligned when RFC 0058's evaluator is built.
+- Cases: 13 rewritten for per-field `require`, 7 for plain helpers, 4
+  for B3; `macro-called-at-run-time.reject`,
+  `macro-item-in-plain-fn.reject` (now accepted as
+  `template-in-compile-time-fn.accept`) and `template-ok-result.accept`
+  (now `template-in-ok.reject`) replaced; 27 added (fillers, B6-B10,
+  splices, `require` without a target type).

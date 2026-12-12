@@ -1,0 +1,19 @@
+{
+  "question": "Is a template written as the argument of `Ok` rejected?",
+  "spec": [
+    "macro.template",
+    "macro.error"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "name the template with a typed `let`"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn unit_impl<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    Ok(`impl S { fn unit() {} }`)\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

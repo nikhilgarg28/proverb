@@ -1,69 +1,100 @@
 # 21. Proposed: macros (RFC 0016)
 
 **Every rule in this chapter is proposed by
-[RFC 0016](../design/rfcs/0016-macros.md). None is accepted and none is
-implemented.** The chapter uses `Literal`, `Structural` and `Static<T>` of
-[RFC 0052](../design/rfcs/0052-static-data.md), which is also proposed.
+[RFC 0016](../design/rfcs/0016-macros.md). None is accepted; the build of
+expression macros (PR #174) implements part of it.** The chapter uses
+`Literal`, `Structural` and `Static<T>` of
+[RFC 0052](../design/rfcs/0052-static-data.md), the const parameters and
+constant evaluation of RFC 0058 (`const.eval.code`, `const.eval.supplied`,
+`const.eval.bounds`, `const.eval.order`), and the static trait value type
+`Some` of the trait values work, which has no RFC number yet; all three
+are proposed.
 
 ## Macro functions
 
 r[macro.fn]
 `macro fn` declares a macro: a function the compiler runs while it
-compiles a program. Outside backticks its body is ordinary code. Code
-between backticks is a template: code the macro generates. A macro is not
-a value. It is used in the forms of `macro.use.call` and
-`macro.use.attribute`, and the ordinary code of another macro may call it
-as a function. Such a call gives the macro's result as a value and adds
-nothing to the program by itself; the `require`s it states are obligations
-of the use being evaluated, and an `Err` it returns is a value its caller
-handles or returns. A macro has no address, is not called at run time and
-leaves nothing in the compiled program but the code it generated. The
-types a macro works with (`Struct`, `Expr`, `Var`, `ConstArray` and the
-others of this chapter) are declared in the module `std::macros`.
+compiles a program, used in the forms of `macro.use.call` and
+`macro.use.attribute` and in no other way. A macro is not a value and is
+not called as a function, by any code. It has no address, is not called at
+run time and leaves nothing in the compiled program but the code it
+generated. Its result type is one that a use form takes
+(`macro.fn.tier`).
 
-Only a macro is code of this kind. A template, and every item of
-`std::macros`, may be written or named only in the signature and body of
-a `macro fn`; a `use` that imports them is allowed in any module. A helper that needs them is itself a `macro fn`, and a
-`macro fn` is called as a function only from the ordinary code of a
-`macro fn`. So no code that runs when the program runs can reach them.
+The types of `std::macros` that stand for code and declarations (`Expr`,
+`Pat`, `Type`, `Struct`, `Enum`, `Decl`, `Fn`, `Field`, `FieldOf`,
+`Variant`, `Param`, `Impl`, `TraitImpl`, `Var`, `Trait`, `Error` and the
+sequence types of `macro.template.fragment`) are *code types*. A code type
+has no value when the program runs. A template is a literal of a code
+type: code between backticks, which the code around it computes with as
+it computes with any value. A function whose signature mentions a code
+type is *compile-time only*: it is called from macro code
+(`macro.fn.code`), from a constant expression, or from another such
+function, and a call of it from code that runs when the program runs is
+rejected. Any function may build code in this way; no keyword marks it. A
+template, and a value of a code type, may be written only in the body of
+a `macro fn` or of a compile-time-only function. A `use` that imports the
+items of `std::macros` is allowed in any module.
 
 ```
-macro fn setter(name: Static<str>) -> Static<str> { concat("with_", name) }   // accept
-fn setter(name: Static<str>) -> Static<str> { concat("with_", name) }         // reject: macro.fn
-fn main() { let s = setter("x"); }      // reject: a `macro fn` is not called at run time
+fn setter(name: Static<str>) -> Fields { `$name: u32,` }       // accept: compile-time only, by its result
+macro fn holder() -> Struct { `struct Holder { $(setter("x")) }` }   // accept
+fn main() { let s = setter("x"); }      // reject: macro.fn (a compile-time-only function called at run time)
+fn count() -> u32 { let e: Expr<u32> = `1u32`; 1u32 }   // reject: macro.fn (a template in a function that runs)
 ```
 
 A macro is visible as a function is: `pub` exports it, and `use` imports
 it. It is in the namespace of functions; an entry of a derive list that
 could name both a trait and a macro is rejected as ambiguous. A name
-written in a template means what it means where the macro is declared
+written in a template means what it means where the template is written
 (`macro.value.identity`), so a template may refer to a private item of
-the macro's own module, and that code stays valid where the macro is
-used in another module or package. A package exports its macros with
-their checked templates.
+its own module, and that code stays valid where it is placed in another
+module or package. A package exports its macros and compile-time-only
+functions with their checked templates.
 
 r[macro.fn.code]
-The ordinary code of a macro, and every function it calls, is evaluated by
-the compiler. It may use integers, `bool`, `Static<str>`, arrays, options,
-structs, enums, closures, local mutation and the values of this chapter.
-It may not perform input or output, call a `trusted` or foreign function,
-or take or hold a permission. An ordinary `fn` called from a macro may be
-declared in any package; it is an ordinary function, and so uses nothing
-of this chapter. `std::macros::concat(a, b)` gives the text of `a`
-followed by `b` as a `Static<str>`; it is how a macro computes a name,
-and its result is in the compiled program only where a template places
-it. `==` on a value of a `Structural` type is evaluated by comparing the
-parts; no implementation is run for it. A type parameter of a macro is
-written only as the index of a type of this chapter and inside
-templates: the ordinary code cannot ask its size, call a function of it
-or branch on it. Evaluation of one use is bounded at ten million steps,
-256 MiB of values and 512 nested calls; a use that exceeds a bound is
-rejected at that use, naming the bound. A step is counted for each call
-entered, for each iteration of a loop, and for each scalar that an
-operation on a whole struct, enum or array touches: a copy of the value,
-a comparison of two, an array of one repeated value, or a `concat`. The
-bytes of values are the sizes of the local variables of the calls in
-progress. A call is nested while it has not returned.
+The *macro code* of a use is the body of its macro and of every function
+that body reaches, found as the code a constant expression reaches is
+(`const.eval.code`), in whatever package each function is declared. The
+compiler evaluates it under the rules of RFC 0058 for constant evaluation:
+it reaches no function without a body except those the compiler supplies
+(`const.eval.supplied`), and holds no permission but `Abort`. A macro may
+write `needs(&Abort)`; an abort while a use is evaluated rejects the use
+(`macro.error`). So macro code performs no input or output, allocates
+nothing and calls no foreign or `trusted` function. `std::macros::concat(a,
+b)`, which gives the text of `a` followed by `b` as a `Static<str>`, is one
+of the supplied operations and is supplied only to compile-time
+evaluation: a function that calls it, directly or through other
+functions, may not be called from code that runs when the program runs,
+and such a call is rejected where it is written. Its result is in the compiled program only where a template
+places it. `==` on a value of a `Structural` type is evaluated by
+comparing the parts; no implementation is run for it.
+
+A type parameter of a macro or of a compile-time-only function is opaque
+to the code that runs: that code may write it as an index of a code type,
+place it in a template and pass it to another function, and may not
+compute with it. Asking its size or alignment, calling a function that
+the parameter's bound provides, or calling a function of it is rejected
+where the code is written. So what a use generates does not depend on the
+type arguments; the result of a run records them, and placement puts them
+where the templates name the parameters.
+
+Evaluation of one use is bounded at ten million steps, 256 MiB of values
+and 512 nested calls; a use that exceeds a bound is rejected at that use,
+naming the bound. A step is counted as `const.eval.bounds` counts one,
+and also for each scalar a `concat` touches. The bytes of values are eight
+for each scalar the local variables of the calls in progress can hold:
+one for an integer, a `bool`, a `char` or a pointer, two for a slice, the
+sum of the parts for a struct, tuple or array, and the tag plus the
+largest payload for an enum. The count is the same on every target. A
+call is nested while it has not returned.
+
+```
+macro fn width<S>(s: Struct<S>) -> Items {
+    let n = size_of<S>();          // reject: macro.fn.code (computes with a type parameter)
+    `const W: usize = $(n);`
+}
+```
 
 r[macro.fn.no-macro]
 A macro does not declare a macro. `macro fn` is not permitted inside a
@@ -74,48 +105,60 @@ A macro whose result is a declaration value, `Items` or a `Type`, or a
 `Result` of one, is a *declaring* macro: its uses add declarations to the
 program or stand in signatures. A macro whose result is an `Expr` or a
 `Pat`, or that changes a function's body (`macro.use.subject-mut`), is an
-*expression* macro. A `macro fn` with any other result has no use form;
-it is a helper, and is held to the rules of each macro that calls it.
+*expression* macro. A `macro fn` with any other result is rejected where
+it is declared: code that is only called is an ordinary function
+(`macro.fn`).
 
-The ordinary code of a declaring macro, its templates, and the functions
-and macros that code calls may name only declarations written in the
-program and declarations of other packages. They may not name a
-declaration a macro generates in the same package, nor rely on an
-implementation one generates, nor name a written declaration whose
-signature names one. An expression macro may name any declaration. A
-template of a declaring macro contains no `name!(..)` use of a macro. It
-may write `#[derive(..)]` on a type it declares
+The *closure* of a package is the code all of its macros can evaluate:
+the bodies of its macros, every function those reach, and every
+compile-time-only function of the package. The macro code of a declaring
+macro, its templates and the closure it reaches may name only
+declarations written in the program and declarations of other packages.
+They may not name a declaration a macro generates in the same package,
+nor rely on an implementation one generates, nor name a written
+declaration whose signature names one. An expression macro may name any
+declaration. A template of a declaring macro contains no `name!(..)` use
+of a macro. It may write `#[derive(..)]` on a type it declares
 (`macro.derive.generated`) and `#[wrap(..)]` on a function it declares.
 A template of an expression macro may contain `name!(..)` uses of
 expression macros; it contains no `derive` or `wrap` attribute and
 declares no implementation.
 
+Macro code itself, outside its templates, contains no use of a macro that
+evaluates code: a use there is of a macro whose body is one template, and
+is placed. A macro whose code uses one that evaluates code is rejected
+where it is declared.
+
 A package is compiled in this order:
 
-1. the declarations written in the program are resolved;
-2. declaring macros, the helpers and functions they call, and the
-   constant arguments of their uses (`macro.use.const`) are checked
-   against the written declarations alone;
+1. the declarations written in the program are resolved; a name that
+   may be one a macro generates is left pending;
+2. the closure is checked: resolved with no pending name, type-checked,
+   and checked by the core as any code is, once; so are the constant
+   arguments of the uses of declaring macros (`macro.use.const`);
 3. every use of a declaring macro is evaluated; the result of a use does
    not depend on the order of evaluation, and uses may be evaluated at
    the same time;
 4. the generated declarations are merged, their names are checked
-   (`macro.collision`) and every stated requirement is checked
-   (`macro.require`);
+   (`macro.collision`), the pending names are resolved against them, and
+   every requirement is checked (`macro.require`);
 5. everything else is checked, expression macros among it, and each use
    of an expression macro is evaluated where the code around it is
    checked.
 
-A declaring macro that names something not available in step 2 is
-rejected where it is declared. The message is given after step 4, so
-that it can say whether the name is one a macro generates or one that
-does not exist.
+The closure checked in step 2 is the closure evaluated in steps 3 and 5,
+and the code of the package uses that check: no function of the closure
+is checked twice. A declaring macro that names something not available in
+step 2 is rejected where it is declared. The message is given after step
+4, so that it can say whether the name is one a macro generates or one
+that does not exist.
 
 ```
 macro fn first<S>(s: Struct<S>) -> Struct {
     let probe: BSecond = BSecond {};        // reject: `BSecond` is generated by `second`
     `struct $(concat(s.name, "First")) {}`
 }
+macro fn twice(e: Expr<u32>) -> Expr<u32> { let n = count!(1u32); `$e * $(n)` }   // reject: `count` evaluates code
 ```
 
 ## Values
@@ -205,17 +248,18 @@ setters += `fn $(concat("with_", f.name))(mut $me, v: $(f.ty)) -> Self {
 ```
 
 r[macro.value.type]
-A `Type` is placed in a template and passed to `require`
-(`macro.require`). It cannot be matched on, compared with another type or
-asked for its size, and it gives no declaration. So nothing a macro
-generates depends on what a type is.
+A `Type` is placed in a template. It cannot be matched on, compared with
+another type or asked for its size, and it gives no declaration. So
+nothing a macro generates depends on what a type is. A bound on a type a
+macro does not name is stated in the type of the value that carries it
+(`macro.require`).
 
 r[macro.value.trait]
-A `Trait` refers to a trait or a class. It is placed in a template where
-a trait is written, in a derive list or a bound, and it is passed to
-`require`. Like a `Type` it is opaque: it cannot be compared, a macro
-cannot ask what it contains, and it gives a template no members.
-Members come only from a trait the macro names itself
+A `Trait` refers to a trait or a class that the user of a macro chose
+(`macro.derive.generated`). It is placed in a template only in a derive
+list. Like a `Type` it is opaque: it cannot be compared, a macro cannot
+ask what it contains, and it gives a template no members and bounds no
+type. Members come only from a trait the macro names itself
 (`macro.template.opaque`). A `ConstArray<Trait>` placed in a derive list
 gives its entries there in order.
 
@@ -235,8 +279,8 @@ code around it. It is parsed as an expression, a pattern, a type, a
 declaration or a fragment (`macro.template.fragment`), whichever the type
 expected of it names, and its value is of that type. The type expected is
 read from the source, by its name as written, so that a template is parsed
-when its file is: a template stands as the result of a macro whose result
-type is written, as the value of a `let` that states its type, or on the
+when its file is: a template stands as the result of a macro or function
+whose result type is written, as the value of a `let` that states its type, or on the
 right of `=` or `+=` to a local whose `let` states its type. The name
 written is the name `std::macros` gives the type: an import does not
 rename one of these types, and a name that does not refer to the
@@ -254,22 +298,32 @@ is not known there. An argument is the code of the use and leaves what
 encloses the use (`macro.value.identity`).
 
 r[macro.template.splice]
-`$( e )` in a template evaluates the ordinary code `e` when the macro runs
+`$( e )` in a template evaluates the macro code `e` when the macro runs
 and places its value there. `$x`, where `x` is an identifier, abbreviates
 `$(x)`; anything longer is written with parentheses. A `Static<str>`
 placed where a declaration introduces a name (of an item, a field, a
 variant or a method) is that name, and must be an identifier. Text
 introduces a name and never looks one up: a `Static<str>` placed where a
 name is used, as a member after a dot, a type, a path, a callee, or a
-field of a struct expression or pattern, is rejected where the macro is
-declared. A
-value of a `Literal` type placed where an expression is expected is the
-literal that builds it; a `Field` or `Variant` placed where a member or
-constructor is expected is that member; a `Type` is that type; an `Expr`
-or `Pat` is itself; a `Var` is that variable; a fragment sequence is its
-fragments in order; a declaration value placed where an item is expected
-is that declaration; a `Fn` placed where an expression is expected refers
-to it. Any other placement is rejected where the macro is declared.
+field of a struct expression or pattern, is rejected where the template
+is written. A value of a `Literal` type placed where an expression is
+expected is the literal that builds it; a `Field` or `Variant` placed
+where a member or constructor is expected is that member; a `Type` is
+that type; an `Expr` or `Pat` is itself; a `Var` is that variable; a
+fragment sequence is its fragments in order; a declaration value placed
+where an item is expected is that declaration; a `Fn` placed where an
+expression is expected refers to it. Any other placement is rejected
+where the template is written.
+
+The two sides do not mix. A variable of the macro code named in a
+template without `$` is rejected, and so is a variable a template
+declares named after `$`, where the template is written.
+
+```
+macro fn add(e: Expr<u32>, n: u32) -> Expr<u32> { `$e + $(n + 1u32)` }   // accept: the value placed as a literal
+macro fn bad(e: Expr<u32>, n: u32) -> Expr<u32> { `$e + n` }             // reject: macro.template.splice (`n` without `$`)
+macro fn worse(e: Expr<u32>) -> Expr<u32> { `{ let v = $e; $v }` }       // reject: macro.template.splice (`v` is the template's)
+```
 
 r[macro.template.fragment]
 A fragment is a template for one entry of a repeated position of the
@@ -278,30 +332,73 @@ match arm, a statement, an item, an element of an array or tuple, a
 parameter, an argument, a generic parameter or argument, or a `where`
 bound. The sequence types for these positions are, in that order,
 `Fields`, `Inits`, `Variants`, `Arms`, `Stmts`, `Items`, `Elems`,
-`Params`, `Args`, `Generics` and `Bounds`. An empty template of that type
-is the empty sequence, and `q += t` appends the fragment `t`. A fragment
-includes its separator. A fragment is checked where it is written, and a
-sequence placed in a position of its kind gives its fragments there in
-order.
+`Params`, `Args`, `Generics` and `Bounds`. A fragment includes its
+separator. A fragment is checked where it is written, and a sequence
+placed in a position of its kind gives its fragments there in order.
+
+Each sequence type implements the `std::ops` traits `Add` and
+`AddAssign` with itself: `a + b` is the fragments of `a` then those of
+`b`. `T::new()` and an empty template of that type are the empty
+sequence. These are ordinary implementations, used as any are; `Expr`,
+`Pat` and `Type` have none, since two of them do not make one.
+
+```
+let mut all: Stmts = Stmts::new();
+for e in [`a.push(1u32);`, `a.push(2u32);`] { all += e; }   // accept: AddAssign on Stmts
+let x: Expr<u32> = `1u32`;
+let y = x + `2u32`;                                        // reject: no `Add` for `Expr<u32>`
+```
+
+r[macro.template.fill]
+Inside a template, `$for p in e { T }`, `$if c { T } else { U }` and
+`$match v { pat => { T }, .. }` fill code in place. The header (`p in e`,
+`c`, `v` and the patterns) is macro code, as the inside of `$( )` is; the
+bodies are template, of the kind of the position the form stands in.
+`$for` places `T` once for each element of `e`, in order, with `p` bound
+to it; `$if` places `T` when `c` holds and `U`, or nothing, when it does
+not, and `else $if` chains; `$match` places the body of the first arm
+whose pattern matches. A body is placed as if written out at that point,
+so names the enclosing template declares are in scope in it, and a name
+the body declares is scoped as the written-out code would scope it.
+
+`$for` and a `$if` without `else` stand only in a repeated position
+(`macro.template.fragment`); a body there writes its own separator. In a
+position that holds one thing, an expression or a type, only a `$if` with
+an `else` and an exhaustive `$match` stand, and each body fills that one
+thing. Each body is typed once, where the template is: a `$for` body as
+the body of a generic function whose parameter is one element of `e`, so
+an element whose type hides a type is typed with that type abstract
+(`macro.template.opaque`); both bodies of a `$if`; each arm of a `$match`
+with what its pattern binds. A plain `for`, `if` or `match` in macro code
+is ordinary code and places nothing.
+
+```
+macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+    `impl S { $for f in s.fields { fn $(concat("get_", f.name))(&self) -> &$(f.ty) { &self.$f } } }`   // accept
+}
+macro fn first<S>(s: Struct<S>) -> Expr<u32> { `$for f in s.fields { 1u32 }` }   // reject: macro.template.fill ($for where one expression stands)
+```
 
 r[macro.template.opaque]
-Where a macro is declared, every name in its templates is resolved and
-every expression in them is typed. The subject's type `S`, the type of a
-`Field<S>` or of a field a variant binds, the type of an `Expr`, `Pat`
+Where a template is written, every name in it is resolved and every
+expression in it is typed. The subject's type `S`, the type of a field
+(`Field<S>`) or of a field a variant binds, the type of an `Expr`, `Pat`
 or `Var` indexed by `Any`, and a type parameter of the macro are opaque
 there, as an unbounded type parameter is in a generic function. A value
 of an opaque type may be moved, borrowed, stored, passed where that same
 type is expected, and its type written with `$(f.ty)`. A member of it,
 an operator on it, and a second use of it by value are available only
-through a trait or class the macro has required of its type
-(`macro.require`): a requirement makes the members of that trait
-available as a bound on a type parameter would, in the templates written
-after it in the same block of the macro's code. Anything else is rejected
-where the macro is declared. At a use no name of a template is resolved
-again and no expression of one is typed again; the use checks the stated
-requirements, the arguments (`macro.use.call`) and the assembled code
-(`macro.use.expansion`). A written proof is the one exception: it is
-checked where it is placed (`macro.template.proof`).
+through a bound the type of the value carrying it states: a bound on a
+type parameter of the macro, or the bound of a `Some` that hides the
+type (`macro.require`). Such a bound makes the members of its trait
+available as a bound on a type parameter does, wherever the value is
+placed. Nothing about a type is learned from the order of the macro's
+code. Anything else is rejected where the template is written. At a use
+no name of a template is resolved again and no expression of one is
+typed again; the use checks the requirements, the arguments
+(`macro.use.call`) and the assembled code (`macro.use.expansion`). A
+written proof is the one exception: it is checked where it is placed
+(`macro.template.proof`).
 
 r[macro.model.derived]
 `DerivedModel` is a class in `std::class`. A type has it exactly when
@@ -312,32 +409,22 @@ implementation. It has no members and proves nothing more; an
 implementation of it written in a program is rejected, and a type whose
 `Model` is written by hand does not have it. A template may open the
 model of a value of an opaque type into the models of its fields
-(`unfold!` of its model or of a relation on it) only after the macro has
-required `DerivedModel` of that type; without the requirement the
-template is rejected where the macro is declared. A derive macro whose
-proofs speak of the subject's model field by field therefore states
-`s.ty.require(DerivedModel)`, and a use on a type with a hand-written
+(`unfold!` of its model or of a relation on it) only where a bound states
+`DerivedModel` of that type; without one the template is rejected where
+it is written. A derive macro whose proofs speak of the subject's model
+field by field therefore bounds its subject, `macro fn same<S:
+DerivedModel>(s: Struct<S>)`, and a use on a type with a hand-written
 model is rejected at the derive entry as an unmet requirement
 (`macro.require`).
 
 ```
-macro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {
-    s.ty.require(DerivedModel);
+macro fn same<S: DerivedModel>(s: Struct<S>) -> TraitImpl<S, Same> {
     ..  // templates may now write `unfold!($me == $other)`
 }
 
 #[derive(Same)]          // reject: `Meters` does not have the derived model
 struct Meters { raw: u32 }
 impl Model for Meters { .. }
-```
-
-```
-for f in s.fields {
-    inits += `$f: $me.$f,`;                        // accept: a move
-    f.ty.require(Clone);
-    copies += `$f: $me.$f.clone(),`;               // accept: `Clone::clone`, resolved here
-    sizes += `total += $me.$f.len();`;             // reject: nothing required gives `len`
-}
 ```
 
 r[macro.template.scope]
@@ -370,14 +457,17 @@ would be for the same code written there.
 ## Uses
 
 r[macro.use.params]
-Each parameter of a macro that has a use form, after its subject, has as
-its type `Expr<T>`, a type that is `Literal` and `Structural`, or a
-`ConstArray` of either. A macro with a subject may also have one
-parameter of type `ConstArray<Trait>`, filled as
-`macro.derive.generated` says. A type parameter of a macro may carry bounds;
-they are requirements of each use (`macro.require`). The
-last parameter may instead be the options of `macro.use.options`. A macro
-with another parameter type is rejected where it is declared.
+Each parameter of a macro, after its subject, has as its type `Expr<T>`,
+a `ConstArray` of `Expr`s, or another type, which makes it a const
+parameter (`types.param.const.value`): its type is `Literal` and
+`Structural` and names no generic parameter, and its argument at a use is
+a constant expression (`macro.use.const`), evaluated by the rules of
+constant evaluation. A macro with a subject may also have one parameter
+of type `ConstArray<Trait>`, filled as `macro.derive.generated` says. A
+type parameter of a macro may carry bounds; they are requirements of each
+use (`macro.require`). The last parameter may instead be the options of
+`macro.use.options`. A macro with another parameter type is rejected
+where it is declared.
 
 r[macro.use.call]
 `name!( args )` uses a macro that has no subject. The position of the use
@@ -547,20 +637,34 @@ most one value of a type. `attr` has no other effect.
 ## Obligations and errors
 
 r[macro.require]
-`t.require(X)`, on a `Type` `t`, states that `t` implements the trait or
-belongs to the class `X`, which is written as a name or is a `Trait`
-value; `t.require(X, m)` adds the message `m` to the
-error if it does not. `e.require(X)` on an `Expr` states it of the
-expression's type, which the macro cannot otherwise name. It gives no
-value. Where the macro is declared, a requirement makes the members of
-`X` available on values of that type (`macro.template.opaque`). The
+A requirement on a type a macro does not name is stated in a type.
+`f.require()` on a field (`Field<S>`) gives the same field as a value of
+the type its target expects, written `Some<|T: X| -> FieldOf<S, T>>`: a
+field of `S` whose type is some `T` that implements, or belongs to, every
+trait and class of the bound `X`. `e.require()` on an `Expr` gives
+`Some<|T: X| -> Expr<T>>` in the same way. `require_with(m)` does the
+same and adds the message `m` to the error. The target's type must be
+written where `require` is called, by a `let`, a parameter or a result. A
+bound on the subject's type is a bound on the macro's type parameter
+(`macro fn same<S: Same>(s: Struct<S>)`), and a bound on a type parameter
+of the subject is written in the generated implementation
+(`macro.require.bounds`).
+
+Where the template is written, the bound makes the members of `X`
+available on values of the hidden type (`macro.template.opaque`). At a
+use, each such requirement is checked of the actual type. The
 requirements of a package's declaring uses are checked together, after
 their results are merged, against the implementations written and
 generated; an implementation counts from its header, so two types whose
 derived implementations require each other are accepted. A use at which
-a stated condition does not hold is rejected, at the field or argument
-whose type it is, naming the macro. A macro has no way to learn whether
-a type implements a trait.
+a requirement does not hold is rejected, at the field or argument whose
+type it is, naming the macro. A macro has no way to learn whether a type
+implements a trait.
+
+```
+fn same_field<S>(f: Field<S>) -> Some<|T: Same| -> FieldOf<S, T>> { f.require() }   // accept
+let g = f.require();                     // reject: macro.require (no type says what is required)
+```
 
 r[macro.require.bounds]
 The bounds of a generated implementation for a generic type are those

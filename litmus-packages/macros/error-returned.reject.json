@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn nonempty<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    if s.fields.is_empty() { return Err(Error::at(s, \"nonempty needs at least one field\")); }\n    Ok(`impl S {}`)\n}\n\n#[derive(nonempty)]\nstruct Unit {}\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn nonempty<S>(s: Struct<S>) -> Result<Impl<S>, Error> {\n    if s.fields.is_empty() { return Err(Error::at(s, \"nonempty needs at least one field\")); }\n    let i: Impl<S> = `impl S {}`;\n    Ok(i)\n}\n\n#[derive(nonempty)]\nstruct Unit {}\n"
   },
   "error": {
     "path": "app/main.prvb",

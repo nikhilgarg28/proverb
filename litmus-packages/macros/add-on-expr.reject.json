@@ -1,0 +1,18 @@
+{
+  "question": "Is `+` on two `Expr`s rejected, since only sequence fragments add?",
+  "spec": [
+    "macro.template.fragment"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot add"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn two() -> Expr<u32> { let x: Expr<u32> = `1u32`; let y: Expr<u32> = `2u32`; x + y }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}
