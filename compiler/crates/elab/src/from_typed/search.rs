@@ -328,6 +328,13 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
             split(part("And.left"), a.clone(), depth - 1, out);
             split(part("And.right"), b.clone(), depth - 1, out);
         }
+        // `b` known `true` (or `false`) is also the equation `b === true`,
+        // which it is in the kernel: so the halves of a `<==>` about `b`
+        // apply to it.
+        if let c::TmTree::IsBool { t: b, value } = &t {
+            let v = konst(if *value { "Bool.true" } else { "Bool.false" });
+            out.push((p.clone(), c::tree::eq(c::tree::bool_ty(), (**b).clone(), v)));
+        }
         // A decided comparison at `true` is also the comparison, by its
         // decider's `sound` lemma.
         if let c::TmTree::IsBool { t: d, value: true } = &t
@@ -564,7 +571,8 @@ fn decided_both_ways(
     l: &[(String, c::LogicalTy)],
     direct: bool,
 ) -> Option<c::TmTree> {
-    for (h, b) in facts(st, l) {
+    let known = facts(st, l);
+    for (h, b) in known.iter().cloned() {
         let (t, value) = match &b {
             c::TmTree::IsBool { t, value } => ((**t).clone(), *value),
             _ => match spine(&b) {
@@ -583,8 +591,13 @@ fn decided_both_ways(
             },
         };
         let other = c::tree::eq(konst("Bool"), t.clone(), bool_const(!value));
-        // By rewriting alone, so the search does not chain through facts.
-        let p = reflexivity(k, st, l, &other);
+        // A fact in scope as written, or by rewriting alone, so the search
+        // does not chain through facts.
+        let stated = known
+            .iter()
+            .find(|(_, u)| *u == other)
+            .map(|(q, _)| q.clone());
+        let p = stated.or_else(|| reflexivity(k, st, l, &other));
         let Some(p) = p.or_else(|| (!direct).then(|| rewrite(k, st, l, &other)).flatten()) else {
             continue;
         };
@@ -1208,7 +1221,17 @@ fn forward_step(
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
     let known = facts(st, l);
+    // each field of an equation between values of one constructor or of
+    // one record shape, which may be the premise of a fact below
+    let mut fields = injections(k, st, l);
+    fields.extend(record_fields_of_equations(k, st, l));
     let mut added: Vec<(c::TmTree, c::TmTree)> = vec![];
+    for (p, q) in fields {
+        if !known.iter().any(|(_, u)| *u == q) && !added.iter().any(|(_, u)| *u == q) {
+            added.push((p, q));
+        }
+    }
+    let fields = added.len();
     for (h, t) in &known {
         let c::TmTree::Pi { domain, body } = t else {
             continue;
@@ -1222,16 +1245,15 @@ fn forward_step(
         {
             continue;
         }
-        let Some((p, _)) = known.iter().find(|(_, u)| u == &**domain) else {
+        let premise = known
+            .iter()
+            .chain(&added[..fields])
+            .find(|(_, u)| u == &**domain)
+            .map(|(p, _)| p.clone());
+        let Some(p) = premise else {
             continue;
         };
-        added.push((apps(h.clone(), [p.clone()]), q));
-    }
-    // and each field of an equation between values of one constructor
-    for (p, q) in injections(k, st, l) {
-        if !known.iter().any(|(_, u)| *u == q) && !added.iter().any(|(_, u)| *u == q) {
-            added.push((p, q));
-        }
+        added.push((apps(h.clone(), [p]), q));
     }
     if added.is_empty() {
         return None;
@@ -1289,6 +1311,7 @@ pub(super) fn derive(
         .or_else(|| nat_difference(k, st, l, goal))
         .or_else(|| congruence(k, st, l, goal))
         .or_else(|| same_constructor(k, st, l, goal))
+        .or_else(|| same_record(k, st, l, goal))
         .or_else(|| refine(k, st, l, goal))
         .or_else(|| contradiction(k, st, l, goal))
         .or_else(|| absurd(k, st, l, goal))
@@ -2950,6 +2973,184 @@ fn same_constructor(
         proof = forward(&tys[i], xi, yi, &p, body, proof);
     }
     Some(proof)
+}
+
+/// A record value written out (after head reduction): its shape and
+/// field values.
+fn record_value(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> Option<(c::ShapeTree, Vec<c::TmTree>)> {
+    // a tuple's model is the tuple of its components' models
+    // (`core.model.tuple`, as the kernel reads it)
+    if let c::TmTree::Model { t: inner, r } = t
+        && let c::TmTree::ShapeTy { s } = &**r
+        && let c::ShapeTree::Record { name, fields } = s
+        && name == "()"
+    {
+        let values = fields
+            .iter()
+            .map(|(f, fs)| {
+                let field = c::TmTree::Field {
+                    t: inner.clone(),
+                    f: f.clone(),
+                };
+                let m = c::TmTree::Model {
+                    t: Box::new(field.clone()),
+                    r: Box::new(field_type(fs)),
+                };
+                // as the facts state it: the model the kernel reads (a
+                // type parameter's model function applied, say), with the
+                // component written as a field again
+                let (mid, fid) = (c::tree::id(st, &m), c::tree::id(st, &field));
+                match (k.as_read(st, l, &mid), k.as_read(st, l, &fid)) {
+                    (Some(r), Some(fr)) => {
+                        let (r, fr) = (c::tree::tree(st, r), c::tree::tree(st, fr));
+                        match abstract_term(&r, &fr, 0) {
+                            Some(a) if !has_loose_at(&r) => super::holes::instantiate(&a, &field),
+                            _ => m,
+                        }
+                    }
+                    _ => m,
+                }
+            })
+            .collect();
+        return Some((s.clone(), values));
+    }
+    match reduce_head(k, st, l, t).unwrap_or_else(|| t.clone()) {
+        c::TmTree::Record { s, values } => Some((s, values)),
+        _ => None,
+    }
+}
+
+/// Whether `t` has a loose bound variable.
+fn has_loose_at(t: &c::TmTree) -> bool {
+    super::holes::unshift(t, u32::MAX).is_none()
+}
+
+/// The type of a record field of shape `s`.
+fn field_type(s: &c::ShapeTree) -> c::TmTree {
+    match s {
+        c::ShapeTree::Scalar { r#type } => (**r#type).clone(),
+        s => c::TmTree::ShapeTy { s: s.clone() },
+    }
+}
+
+/// The fields of a record shape, by name and type.
+fn record_fields_of(s: &c::ShapeTree, n: usize) -> Option<Vec<(String, c::TmTree)>> {
+    match s {
+        c::ShapeTree::Record { fields, .. } if fields.len() == n => Some(
+            fields
+                .iter()
+                .map(|(f, s)| (f.clone(), field_type(s)))
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
+/// `x = y` between two values of one record shape (a tuple's model, say)
+/// from each field's equation: `Eq.rec` along each field's proof in turn
+/// from `Eq.refl x`, as [`same_constructor`] does for a constructor.
+fn same_record(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    let Some(("Eq", [1], args)) = spine(goal) else {
+        return None;
+    };
+    let [ty, x, y] = args.as_slice() else {
+        return None;
+    };
+    let (sx, xs) = record_value(k, st, l, x)?;
+    let (sy, ys) = record_value(k, st, l, y)?;
+    if sx != sy || xs.len() != ys.len() || xs == ys {
+        return None;
+    }
+    let fields = record_fields_of(&sx, xs.len())?;
+    let mut proof = apps(c::tree::c("Eq.refl", &[1]), [(*ty).clone(), (*x).clone()]);
+    for i in 0..xs.len() {
+        if xs[i] == ys[i] {
+            continue;
+        }
+        let fty = &fields[i].1;
+        // each field by the whole search: its facts are often halves of
+        // the components' `<==>` gives
+        let p = solve_t(
+            k,
+            st,
+            l,
+            &c::tree::eq(fty.clone(), xs[i].clone(), ys[i].clone()),
+        )?;
+        let values: Vec<c::TmTree> = (0..xs.len())
+            .map(|j| match j.cmp(&i) {
+                std::cmp::Ordering::Less => ys[j].clone(),
+                std::cmp::Ordering::Equal => c::TmTree::Bound { i: 1 },
+                std::cmp::Ordering::Greater => xs[j].clone(),
+            })
+            .collect();
+        let made = c::TmTree::Record {
+            s: sx.clone(),
+            values,
+        };
+        let body = c::tree::eq((*ty).clone(), (*x).clone(), made);
+        proof = forward(fty, &xs[i], &ys[i], &p, body, proof);
+    }
+    Some(proof)
+}
+
+/// The field equations of the equations in scope between values of one
+/// record shape: field `f` of `x = y` is `x.f = y.f`, along the equation
+/// from `Eq.refl x.f`.
+fn record_fields_of_equations(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Vec<(c::TmTree, c::TmTree)> {
+    let mut out = vec![];
+    for (h, b) in facts(st, l) {
+        let Some(("Eq", [1], args)) = spine(&b) else {
+            continue;
+        };
+        let [ty, x, y] = args.as_slice() else {
+            continue;
+        };
+        let Some((sx, xs)) = record_value(k, st, l, x) else {
+            continue;
+        };
+        let Some((sy, ys)) = record_value(k, st, l, y) else {
+            continue;
+        };
+        if sx != sy || xs.len() != ys.len() {
+            continue;
+        }
+        let Some(fields) = record_fields_of(&sx, xs.len()) else {
+            continue;
+        };
+        for (i, (f, fty)) in fields.into_iter().enumerate() {
+            if xs[i] == ys[i] {
+                continue;
+            }
+            let body = c::tree::eq(
+                fty.clone(),
+                xs[i].clone(),
+                c::TmTree::Field {
+                    t: Box::new(c::TmTree::Bound { i: 1 }),
+                    f,
+                },
+            );
+            let refl = apps(c::tree::c("Eq.refl", &[1]), [fty.clone(), xs[i].clone()]);
+            out.push((
+                forward(ty, x, y, &h, body, refl),
+                c::tree::eq(fty, xs[i].clone(), ys[i].clone()),
+            ));
+        }
+    }
+    out
 }
 
 /// Any other goal from `False` by contradictory facts in scope
