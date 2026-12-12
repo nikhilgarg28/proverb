@@ -70,7 +70,8 @@ an implementation member, as *open*. Its body may be opened by `unfold!`
 name is visible and, for a member, its implementation can be selected,
 in other crates and packages too. `open` is an error (P0255) on a
 recursive fn, a permission step, a declaration without a body, and a
-trait's member declaration. On a private fn it is allowed. An `open`
+trait's member declaration, with or without a default body (an inherited
+default is never opened, `logic.unfold.defaults`). On a private fn it is allowed. An `open`
 fn's body is part of its interface: a change to the body, or removing
 `open`, is a change to the fn's interface for every user
 (`logic.unfold.dependencies`).

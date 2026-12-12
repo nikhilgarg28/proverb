@@ -197,8 +197,12 @@ so `open fn` is a syntax error. It is an error:
 
 - on a recursive fn (P0255): search never unfolds a recursive body;
 - on a permission step or a declaration with no body (P0255);
-- on a trait's member declaration: an implementation's member says for
-  itself whether it is `open` (P0255).
+- on a trait's member declaration, a default body included: an
+  implementation's member says for itself whether it is `open`, and an
+  inherited default is never opened (`logic.unfold.defaults`) (P0255).
+  A later RFC may give `open` on a default a meaning (a body no
+  implementation overrides, seen by generic code); until then it is an
+  error, so adding that meaning changes no accepted program.
 
 An `open` fn's body is seen by search, and may be opened by `unfold!`,
 wherever its name is visible and its implementation, for a member, can
