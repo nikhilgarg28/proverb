@@ -1225,10 +1225,10 @@ pub struct StaticDecl {
 impl Program {
     /// The program with the holes and current values of each body written
     /// in as `fills` resolves them (`elab.hole`).
-    pub fn filled(mut self, fills: &Fills) -> Program {
+    pub fn filled(mut self, st: &mut proverb_store::terms::Store, fills: &Fills) -> Program {
         for (name, fs) in fills {
             if let Some(b) = self.bodies.iter_mut().find(|b| b.0 == *name) {
-                b.1.fill(fs);
+                b.1.fill(st, fs);
             }
         }
         self
@@ -1266,12 +1266,12 @@ impl Program {
     /// its definitions as its statement alone, opaque with no value. A
     /// build checks its own program after it with those definitions taken
     /// as checked (`check::check_program_after`).
-    pub fn stored_library(self) -> Result<Program, String> {
+    pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
         let mut env = match kernel::admitted(&self) {
             Ok(env) => env,
             Err((_, why)) => return Err(why),
         };
-        let mut out = self.without_body_terms();
+        let mut out = self.without_body_terms(st);
         for d in &mut out.definitions {
             if env.is_proposition(&d.r#type)? {
                 d.value = crate::proof_kernel::Term::Sort { level: 0 };
