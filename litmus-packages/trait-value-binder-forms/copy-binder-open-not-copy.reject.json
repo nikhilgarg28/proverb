@@ -1,0 +1,15 @@
+{
+  "question": "May the type opened from a binder not bounded Copy be used where Copy is required?",
+  "spec": [
+    "core.any.open"
+  ],
+  "rfc": "0069",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::Ptr;\n\ntrait Show {\n    fn show(&self) -> u32;\n}\n\n#[derive(Copy)]\nstruct Num {\n    n: u32,\n}\n\nimpl Show for Num {\n    fn show(&self) -> u32 {\n        self.n\n    }\n}\n\nstruct Holder<T> {\n    t: Ptr<T>,\n}\n\nfn shown<T: Show + Copy>(_h: &Holder<T>) -> u32 {\n    1\n}\n\nfn copied(h: Holder<Num>) -> u32 {\n    let x: Any<|S: Show| -> Holder<S>> = Any(h);\n    match &x {\n        Any::<S>(b) => shown(&b),\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`S` does not satisfy `Copy` required by `shown`"
+  }
+}

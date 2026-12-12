@@ -1,0 +1,15 @@
+{
+  "question": "Is a trait value whose binder is bounded Copy the same type as one whose binder is not?",
+  "spec": [
+    "core.any.type"
+  ],
+  "rfc": "0069",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::Ptr;\n\ntrait Show {\n    fn show(&self) -> u32;\n}\n\n#[derive(Copy)]\nstruct Num {\n    n: u32,\n}\n\nimpl Show for Num {\n    fn show(&self) -> u32 {\n        self.n\n    }\n}\n\nstruct Holder<T> {\n    t: Ptr<T>,\n}\n\nfn shown<T: Show + Copy>(_h: &Holder<T>) -> u32 {\n    1\n}\n\nfn plain(x: Any<|S: Show + Copy| -> Holder<S>>) -> Any<|S: Show| -> Holder<S>> {\n    x\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected `Any<|S: Show| -> Holder<S>>`, found `Any<|S: Show + Copy| -> Holder<S>>`"
+  }
+}

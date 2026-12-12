@@ -5,18 +5,6 @@ only the current rules; the history lives here.
 
 ## 2026-12-12
 
-### Trait value bounds with logical arguments (RFC 0022)
-
-- `core.any.type`: a bound of a trait value type's binder carries the
-  logical index terms of its trait, as a type parameter's bound does, so
-  `Any<|S: Within<k>| -> Holder<S>>` reaches the core.
-- `core.any.kernel`: the kernel's opaque type of a run-time trait value
-  type ignores those index terms (owner's decision, 2026-12-12).
-- `core.any.held`: a logical trait value's type in `L` depends on them.
-- `core.any.type`, `core.any.construct`: a binder may be bounded `Copy`;
-  its witness must be `Copy`, and the type opened from it is a `Copy` type
-  parameter.
-
 ### Calls through function pointers at generic types (RFC 0062)
 
 - `fn.pointer.generic` (new): a call through a function pointer whose

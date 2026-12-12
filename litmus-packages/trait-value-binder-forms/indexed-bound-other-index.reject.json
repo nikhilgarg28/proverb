@@ -1,0 +1,15 @@
+{
+  "question": "Is a trait value whose bound is at one lifetime the same type as one whose bound is at another?",
+  "spec": [
+    "core.any.type"
+  ],
+  "rfc": "0069",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::Lifetime;\nuse std::mem::Ptr;\n\ntrait Within<k: Lifetime> {\n    fn inside(&self) -> u32;\n}\n\nstruct Num {\n    n: u32,\n}\n\nimpl<k: Lifetime> Within<k> for Num {\n    fn inside(&self) -> u32 {\n        self.n\n    }\n}\n\nstruct Holder<T> {\n    t: Ptr<T>,\n}\n\nfn inside<k: Lifetime, T: Within<k>>(_h: &Holder<T>) -> u32 {\n    2\n}\n\nfn moved<k: Lifetime, j: Lifetime>(x: Any<|S: Within<k>| -> Holder<S>>) -> Any<|S: Within<j>| -> Holder<S>> {\n    x\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected `Any<|S: Within<j>| -> Holder<S>>`, found `Any<|S: Within<k>| -> Holder<S>>`"
+  }
+}
