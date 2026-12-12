@@ -259,10 +259,12 @@ impl LogicalTy {
 // Types (`CTy.instAny`, `CTy.mentions`)
 
 /// What replaces a trait value type's logical binders in a term and in a
-/// logical type, by the level of the trait value type they are read at.
-pub struct AnyInst<'a> {
-    pub tm: &'a dyn Fn(&mut Store, usize, &Tm) -> Tm,
-    pub lt: &'a dyn Fn(&mut Store, usize, &LogicalTy) -> LogicalTy,
+/// logical type, by the level of the trait value type they are read at,
+/// given a context `C` (the term store; erasure, which leaves terms as
+/// they are, passes `()`).
+pub struct AnyInst<'a, C = Store> {
+    pub tm: &'a dyn Fn(&mut C, usize, &Tm) -> Tm,
+    pub lt: &'a dyn Fn(&mut C, usize, &LogicalTy) -> LogicalTy,
 }
 
 impl Ty {
@@ -273,15 +275,15 @@ impl Ty {
     /// level. This both opens a trait value (`core.any.open`, with the
     /// opened names) and types a construction (`core.any.construct`, with
     /// the witnesses).
-    pub fn inst_any(&self, st: &mut Store, d: usize, tys: &[Ty], inst: &AnyInst<'_>) -> Ty {
-        let one = |st: &mut Store, t: &Ty| Box::new(t.inst_any(st, d, tys, inst));
-        let all = |st: &mut Store, ts: &[Ty]| {
+    pub fn inst_any<C>(&self, st: &mut C, d: usize, tys: &[Ty], inst: &AnyInst<'_, C>) -> Ty {
+        let one = |st: &mut C, t: &Ty| Box::new(t.inst_any(st, d, tys, inst));
+        let all = |st: &mut C, ts: &[Ty]| {
             ts.iter()
                 .map(|t| t.inst_any(st, d, tys, inst))
                 .collect::<Vec<_>>()
         };
         let tms =
-            |st: &mut Store, ts: &[Tm]| ts.iter().map(|t| (inst.tm)(st, d, t)).collect::<Vec<_>>();
+            |st: &mut C, ts: &[Tm]| ts.iter().map(|t| (inst.tm)(st, d, t)).collect::<Vec<_>>();
         match self {
             Ty::Ptr { target } => Ty::Ptr {
                 target: one(st, target),

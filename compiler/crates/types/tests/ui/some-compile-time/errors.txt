@@ -1,0 +1,25 @@
+error[P0200]: expected `Expr<S of the call on line 27>`, found `Expr<S of the call on line 28>`
+  --> app/main.prvb:29:9
+   |
+29 |     a = b;
+   |     - the place assigned
+   |         ^ this is `Expr<S of the call on line 28>`
+
+error[P0254]: this value's type `Expr<S of the call on line 37>` mentions `S of the call on line 37`, which is in scope only inside the block
+  --> app/main.prvb:39:5
+   |
+39 |     };
+   |     ^ `S of the call on line 37` ends here
+   |
+   = while the program is compiled each value may hide a type of its own, so a type a `Some` hides there ends with its block
+help: use the value inside the block
+
+error[P0254]: this value's type `Expr<S of g>` mentions `S of g`, which is in scope only inside the block
+  --> app/main.prvb:48:5
+   |
+48 |     };
+   |     ^ `S of g` ends here
+   |
+   = while the program is compiled each value may hide a type of its own, so a type a `Some` hides there ends with its block
+help: use the value inside the block
+

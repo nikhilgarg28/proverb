@@ -308,6 +308,27 @@ pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
     }
 }
 
+/// The bounds a trait value's type binder `i` brings, each trait once, its
+/// supertraits after it: the member tables its cell holds for the binder,
+/// in order (`core.any.dyn`, `Erase.cellBounds`). The bounds' arguments and
+/// the binder itself are written as in the type, `c::any_binder(0, i)`.
+pub(crate) fn cell_bounds(cx: &Cx<'_>, bounds: &[(String, Vec<c::Ty>)], i: usize) -> Vec<c::Bound> {
+    let q = c::TyParam {
+        name: c::any_binder(0, i),
+        bounds: bounds
+            .iter()
+            .map(|(r#trait, args)| c::Bound {
+                r#trait: r#trait.clone(),
+                args: args.clone(),
+                indices: vec![],
+            })
+            .collect(),
+        maybe_linear: false,
+        copy: false,
+    };
+    bound_refs(cx, &q)
+}
+
 /// The runtime members of a trait, in declaration order: the first entries
 /// of its member table. A size and an alignment per associated type follow
 /// them.
@@ -349,7 +370,18 @@ pub enum Specialization {
 
 impl Specialization {
     /// How an instance of the generic function `name` is compiled.
+    /// A function with a type parameter bounded `Closed` is compiled once
+    /// per argument whatever the policy (`gen.any.compile`), so a call
+    /// through a function pointer at that parameter knows its convention
+    /// (`fn.pointer.generic`).
     pub(crate) fn compile(self, cx: &Cx<'_>, name: &str) -> Compile {
+        if cx
+            .fns
+            .get(name)
+            .is_some_and(|sig| sig.type_params.iter().any(|q| sig.closed.contains(&q.name)))
+        {
+            return Compile::Specialized;
+        }
         match self {
             Specialization::AlwaysSpecialize => Compile::Specialized,
             Specialization::AlwaysShare => Compile::Shared,

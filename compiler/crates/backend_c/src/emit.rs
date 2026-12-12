@@ -51,6 +51,21 @@ impl Emit<'_> {
         }
         out
     }
+    /// An argument: a by-address argument of a zero-sized place has no
+    /// storage behind it, and passes a dangling, aligned address nothing
+    /// reads, as Rust's `NonNull::dangling` (alignment 1 by the layout rule).
+    fn arg(&self, a: &Arg) -> String {
+        match a {
+            Arg::Value(o) => self.operand(o),
+            Arg::Shared(p) | Arg::Mutable(p) => {
+                if self.p.zero_sized(self.p.place_ty(self.f, p)) {
+                    "((void *)(uintptr_t)1)".into()
+                } else {
+                    format!("&({})", self.place(p))
+                }
+            }
+        }
+    }
     fn operand(&self, o: &Operand) -> String {
         match *o {
             Operand::Read(ref p) => self.place(p),
@@ -183,11 +198,8 @@ impl Emit<'_> {
                 let args = args
                     .iter()
                     .zip(params)
-                    .filter(|(_, (_, t))| !self.p.zero_sized(*t))
-                    .map(|(a, _)| match a {
-                        Arg::Value(o) => self.operand(o),
-                        Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
-                    })
+                    .filter(|(_, (m, t))| passed(self.p, *m, *t))
+                    .map(|(a, _)| self.arg(a))
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("({})({args})", self.operand(o))
@@ -242,14 +254,9 @@ impl Emit<'_> {
                     .iter()
                     .zip(&self.p.functions[*id].params)
                     .filter(|(_, a)| {
-                        !self
-                            .p
-                            .zero_sized(self.p.functions[*id].locals[a.local.0].ty)
+                        passed(self.p, a.mode, self.p.functions[*id].locals[a.local.0].ty)
                     })
-                    .map(|(a, _)| match a {
-                        Arg::Value(o) => self.operand(o),
-                        Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
-                    })
+                    .map(|(a, _)| self.arg(a))
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("{}({args})", c_function(*id))
@@ -508,6 +515,21 @@ pub(super) fn function(p: &Program, id: usize) -> String {
         prototype(p, f, &c_function(id))
     ));
     e.depth = 1;
+    for a in &f.params {
+        if a.mode != Mode::Value {
+            let t = f.locals[a.local.0].ty;
+            if p.zero_sized(t) {
+                e.line(format!("(void)pv_a{};", a.local.0));
+            } else {
+                e.line(format!(
+                    "{} *pv_l{} = pv_a{};",
+                    c_type(t),
+                    a.local.0,
+                    a.local.0
+                ));
+            }
+        }
+    }
     for (id, local) in f.locals.iter().enumerate() {
         if p.zero_sized(local.ty) {
             continue;
