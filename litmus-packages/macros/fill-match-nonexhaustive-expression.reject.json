@@ -1,0 +1,18 @@
+{
+  "question": "Is a `$match` that may match nothing rejected where one expression stands?",
+  "spec": [
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "needs an arm for every value"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn level(n: u32) -> Expr<u32> { `$match n { 0 => { 1u32 }, 1 => { 2u32 } }` }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

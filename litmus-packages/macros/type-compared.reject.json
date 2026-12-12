@@ -1,0 +1,18 @@
+{
+  "question": "May macro code compare two types?",
+  "spec": [
+    "macro.value.type"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn same_type<S>(s: Struct<S>) -> Impl<S> {\n    let first = s.fields[0].ty;\n    let second = s.fields[1].ty;\n    if first == second { `impl S { fn same() -> bool { true } }` } else { `impl S {}` }\n}\n\n#[derive(same_type)]\nstruct P { x: u32, y: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "types cannot be compared"
+  }
+}

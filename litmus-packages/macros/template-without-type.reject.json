@@ -1,0 +1,18 @@
+{
+  "question": "Is a template bound by a let with no type rejected?",
+  "spec": [
+    "macro.template"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn int_type() -> Type {\n    let t = `u32`;\n    t\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "this template needs a type: write let t: Type"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

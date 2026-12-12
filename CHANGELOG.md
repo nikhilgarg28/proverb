@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-10
 
+### Macros, second draft (proposed RFC 0016)
+
+- Propose macros as functions the compiler runs, with templates checked
+  once: `#[derive(..)]` on types, `#[wrap(..)]` on functions and
+  `name!(..)`. Would retire `derive impl` and the shape types and remove
+  "Proverb has no macros". Nothing is accepted.
+
 ### Static data (RFC 0052)
 
 - Add the class `Literal`, the trait `Structural` and the type

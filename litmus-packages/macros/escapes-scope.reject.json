@@ -1,0 +1,18 @@
+{
+  "question": "May code be stored and placed after its variable's scope has ended?",
+  "spec": [
+    "macro.template.scope"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn leak(e: Expr<i64>) -> Expr<i64> {\n    let t: Var<i64> = Var::new(\"t\");\n    let inner: Expr<i64> = `{ let $t = $e; $t }`;\n    let kept: Expr<i64> = `$t`;\n    `$inner + $kept`\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "t is placed outside the template that declares it"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

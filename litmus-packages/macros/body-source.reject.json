@@ -1,0 +1,18 @@
+{
+  "question": "May a macro read the source text of a function's body?",
+  "spec": [
+    "macro.use.subject-mut"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn note(what: Static<str>) {}\n\nmacro fn echo(f: &mut Fn) { f.body = `{ note($(f.body.source)); $(f.body) }`; }\n\n#[wrap(echo)]\nfn add(a: u32, b: u32) -> u32 { a + b }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "only an argument has source text"
+  }
+}

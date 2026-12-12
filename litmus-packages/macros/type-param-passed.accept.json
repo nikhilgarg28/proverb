@@ -1,0 +1,14 @@
+{
+  "question": "May macro code pass a type parameter to a helper and place it?",
+  "spec": [
+    "macro.fn.code"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn wrapper<S>(s: Struct<S>) -> Items { `struct $(concat(s.name, \"Box\")) { inner: S }` }\n\nmacro fn boxed<S>(s: Struct<S>) -> Items { wrapper(s) }\n\n#[derive(boxed)]\nstruct P { x: u32 }\n\nfn f(p: P) -> PBox { PBox { inner: p } }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

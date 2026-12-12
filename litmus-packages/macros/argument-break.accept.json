@@ -1,0 +1,14 @@
+{
+  "question": "Does a `break` in an argument leave the loop around the use, not a loop the template wrote?",
+  "spec": [
+    "macro.value.identity"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn twice(e: Expr<()>) -> Expr<()> {\n    let i: Var<u32> = Var::new(\"i\");\n    `{ let mut $i = 0u32; while $i < 2u32 { $e; $i = $i + 1u32; } }`\n}\n\nfn f() -> u32 {\n    let mut n = 0u32;\n    loop { twice!({ n = n + 1u32; break; }); }\n    n\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

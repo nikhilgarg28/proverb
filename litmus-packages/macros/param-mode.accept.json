@@ -1,0 +1,14 @@
+{
+  "question": "Is a parameter's & its mode, with ty the type alone?",
+  "spec": [
+    "macro.value.decl"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn note(n: usize) {}\n\nmacro fn count_borrowed(f: &mut Fn) {\n    let n = f.params.filter(|p| p.mode == Mode::Ref).len();\n    f.body = `{ note($n); $(f.body) }`;\n}\n\n#[wrap(count_borrowed)]\nfn both(a: &u32, b: u32) -> u32 { b }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

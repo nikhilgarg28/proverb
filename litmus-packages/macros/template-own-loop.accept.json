@@ -1,0 +1,14 @@
+{
+ "question": "May a template break out of a loop the template itself wrote?",
+ "spec": [
+  "macro.template.leave"
+ ],
+ "rfc": "0016",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn count_to(n: Expr<u32>) -> Expr<u32> {\n    `{ let mut i = 0u32; loop { if i >= $n { break; } i = i + 1u32; } i }`\n}\n\nfn f(n: u32) -> u32 { count_to!(n) }\n"
+ },
+ "unparsed": {
+  "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+ }
+}

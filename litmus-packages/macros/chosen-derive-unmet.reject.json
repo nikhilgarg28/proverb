@@ -1,0 +1,18 @@
+{
+  "question": "Is a chosen derive whose requirement the generated type does not meet reported at the user's entry?",
+  "spec": [
+    "macro.derive.generated"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, FieldOf, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, Trait, concat};\ntrait Same { fn same(&self, other: &Self) -> bool; }\nimpl Same for u32 { fn same(&self, other: &Self) -> bool { *self == *other } }\n\nmacro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    let me: Var<S> = Var::receiver();\n    let other: Var<S> = Var::new(\"other\");\n    let ok: Var<bool> = Var::new(\"ok\");\n    let mut body: Stmts = ``;\n    for f in s.fields {\n        let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();\n        body += `$ok = $ok && $me.$g.same(&$other.$g);`;\n    }\n    `impl Same for S { fn same(&$me, $other: &Self) -> bool { let mut $ok = true; $body $ok } }`\n}\n\nderive Same using same;\n\nmacro fn builder<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Items {\n    let mut fields: Fields = ``;\n    let mut setters: Items = ``;\n    for f in s.fields {\n        let slot: Field = `$(f.name): Option<$(f.ty)>,`;\n        fields += slot;\n        setters += `fn $(concat(\"with_\", f.name))(mut self, v: $(f.ty)) -> Self { self.$slot = Some(v); self }`;\n    }\n    let b: Struct = `#[derive(Clone, $derive)] struct $(concat(s.name, \"Builder\")) { $fields }`;\n    `$b impl $(b.ty) { $setters fn twin(&self) -> Self { self.clone() } }`\n}\n\n#[derive(builder(derive(Same)))]\nstruct Request { url: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Option<u32> does not implement Same"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

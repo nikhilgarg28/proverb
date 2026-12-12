@@ -1,0 +1,18 @@
+{
+  "question": "Is a parameter whose type is a type parameter of the called function not a target for `require`?",
+  "spec": [
+    "macro.require"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no type says what is required"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, FieldOf, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrait Same { fn same(&self, other: &Self) -> bool; }\n\nfn keep<X>(x: X) -> X { x }\n\nmacro fn same<S>(s: Struct<S>) -> TraitImpl<S, Same> {\n    for f in s.fields { let g = keep(f.require()); }\n    `impl Same for S { fn same(&self, other: &Self) -> bool { true } }`\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

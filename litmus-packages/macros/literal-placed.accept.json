@@ -1,0 +1,15 @@
+{
+  "question": "Is a Literal struct placed as the literal that builds it?",
+  "spec": [
+    "macro.use.options",
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(Copy, PartialEq, Eq, Literal, Structural)]\nstruct Limits { lo: u32, hi: u32 }\n\nmacro fn limits<S>(s: Struct<S>, l: Limits) -> Impl<S> { `impl S { fn limits() -> Limits { $l } }` }\n\n#[derive(limits(lo = 1u32, hi = 9u32))]\nstruct P { x: u32 }\n\nfn f() -> Limits { P::limits() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

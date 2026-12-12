@@ -1,0 +1,19 @@
+{
+  "question": "Is deriving on a kind of item the derive macro does not take rejected?",
+  "spec": [
+    "macro.derive",
+    "macro.use.attribute"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrait Describe { fn describe(&self) -> Static<str>; }\n\nmacro fn describe<S>(s: Struct<S>) -> TraitImpl<S, Describe> {\n    `impl Describe for S { fn describe(&self) -> Static<str> { $(s.name) } }`\n}\n\nderive Describe using describe;\n\n#[derive(Describe)]\nenum E { A, B }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Describe is derived for a struct"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

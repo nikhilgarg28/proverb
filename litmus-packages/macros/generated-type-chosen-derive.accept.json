@@ -1,0 +1,15 @@
+{
+  "question": "May the user of a macro choose a further derive for the type it generates?",
+  "spec": [
+    "macro.derive.generated",
+    "macro.value.trait"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, Trait, concat};\ntrait Tag { fn tag(&self) -> u32; }\n\nmacro fn tag<S>(s: Struct<S>) -> TraitImpl<S, Tag> { `impl Tag for S { fn tag(&self) -> u32 { $(s.fields.len() as u32) } }` }\n\nderive Tag using tag;\n\nmacro fn builder<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Items {\n    let mut fields: Fields = ``;\n    let mut setters: Items = ``;\n    for f in s.fields {\n        let slot: Field = `$(f.name): Option<$(f.ty)>,`;\n        fields += slot;\n        setters += `fn $(concat(\"with_\", f.name))(mut self, v: $(f.ty)) -> Self { self.$slot = Some(v); self }`;\n    }\n    let b: Struct = `#[derive(Clone, $derive)] struct $(concat(s.name, \"Builder\")) { $fields }`;\n    `$b impl $(b.ty) { $setters fn twin(&self) -> Self { self.clone() } }`\n}\n\n#[derive(builder(derive(Tag)))]\nstruct Request { url: u32, retries: u32 }\n\nfn f(b: &RequestBuilder) -> u32 { b.tag() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

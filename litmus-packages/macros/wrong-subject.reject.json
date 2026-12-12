@@ -1,0 +1,18 @@
+{
+  "question": "May a macro for structs be applied to an enum?",
+  "spec": [
+    "macro.use.attribute"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn builder<S>(s: Struct<S>) -> Items {\n    let mut fields: Fields = ``;\n    let mut setters: Items = ``;\n    for f in s.fields {\n        let slot: Field = `$(f.name): Option<$(f.ty)>,`;\n        fields += slot;\n        setters += `fn $(concat(\"with_\", f.name))(mut self, v: $(f.ty)) -> Self { self.$slot = Some(v); self }`;\n    }\n    let b: Struct = `struct $(concat(s.name, \"Builder\")) { $fields }`;\n    `$b impl $(b.ty) { $setters }`\n}\n\n#[derive(builder)]\nenum E { A, B }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "builder applies to a struct"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

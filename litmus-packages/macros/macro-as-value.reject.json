@@ -1,0 +1,18 @@
+{
+  "question": "Can a macro be used as a function value?",
+  "spec": [
+    "macro.fn"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn square(e: Expr<i64>) -> Expr<i64> { `{ let x = $e; x * x }` }\n\nfn pick() -> fn(i64) -> i64 { square }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "square is a macro and is not a value"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

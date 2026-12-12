@@ -1,0 +1,18 @@
+{
+  "question": "Is a nested `derive(..)` rejected for a macro with no parameter to take it?",
+  "spec": [
+    "macro.derive.generated"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, Trait, concat};\nmacro fn view<S>(s: Struct<S>) -> Struct { `struct $(concat(s.name, \"View\")) {}` }\n\n#[derive(view(derive(Clone)))]\nstruct A {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "view takes no derives"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

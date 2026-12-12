@@ -1,0 +1,15 @@
+{
+  "question": "May ordinary run-time code use a ConstArray?",
+  "spec": [
+    "macro.value.array"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn count() -> usize {\n    let names: ConstArray<Static<str>> = ConstArray::new();\n    names.len()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "ConstArray exists only in macro code"
+  }
+}

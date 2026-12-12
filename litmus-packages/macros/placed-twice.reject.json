@@ -1,0 +1,18 @@
+{
+  "question": "Is an argument placed twice evaluated twice?",
+  "spec": [
+    "macro.use.expansion"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\n#[derive(!Discard)]\nstruct Token { id: u32 }\n\nfn spend(t: Token) -> i64 { let Token { id } = t; 2 }\n\nmacro fn twice(e: Expr<i64>) -> Expr<i64> { `$e + $e` }\n\nfn f(t: Token) -> i64 { twice!(spend(t)) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "use of a place that is not whole: t"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

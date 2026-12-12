@@ -1,0 +1,18 @@
+{
+  "question": "Must a derive macro give an implementation of the trait it derives?",
+  "spec": [
+    "macro.derive"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrait Describe { fn describe(&self) -> Static<str>; }\n\nmacro fn describe<S>(s: Struct<S>) -> Impl<S> { `impl S { fn describe(&self) -> Static<str> { $(s.name) } }` }\n\nderive Describe using describe;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "describe does not give TraitImpl<S, Describe>"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "question": "Does `$match` place the arm whose pattern matches, each arm typed with what it binds?",
+  "spec": [
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn by_mode(f: &mut Fn) {\n    let b = f.body;\n    f.body = `{ $for p in f.params { $match p.mode { Mode::Value => { note(\"value\"); }, Mode::Ref => { note(\"ref\"); }, Mode::RefMut => { note(\"mut\"); } } } $b }`;\n}\n\nfn note(s: Static<str>) {}\n\n#[wrap(by_mode)]\nfn g(a: u32, b: &u32) -> u32 { a + *b }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

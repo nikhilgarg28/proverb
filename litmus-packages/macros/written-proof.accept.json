@@ -1,0 +1,15 @@
+{
+  "question": "Does a derive macro meet a generated contract with a proof it writes from lemmas?",
+  "spec": [
+    "macro.template.proof",
+    "macro.derive"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, FieldOf, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrait Same: Model {\n    fn same(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));\n}\n\nlogic fn same_nil() -> @(true <==> true) { .. }\nlogic fn same_step(r: bool, rest: bool, p: Prop, q: Prop, hp: @(r <==> p), hq: @(rest <==> q))\n    -> @((r && rest) <==> (p && q)) { .. }\n\nmacro fn same<S: DerivedModel>(s: Struct<S>) -> TraitImpl<S, Same> {\n    let me: Var<S> = Var::receiver();\n    let other: Var<S> = Var::new(\"other\");\n    let mut calls: Stmts = ``;\n    let mut result: Expr<bool> = `true`;\n    let mut claim: Expr<Prop> = `true`;\n    let mut law: Expr = `same_nil()`;\n    for f in s.fields.rev() {\n        let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();\n        let r: Var<bool> = Var::new(concat(\"r_\", f.name));\n        let fields_same: Expr<Prop> = `$me.$g == $other.$g`;\n        calls += `let $r = $me.$g.same(&$other.$g);`;\n        law = `same_step($r, $result, $fields_same, $claim, prove!($r <==> $fields_same), $law)`;\n        result = `$r && $result`;\n        claim = `$fields_same && $claim`;\n    }\n    `impl Same for S {\n        fn same(&$me, $other: &Self) -> (r: bool) gives(@(r <==> $me == $other)) {\n            $calls\n            prove($result <==> unfold!($me == $other)) by $law;\n            $result\n        }\n    }`\n}\n\nderive Same using same;\n\n#[derive(Model, Same)]\n#[model(derive(PartialEquiv, Equiv))]\nstruct P { x: u32, y: u32 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

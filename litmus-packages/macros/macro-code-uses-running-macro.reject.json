@@ -1,0 +1,18 @@
+{
+  "question": "Is macro code that uses a macro which runs code rejected?",
+  "spec": [
+    "macro.fn.tier"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`count` runs code"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn count(..args: ConstArray<Expr<u32>>) -> Expr<u32> { let n = args.len() as u32; `$n` }\n\nmacro fn twice(e: Expr<u32>) -> Expr<u32> { let n = count!(1u32); `$e * $n` }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

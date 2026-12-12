@@ -1,0 +1,18 @@
+{
+  "question": "May a derive macro be declared outside the trait's package?",
+  "spec": [
+    "macro.derive"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nuse std::ops::Add;\n\nmacro fn my_add<S>(s: Struct<S>) -> TraitImpl<S, Add> {\n    `impl Add for S { type Output = S; fn add(self, other: S) -> S { self } }`\n}\n\nderive Add using my_add;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "derive Add is written in the package that declares Add"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

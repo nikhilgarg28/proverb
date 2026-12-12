@@ -1,0 +1,18 @@
+{
+  "question": "May a macro's ordinary code call a trusted function?",
+  "spec": [
+    "macro.fn.code"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrusted fn clock() -> u64;\n\nmacro fn stamp() -> Expr<u64> { let t = clock(); `$t` }\n\nfn f() -> u64 { stamp!() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a macro cannot call the trusted function clock"
+  }
+}

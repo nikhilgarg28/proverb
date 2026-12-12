@@ -1,0 +1,14 @@
+{
+  "question": "May `$if` without `else` stand in a repeated position?",
+  "spec": [
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn maybe_get<S>(s: Struct<S>, on: bool) -> Impl<S> {\n    `impl S { $if on { fn on() -> bool { true } } }`\n}\n\n#[derive(maybe_get(on = true))]\nstruct P { x: u32 }\n\nfn f() -> bool { P::on() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "question": "Is a macro that is not `pub` hidden from another package?",
+  "spec": [
+    "macro.fn"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\"}\n",
+    "app/src/lib.prvb": "use dep::checked;\n\nfn f() -> u32 { checked!(3u32) }\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\n",
+    "dep/src/lib.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn clamp(n: u32) -> u32 { if n > 9u32 { 9u32 } else { n } }\n\nmacro fn checked(e: Expr<u32>) -> Expr<u32> { `clamp($e)` }\n"
+  },
+  "unparsed": {
+    "dep/src/lib.prvb": "RFC 0016 macro grammar is not implemented; this is paper source.",
+    "app/src/lib.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "checked is private"
+  }
+}

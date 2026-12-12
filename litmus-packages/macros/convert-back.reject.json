@@ -1,0 +1,18 @@
+{
+  "question": "May an Expr be converted back to a typed one?",
+  "spec": [
+    "macro.value.any"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn as_int(e: Expr) -> Expr<i64> { e.typed<i64>().unwrap() }\n\nfn f() -> i64 { as_int!(3) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an expression has no member typed"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "question": "May a field's type decide whether a member is generated?",
+  "spec": [
+    "macro.value.type"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn int_getters<S>(s: Struct<S>) -> Impl<S> {\n    let int: Type = `u32`;\n    let mut gs: Items = ``;\n    for f in s.fields {\n        if f.ty == int { gs += `fn $(concat(\"get_\", f.name))(&self) -> u32 { self.$f }`; }\n    }\n    `impl S { $gs }`\n}\n\n#[derive(int_getters)]\nstruct P { x: u32, name: Static<str> }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "types cannot be compared"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}
