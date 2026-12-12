@@ -5107,12 +5107,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return self.unknown();
         };
-        let item = self.fresh(VarKind::Any);
+        // the end has the start's type, which a number nothing has fixed
+        // keeps open, for a `for` loop's body to fix (`ops.for.iter`)
+        let item = self.check(*start, None);
         let exp = Exp {
             ty: item,
             why: self.why(n.span(), Reason::Said("the ends of a range have one type")),
         };
-        self.check(*start, Some(&exp));
         self.check(*end, Some(&exp));
         let args = self.tys.mk_list(&[item]);
         self.mk(Kind::Adt(range, args))
@@ -5136,11 +5137,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// `for` (`ops.for`).
     fn for_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
-        self.for_iterator = None;
-        let elem = first_expr(n).and_then(|head| self.for_item(head));
-        if let Some(iter) = self.for_iterator.take() {
-            self.iterator_calls(n, iter);
-        }
+        let elem = first_expr(n).and_then(|head| self.for_head(n, head));
         for p in n.children().filter(|c| is_pattern(c.kind())) {
             let ty = elem.unwrap_or_else(|| self.unknown());
             self.pattern(p, ty, Mode::Val);
@@ -7300,6 +7297,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Method::Fn(fid, owner)
     }
 
+    /// The item the head `head` of the `for` loop at `n` yields, with the
+    /// loop's calls of its iterator's members kept by `n`'s `for`, `in`
+    /// and pattern (`iterator_calls`); `n` is a `for` loop, or anything
+    /// with those children that lowers as one (a template's `$for`).
+    pub(crate) fn for_head(&mut self, n: Node<'r>, head: Node<'r>) -> Option<Ty> {
+        self.for_iterator = None;
+        let elem = self.for_item(head);
+        if let Some(iter) = self.for_iterator.take() {
+            self.iterator_calls(n, iter);
+        }
+        elem
+    }
+
     /// The item a `for` loop's head yields; the iterator it steps, when
     /// the head is one, goes to `for_iterator` (`ops.for.iter`,
     /// `ops.for.place`).
@@ -7401,8 +7411,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Give each number in `t` whose type nothing has fixed its default:
-    /// `i32`, or `f64` (`types.primitive`).
     /// The ends' type of `t`, a `Range` whose ends are a number nothing
     /// has fixed yet.
     fn unsettled_range(&mut self, t: Ty) -> Option<Ty> {
@@ -7423,6 +7431,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Give each number in `t` whose type nothing has fixed its default:
+    /// `i32`, or `f64` (`types.primitive`).
     fn settle_numbers(&mut self, t: Ty) {
         let t = self.shallow(t);
         match self.tys.kind(t) {
