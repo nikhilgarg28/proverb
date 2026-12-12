@@ -779,6 +779,15 @@ def joinCases : List TraitCase := [
     sig := spendSig (.tuple [opt, opt]),
     body := partBody moveSecond,
     expect := "core.check.join" },
+  { name := "a local partly moved at a loop's continue",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [opt, .bool]),
+    body := .unpack (loc "o") (.var "r" .bool
+      (.loop "l" [] [] [] [] []
+        (.assign (loc "r") (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "0"))] [] [] [])
+          (.continue "l" []))
+        (.ret (.const (.bool true)) []))),
+    expect := "core.check.join" },
   { name := "a local moved on every path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig,
     body := spendBody (.assign (loc "r")
