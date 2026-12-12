@@ -273,7 +273,39 @@
         "logical": false
       }
     ],
-    "structs": [],
+    "structs": [
+      {
+        "parameters": [
+          {
+            "name": "T",
+            "copy": false,
+            "discard": false
+          }
+        ],
+        "indices": [
+          "k"
+        ],
+        "bounds": [],
+        "definition": {
+          "name": "std::lifetime::Ref",
+          "representation": "SharedReference",
+          "fields": [
+            [
+              "pointer",
+              {
+                "Ptr": {
+                  "Param": "T"
+                }
+              }
+            ]
+          ],
+          "copy": true,
+          "plain": true,
+          "linear": false,
+          "invariants": []
+        }
+      }
+    ],
     "enums": [],
     "traits": [],
     "impls": []
