@@ -510,6 +510,7 @@ fn run(
         vec![]
     };
     let mut differs = Vec::new();
+    let mut hidden = Vec::new();
     let mut body_keys = Vec::with_capacity(results.len());
     let mut contents = Vec::with_capacity(results.len());
     for (i, (f, (r, status, used, text))) in sigs.fns.iter().zip(results).enumerate() {
@@ -531,6 +532,9 @@ fn run(
             files[file.0 as usize].diags.push(d);
         }
         files[f.file.0 as usize].locals.extend(r.locals);
+        if let Some(h) = r.hidden {
+            hidden.push((FnId(i as u32), h));
+        }
         bodies.push(r.body);
         logical.push(r.logical);
         callees.push(r.callees);
@@ -568,6 +572,22 @@ fn run(
     drop(current);
     drop(lookup);
     drop(foreign);
+    // the hidden types of `Some` results, in the declarations' types, and
+    // the results that hold their own (`gen.some.result`)
+    for (f, h) in hidden {
+        let mut memo = FastMap::default();
+        let types = h
+            .types
+            .iter()
+            .map(|&t| ty::import_type(&mut sigs.interner, h.view(), t, &mut memo))
+            .collect();
+        sigs.hidden.insert(f, types);
+    }
+    for (file, d) in check::own_results(&sigs) {
+        let diags = &mut files[file.0 as usize].diags;
+        diags.push(d);
+        diags.sort_by_key(|d| d.primary.span.start);
+    }
     (
         Checked {
             files,

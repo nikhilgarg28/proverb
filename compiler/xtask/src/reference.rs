@@ -416,8 +416,8 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
 }
 
 /// A type in the written form both sides use.
-fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
-    let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, *t)).collect() };
+fn ty_text(v: View<'_>, w: &World, s: &proverb_types::items::Sigs, t: Ty) -> String {
+    let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, s, *t)).collect() };
     let args = |l| -> String {
         let parts = list(l);
         if parts.is_empty() {
@@ -443,10 +443,10 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         }
         Kind::Array(e, n) => format!(
             "[{}; {}]",
-            ty_text(v, w, e),
+            ty_text(v, w, s, e),
             n.map_or("_".to_string(), |n| n.to_string())
         ),
-        Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
+        Kind::Slice(e) => format!("[{}]", ty_text(v, w, s, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
         Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),
         Kind::Associated(id, member, l) => {
@@ -466,8 +466,12 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::LogicInt => "Int".to_string(),
         Kind::Prop => "Prop".to_string(),
         Kind::Proof => "proof".to_string(),
-        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, a), ty_text(v, w, b)),
-        Kind::Any(l, body) => format!("Any<|{}| -> {}>", list(l).join(", "), ty_text(v, w, body)),
+        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, s, a), ty_text(v, w, s, b)),
+        Kind::Any(l, body) => format!(
+            "Any<|{}| -> {}>",
+            list(l).join(", "),
+            ty_text(v, w, s, body)
+        ),
         Kind::Hidden(l, flags) => {
             let mut parts = list(l);
             for (bit, name) in [
@@ -481,17 +485,28 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             }
             format!("hidden({})", parts.join(" + "))
         }
-        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, t)),
+        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, s, t)),
         Kind::Trait(id, l) => format!("trait {}{}", item_key(w, id), args(l)),
-        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, a), ty_text(v, w, b)),
+        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, s, a), ty_text(v, w, s, b)),
         Kind::BoundVar(depth, i) => format!("bound {depth}.{i}"),
         Kind::FnPtr(l, r, ext) => format!(
             "{}fn({}) -> {}",
             if ext { "extern " } else { "" },
             list(l).join(", "),
-            ty_text(v, w, r)
+            ty_text(v, w, s, r)
         ),
-        Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
+        Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, s, t)),
+        Kind::Some(l, body) => format!(
+            "Some<|{}| -> {}>",
+            list(l).join(", "),
+            ty_text(v, w, s, body)
+        ),
+        // an opaque type, by its function's declaration
+        Kind::Opaque(f, k, l) => {
+            let f = &s.fns[f.0 as usize];
+            let (pkg, path) = file_key(w, f.file);
+            format!("opaque {pkg}/{path}#{}.{k}{}", f.node, args(l))
+        }
     }
 }
 
@@ -519,6 +534,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         proverb_types::check_beside_checked_std(r, 1, true, target)
     };
     let sigs = &checked.sigs;
+    let s = sigs;
     let none = Interner::default();
     let mut out = Answer::default();
     for (i, f) in sigs.fns.iter().enumerate() {
@@ -535,12 +551,12 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             let mut receiver = format!("{}self", mode_text(m));
             if let Some(ty) = f.written_receiver {
                 receiver.push(':');
-                receiver.push_str(&ty_text(v, w, ty));
+                receiver.push_str(&ty_text(v, w, s, ty));
             }
             params.push(receiver);
         }
         for p in &f.params {
-            params.push(format!("{}{}", mode_text(p.mode), ty_text(v, w, p.ty)));
+            params.push(format!("{}{}", mode_text(p.mode), ty_text(v, w, s, p.ty)));
         }
         fa.uses.insert(
             f.node,
@@ -551,7 +567,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                 f.generics.len(),
                 params.join(", "),
                 mode_text(f.ret_mode),
-                ty_text(v, w, f.ret)
+                ty_text(v, w, s, f.ret)
             ),
         );
         let Some(body) = checked.bodies[i].as_ref().or(checked.logical[i].as_ref()) else {
@@ -562,7 +578,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             local: &body.local,
         };
         for (n, t) in &body.exprs {
-            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, s, *t)));
         }
         for (d, l) in &body.locals {
             fa.uses.insert(
@@ -571,7 +587,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                     "local {}{}{}",
                     if l.mutable { "mut " } else { "" },
                     mode_text(l.mode),
-                    ty_text(v, w, l.ty)
+                    ty_text(v, w, s, l.ty)
                 ),
             );
         }
@@ -597,7 +613,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             local: &body.local,
         };
         for (n, t) in &body.exprs {
-            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, s, *t)));
         }
     }
     for (i, ft) in checked.files.iter().enumerate() {

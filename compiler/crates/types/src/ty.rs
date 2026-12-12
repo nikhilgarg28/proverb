@@ -251,6 +251,18 @@ pub enum Kind {
     /// A parameter of a function pointer type passed by `&` or, when the
     /// flag is set, by `&mut`. Only in a `FnPtr`'s parameter list.
     Lent(Ty, bool),
+    /// `Some<|S: B, ..| -> Body>` as written (`gen.some.type`), as `Any`
+    /// is: its binders, each a `Hidden`, and its body. The position it is
+    /// written in replaces its binders (`gen.some.param`,
+    /// `gen.some.result`, `gen.some.let`), so no signature or checked body
+    /// holds one.
+    Some(List, Ty),
+    /// An opaque type (`gen.some.opaque`): binder `k` of the `Some` types
+    /// in a function's result, counted through the result type, at the
+    /// generic arguments of a call. Two are the same type exactly when
+    /// the function, the binder and every argument are
+    /// (`gen.some.identity`).
+    Opaque(crate::items::FnId, u32, List),
 }
 
 /// A type binder's bound includes `?Discard`.
@@ -354,7 +366,19 @@ impl Interner {
     /// The same type, made in this interner from one made in `from`.
     /// `memo` holds what was moved before, by `from`'s number.
     pub fn import(&mut self, from: &Interner, t: Ty, memo: &mut FastMap<u32, Ty>) -> Ty {
-        import_type(
+        self.import_part(from, t, memo, 0)
+    }
+
+    /// `import`, with each function an opaque type names moved `fn_base`
+    /// on, as the functions of a merged part are.
+    pub fn import_part(
+        &mut self,
+        from: &Interner,
+        t: Ty,
+        memo: &mut FastMap<u32, Ty>,
+        fn_base: u32,
+    ) -> Ty {
+        import_moved(
             self,
             View {
                 global: from,
@@ -362,6 +386,7 @@ impl Interner {
             },
             t,
             memo,
+            fn_base,
         )
     }
 
@@ -387,8 +412,11 @@ impl Interner {
                 | Kind::Std(_, l)
                 | Kind::Associated(_, _, l)
                 | Kind::Hidden(l, _)
+                | Kind::Opaque(_, _, l)
                 | Kind::Trait(_, l) => list(l),
-                Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
+                Kind::Any(l, ty) | Kind::Some(l, ty) | Kind::FnPtr(l, ty, _) => {
+                    list(l) && in_scope(ty, i)
+                }
                 Kind::Array(ty, _)
                 | Kind::Slice(ty)
                 | Kind::HiddenValue(ty)
@@ -407,6 +435,7 @@ impl Interner {
     pub(crate) fn map_items(
         &mut self,
         f: &mut impl FnMut(ItemId, Option<&mut u32>) -> Option<ItemId>,
+        fns: &mut impl FnMut(crate::items::FnId) -> Option<crate::items::FnId>,
     ) -> Option<()> {
         self.map.clear();
         self.list_map.clear();
@@ -419,6 +448,7 @@ impl Interner {
                     *id = f(*id, None)?;
                 }
                 Kind::Associated(id, token, _) => *id = f(*id, Some(token))?,
+                Kind::Opaque(id, _, _) => *id = fns(*id)?,
                 _ => {}
             }
         }
@@ -433,6 +463,14 @@ pub struct Types<'g> {
 }
 
 impl<'g> Types<'g> {
+    /// The body's types and the declarations', to read.
+    pub(crate) fn view(&self) -> View<'_> {
+        View {
+            global: self.global,
+            local: &self.local,
+        }
+    }
+
     /// The trait value types this body wrote that the declarations do not
     /// hold, with where each is first written.
     pub(crate) fn written_here(&self) -> &[(Ty, FileId, u32)] {
@@ -515,22 +553,32 @@ pub(crate) fn import_type(
     ty: Ty,
     memo: &mut FastMap<u32, Ty>,
 ) -> Ty {
+    import_moved(into, from, ty, memo, 0)
+}
+
+/// `import_type`, with each function an opaque type names moved
+/// `fn_base` further on: a part's functions follow those already merged.
+fn import_moved(
+    into: &mut impl Store,
+    from: View<'_>,
+    ty: Ty,
+    memo: &mut FastMap<u32, Ty>,
+    fn_base: u32,
+) -> Ty {
     if let Some(&done) = memo.get(&ty.0) {
         return done;
     }
-    fn list(
-        into: &mut impl Store,
-        from: View<'_>,
-        list: List,
-        memo: &mut FastMap<u32, Ty>,
-    ) -> List {
+    let list = |into: &mut _, from: View<'_>, list: List, memo: &mut FastMap<u32, Ty>| {
         let parts: Vec<_> = from
             .list(list)
             .iter()
-            .map(|ty| import_type(into, from, *ty, memo))
+            .map(|ty| import_moved(into, from, *ty, memo, fn_base))
             .collect();
-        into.mk_list(&parts)
-    }
+        Store::mk_list(into, &parts)
+    };
+    let import_type = |into: &mut _, from: View<'_>, ty: Ty, memo: &mut FastMap<u32, Ty>| {
+        import_moved(into, from, ty, memo, fn_base)
+    };
     let kind = match from.kind(ty) {
         Kind::Tuple(l) => Kind::Tuple(list(into, from, l, memo)),
         Kind::Array(e, n) => Kind::Array(import_type(into, from, e, memo), n),
@@ -545,6 +593,15 @@ pub(crate) fn import_type(
         Kind::Any(l, body) => Kind::Any(
             list(into, from, l, memo),
             import_type(into, from, body, memo),
+        ),
+        Kind::Some(l, body) => Kind::Some(
+            list(into, from, l, memo),
+            import_type(into, from, body, memo),
+        ),
+        Kind::Opaque(f, k, l) => Kind::Opaque(
+            crate::items::FnId(f.0 + fn_base),
+            k,
+            list(into, from, l, memo),
         ),
         Kind::Hidden(l, flags) => Kind::Hidden(list(into, from, l, memo), flags),
         Kind::HiddenValue(t) => Kind::HiddenValue(import_type(into, from, t, memo)),
@@ -637,6 +694,15 @@ pub trait Store {
                 let l = each(self, l);
                 let body = self.subst(body, args);
                 self.mk(Kind::Any(l, body))
+            }
+            Kind::Some(l, body) => {
+                let l = each(self, l);
+                let body = self.subst(body, args);
+                self.mk(Kind::Some(l, body))
+            }
+            Kind::Opaque(f, k, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Opaque(f, k, l))
             }
             Kind::Hidden(l, flags) => {
                 let l = each(self, l);

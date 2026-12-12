@@ -635,6 +635,9 @@ impl<'a> Emit<'a> {
             Kind::Lent(..) => {
                 return unsupported(at, "a lent parameter outside a function pointer");
             }
+            Kind::Opaque(..) | Kind::Some(..) => {
+                return unsupported(at, "an opaque type");
+            }
             Kind::FnPtr(_, _, true) => {
                 return unsupported(at, "an `extern fn` pointer type");
             }

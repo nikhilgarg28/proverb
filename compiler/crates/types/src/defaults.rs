@@ -7,7 +7,7 @@
 use crate::check::int_value;
 use crate::codes;
 use crate::items::{
-    Generic, GenericKind, Lower, Reader, Sigs, TraitApplication, last_segment, self_generic,
+    Generic, GenericKind, Lower, Reader, Sigs, SomeAt, TraitApplication, last_segment, self_generic,
 };
 use crate::queries::{RequirementFailure, default_requirements};
 use crate::ty::{IntTy, Kind, Store, Ty, Types};
@@ -111,6 +111,7 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             short_queries: vec![],
             filled: None,
             equalities: Vec::new(),
+            some: SomeAt::No,
         }
         .ty(reader.node(file, node));
         defaults.insert((file, decl), ty);

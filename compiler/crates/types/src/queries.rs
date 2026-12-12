@@ -2,8 +2,8 @@
 //! checked executable core program. The query engine is shared with core, while
 //! the Lean frontend independently adapts its CST metadata to the Lean engine.
 use crate::items::{
-    AdtKind, FnSig, Generic, GenericKind, ImplId, Reader, Sigs, TraitApplication, last_segment,
-    std_name,
+    AdtKind, FnId, FnSig, Generic, GenericKind, ImplId, Reader, Sigs, TraitApplication,
+    last_segment, std_name,
 };
 use crate::ty::{IntTy, Kind, Std, Store, Ty};
 use proverb_core::{
@@ -11,6 +11,7 @@ use proverb_core::{
         declarations,
         environment::{Environment, Evidence, Scope},
         matching,
+        substitute::Substitution,
     },
     syntax as core,
 };
@@ -94,6 +95,8 @@ pub(crate) enum Dependency {
     Root(&'static str),
     Arrow,
     Alive,
+    /// an opaque type: binder `k` of a function's result (`gen.some.opaque`)
+    Opaque(FnId, u32),
 }
 impl Dependency {
     /// A total order, for a canonical list of a program's declarations.
@@ -106,6 +109,7 @@ impl Dependency {
             Dependency::Root(n) => (4, 0, n),
             Dependency::Arrow => (5, 0, ""),
             Dependency::Alive => (6, 0, ""),
+            Dependency::Opaque(f, k) => (7, (u64::from(f.0) << 32) | u64::from(*k), ""),
         }
     }
 }
@@ -135,6 +139,15 @@ struct Builder<'a, 'r, S> {
     impl_sources: Vec<ImplId>,
     pending: Vec<Dependency>,
     seen: Vec<Dependency>,
+    /// The opaque types met, each at its arguments, whose bounds the
+    /// query's scope assumes (`gen.some.opaque`); and whether one met now
+    /// is one of them.
+    opaques: Vec<core::Ty>,
+    recording: bool,
+}
+
+fn opaque_name(f: FnId, k: u32) -> String {
+    format!("source opaque {} {k}", f.0)
 }
 fn structure(
     name: String,
@@ -193,6 +206,118 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             impl_sources: vec![],
             pending: vec![],
             seen: vec![],
+            opaques: vec![],
+            recording: true,
+        }
+    }
+    /// What the query's scope assumes of each opaque type met so far, and
+    /// of those its bounds meet: its binder's bound at its arguments
+    /// (`gen.some.opaque`). An opaque type is a type of its own, which only
+    /// these assumptions say anything of.
+    fn scope_opaques(&mut self, scope: &mut Scope) -> Result<()> {
+        let mut next = 0;
+        while next < self.opaques.len() {
+            let opaque = self.opaques[next].clone();
+            next += 1;
+            let core::Ty::Apply(name, types, indices) = &opaque else {
+                continue;
+            };
+            let Some((f, k)) = name
+                .strip_prefix("source opaque ")
+                .and_then(|s| s.split_once(' '))
+                .and_then(|(f, k)| Some((FnId(f.parse().ok()?), k.parse::<u32>().ok()?)))
+            else {
+                continue;
+            };
+            let sig = &self.sigs.fns[f.0 as usize];
+            let binder = sig
+                .opaques
+                .get(k as usize)
+                .ok_or("unknown source opaque type")?;
+            let mut by = Substitution::default();
+            let (mut types, mut indices) = (types.iter(), indices.iter());
+            for (i, g) in sig.generics.iter().enumerate() {
+                if g.opaque_index.is_some() {
+                    by.indices.insert(
+                        parameter(false, i as u32),
+                        indices.next().ok_or("wrong source arity")?.clone(),
+                    );
+                } else {
+                    by.types.insert(
+                        parameter(false, i as u32),
+                        types.next().ok_or("wrong source arity")?.clone(),
+                    );
+                }
+            }
+            // the bound is written at the function's own parameters; the
+            // opaque types it meets there are not the query's
+            let bounds = binder.bounds.clone();
+            let equalities = binder.equalities.clone();
+            self.recording = false;
+            let own = self.bounds(&bounds, false);
+            let own_equalities: Result<Vec<_>> = equalities
+                .iter()
+                .map(|e| {
+                    Ok((
+                        self.encode(e.projection, false)?,
+                        self.encode(e.value, false)?,
+                    ))
+                })
+                .collect();
+            self.recording = true;
+            for b in own? {
+                let b = by.application(&b);
+                self.note_opaques_in(&b.receiver);
+                for t in &b.types {
+                    self.note_opaques_in(t);
+                }
+                if !scope.bounds.contains(&b) {
+                    scope.bounds.push(b);
+                }
+            }
+            for (projection, value) in own_equalities? {
+                let e = (by.ty(&projection), by.ty(&value));
+                self.note_opaques_in(&e.1);
+                if !scope.equalities.contains(&e) {
+                    scope.equalities.push(e);
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Record each opaque type in `t`, for `scope_opaques`.
+    fn note_opaques_in(&mut self, t: &core::Ty) {
+        match t {
+            core::Ty::Apply(n, ts, _) => {
+                if n.starts_with("source opaque ") && !self.opaques.contains(t) {
+                    self.opaques.push(t.clone());
+                }
+                for t in ts {
+                    self.note_opaques_in(t);
+                }
+            }
+            core::Ty::Assoc(_, r, ts, ..) => {
+                self.note_opaques_in(r);
+                for t in ts {
+                    self.note_opaques_in(t);
+                }
+            }
+            core::Ty::Ptr(t) | core::Ty::Array(t, _) | core::Ty::Slice(t) => {
+                self.note_opaques_in(t)
+            }
+            core::Ty::FnPtr(ps, r) => {
+                for (_, p) in ps {
+                    self.note_opaques_in(p);
+                }
+                self.note_opaques_in(r);
+            }
+            core::Ty::ExternFn(ps, r) => {
+                for p in ps {
+                    self.note_opaques_in(p);
+                }
+                self.note_opaques_in(r);
+            }
+            _ => {}
         }
     }
     fn function_scope(&mut self, scope: &FnSig, bounds: &[TraitApplication]) -> Result<Scope> {
@@ -373,6 +498,36 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     name,
                     vec![],
                 )
+            }
+            // a type of its own, of the function's parameters; the query's
+            // scope assumes its bound (`scope_opaques`)
+            Kind::Opaque(f, k, l) => {
+                let sig = self
+                    .sigs
+                    .fns
+                    .get(f.0 as usize)
+                    .ok_or("unknown source function")?;
+                if sig.generics.len() != self.store.read_len(l) {
+                    return Err("source query has the wrong number of opaque arguments".into());
+                }
+                self.require(Dependency::Opaque(f, k));
+                let mut types = Vec::new();
+                let mut indices = Vec::new();
+                for (i, binder) in sig.generics.iter().enumerate() {
+                    let argument = self.store.read_at(l, i);
+                    if binder.opaque_index.is_some() {
+                        indices.push(self.index_term(argument, trait_scope)?);
+                    } else if binder.kind == GenericKind::Type {
+                        types.push(self.encode(argument, trait_scope)?);
+                    } else {
+                        return Err("unrepresented opaque type argument".into());
+                    }
+                }
+                let t = core::Ty::Apply(opaque_name(f, k), types, indices);
+                if self.recording && !self.opaques.contains(&t) {
+                    self.opaques.push(t.clone());
+                }
+                t
             }
             Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => {
                 self.require(Dependency::Root(s.name()));
@@ -806,6 +961,27 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         layout: None,
                     })
             }
+            // its classes are its bound's (`gen.some.type`)
+            Dependency::Opaque(f, k) => {
+                let sig = &self.sigs.fns[f.0 as usize];
+                let binder = sig
+                    .opaques
+                    .get(k as usize)
+                    .ok_or("unknown source opaque type")?;
+                let (copy, linear) = (binder.copy, binder.maybe_linear);
+                self.program.generics.structs.push(core::GenericStructDecl {
+                    parameters: parameters(&sig.generics, false)?,
+                    indices: sig
+                        .generics
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| p.opaque_index.is_some())
+                        .map(|(i, _)| parameter(false, i as u32))
+                        .collect(),
+                    bounds: vec![],
+                    definition: structure(opaque_name(f, k), vec![], copy, linear),
+                })
+            }
             Dependency::Arrow => self.program.generics.structs.push(core::GenericStructDecl {
                 parameters: (0..2)
                     .map(|i| core::TypeParameter {
@@ -975,6 +1151,12 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
                 Kind::Arrow(a, b)
             } else if let Some(id) = n.strip_prefix("source data ") {
                 Kind::Adt(ItemId(id.parse().map_err(|_| "unknown source data")?), list)
+            } else if let Some(rest) = n.strip_prefix("source opaque ") {
+                let (f, k) = rest
+                    .split_once(' ')
+                    .and_then(|(f, k)| Some((FnId(f.parse().ok()?), k.parse().ok()?)))
+                    .ok_or("unknown source opaque type")?;
+                Kind::Opaque(f, k, list)
             } else if let Some(arity) = n.strip_prefix("source tuple ") {
                 if arity.parse::<usize>().ok() != Some(ts.len()) {
                     return Err("wrong source tuple arity".into());
@@ -1085,7 +1267,8 @@ pub(crate) fn normalize(
     let trait_scope = scope.trait_owner.is_some();
     let mut b = Builder::new(reader, sigs, &*store);
     let input = b.encode(t, trait_scope)?;
-    let context = b.function_scope(scope, &scope.bounds)?;
+    let mut context = b.function_scope(scope, &scope.bounds)?;
+    b.scope_opaques(&mut context)?;
     b.finish()?;
     let result = Environment::new(&b.program).normalize(&context, &input)?;
     decode(store, sigs, &result, trait_scope)
@@ -1187,8 +1370,9 @@ pub(crate) fn iteration_item(
     let iterator = standard_trait("Iterator")?;
     let mut builder = Builder::new(reader, sigs, &*store);
     let receiver = builder.encode(receiver, trait_scope)?;
-    let context = builder.function_scope(scope, &scope.bounds)?;
+    let mut context = builder.function_scope(scope, &scope.bounds)?;
     builder.require(Dependency::Trait(iterator));
+    builder.scope_opaques(&mut context)?;
     builder.finish()?;
     let mut env = Environment::new(&builder.program);
     let item = if let Some(item) = project(&mut env, &context, iterator, receiver.clone(), "Item")?
@@ -1348,8 +1532,9 @@ pub(crate) fn inherited_bound(
     goal: &TraitApplication,
 ) -> Result<bool> {
     let mut builder = Builder::new(reader, sigs, store);
-    let context = builder.function_scope(scope, &scope.bounds)?;
+    let mut context = builder.function_scope(scope, &scope.bounds)?;
     let goal = builder.application(goal, scope.trait_owner.is_some())?;
+    builder.scope_opaques(&mut context)?;
     builder.finish()?;
     Ok(Environment::new(&builder.program).bound_evidence(&context, &goal))
 }
@@ -1430,7 +1615,7 @@ pub(crate) fn parameter_requirements(
         let mut b = Builder::new(reader, sigs, store);
         b.generic_bounds(file, generics)?;
         let trait_scope = scope.trait_owner.is_some();
-        let context = b.function_scope(scope, bounds)?;
+        let mut context = b.function_scope(scope, bounds)?;
         let args = actual
             .iter()
             .zip(generics)
@@ -1439,6 +1624,7 @@ pub(crate) fn parameter_requirements(
             .map(|(i, (t, p))| Ok((i, b.encode(*t, trait_scope)?, p)))
             .collect::<Result<Vec<_>>>()?;
         let goals = b.bounds(required, trait_scope)?;
+        b.scope_opaques(&mut context)?;
         b.finish()?;
         let mut env = Environment::new(&b.program);
         for (i, t, p) in &args {
@@ -1668,7 +1854,8 @@ fn query_class_evidence(
     let reader = Reader::new(resolved);
     let mut b = Builder::new(&reader, sigs, store);
     let input = b.encode(ty, scope.trait_owner.is_some())?;
-    let context = b.function_scope(scope, &scope.bounds)?;
+    let mut context = b.function_scope(scope, &scope.bounds)?;
+    b.scope_opaques(&mut context)?;
     b.finish()?;
     let mut env = Environment::new(&b.program);
     env.well_formed(&context, &input)?;

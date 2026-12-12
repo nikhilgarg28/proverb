@@ -341,6 +341,7 @@ fn mentioned_params(store: &impl Store, t: Ty, out: &mut Vec<u32>) {
         | Kind::Std(_, l)
         | Kind::Associated(_, _, l)
         | Kind::Hidden(l, _)
+        | Kind::Opaque(_, _, l)
         | Kind::Trait(_, l) => {
             for p in list(l) {
                 mentioned_params(store, p, out);
@@ -377,6 +378,7 @@ fn mentioned_bound(store: &impl Store, depth: u32, t: Ty) -> Option<u32> {
         | Kind::Std(_, l)
         | Kind::Associated(_, _, l)
         | Kind::Hidden(l, _)
+        | Kind::Opaque(_, _, l)
         | Kind::Trait(_, l) => list(l)
             .into_iter()
             .find_map(|p| mentioned_bound(store, depth, p)),

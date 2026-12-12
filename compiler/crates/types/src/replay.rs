@@ -768,6 +768,9 @@ struct CheckedBody {
     unwritten: Vec<u32>,
     opened: Vec<crate::check::BodyOpened>,
     constructions: Vec<crate::check::BodyConstruction>,
+    /// the hidden types of a `Some` result
+    hidden: Option<Vec<Ty>>,
+    let_hidden: Vec<(u32, Ty)>,
     summaries: Vec<(Span, String, String)>,
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
@@ -877,6 +880,15 @@ pub(crate) fn encode_body(
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
+    let hidden = checked.hidden.as_ref().map(|h| {
+        let mut memo = FastMap::default();
+        h.types
+            .iter()
+            .map(|&t| import_type(&mut arena, h.view(), t, &mut memo))
+            .collect()
+    });
+    let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
+    let let_hidden = body.let_hidden.iter().map(|&(p, t)| (p, ty(t))).collect();
     let locals = sorted(&body.locals)
         .into_iter()
         .map(|(&index, value)| {
@@ -958,12 +970,15 @@ pub(crate) fn encode_body(
             .name(identities.of(d.file, d.node))
             .map(ImplId)
     };
-    arena.map_items(&mut |id, token| {
-        if let Some(token) = token {
-            *token = token.checked_sub(world.items.get(id.0 as usize)?.node)?;
-        }
-        item(id)
-    })?;
+    arena.map_items(
+        &mut |id, token| {
+            if let Some(token) = token {
+                *token = token.checked_sub(world.items.get(id.0 as usize)?.node)?;
+            }
+            item(id)
+        },
+        &mut |id| fn_name(id),
+    )?;
     let calls: Vec<EncodedCall> = calls
         .into_iter()
         .map(|(node, function, arguments, impls, contract)| {
@@ -999,6 +1014,8 @@ pub(crate) fn encode_body(
         unwritten,
         opened,
         constructions,
+        hidden,
+        let_hidden,
         summaries,
         warnings: checked
             .diags
@@ -1033,6 +1050,8 @@ pub(crate) fn decode_body(
         unwritten,
         opened,
         constructions,
+        hidden,
+        let_hidden,
         summaries,
         implementations,
         warnings,
@@ -1046,13 +1065,16 @@ pub(crate) fn decode_body(
     let item = |id: ItemId| identities.item_of(names.get(id.0 as usize)?);
     let fn_of = |id: FnId| *lookup.fns.get(&place(id.0)?)?;
     let impl_of = |id: ImplId| *lookup.impls.get(&place(id.0)?)?;
-    arena.map_items(&mut |id, token| {
-        let current = item(id)?;
-        if let Some(token) = token {
-            *token = token.checked_add(world.items[current.0 as usize].node)?;
-        }
-        Some(current)
-    })?;
+    arena.map_items(
+        &mut |id, token| {
+            let current = item(id)?;
+            if let Some(token) = token {
+                *token = token.checked_add(world.items[current.0 as usize].node)?;
+            }
+            Some(current)
+        },
+        &mut |id| fn_of(id),
+    )?;
     let implementations = implementations
         .into_iter()
         .map(impl_of)
@@ -1105,6 +1127,10 @@ pub(crate) fn decode_body(
                     .collect::<Option<Vec<_>>>()?,
             })
         })
+        .collect::<Option<Vec<_>>>()?;
+    let let_hidden = let_hidden
+        .into_iter()
+        .map(|(p, t)| Some((p, ty(t)?)))
         .collect::<Option<Vec<_>>>()?;
     let pats = pats
         .into_iter()
@@ -1201,10 +1227,13 @@ pub(crate) fn decode_body(
         unwritten,
         opened,
         constructions,
+        let_hidden,
     });
     let (body, logical) = if logical { (None, body) } else { (body, None) };
+    let hidden = hidden.map(|types| crate::check::HiddenTypes::new(from, &types));
     Some(FnResult {
         callees,
+        hidden,
         body,
         locals: summaries,
         diags: warnings

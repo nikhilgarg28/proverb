@@ -1,0 +1,140 @@
+error[P0255]: a `Some` type cannot be written here
+  --> app/main.prvb:34:9
+   |
+34 |     it: Some<|S: Show| -> S>,
+   |         ^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |
+   = a `Some` type may be the type of a function's parameter or result, or of a `let`, or part of one
+help: a value whose hidden type is chosen when the program runs is an `Any`
+
+error[P0255]: a trait method's signature cannot mention a `Some` type
+  --> app/main.prvb:38:18
+   |
+38 |     fn make() -> Some<|S: Show| -> S>;
+   |                  ^^^^^^^^^^^^^^^^^^^^ in a trait method's signature
+   |
+   = each implementation of the trait would hide its own type, and a call through a bound could not know which
+help: declare an associated type in the trait, bounded as the `Some` binder is, and name it here
+
+error[P0255]: a `Some` type cannot be written here
+  --> app/main.prvb:41:24
+   |
+41 | logic fn in_logic() -> Some<|S: Show| -> S> {
+   |                        ^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |
+   = a `Some` type may be the type of a function's parameter or result, or of a `let`, or part of one
+help: a value whose hidden type is chosen when the program runs is an `Any`
+
+warning[W0002]: the parameter `f` is never used
+  --> app/main.prvb:45:12
+   |
+45 | fn pointer(f: fn(Some<|S: Show| -> S>) -> u32) -> u32 {
+   |            ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+45 | fn pointer(_f: fn(Some<|S: Show| -> S>) -> u32) -> u32 {
+
+error[P0255]: a `Some` type cannot be written here
+  --> app/main.prvb:45:18
+   |
+45 | fn pointer(f: fn(Some<|S: Show| -> S>) -> u32) -> u32 {
+   |                  ^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |
+   = a `Some` type may be the type of a function's parameter or result, or of a `let`, or part of one
+help: a value whose hidden type is chosen when the program runs is an `Any`
+
+error[P0255]: a `Some` type cannot be written here
+  --> app/main.prvb:49:33
+   |
+49 | fn nested() -> Any<|T: Show| -> Some<|U: Show| -> U>> {
+   |                                 ^^^^^^^^^^^^^^^^^^^^ not allowed here
+   |
+   = a `Some` type may be the type of a function's parameter or result, or of a `let`, or part of one
+help: a value whose hidden type is chosen when the program runs is an `Any`
+
+error[P0255]: a function whose result is a `Some` type needs a body
+  --> app/main.prvb:53:18
+   |
+53 | fn bodiless() -> Some<|S: Show| -> S>;
+   |                  ^^^^^^^^^^^^^^^^^^^^ the hidden type comes from the body
+   |
+   = the type a `Some` result hides is the type of what the body returns, so a function without one has none
+help: give the function a body, or write the result's type
+
+error[P0200]: expected `Num`, found `Text`
+  --> app/main.prvb:57:34
+   |
+56 | fn two(b: bool) -> Some<|S: Show| -> S> {
+   |                    -------------------- the function returns `Num`
+57 |     if b { Num { n: 1 } } else { Text { n: 2 } }
+   |                                  ^^^^^^^^^^^^^ this is `Text`
+
+error[P0225]: `Plain` does not implement `Show`
+  --> app/main.prvb:61:15
+   |
+61 | fn plain() -> Some<|S: Show| -> S> {
+   |               ^^^^^^^^^^^^^^^^^^^^ `Plain` is hidden as `S`
+   |
+   = a value of `Some<|S: Show| -> S>` hides a type that satisfies the bound of `S`
+help: hide a type that satisfies the bound
+
+error[P0256]: nothing the function returns gives the type `S` hides
+  --> app/main.prvb:66:15
+   |
+66 | fn never() -> Some<|S: Show| -> S> {
+   |               ^^^^^^^^^^^^^^^^^^^^ `S` is hidden here
+   |
+   = a `Some` result hides the type of the values the function returns, and this function returns none
+help: return a value of the type to hide
+
+error[P0256]: `cycle` hides a type that holds its own result
+  --> app/main.prvb:71:22
+   |
+71 | fn cycle(b: bool) -> Some<|S: Show| -> Pair<S>> {
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^ hidden here
+   |
+   = the type a `Some` result hides is known from the function and the call's arguments; a type that holds the result itself would have no end
+help: hide a type that does not hold a value this function returns
+
+error[P0200]: expected `Num`, found `S of one`
+  --> app/main.prvb:92:5
+   |
+91 | fn leak() -> Num {
+   |              --- the function returns `Num`
+92 |     one()
+   |     ^^^^^ this is `S of one`
+
+error[P0200]: expected `Num`, found `T of a`
+  --> app/main.prvb:97:5
+   |
+95 | fn leak_let() -> Num {
+   |                  --- the function returns `Num`
+...
+97 |     a
+   |     ^ this is `T of a`
+
+error[P0200]: expected `S of a`, found `S of c`
+   --> app/main.prvb:104:9
+    |
+104 |     a = c;
+    |     - the place assigned
+    |         ^ this is `S of c`
+
+warning[W0003]: `a` is never used
+   --> app/main.prvb:109:9
+    |
+109 |     let a: Some<|S: Show| -> S> = Plain { n: 2 };
+    |         ^ unused name
+help: begin the name with `_`, or remove it
+    |
+109 |     let _a: Some<|S: Show| -> S> = Plain { n: 2 };
+
+error[P0225]: `Plain` does not implement `Show`
+   --> app/main.prvb:109:12
+    |
+109 |     let a: Some<|S: Show| -> S> = Plain { n: 2 };
+    |            ^^^^^^^^^^^^^^^^^^^^ `Plain` is hidden as `S`
+    |
+    = a value of `Some<|S: Show| -> S>` hides a type that satisfies the bound of `S`
+help: hide a type that satisfies the bound
+
