@@ -1,7 +1,7 @@
 # 60. Proposed: floating-point numbers (RFC 0060)
 
 **Every rule in this chapter is proposed by
-[RFC 0060](../design/rfcs/0060-floats.md), which is a draft. None is
+[RFC 0060](../design/rfcs/0060-floats.md), which is proposed. None is
 accepted and none is implemented.** If the RFC is accepted, the `types.`
 rules join chapter 2, the `ops.` rules join chapter 6, the `gen.` rules
 join chapter 7, `logic.eq.equiv` replaces its namesake in chapter 5, and

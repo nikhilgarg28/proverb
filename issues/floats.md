@@ -128,3 +128,7 @@ the core needs to know IEEE semantics at all; answered that the core
 needs only the bit-level definitions, as it needs `Nat.add` for integers
 (F11 (a)), with the alternatives (trusted std intrinsics, or the core
 naming std definitions) explained. F11 awaits his reply.
+
+The owner confirmed F11 (a) (18:17Z): the core's prelude holds the
+bit-level definitions, std holds `Ieee`. All decisions F1 to F14 are
+made; the RFC is proposed.
