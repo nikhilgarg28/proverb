@@ -1,0 +1,9 @@
+//~ question: Is a local array rejected where `Static` of a slice is expected?
+//~ spec: types.static.form
+//~ rfc: 0052
+
+fn keep(a: u32) -> u32 {
+    let local = [a, a, a];
+    let run: Static<[u32]> = local; //~ error[P0200]: expected `Static<[u32]>`
+    run.get()[0]
+}

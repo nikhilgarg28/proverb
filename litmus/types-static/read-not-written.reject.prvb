@@ -1,0 +1,9 @@
+//~ question: Is assigning through a handle rejected?
+//~ spec: types.static.read
+//~ rfc: 0052
+
+fn f() {
+    let n: Static<u32> = 7u32;
+    *n = 0u32; //~ error[P0228]: is never written
+}
+//~ if-run: writes to read-only data of the compiled program

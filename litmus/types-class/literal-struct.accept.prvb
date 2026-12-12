@@ -1,0 +1,12 @@
+//~ question: May a struct of integers and static text declare `Literal`?
+//~ spec: types.class.literal
+//~ rfc: 0052
+
+#[derive(Literal)]
+struct Version { major: u32, minor: u32, name: Static<str> }
+
+static CURRENT: Version = Version { major: 1, minor: 4, name: "birch" };
+
+fn major() -> u32 { CURRENT.major }
+
+//~ run: major() => 1

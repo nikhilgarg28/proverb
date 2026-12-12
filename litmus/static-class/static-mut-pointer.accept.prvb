@@ -1,0 +1,7 @@
+//~ question: May a `static mut` hold a type that is `Discard` and not `Literal`?
+//~ spec: static.class
+//~ rfc: 0052
+
+struct Node { next: Option<Ptr<Node>> }
+
+static mut HEAD: Option<Ptr<Node>> = None;

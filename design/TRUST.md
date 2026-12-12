@@ -38,7 +38,7 @@ body.
 | `trusted.lifetimes` | The eleven rules of the lifetime library (`life.rules`), trusted declarations of `std::lifetime` (`mod.std.trusted`). The core has no rule for them | That a reference is usable exactly while its lifetime's deed exists, and that each run of *New*, or of a lending scope's `enter`, gives a lifetime distinct from every existing one; given that a hold lasts until its `release` and a scope's deed reaches `exit` before it (`core.check.hold`, `core.check.enter.pinned`). Shared reference creation and projection capture the model of the exact place. Read produces a place or copy with that model while the shared hold and capability are valid (`life.shared-model`) | Litmus examples and random programs with lifetimes | Assumed |
 | `trusted.statics` | `acquire` and `release` of a `static mut` (`static.mut`) | That the permission is given out at most once at a time | Litmus examples | Assumed |
 | `trusted.roots` (RFC 0003) | The grant at an entry (`fn.entry.roots`) | That the launcher or test harness creates one of each root an entry lists, and nothing else creates one | The examples of `fn.entry.roots` and `trust.import.roots.give` | Accepted, not implemented; assumed |
-| `trusted.static-fact` | `Static` for literals, and `debug` | That literal data lives for the whole run; that `debug` changes nothing a contract can see | – | Assumed |
+| `trusted.static-fact` | `StaticAt` for literals, placed constants and statics, and `debug` | That a value of a `Literal` type placed by the compiler lives for the whole run at its address, in the layout of its type and with the model the fact states, valid text included for `str`; that `debug` changes nothing a contract can see | – | Assumed |
 
 ## Assumptions
 

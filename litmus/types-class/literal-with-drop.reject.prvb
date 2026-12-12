@@ -1,0 +1,10 @@
+//~ question: Is `Literal` on a type that implements `Drop` rejected?
+//~ spec: types.class.literal
+//~ rfc: 0052
+
+#[derive(Literal)]
+struct Guard { id: u32 } //~ error[P0260]: a type with a destructor
+
+impl Drop for Guard {
+    fn drop(&mut self) {}
+}
