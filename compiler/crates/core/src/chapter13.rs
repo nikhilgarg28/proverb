@@ -1200,6 +1200,11 @@ pub struct Program {
     /// elaboration lowered it.
     #[serde(default)]
     pub bound: Vec<(String, BoundDecl)>,
+    /// The prelude's inductive types no program builds or takes apart
+    /// (`Kernel.Program.reserved`): their constructors and recursor may not
+    /// be named.
+    #[serde(default)]
+    pub reserved: Vec<String>,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -1350,6 +1355,7 @@ impl Program {
                 pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
             },
             bound: join(&prelude.bound, self.bound),
+            reserved: join(&prelude.reserved, self.reserved),
         }
     }
 }

@@ -971,6 +971,9 @@ structure Program where
   language item (`core.check.bound`): each prelude inductive's name, with
   the library's declaration of it as elaboration lowered it. -/
   bound : List (String × BoundDecl) := []
+  /-- The prelude's inductive types no program builds or takes apart:
+  their constructors and recursor may not be named (`core.check.bound`). -/
+  reserved : List String := []
   /-- The logical inductive types (RFC 0031), admitted before the
   definitions. -/
   inductives : List ProofKernel.Inductive := []
@@ -1732,7 +1735,7 @@ def check (P : Program) (L : List (String × KTy)) (t : KTm) (A : KTy) : Except 
   let term ← lower P.inductives L names [] t
   let type ← lowerTy P.inductives L names [] A
   ProofKernel.check P.env
-    { inductives := P.inductives, definitions := P.definitions
+    { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
       term := closeLam types term
       type := closePi types type }
 
@@ -1752,7 +1755,7 @@ it. The type inferred for the closed term binds each variable by a `Pi`,
 and a defined one by a `let` or not at all (its value put in its place):
 a type that does not bind a defined variable is weakened past it. -/
 def inferUnder (P : Program) (types : List Entry) (t : KTerm) : Except String KTerm := do
-  let mut type ← ProofKernel.infer P.env P.definitions (closeLam types t) P.inductives
+  let mut type ← ProofKernel.infer P.env P.definitions (closeLam types t) P.inductives P.reserved
   let mut missing : List Bool := []
   for (_, v) in types do
     match v, type with
@@ -1773,7 +1776,7 @@ def sameTerm (P : Program) (types : List Entry) (a b : KTerm) : Except String Un
   let A ← inferUnder P types a
   let .sort u ← inferUnder P types A | throw "the type of an index is not in a universe"
   ProofKernel.check P.env
-    { inductives := P.inductives, definitions := P.definitions
+    { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
       term := closeLam types (kapps (kc "Eq.refl" [u]) [A, a])
       type := closePi types (kapps (kc "Eq" [u]) [A, a, b]) }
 
@@ -1796,7 +1799,7 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
     let a ← lowerTy P.inductives L names [] A
     let b ← lowerTy P.inductives L names [] B
     ProofKernel.check P.env
-      { inductives := P.inductives, definitions := P.definitions
+      { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
         term := closeLam types (.lam a (.bound 0))
         type := closePi types (.pi a (RuntimeModel.shift 1 b)) }
 
@@ -2616,7 +2619,7 @@ def Program.langOk (P : Program) : Chk Unit := do
         (kapps (kc "Nat.mul") [.bound 1, pow (.bound 1) (.bound 0)]))))]
   for (name, type) in claims do
     if let .error _ := ProofKernel.check P.env
-        { inductives := P.inductives, definitions := P.definitions, term := kc name, type } then
+        { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved, term := kc name, type } then
       throw { decl := name, rule := "core.check.prim",
               detail := "it is not the power the program names for shifts, or not one of its recursion equations" }
 
@@ -2638,7 +2641,7 @@ functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
   let P := P.withAnyTypes
   -- Every logical declaration is admitted before anything uses it.
-  if let .error e := ProofKernel.admits P.env P.inductives P.definitions then
+  if let .error e := ProofKernel.admits P.env P.inductives P.definitions P.reserved then
     throw { decl := "", rule := "core.syntax.decls", detail := e }
   -- termination by form (RFC 0044) and finite types (RFC 0045)
   P.foundedOk

@@ -228,6 +228,12 @@ same type, and the same constructors with the same names and types, or the
 program is rejected at it. Every use names the prelude's declaration; the
 library's is its source, and nothing of it is trusted.
 
+Some prelude inductive types are reserved to the prelude: `Asset`, which
+only the deed rules supply. A program may name such a type, but not its
+constructors or its recursor; the kernel admits them and refuses a term or
+a definition that names one, so no program builds a value of the type or
+takes one apart.
+
 r[core.syntax.none]
 The core has no methods, no operators with implicit
 obligations, no holes, no implicit drop, no `while` or `for`, no `?`, no

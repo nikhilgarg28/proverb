@@ -806,6 +806,7 @@ fn admit_after(
                 format!("the logical types are not admitted: {e}"),
             )
         })?;
+    env.reserve(&program.reserved);
     env.with_store(st, |env| {
         for d in &program.definitions {
             let admitted = if checked(&d.name) {

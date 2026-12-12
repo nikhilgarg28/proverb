@@ -249,6 +249,7 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
     let request = Request {
         inductives: vec![],
         definitions: elaborated.program.logical_definitions.clone(),
+        reserved: vec![],
         term: Term::Constant {
             name: "True.intro".into(),
             levels: vec![],
@@ -295,6 +296,7 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
         let request = |term, r#type| Request {
             inductives: vec![],
             definitions: elaborated.program.logical_definitions.clone(),
+            reserved: vec![],
             term,
             r#type,
         };
@@ -356,6 +358,7 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
         let request = |term, r#type| Request {
             inductives: vec![],
             definitions: elaborated.program.logical_definitions.clone(),
+            reserved: vec![],
             term,
             r#type,
         };
@@ -386,6 +389,7 @@ fn source_requests_for(text: &str) -> Option<Vec<(String, Request, bool)>> {
                 Request {
                     inductives: vec![],
                     definitions: elaborated.program.logical_definitions.clone(),
+                    reserved: vec![],
                     term,
                     r#type,
                 },

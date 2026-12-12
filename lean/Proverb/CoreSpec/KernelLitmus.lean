@@ -1872,7 +1872,20 @@ def listCases : List TraitCase :=
    bound "the library's list declared as the prelude's" L "ok",
    bound "the library's list with its constructors the other way round" swapped "core.check.bound",
    bound "the library's list with two parameters" twoParams "core.check.bound",
-   { bound "a library declaration bound to no prelude inductive" L "core.check.bound" with bound := [("Lst", .inductive { L with name := "Lst" })] }]
+   { bound "a library declaration bound to no prelude inductive" L "core.check.bound" with bound := [("Lst", .inductive { L with name := "Lst" })] },
+   -- `Asset` is reserved to the prelude: a program may name the type,
+   -- but not build an asset or take one apart
+   { case "a definition that names the asset type" 2 "ok" with
+       definitions := [{ name := "AssetOfNat", type := .sort 1, value := .app (.constant "Asset" []) (.constant "Nat" []) }] },
+   { case "a definition that builds an asset" 2 "core.syntax.decls" with
+       definitions := [{ name := "forged", type := .app (.constant "Asset" []) (.constant "Nat" [])
+                         value := .app (.app (.constant "Asset.mk" []) (.constant "Nat" [])) (.nat "0") }] },
+   { case "a definition that names the asset recursor" 2 "core.syntax.decls" with
+       definitions := [{ name := "key", type := .pi (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])
+                         value := .lam (.app (.constant "Asset" []) (.constant "Nat" []))
+                           (.app (.app (.app (.app (.constant "Asset.rec" [1]) (.constant "Nat" []))
+                             (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
+                             (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
