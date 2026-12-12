@@ -124,3 +124,29 @@ accepted with S1 to S6 and S8 to S14 as the tables and the log above
 record them. S7 (logical types as `Literal`) and function pointers and
 closures as `Literal` (the deferred half of S4) stay open and block
 nothing. The build follows the RFC's implementation sequence.
+
+### 2026-12-12, owner's review of PR #165
+
+The owner reviewed the PR before merging it and asked for changes. All
+five findings are fixed:
+
+1. The law of `Structural` applied `model!` to logical snapshots, which
+   stay themselves under `logic.capture`. It now reads
+   `h: @(Self::model(a) == Self::model(b))`.
+2. `as_ptr` had one signature, `Ptr<T>`, that `str` would instantiate as
+   `Ptr<str>`. It now has three: `Ptr<T>` for a sized `T`, `Ptr<U>` for
+   `Static<[U]>`, `Ptr<u8>` for `Static<str>`. The first names `T`
+   outside `Static`, where a type parameter never stands for an unsized
+   type (`types.static`), so the three never apply to one handle.
+3. `literal-generic.accept` matched the static `LIMIT` by value, a move
+   `core.check.static` forbids; it matches `&LIMIT`.
+4. `structural-written-model.reject` wrote a model that dropped `note`,
+   so the derived `PartialEq` broke its contract on its own; the model is
+   now faithful (both fields), and only P0261 is left to report.
+5. `Structural` for tuples follows RFC 0064 (`gen.std.tuple-impl`): 1 to
+   12 components, since a longer tuple has no `Eq`.
+
+Main merged in (CHANGELOG: both entries kept). The 15 litmus marks of
+the RFC's new cases are not recorded here: a design PR may not change
+`litmus_marks.txt` (pr-check), and design-only CI runs the base corpus;
+the build PR records them.
