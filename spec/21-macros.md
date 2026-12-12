@@ -676,8 +676,9 @@ trait and class of the bound `X`. `e.require()` on an `Expr` gives
 same and adds the message `m` to the error. The target's type is the type written at
 the place the result goes: the type a `let` states, the declared type of
 a parameter of the function called, or the written result type of the
-function or closure that returns it; it is not inferred, and a parameter
-whose type is a type parameter of the function called is not a target.
+function or closure that returns it; it is not inferred. A parameter
+whose written type is the `Some` form is a target; a parameter whose type
+is a named type parameter of the function called is not.
 It must be `Some<|T: X| -> FieldOf<S, T>>` for a field and `Some<|T: X|
 -> Expr<T>>` for an `Expr`. A
 bound on the subject's type is a bound on the macro's type parameter

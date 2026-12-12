@@ -68,7 +68,8 @@ PR #165, which this branch is stacked on), 0018 (language items and
 0036 (`by` proofs), 0046 (`unfold!` as a term) and 0058 (const
 parameters and constant evaluation, PR #181), whose rules macro code
 follows. `require` gives a value of the static trait-value form `Some`,
-which the trait-values thread will propose in an RFC not yet written;
+which the trait-values thread is proposing as RFC 0066 (branch
+`claude/rfc-0066-some`, in draft);
 this design needs one property of it, that a compile-time value of a
 `Some` type may hide a type of its own (see Unresolved). Where this text
 uses their forms it says so.
