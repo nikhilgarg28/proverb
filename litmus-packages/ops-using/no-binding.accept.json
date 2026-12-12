@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub fn hold(m: &Mutex<u32>, n: &Mutex<u32>) {\n    using (m.lock(), n.lock()) {\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
   }
 }

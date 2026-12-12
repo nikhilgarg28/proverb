@@ -8,8 +8,5 @@
   "files": {
     "app/main.prvb": "fn next(i: usize, h: @(i + 1 < pow2(usize::BITS))) -> usize {\n    i + 1 by h\n}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
   }
 }

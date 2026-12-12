@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "pub fn first(xs: &Vec<u32>) -> u32 {\n    using xs.lend() as r {\n        if r.len() == 0 { return 0; }\n        r[0]\n    }\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
   }
 }
