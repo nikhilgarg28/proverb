@@ -4433,21 +4433,24 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
                 msig,
                 &super::kernel::index_names(&t.indices, &i.trait_indices),
             );
+            // types are compared under the implementation's parameters and
+            // bounds: an associated type at the receiver is the conditional
+            // implementation's own (`core.ty.assoc`)
+            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
             let tys = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
-                    .map(|(_, (m, t))| (*m, k.norm_ty(st, t)))
+                    .map(|(_, (m, t))| (*m, under.norm_ty(st, t)))
                     .collect()
             };
             let ret = |st: &mut Store, s: &FnSig| -> Vec<(bool, Ty)> {
                 match &s.ret {
-                    FnResult::Owned { ty } => vec![(false, k.norm_ty(st, ty))],
+                    FnResult::Owned { ty } => vec![(false, under.norm_ty(st, ty))],
                     FnResult::Places { components } => std::iter::once((true, Ty::Never))
-                        .chain(components.iter().map(|(b, t)| (*b, k.norm_ty(st, t))))
+                        .chain(components.iter().map(|(b, t)| (*b, under.norm_ty(st, t))))
                         .collect(),
                 }
             };
-            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
             if !(tys(st, &fs) == tys(st, &exp)
                 && ret(st, &fs) == ret(st, &exp)
                 && fs.type_params.len() == exp.type_params.len()
