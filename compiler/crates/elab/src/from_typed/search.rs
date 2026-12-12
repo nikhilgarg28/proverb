@@ -758,11 +758,11 @@ fn solve_sealed(
     {
         return Some(p);
     }
-    // Stated openings in scope (`logic.search.opened`): a goal naming a
+    // Stated openings in scope (`logic.rewrite.compare`): a goal naming a
     // stated application is the goal at its opened form, proved by the
     // other procedures and moved back along the stated equation (the
     // call itself stays sealed: nothing converts it to its body).
-    let os = stated_openings(st, l);
+    let os = active_rewrites(st, l);
     // a fact naming a stated application is also known at its opened
     // form, moved along the stated equation (let-bound in the proof)
     let mut opened: Vec<(String, c::TmTree, c::TmTree)> = vec![];
@@ -775,7 +775,7 @@ fn solve_sealed(
             continue;
         }
         let Some(f) = prop_of(st, t) else { continue };
-        if !stated_openings(st, &[(x.clone(), t.clone())]).is_empty() {
+        if x.starts_with("$rewrite") {
             continue;
         }
         let mut cur = resolved(k, st, l, &f);
@@ -1139,30 +1139,28 @@ fn pow2_equations(
     out
 }
 
-/// The stated openings among the facts (`logic.search.opened`): each a
-/// fact `f(xs) === f.open(xs)`, either way round, as the call and its
-/// opened form. A fn with a measure is left out: its opened form is not
-/// its call by conversion.
-fn stated_openings(
+/// The rewrites active in `L` (`logic.rewrite`), in the order written:
+/// each `$rewrite{n} : t === u` whose block has not ended
+/// (`$rewrite{n}.end`), as `(t, u, type, proof, true)`: the goal and the
+/// facts are compared with `t` replaced by `u` (`logic.rewrite.compare`).
+fn active_rewrites(
     st: &Store,
     l: &[(String, c::LogicalTy)],
 ) -> Vec<(c::TmTree, c::TmTree, c::TmTree, c::TmTree, bool)> {
-    let mut out: Vec<(c::TmTree, c::TmTree, c::TmTree, c::TmTree, bool)> = vec![];
+    let mut out = vec![];
     for (x, t) in l {
+        if !x.starts_with("$rewrite") || x.ends_with(".end") {
+            continue;
+        }
+        let end = format!("{x}.end");
+        if l.iter().any(|(y, _)| *y == end) {
+            continue;
+        }
         let Some(t) = prop_of(st, t) else { continue };
         let Some(("Eq", _, args)) = spine(&t) else { continue };
         let [ty, a, b] = args[..] else { continue };
-        for (call, open, along) in [(a, b, true), (b, a, false)] {
-            if let (Some((f, fl, fa)), Some((g, gl, ga))) = (spine(call), spine(open))
-                && g.strip_suffix(".open") == Some(f)
-                && fl == gl
-                && fa == ga
-                && !out.iter().any(|(c, ..)| c == call)
-            {
-                let h = c::TmTree::Var { x: x.clone() };
-                out.push((call.clone(), open.clone(), ty.clone(), h, along));
-            }
-        }
+        let h = c::TmTree::Var { x: x.clone() };
+        out.push((a.clone(), b.clone(), ty.clone(), h, true));
     }
     out
 }
@@ -1273,23 +1271,38 @@ fn abstract_outside_proofs(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Opt
 /// `t` with each trait member reached through a written-out interface
 /// record read as the member itself, and each beta redex reduced (no
 /// definition unfolded), so
-/// that a stated application matches it (`logic.search.opened`:
+/// that a stated application matches it (`logic.rewrite.compare`:
 /// application identity is up to evaluation).
 fn resolved(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)], t: &c::TmTree) -> c::TmTree {
+    resolved_within(k, st, l, t, RESOLVE_STEPS)
+}
+
+/// How many head reductions [`resolved`] makes along one path.
+const RESOLVE_STEPS: u32 = 16;
+
+fn resolved_within(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+    steps: u32,
+) -> c::TmTree {
     let mut h = t;
     while let c::TmTree::App { f, .. } = h {
         h = f;
     }
     let redex = matches!(h, c::TmTree::Lam { .. })
         || matches!(h, c::TmTree::Const { name, .. } if name.ends_with(".rec"));
-    if redex && !std::ptr::eq(h, t) {
+    if redex && !std::ptr::eq(h, t) && steps > 0 {
         let id = c::tree::id(st, t);
-        if let Some(w) = k.reduce_head(st, l, &id) {
+        if let Some(w) = k.reduce_head(st, l, &id)
+            && w != id
+        {
             let w = c::tree::tree(st, w);
-            return resolved(k, st, l, &w);
+            return resolved_within(k, st, l, &w, steps - 1);
         }
     }
-    let go = |st: &mut Store, u: &c::TmTree| Box::new(resolved(k, st, l, u));
+    let go = |st: &mut Store, u: &c::TmTree| Box::new(resolved_within(k, st, l, u, steps));
     match t {
         c::TmTree::App { f, a } => c::TmTree::App { f: go(st, f), a: go(st, a) },
         c::TmTree::Field { t, f } => c::TmTree::Field { t: go(st, t), f: f.clone() },

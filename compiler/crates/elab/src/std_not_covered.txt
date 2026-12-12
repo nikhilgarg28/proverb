@@ -5,6 +5,198 @@ impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which
 impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
 impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
 impl std::perm::impl#732b7a33	typed trees: a declaration with a logical or const parameter
+impl std::prim::impl#c8a5a79e	uses: it uses `std::prim::impl#c8a5a79e::from_le_bytes`, which is not covered
+impl std::prim::impl#fc27e7ea	uses: it uses `std::prim::impl#fc27e7ea::add_assign`, which is not covered
+impl std::prim::impl#24617c3b	uses: it uses `std::prim::impl#24617c3b::sub_assign`, which is not covered
+impl std::prim::impl#d40f2864	uses: it uses `std::prim::impl#d40f2864::mul_assign`, which is not covered
+impl std::prim::impl#3a94fb65	uses: it uses `std::prim::impl#3a94fb65::div_assign`, which is not covered
+impl std::prim::impl#93b2e148	uses: it uses `std::prim::impl#93b2e148::rem_assign`, which is not covered
+impl std::prim::impl#2f0ad237	uses: it uses `std::prim::impl#2f0ad237::shl_assign`, which is not covered
+impl std::prim::impl#e7678fea	uses: it uses `std::prim::impl#e7678fea::shr`, which is not covered
+impl std::prim::impl#7df462ea	uses: it uses `std::prim::impl#7df462ea::shr_assign`, which is not covered
+impl std::prim::impl#69b65ad3	uses: it uses `std::prim::impl#69b65ad3::bitand`, which is not covered
+impl std::prim::impl#62d74b1b	uses: it uses `std::prim::impl#62d74b1b::bitand_assign`, which is not covered
+impl std::prim::impl#7175e515	uses: it uses `std::prim::impl#7175e515::bitor`, which is not covered
+impl std::prim::impl#b6c14c69	uses: it uses `std::prim::impl#b6c14c69::bitor_assign`, which is not covered
+impl std::prim::impl#aa212601	uses: it uses `std::prim::impl#aa212601::bitxor`, which is not covered
+impl std::prim::impl#22a5478a	uses: it uses `std::prim::impl#22a5478a::bitxor_assign`, which is not covered
+impl std::prim::impl#e3995e3d	uses: it uses `std::prim::impl#e3995e3d::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#8b2e0d11	uses: it uses `std::prim::impl#8b2e0d11::from_le_bytes`, which is not covered
+impl std::prim::impl#9c47e714	uses: it uses `std::prim::impl#9c47e714::add_assign`, which is not covered
+impl std::prim::impl#7e95fdd3	uses: it uses `std::prim::impl#7e95fdd3::sub_assign`, which is not covered
+impl std::prim::impl#799ed0b7	uses: it uses `std::prim::impl#799ed0b7::mul_assign`, which is not covered
+impl std::prim::impl#a8cc250f	uses: it uses `std::prim::impl#a8cc250f::div_assign`, which is not covered
+impl std::prim::impl#7efd6e2a	uses: it uses `std::prim::impl#7efd6e2a::rem_assign`, which is not covered
+impl std::prim::impl#72471bbf	uses: it uses `std::prim::impl#72471bbf::shl_assign`, which is not covered
+impl std::prim::impl#eccb279d	uses: it uses `std::prim::impl#eccb279d::shr`, which is not covered
+impl std::prim::impl#15301946	uses: it uses `std::prim::impl#15301946::shr_assign`, which is not covered
+impl std::prim::impl#25d044b1	uses: it uses `std::prim::impl#25d044b1::bitand`, which is not covered
+impl std::prim::impl#d7950aff	uses: it uses `std::prim::impl#d7950aff::bitand_assign`, which is not covered
+impl std::prim::impl#512f47d4	uses: it uses `std::prim::impl#512f47d4::bitor`, which is not covered
+impl std::prim::impl#7ed70211	uses: it uses `std::prim::impl#7ed70211::bitor_assign`, which is not covered
+impl std::prim::impl#1f43f46b	uses: it uses `std::prim::impl#1f43f46b::bitxor`, which is not covered
+impl std::prim::impl#5b409762	uses: it uses `std::prim::impl#5b409762::bitxor_assign`, which is not covered
+impl std::prim::impl#6899f13d	uses: it uses `std::prim::impl#6899f13d::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#b1bd2221	uses: it uses `std::prim::impl#b1bd2221::from_le_bytes`, which is not covered
+impl std::prim::impl#2e10093b	uses: it uses `std::prim::impl#2e10093b::add_assign`, which is not covered
+impl std::prim::impl#3ab1e551	uses: it uses `std::prim::impl#3ab1e551::sub_assign`, which is not covered
+impl std::prim::impl#4c3813bc	uses: it uses `std::prim::impl#4c3813bc::mul_assign`, which is not covered
+impl std::prim::impl#18cc29b8	uses: it uses `std::prim::impl#18cc29b8::div_assign`, which is not covered
+impl std::prim::impl#8ff8c828	uses: it uses `std::prim::impl#8ff8c828::rem_assign`, which is not covered
+impl std::prim::impl#f3db6a31	uses: it uses `std::prim::impl#f3db6a31::shl_assign`, which is not covered
+impl std::prim::impl#75c62d9a	uses: it uses `std::prim::impl#75c62d9a::shr`, which is not covered
+impl std::prim::impl#58f29e56	uses: it uses `std::prim::impl#58f29e56::shr_assign`, which is not covered
+impl std::prim::impl#7fa1e3b8	uses: it uses `std::prim::impl#7fa1e3b8::bitand`, which is not covered
+impl std::prim::impl#02ad5f1e	uses: it uses `std::prim::impl#02ad5f1e::bitand_assign`, which is not covered
+impl std::prim::impl#f1854a39	uses: it uses `std::prim::impl#f1854a39::bitor`, which is not covered
+impl std::prim::impl#bb569da8	uses: it uses `std::prim::impl#bb569da8::bitor_assign`, which is not covered
+impl std::prim::impl#47c63470	uses: it uses `std::prim::impl#47c63470::bitxor`, which is not covered
+impl std::prim::impl#738f0d50	uses: it uses `std::prim::impl#738f0d50::bitxor_assign`, which is not covered
+impl std::prim::impl#02ef1279	uses: it uses `std::prim::impl#02ef1279::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#cfb54e1d	uses: it uses `std::prim::impl#cfb54e1d::from_le_bytes`, which is not covered
+impl std::prim::impl#6a2cf588	uses: it uses `std::prim::impl#6a2cf588::add_assign`, which is not covered
+impl std::prim::impl#3b12c2b3	uses: it uses `std::prim::impl#3b12c2b3::sub_assign`, which is not covered
+impl std::prim::impl#c812529e	uses: it uses `std::prim::impl#c812529e::mul_assign`, which is not covered
+impl std::prim::impl#0edb2899	uses: it uses `std::prim::impl#0edb2899::div_assign`, which is not covered
+impl std::prim::impl#0e85ec80	uses: it uses `std::prim::impl#0e85ec80::rem_assign`, which is not covered
+impl std::prim::impl#3bd7a50e	uses: it uses `std::prim::impl#3bd7a50e::shl_assign`, which is not covered
+impl std::prim::impl#66cad2cc	uses: it uses `std::prim::impl#66cad2cc::shr`, which is not covered
+impl std::prim::impl#4b8f60df	uses: it uses `std::prim::impl#4b8f60df::shr_assign`, which is not covered
+impl std::prim::impl#35c7bfbc	uses: it uses `std::prim::impl#35c7bfbc::bitand`, which is not covered
+impl std::prim::impl#870dfec3	uses: it uses `std::prim::impl#870dfec3::bitand_assign`, which is not covered
+impl std::prim::impl#a59cf222	uses: it uses `std::prim::impl#a59cf222::bitor`, which is not covered
+impl std::prim::impl#17398464	uses: it uses `std::prim::impl#17398464::bitor_assign`, which is not covered
+impl std::prim::impl#93bfb1ef	uses: it uses `std::prim::impl#93bfb1ef::bitxor`, which is not covered
+impl std::prim::impl#47351b7d	uses: it uses `std::prim::impl#47351b7d::bitxor_assign`, which is not covered
+impl std::prim::impl#df0da5d3	uses: it uses `std::prim::impl#df0da5d3::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#41477341	uses: it uses `std::prim::impl#41477341::from_le_bytes`, which is not covered
+impl std::prim::impl#f800fd6e	uses: it uses `std::prim::impl#f800fd6e::add_assign`, which is not covered
+impl std::prim::impl#c8033a06	uses: it uses `std::prim::impl#c8033a06::sub_assign`, which is not covered
+impl std::prim::impl#7af0b993	uses: it uses `std::prim::impl#7af0b993::mul_assign`, which is not covered
+impl std::prim::impl#43e9fcc4	uses: it uses `std::prim::impl#43e9fcc4::div_assign`, which is not covered
+impl std::prim::impl#f7f2294e	uses: it uses `std::prim::impl#f7f2294e::rem_assign`, which is not covered
+impl std::prim::impl#190e496a	uses: it uses `std::prim::impl#190e496a::shl_assign`, which is not covered
+impl std::prim::impl#ed667d33	uses: it uses `std::prim::impl#ed667d33::shr`, which is not covered
+impl std::prim::impl#513f59f7	uses: it uses `std::prim::impl#513f59f7::shr_assign`, which is not covered
+impl std::prim::impl#031346e3	uses: it uses `std::prim::impl#031346e3::bitand`, which is not covered
+impl std::prim::impl#6c44b55d	uses: it uses `std::prim::impl#6c44b55d::bitand_assign`, which is not covered
+impl std::prim::impl#a895ba90	uses: it uses `std::prim::impl#a895ba90::bitor`, which is not covered
+impl std::prim::impl#4eaaa79a	uses: it uses `std::prim::impl#4eaaa79a::bitor_assign`, which is not covered
+impl std::prim::impl#2b7fef12	uses: it uses `std::prim::impl#2b7fef12::bitxor`, which is not covered
+impl std::prim::impl#67099066	uses: it uses `std::prim::impl#67099066::bitxor_assign`, which is not covered
+impl std::prim::impl#a8f2ba05	uses: it uses `std::prim::impl#a8f2ba05::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#cca9ed02	uses: it uses `std::prim::impl#cca9ed02::from_le_bytes`, which is not covered
+impl std::prim::impl#bceb9b1a	uses: it uses `std::prim::impl#bceb9b1a::add_assign`, which is not covered
+impl std::prim::impl#f9b6377d	uses: it uses `std::prim::impl#f9b6377d::sub_assign`, which is not covered
+impl std::prim::impl#54611889	uses: it uses `std::prim::impl#54611889::mul_assign`, which is not covered
+impl std::prim::impl#b7fd0d91	uses: it uses `std::prim::impl#b7fd0d91::div_assign`, which is not covered
+impl std::prim::impl#86b7125c	uses: it uses `std::prim::impl#86b7125c::rem_assign`, which is not covered
+impl std::prim::impl#7cb09aa7	uses: it uses `std::prim::impl#7cb09aa7::shl_assign`, which is not covered
+impl std::prim::impl#9c9264a8	uses: it uses `std::prim::impl#9c9264a8::shr`, which is not covered
+impl std::prim::impl#b9fd5e5f	uses: it uses `std::prim::impl#b9fd5e5f::shr_assign`, which is not covered
+impl std::prim::impl#5b3e77ad	uses: it uses `std::prim::impl#5b3e77ad::bitand`, which is not covered
+impl std::prim::impl#4f4c69c9	uses: it uses `std::prim::impl#4f4c69c9::bitand_assign`, which is not covered
+impl std::prim::impl#867afdc4	uses: it uses `std::prim::impl#867afdc4::bitor`, which is not covered
+impl std::prim::impl#8aceb46f	uses: it uses `std::prim::impl#8aceb46f::bitor_assign`, which is not covered
+impl std::prim::impl#0f3d167f	uses: it uses `std::prim::impl#0f3d167f::bitxor`, which is not covered
+impl std::prim::impl#1f107c5c	uses: it uses `std::prim::impl#1f107c5c::bitxor_assign`, which is not covered
+impl std::prim::impl#9ca77572	uses: it uses `std::prim::impl#9ca77572::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#bdadcb78	uses: it uses `std::prim::impl#bdadcb78::from_le_bytes`, which is not covered
+impl std::prim::impl#683b8237	uses: it uses `std::prim::impl#683b8237::add_assign`, which is not covered
+impl std::prim::impl#12ecc58f	uses: it uses `std::prim::impl#12ecc58f::sub_assign`, which is not covered
+impl std::prim::impl#2ac3c02f	uses: it uses `std::prim::impl#2ac3c02f::mul_assign`, which is not covered
+impl std::prim::impl#adca5ace	uses: it uses `std::prim::impl#adca5ace::div_assign`, which is not covered
+impl std::prim::impl#d58358f7	uses: it uses `std::prim::impl#d58358f7::rem_assign`, which is not covered
+impl std::prim::impl#e8590d98	uses: it uses `std::prim::impl#e8590d98::shl_assign`, which is not covered
+impl std::prim::impl#b29fb0b9	uses: it uses `std::prim::impl#b29fb0b9::shr`, which is not covered
+impl std::prim::impl#182859e9	uses: it uses `std::prim::impl#182859e9::shr_assign`, which is not covered
+impl std::prim::impl#a6abf599	uses: it uses `std::prim::impl#a6abf599::bitand`, which is not covered
+impl std::prim::impl#31d1cdca	uses: it uses `std::prim::impl#31d1cdca::bitand_assign`, which is not covered
+impl std::prim::impl#35ff5777	uses: it uses `std::prim::impl#35ff5777::bitor`, which is not covered
+impl std::prim::impl#816ed6d4	uses: it uses `std::prim::impl#816ed6d4::bitor_assign`, which is not covered
+impl std::prim::impl#d38c6254	uses: it uses `std::prim::impl#d38c6254::bitxor`, which is not covered
+impl std::prim::impl#4f724309	uses: it uses `std::prim::impl#4f724309::bitxor_assign`, which is not covered
+impl std::prim::impl#ee640090	uses: it uses `std::prim::impl#ee640090::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#fc05e0b9	uses: it uses `std::prim::impl#fc05e0b9::from_le_bytes`, which is not covered
+impl std::prim::impl#2a00437c	uses: it uses `std::prim::impl#2a00437c::add_assign`, which is not covered
+impl std::prim::impl#55e6861d	uses: it uses `std::prim::impl#55e6861d::sub_assign`, which is not covered
+impl std::prim::impl#e26b7e62	uses: it uses `std::prim::impl#e26b7e62::mul_assign`, which is not covered
+impl std::prim::impl#49e563a0	uses: it uses `std::prim::impl#49e563a0::div_assign`, which is not covered
+impl std::prim::impl#77410530	uses: it uses `std::prim::impl#77410530::rem_assign`, which is not covered
+impl std::prim::impl#72c0fba6	uses: it uses `std::prim::impl#72c0fba6::shl_assign`, which is not covered
+impl std::prim::impl#35c33194	uses: it uses `std::prim::impl#35c33194::shr`, which is not covered
+impl std::prim::impl#352b6f0c	uses: it uses `std::prim::impl#352b6f0c::shr_assign`, which is not covered
+impl std::prim::impl#2b996597	uses: it uses `std::prim::impl#2b996597::bitand`, which is not covered
+impl std::prim::impl#63bd5448	uses: it uses `std::prim::impl#63bd5448::bitand_assign`, which is not covered
+impl std::prim::impl#20fc04d8	uses: it uses `std::prim::impl#20fc04d8::bitor`, which is not covered
+impl std::prim::impl#c267410d	uses: it uses `std::prim::impl#c267410d::bitor_assign`, which is not covered
+impl std::prim::impl#dfac9eb3	uses: it uses `std::prim::impl#dfac9eb3::bitxor`, which is not covered
+impl std::prim::impl#82b6c4de	uses: it uses `std::prim::impl#82b6c4de::bitxor_assign`, which is not covered
+impl std::prim::impl#a7c76978	uses: it uses `std::prim::impl#a7c76978::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#f1eb9da1	uses: it uses `std::prim::impl#f1eb9da1::from_le_bytes`, which is not covered
+impl std::prim::impl#a2468eae	uses: it uses `std::prim::impl#a2468eae::add_assign`, which is not covered
+impl std::prim::impl#6cff2a3e	uses: it uses `std::prim::impl#6cff2a3e::sub_assign`, which is not covered
+impl std::prim::impl#88a5c0b2	uses: it uses `std::prim::impl#88a5c0b2::mul_assign`, which is not covered
+impl std::prim::impl#dd6aee00	uses: it uses `std::prim::impl#dd6aee00::div_assign`, which is not covered
+impl std::prim::impl#97469a0d	uses: it uses `std::prim::impl#97469a0d::rem_assign`, which is not covered
+impl std::prim::impl#1755a204	uses: it uses `std::prim::impl#1755a204::shl_assign`, which is not covered
+impl std::prim::impl#b76d433a	uses: it uses `std::prim::impl#b76d433a::shr`, which is not covered
+impl std::prim::impl#7df9f500	uses: it uses `std::prim::impl#7df9f500::shr_assign`, which is not covered
+impl std::prim::impl#5ca626a2	uses: it uses `std::prim::impl#5ca626a2::bitand`, which is not covered
+impl std::prim::impl#1cfcf4a7	uses: it uses `std::prim::impl#1cfcf4a7::bitand_assign`, which is not covered
+impl std::prim::impl#2cf9d4d4	uses: it uses `std::prim::impl#2cf9d4d4::bitor`, which is not covered
+impl std::prim::impl#0905e431	uses: it uses `std::prim::impl#0905e431::bitor_assign`, which is not covered
+impl std::prim::impl#ded6c49b	uses: it uses `std::prim::impl#ded6c49b::bitxor`, which is not covered
+impl std::prim::impl#229907ab	uses: it uses `std::prim::impl#229907ab::bitxor_assign`, which is not covered
+impl std::prim::impl#c6f3fe43	uses: it uses `std::prim::impl#c6f3fe43::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#cc8a0676	uses: it uses `std::prim::impl#cc8a0676::from_le_bytes`, which is not covered
+impl std::prim::impl#248dec55	uses: it uses `std::prim::impl#248dec55::add_assign`, which is not covered
+impl std::prim::impl#059ff810	uses: it uses `std::prim::impl#059ff810::sub_assign`, which is not covered
+impl std::prim::impl#f897bd40	uses: it uses `std::prim::impl#f897bd40::mul_assign`, which is not covered
+impl std::prim::impl#dcefee0f	uses: it uses `std::prim::impl#dcefee0f::div_assign`, which is not covered
+impl std::prim::impl#2f98d01a	uses: it uses `std::prim::impl#2f98d01a::rem_assign`, which is not covered
+impl std::prim::impl#4a9b2583	uses: it uses `std::prim::impl#4a9b2583::shl_assign`, which is not covered
+impl std::prim::impl#976ff1c8	uses: it uses `std::prim::impl#976ff1c8::shr`, which is not covered
+impl std::prim::impl#90eb9d7b	uses: it uses `std::prim::impl#90eb9d7b::shr_assign`, which is not covered
+impl std::prim::impl#c38192af	uses: it uses `std::prim::impl#c38192af::bitand`, which is not covered
+impl std::prim::impl#8db32f31	uses: it uses `std::prim::impl#8db32f31::bitand_assign`, which is not covered
+impl std::prim::impl#11e7917e	uses: it uses `std::prim::impl#11e7917e::bitor`, which is not covered
+impl std::prim::impl#dd57fc96	uses: it uses `std::prim::impl#dd57fc96::bitor_assign`, which is not covered
+impl std::prim::impl#03c52c27	uses: it uses `std::prim::impl#03c52c27::bitxor`, which is not covered
+impl std::prim::impl#2387cb55	uses: it uses `std::prim::impl#2387cb55::bitxor_assign`, which is not covered
+impl std::prim::impl#9644a69c	uses: it uses `std::prim::impl#9644a69c::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#3c1b1ee5	uses: it uses `std::prim::impl#3c1b1ee5::from_le_bytes`, which is not covered
+impl std::prim::impl#b9d39b26	uses: it uses `std::prim::impl#b9d39b26::add_assign`, which is not covered
+impl std::prim::impl#0efd3632	uses: it uses `std::prim::impl#0efd3632::sub_assign`, which is not covered
+impl std::prim::impl#8ba99ae8	uses: it uses `std::prim::impl#8ba99ae8::mul_assign`, which is not covered
+impl std::prim::impl#d94dd435	uses: it uses `std::prim::impl#d94dd435::div_assign`, which is not covered
+impl std::prim::impl#5b3192a4	uses: it uses `std::prim::impl#5b3192a4::rem_assign`, which is not covered
+impl std::prim::impl#31ae8361	uses: it uses `std::prim::impl#31ae8361::shl_assign`, which is not covered
+impl std::prim::impl#48c7bd21	uses: it uses `std::prim::impl#48c7bd21::shr`, which is not covered
+impl std::prim::impl#d376ac80	uses: it uses `std::prim::impl#d376ac80::shr_assign`, which is not covered
+impl std::prim::impl#62dc9bb6	uses: it uses `std::prim::impl#62dc9bb6::bitand`, which is not covered
+impl std::prim::impl#d7504347	uses: it uses `std::prim::impl#d7504347::bitand_assign`, which is not covered
+impl std::prim::impl#3d5275b1	uses: it uses `std::prim::impl#3d5275b1::bitor`, which is not covered
+impl std::prim::impl#fc4a9ce4	uses: it uses `std::prim::impl#fc4a9ce4::bitor_assign`, which is not covered
+impl std::prim::impl#388cb81d	uses: it uses `std::prim::impl#388cb81d::bitxor`, which is not covered
+impl std::prim::impl#dc272925	uses: it uses `std::prim::impl#dc272925::bitxor_assign`, which is not covered
+impl std::prim::impl#de4daee2	uses: it uses `std::prim::impl#de4daee2::add_assign_ok_eq`, which is not covered
+impl std::prim::impl#68b25713	uses: it uses `std::prim::impl#68b25713::from_le_bytes`, which is not covered
+impl std::prim::impl#401cea51	uses: it uses `std::prim::impl#401cea51::add_assign`, which is not covered
+impl std::prim::impl#c8fb287e	uses: it uses `std::prim::impl#c8fb287e::sub_assign`, which is not covered
+impl std::prim::impl#f4192d0c	uses: it uses `std::prim::impl#f4192d0c::mul_assign`, which is not covered
+impl std::prim::impl#1e12973b	uses: it uses `std::prim::impl#1e12973b::div_assign`, which is not covered
+impl std::prim::impl#a014cc79	uses: it uses `std::prim::impl#a014cc79::rem_assign`, which is not covered
+impl std::prim::impl#533a3139	uses: it uses `std::prim::impl#533a3139::shl_assign`, which is not covered
+impl std::prim::impl#295cba1d	uses: it uses `std::prim::impl#295cba1d::shr`, which is not covered
+impl std::prim::impl#aae418e2	uses: it uses `std::prim::impl#aae418e2::shr_assign`, which is not covered
+impl std::prim::impl#f0f95670	uses: it uses `std::prim::impl#f0f95670::bitand`, which is not covered
+impl std::prim::impl#1c3c7dd8	uses: it uses `std::prim::impl#1c3c7dd8::bitand_assign`, which is not covered
+impl std::prim::impl#8d84deb2	uses: it uses `std::prim::impl#8d84deb2::bitor`, which is not covered
+impl std::prim::impl#e3d79533	uses: it uses `std::prim::impl#e3d79533::bitor_assign`, which is not covered
+impl std::prim::impl#c9fb8f48	uses: it uses `std::prim::impl#c9fb8f48::bitxor`, which is not covered
+impl std::prim::impl#1e3899e5	uses: it uses `std::prim::impl#1e3899e5::bitxor_assign`, which is not covered
+impl std::prim::impl#702bfc04	uses: it uses `std::prim::impl#702bfc04::add_assign_ok_eq`, which is not covered
 prop std::lifetime::Dead	elaboration: a declared proposition is not supported yet
 fn std::lifetime::read	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::Ref::get	typed trees: a call this stage did not resolve to a function
@@ -23,3 +215,441 @@ fn std::ops::impl#ab6868c8::weaken	uses: it uses `std::ops::impl#ab6868c8`, whic
 fn std::ops::impl#ab6868c8::fail	the chapter 13 checker: std::ops::impl#ab6868c8::fail does not have the signature of std::ops::Assurance::fail
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
+fn std::prim::impl#c8a5a79e::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#c8a5a79e::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#c8a5a79e::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#c8a5a79e::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#c8a5a79e::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#c8a5a79e::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#c8a5a79e::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#c8a5a79e::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#fc27e7ea::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#24617c3b::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#d40f2864::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#3a94fb65::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#93b2e148::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#2f0ad237::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#e7678fea::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#7df462ea::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#69b65ad3::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#62d74b1b::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#7175e515::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#b6c14c69::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#aa212601::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#22a5478a::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#e3995e3d::add_assign_ok_eq	uses: it uses `std::prim::impl#fc27e7ea`, which is not covered
+fn std::prim::impl#e3995e3d::sub_assign_ok_eq	uses: it uses `std::prim::impl#24617c3b`, which is not covered
+fn std::prim::impl#e3995e3d::mul_assign_ok_eq	uses: it uses `std::prim::impl#d40f2864`, which is not covered
+fn std::prim::impl#e3995e3d::div_assign_ok_eq	uses: it uses `std::prim::impl#3a94fb65`, which is not covered
+fn std::prim::impl#e3995e3d::rem_assign_ok_eq	uses: it uses `std::prim::impl#93b2e148`, which is not covered
+fn std::prim::impl#e3995e3d::shl_assign_ok_eq	uses: it uses `std::prim::impl#2f0ad237`, which is not covered
+fn std::prim::impl#e3995e3d::shr_ok_eq	uses: it uses `std::prim::impl#e7678fea`, which is not covered
+fn std::prim::impl#e3995e3d::shr_assign_ok_eq	uses: it uses `std::prim::impl#7df462ea`, which is not covered
+fn std::prim::impl#e3995e3d::bitand_ok_eq	uses: it uses `std::prim::impl#69b65ad3`, which is not covered
+fn std::prim::impl#e3995e3d::bitand_assign_ok_eq	uses: it uses `std::prim::impl#62d74b1b`, which is not covered
+fn std::prim::impl#e3995e3d::bitor_ok_eq	uses: it uses `std::prim::impl#7175e515`, which is not covered
+fn std::prim::impl#e3995e3d::bitor_assign_ok_eq	uses: it uses `std::prim::impl#b6c14c69`, which is not covered
+fn std::prim::impl#e3995e3d::bitxor_ok_eq	uses: it uses `std::prim::impl#aa212601`, which is not covered
+fn std::prim::impl#e3995e3d::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#22a5478a`, which is not covered
+fn std::prim::impl#8b2e0d11::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#8b2e0d11::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#8b2e0d11::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8b2e0d11::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8b2e0d11::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8b2e0d11::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8b2e0d11::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#8b2e0d11::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#9c47e714::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#7e95fdd3::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#799ed0b7::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#a8cc250f::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#7efd6e2a::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#72471bbf::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#eccb279d::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#15301946::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#25d044b1::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#d7950aff::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#512f47d4::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#7ed70211::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#1f43f46b::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#5b409762::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#6899f13d::add_assign_ok_eq	uses: it uses `std::prim::impl#9c47e714`, which is not covered
+fn std::prim::impl#6899f13d::sub_assign_ok_eq	uses: it uses `std::prim::impl#7e95fdd3`, which is not covered
+fn std::prim::impl#6899f13d::mul_assign_ok_eq	uses: it uses `std::prim::impl#799ed0b7`, which is not covered
+fn std::prim::impl#6899f13d::div_assign_ok_eq	uses: it uses `std::prim::impl#a8cc250f`, which is not covered
+fn std::prim::impl#6899f13d::rem_assign_ok_eq	uses: it uses `std::prim::impl#7efd6e2a`, which is not covered
+fn std::prim::impl#6899f13d::shl_assign_ok_eq	uses: it uses `std::prim::impl#72471bbf`, which is not covered
+fn std::prim::impl#6899f13d::shr_ok_eq	uses: it uses `std::prim::impl#eccb279d`, which is not covered
+fn std::prim::impl#6899f13d::shr_assign_ok_eq	uses: it uses `std::prim::impl#15301946`, which is not covered
+fn std::prim::impl#6899f13d::bitand_ok_eq	uses: it uses `std::prim::impl#25d044b1`, which is not covered
+fn std::prim::impl#6899f13d::bitand_assign_ok_eq	uses: it uses `std::prim::impl#d7950aff`, which is not covered
+fn std::prim::impl#6899f13d::bitor_ok_eq	uses: it uses `std::prim::impl#512f47d4`, which is not covered
+fn std::prim::impl#6899f13d::bitor_assign_ok_eq	uses: it uses `std::prim::impl#7ed70211`, which is not covered
+fn std::prim::impl#6899f13d::bitxor_ok_eq	uses: it uses `std::prim::impl#1f43f46b`, which is not covered
+fn std::prim::impl#6899f13d::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#5b409762`, which is not covered
+fn std::prim::impl#b1bd2221::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#b1bd2221::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#b1bd2221::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#b1bd2221::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#b1bd2221::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#b1bd2221::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#b1bd2221::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#b1bd2221::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#2e10093b::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#3ab1e551::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#4c3813bc::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#18cc29b8::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#8ff8c828::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f3db6a31::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#75c62d9a::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#58f29e56::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#7fa1e3b8::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#02ad5f1e::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f1854a39::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#bb569da8::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#47c63470::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#738f0d50::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#02ef1279::add_assign_ok_eq	uses: it uses `std::prim::impl#2e10093b`, which is not covered
+fn std::prim::impl#02ef1279::sub_assign_ok_eq	uses: it uses `std::prim::impl#3ab1e551`, which is not covered
+fn std::prim::impl#02ef1279::mul_assign_ok_eq	uses: it uses `std::prim::impl#4c3813bc`, which is not covered
+fn std::prim::impl#02ef1279::div_assign_ok_eq	uses: it uses `std::prim::impl#18cc29b8`, which is not covered
+fn std::prim::impl#02ef1279::rem_assign_ok_eq	uses: it uses `std::prim::impl#8ff8c828`, which is not covered
+fn std::prim::impl#02ef1279::shl_assign_ok_eq	uses: it uses `std::prim::impl#f3db6a31`, which is not covered
+fn std::prim::impl#02ef1279::shr_ok_eq	uses: it uses `std::prim::impl#75c62d9a`, which is not covered
+fn std::prim::impl#02ef1279::shr_assign_ok_eq	uses: it uses `std::prim::impl#58f29e56`, which is not covered
+fn std::prim::impl#02ef1279::bitand_ok_eq	uses: it uses `std::prim::impl#7fa1e3b8`, which is not covered
+fn std::prim::impl#02ef1279::bitand_assign_ok_eq	uses: it uses `std::prim::impl#02ad5f1e`, which is not covered
+fn std::prim::impl#02ef1279::bitor_ok_eq	uses: it uses `std::prim::impl#f1854a39`, which is not covered
+fn std::prim::impl#02ef1279::bitor_assign_ok_eq	uses: it uses `std::prim::impl#bb569da8`, which is not covered
+fn std::prim::impl#02ef1279::bitxor_ok_eq	uses: it uses `std::prim::impl#47c63470`, which is not covered
+fn std::prim::impl#02ef1279::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#738f0d50`, which is not covered
+fn std::prim::impl#cfb54e1d::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#cfb54e1d::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#cfb54e1d::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cfb54e1d::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cfb54e1d::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cfb54e1d::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cfb54e1d::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cfb54e1d::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#6a2cf588::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#3b12c2b3::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#c812529e::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0edb2899::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0e85ec80::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#3bd7a50e::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#66cad2cc::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#4b8f60df::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#35c7bfbc::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#870dfec3::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#a59cf222::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#17398464::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#93bfb1ef::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#47351b7d::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#df0da5d3::add_assign_ok_eq	uses: it uses `std::prim::impl#6a2cf588`, which is not covered
+fn std::prim::impl#df0da5d3::sub_assign_ok_eq	uses: it uses `std::prim::impl#3b12c2b3`, which is not covered
+fn std::prim::impl#df0da5d3::mul_assign_ok_eq	uses: it uses `std::prim::impl#c812529e`, which is not covered
+fn std::prim::impl#df0da5d3::div_assign_ok_eq	uses: it uses `std::prim::impl#0edb2899`, which is not covered
+fn std::prim::impl#df0da5d3::rem_assign_ok_eq	uses: it uses `std::prim::impl#0e85ec80`, which is not covered
+fn std::prim::impl#df0da5d3::shl_assign_ok_eq	uses: it uses `std::prim::impl#3bd7a50e`, which is not covered
+fn std::prim::impl#df0da5d3::shr_ok_eq	uses: it uses `std::prim::impl#66cad2cc`, which is not covered
+fn std::prim::impl#df0da5d3::shr_assign_ok_eq	uses: it uses `std::prim::impl#4b8f60df`, which is not covered
+fn std::prim::impl#df0da5d3::bitand_ok_eq	uses: it uses `std::prim::impl#35c7bfbc`, which is not covered
+fn std::prim::impl#df0da5d3::bitand_assign_ok_eq	uses: it uses `std::prim::impl#870dfec3`, which is not covered
+fn std::prim::impl#df0da5d3::bitor_ok_eq	uses: it uses `std::prim::impl#a59cf222`, which is not covered
+fn std::prim::impl#df0da5d3::bitor_assign_ok_eq	uses: it uses `std::prim::impl#17398464`, which is not covered
+fn std::prim::impl#df0da5d3::bitxor_ok_eq	uses: it uses `std::prim::impl#93bfb1ef`, which is not covered
+fn std::prim::impl#df0da5d3::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#47351b7d`, which is not covered
+fn std::prim::impl#41477341::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#41477341::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#41477341::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#41477341::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#41477341::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#41477341::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#41477341::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#41477341::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#f800fd6e::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#c8033a06::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#7af0b993::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#43e9fcc4::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f7f2294e::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#190e496a::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#ed667d33::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#513f59f7::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#031346e3::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#6c44b55d::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#a895ba90::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#4eaaa79a::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#2b7fef12::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#67099066::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#a8f2ba05::add_assign_ok_eq	uses: it uses `std::prim::impl#f800fd6e`, which is not covered
+fn std::prim::impl#a8f2ba05::sub_assign_ok_eq	uses: it uses `std::prim::impl#c8033a06`, which is not covered
+fn std::prim::impl#a8f2ba05::mul_assign_ok_eq	uses: it uses `std::prim::impl#7af0b993`, which is not covered
+fn std::prim::impl#a8f2ba05::div_assign_ok_eq	uses: it uses `std::prim::impl#43e9fcc4`, which is not covered
+fn std::prim::impl#a8f2ba05::rem_assign_ok_eq	uses: it uses `std::prim::impl#f7f2294e`, which is not covered
+fn std::prim::impl#a8f2ba05::shl_assign_ok_eq	uses: it uses `std::prim::impl#190e496a`, which is not covered
+fn std::prim::impl#a8f2ba05::shr_ok_eq	uses: it uses `std::prim::impl#ed667d33`, which is not covered
+fn std::prim::impl#a8f2ba05::shr_assign_ok_eq	uses: it uses `std::prim::impl#513f59f7`, which is not covered
+fn std::prim::impl#a8f2ba05::bitand_ok_eq	uses: it uses `std::prim::impl#031346e3`, which is not covered
+fn std::prim::impl#a8f2ba05::bitand_assign_ok_eq	uses: it uses `std::prim::impl#6c44b55d`, which is not covered
+fn std::prim::impl#a8f2ba05::bitor_ok_eq	uses: it uses `std::prim::impl#a895ba90`, which is not covered
+fn std::prim::impl#a8f2ba05::bitor_assign_ok_eq	uses: it uses `std::prim::impl#4eaaa79a`, which is not covered
+fn std::prim::impl#a8f2ba05::bitxor_ok_eq	uses: it uses `std::prim::impl#2b7fef12`, which is not covered
+fn std::prim::impl#a8f2ba05::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#67099066`, which is not covered
+fn std::prim::impl#cca9ed02::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#cca9ed02::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#cca9ed02::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cca9ed02::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cca9ed02::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cca9ed02::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cca9ed02::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cca9ed02::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#bceb9b1a::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f9b6377d::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#54611889::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#b7fd0d91::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#86b7125c::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#7cb09aa7::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#9c9264a8::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#b9fd5e5f::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#5b3e77ad::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#4f4c69c9::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#867afdc4::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#8aceb46f::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0f3d167f::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#1f107c5c::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#9ca77572::add_assign_ok_eq	uses: it uses `std::prim::impl#bceb9b1a`, which is not covered
+fn std::prim::impl#9ca77572::sub_assign_ok_eq	uses: it uses `std::prim::impl#f9b6377d`, which is not covered
+fn std::prim::impl#9ca77572::mul_assign_ok_eq	uses: it uses `std::prim::impl#54611889`, which is not covered
+fn std::prim::impl#9ca77572::div_assign_ok_eq	uses: it uses `std::prim::impl#b7fd0d91`, which is not covered
+fn std::prim::impl#9ca77572::rem_assign_ok_eq	uses: it uses `std::prim::impl#86b7125c`, which is not covered
+fn std::prim::impl#9ca77572::shl_assign_ok_eq	uses: it uses `std::prim::impl#7cb09aa7`, which is not covered
+fn std::prim::impl#9ca77572::shr_ok_eq	uses: it uses `std::prim::impl#9c9264a8`, which is not covered
+fn std::prim::impl#9ca77572::shr_assign_ok_eq	uses: it uses `std::prim::impl#b9fd5e5f`, which is not covered
+fn std::prim::impl#9ca77572::bitand_ok_eq	uses: it uses `std::prim::impl#5b3e77ad`, which is not covered
+fn std::prim::impl#9ca77572::bitand_assign_ok_eq	uses: it uses `std::prim::impl#4f4c69c9`, which is not covered
+fn std::prim::impl#9ca77572::bitor_ok_eq	uses: it uses `std::prim::impl#867afdc4`, which is not covered
+fn std::prim::impl#9ca77572::bitor_assign_ok_eq	uses: it uses `std::prim::impl#8aceb46f`, which is not covered
+fn std::prim::impl#9ca77572::bitxor_ok_eq	uses: it uses `std::prim::impl#0f3d167f`, which is not covered
+fn std::prim::impl#9ca77572::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#1f107c5c`, which is not covered
+fn std::prim::impl#bdadcb78::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#bdadcb78::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#bdadcb78::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#bdadcb78::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#bdadcb78::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#bdadcb78::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#bdadcb78::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#bdadcb78::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#bdadcb78::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#683b8237::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#12ecc58f::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#2ac3c02f::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#adca5ace::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#d58358f7::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#e8590d98::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#b29fb0b9::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#182859e9::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#a6abf599::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#31d1cdca::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#35ff5777::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#816ed6d4::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#d38c6254::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#4f724309::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#ee640090::add_assign_ok_eq	uses: it uses `std::prim::impl#683b8237`, which is not covered
+fn std::prim::impl#ee640090::sub_assign_ok_eq	uses: it uses `std::prim::impl#12ecc58f`, which is not covered
+fn std::prim::impl#ee640090::mul_assign_ok_eq	uses: it uses `std::prim::impl#2ac3c02f`, which is not covered
+fn std::prim::impl#ee640090::div_assign_ok_eq	uses: it uses `std::prim::impl#adca5ace`, which is not covered
+fn std::prim::impl#ee640090::rem_assign_ok_eq	uses: it uses `std::prim::impl#d58358f7`, which is not covered
+fn std::prim::impl#ee640090::shl_assign_ok_eq	uses: it uses `std::prim::impl#e8590d98`, which is not covered
+fn std::prim::impl#ee640090::shr_ok_eq	uses: it uses `std::prim::impl#b29fb0b9`, which is not covered
+fn std::prim::impl#ee640090::shr_assign_ok_eq	uses: it uses `std::prim::impl#182859e9`, which is not covered
+fn std::prim::impl#ee640090::bitand_ok_eq	uses: it uses `std::prim::impl#a6abf599`, which is not covered
+fn std::prim::impl#ee640090::bitand_assign_ok_eq	uses: it uses `std::prim::impl#31d1cdca`, which is not covered
+fn std::prim::impl#ee640090::bitor_ok_eq	uses: it uses `std::prim::impl#35ff5777`, which is not covered
+fn std::prim::impl#ee640090::bitor_assign_ok_eq	uses: it uses `std::prim::impl#816ed6d4`, which is not covered
+fn std::prim::impl#ee640090::bitxor_ok_eq	uses: it uses `std::prim::impl#d38c6254`, which is not covered
+fn std::prim::impl#ee640090::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#4f724309`, which is not covered
+fn std::prim::impl#fc05e0b9::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#fc05e0b9::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#fc05e0b9::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#fc05e0b9::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#fc05e0b9::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#fc05e0b9::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#fc05e0b9::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#fc05e0b9::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#fc05e0b9::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#2a00437c::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#55e6861d::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#e26b7e62::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#49e563a0::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#77410530::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#72c0fba6::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#35c33194::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#352b6f0c::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#2b996597::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#63bd5448::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#20fc04d8::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#c267410d::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#dfac9eb3::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#82b6c4de::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#a7c76978::add_assign_ok_eq	uses: it uses `std::prim::impl#2a00437c`, which is not covered
+fn std::prim::impl#a7c76978::sub_assign_ok_eq	uses: it uses `std::prim::impl#55e6861d`, which is not covered
+fn std::prim::impl#a7c76978::mul_assign_ok_eq	uses: it uses `std::prim::impl#e26b7e62`, which is not covered
+fn std::prim::impl#a7c76978::div_assign_ok_eq	uses: it uses `std::prim::impl#49e563a0`, which is not covered
+fn std::prim::impl#a7c76978::rem_assign_ok_eq	uses: it uses `std::prim::impl#77410530`, which is not covered
+fn std::prim::impl#a7c76978::shl_assign_ok_eq	uses: it uses `std::prim::impl#72c0fba6`, which is not covered
+fn std::prim::impl#a7c76978::shr_ok_eq	uses: it uses `std::prim::impl#35c33194`, which is not covered
+fn std::prim::impl#a7c76978::shr_assign_ok_eq	uses: it uses `std::prim::impl#352b6f0c`, which is not covered
+fn std::prim::impl#a7c76978::bitand_ok_eq	uses: it uses `std::prim::impl#2b996597`, which is not covered
+fn std::prim::impl#a7c76978::bitand_assign_ok_eq	uses: it uses `std::prim::impl#63bd5448`, which is not covered
+fn std::prim::impl#a7c76978::bitor_ok_eq	uses: it uses `std::prim::impl#20fc04d8`, which is not covered
+fn std::prim::impl#a7c76978::bitor_assign_ok_eq	uses: it uses `std::prim::impl#c267410d`, which is not covered
+fn std::prim::impl#a7c76978::bitxor_ok_eq	uses: it uses `std::prim::impl#dfac9eb3`, which is not covered
+fn std::prim::impl#a7c76978::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#82b6c4de`, which is not covered
+fn std::prim::impl#f1eb9da1::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f1eb9da1::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f1eb9da1::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f1eb9da1::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#f1eb9da1::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#f1eb9da1::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#f1eb9da1::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#f1eb9da1::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#f1eb9da1::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#a2468eae::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#6cff2a3e::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#88a5c0b2::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#dd6aee00::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#97469a0d::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#1755a204::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#b76d433a::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#7df9f500::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#5ca626a2::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#1cfcf4a7::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#2cf9d4d4::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0905e431::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#ded6c49b::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#229907ab::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#c6f3fe43::add_assign_ok_eq	uses: it uses `std::prim::impl#a2468eae`, which is not covered
+fn std::prim::impl#c6f3fe43::sub_assign_ok_eq	uses: it uses `std::prim::impl#6cff2a3e`, which is not covered
+fn std::prim::impl#c6f3fe43::mul_assign_ok_eq	uses: it uses `std::prim::impl#88a5c0b2`, which is not covered
+fn std::prim::impl#c6f3fe43::div_assign_ok_eq	uses: it uses `std::prim::impl#dd6aee00`, which is not covered
+fn std::prim::impl#c6f3fe43::rem_assign_ok_eq	uses: it uses `std::prim::impl#97469a0d`, which is not covered
+fn std::prim::impl#c6f3fe43::shl_assign_ok_eq	uses: it uses `std::prim::impl#1755a204`, which is not covered
+fn std::prim::impl#c6f3fe43::shr_ok_eq	uses: it uses `std::prim::impl#b76d433a`, which is not covered
+fn std::prim::impl#c6f3fe43::shr_assign_ok_eq	uses: it uses `std::prim::impl#7df9f500`, which is not covered
+fn std::prim::impl#c6f3fe43::bitand_ok_eq	uses: it uses `std::prim::impl#5ca626a2`, which is not covered
+fn std::prim::impl#c6f3fe43::bitand_assign_ok_eq	uses: it uses `std::prim::impl#1cfcf4a7`, which is not covered
+fn std::prim::impl#c6f3fe43::bitor_ok_eq	uses: it uses `std::prim::impl#2cf9d4d4`, which is not covered
+fn std::prim::impl#c6f3fe43::bitor_assign_ok_eq	uses: it uses `std::prim::impl#0905e431`, which is not covered
+fn std::prim::impl#c6f3fe43::bitxor_ok_eq	uses: it uses `std::prim::impl#ded6c49b`, which is not covered
+fn std::prim::impl#c6f3fe43::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#229907ab`, which is not covered
+fn std::prim::impl#cc8a0676::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#cc8a0676::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#cc8a0676::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#cc8a0676::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cc8a0676::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cc8a0676::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cc8a0676::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cc8a0676::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#cc8a0676::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#248dec55::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#059ff810::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f897bd40::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#dcefee0f::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#2f98d01a::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#4a9b2583::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#976ff1c8::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#90eb9d7b::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#c38192af::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#8db32f31::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#11e7917e::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#dd57fc96::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#03c52c27::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#2387cb55::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#9644a69c::add_assign_ok_eq	uses: it uses `std::prim::impl#248dec55`, which is not covered
+fn std::prim::impl#9644a69c::sub_assign_ok_eq	uses: it uses `std::prim::impl#059ff810`, which is not covered
+fn std::prim::impl#9644a69c::mul_assign_ok_eq	uses: it uses `std::prim::impl#f897bd40`, which is not covered
+fn std::prim::impl#9644a69c::div_assign_ok_eq	uses: it uses `std::prim::impl#dcefee0f`, which is not covered
+fn std::prim::impl#9644a69c::rem_assign_ok_eq	uses: it uses `std::prim::impl#2f98d01a`, which is not covered
+fn std::prim::impl#9644a69c::shl_assign_ok_eq	uses: it uses `std::prim::impl#4a9b2583`, which is not covered
+fn std::prim::impl#9644a69c::shr_ok_eq	uses: it uses `std::prim::impl#976ff1c8`, which is not covered
+fn std::prim::impl#9644a69c::shr_assign_ok_eq	uses: it uses `std::prim::impl#90eb9d7b`, which is not covered
+fn std::prim::impl#9644a69c::bitand_ok_eq	uses: it uses `std::prim::impl#c38192af`, which is not covered
+fn std::prim::impl#9644a69c::bitand_assign_ok_eq	uses: it uses `std::prim::impl#8db32f31`, which is not covered
+fn std::prim::impl#9644a69c::bitor_ok_eq	uses: it uses `std::prim::impl#11e7917e`, which is not covered
+fn std::prim::impl#9644a69c::bitor_assign_ok_eq	uses: it uses `std::prim::impl#dd57fc96`, which is not covered
+fn std::prim::impl#9644a69c::bitxor_ok_eq	uses: it uses `std::prim::impl#03c52c27`, which is not covered
+fn std::prim::impl#9644a69c::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#2387cb55`, which is not covered
+fn std::prim::impl#3c1b1ee5::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#3c1b1ee5::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#3c1b1ee5::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#3c1b1ee5::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#3c1b1ee5::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#3c1b1ee5::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#3c1b1ee5::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#3c1b1ee5::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#3c1b1ee5::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#b9d39b26::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#0efd3632::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#8ba99ae8::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#d94dd435::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#5b3192a4::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#31ae8361::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#48c7bd21::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#d376ac80::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#62dc9bb6::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#d7504347::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#3d5275b1::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#fc4a9ce4::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#388cb81d::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#dc272925::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#de4daee2::add_assign_ok_eq	uses: it uses `std::prim::impl#b9d39b26`, which is not covered
+fn std::prim::impl#de4daee2::sub_assign_ok_eq	uses: it uses `std::prim::impl#0efd3632`, which is not covered
+fn std::prim::impl#de4daee2::mul_assign_ok_eq	uses: it uses `std::prim::impl#8ba99ae8`, which is not covered
+fn std::prim::impl#de4daee2::div_assign_ok_eq	uses: it uses `std::prim::impl#d94dd435`, which is not covered
+fn std::prim::impl#de4daee2::rem_assign_ok_eq	uses: it uses `std::prim::impl#5b3192a4`, which is not covered
+fn std::prim::impl#de4daee2::shl_assign_ok_eq	uses: it uses `std::prim::impl#31ae8361`, which is not covered
+fn std::prim::impl#de4daee2::shr_ok_eq	uses: it uses `std::prim::impl#48c7bd21`, which is not covered
+fn std::prim::impl#de4daee2::shr_assign_ok_eq	uses: it uses `std::prim::impl#d376ac80`, which is not covered
+fn std::prim::impl#de4daee2::bitand_ok_eq	uses: it uses `std::prim::impl#62dc9bb6`, which is not covered
+fn std::prim::impl#de4daee2::bitand_assign_ok_eq	uses: it uses `std::prim::impl#d7504347`, which is not covered
+fn std::prim::impl#de4daee2::bitor_ok_eq	uses: it uses `std::prim::impl#3d5275b1`, which is not covered
+fn std::prim::impl#de4daee2::bitor_assign_ok_eq	uses: it uses `std::prim::impl#fc4a9ce4`, which is not covered
+fn std::prim::impl#de4daee2::bitxor_ok_eq	uses: it uses `std::prim::impl#388cb81d`, which is not covered
+fn std::prim::impl#de4daee2::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#dc272925`, which is not covered
+fn std::prim::impl#68b25713::wrapping_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#68b25713::overflowing_shl	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#68b25713::wrapping_shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#68b25713::from_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#68b25713::from_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#68b25713::to_le_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#68b25713::to_be_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#68b25713::from_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#68b25713::to_ne_bytes	elaboration: no fact in scope proves what this needs
+fn std::prim::impl#401cea51::add_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#c8fb287e::sub_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f4192d0c::mul_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#1e12973b::div_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#a014cc79::rem_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#533a3139::shl_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#295cba1d::shr	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#aae418e2::shr_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#f0f95670::bitand	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#1c3c7dd8::bitand_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#8d84deb2::bitor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#e3d79533::bitor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#c9fb8f48::bitxor	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#1e3899e5::bitxor_assign	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::prim::impl#702bfc04::add_assign_ok_eq	uses: it uses `std::prim::impl#401cea51`, which is not covered
+fn std::prim::impl#702bfc04::sub_assign_ok_eq	uses: it uses `std::prim::impl#c8fb287e`, which is not covered
+fn std::prim::impl#702bfc04::mul_assign_ok_eq	uses: it uses `std::prim::impl#f4192d0c`, which is not covered
+fn std::prim::impl#702bfc04::div_assign_ok_eq	uses: it uses `std::prim::impl#1e12973b`, which is not covered
+fn std::prim::impl#702bfc04::rem_assign_ok_eq	uses: it uses `std::prim::impl#a014cc79`, which is not covered
+fn std::prim::impl#702bfc04::shl_assign_ok_eq	uses: it uses `std::prim::impl#533a3139`, which is not covered
+fn std::prim::impl#702bfc04::shr_ok_eq	uses: it uses `std::prim::impl#295cba1d`, which is not covered
+fn std::prim::impl#702bfc04::shr_assign_ok_eq	uses: it uses `std::prim::impl#aae418e2`, which is not covered
+fn std::prim::impl#702bfc04::bitand_ok_eq	uses: it uses `std::prim::impl#f0f95670`, which is not covered
+fn std::prim::impl#702bfc04::bitand_assign_ok_eq	uses: it uses `std::prim::impl#1c3c7dd8`, which is not covered
+fn std::prim::impl#702bfc04::bitor_ok_eq	uses: it uses `std::prim::impl#8d84deb2`, which is not covered
+fn std::prim::impl#702bfc04::bitor_assign_ok_eq	uses: it uses `std::prim::impl#e3d79533`, which is not covered
+fn std::prim::impl#702bfc04::bitxor_ok_eq	uses: it uses `std::prim::impl#c9fb8f48`, which is not covered
+fn std::prim::impl#702bfc04::bitxor_assign_ok_eq	uses: it uses `std::prim::impl#1e3899e5`, which is not covered

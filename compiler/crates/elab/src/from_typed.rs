@@ -3856,6 +3856,10 @@ struct Body<'a> {
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
+    /// The rewrites written so far (`logic.rewrite`), as the names of
+    /// their equations in `L`, `$rewrite{n}`: each is active to the end of
+    /// the block it stands in, where `$rewrite{n}.end` follows it.
+    rewrites: Vec<String>,
 }
 
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
@@ -4006,6 +4010,7 @@ impl<'a> Body<'a> {
             accessor: f.ret_mode != t::Mode::Val,
             holds: vec![],
             join_proofs: BTreeMap::new(),
+            rewrites: vec![],
         })
     }
 
@@ -5028,9 +5033,7 @@ impl<'a> Body<'a> {
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
-            t::Stmt::Rewrite { from, .. } => {
-                return unsupported(from.node, "a rewrite in a run-time function");
-            }
+            t::Stmt::Rewrite { from, to, proof } => self.rewrite(from, to, proof.as_deref())?,
         }
         if !self.ended() {
             self.end_temps(depth)?;
@@ -5040,6 +5043,7 @@ impl<'a> Body<'a> {
 
     fn block(&mut self, b: &t::Block, dest: Dest) -> R<()> {
         let depth = self.seg.flow.scope.len();
+        let rewrites = self.rewrites.len();
         for s in &b.stmts {
             self.stmt(s)?;
         }
@@ -5051,8 +5055,54 @@ impl<'a> Body<'a> {
         self.released(held)?;
         if !self.ended() {
             self.end_to(depth)?;
+            self.end_rewrites(rewrites);
         }
         Ok(())
+    }
+
+    /// `rewrite t => u using h;` in a run-time function (`logic.rewrite`):
+    /// the equation `t === u`, by `h` or a hole, joins `L` as
+    /// `$rewrite{n}`. Proof search compares the goal and the facts with
+    /// `t` replaced by `u` while it is active (`logic.rewrite.compare`).
+    fn rewrite(&mut self, from: &t::Expr, to: &t::Expr, proof: Option<&t::Expr>) -> R<()> {
+        if let Some(p) = proof
+            && let t::Ty::Proof(prop) = self.tys.d.ty(p.ty)
+            && matches!(
+                self.tys.d.term(*prop).kind,
+                t::ExprKind::LogicOp {
+                    op: t::LogicOp::Iff,
+                    ..
+                }
+            )
+        {
+            return unsupported(from.node, "a rewrite of a proposition along `<==>`");
+        }
+        let ty = self.tys.logical_type(from.node, from.ty)?;
+        let t = self.logic_term(from)?;
+        let u = self.logic_term(to)?;
+        let eq = c::tree::eq(ty, t, u);
+        let value = match proof {
+            Some(p) => self.logic_term(p)?,
+            None => {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::TmTree::Hole { id }
+            }
+        };
+        let x = format!("$rewrite{}", self.fresh);
+        self.fresh += 1;
+        self.let_fact(x.clone(), &eq, &value);
+        self.rewrites.push(x);
+        Ok(())
+    }
+
+    /// The end of the block for the rewrites written in it after the
+    /// first `from`: each is marked ended in `L` (`$rewrite{n}.end`).
+    fn end_rewrites(&mut self, from: usize) {
+        for x in self.rewrites.split_off(from) {
+            let t = c::tree::c("True", &[]);
+            self.let_fact(format!("{x}.end"), &t, &c::tree::c("True.intro", &[]));
+        }
     }
 
     fn unit_into(&mut self, dest: Dest) {
