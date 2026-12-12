@@ -30,9 +30,9 @@ constant is a compile error). It answers
 | F8 | What does a decimal literal that is not exact mean? | (a) the nearest float, ties to even; an error if it rounds to an infinity or a nonzero literal rounds to zero; (b) an error unless exact (hexadecimal literals for exact values); (c) the nearest float, never an error | (a): (b) rejects `0.1`; (c) lets `1e39f32` silently mean infinity | Decided (a), 2026-12-12 |
 | F9 | Rounding modes and the floating-point environment? | (a) always round to nearest even; flags, traps and modes cannot be read or set; directed rounding later as explicit library operations; (b) expose the C environment | (a): the environment is global hidden state the optimizer and proofs cannot see | Decided (a), 2026-12-12 |
 | F10 | Elementary functions (`sin`, `exp`, `ln`, `powf`)? | (a) now, from the C math library, with an opaque result (some float; nothing known; not in constants), trusted only to return; (b) later, as correctly rounded implementations in Proverb (CORE-MATH style), with exact models; (c) (a) now, replaced by (b) later | (c): users need them now; the trust is narrow; (b) makes them deterministic later without changing signatures | Decided (b), 2026-12-12: no C math library; [float-elementary-functions](float-elementary-functions.md) |
-| F11 | Where are the IEEE definitions declared? | (a) the operations on bits (`Float.add_bits`, `Float.lt_bits`, `Float.is_nan_bits`, ...) in the core's prelude, written in Lean, checked by both kernels; the core states float primitives with them and names no std definition; `Ieee` and its operations in std, defined over the prelude's through `decode`/`encode`, with search facts relating the two; (b) the bit-level operations in std, named by the core through lang items | (a): the owner's direction of 2026-12-12 that the core names no std definition (the removal of the core's lookup of std's `pow`) | Agreed in discussion, 2026-12-12 |
+| F11 | Where are the IEEE definitions declared? | (a) the operations on bits (`Float.add_bits`, `Float.lt_bits`, `Float.is_nan_bits`, ...) in the core's prelude, written in Lean, checked by both kernels; the core states float primitives with them and names no std definition; `Ieee` and its operations in std, defined over the prelude's through `decode`/`encode`, with search facts relating the two; (b) the bit-level operations in std, named by the core through lang items | (a): the owner's direction of 2026-12-12 that the core names no std definition (the removal of the core's lookup of std's `pow`) | Decided (a) in discussion, 2026-12-12 |
 | F12 | Which float operations may a constant evaluate? | (a) RFC 0058's narrow set (`+ - * /`, negation, comparisons, bits); (b) the whole primitive table of F5, all exact | (b): every primitive is deterministic except for NaN bits, which already make a constant an error. Changes one sentence of RFC 0058's `const.eval.supplied` | Decided (b), 2026-12-12 |
-| F13 | May a float literal be a pattern? | (a) no: compare with `==`; (b) yes, except NaN, matching by `==` | (a): `-0.0` and `0.0` would match each other's arm, and NaN cannot be matched | Open |
+| F13 | May a float literal be a pattern? | (a) no: compare with `==`; (b) yes, except NaN, matching by `==` | (a): `-0.0` and `0.0` would match each other's arm, and NaN cannot be matched | Decided (a), 2026-12-12 |
 
 ## Log
 
@@ -106,3 +106,6 @@ correctly rounded Proverb code proved against `Ieee`, recorded in
 The owner chose F12 (b) (16:02Z): constants evaluate every float
 primitive of F5; a NaN result stays a compile error. This changes one
 sentence of RFC 0058's `const.eval.supplied`.
+
+The owner chose F13 (a) (16:15Z): a float literal is not a pattern.
+Every decision of this issue is now taken.
