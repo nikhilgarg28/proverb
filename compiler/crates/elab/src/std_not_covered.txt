@@ -39,87 +39,15 @@ fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, whic
 fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::option::impl#c52c4bda::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::prim::impl#c8a5a79e::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#c8a5a79e::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#c8a5a79e::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#c8a5a79e::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#c8a5a79e::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#c8a5a79e::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#c8a5a79e::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#8b2e0d11::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#8b2e0d11::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#8b2e0d11::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#8b2e0d11::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#8b2e0d11::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#8b2e0d11::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#8b2e0d11::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#b1bd2221::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#b1bd2221::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#b1bd2221::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#b1bd2221::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#b1bd2221::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#b1bd2221::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#b1bd2221::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cfb54e1d::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#cfb54e1d::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cfb54e1d::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cfb54e1d::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cfb54e1d::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cfb54e1d::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cfb54e1d::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#41477341::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#41477341::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#41477341::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#41477341::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#41477341::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#41477341::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#41477341::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cca9ed02::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#cca9ed02::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cca9ed02::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cca9ed02::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cca9ed02::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cca9ed02::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cca9ed02::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#bdadcb78::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#bdadcb78::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#bdadcb78::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#bdadcb78::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#bdadcb78::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#bdadcb78::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#bdadcb78::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#fc05e0b9::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#fc05e0b9::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#fc05e0b9::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#fc05e0b9::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#fc05e0b9::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#fc05e0b9::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#fc05e0b9::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#f1eb9da1::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#f1eb9da1::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#f1eb9da1::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#f1eb9da1::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#f1eb9da1::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#f1eb9da1::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#f1eb9da1::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#cc8a0676::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#cc8a0676::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cc8a0676::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cc8a0676::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cc8a0676::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cc8a0676::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#cc8a0676::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#3c1b1ee5::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#3c1b1ee5::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#3c1b1ee5::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#3c1b1ee5::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#3c1b1ee5::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#3c1b1ee5::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#3c1b1ee5::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::prim::impl#68b25713::rotate_left	elaboration: no fact in scope proves what this needs
-fn std::prim::impl#68b25713::from_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#68b25713::from_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#68b25713::to_le_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#68b25713::to_be_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#68b25713::from_ne_bytes	elaboration: the model of a value of this type is not supported yet
-fn std::prim::impl#68b25713::to_ne_bytes	elaboration: the model of a value of this type is not supported yet
 fn std::result::impl#d61a4844::cmp	the chapter 13 checker: no fact in scope proves what the hole needs

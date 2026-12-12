@@ -62,6 +62,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
+
     assert_eq!(count, 663);
 }
 
@@ -193,6 +194,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
+
     assert_eq!(paths.len(), 663);
     assert!(
         differ.is_empty(),

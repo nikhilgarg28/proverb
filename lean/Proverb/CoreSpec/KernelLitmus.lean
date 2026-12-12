@@ -429,6 +429,8 @@ structure TraitCase where
   /-- Logical definitions after the base program's. -/
   definitions : List ProofKernel.Definition := []
   lang : Lang := {}
+  /-- Logical inductive types after the base program's. -/
+  inductives : List ProofKernel.Inductive := []
 
 /-- `struct Wrap<T> { v: T }`. -/
 def wrapDecl : StructDecl :=
@@ -730,6 +732,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
     definitions := P.definitions ++ t.definitions, lang := t.lang
+    inductives := P.inductives ++ t.inductives
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -1835,6 +1838,28 @@ def arithCases : List Case := [
     factBody (.pi (apps (c "Int.lt") [intNum (-1), intNum 0]) (c "False"))
       (apps (c "Int.blt.refute") [intNum (-1), intNum 0, refl boolTy (c "Bool.false")]), "core.syntax.terms"⟩]
 
+
+/-! ## Array and slice contents (RFC 0031) -/
+
+/-- `List.length (fst b) = n` for `b : [u8; 2]`. -/
+def arrayLenIs (n : Nat) : KTm :=
+  let E := intTy 8 false
+  apps (c "Eq" [1]) [c "Nat", listLen E (arrayList E (.nat 2) (v "b")), .nat n]
+
+/-- `fn main(b: [u8; 2]) -> bool gives(@(len(b) = n)) { true # (snd b) }`:
+the length of an array's list is its type's, a fact its snapshot carries.
+The list is the prelude's (`Lists.withLists`). -/
+def listCases : List TraitCase :=
+  let arr : Ty := .array u8 (.lit 2)
+  let E := intTy 8 false
+  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, arrayRange E (.nat 2), v "b"]
+  let main (n : Nat) : Sig :=
+    { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs n))] }
+  let case (name : String) (n : Nat) (expect : String) : TraitCase :=
+    { name, sig := main n, body := .ret (.const (.bool true)) [.term snd], expect }
+  [case "an array's list has the array's length" 2 "ok",
+   case "an array's list said to have another length" 3 "core.check.join"]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -1850,7 +1875,8 @@ def programs (base : Program) : List (String × Program) :=
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
-  dropDefCases.map fun t => (s!"drop definitions, {t.name}", traitProgram P t)
+  dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
+  listCases.map fun t => (s!"array contents, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

@@ -25,6 +25,7 @@ use std::mem;
 use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
+mod arrays;
 mod fuel;
 mod holes;
 mod linear;
@@ -155,6 +156,8 @@ pub(crate) fn bound_name(lang: &str) -> Option<&'static str> {
         "charter" => Some("Charter"),
         "asset" => Some("Asset"),
         "deed" => Some("Deed"),
+        // the logical twin of array and slice contents (RFC 0031)
+        "list" => Some("List"),
         _ => None,
     }
 }
@@ -411,8 +414,14 @@ impl Env {
                         .insert(path.clone(), LogicalAdt::of(&path, &s.type_params));
                 }
                 t::DeclKind::Enum(e) if e.logical => {
+                    // a type bound to Core's own is Core's inductive
+                    let name = env
+                        .bound
+                        .get(&path)
+                        .cloned()
+                        .unwrap_or_else(|| path.clone());
                     env.logical_adts
-                        .insert(path.clone(), LogicalAdt::of(&path, &e.type_params));
+                        .insert(path.clone(), LogicalAdt::of(&name, &e.type_params));
                 }
                 t::DeclKind::Struct(s) if s.indices.iter().all(|i| i.opaque) => {
                     let name = format!("{path}.model");
@@ -1076,6 +1085,22 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 return unsupported(d.node, "a logical struct with indices");
             }
             Ok(Elaborated::Inductive(tys.inductive(&name)?))
+        }
+        // RFC 0031: std's `List` is Core's prelude list, the logical twin
+        // of array and slice contents, where it is declared exactly as
+        // Core's
+        t::DeclKind::Enum(e) if env.bound.get(&name).is_some_and(|c| c == "List") => {
+            let ours = match (tys.logical_ctors(), env.logical_adts.get(&name)) {
+                (Some(Ok(ctors)), Some(adt)) if e.logical => {
+                    tys.inductive_from("List", &adt.params, ctors).ok()
+                }
+                _ => None,
+            };
+            let core = c::prelude().inductives.iter().find(|i| i.name == "List");
+            if ours.is_none() || ours.as_ref() != core {
+                return unsupported(d.node, "a bound type that is not Core's");
+            }
+            Ok(Elaborated::Nothing)
         }
         t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {

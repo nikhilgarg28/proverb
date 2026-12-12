@@ -2260,6 +2260,12 @@ impl Types<'_> {
             t::Ty::Bool => Ok(k::bool_ty()),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(k::unit_ty()),
             t::Ty::Param(a) => Ok(c::Tm::Var { x: a.clone() }),
+            // RFC 0031: std's list of the elements' snapshots, an array's
+            // with the proof of its length (`Kernel.shapeOfTy`)
+            t::Ty::Array { elem, len } => {
+                Ok(k::array_ty(self.snapshot_type(node, *elem)?, len_tm(len)))
+            }
+            t::Ty::Slice(elem) => Ok(k::list_ty(self.snapshot_type(node, *elem)?)),
             _ => unsupported(node, "the snapshot type of this type"),
         }
     }
@@ -2340,6 +2346,25 @@ impl Types<'_> {
                         at,
                     ),
                     _ => return unsupported(node, "the model of a value of this type"),
+                }
+            }
+            // the list of the elements' models, each mapped where an
+            // element is not its own model (`Kernel.modelFn`)
+            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
+                let e = self.snapshot_type(node, *elem)?;
+                let list = match self.d.ty(ty) {
+                    t::Ty::Array { len, .. } => k::array_list(e.clone(), len_tm(len), at),
+                    _ => at,
+                };
+                let m = self.model_type(node, *elem)?;
+                if m == e {
+                    list
+                } else {
+                    let f = c::Tm::Lam {
+                        domain: Box::new(e.clone()),
+                        body: Box::new(self.model_of(node, *elem, c::Tm::Bound { i: 0 })?),
+                    };
+                    k::list_map(e, m, f, list)
                 }
             }
             _ => return unsupported(node, "the model of a value of this type"),
@@ -4106,6 +4131,10 @@ impl Types<'_> {
             t::Ty::Bool => Ok(k::c("Bool", &[])),
             // as Core models it (`Kernel::model_of_ty`)
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(k::unit_ty()),
+            // the list of the elements' models (`Kernel::model_of_ty`)
+            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
+                Ok(k::list_ty(self.model_type(node, *elem)?))
+            }
             _ => self.logical_type(node, ty),
         }
     }
@@ -4118,5 +4147,13 @@ impl Types<'_> {
         let ctors = self.logical_ctors().expect("a logical struct or enum")?;
         let params = &self.env.logical_adts[name].params;
         self.inductive_from(name, params, ctors)
+    }
+}
+
+/// An array's length as a term (`Kernel.lenTm`).
+fn len_tm(len: &t::LenKey) -> c::Tm {
+    match len {
+        t::LenKey::Lit(n) => k::nat(u128::from(*n)),
+        t::LenKey::Param(x) => c::Tm::Var { x: x.clone() },
     }
 }
