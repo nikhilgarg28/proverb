@@ -1474,28 +1474,25 @@ fn trivial(t: &c::TmTree) -> bool {
     )
 }
 
-/// The value of each power of the standard library's `pow` (language item
-/// `logic.pow`) at numerals that the facts mention, as two facts:
-/// `pow(2, 8) = 256` is `pow(2, 8) <= 256` and `256 <= pow(2, 8)`, each by
+/// The value of each power of two `pow2(e)` (the prelude's, which Core
+/// states shifts with) at a numeral `e` that the facts mention, as two
+/// facts: `pow2(8) = 256` is `pow2(8) <= 256` and `256 <= pow2(8)`, each by
 /// `Nat.le.refl 256`, which the kernel converts by computing the power
 /// (`logic.hole.linear.facts`). The power stays an atom; no other call is
 /// computed.
-fn powers(k: &c::kernel::Kernel<'_>, facts: &[Fact]) -> Vec<Fact> {
-    let Some(pow) = k.lang_pow() else {
-        return vec![];
-    };
+fn powers(facts: &[Fact]) -> Vec<Fact> {
     let mut found: Vec<(c::TmTree, Z)> = vec![];
     let mut visit = |t: &c::TmTree| {
         let mut stack = vec![t];
         while let Some(t) = stack.pop() {
             if let Some((name, args)) = spine(t)
-                && name == pow
-                && let [c::TmTree::Nat { n: b }, c::TmTree::Nat { n: e }] = args[..]
+                && name == "pow2"
+                && let [c::TmTree::Nat { n: e }] = args[..]
                 && !found.iter().any(|(u, _)| u == t)
-                && let (Ok(b), Ok(e)) = (b.parse::<Z>(), e.parse::<u32>())
-                && (b.bits() * u64::from(e)) <= BITS
+                && let Ok(e) = e.parse::<u32>()
+                && u64::from(e) <= BITS
             {
-                found.push((t.clone(), num_traits::Pow::pow(b, e)));
+                found.push((t.clone(), num_traits::Pow::pow(Z::from(2), e)));
             }
             if let c::TmTree::App { f, a } = t {
                 stack.push(f);
@@ -1537,7 +1534,7 @@ pub(super) fn prove(
     let refute_with =
         |st: &mut Store, start: Vec<Fact>, fresh: &mut usize| -> Result<c::TmTree, GaveUp> {
             let mut facts = reach(k, st, l, start, candidates.clone())?;
-            let powers = powers(k, &facts);
+            let powers = powers(&facts);
             facts.extend(powers);
             cases(facts, 0, fresh)
         };
