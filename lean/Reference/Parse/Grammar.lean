@@ -80,7 +80,6 @@ structure PS where
   in result position holds an expression (`macro.template`) -/
   macroResult : Bool := false
   /-- whether the function about to be read is a `macro fn` -/
-  macroSignature : Bool := false
 
 abbrev P := ExceptT PErr (StateM PS)
 
@@ -562,7 +561,6 @@ partial def item : P Unit := do
         let w ← openN
         bump
         discard <| close w "MacroWord"
-        modify fun s => { s with macroSignature := true }
         discard function
         pure "MacroItem"
       else if ← atWord 0 "mod" then
@@ -702,16 +700,15 @@ partial def itemList : P String := do
   return "ItemList"
 
 partial def function : P String := do
-  -- a template in result position is read by the result this function
-  -- writes, if it is a macro; a function inside it starts over
-  let isMacro := (← get).macroSignature
+  -- a template is read by the result this function writes; a function
+  -- inside it starts over
   let outer := (← get).macroResult
-  modify fun s => { s with macroSignature := false, macroResult := false }
-  let kind ← functionParts isMacro
+  modify fun s => { s with macroResult := false }
+  let kind ← functionParts
   modify fun s => { s with macroResult := outer }
   return kind
 
-partial def functionParts (isMacro : Bool) : P String := do
+partial def functionParts : P String := do
   if ← at_ "Trusted" then
     let m ← openN
     bump
@@ -723,9 +720,10 @@ partial def functionParts (isMacro : Bool) : P String := do
   if ← at_ "Lt" then generics
   if ← at_ "LParen" then params "RParen" else expected
   if ← eat "Arrow" then
-    if isMacro then
-      let isExpr := (← at_ "Ident") && (← textOf 0) == "Expr"
-      modify fun s => { s with macroResult := isExpr }
+    -- a written result of a code type gives the templates in the body
+    -- their category, in a `macro fn` or in a function that builds code
+    let isExpr := (← at_ "Ident") && (← textOf 0) == "Expr"
+    modify fun s => { s with macroResult := isExpr }
     ret
   repeat
     if ← at_ "Where" then whereClause

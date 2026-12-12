@@ -4807,7 +4807,9 @@ fn emit_where(
     for (i, f) in sigs.fns.iter().enumerate() {
         // a macro is no declaration of the program: its template is placed
         // at each use, below
-        if !wanted(f.file) || f.is_macro {
+        // nor is a function that builds code: it runs while the program
+        // is compiled, as the code of the macros that call it
+        if !wanted(f.file) || f.is_macro || f.compile_time {
             continue;
         }
         let id = FnId(i as u32);
@@ -5066,7 +5068,8 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
     let stmts: Vec<Node<'_>> = block.children().filter(|c| !c.is_token()).collect();
     let fixed = match (stmts.as_slice(), nodes.as_slice()) {
         ([only], [template])
-            if only.kind() == K::ExprStmt
+            if f.is_macro
+                && only.kind() == K::ExprStmt
                 && first_code(*only).is_some_and(|c| c.index() == template.index())
                 && fills.iter().all(|n| *n == 0) =>
         {
@@ -5193,6 +5196,7 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
         fixed,
         run,
         unrunnable,
+        helper: !f.is_macro,
     })
 }
 
@@ -5222,7 +5226,12 @@ fn made_fn(params: Vec<t::Param>, ret: t::TyId, locals: Vec<t::LocalDecl>) -> t:
 pub fn macros(resolved: &Resolved, checked: &crate::Checked) -> Macros {
     let sigs = &checked.sigs;
     let mut macros = Macros::new();
-    for (i, f) in sigs.fns.iter().enumerate().filter(|(_, f)| f.is_macro) {
+    for (i, f) in sigs
+        .fns
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.is_macro || f.compile_time)
+    {
         let id = FnId(i as u32);
         let tree = checked.bodies.get(i).and_then(|b| b.as_ref()).map_or_else(
             || unsupported_at(f.node, "a macro whose body was not checked"),

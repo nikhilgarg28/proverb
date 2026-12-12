@@ -231,17 +231,24 @@ fn constant(lit: &t::Lit, ty: &t::Ty) -> Result<Value, String> {
 
 /// What a run of the macro `m` yielded, as placement takes it. A value a
 /// template places is the literal of the type the template has there.
-fn made(m: &t::Macro, v: Value) -> Result<t::Made, String> {
+fn made(macros: &typed_out::Macros, m: &t::Macro, v: Value) -> Result<t::Made, String> {
     match v {
         Value::Argument(i) => Ok(t::Made::Argument(i)),
         // a filler that places nothing, and one that repeats its body
-        Value::Template(name, parts) if name == t::Macro::nothing_path(&m.path) => parts
+        Value::Template(name, parts) if t::Macro::is_nothing(&name) => parts
             .into_iter()
-            .map(|p| made(m, p))
+            .map(|p| made(macros, m, p))
             .collect::<Result<_, _>>()
             .map(t::Made::Seq),
         Value::Template(name, parts) => {
-            let Some((template, params, fills)) = m.parts_of(&name) else {
+            // the macro's own template, or one of a function that builds
+            // code which its code called
+            let owner = match macros.get(t::Macro::owner_of(&name)) {
+                _ if t::Macro::owner_of(&name) == m.path => Some(m),
+                Some(Ok(h)) if h.helper => Some(h),
+                _ => None,
+            };
+            let Some((template, params, fills)) = owner.and_then(|o| o.parts_of(&name)) else {
                 return Err(format!(
                     "the code of `{}` yields a template of another macro",
                     m.path
@@ -267,11 +274,11 @@ fn made(m: &t::Macro, v: Value) -> Result<t::Made, String> {
                         }
                         (Value::Bool(b), _) => t::Made::Lit(t::Lit::Bool(b)),
                         (Value::Char(c), _) => t::Made::Lit(t::Lit::Char(c)),
-                        (code, _) => made(m, code)?,
+                        (code, _) => made(macros, m, code)?,
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            if m.bodies.iter().any(|b| b.path == name) {
+            if owner.is_some_and(|o| o.bodies.iter().any(|b| b.path == name)) {
                 return Ok(t::Made::Body { body: name, parts });
             }
             Ok(t::Made::Template {
@@ -477,7 +484,7 @@ fn own_trees(
                 });
             }
             match code.run(&m.path, args) {
-                Ok(value) => made(m, value),
+                Ok(value) => made(&macros, m, value),
                 Err(Failed::Cannot(why)) => Err(why),
                 Err(Failed::Stopped(how)) => {
                     let why = format!("a use of `{}`, whose code {how}", m.path);

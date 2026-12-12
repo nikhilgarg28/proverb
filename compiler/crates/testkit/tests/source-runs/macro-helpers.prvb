@@ -1,0 +1,36 @@
+//~ exit 43
+// Functions that build code (RFC 0016, `macro.fn`): a function whose
+// signature names a code type is compile-time only, and macro code calls
+// it as it calls any function. Its templates are placed where the macro's
+// code yields them.
+use std::macros::Expr;
+
+fn twice(e: Expr<u32>) -> Expr<u32> {
+    `$e + $e`
+}
+
+fn pick(e: Expr<u32>, on: bool) -> Expr<u32> {
+    if on { twice(e) } else { e }
+}
+
+macro fn quad(e: Expr<u32>) -> Expr<u32> {
+    let t = twice(e);
+    twice(t)
+}
+
+macro fn maybe(e: Expr<u32>, on: bool) -> Expr<u32> {
+    pick(e, on)
+}
+
+fn main() -> u32 {
+    if quad!(3u32) != 12u32 {
+        return 1u32;
+    }
+    if maybe!(5u32, true) != 10u32 {
+        return 2u32;
+    }
+    if maybe!(5u32, false) != 5u32 {
+        return 3u32;
+    }
+    43u32
+}

@@ -120,6 +120,11 @@ pub struct Macro {
     /// is then empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unrunnable: Option<String>,
+    /// A function that builds code, not a macro (`macro.fn`): it has no
+    /// uses, and its templates are placed where a macro's code that calls
+    /// it yields them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub helper: bool,
 }
 
 impl Macro {
@@ -132,6 +137,19 @@ impl Macro {
     /// `template`, its fillers counted in the order written.
     pub fn body_path(template: &str, j: usize, b: usize) -> String {
         format!("{template}::fill#{j}::body#{b}")
+    }
+
+    /// The path of the macro or function whose template or filler body is
+    /// at `path`.
+    pub fn owner_of(path: &str) -> &str {
+        path.split_once("::template#")
+            .map_or(path, |(owner, _)| owner)
+    }
+
+    /// Whether `path` is that of a function standing for a filler that
+    /// places nothing.
+    pub fn is_nothing(path: &str) -> bool {
+        path.ends_with("::fill#nothing")
     }
 
     /// The path of the function that stands, in the macro's own code, for

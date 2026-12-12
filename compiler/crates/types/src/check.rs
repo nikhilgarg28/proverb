@@ -842,6 +842,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         ret_span: None,
         logic: true,
         is_macro: false,
+        compile_time: false,
         written: None,
         permission_step: false,
         owner: Some(id),
@@ -948,6 +949,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         ret_span: None,
         logic: true,
         is_macro: false,
+        compile_time: false,
         written: None,
         permission_step: false,
         owner: None,
@@ -6557,6 +6559,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         receiver: Option<(Ty, Node<'r>)>,
         application: Option<&[Ty]>,
     ) -> Ty {
+        self.compile_time_call(n, at, fid);
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
         let targs = self.call_types(n, f);

@@ -29,15 +29,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// type `Expr<U>` where the code is an expression of type `U`
     /// (`macro.template`, `macro.value.code`). It is checked here, once.
     pub(super) fn template(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
-        if !self.f.is_macro {
+        if !self.f.is_macro && !self.f.compile_time {
             self.report(
                 Diagnostic::new(
                     codes::MACRO_CODE_OUTSIDE,
-                    "a template is written only in a `macro fn`",
+                    "a template is written only in a function that builds code",
                     n.span(),
                     "code between backquotes",
                 )
-                .note("code between backquotes is what a macro generates"),
+                .note(
+                    "code between backquotes is what a macro generates: it is written in a \
+                     `macro fn`, or in a function whose signature names a type of `std::macros`",
+                ),
             );
             return self.error_ty();
         }
@@ -440,6 +443,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         self.call_fn(n, fid, last, args, None)
+    }
+
+    /// Whether the code being checked runs when the program runs: not a
+    /// macro's own code, nor a compile-time-only function's, nor a splice
+    /// in a template of either (`macro.fn`).
+    pub(super) fn code_that_runs(&self) -> bool {
+        let own = self.f.is_macro || self.f.compile_time;
+        !own || self.template.as_ref().is_some_and(|cx| !cx.in_splice)
+    }
+
+    /// A call of a compile-time-only function from code that runs when the
+    /// program runs (`macro.fn`).
+    pub(super) fn compile_time_call(&mut self, n: Node<'r>, at: Node<'r>, fid: crate::items::FnId) {
+        if !self.cx.sigs.fns[fid.0 as usize].compile_time || !self.code_that_runs() {
+            return;
+        }
+        let name = at.text(self.text).to_string();
+        self.report(
+            Diagnostic::new(
+                codes::MACRO_COMPILE_TIME_CALL,
+                format!("`{name}` runs only while the program is compiled"),
+                n.span(),
+                "called in code that runs when the program runs",
+            )
+            .note(
+                "a function whose signature names a type of `std::macros` builds code: \
+                 it is called from a macro's code, or from another such function",
+            ),
+        );
     }
 
     /// A macro named where a function is called: `m(a)` for `m!(a)`.

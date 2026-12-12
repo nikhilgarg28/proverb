@@ -239,6 +239,11 @@ pub struct FnSig {
     /// is its body is checked as the body of a function of that signature.
     #[serde(default)]
     pub is_macro: bool,
+    /// A function, not a macro, whose signature mentions a code type: it
+    /// runs only while the compiler compiles, called from macro code
+    /// (`macro.fn`).
+    #[serde(default)]
+    pub compile_time: bool,
     /// A macro's parameter types and result type as written, which its own
     /// body is checked against: `params` and `ret` are those of a use, in
     /// which `e: Expr<T>` is code of type `T`; in the body `e` is a value
@@ -4226,6 +4231,17 @@ fn function(
         })
         .collect();
     let is_macro = n.kind() == K::MacroItem;
+    let code_types = code_types(&reader.resolved.world);
+    let compile_time = !is_macro
+        && !code_types.is_empty()
+        && (params
+            .iter()
+            .any(|p| mentions_code(&sigs.interner, &code_types, p.ty))
+            || mentions_code(&sigs.interner, &code_types, ret)
+            || receiver.is_some()
+                && written_receiver
+                    .or(self_ty)
+                    .is_some_and(|t| mentions_code(&sigs.interner, &code_types, t)));
     let mut ret = ret;
     // the signature as written, which the macro's own body is checked
     // against
@@ -4287,6 +4303,7 @@ fn function(
         ret_span,
         logic,
         is_macro,
+        compile_time,
         written,
         permission_step,
         owner,
@@ -4456,4 +4473,40 @@ pub(crate) fn instantiate(store: &mut impl Store, ty: Ty, witnesses: &[Ty], dept
         _ => return ty,
     };
     store.mk(kind)
+}
+
+/// The code types (`macro.fn`): the declarations of `std::macros` that
+/// stand for code, by their language items.
+pub(crate) fn code_types(world: &proverb_resolve::World) -> Vec<ItemId> {
+    let mut out: Vec<ItemId> = world
+        .lang
+        .iter()
+        .filter(|(name, _)| name.starts_with("macros."))
+        .map(|(_, id)| *id)
+        .collect();
+    out.sort_unstable_by_key(|id| id.0);
+    out
+}
+
+/// Whether `ty` mentions a code type anywhere in it.
+pub(crate) fn mentions_code(interner: &crate::ty::Interner, code: &[ItemId], ty: Ty) -> bool {
+    let any = |l| {
+        interner
+            .global_list(l)
+            .iter()
+            .any(|t| mentions_code(interner, code, *t))
+    };
+    match interner.global_kind(ty) {
+        Kind::Adt(id, args) => code.contains(&id) || any(args),
+        Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l) | Kind::Trait(_, l) => any(l),
+        Kind::Hidden(l, _) => any(l),
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::HiddenValue(t) | Kind::Lent(t, _) => {
+            mentions_code(interner, code, t)
+        }
+        Kind::Arrow(a, b) | Kind::Equal(a, b) => {
+            mentions_code(interner, code, a) || mentions_code(interner, code, b)
+        }
+        Kind::Any(l, t) | Kind::FnPtr(l, t, _) => any(l) || mentions_code(interner, code, t),
+        _ => false,
+    }
 }

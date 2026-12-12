@@ -411,6 +411,9 @@ structure FnSig where
   /-- a `macro fn` (`macro.fn`): its template is checked as this function's
   body, `e: Expr<T>` a parameter of type `T` -/
   isMacro : Bool := false
+  /-- a function, not a macro, whose signature mentions a code type: it runs
+  only while the program is compiled (`macro.fn`) -/
+  compileTime : Bool := false
   /-- a macro's parameter types and result type as written, which its own
   body is checked against: there `e: Expr<T>` is a value of type `Expr<T>`
   (`macro.value.code`) -/
@@ -1534,6 +1537,20 @@ partial def equalitiesApplied (eqs : Array Equality) (t : Ty) : Ty :=
     | .arrow a b => .arrow (go a) (go b)
     | t => t
 
+/-- Whether a type mentions a code type, one of `code`. -/
+partial def mentionsCode (code : List String) : Ty → Bool
+  | .adt k args => code.contains k || args.any (mentionsCode code)
+  | .tuple l | .assoc _ _ l | .trait _ l | .hidden l _ => l.any (mentionsCode code)
+  | .array t _ | .slice t | .ptr t | .snap t | .hiddenValue t | .lent t _ => mentionsCode code t
+  | .arrow a b | .equal a b => mentionsCode code a || mentionsCode code b
+  | .any l t | .fnPtr l t _ => l.any (mentionsCode code) || mentionsCode code t
+  | _ => false
+
+/-- The code types (`macro.fn`): the declarations of `std::macros` that
+stand for code, by their language items. -/
+def codeTypes (w : World) : List String :=
+  w.lang.toList.filterMap fun (name, key) => if name.startsWith "macros." then some key else none
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
@@ -1576,8 +1593,12 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | some t => modeTy w sc t
         | none => (.val, unit)
   let name := (f.child n "Ident").map f.text |>.getD ""
+  let code := codeTypes w
+  let compileTime := f.kind n != "MacroItem" && !code.isEmpty &&
+    (params.any (fun p => mentionsCode code p.ty) || mentionsCode code ret ||
+     (receiver.isSome && ((writtenReceiver <|> owner).map (mentionsCode code)).getD false))
   return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode,
-           logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc,
+           logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc, compileTime,
            equalities := declarationEqualities w sc n }
 
 def itemKinds : List String :=

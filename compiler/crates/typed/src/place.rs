@@ -146,7 +146,11 @@ pub fn place_macros<'f, 'r>(
     find: &'f dyn Fn(&str) -> Option<&'f Macro>,
     run: Run<'r>,
 ) -> Result<usize, Vec<NotPlaced>> {
-    if !decl.paths.iter().any(|p| find(p).is_some()) {
+    if !decl
+        .paths
+        .iter()
+        .any(|p| find(p).is_some_and(|m| !m.helper))
+    {
         return Ok(0);
     }
     let (DeclKind::Fn(f) | DeclKind::LogicFn(f)) = &mut decl.kind else {
@@ -652,7 +656,7 @@ impl<'f> Placer<'f, '_> {
                 let args = self.exprs(c, args)?;
                 let needs = self.entries(c, needs)?;
                 let find = self.find;
-                if let Some(m) = find(&self.t.paths[callee.item.0 as usize]) {
+                if let Some(m) = find(&self.t.paths[callee.item.0 as usize]).filter(|m| !m.helper) {
                     let node = self.node(c, e.node);
                     let ty = self.ty(c, e.ty)?;
                     let u = Use {
@@ -980,17 +984,27 @@ impl<'f> Placer<'f, '_> {
                 self.refuse("a macro that yields what a filler places where code is expected")
             }
             Made::Template { template, parts } => {
-                let Some(t) =
-                    u.m.templates
+                // the template is the macro's own, or one of a function
+                // that builds code which the macro's code called
+                let find = self.find;
+                let owner = if u.m.path == Macro::owner_of(template) {
+                    Some(u.m)
+                } else {
+                    find(Macro::owner_of(template)).filter(|m| m.helper)
+                };
+                let Some((owner, t)) = owner.and_then(|owner| {
+                    let t = owner
+                        .templates
                         .iter()
-                        .find(|t| t.path_of(t.path) == template.as_str())
-                else {
+                        .find(|t| t.path_of(t.path) == template.as_str())?;
+                    Some((owner, t))
+                }) else {
                     return self.refuse("a macro that yields a template it does not have");
                 };
                 self.parts += 1;
                 let placed = self.parts(u, parts, times)?;
                 self.parts -= 1;
-                self.place(t, u, placed)
+                self.place(owner, t, u, placed)
             }
         }
     }
@@ -1106,7 +1120,13 @@ impl<'f> Placer<'f, '_> {
 
     /// The template `m` in place of a use of its macro, with what each of
     /// its splices places.
-    fn place(&mut self, m: &'f TypedDecl, u: &Use<'f>, parts: Vec<Part>) -> R<Expr> {
+    fn place(
+        &mut self,
+        owner: &'f Macro,
+        m: &'f TypedDecl,
+        u: &Use<'f>,
+        parts: Vec<Part>,
+    ) -> R<Expr> {
         let node = u.node;
         let name = m.path_of(m.path).to_string();
         if self.open.contains(&name) {
@@ -1119,14 +1139,24 @@ impl<'f> Placer<'f, '_> {
             return self.refuse("a template with no code");
         };
         let callee = &u.callee;
+        // a template of a function that builds code names no type
+        // parameter of the use's macro
+        let (types, impls): (&[TyId], &[ImplRef]) = if owner.helper {
+            (&[], &[])
+        } else {
+            (&callee.types, &callee.impls)
+        };
         if !f.generic.is_empty() || !callee.logical.is_empty() {
             return self.refuse("a macro with logical parameters");
         }
         if !f.needs.is_empty() || !f.gives.is_empty() || !u.needs.is_empty() {
             return self.refuse("a macro with `needs` or `gives`");
         }
-        let fills = u.m.parts_of(&name).map_or(0, |(_, _, fills)| fills) as usize;
-        if f.params.len() + fills != parts.len() || f.type_params.len() != callee.types.len() {
+        if owner.helper && !f.type_params.is_empty() {
+            return self.refuse("a template of a function with type parameters that builds code");
+        }
+        let fills = owner.parts_of(&name).map_or(0, |(_, _, fills)| fills) as usize;
+        if f.params.len() + fills != parts.len() || f.type_params.len() != types.len() {
             return self.refuse("a use with a different number of arguments");
         }
         let bounds: Vec<(String, TraitRef)> = f
@@ -1134,7 +1164,7 @@ impl<'f> Placer<'f, '_> {
             .iter()
             .flat_map(|p| p.bounds.iter().map(|b| (p.name.clone(), b.clone())))
             .collect();
-        if !f.wheres.is_empty() || bounds.len() != callee.impls.len() {
+        if !f.wheres.is_empty() || bounds.len() != impls.len() {
             return self.refuse("a macro with a `where` clause");
         }
         let mut c = Copy {
@@ -1144,12 +1174,12 @@ impl<'f> Placer<'f, '_> {
             types: f
                 .type_params
                 .iter()
-                .zip(&callee.types)
+                .zip(types)
                 .map(|(p, t)| (p.name.clone(), *t))
                 .collect(),
             impls: bounds
                 .into_iter()
-                .zip(callee.impls.iter().cloned())
+                .zip(impls.iter().cloned())
                 .map(|((p, b), met)| (p, b, met))
                 .collect(),
             ..Copy::own()

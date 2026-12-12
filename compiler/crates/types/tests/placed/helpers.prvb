@@ -1,0 +1,23 @@
+// Functions that build code (`macro.fn`). What each run yields is
+// recorded in `helpers.runs.json`: the templates of `twice`, a function
+// the macros' code calls, are placed where the run yields them.
+use std::macros::Expr;
+
+fn twice(e: Expr<u32>) -> Expr<u32> {
+    `$e + $e`
+}
+
+macro fn quad(e: Expr<u32>) -> Expr<u32> {
+    let t = twice(e);
+    twice(t)
+}
+
+macro fn around(e: Expr<u32>, on: bool) -> Expr<u32> {
+    if on { `{ let x = $(twice(e)); x }` } else { e }
+}
+
+fn f(n: u32) -> u32 {
+    let a = quad!({ let m = n; m });
+    let b = around!(n, true);
+    a ^ b
+}

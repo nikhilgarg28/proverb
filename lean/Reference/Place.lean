@@ -172,6 +172,9 @@ structure Macro where
   arguments it was run with. Running is not this reference's: the
   evaluator has its own (`Proverb.CoreSpec.TreeRun`). -/
   runs : List (Json × Json)
+  /-- a function that builds code, not a macro: it has no uses, and its
+  templates are placed where a macro's code that calls it yields them -/
+  helper : Bool := false
 
 structure Env where
   /-- each macro, by its path -/
@@ -297,7 +300,7 @@ partial def expr (env : Env) (j : Json) : M Json := do
     let needs ← (items (field cf "needs")).mapM (walk env)
     let node ← walk env (field f "node")
     let ty ← walk env (field f "ty")
-    match env.macros.lookup (pathOf (field (fieldsOf callee) "item")) with
+    match (env.macros.lookup (pathOf (field (fieldsOf callee) "item"))).filter (!·.helper) with
     | some m => return ← placeUse env { m, callee, args, needs, node, role := field f "role" }
     | none =>
       let cf := [("callee", callee), ("args", Json.arr args)] ++
@@ -361,10 +364,20 @@ partial def made (env : Env) (u : Use) (y : Json) : M Json := do
   | some "template" =>
     let f := fieldsOf y
     let path := text (field f "template")
-    let some t := u.m.templates.lookup path
+    -- the macro's own template, or one of a function that builds code
+    -- which the macro's code called
+    let owner : Option (Bool × Macro) := match u.m.templates.lookup path with
+      | some _ => some (false, u.m)
+      | none =>
+        let ownerPath := match path.splitOn "::template#" with
+          | o :: _ => o
+          | [] => path
+        ((env.macros.lookup ownerPath).filter (·.helper)).map (true, ·)
+    let some (helper, m) := owner | throw "a macro that yields a template it does not have"
+    let some t := m.templates.lookup path
       | throw "a macro that yields a template it does not have"
     let parts ← partsOf env u (items (field f "parts"))
-    place env t ((u.m.fills.lookup path).getD 0) u parts
+    place env t ((m.fills.lookup path).getD 0) helper u parts
   | some "body" | some "seq" =>
     throw "a macro that yields what a filler places where code is expected"
   | _ => throw "a macro that yields a value where code is expected"
@@ -446,7 +459,7 @@ partial def fill (env : Env) (e : Json) (chosen : Part) (bodies : Array Json) : 
 
 /-- The template `m` in place of a use of its macro, with what each of
 its splices places: code, or a value placed as its literal. -/
-partial def place (env : Env) (m : Json) (own : Nat) (u : Use) (parts : List Part) : M Json := do
+partial def place (env : Env) (m : Json) (own : Nat) (helper : Bool) (u : Use) (parts : List Part) : M Json := do
   let mf := fieldsOf m
   let name := pathOf (field mf "path")
   if (← get).opened.contains name then throw "a macro whose template uses the macro itself"
@@ -463,12 +476,16 @@ partial def place (env : Env) (m : Json) (own : Nat) (u : Use) (parts : List Par
     throw "a macro with `needs` or `gives`"
   let params := items (field f "params")
   let typeParams := items (field f "type_params")
-  let given := items (field cf "types")
+  -- a template of a function that builds code names no type parameter of
+  -- the use's macro
+  if helper && !typeParams.isEmpty then
+    throw "a template of a function with type parameters that builds code"
+  let given := if helper then #[] else items (field cf "types")
   if params.size + own != parts.length || typeParams.size != given.size then
     throw "a use with a different number of arguments"
   let bounds := typeParams.flatMap fun p =>
     (items (field (fieldsOf p) "bounds")).map fun b => (text (field (fieldsOf p) "name"), b)
-  let met := items (field cf "impls")
+  let met := if helper then #[] else items (field cf "impls")
   if !(items (field f "wheres")).isEmpty || bounds.size != met.size then
     throw "a macro with a `where` clause"
   let outer := (← get).cur
@@ -512,7 +529,7 @@ def placeDecl (env : Env) (failed : List String) (decl : Json) : Json :=
   let same := Json.mkObj [("body", body), ("locals", Json.arr locals)]
   let refused (why : String) := Json.mkObj [("refused", why)]
   if named.any failed.contains then refused "a use of a macro whose template has no tree"
-  else if !named.any (fun p => (env.macros.lookup p).isSome) then same
+  else if !named.any (fun p => ((env.macros.lookup p).filter (!·.helper)).isSome) then same
   else if !isFn then refused "a macro used outside the body of a function"
   else if body.isNull then same
   else
@@ -546,7 +563,8 @@ def placeCase (c : Json) : Except String Json := do
         fills := templates.map (·.1) |>.zip counts
         code := (items (field mf "code")).map (· == Json.bool true)
         fixed := if fixed.isNull then none else some fixed
-        runs := runs.filter (!·.2.isNull) }
+        runs := runs.filter (!·.2.isNull)
+        helper := field mf "helper" == Json.bool true }
       found := (path, info) :: found
   let decls ← (← c.getObjVal? "decls").getArr?
   return Json.mkObj

@@ -101,13 +101,13 @@ error[P0200]: expected `Expr<u32>`, found `u32`
    |             - the other operand
    |                 ^^^^ this is `u32`
 
-error[P0271]: a template is written only in a `macro fn`
+error[P0271]: a template is written only in a function that builds code
   --> app/main.prvb:55:14
    |
 55 |     let _t = `a`;
    |              ^^^ code between backquotes
    |
-   = code between backquotes is what a macro generates
+   = code between backquotes is what a macro generates: it is written in a `macro fn`, or in a function whose signature names a type of `std::macros`
 
 error[P0200]: expected `bool`, found `u32`
   --> app/main.prvb:57:20

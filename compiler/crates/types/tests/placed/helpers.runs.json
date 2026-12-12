@@ -1,0 +1,69 @@
+{
+  "helpers::quad": [
+    {
+      "constants": [],
+      "made": {
+        "template": {
+          "template": "helpers::twice::template#0",
+          "parts": [
+            {
+              "template": {
+                "template": "helpers::twice::template#0",
+                "parts": [
+                  {
+                    "argument": 0
+                  },
+                  {
+                    "argument": 0
+                  }
+                ]
+              }
+            },
+            {
+              "template": {
+                "template": "helpers::twice::template#0",
+                "parts": [
+                  {
+                    "argument": 0
+                  },
+                  {
+                    "argument": 0
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "helpers::around": [
+    {
+      "constants": [
+        {
+          "bool": true
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "helpers::around::template#0",
+          "parts": [
+            {
+              "template": {
+                "template": "helpers::twice::template#0",
+                "parts": [
+                  {
+                    "argument": 0
+                  },
+                  {
+                    "argument": 0
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

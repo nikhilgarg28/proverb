@@ -1,0 +1,51 @@
+warning[W0003]: `x` is never used
+  --> app/main.prvb:20:12
+   |
+20 |     `{ let x = one(); $e }`
+   |            ^ unused name
+help: begin the name with `_`, or remove it
+   |
+20 |     `{ let _x = one(); $e }`
+
+error[P0278]: `one` runs only while the program is compiled
+  --> app/main.prvb:20:16
+   |
+20 |     `{ let x = one(); $e }`
+   |                ^^^^^ called in code that runs when the program runs
+   |
+   = a function whose signature names a type of `std::macros` builds code: it is called from a macro's code, or from another such function
+
+warning[W0003]: `e` is never used
+  --> app/main.prvb:24:9
+   |
+24 |     let e = one();
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+24 |     let _e = one();
+
+error[P0278]: `one` runs only while the program is compiled
+  --> app/main.prvb:24:13
+   |
+24 |     let e = one();
+   |             ^^^^^ called in code that runs when the program runs
+   |
+   = a function whose signature names a type of `std::macros` builds code: it is called from a macro's code, or from another such function
+
+warning[W0003]: `t` is never used
+  --> app/main.prvb:29:9
+   |
+29 |     let t = `a`;
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+29 |     let _t = `a`;
+
+error[P0271]: a template is written only in a function that builds code
+  --> app/main.prvb:29:13
+   |
+29 |     let t = `a`;
+   |             ^^^ code between backquotes
+   |
+   = code between backquotes is what a macro generates: it is written in a `macro fn`, or in a function whose signature names a type of `std::macros`
+

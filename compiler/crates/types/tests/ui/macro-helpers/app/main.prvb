@@ -1,0 +1,35 @@
+// Functions that build code (`macro.fn`): a function whose signature
+// names a code type is compile-time only. Macro code calls it; code that
+// runs when the program runs does not, nor does the code of a template.
+use std::macros::Expr;
+
+fn twice(e: Expr<u32>) -> Expr<u32> {
+    `$e + $e`
+}
+
+fn one() -> Expr<u32> {
+    `1u32`
+}
+
+macro fn quad(e: Expr<u32>) -> Expr<u32> {
+    let t = twice(e);
+    `$t + $t`
+}
+
+macro fn inside(e: Expr<u32>) -> Expr<u32> {
+    `{ let x = one(); $e }`
+}
+
+fn at_run_time() -> u32 {
+    let e = one();
+    1u32
+}
+
+fn template_here(a: u32) -> u32 {
+    let t = `a`;
+    a
+}
+
+fn main() -> u32 {
+    quad!(2u32)
+}

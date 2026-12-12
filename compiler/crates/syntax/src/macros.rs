@@ -2,9 +2,9 @@
 //! between backquotes and the splices in them.
 //!
 //! What a template holds is read from the type written where it stands,
-//! by the name of that type. Only the result position of a `macro fn` is
-//! read so far: a template that is the value of a macro whose result is
-//! written `Expr<..>` is an expression.
+//! by the name of that type. Only the result of a function is read so far:
+//! a template in a function, a `macro fn` or one that builds code, whose
+//! result is written `Expr<..>` is an expression.
 
 use crate::Kind::{self, *};
 use crate::parser::{Closed, P};
@@ -42,13 +42,12 @@ impl P<'_> {
         let word = self.open();
         self.bump();
         self.close(word, MacroWord);
-        self.macro_signature = true;
         self.function();
         MacroItem
     }
 
-    /// At the type after `->` in the signature of a `macro fn`: the
-    /// category its name gives a template in result position.
+    /// At the type after `->` in the signature of a function: the
+    /// category its name gives the templates in its body.
     pub(crate) fn written_result(&self) -> Option<Category> {
         self.at(Ident)
             .then(|| Category::of_type_name(self.text_of(0)))
