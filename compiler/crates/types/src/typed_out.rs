@@ -352,6 +352,8 @@ struct Emit<'a> {
     body: &'a Body,
     /// the generic parameters in scope
     generics: &'a [crate::items::Generic],
+    /// their names in the typed program (`unique_names`)
+    names: Vec<String>,
     /// The name of each type parameter a trait value pattern opens, the
     /// parameters after `generics`, in order (`gen.any.destructure`): its
     /// name in the pattern, with `$k` added when an earlier parameter has
@@ -460,6 +462,23 @@ fn compound_operator(op: &str) -> Option<&'static str> {
     })
 }
 
+/// The name of each generic parameter, with `$k` added when an earlier
+/// one has that name: a binder of a parameter's `Some` may share a written
+/// parameter's (`gen.some.param`).
+fn unique_names(generics: &[crate::items::Generic]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::with_capacity(generics.len());
+    for g in generics {
+        let mut name = g.name.clone();
+        let mut k = 0;
+        while names.contains(&name) {
+            k += 1;
+            name = format!("{}${k}", g.name);
+        }
+        names.push(name);
+    }
+    names
+}
+
 impl<'a> Emit<'a> {
     fn new(
         resolved: &'a Resolved,
@@ -468,10 +487,10 @@ impl<'a> Emit<'a> {
         generics: &'a [crate::items::Generic],
         file: FileId,
     ) -> Self {
+        let names = unique_names(generics);
         let mut opened: Vec<String> = Vec::with_capacity(body.opened.len());
         for o in &body.opened {
-            let taken =
-                |n: &str| generics.iter().any(|g| g.name == n) || opened.iter().any(|m| m == n);
+            let taken = |n: &str| names.iter().any(|g| g == n) || opened.iter().any(|m| m == n);
             let mut name = o.name.clone();
             let mut k = 0;
             while taken(&name) {
@@ -485,6 +504,7 @@ impl<'a> Emit<'a> {
             sigs,
             body,
             generics,
+            names,
             opened,
             file,
             text: &resolved.world.file(file).text,
@@ -635,9 +655,22 @@ impl<'a> Emit<'a> {
             Kind::Lent(..) => {
                 return unsupported(at, "a lent parameter outside a function pointer");
             }
-            Kind::Opaque(..) | Kind::Some(..) => {
-                return unsupported(at, "an opaque type");
+            // an opaque type is the type its function hides, at the
+            // call's arguments: Core sees it (`gen.some.compile`)
+            Kind::Opaque(f, k, l) => {
+                let Some(&hidden) = self
+                    .sigs
+                    .hidden
+                    .get(&f)
+                    .and_then(|types| types.get(k as usize))
+                else {
+                    return unsupported(at, "an opaque type whose hidden type is not known here");
+                };
+                let parts = self.view.list(l).to_vec();
+                let lowered = self.ty_list_in(at, &parts, args)?;
+                return self.ty_in(at, hidden, Some(&lowered));
             }
+            Kind::Some(..) => return unsupported(at, "a `Some` type out of place"),
             Kind::FnPtr(_, _, true) => {
                 return unsupported(at, "an `extern fn` pointer type");
             }
@@ -718,7 +751,18 @@ impl<'a> Emit<'a> {
                     });
             }
             Kind::Param(i) if i as usize >= self.generics.len() => {
-                let Some(name) = self.opened.get(i as usize - self.generics.len()) else {
+                // a `let`'s opaque type is the type it hides: Core sees it
+                // (`gen.some.compile`)
+                if let Some(&(_, hidden)) = self.body.let_hidden.iter().find(|(p, _)| *p == i) {
+                    return self.ty_in(at, hidden, args);
+                }
+                let Some(name) = self
+                    .body
+                    .opened
+                    .iter()
+                    .position(|o| o.index == i)
+                    .and_then(|j| self.opened.get(j))
+                else {
                     return unsupported(at, "a type parameter out of place");
                 };
                 t::Ty::Param(name.clone())
@@ -730,7 +774,7 @@ impl<'a> Emit<'a> {
                 if g.kind != GenericKind::Type {
                     return unsupported(at, "a type that depends on a logical parameter");
                 }
-                t::Ty::Param(g.name.clone())
+                t::Ty::Param(self.names[i as usize].clone())
             }
             Kind::Std(s @ (Std::Abort | Std::Heap | Std::Globals), _) => t::Ty::Adt {
                 path: self.path(format!("std::perm::{}", s.name())),
@@ -1244,7 +1288,8 @@ impl<'a> Emit<'a> {
         let mut wheres = Vec::new();
         // a generic's position among the type parameters
         let mut position = Vec::new();
-        for g in generics {
+        let names = unique_names(generics);
+        for (g, name) in generics.iter().zip(names) {
             // a logical parameter is not a type parameter: a function's
             // are locals, an opaque index (`k: Lifetime`) is an index of
             // any declaration (`types.logical.opaque`)
@@ -1261,7 +1306,7 @@ impl<'a> Emit<'a> {
                 None => None,
             };
             type_params.push(t::TyParam {
-                name: g.name.clone(),
+                name,
                 bounds: Vec::new(),
                 default,
                 maybe_linear: g.maybe_linear,

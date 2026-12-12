@@ -1,0 +1,77 @@
+//~ exit 42
+// Static trait values (`gen.some.*`): a `Some` parameter at two types, a
+// `Some` result called through its bound, one inside an `Option`, a
+// generic function's hidden type at the caller's arguments, two calls of
+// one function merged, and a `let` that hides its value.
+trait Show {
+    fn show(&self) -> u32;
+}
+
+struct Num {
+    n: u32,
+}
+
+impl Show for Num {
+    fn show(&self) -> u32 {
+        self.n
+    }
+}
+
+struct Text {
+    n: u64,
+}
+
+impl Show for Text {
+    fn show(&self) -> u32 {
+        2u32
+    }
+}
+
+struct Wrap<T> {
+    t: T,
+}
+
+impl<T: Show> Show for Wrap<T> {
+    fn show(&self) -> u32 {
+        self.t.show()
+    }
+}
+
+fn show_one(x: Some<|S: Show| -> S>) -> u32 {
+    x.show()
+}
+
+fn one() -> Some<|S: Show| -> S> {
+    Num { n: 7u32 }
+}
+
+fn maybe(b: bool) -> Option<Some<|S: Show| -> S>> {
+    if b { Some(Text { n: 1u64 }) } else { None }
+}
+
+fn wrapped<T: Show>(t: T) -> Some<|S: Show| -> S> {
+    Wrap { t: t }
+}
+
+fn through_let() -> Some<|S: Show| -> S> {
+    let a: Some<|T: Show| -> T> = Num { n: 9u32 };
+    a
+}
+
+fn main() -> u32 {
+    let p = one();
+    let q = one();
+    let r = if true { p } else { q };
+    let k = match maybe(true) {
+        Some(s) => s.show(),
+        None => 0u32,
+    };
+    let w = wrapped<Num>(Num { n: 5u32 });
+    if show_one(Num { n: 3u32 }) == 3u32 && show_one(Text { n: 4u64 }) == 2u32 && r.show() == 7u32
+        && k == 2u32 && w.show() == 5u32 && through_let().show() == 9u32
+    {
+        42u32
+    } else {
+        0u32
+    }
+}

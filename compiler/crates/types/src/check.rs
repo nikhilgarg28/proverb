@@ -270,7 +270,7 @@ pub struct FnResult {
 /// Each function whose `Some` result hides a type that holds an opaque
 /// type of the function itself, directly or through the hidden types of
 /// other functions (`gen.some.result`): reported at the function.
-pub(crate) fn own_results(sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+pub(crate) fn own_results(sigs: &Sigs) -> Vec<(FnId, FileId, Diagnostic)> {
     fn mentions(store: &Interner, t: Ty, out: &mut Vec<FnId>) {
         match store.kind(t) {
             Kind::Opaque(f, _, l) => {
@@ -340,6 +340,7 @@ pub(crate) fn own_results(sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         .map(|f| {
             let sig = &sigs.fns[f.0 as usize];
             (
+                f,
                 sig.file,
                 Diagnostic::new(
                     codes::SOME_RESULT,
@@ -4231,7 +4232,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             .get(trait_id).is_some_and(|methods| methods.iter().any(|name| name == method)))
                     })
                 }),
-            Kind::Param(_) | Kind::Associated(..) => !self.bound_methods(pointee, method).is_empty(),
+            Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) => !self.bound_methods(pointee, method).is_empty(),
             Kind::Unknown | Kind::Error | Kind::Var(_) => true,
             _ => false,
         };
@@ -7930,7 +7931,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.error_ty()
                 }
             },
-            Kind::Param(_) | Kind::Associated(..) => {
+            Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) => {
                 let candidates = self.bound_methods(rty, &name);
                 if let [(fid, bound)] = candidates.as_slice() {
                     let f = &self.cx.sigs.fns[fid.0 as usize];
@@ -8556,7 +8557,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn bounded_comparison_member(&mut self, ty: Ty, interface: &str, name: &str) -> Option<FnId> {
-        if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
+        if !matches!(
+            self.kind(ty),
+            Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..)
+        ) {
             return None;
         }
         let world = self.cx.reader.std();

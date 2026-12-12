@@ -583,7 +583,9 @@ fn run(
             .collect();
         sigs.hidden.insert(f, types);
     }
-    for (file, d) in check::own_results(&sigs) {
+    // such a result's type has no end, so later stages do not see it
+    for (f, file, d) in check::own_results(&sigs) {
+        sigs.hidden.remove(&f);
         let diags = &mut files[file.0 as usize].diags;
         diags.push(d);
         diags.sort_by_key(|d| d.primary.span.start);
