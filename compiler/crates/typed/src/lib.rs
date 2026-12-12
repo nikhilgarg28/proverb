@@ -1077,6 +1077,11 @@ pub enum Ty {
     /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), apart from
     /// its model `ModelOf<T>`.
     Snap(TyId),
+    /// A type that only the propositions of proofs fix: a type argument of
+    /// a call of a logic fn that appears in no value it is given, such as
+    /// `T` of `sym<T, a: T, b: T>(h: @(a === b))`. Elaboration finds it
+    /// from the types of the proofs, and stops where they do not fix it.
+    Infer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -792,7 +792,9 @@ impl<'a> Emit<'a> {
             | Kind::Trait(..)
             | Kind::Equal(..)
             | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
-            Kind::Var(_) => return unsupported(at, "a type inference could not settle"),
+            // a type the type checker leaves to elaboration, which fixes it
+            // from the propositions of the proofs given
+            Kind::Var(_) => t::Ty::Infer,
             Kind::Unknown => return unsupported(at, "a type this stage does not check yet"),
             Kind::Error => return unsupported(at, "a type with an error"),
         };
