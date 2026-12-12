@@ -98,3 +98,4 @@ item 9; the name was chosen in decision 3g). The macros RFC needs a
   `syntax.any.type`/`mod.prelude`, positions in expressions, the cycle
   rule, bodiless functions, RFC 0058 and spec interactions, more examples.
 - 2026-12-12 15:12Z: owner decided S1 (a): same run-time function at the same generic arguments gives the same opaque type; a compile-time-only function's call gives a fresh one.
+- 2026-12-12 15:13Z: owner decided S2 (a): parameters, results and let types, and inside them.
