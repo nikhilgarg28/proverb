@@ -3660,6 +3660,9 @@ struct Body<'a> {
     /// do not: each path that reaches it with one whole drops it there
     /// (`values.open.join`, owner decision 2026-12-09).
     doomed: BTreeMap<String, Vec<String>>,
+    /// The depth each match being lowered ends to: an arm reached on one
+    /// path ends the binders of the arms reached on more than one too.
+    match_depths: Vec<usize>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
     /// The locals of the function's logic (`contract_locals`), then the
@@ -3824,6 +3827,7 @@ impl<'a> Body<'a> {
             owned,
             scope,
             doomed: BTreeMap::new(),
+            match_depths: Vec::new(),
             prims: BTreeMap::new(),
             contract: contract_locals(tys.d, f),
             perms: f
@@ -6553,11 +6557,17 @@ impl<'a> Body<'a> {
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let mut exits = vec![];
+        // The binders of an arm reached on more than one path, declared
+        // inside the match: every arm ends them before the code after it.
+        let mut shared = vec![];
         for (i, a) in arms.iter().enumerate() {
             if leaves[i] > 1 {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
                     let ty = self.tys.ty(self.st, a.node, self.f_local_ty(x))?;
-                    self.declare(self.local(x), ty);
+                    let x = self.local(x);
+                    self.owned.insert(x.clone(), ty.clone());
+                    self.seg.flow.scope.push(x.clone());
+                    shared.push((x, ty));
                 }
                 exits.push(ArmExit::Join(self.fresh("j")));
             } else {
@@ -6566,7 +6576,8 @@ impl<'a> Body<'a> {
         }
         let inner = self.seg.flow.clone();
         let inner_depth = inner.scope.len();
-        let ((rest, written), ends) = self.with_drops(&end, &base.scope, |fx| {
+        self.match_depths.push(depth);
+        let r = self.with_drops(&end, &base.scope, |fx| {
             let mut arrivals = vec![];
             let mut written = BTreeSet::new();
 
@@ -6640,7 +6651,16 @@ impl<'a> Body<'a> {
                 .map(|(_, f)| f.clone())
                 .collect();
             Ok(((rest, written), ends))
-        })?;
+        });
+        self.match_depths.pop();
+        let ((mut rest, written), ends) = r?;
+        for (x, ty) in shared.into_iter().rev() {
+            rest.0 = c::Stmt::Var {
+                x,
+                ty,
+                rest: Box::new(rest.0),
+            };
+        }
         self.seg.written.extend(written.iter().cloned());
         self.seg.flow = inner;
         if ends.is_empty() {
@@ -7327,17 +7347,22 @@ impl<'a> Body<'a> {
                             })
                             .is_ok_and(|sub| {
                                 sub.iter().any(|r| {
-                                    r.cols
+                                    r.binds
                                         .iter()
-                                        .any(|c| binds.iter().any(|b| mentions(&c.place, b)))
-                                        || r.binds
-                                            .iter()
-                                            .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
+                                        .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
                                 })
                             });
                     plans.push((v, *n, binds, read));
                 }
                 let every = by_value && plans.iter().any(|p| p.3) && !self.plain(&ty);
+                // Where no arm moves the value, a case on its place tests it
+                // and keeps it whole for what the arms bind
+                // (`core.check.case`).
+                let operand = if by_value && !plans.iter().any(|p| p.3) {
+                    None
+                } else {
+                    operand
+                };
                 for (v, n, mut binds, read) in plans {
                     let moving = read || every;
                     let sub = if moving {
@@ -7489,7 +7514,8 @@ impl<'a> Body<'a> {
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
             match &exits[row.arm] {
                 ArmExit::Inline => {
-                    fx.arm_code(&arm.code, depth, depth, end, dest, arrivals)?;
+                    let outer = fx.match_depths.last().copied().unwrap_or(depth);
+                    fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
                 }
                 ArmExit::Join(j) => {
                     if !fx.ended() {

@@ -1075,7 +1075,30 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [mt, lit])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
+  -- `fn main() -> bool { r := op(a, b); s := is(copy r; Eq.refl v); return copy s }`:
+  -- `&`, `|` and `^` on `bool` constants compute their value
+  -- (`core.check.prim`, `ops.int.bits`).
+  let boolean (name : String) (op : ArithOp) (a b value : Bool) (expect : String) : TraitCase :=
+    let lit := c (if value then "Bool.true" else "Bool.false")
+    let isSig : Sig :=
+      { params := [("a0", .val, .bool)], ret := .owned .bool,
+        needs := [{ name := "pf", ty := .ty (eq boolTy (v "a0") lit) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.arith op .wrapping) [.bool, .bool] .bool),
+        ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned .bool },
+      body := .var "r" .bool (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.bool a)), .val (.const (.bool b))] [] [] [])
+        (.var "s" .bool (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [boolTy, lit])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
   [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
+    boolean "an and of booleans is false when one is" .and true false false "ok",
+    boolean "an or of booleans is true when one is" .or false true true "ok",
+    boolean "an xor of equal booleans is false" .xor true true false "ok",
+    boolean "an xor of equal booleans is not true" .xor true true true "core.check.call",
     signed "a signed wrapping addition past the maximum is not the exact sum" .add 127 1 i8 128 "core.check.call",
     signed "a signed wrapping addition of negative values" .add (-3) (-5) i8 (-8) "ok",
     signed "a signed wrapping subtraction below the minimum wraps to the maximum" .sub (-128) 1 i8 127 "ok",
