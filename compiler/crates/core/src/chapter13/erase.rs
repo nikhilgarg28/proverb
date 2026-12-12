@@ -243,8 +243,8 @@ fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
 /// `erasedAcyclic`: repeatedly remove an erased function that calls no
 /// erased function still left; any left over call each other in a cycle.
 pub fn erased_acyclic<'a>(
-    traits: &'a [super::TraitDecl],
-    impls: &'a [super::Impl],
+    traits: &'a crate::layered::LayeredVec<super::TraitDecl>,
+    impls: &'a crate::layered::LayeredVec<super::Impl>,
     fns: &[(&'a str, &Stmt)],
 ) -> Chk<()> {
     let mut left: Vec<(&str, Vec<&str>)> = fns

@@ -17,6 +17,7 @@ use super::{
     Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program,
     Shape, StructDecl, Tm, Ty, TyParam,
 };
+use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::syntax::ModelOrigin;
@@ -88,12 +89,15 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
     .collect()
 }
 
-pub fn lookup<'a, K: PartialEq + ?Sized, V>(list: &'a [(String, V)], key: &K) -> Option<&'a V>
+pub fn lookup<'a, K: PartialEq + ?Sized, V: 'a>(
+    list: impl IntoIterator<Item = &'a (String, V)>,
+    key: &K,
+) -> Option<&'a V>
 where
     String: std::borrow::Borrow<K>,
 {
     use std::borrow::Borrow;
-    list.iter().find(|e| e.0.borrow() == key).map(|e| &e.1)
+    list.into_iter().find(|e| e.0.borrow() == key).map(|e| &e.1)
 }
 
 /// The name `final x` has in a `gives` block.
@@ -858,12 +862,16 @@ impl LibraryKernel {
         let same = |a: &str, b: &String| a == b;
         if program.inductives.len() < ni
             || program.definitions.len() < nd
-            || !program.inductives[..ni]
+            || !program
+                .inductives
                 .iter()
+                .take(ni)
                 .zip(&self.inductives)
                 .all(|(i, n)| same(&i.name, n))
-            || !program.definitions[..nd]
+            || !program
+                .definitions
                 .iter()
+                .take(nd)
                 .zip(&self.definitions)
                 .all(|(d, n)| same(&d.name, n))
         {
@@ -871,7 +879,7 @@ impl LibraryKernel {
         }
         let mut env = self.env.fork();
         let admitted = env.with_store(st, |env| {
-            for i in &program.inductives[ni..] {
+            for i in program.inductives.iter().skip(ni) {
                 env.admit_inductive(i.clone()).map_err(|e| {
                     (
                         String::new(),
@@ -879,7 +887,7 @@ impl LibraryKernel {
                     )
                 })?;
             }
-            for d in &program.definitions[nd..] {
+            for d in program.definitions.iter().skip(nd) {
                 let admitted = if checked(&d.name) {
                     env.admit_checked(d.clone())
                 } else {
@@ -933,8 +941,8 @@ struct Telescope {
 /// where it can.
 #[derive(Clone, Copy)]
 pub struct Classes<'a> {
-    pub structs: &'a [StructDecl],
-    pub enums: &'a [EnumDecl],
+    pub structs: &'a LayeredVec<StructDecl>,
+    pub enums: &'a LayeredVec<EnumDecl>,
     pub scope: &'a [TyParam],
     pub norm: &'a dyn Fn(&Ty) -> Ty,
 }
@@ -1064,7 +1072,7 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
 /// (`Kernel.matchTy`, first-order matching).
 pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Option<()> {
     match (p, t) {
-        (Ty::Param { name: a }, _) if vars.contains(&a.as_str()) => match lookup(s, a.as_str()) {
+        (Ty::Param { name: a }, _) if vars.contains(&a.as_str()) => match lookup(&*s, a.as_str()) {
             Some(u) => (u == t).then_some(()),
             None => {
                 s.push((a.clone(), t.clone()));
@@ -1151,7 +1159,7 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
     let (a, b) = (walk(a, s), walk(b, s));
     match (&a, &b) {
         (Ty::Param { name: x }, t) | (t, Ty::Param { name: x })
-            if is_var(x) && lookup(s, x.as_str()).is_none() =>
+            if is_var(x) && lookup(&*s, x.as_str()).is_none() =>
         {
             if *t == (Ty::Param { name: x.clone() }) {
                 return Some(());
@@ -3391,7 +3399,7 @@ pub(super) fn record_fns(st: &mut Store, r: &PermRecord) -> Vec<(String, super::
 /// binders the term is under, outermost first.
 struct Lo<'a> {
     st: &'a Store,
-    inds: &'a [Inductive],
+    inds: &'a LayeredVec<Inductive>,
     l: &'a [(String, LogicalTy)],
     names: &'a [String],
 }
@@ -3413,18 +3421,18 @@ fn origin(name: &str) -> ModelOrigin {
 /// A closed term of the logic as a term of the proof kernel: the type or
 /// value of a definition.
 pub fn lower_closed(st: &Store, t: Tm) -> Result<Term, String> {
-    lower(st, &[], &[], &[], &[], t)
+    lower(st, &LayeredVec::new(), &[], &[], &[], t)
 }
 
 /// A term under binders named `names`, outermost first: a variable named
 /// by one of them is that binder's index.
 pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> {
-    lower(st, &[], &[], names, &[], t)
+    lower(st, &LayeredVec::new(), &[], names, &[], t)
 }
 
 pub(super) fn lower(
     st: &Store,
-    inds: &[Inductive],
+    inds: &LayeredVec<Inductive>,
     l: &[(String, LogicalTy)],
     names: &[String],
     bound: &[Option<Shape>],
@@ -3435,7 +3443,7 @@ pub(super) fn lower(
 
 fn lower_ty(
     st: &Store,
-    inds: &[Inductive],
+    inds: &LayeredVec<Inductive>,
     l: &[(String, LogicalTy)],
     names: &[String],
     bound: &[Option<Shape>],
@@ -3893,7 +3901,7 @@ fn instantiate(body: &Term, value: &Term, depth: u32) -> Result<Term, String> {
 /// The constructors of the inductive type that `r` names, each with its
 /// field types at `r`'s arguments, and those arguments.
 type CtorsAt = (Vec<(String, Vec<Term>)>, Vec<Term>);
-fn ctors_at(inds: &[Inductive], r: &Term) -> Result<CtorsAt, String> {
+fn ctors_at(inds: &LayeredVec<Inductive>, r: &Term) -> Result<CtorsAt, String> {
     let (head, args) = spine(r);
     let Term::Constant { name, .. } = head else {
         return Err("a model whose type is not an inductive type".into());
@@ -3934,7 +3942,12 @@ fn ctors_at(inds: &[Inductive], r: &Term) -> Result<CtorsAt, String> {
 
 /// The model of `value`, a snapshot of shape `x`, at the type `r`
 /// (`Tm::Model`).
-fn model_term(inds: &[Inductive], x: &Lowered, value: Term, r: &Term) -> Result<Term, String> {
+fn model_term(
+    inds: &LayeredVec<Inductive>,
+    x: &Lowered,
+    value: Term,
+    r: &Term,
+) -> Result<Term, String> {
     match &x.kind {
         // An integer snapshot is its value with a proof of its fit, and
         // its model is the value; a value of a type variable `a` at `a`'s
