@@ -1,0 +1,20 @@
+{
+  "question": "Is unfolding the same application twice one layer, not two?",
+  "spec": [
+    "logic.rewrite.unfold",
+    "logic.fn.recursive"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "#[decreases(n)]\nlogic fn sum_to(n: Nat) -> Nat { if n === 0 { 0 } else { n + sum_to(n - 1) } }\n\nlogic fn law() -> @(sum_to(2) === 3) {\n    unfold sum_to(2);\n    unfold sum_to(2);\n    _\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `unfold E;` statement is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

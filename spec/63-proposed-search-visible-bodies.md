@@ -25,7 +25,8 @@ the fn is `open` (`logic.fn.open`), its name is visible there, and, for
 an implementation member, its implementation can be selected there
 (`logic.unfold.generic`). Search sees no other body: a logic fn that is
 not `open` is closed to search everywhere, its own module included, and
-is opened only by a written `unfold!` (`logic.search.opened`). An `open`
+is opened only by a written `unfold!` or `unfold E;`
+(`logic.rewrite.unfold`). An `open`
 fn is never recursive (`logic.fn.recursive`) nor an opaque proposition
 (`logic.prop.opaque`).
 
@@ -41,52 +42,38 @@ error that names the limit, as `linear`'s caps do
 (`logic.hole.linear.fail`) (the numbers are provisional, to be set by
 measurement when this is built). No search step, evaluation included, unfolds
 a recursive fn or an opaque proposition: those open only by a written
-`unfold!`, and an opaque proposition not even so.
+`unfold!` or `unfold E;`, and an opaque proposition not even so.
 
 Where a proof of `P` stands where `Q` is expected, `P` and `Q` are also
-compared with the seen bodies and the stated openings in scope unfolded
-(`logic.search.opened`, `logic.unfold.open`) (S4). So `_` and a written
+compared with the seen bodies unfolded and the active rewrites applied
+(`logic.rewrite.compare`, `logic.unfold.open`) (S4). So `_` and a written
 proof `h` agree on what a comparison may open: a hole only adds its
 other steps (`linear`, case analysis, facts).
 
 A seen body is a body dependency of the proof, as an explicit opening is
 (`logic.unfold.dependencies`). The kernel's comparison is unchanged.
 
-r[logic.search.opened]
-A *stated opening* of an application `E` of a logic fn is a proof whose
-proposition is `E === unfold!(E)` or `unfold!(E) === E`, with that
-`unfold!` written in the current declaration's own source: a `prove!`
-statement, a `let` binding of one, or the statement `unfold E;`, which
-is exactly `prove!(E === unfold!(E));` (`syntax.stmt`). It is in force from that statement
-to the end of its enclosing block. The authority is lexical and does not
-travel with the proof value: a proof of the same proposition obtained
-otherwise (a lemma, a parameter, a callee's result, an expanded
-signature of another declaration, an equation returned from an inner
-block) is an ordinary equality and opens nothing (`logic.eq.use`).
+r[logic.rewrite.unfold]
+The statement `unfold E;`, where `E` is an application of a logic fn, is
+exactly `rewrite E => unfold!(E);` (`logic.rewrite`), its proof of
+`E === unfold!(E)` found by reflexivity. It needs what that `unfold!`
+needs (`logic.unfold.helpers`, `logic.unfold.lookup`), and it is a
+rewrite in every other respect: it is active from the statement to the
+end of the enclosing block; it applies to the facts in scope, to facts
+that arrive later, to what is to be proved, and to every comparison of
+propositions, a proof passed where another is expected included
+(`logic.rewrite.compare`) (S4); `E` is one term, not a pattern, matched
+up to evaluation; and `E` may not occur in its unfolding
+(`logic.rewrite.limits`, checked after the expansion, chapter 22).
 
-While a stated opening of `E` is in force, every comparison of
-propositions (each step of a hole's search, and a proof passed where
-another proposition is expected, `logic.unfold.open`) (S4) may replace
-an occurrence of `E`, in the goal and in the facts, by one layer of its
-body, as `unfold!(E)` would. An occurrence is `E` when it is the same
-resolved application: the same declaration (through any import alias),
-the same type arguments and selected implementation, and arguments that
-are the same terms up to ordinary evaluation, a variable standing for
-the value it was bound to (`let b = a` makes `f(b)` `f(a)`) at the same
-captured version. A proof of `a === b` does not make `f(b)` `f(a)`:
-matching is never decided by propositional equality, and after `a` is
-assigned, `f(a)` is another application.
-
-Stated openings are a set: stating one twice is stating it once, and
-their order does not matter. Each opened application unfolds one layer
-and is not unfolded again inside its own unfolding, so a recursive fn
-opens exactly the applications stated, one layer each: to see
-`sum_to(2)` down to `0`, the author states `sum_to(2)`, `sum_to(1)` and
-`sum_to(0)`. The calls in a layer stay closed unless search sees their
-bodies or they are stated too. Nothing new is opened: writing
-`unfold!(E)` already required that the declaration may open `E`
-(`logic.unfold.helpers`, `logic.unfold.lookup`), and the opening is
-already a recorded body dependency (`logic.unfold.dependencies`).
+So it opens that application, one layer. Rewrites apply in the order
+written, so unfolding proceeds outside in: to see `sum_to(2)` down to
+`0`, the author writes `unfold sum_to(2); unfold sum_to(1); unfold
+sum_to(0);`. The calls in a layer stay closed unless search sees their
+bodies or they are unfolded too. An unfolding equation obtained any
+other way, `prove!(E === unfold!(E))` included, is an ordinary equality
+and opens nothing (`logic.eq.use`, `logic.unfold.scope`): only a
+rewrite changes comparison.
 
 r[logic.fn.open]
 `open` before `logic fn` marks a pure logic fn as *open*. It is part of
@@ -149,43 +136,44 @@ shows that assuming the proposition proves nothing false.
 reads "Inherited defaults stay opaque, except an `open` trait member's
 default (`logic.fn.open`)".
 
-`logic.eq.use`, revised: "A hole does not rewrite with a known equality,
-except that `linear` treats equal atoms as equal" reads "A hole does not
-rewrite with a known equality, except that `linear` treats equal atoms
-as equal and a stated opening opens its application
-(`logic.search.opened`)".
+`logic.rewrite.compare`, revised: "then every occurrence of `t` is
+replaced by `u` for each active rewrite in the order written, then the
+result is evaluated again" reads "then, for each active rewrite in the
+order written, every occurrence of `t` is replaced by `u` and the result
+is evaluated again". Evaluating between rewrites lets a later rewrite
+match what an earlier one produced: after `unfold sum_to(2);` the body's
+`sum_to(2 - 1)` is `sum_to(1)` when `unfold sum_to(1);` is applied.
 
 `logic.hole.linear.facts`, revised: "No other call is computed" reads
-"No other call is computed; an application of an `open` fn or one with a
-stated opening is replaced by its body before atoms are read
-(`logic.search.bodies`, `logic.search.opened`), and what is left is an
+"No other call is computed; an application of an `open` fn is replaced
+by its body, and the active rewrites applied, before atoms are read
+(`logic.search.bodies`, `logic.rewrite.unfold`), and what is left is an
 atom".
 
 `logic.fn.opaque`, revised: A source logic fn's body is opened at a call
-by an authorized `unfold!` (chapter 22), by proof search where the fn is
-`open` (`logic.search.bodies`), or by proof search at an application
-with a stated opening in scope (`logic.search.opened`). A fn that is not
+by an authorized `unfold!` (chapter 22), by an `unfold E;` statement in
+scope (`logic.rewrite.unfold`), or by proof search where the fn is
+`open` (`logic.search.bodies`). A fn that is not
 `open` stays closed to search in its declaring module too. The kernel's comparison is unchanged. Signatures and
 declared lemmas remain usable without an opening.
 
 `logic.hole`, revised: "a fact already known at that point, up to
 evaluation" reads "up to evaluation, the bodies search sees
-(`logic.search.bodies`) and the stated openings in scope
-(`logic.search.opened`); evaluation unfolds no other body".
+(`logic.search.bodies`) and the active rewrites (`logic.rewrite.compare`);
+evaluation unfolds no other body".
 
 `logic.hole.fact`, revised: the last sentence reads: Reading a fact this
 way opens no definition but the bodies search sees
-(`logic.search.bodies`) and the stated openings in scope
-(`logic.search.opened`).
+(`logic.search.bodies`), after the active rewrites.
 
 `logic.hole.linear`, revised: "an atom is never opened" reads "an atom
 is opened only where search sees its body (`logic.search.bodies`) or
-the application has a stated opening (`logic.search.opened`); what is
-left is an atom".
+an active rewrite replaces it (`logic.rewrite.unfold`); what is left is
+an atom".
 
 `logic.hole.linear.never`, revised: `linear` never opens a definition
-other than by seeing its body (`logic.search.bodies`) or by a stated
-opening (`logic.search.opened`), applies a
+other than by seeing its body (`logic.search.bodies`) or through an
+active rewrite (`logic.rewrite.unfold`), applies a
 library lemma, instantiates a quantifier, multiplies two atoms, or reads
 `||`, `==>` or a quantified fact.
 
@@ -196,7 +184,7 @@ body, and may be opened from any context where its name is visible".
 "Helper calls inside an opened body remain opaque until separately
 opened" reads "Helper calls inside an opened body stay closed unless
 search sees their bodies (`logic.search.bodies`) or they are separately
-opened (`logic.search.opened`)".
+opened".
 
 `logic.unfold.defaults`, revised: adds: An `open` trait member's
 default body (`logic.fn.open`) is the exception. An implementation that
@@ -208,27 +196,21 @@ evidence it stays closed.
 may be opened from any context where it is visible and its
 implementation can be selected (`logic.unfold.generic`).
 
-`logic.unfold.scope`, revised: "Obtaining or retaining it does not
-change logical comparison, open another application, or introduce an
-automatic equality-rewrite search" reads "Obtaining or retaining it does
-not change logical comparison or open another application; where it is
-in scope at a hole and has the form `E === unfold!(E)`, it is a stated
-opening of `E` for that hole's search (`logic.search.opened`), and no
-other equality-rewrite search is introduced". "calls introduced by the expanded body
-stay opaque until separately opened" reads "stay closed unless search
-sees their bodies or they are separately opened
-(`logic.search.opened`)". The last sentence
-reads: No wildcard, recursive reveal or implicit source body opening is
-introduced by `compute`, `linear`, proof holes or conversion beyond the
-bodies of `open` fns (`logic.search.bodies`): elsewhere, a goal is
-proved through a body only where a written `unfold!` names that
-application (`logic.search.opened`).
+`logic.unfold.scope`, unchanged in its first sentences: obtaining or
+retaining an unfolding equation does not change logical comparison;
+`unfold E;` (`logic.rewrite.unfold`) is a rewrite, not an equation.
+"calls introduced by the expanded body stay opaque until separately
+opened" reads "stay closed unless search sees their bodies or they are
+separately opened". The last sentence reads: No wildcard, recursive
+reveal or implicit source body opening is introduced by `compute`,
+`linear`, proof holes or conversion beyond the bodies of `open` fns
+(`logic.search.bodies`): elsewhere, a goal is proved through a body
+only where a written `unfold!` or `unfold E;` names that application.
 
 `logic.unfold.open`, revised: the last sentence reads: Neither the
 search nor any other conversion opens or folds an application that no
-written `unfold!` names, unless search sees its body
-(`logic.search.bodies`) (S4); a stated opening in scope counts as
-naming it (`logic.search.opened`).
+written `unfold!` or active `unfold E;` names, unless search sees its
+body (`logic.search.bodies`) (S4).
 
 `logic.unfold.checked`, revised: "bodyless trusted declarations" reads
 "bodyless trusted declarations, opaque propositions
@@ -247,7 +229,7 @@ are part of their interfaces".
 goal or facts mention a fn whose body search does not see, the error
 names the fn and says why, and suggests the local remedy first. Where
 the declaration may open the fn: "`f` is closed to proof search", with
-help stating the opening, `prove!(E === unfold!(E))`. Where it may not:
+help writing `unfold E;`. Where it may not:
 "`f` is closed and its body cannot be opened here", with help naming a
 lemma or law the fn's module or trait exports, if any. Through a type
 parameter's evidence: "the implementation is determined by `T: Tr`",
@@ -283,10 +265,9 @@ before `logic`. So `open fn` is a name followed by `fn`: a syntax error.
 `syntax.stmt`, revised: adds the statement
 
 ```
-            | `unfold` expr `;`                          -- logic.search.opened
+            | `unfold` expr `;`                          -- logic.rewrite.unfold
 ```
 
 (`unfold` is already a keyword, `syntax.lex`), whose expression is a
-call of a logic fn: a stated opening of that
-application (`logic.search.opened`), exactly
-`prove!(E === unfold!(E));`. It is allowed where that `prove!` would be.
+call of a logic fn: exactly `rewrite E => unfold!(E);`
+(`logic.rewrite.unfold`). It is allowed where that `rewrite` would be.

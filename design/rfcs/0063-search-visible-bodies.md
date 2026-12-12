@@ -15,9 +15,9 @@ for proof search (D2 as revised at 08:36Z):
 - **D1.** A logic fn's body is hidden from proof search everywhere if
   the fn is recursive. Only a written `unfold!` opens it.
 - **D2.** A logic fn that is not `open` has its body hidden from proof
-  search everywhere, its own module included. Where a written
-  `prove!(E === unfold!(E))` is in scope, search may open that one
-  application `E`, one layer.
+  search everywhere, its own module included. The statement
+  `unfold E;` opens that one application `E`, one layer (revised
+  10:00Z: it is a rewrite, below).
 - **D3.** A binary qualifier, `open logic fn`, makes the body seen
   wherever the fn's name is visible. `pub` already says how far that is,
   so the qualifier takes no visibility level of its own.
@@ -26,9 +26,9 @@ for proof search (D2 as revised at 08:36Z):
 
 This RFC states those decisions as rules. It revises the opacity rules
 of RFC 0008 and RFC 0046 in two places. `logic.unfold.scope` says "a
-goal is proved through a body only where `unfold!` names it": a stated
-opening in scope now counts as naming it, and an `open` fn's body is
-seen without one. Nothing changes in the kernel: it stays transparent,
+goal is proved through a body only where `unfold!` names it": an
+`unfold E;` statement now counts as naming it, and an `open` fn's body
+is seen without one. Nothing changes in the kernel: it stays transparent,
 as decided on 2026-12-11 ("opaque only in proof search"). Only the
 elaborator's comparisons are affected: the proof search that fills holes
 (`logic.hole`) and, under S4, a proof passed where another proposition
@@ -42,22 +42,23 @@ The owner also decided (09:22Z) S3, S4 and S5 of the issue:
 
 - **S3.** The body of a `pub open` fn, expanded, names only declarations
   at least as visible as the fn.
-- **S4.** Open bodies and stated openings also count where a proof is
+- **S4.** Open bodies and `unfold E;` also count where a proof is
   passed to an expected type (`h: @(small(i))` where `@(i < 10)` is
   wanted), not only in a hole.
-- **S5.** A statement `unfold E;` is exactly the stated opening
-  `prove!(E === unfold!(E));`.
+- **S5.** A statement `unfold E;` opens one application.
 
 A Codex review (2026-12-12 09:14Z) agreed with the design, voted yes on
-S3 and S4, and asked for precision this revision adds: a stated
-opening's authority is lexical (only a `prove!` written in the
-declaration, never a proof value from elsewhere); application identity
-is resolved identity up to evaluation, never propositional equality;
-openings are an idempotent set, one layer each; the `open` privacy check
-runs on the expanded body; opaque propositions are never converted to
-`True`, to each other, or across arguments; diagnostics suggest local
-openings and lemmas before `open`. It also suggested the statement form
-`unfold E;` (S5, adopted).
+S3 and S4, and asked for precision: the `open` privacy check runs on the
+expanded body; opaque propositions are never converted to `True`, to
+each other, or across arguments; diagnostics suggest local openings and
+lemmas before `open`. Its second note (09:58Z) proposed dropping the
+*stated openings* of the earlier draft (an in-scope equation
+`E === unfold!(E)` opening `E` for search), and making `unfold E;`
+sugar for chapter 5's existing `rewrite E => unfold!(E);`. The owner
+chose that at 10:00Z. So an equation has no effect on comparison again,
+as RFC 0046 says, and the provenance questions the earlier draft had to
+answer (a reversed equation, one from a lemma, a parameter, an inner
+block) do not arise: only a rewrite changes comparison.
 
 **What has run.** None of these rules is built. A scratch build of the
 compiler (not committed) sealed bodies in search under several rules and
@@ -77,11 +78,16 @@ vocabulary: the `+ - * / %` impls on `Int` and `Nat`, `widen`, `pow2`,
 `shl` and `shr`. Under this RFC std marks those `open`. The remaining
 228 are the 72 compound assignments (`add_assign` ..) and the impls that
 use them: each proves `add_assign_ok(a, b) ==> add_ok(a, b)` through the
-`Add` impl's `add_ok`. Their bodies already state both openings
+`Add` impl's `add_ok`. Their bodies state both equations
 (`prove!(Self::add_assign_ok(self, rhs) === unfold!(..))` and the same
-for `add_ok`), which `logic.search.opened` lets search use, so they are
-expected to pass with no `open` marks; this has not been measured. The
-merged compiler (`claude/project-thread-q5jiel`) still sees every body.
+for `add_ok`); under this RFC std writes `unfold Self::add_assign_ok(self,
+rhs); unfold <i128 as Add<i128>>::add_ok(self, rhs);` instead, a
+mechanical change to the templates. A scratch search step that moves the
+goal and the facts along each equation, which is how the rewrite is
+built, makes all 228 pass (`claude/search-sealing-wip` 808fc0846, not
+merged; it still mis-types one transport through a proof written inside
+a fact, in `std::logical::get`, to fix in the build). The merged
+compiler (`claude/project-thread-q5jiel`) still sees every body.
 
 ## Motivation
 
@@ -117,7 +123,7 @@ promise, made on the fn, so the reader of a fn learns from its
 declaration alone whether proofs elsewhere may see through it. This is
 stricter than Verus and Creusot, which close a body only outside its
 module (see Prior art). Where a proof needs a body that is not `open` and `unfold!` is
-allowed, the author states the opening once, and search uses it.
+allowed, the author writes `unfold E;` once, and search uses it.
 
 A protocol sometimes needs a proposition nobody can prove by hand.
 std's lifetimes:
@@ -145,7 +151,7 @@ pub open logic fn shown(n: Nat) -> Nat { n + 1 }
 
 logic fn a(n: Nat) -> @(hidden(n) === n + 1) { _ }      // rejected: not open, even here
 logic fn b(n: Nat) -> @(hidden(n) === n + 1) {
-    let o = prove!(hidden(n) === unfold!(hidden(n)));   // stated opening
+    unfold hidden(n);                                   // a rewrite
     _
 }                                                       // accepted
 
@@ -157,7 +163,7 @@ logic fn sum_to(n: Nat) -> Nat { if n === 0 { 0 } else { n + sum_to(n - 1) } }
 
 logic fn d() -> @(sum_to(0) === 0) { _ }                   // rejected: recursive, not open
 logic fn e() -> @(sum_to(0) === 0) {
-    let o = prove!(sum_to(0) === unfold!(sum_to(0)));      // one layer
+    unfold sum_to(0);                                      // one layer
     _
 }                                                          // accepted
 ```
@@ -181,18 +187,35 @@ the same way. This covers every step of the hole search: a known fact,
 writes is checked by the kernel as before. The kernel unfolds every
 definition, so a seen body needs no new kernel step.
 
-A fact `E === unfold!(E)` in scope, or the statement `unfold E;` that
-writes it (S5), is a *stated opening* of `E`
-(`logic.search.opened`). Search may replace `E` by its one-layer
-unfolding wherever `E` occurs in the goal or the facts. Only that
-application opens: `f(b)` stays closed beside a stated `f(a)`, and an
-occurrence the replacement itself produces is not replaced again, so a
-recursive fn opens one layer per stated opening. A stated opening opens
-nothing new: writing `unfold!(E)` already needed the access rules of
-RFC 0008 and RFC 0046. Today search treats such a fact only as an
-equation to match whole, so `add_assign_ok(a, b) ==> add_ok(a, b)` fails
-even with both openings stated; under this rule it is proved by
-replacing both sides.
+The statement `unfold E;` is exactly `rewrite E => unfold!(E);`
+(`logic.rewrite.unfold`), its proof found by reflexivity, so it needs
+what that `unfold!` needs (RFC 0008, RFC 0046). Chapter 5's rewrite
+already does what is wanted: from the statement to the end of the
+block, every comparison (facts in scope, later facts, the goal, a proof
+passed where another proposition is expected) replaces `E` by its
+unfolding (`logic.rewrite.compare`). `E` is one term matched up to
+evaluation, not a pattern, so `f(b)` stays closed beside `unfold f(a);`
+unless `b` evaluates to `a`. Rewrites apply in the order written, so
+unfolding goes outside in:
+
+```
+logic fn f() -> @(sum_to(2) === 3) {
+    unfold sum_to(2);   // sum_to(2 - 1) is sum_to(1) before the next rewrite
+    unfold sum_to(1);
+    unfold sum_to(0);
+    _
+}
+```
+
+Written the other way round (`unfold sum_to(0);` first), `sum_to(0)` is
+produced only by a later rewrite and stays closed. One change to
+`logic.rewrite.compare` makes the outside-in order work: the result is
+evaluated after each rewrite, not only after the last, so `sum_to(2 -
+1)` is `sum_to(1)` when the next rewrite looks. This helps any sequence
+of rewrites.
+
+An equation `prove!(E === unfold!(E))` stays an ordinary equality and
+opens nothing (`logic.eq.use`, `logic.unfold.scope`).
 
 Elsewhere nothing changes from RFC 0046: an application is opened only
 by a written `unfold!`, where the access rules allow one.
@@ -306,14 +329,16 @@ Proposed rules are in `spec/63-proposed-search-visible-bodies.md`.
 
 | Rule | Examples |
 |---|---|
-| `logic.fn.recursive` | `litmus/search-visible/recursive-sealed-at-home.reject.prvb`, `litmus/search-visible/recursive-by-unfold.accept.prvb`, `litmus/search-visible/calls-recursive.accept.prvb` |
+| `logic.fn.recursive` | `litmus/search-visible/recursive-sealed-at-home.reject.prvb`, `litmus-packages/search-visible/recursive-by-unfold.accept.json`, `litmus-packages/search-visible/calls-recursive.accept.json` |
 | `logic.search.bodies` | `litmus/search-visible/module-helper-sealed.reject.prvb`, `litmus-packages/search-visible/other-module-sealed.reject.json`, `litmus/search-visible/impl-member-from-free-fn.reject.prvb`, `litmus-packages/search-visible/open-other-module.accept.json` |
-| `logic.search.opened` | `litmus/search-visible/stated-opening-explicit-proof.accept.prvb`, `litmus/search-visible/stated-opening-reversed.accept.prvb`, `litmus/search-visible/stated-opening-from-lemma.reject.prvb`, `litmus/search-visible/stated-opening-parameter.reject.prvb`, `litmus/search-visible/stated-opening-block-result.reject.prvb`, `litmus/search-visible/stated-opening-let-alias.accept.prvb`, `litmus/search-visible/stated-opening-equal-args.reject.prvb`, `litmus/search-visible/stated-opening-repeated.reject.prvb`, `litmus/search-visible/stated-opening-each-layer.accept.prvb`, `litmus/search-visible/stated-opening.accept.prvb`, `litmus-packages/search-visible/unfold-statement.accept.json`, `litmus/search-visible/stated-opening-one-application.reject.prvb`, `litmus/search-visible/linear-stated-opening.accept.prvb`, `litmus/search-visible/calls-recursive.accept.prvb`, `litmus/search-visible/recursive-by-unfold.accept.prvb`, `litmus-packages/logical-unfolding/equation-opens-application.accept.json` |
+| `logic.rewrite.unfold` | `litmus-packages/search-visible/unfold-statement.accept.json`, `litmus-packages/search-visible/unfold-explicit-proof.accept.json`, `litmus/search-visible/unfold-equation-no-effect.reject.prvb`, `litmus-packages/search-visible/unfold-one-application.reject.json`, `litmus-packages/search-visible/unfold-block-scope.reject.json`, `litmus-packages/search-visible/unfold-equal-args.reject.json`, `litmus-packages/search-visible/unfold-let-alias.accept.json`, `litmus-packages/search-visible/unfold-each-layer.accept.json`, `litmus-packages/search-visible/unfold-order.reject.json`, `litmus-packages/search-visible/unfold-repeated.reject.json`, `litmus-packages/search-visible/linear-unfold.accept.json`, `litmus-packages/search-visible/calls-recursive.accept.json`, `litmus-packages/search-visible/recursive-by-unfold.accept.json` |
 | `logic.fn.open` | `litmus-packages/search-visible/open-other-module.accept.json`, `litmus-packages/search-visible/open-member-other-module.accept.json`, `litmus-packages/search-visible/open-other-package.accept.json`, `litmus-packages/search-visible/open-recursive.reject.json`, `litmus-packages/search-visible/open-no-body.reject.json`, `litmus-packages/search-visible/open-trait-member.accept.json`, `litmus-packages/search-visible/open-impl-not-in-trait.reject.json`, `litmus-packages/search-visible/open-impl-missing.reject.json`, `litmus-packages/search-visible/open-trait-generic.reject.json`, `litmus-packages/search-visible/open-default-inherited.accept.json` |
 | `logic.fn.open.privacy` | `litmus-packages/search-visible/open-body-private.reject.json`, `litmus-packages/search-visible/open-body-public.accept.json` |
 | `logic.prop.opaque` | `litmus/search-visible/prop-opaque-passed.accept.prvb`, `litmus/search-visible/prop-opaque-match.reject.prvb`, `litmus/search-visible/prop-opaque-search.reject.prvb`, `litmus/search-visible/prop-opaque-unfold.reject.prvb`, `litmus/search-visible/prop-opaque-arguments.reject.prvb`, `litmus/search-visible/prop-opaque-distinct.reject.prvb` |
 
-Revised, in chapter 63's revisions section: `logic.fn.opaque`,
+Revised, in chapter 63's revisions section: `gen.trait.default.contract`,
+`logic.rewrite.compare` (examples `unfold-each-layer.accept`,
+`unfold-order.reject`), `logic.hole.linear.facts`, `logic.fn.opaque`,
 `logic.hole`, `logic.hole.fact`, `logic.hole.linear`,
 `logic.hole.linear.never`, `logic.unfold.defaults`, `logic.unfold.helpers`, `logic.unfold.lookup`,
 `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.checked`,
@@ -324,47 +349,45 @@ examples are the ones above and the changed ones below.
 
 ### Expectation changes
 
-One. `litmus-packages/logical-unfolding/equation-no-effect.reject.json`
-(RFC 0008) asked whether obtaining an unused equation leaves the call
-opaque, and expected yes. Its body was exactly a stated opening before
-a hole, `let h = prove!(p(n) === unfold!(p(n))); _`, which this RFC
-makes open `p(n)`. Its source now obtains the equation in an inner
-block, so the equation is out of scope at the hole and the call stays
-closed, which is the point it still tests. The original source is now
-`litmus-packages/logical-unfolding/equation-opens-application.accept.json`.
+None. The earlier draft changed RFC 0008's
+`litmus-packages/logical-unfolding/equation-no-effect.reject.json`
+(an unused equation opens nothing), since a stated opening would have
+opened its call; with `unfold E;` as a rewrite it keeps its outcome and
+its source.
 
-The other decided examples that leave a helper closed in its own module
+The decided examples that leave a helper closed in its own module
 (`litmus/unfold-term/no-silent-open.reject.prvb`,
 `litmus-packages/logical-unfolding/free-helper-stays-opaque.reject.json`
 and the rest of chapter 22's examples) keep their outcome: a helper that
-is not `open` stays closed there. Those that state an opening and still
-fail (`litmus-packages/logical-unfolding/different-application.reject.json`,
-`nested-one-layer.reject.json`, `same-constructor-distinct-applications.reject.json`,
-`wrapper-keeps-default-opaque.reject.json`) fail because the goal needs
-another application or a second layer, which a stated opening does not
-give (`logic.search.opened`). In `opening-does-not-escape.reject.json`
-the opening is not in scope at the hole.
+is not `open` stays closed there, and an equation opens nothing.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
 | Types and interfaces | `open` is part of a logic fn's interface. Its body joins the fingerprint, like a signature that writes `unfold!` (`logic.unfold.dependencies`). |
-| Contracts, logic and proofs | Holes prove more goals: `open` bodies, and applications with a stated opening, are opened. Everything else stays closed, as the merged design says. The kernel is unchanged. |
+| Contracts, logic and proofs | Holes prove more goals: `open` bodies, and applications named by `unfold E;`, are opened. Everything else stays closed, as the merged design says. The kernel is unchanged. |
 | Ownership and permissions | None. A permission step cannot be `open`. |
 | Erasure and runtime behavior | None: `open` and opaque propositions erase. |
 | Modules, compilation and caching | A body seen by search is a recorded body dependency, as an explicit `unfold!` is (`logic.unfold.dependencies`). Fewer bodies in reach means fewer proofs re-checked after an edit. In a `spec mod` (RFC 0051), an `open` fn is a complete item written with its body, and that body resolves no name to the implementation (revised `mod.spec.items`, `mod.spec.final`). Chapter 51 already calls an item without its body an "open item", the reverse of `open logic fn`; chapter 51's prose term should be renamed (for example "body-less item") when this is accepted. |
 | C interoperability | None. |
-| Diagnostics | P0255 (misplaced `open`), P0258 (`open` differs between a trait's member and an implementation's), P0256 (match on an opaque proposition), P0257 (an `open` body naming a less visible declaration), P0250 (`unfold!` of an opaque proposition). A failed hole whose goal mentions a closed body names the fn and why (not `open`, or recursive) and suggests a stated opening or `open` (revised `logic.unfold.diagnostic`). |
+| Diagnostics | P0255 (misplaced `open`), P0258 (`open` differs between a trait's member and an implementation's), P0256 (match on an opaque proposition), P0257 (an `open` body naming a less visible declaration), P0250 (`unfold!` of an opaque proposition). A failed hole whose goal mentions a closed body names the fn and why (not `open`, or recursive) and suggests `unfold E;` or a lemma, never `open` (revised `logic.unfold.diagnostic`). |
 | Trust model and Lean model | No new trust. The opaque proposition's `True` value is an existing kernel form. Lean's reference model of holes is untouched: it checks the proof elaboration writes. |
-| Compile time | Search tries one more step (replacing an application by a seen body or a stated opening). The sealed set (closed fns) is one set for the program, not one per module; stated openings are local, so a cached comparison result is keyed by the openings in force where they bear on it. Unfolding shares terms and runs on demand, under a provisional cap of 64 unfoldings or 4096 nodes per goal, since nested `open` bodies that duplicate arguments can grow exponentially. The merged compiler sees every body, so far fewer bodies are unfolded. |
+| Compile time | Search tries one more step (replacing an application by a seen body), and the active rewrites, `unfold E;` among them, apply as chapter 5 already says. The sealed set (closed fns) is one set for the program, not one per module; rewrites are local, so a cached comparison result is keyed by the rewrites in force where they bear on it. Unfolding shares terms and runs on demand, under a provisional cap of 64 unfoldings or 4096 nodes per goal, since nested `open` bodies that duplicate arguments can grow exponentially. The merged compiler sees every body, so far fewer bodies are unfolded. |
 
 ## Alternatives
 
-- **Seal every logic fn, with no stated openings (the build before
+- **Seal every logic fn, with no local opening (the build before
   this RFC).** 546 std declarations stop being covered. Every helper
-  needs `unfold!` at each use, and a stated `unfold!` equation helps
-  only where the goal matches it whole.
+  needs `unfold!` at each use, and an `unfold!` equation helps only
+  where the goal matches it whole.
+- **Stated openings** (the draft before 10:00Z): an equation
+  `E === unfold!(E)` written in the declaration opens `E` for search.
+  It needed rules on which equations count (lexical authority, reversed
+  sides, lemmas, parameters, inner blocks), and gave an equation side
+  effects that RFC 0046 says it has none of. `unfold E;` as a rewrite
+  does the same work with an existing mechanism. Its one loss is order:
+  rewrites apply as written, so unfolding goes outside in.
 - **Seal only recursive fns.** 0 std declarations break, but nothing
   hides a helper's body from the rest of the program. The owner rejected
   it on 2026-12-12.
@@ -382,10 +405,9 @@ the opening is not in scope at the hole.
   ergonomic to prove against, and an attribute-like per-impl choice
   would let an implementation change its signature. The owner chose the
   trait (08:58Z).
-- **Stated openings as general rewriting** (search rewrites with any
-  equation fact in scope). More general, but every equation becomes a
-  rewrite to try, with no bound on the steps. A stated opening is a
-  rewrite of one application, one layer.
+- **Search rewrites with any equation fact in scope.** More general,
+  but every equation becomes a rewrite to try, with no bound on the
+  steps. `unfold E;` is one rewrite the author writes.
 - **A knob with levels** (`open(crate)`, Creusot style). `pub(..)`
   already says how far a name reaches, and the body goes with it.
 - **An attribute `#[open]`**, a declaration kind `logic abbrev` (Lean's
@@ -418,8 +440,8 @@ the opening is not in scope at the hole.
 Ours is stricter than Verus and Creusot by default: a body is closed in
 its declaring module too, as Verus's `#[verifier::opaque]` makes it,
 and `open` is the only widening. It differs in that recursive fns are never seen by search (no
-fuel), the knob has no levels, and a stated `unfold!` equation plays
-the part of Verus's `reveal`, for one application.
+fuel), the knob has no levels, and `unfold E;` plays the part of
+Verus's `reveal`, for one application.
 
 ## Unresolved questions
 
@@ -427,15 +449,16 @@ In `issues/logic-body-visibility.md`:
 
 None of S3, S4 and S5 is open: the owner decided all three on
 2026-12-12 (see Summary). Examples that depend on S3:
-`open-body-private.reject`; on S4: `stated-opening-explicit-proof.accept`;
-on S5: `litmus-packages/search-visible/unfold-statement.accept.json`.
+`open-body-private.reject`; on S4: `unfold-explicit-proof.accept`;
+on S5: `unfold-statement.accept`.
 
-Before acceptance, the expectation that stated openings recover std's
-228 compound-assignment declarations should be measured; it needs
-stated openings built in search, after the current store freeze.
+Measured before acceptance (scratch, see Summary): with `std::logical`
+left open and the 228 compound-assignment declarations proving through
+their two unfoldings, all 228 pass.
 
 **Build sequence**, after acceptance: parser and resolution of `open`
-and the `unfold E;` statement (agent 1); `logic.fn.recursive`, the `open` test and stated openings
-in elaboration's search; `open` on std's `std::logical` vocabulary; opaque `prop` in elab
+and the `unfold E;` statement (agent 1); `logic.fn.recursive`, the `open` test, `rewrite`
+(with evaluation between rewrites) in elaboration's search; `open` on std's `std::logical` vocabulary
+and `unfold` statements in std's templates; opaque `prop` in elab
 and Core; then the litmus examples, std coverage and compile time
 measured against the current build. None of the examples above has run.
