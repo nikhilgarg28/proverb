@@ -47,7 +47,7 @@ permissions a permission. Nothing has run.
 
 ## Motivation
 
-A scope's exit consumes a permission (`ops.using.token`). With the
+A scope's exit consumes a permission (`ops.using.deed`). With the
 statement form, where that happens is the end of whatever block the
 statement sits in, which a reader must find. Requiring a body puts the
 exit at a closing brace the reader can see. The cost is nesting, which a
@@ -189,7 +189,7 @@ inside is a pair of references.
 | `ops.using.head` | `litmus-packages/ops-using/two-scopes.accept.json`, `litmus-packages/ops-using/no-binding.accept.json`, `litmus-packages/ops-using/skip-binding.accept.json`, `litmus-packages/ops-using/pattern-arity.reject.json`, `litmus-packages/ops-using/overlapping-head.reject.json`, `litmus-packages/ops-using/nested-head.reject.json`, `litmus-packages/ops-using/tuple-with-non-scope.reject.json` |
 | `ops.using.key` | `litmus-packages/ops-using/key-named.accept.json`, `litmus-packages/ops-using/tuple-keys-named.accept.json`, `litmus-packages/ops-using/key-escapes.reject.json`, `litmus-packages/ops-using/key-shape.reject.json` |
 | `ops.using.only` | `litmus-packages/ops-using/helper-borrows-token.accept.json`, `litmus-packages/ops-using/enter-called.reject.json` |
-| `ops.using.token` | `litmus-packages/ops-using/helper-borrows-token.accept.json`, `litmus-packages/ops-using/token-ended.reject.json`, `litmus-packages/ops-using/component-token-ended.reject.json` |
+| `ops.using.deed` | `litmus-packages/ops-using/helper-borrows-token.accept.json`, `litmus-packages/ops-using/token-ended.reject.json`, `litmus-packages/ops-using/component-token-ended.reject.json` |
 | `ops.using.order` | `litmus-packages/ops-using/two-scopes.accept.json`, `litmus-packages/ops-using/exit-order.accept.json` |
 | `gen.scope.tuple` | `litmus-packages/ops-using/tuple-variable.accept.json`, `litmus-packages/ops-using/generic-scope-tuple.accept.json`, `litmus-packages/ops-using/unit-head.reject.json` |
 | `core.check.enter.tuple` | `litmus-packages/ops-using/generic-scope-tuple.accept.json`, `litmus-packages/ops-using/component-token-ended.reject.json` |
