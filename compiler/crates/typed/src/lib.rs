@@ -217,6 +217,11 @@ pub struct FnDecl {
     /// its body yields a place. `val` for every other function.
     #[serde(default = "Mode::val", skip_serializing_if = "Mode::is_val")]
     pub ret_mode: Mode,
+    /// The mode of each component of a result that is a tuple of places,
+    /// `-> (&mut A, &mut B)` (`fn.accessor.one`); `ret` is the tuple of
+    /// their types. Empty for any other result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ret_places: Vec<Mode>,
     /// The name of the result in `gives`, `-> (r: T)`.
     pub result: Option<LocalId>,
     /// The names of the result's parts, `-> (q: u32, rem: u32)`: the
@@ -1138,6 +1143,7 @@ mod tests {
                 needs: vec![],
                 ret: unit,
                 ret_mode: Mode::Val,
+                ret_places: Vec::new(),
                 result: None,
                 result_parts: Vec::new(),
                 logical_results: Vec::new(),

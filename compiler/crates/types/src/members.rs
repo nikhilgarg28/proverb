@@ -205,6 +205,13 @@ impl Member<'_, '_> {
             );
             return self.report(codes::WRONG_MODE, message, at, "declared here");
         }
+        if own.ret_places != declared.ret_places {
+            let message = format!(
+                "`{}` returns its places in other modes than in `{}`",
+                own.name, self.trait_name
+            );
+            return self.report(codes::WRONG_MODE, message, at, "declared here");
+        }
         if !self.same(own.ret, declared.ret, &args) {
             let expected = self.show_declared(declared.ret, &args);
             let message = format!(

@@ -1596,7 +1596,17 @@ def tupleMainBody (f : String) (arg : Arg KTm KTy) (out : String) : S :=
           (.assign (loc "r") (.call { callee := .fn f } [arg] [] ["h"] [])
             (.ret (.copy (loc out)) [.term (v "h")]))))))
 
+/-- `fn split(t: &mut (bool, bool)) -> (&mut bool, &mut bool)`: an accessor
+that yields a tuple of places (`fn.accessor.one`), here `(t.0, t.<j>)`. -/
+def splitSig : Sig :=
+  { params := [("t", .mut, boolPair)], ret := .places [(true, .bool), (true, .bool)] }
+def splitBody (j : String) : S :=
+  .retPlaces [.field (loc "t") "0", .field (loc "t") j] []
+
 def tupleCases : List Case := [
+  ⟨"an accessor yields two apart places of a tuple", splitSig, splitBody "1", "ok"⟩,
+  ⟨"an accessor yields one exclusive place twice", splitSig, splitBody "0",
+    "core.check.accessor-def"⟩,
   ⟨"a tuple of places lent by &mut, each part written back",
     tupleMainSig (v "y"), tupleMainBody "order" (.muts [loc "a", loc "b"]) "a", "ok"⟩,
   ⟨"the second part does not hold the first's new value",
