@@ -2026,6 +2026,15 @@ impl Types<'_> {
                 }
                 self.construct(e, ctor, values)
             }
+            // a tuple in logic is a value of its model, the positional
+            // record `()` of its components (`Kernel::model_of_ty`)
+            K::Tuple(es) if !es.is_empty() => {
+                let c::TmTree::ShapeTy { s: shape } = self.logical_type(e.node, e.ty)? else {
+                    return unsupported(e.node, "this logical form");
+                };
+                let values = es.iter().map(|v| self.term(v, s)).collect::<R<Vec<_>>>()?;
+                Ok(c::TmTree::Record { s: shape, values })
+            }
             K::Variant { variant, fields } => {
                 let values = fields
                     .iter()
@@ -2350,8 +2359,10 @@ impl Types<'_> {
                 },
                 at,
             ),
+            // `()` is its own model, as `bool` is (`Kernel::model_of_ty`)
+            t::Ty::Tuple(ts) if ts.is_empty() => at,
             // a tuple's model is its components' (`Kernel::model_of_ty`)
-            t::Ty::Tuple(ts) if !ts.is_empty() => c::TmTree::Model {
+            t::Ty::Tuple(_) => c::TmTree::Model {
                 t: Box::new(at),
                 r: Box::new(self.model_type(node, ty)?),
             },

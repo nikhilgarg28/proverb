@@ -1897,8 +1897,16 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let _ ← expr parts[0]! none
     return .unknown
   | "RangeExpr" =>
-    for p in parts do let _ ← expr p (some .unknown)
-    return .unknown
+    -- `a..b` is std's `Range { start: a, end: b }`, its ends of one type (`ops.range`)
+    match (← read).w.lang.get? "range", parts.toList, f.has n "DotDotEq" with
+    | some range, [a, b], false =>
+      let t ← fresh
+      let _ ← expr a (some t)
+      let _ ← expr b (some t)
+      return .adt range [t]
+    | _, _, _ =>
+      for p in parts do let _ ← expr p (some .unknown)
+      return .unknown
   | "QuantExpr" =>
     logical do
       if let some ps := f.child n "Params" then
@@ -2708,7 +2716,8 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | .any .. | .hidden .. | .hiddenValue _ | .trait .. | .equal .. | .bound .. => return false
   -- function pointers are not compared (`fn.pointer.limits`)
   | .fnPtr .. | .lent .. => return false
-  | .tuple ts => ts.allM (hasComparison · names)
+  -- std ships tuple comparisons for `()` and 1 to 12 components only (gen.std.tuple-impl).
+  | .tuple ts => if ts.length > 12 then return false else ts.allM (hasComparison · names)
   | .array elem _ | .slice elem => hasComparison elem names
   | .adt k args =>
     if standardComparisonAggregate (← read).w k then args.allM (hasComparison · names)

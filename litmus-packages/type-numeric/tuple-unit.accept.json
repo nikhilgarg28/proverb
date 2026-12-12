@@ -1,0 +1,13 @@
+{
+  "question": "Does a Result of unit compare?",
+  "spec": [
+    "gen.std.tuple-impl",
+    "gen.std.equality"
+  ],
+  "rfc": "0064",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "fn f(a: &Result<(), u32>, b: &Result<(), u32>) -> bool { a == b }\n"
+  }
+}

@@ -842,6 +842,13 @@ impl World {
         self.module(root).children.get(name).copied()
     }
 
+    /// The item `std::<module>` declares as `name`, if the standard
+    /// library is loaded and declares it.
+    pub fn std_item(&self, module: &str, name: &str) -> Option<ItemId> {
+        let m = self.std_module(module)?;
+        self.module(m).names.get(name)?.first().copied()
+    }
+
     /// Whether an item is the one `std::<module>` declares as `name`.
     pub fn is_std_item(&self, id: ItemId, module: &str, name: &str) -> bool {
         let item = self.item(id);

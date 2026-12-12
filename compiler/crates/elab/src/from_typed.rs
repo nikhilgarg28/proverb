@@ -1149,10 +1149,28 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if s.indices.iter().any(|i| !i.opaque) {
                 return unsupported(d.node, "a struct with indices");
             }
+            // A proof field's proposition reads its sibling fields: each
+            // a local of the declaration, after the indices, named as the
+            // field and standing for its snapshot (`core.check.unpack`).
+            let names: Vec<String> = s.locals.iter().map(|l| l.name.clone()).collect();
+            let local = |i: usize| t::LocalId(i as u32);
+            let indices: Vec<t::LocalId> =
+                (0..s.indices.len().min(names.len())).map(local).collect();
+            let siblings: Vec<t::LocalId> = (indices.len()..names.len()).map(local).collect();
             let fields = s
                 .fields
                 .iter()
-                .map(|f| Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?)))
+                .map(|f| {
+                    if !matches!(tys.d.ty(f.ty), t::Ty::Proof(_)) {
+                        return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
+                    }
+                    let mut scope = logic::Scope::new(&indices, &siblings, &names);
+                    let (entry, perm) = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    if perm {
+                        return unsupported(d.node, "a permission field");
+                    }
+                    Ok((f.name.clone(), c::Ty::Logical { ty: entry.core(st) }))
+                })
                 .collect::<R<Vec<_>>>()?;
             let model = env.models.get(&name).map(|m| m.name.clone());
             Ok(Elaborated::Struct(c::StructDecl {
@@ -5126,6 +5144,12 @@ impl<'a> Body<'a> {
         {
             return self.if_matches(scrutinee, pat, guard.as_deref(), then, els, name, dest);
         }
+        if name.is_none()
+            && let Some(split) = short_circuit(cond, then, els)
+        {
+            let (first, then, els) = split;
+            return self.if_(first, &then, els.as_ref(), None, dest);
+        }
         let o = self.operand(cond)?;
         if self.ended() {
             return Ok(());
@@ -7966,4 +7990,72 @@ fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
     }
     go(p, &mut out);
     out
+}
+
+/// `if a && b {T} else {E}` as `if a { if b {T} else {E} } else {E}`, and
+/// `if a || b {T} else {E}` as `if a {T} else { if b {T} else {E} }`, so
+/// each arm is reached by branches that give it the operands' facts
+/// (`logic.facts.flow`) instead of a joined Bool that forgets them. The arm
+/// reached twice is copied, so this applies only when that arm is a
+/// literal, a local or nothing.
+fn short_circuit<'e>(
+    cond: &'e t::Expr,
+    then: &t::Block,
+    els: Option<&t::Expr>,
+) -> Option<(&'e t::Expr, t::Block, Option<t::Expr>)> {
+    let t::ExprKind::If {
+        cond: first,
+        then: inner_then,
+        els: Some(inner_els),
+        name: None,
+    } = &cond.kind
+    else {
+        return None;
+    };
+    let lit = |e: &t::Expr| match &e.kind {
+        t::ExprKind::Lit(t::Lit::Bool(v)) => Some(*v),
+        _ => None,
+    };
+    fn only(b: &t::Block) -> Option<&t::Expr> {
+        match (&b.stmts[..], &b.tail) {
+            ([], Some(e)) => Some(e.as_ref()),
+            _ => None,
+        }
+    }
+    fn plain(e: &t::Expr) -> bool {
+        match &e.kind {
+            t::ExprKind::Lit(_) | t::ExprKind::Local(_) => true,
+            t::ExprKind::Block(b) => b.stmts.is_empty() && b.tail.as_deref().is_none_or(plain),
+            _ => false,
+        }
+    }
+    let nested = |second: &t::Expr| t::Expr {
+        node: cond.node,
+        ty: then.ty,
+        role: t::Role::Runtime,
+        kind: t::ExprKind::If {
+            cond: Box::new(second.clone()),
+            then: then.clone(),
+            els: els.map(|e| Box::new(e.clone())),
+            name: None,
+        },
+    };
+    let second = only(inner_then)?;
+    if lit(inner_els) == Some(false) && els.is_none_or(plain) {
+        // `a && b`
+        let e = nested(second);
+        let block = t::Block {
+            node: then.node,
+            ty: then.ty,
+            stmts: vec![],
+            tail: Some(Box::new(e)),
+        };
+        return Some((first, block, els.cloned()));
+    }
+    if lit(second) == Some(true) && then.stmts.is_empty() && then.tail.as_deref().is_none_or(plain)
+    {
+        // `a || b`
+        return Some((first, then.clone(), Some(nested(inner_els))));
+    }
+    None
 }

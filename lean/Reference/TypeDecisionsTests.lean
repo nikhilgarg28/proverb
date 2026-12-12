@@ -226,13 +226,17 @@ def run : IO Unit := do
         assertThat "only matching standard equality evidence allows equality" (eq == allowed)
         assertThat "equality evidence does not establish ordering" (!ord)
   for t in [Ty.bool, .ptr (.adt "NoEq" []), .array .bool (some 0), .slice .bool,
-      .tuple (List.replicate 24 (.ptr (.adt "NoEq" [])))] do
+      .tuple (List.replicate 12 (.ptr (.adt "NoEq" [])))] do
     assertThat s!"equality on {t.text}" (evalBody (hasEq t))
     assertThat s!"ordering on {t.text}" (evalBody (hasOrd t))
   for t in [Ty.array (.adt "NoEq" []) (some 0), .slice (.adt "NoEq" []),
       .tuple [.bool, .adt "NoEq" []]] do
     assertThat s!"missing equality bound on {t.text}" (!(evalBody (hasEq t)))
     assertThat s!"missing ordering bound on {t.text}" (!(evalBody (hasOrd t)))
+  -- std ships tuple comparisons up to 12 components only (gen.std.tuple-impl).
+  let wide := Ty.tuple (List.replicate 13 .bool)
+  assertThat "no equality past 12 tuple components" (!(evalBody (hasEq wide)))
+  assertThat "no ordering past 12 tuple components" (!(evalBody (hasOrd wide)))
   for (actual, checkComparison) in [("Eq", hasEq), ("PartialEq", hasEq),
       ("Ord", hasOrd), ("PartialOrd", hasOrd)] do
     let (aliased, key) := comparisonWorld actual "Alias"
