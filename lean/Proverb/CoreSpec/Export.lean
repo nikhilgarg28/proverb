@@ -205,17 +205,18 @@ structure Exported where
   statics : List StaticDecl := []
   lang : Lang := {}
   bound : List (String × BoundDecl) := []
+  reserved : List String := []
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
   { inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
-    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, lang := P.lang, bound := P.bound }
+    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, lang := P.lang, bound := P.bound, reserved := P.reserved }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
-    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, lang := E.lang, bound := E.bound }
+    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, lang := E.lang, bound := E.bound, reserved := E.reserved }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the deed rules, the `Charter`
@@ -241,7 +242,8 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     bodies := ← rest "bodies" E.bodies prelude.bodies
     statics := ← rest "statics" E.statics prelude.statics
     lang := E.lang
-    bound := E.bound }
+    bound := E.bound
+    reserved := ← rest "reserved" E.reserved prelude.reserved }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -259,7 +261,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     bodies := prelude.bodies ++ E.bodies
     statics := prelude.statics ++ E.statics
     lang := E.lang
-    bound := E.bound }
+    bound := E.bound
+    reserved := prelude.reserved ++ E.reserved }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/
