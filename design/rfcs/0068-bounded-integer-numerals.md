@@ -1,6 +1,6 @@
 # RFC 0068: Numerals as values of bounded integer types
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/bounded-integer-numerals.md
 - **Supersedes:** none
 
@@ -15,7 +15,8 @@ unsuffixed numeral, or its negation, a value of a bounded integer type
 where one is expected, when its value is in the type's range. That is the
 rule runtime literals already follow (`types.literal.range`). Nothing else
 changes: bounded integer types still have no arithmetic or ordering
-operators.
+operators. Proof search learns that a bounded value equals a numeral
+exactly when its mathematical value does.
 
 The owner chose this on 2026-12-12 (issue B1). Accepting the RFC
 authorizes the revised `types.logical.snapshot.int` and its examples.
@@ -49,59 +50,85 @@ plainest one a user can write. The same holds in logical code:
 ## Design
 
 ```
-logic fn top() -> Snap<u8> { 255 }       // accepted: 255 is in Nat8's range
-logic fn low() -> Snap<i8> { -128 }      // accepted: the negation is checked as -128
-logic fn over() -> Snap<u8> { 256 }      // rejected: P0207, 256 is not a value of Nat8
-logic fn next(a: Snap<u8>) -> Snap<u8> { a + 1 }   // rejected: no `+` on Nat8
+logic fn top() -> Snap<u8> { 255 }          // accepted: 255 is in Nat8's range
+logic fn low() -> Snap<i8> { -128 }         // accepted: the negation is checked as -128
+logic fn over() -> Snap<i8> { -129 }        // rejected: P0207, out of Int8's range
+logic fn below() -> Snap<u8> { -1 }         // rejected: P0206, no `-` on an unsigned type
+logic fn one<T>() -> Snap<T> { 1 }          // rejected: Snap<T> is not a bounded integer type
 
-fn f(p: &mut Point) needs(@(p.x === 1)) {
+fn f(p: &Point) needs(@(p.x === 1)) {
     let before = snap!(p);
-    prove!(before.x === 1);              // accepted: two Nat32 values
-    prove!(before.x == 1);               // the same: `==` on a bounded integer is `===`
+    prove!(1 === before.x);                 // accepted: inference makes `1` a Nat32
+    prove!(snap!(p.x) === 1 + 1);           // rejected: `1 + 1` is a Nat, not a numeral
 }
 ```
 
-The revised rule adds one paragraph to `types.logical.snapshot.int`:
+The revised `types.logical.snapshot.int` adds one paragraph:
 
-- An unsuffixed integer numeral, or its negation, written where a bounded
-  integer type is expected, is a value of that type. "Expected" means the
-  same as for runtime literals: the type of a declared result, of a
-  parameter at a call, or of the other operand of `===` or `==`.
-- Its value must be in the type's range, by `types.literal.range`: the
-  source type checker reports a value outside it.
-- Its meaning is the bounded value built from the numeral and the proof
-  that it is in range. Elaboration supplies that proof by evaluating the
-  numeral comparison; no proof is written and none is searched for.
-- A numeral that nothing expects to be a bounded integer stays a `Nat` or
-  `Int` (`types.logical`), as today.
-- The numeral gives the type no operator. `a + 1` on a bounded integer `a`
-  is still rejected, as `a + b` is.
-
-A suffixed numeral such as `1u32` is not covered. In logical code it
-keeps the type it has today.
+- **Typing.** In logical code an unsuffixed numeral, or the negation of
+  one, has a numeric type that inference fixes from its uses, as an
+  unsuffixed runtime literal does (`types.primitive`). Any use as a
+  bounded integer type gives it that type: a declared result, a parameter,
+  a `let` annotation, a constructor argument, an arm of `if` or `match`, or
+  either side of `===`, `==` or `!=`, in whichever order inference meets
+  them. A numeral that nothing fixes stays a `Nat`, or an `Int` when
+  negated, as today (`types.logical`).
+- **Only numerals.** The numeral itself qualifies, through parentheses.
+  `1 + 1` is a `Nat` sum, and bounded integer types still have no `+`, so
+  `snap!(n) === 1 + 1` is a type mismatch. Bounded integer types gain no
+  operator.
+- **Range.** The value must be in the type's range, by
+  `types.literal.range`. For `Snap<usize>` and `Snap<isize>` that is the
+  selected target's width (`types.target.proofs`), so a build for several
+  targets checks each. The negation of a numeral is not a value of an
+  unsigned bounded type (P0206, as `-1` at `u8` is at run time). `-0` is
+  `0`.
+- **Not covered.** `Snap<T>` for a type parameter `T` is not a bounded
+  integer type, and is not retried once `T` is known. Numeral patterns on a
+  bounded value are not added. A suffixed numeral such as `1u32` keeps the
+  type it has today.
+- **Meaning.** The numeral's value is the bounded value made of the
+  numeral and the proof that it is in range. The bound is a comparison of
+  numerals, which elaboration proves by the kernel's evaluation of numeral
+  comparisons, the trusted native numeral operations that `types.logical`
+  already relies on. In Core a bounded integer is the pair of a `Nat` or
+  `Int` and its range proof (`lean/Proverb/IntegerSnapshot.lean`).
+- **Proving equalities.** `before.x === 1` holds exactly when the
+  mathematical value of `before.x` is `1`. Proof search knows that as a
+  built-in fact (`logic.hole`): it reduces an equality between a bounded
+  value and a numeral to one between its mathematical value and the
+  numeral, which the arithmetic procedure over `Nat` and `Int` then
+  handles. That is what makes the motivating program provable from
+  `needs(@(p.x === 1))`, whose `p.x` is the field's model, the same
+  mathematical value. The fact follows from the pair's extensionality and
+  proof irrelevance, so nothing new is trusted. In line with the owner's
+  standing direction, this knowledge goes in search, not in elaboration.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `types.logical.snapshot.int` | `litmus/types-logical/snapshot-numeral.accept.prvb`, `litmus/types-logical/snapshot-numeral-range.reject.prvb`, `litmus/types-logical/snapshot-numeral-no-arithmetic.reject.prvb` |
+| `types.logical.snapshot.int` | `litmus/types-logical/snapshot-numeral-limits.accept.prvb`, `litmus/types-logical/snapshot-numeral-field.accept.prvb`, `litmus/types-logical/snapshot-numeral-inferred.accept.prvb`, `litmus/types-logical/snapshot-numeral-range.reject.prvb`, `litmus/types-logical/snapshot-numeral-sum.reject.prvb`, `litmus/types-logical/snapshot-numeral-unsigned-negation.reject.prvb`, `litmus/types-logical/snapshot-numeral-generic.reject.prvb` |
 
+`types.literal.range`, `types.target.proofs` and `logic.eq.equiv` (on the
+bounded integers `==` is `===`, `!=` its negation) are cited, not changed.
 `litmus/values-element/fact-about-old-version-kept.accept.prvb` (which cites
 other rules) is not changed. Under the current text it is ill-typed; under
-this RFC it is well-typed as written.
+this RFC it is well-typed and provable as written.
+`diagnostics/P0207.md` gains the bounded-integer case.
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Bounded integer types gain numeral values where expected; no new operators, no change to `Nat`/`Int` numerals elsewhere |
-| Contracts, logic and proofs | A numeral at a bounded type carries its range proof, made by evaluation; proof search is not involved |
+| Types and interfaces | Bounded integer types gain numeral values wherever inference fixes them; no new operators; numerals nothing fixes are `Nat`/`Int` as today |
+| Contracts, logic and proofs | A numeral at a bounded type carries its range proof, made by evaluating a numeral comparison; proof search gains the fact that a bounded value equals a numeral exactly when its mathematical value does; `==` and `!=` follow `logic.eq.equiv` |
 | Ownership and permissions | None |
 | Erasure and runtime behavior | None: bounded integer values are logical |
-| Modules, compilation and caching | None |
+| Modules, compilation and caching | A numeral at `Snap<usize>` or `Snap<isize>` is checked at each selected target's width (`types.target.proofs`) |
 | C interoperability | None |
-| Diagnostics | An out-of-range numeral at a bounded type reports P0207, as for runtime literals |
-| Trust model and Lean model | The Lean type reference gains the same typing; the kernel checks the constructed value as any term, so nothing new is trusted |
+| Diagnostics | An out-of-range numeral at a bounded type reports P0207; a negated numeral at an unsigned one reports P0206; both as for runtime literals |
+| Trust model and Lean model | The Lean type reference gains the same typing; the range proof uses the kernel's existing native numeral evaluation, and the search fact is proved from pair extensionality, so nothing new is trusted |
 
 ## Alternatives
 
@@ -127,7 +154,9 @@ rule fixed by the language instead of an instance.
 
 ## Unresolved questions
 
-None for the owner beyond accepting the RFC and confirming B2 (a).
+B2 (whether bounded integer types also gain comparison operators) is
+open; the recommendation is no, and this RFC does not depend on it.
+Otherwise only acceptance.
 
 Implementation sequence (build PRs, after acceptance):
 
@@ -137,4 +166,6 @@ Implementation sequence (build PRs, after acceptance):
    disagreements. `snap!` in a run-time body becomes typed.
 3. Typed trees and elaboration: such a numeral lowers to the bounded value
    built from it and its range proof.
-4. The examples above run; litmus marks and recordings are re-blessed.
+4. Proof search: the built-in fact relating a bounded value's equality
+   with a numeral to its mathematical value.
+5. The examples above run; litmus marks and recordings are re-blessed.

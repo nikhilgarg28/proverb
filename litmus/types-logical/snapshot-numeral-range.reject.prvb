@@ -2,4 +2,4 @@
 //~ spec: types.logical.snapshot.int
 //~ rfc: 0068
 
-logic fn over() -> Snap<u8> { 256 } //~ error[P0207]: is not a value of
+logic fn over() -> Snap<i8> { -129 } //~ error[P0207]: is not a value of
