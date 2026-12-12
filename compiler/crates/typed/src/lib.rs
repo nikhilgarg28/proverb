@@ -223,6 +223,11 @@ pub struct FnDecl {
     /// result is the tuple of them, and `gives` may name each one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub result_parts: Vec<LocalId>,
+    /// A trusted std fn's opaque logical results (`-> (key: Lifetime,
+    /// reference: Ref<key, T>)`): binders the result's types and `gives`
+    /// name, not parts of the result, each a local at its type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logical_results: Vec<LocalId>,
     pub gives: Vec<Give>,
     /// A logic fn's measure, `#[decreases(e)]` (`logic.fn.total`): a
     /// `Nat` or `Int` over its parameters that each recursive call makes
@@ -1086,6 +1091,7 @@ mod tests {
                 ret_mode: Mode::Val,
                 result: None,
                 result_parts: Vec::new(),
+                logical_results: Vec::new(),
                 gives: vec![],
                 decreases: None,
                 attrs: FnAttrs::default(),
