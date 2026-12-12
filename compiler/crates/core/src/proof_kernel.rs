@@ -1697,10 +1697,13 @@ impl CheckedLogicEnv {
     /// Reserve the admitted inductive types `names` to the prelude: their
     /// constructors and recursor may not be named in what is checked or
     /// admitted from now on (`core.check.bound`).
-    pub fn reserve(&mut self, names: &[String]) {
-        Arc::make_mut(&mut self.reserved).extend(names.iter().cloned());
-        self.kernel.reserved.extend(names.iter().cloned());
+    pub fn reserve<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
+        for name in names {
+            Arc::make_mut(&mut self.reserved).push(name.clone());
+            self.kernel.reserved.insert(name.clone());
+        }
     }
+
     /// A copy of this environment to extend on its own: its declarations,
     /// tables and caches, with no store of its own. An environment
     /// admitted once (a library's) is forked by each use, which admits its

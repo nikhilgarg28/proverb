@@ -399,7 +399,21 @@ impl<'a> Emit<'a> {
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr if self.applies_function(n) => self.apply_function(n)?,
-            K::ClosureExpr => self.lambda(n)?,
+            K::ClosureExpr => {
+                let kind = self.lambda(n)?;
+                // a proof of a `forall` or an implication: which one,
+                // elaboration reads from where it stands
+                if self.is_proof(n) {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
             K::MethodCall if self.builtin_len(n).is_some() => {
                 let recv = self.builtin_len(n).expect("checked above");
                 t::ExprKind::Len {
@@ -455,6 +469,14 @@ impl<'a> Emit<'a> {
             .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
     }
 
+    /// Whether the typer typed `n` a proof.
+    fn is_proof(&self, n: Node<'a>) -> bool {
+        self.body
+            .exprs
+            .get(&n.index())
+            .is_some_and(|&ty| self.view.kind(ty) == Kind::Proof)
+    }
+
     /// Whether `n` applies a term of a logical function type.
     fn applies_function(&self, n: Node<'a>) -> bool {
         n.children()
@@ -500,7 +522,14 @@ impl<'a> Emit<'a> {
             let Some(local) = self.body.locals.get(&name.index()).copied() else {
                 return unsupported(name, "a binding this stage did not type");
             };
-            let ty = self.ty(name, local.ty)?;
+            // a hypothesis: its proposition is the binder's it stands for
+            let ty = if self.view.kind(local.ty) == Kind::Proof {
+                self.proof_from_callee(name)
+            } else if matches!(self.view.kind(local.ty), Kind::Var(_)) && self.is_proof(n) {
+                return unsupported(name, "a parameter of a proof by closure that nothing types");
+            } else {
+                self.ty(name, local.ty)?
+            };
             params.push((self.declare(name, name.text(self.text), ty, false), ty));
         }
         let Some(body) = n
@@ -596,24 +625,37 @@ impl<'a> Emit<'a> {
     }
 
     /// `prove!(P)` and `assume!(P)`: a proof of `P`, its type `@(P)`.
-    /// The proof `prove!` stands for is found later, as for `_`.
+    /// The proof `prove!` stands for is found later, as for `_`, unless
+    /// `by e` gives it.
     pub(super) fn prove(&mut self, n: Node<'a>) -> R<t::Expr> {
         let mut parts = n.children().filter(|c| !c.is_token());
         let Some(p) = parts.next() else {
             return unsupported(n, "a proof form with no proposition");
         };
-        if let Some(by) = parts.next()
-            && by.kind() != K::Hole
+        let by = parts.next().filter(|by| by.kind() != K::Hole);
+        if let Some(by) = by
+            && by.kind() == K::ComputeProof
         {
-            return unsupported(by, "a proof given to `prove!`");
+            return unsupported(by, "a named proof procedure");
         }
         let was = std::mem::replace(&mut self.logic, true);
         let prop = self.prop(p);
+        let proof = by.map(|by| self.term(by));
         self.logic = was;
         let prop = prop?;
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(prop.clone());
         let ty = self.intern(t::Ty::Proof(id));
+        // `prove!(P) by e`: `e` is the proof, at `P`; nothing is searched
+        // (`logic.prove`), and Core checks that `e` proves `P`.
+        if let Some(proof) = proof {
+            let mut proof = proof?;
+            if proof.role != t::Role::Proof {
+                return unsupported(n, "a proof after `by` that is not a proof");
+            }
+            proof.ty = ty;
+            return Ok(proof);
+        }
         let kind = match n.kind() {
             K::ProveExpr => t::ExprKind::Prove(Box::new(prop)),
             _ => t::ExprKind::Assume(Box::new(prop)),

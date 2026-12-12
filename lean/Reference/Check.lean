@@ -1960,12 +1960,28 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   -- `|x: A, ..| e` in logic: a function of the logic, typed
   -- `A -> .. -> B`; what is expected gives the types not written
   -- (`logic.fn.closure`). A closure where a proof is expected proves a
-  -- `forall`: not yet.
+  -- `forall` or an implication, one parameter per binder
+  -- (`logic.prop.forall`): the logical checker finds which proposition;
+  -- a parameter not written with its type takes the one its uses give.
   | "ClosureExpr" =>
     let isProof ← match exp with
       | some e => pure ((← shallow e) == .proof)
       | none => pure false
-    if !(← get).logic || isProof then return .unknown
+    if !(← get).logic then return .unknown
+    if isProof then
+      logical do
+        if let some ps := f.child n "Params" then
+          for p in f.nodes ps do
+            if f.kind p != "ClosureParam" then continue
+            let cx ← read
+            let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)) with
+              | some t => pure (readTy cx.w (← scope) t)
+              | none => fresh
+            if let some pat := (f.nodes p).find? (fun c => isPatternKind (f.kind c)) then
+              pattern pat ty .val
+        if let some body := parts.find? (fun c => f.kind c != "Params" && !isType (f.kind c)) then
+          let _ ← expr body (some .proof)
+      return .proof
     logical do
       let mut expected := exp
       let mut params : Array Ty := #[]

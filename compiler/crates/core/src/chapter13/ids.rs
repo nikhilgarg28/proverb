@@ -249,18 +249,18 @@ impl Program {
         });
         named(&mut self.bodies, m, Stmt::ids);
         self.statics.iter_mut().for_each(|d| d.ids(m));
-        self.bound.iter_mut().for_each(|(_, b)| b.ids(m));
+        named(&mut self.bound, m, BoundDecl::ids);
     }
 }
 
 impl BoundDecl {
-    /// Every term and shape id of a bound declaration: a trusted rule's
-    /// signature, a trait's; an inductive is a tree.
+    /// Every term and shape id of the library's declaration; an
+    /// inductive's is trees.
     pub fn ids(&mut self, m: &mut dyn Ids) {
         match self {
-            BoundDecl::Inductive { .. } => {}
             BoundDecl::Trusted { sig } => sig.ids(m),
             BoundDecl::Trait { d } => d.ids(m),
+            BoundDecl::Inductive { .. } => {}
         }
     }
 }

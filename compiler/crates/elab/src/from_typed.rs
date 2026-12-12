@@ -150,7 +150,6 @@ pub struct Env {
     pub steps: LayeredMap<String, PermStep>,
 }
 
-/// The Core declaration a std language item names, if it binds one.
 impl Env {
     /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
     /// the standard library's power is known.
@@ -908,7 +907,15 @@ impl Elaborated {
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, _) => t.ids(m),
             Elaborated::Impl(i) => i.ids(m),
-            Elaborated::Bound(bs) => bs.iter_mut().for_each(|(_, b)| b.ids(m)),
+            Elaborated::Bound(bs) => {
+                for (_, b) in bs {
+                    match b {
+                        c::BoundDecl::Trusted { sig } => sig.ids(m),
+                        c::BoundDecl::Trait { d } => d.ids(m),
+                        c::BoundDecl::Inductive { .. } => {}
+                    }
+                }
+            }
             Elaborated::Definition(_)
             | Elaborated::Pending(_)
             | Elaborated::Inductive(_)

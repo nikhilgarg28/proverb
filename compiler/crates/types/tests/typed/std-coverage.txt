@@ -1,4 +1,3 @@
-trees: 2039
-4: a call this stage did not resolve to a function
-1: a proof given to `prove!`
-1: a type this stage does not check yet
+trees: 2045
+1: a call this stage did not resolve to a function
+1: a permission field

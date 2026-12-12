@@ -1989,6 +1989,17 @@ impl Types<'_> {
                 Some(tail) => self.logic_stmts(&b.stmts, tail, goal.as_ref(), s),
                 None => self.logic_block(b, s),
             },
+            // a closure that proves the `forall` or implication due here
+            // (`logic.prop.forall`)
+            K::Lambda { params, body } if matches!(self.d.ty(e.ty), t::Ty::Proof(_)) => {
+                let Some(goal) = goal else {
+                    return unsupported(
+                        e.node,
+                        "a proof by closure whose proposition is not known here",
+                    );
+                };
+                self.proof_lambda(e.node, params, body, goal, s)
+            }
             K::Lambda { params, body } => self.lambda(params, body, s),
             K::Apply { fun, args } => {
                 let mut f = self.term(fun, s)?;
@@ -2534,6 +2545,33 @@ impl Types<'_> {
         Ok(c::TmTree::Lam {
             domain: Box::new(domain),
             body: Box::new(body),
+        })
+    }
+
+    /// `|x, h| e` proving `goal`: one `Pi` of the goal per parameter, its
+    /// domain the parameter's type, and `e` proves what is left.
+    fn proof_lambda(
+        &self,
+        node: t::NodeId,
+        params: &[(t::LocalId, t::TyId)],
+        body: &t::Expr,
+        goal: c::TmTree,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let Some(((x, _), rest)) = params.split_first() else {
+            s.goal = Some(goal);
+            return self.term(body, s);
+        };
+        let c::TmTree::Pi { domain, body: cod } = super::search::beta_head(goal) else {
+            return unsupported(
+                node,
+                "a closure with more parameters than its proposition binds",
+            );
+        };
+        let inner = s.under(Some(*x), |s| self.proof_lambda(node, rest, body, *cod, s))?;
+        Ok(c::TmTree::Lam {
+            domain,
+            body: Box::new(inner),
         })
     }
 

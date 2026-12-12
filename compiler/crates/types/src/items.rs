@@ -2016,9 +2016,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                             None => self.unknown(),
                         };
                         let reader = self.reader;
+                        let model = reader.std().lang_item("model");
                         return crate::snap_of(
                             &mut *self.interner,
                             |id| declared_class(reader, id).2,
+                            model,
                             self.generics,
                             arg,
                         );
@@ -2637,6 +2639,8 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
             };
             let def = reader.def(file, last.index());
             match def {
+                // a model, `ModelOf<T>`, is a logical value (`types.logical.model`)
+                Some(Def::Planned(i)) if PLANNED[i as usize].0 == "ModelOf" => true,
                 Some(Def::Builtin(_)) | Some(Def::Planned(_)) => {
                     logical_std(def)
                         || std_name(def)

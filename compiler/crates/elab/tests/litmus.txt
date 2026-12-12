@@ -41,8 +41,8 @@ gen-impl/identity-matches.accept.prvb: 5 left out
 gen-impl/two-types.accept.prvb: core accepts
 gen-instance/generic-struct.accept.prvb: core accepts
 gen-instance/index-tied-to-logical-parameter.accept.prvb: 5 left out
-gen-instance/same-key-meets-bound.accept.prvb: core accepts
-gen-instance/two-keys-one-instance.accept.prvb: 1 left out
+gen-instance/same-key-meets-bound.accept.prvb: 1 left out
+gen-instance/two-keys-one-instance.accept.prvb: 2 left out
 gen-param/checked-once.accept.prvb: core accepts
 gen-recursion/growing-argument.reject.prvb: core rejects
 gen-recursion/interface-argument-grows.reject.prvb: core rejects
@@ -51,8 +51,8 @@ gen-recursion/member-argument-grows.reject.prvb: core rejects
 gen-recursion/member-argument-same.accept.prvb: core accepts
 gen-recursion/same-argument.accept.prvb: core accepts
 gen-trait/default-body-not-known.reject.prvb: core rejects
-life-lend/captured-model.accept.prvb: core accepts
-life-lend/captured-model.reject.prvb: core rejects
+life-lend/captured-model.accept.prvb: 1 left out
+life-lend/captured-model.reject.prvb: 1 left out
 life-lend/using-lend-mut.accept.prvb: 1 left out
 logic-facts/negated-condition-after-break.reject.prvb: 1 left out
 logic-facts/negated-condition-no-break.accept.prvb: core accepts
@@ -93,9 +93,9 @@ mod-prelude/prelude-names-need-no-import.accept.prvb: 1 left out
 mod-std/interface-for-primitive.accept.prvb: core accepts
 mod-std/primitive-method-needs-no-import.accept.prvb: 1 left out
 mod-vis/field-pub-module.accept.prvb: core accepts
-name-binding/alias-logical-bound.accept.prvb: core accepts
+name-binding/alias-logical-bound.accept.prvb: 1 left out
 name-binding/block-forward.accept.prvb: core accepts
-name-binding/class-alias-identity.accept.prvb: 1 left out
+name-binding/class-alias-identity.accept.prvb: 2 left out
 name-binding/constant-pattern.accept.prvb: 2 left out
 name-binding/contract-input.accept.prvb: 1 left out
 name-binding/direct-alias.accept.prvb: core accepts
@@ -110,7 +110,7 @@ name-binding/interface-declared-members.accept.prvb: core accepts
 name-binding/interface-inherited.accept.prvb: core accepts
 name-binding/let-initializer-outer.accept.prvb: core accepts
 name-binding/local-pattern.accept.prvb: 1 left out
-name-binding/logical-index-namespace.accept.prvb: core accepts
+name-binding/logical-index-namespace.accept.prvb: 1 left out
 name-binding/module-and-member.accept.prvb: core accepts
 name-binding/module-value-coexist.accept.prvb: core accepts
 name-binding/namespace-coexist.accept.prvb: core accepts
@@ -139,7 +139,7 @@ ops-proved/chained-adds.accept.prvb: core accepts
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
-ops-using/deed-hidden-in-struct.reject.prvb: 3 left out
+ops-using/deed-hidden-in-struct.reject.prvb: 4 left out
 ops-using/deed-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out
 ops-using/using-early-return.accept.prvb: 1 left out

@@ -5403,7 +5403,7 @@ fn sig_renamed(st: &mut Store, s: &FnSig, names: &[String]) -> FnSig {
 /// associated types, supertraits and members. The prelude's is the one the
 /// program uses; the library's is its readable source.
 fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
-    for (name, b) in &p.bound {
+    for (name, b) in p.bound.iter() {
         let same = match b {
             super::BoundDecl::Inductive { d } => {
                 p.inductives.iter().find(|i| i.name == *name) == Some(d)
