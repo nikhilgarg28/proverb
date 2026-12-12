@@ -2693,6 +2693,9 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
     for (p, t) in sig.typeParams.zip inst.types do
       for b in boundRefs P p do
         args := args ++ [.value (← tableAddress P (boundAt P b s) t)]
+    -- lent tuples passed whole: each copied into a tuple of its own and,
+    -- where lent `&mut`, copied back after the call
+    let mut putBack : List (IPlace × IPlace) := []
     for ((x, m, t), (_, _, ct)) in sig.params.zip closed do
       if !mentionsParam t then
         args := args ++ (← liftM (paramArg x m))
@@ -2703,6 +2706,19 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
           let ptr ← addressOf p.ir rt
           byteAddress P ptr
         | some (.erased _) => noBytes P
+        -- A lent tuple arrives one place per component; the shared body
+        -- takes the address of one tuple.
+        | some (.split parts _) => do
+          let rt ← liftE (rty P ct)
+          let .tuple rts := rt | throwE (unsupported "a lent tuple of a generic type, shared")
+          let whole ← liftM (temp rt)
+          for (part, i) in parts.zipIdx do
+            if let some q := part then
+              let field : IPlace := ⟨whole, [.field (runtimePosition rts i)]⟩
+              emit (.assign field (.use (.read q.ir)))
+              if m == .mut then putBack := putBack ++ [(q.ir, field)]
+          let ptr ← addressOf ⟨whole, []⟩ rt
+          byteAddress P ptr
         | _ => throwE (unsupported "a lent tuple of a generic type, shared")
       args := args ++ [.value a]
     let resultRt ← liftE (resultRty P closedRet)
@@ -2724,6 +2740,8 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
           let tmp ← liftM (temp resultRt)
           emit (.assign ⟨tmp, []⟩ (.struct resultRt.show (ptrs.map fun p => .read ⟨.local p, []⟩)))
           pure (.read ⟨tmp, []⟩)
+      for (q, field) in putBack do
+        emit (.assign q (.use (.read field)))
       emit (.ret value)
       return (params, resultRt)
     let .owned ret := sig.ret | throwE "erasure: closing keeps a result's form"
@@ -2746,6 +2764,8 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
         let r ← liftM (temp resultRt)
         emit (.assign ⟨r, []⟩ (.call callee args))
         pure (.read ⟨r, []⟩)
+    for (q, field) in putBack do
+      emit (.assign q (.use (.read field)))
     emit (.ret retValue)
     pure (params, resultRt)
   let (((ps, result), body), fx) ← (go.run #[]).run { types := s, word }
@@ -2859,10 +2879,17 @@ def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Exce
       let rt ← liftE (rty P ct)
       if !rt.isRuntime then continue
       let p : IPlace := ⟨← typedPointer P l rt, [.deref]⟩
-      args := args ++ [match mode with
-        | .val => IArg.value (.read p)
-        | .shr => .shared p
-        | .mut => .mutable p]
+      let lend (q : IPlace) : IArg := match mode with
+        | .val => IArg.value (.read q)
+        | .shr => .shared q
+        | .mut => .mutable q
+      -- a lent tuple is lent one component at a time (`bindParam`)
+      match mode, rt, ct with
+      | .shr, .tuple rts, .tuple _ | .mut, .tuple rts, .tuple _ =>
+        for (r, i) in rts.zipIdx do
+          if r.isRuntime then
+            args := args ++ [lend { p with path := p.path ++ [.field (runtimePosition rts i)] }]
+      | _, _, _ => args := args ++ [lend p]
     let .owned ret := sig.ret | throwE (unsupported "a trait member that returns places, through a bound")
     let value ← match intr with
       | some i => intrinsic P i (implParams.map (·.2.2)) implRet args
