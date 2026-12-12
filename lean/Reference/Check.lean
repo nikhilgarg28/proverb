@@ -2728,17 +2728,25 @@ partial def fill (n : Nat) (exp : Option Ty) : B Ty := do
     let some head := parts[0]? | return .error
     let scrutinee ← inMacroCode (expr head none)
     let mut first : Option Ty := none
-    for arm in parts.filter (fun c => f.kind c == "MatchArm") do
+    let arms := parts.filter (fun c => f.kind c == "MatchArm")
+    for arm in arms do
       let before := (← get).locals.fold (fun acc d _ => d :: acc) []
-      let mut body := none
+      let mut rest := #[]
       for c in f.nodes arm do
         if isPatternKind (f.kind c) then
           let _ ← inMacroCode (do pattern c scrutinee .val; pure .unknown)
-        else body := some c
+        else rest := rest.push c
+      -- the pattern's variables are the macro code's; a guard, the
+      -- expression after `if`, is macro code that chooses the arm
       ownVariables before
-      if let some b := body then
+      if rest.size == 2 then
+        let _ ← inMacroCode (expr rest[0]! (some .bool))
+      if let some b := rest.back? then
         let t ← expr b (exp.orElse fun _ => first)
         if first.isNone && (← shallow t) != .never then first := some t
+    -- the macro's code chooses one arm for every value
+    -- (`macro.template.fill`, `values.match.exhaustive`)
+    checkArms n scrutinee arms
     match first, exp with
     | some t, _ => return t
     | none, some e => return e

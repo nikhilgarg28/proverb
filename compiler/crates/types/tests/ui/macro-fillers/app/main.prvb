@@ -40,3 +40,17 @@ macro fn bare(e: Expr<u32>, n: u32) -> Expr<u32> {
 
 fn f(x: u32) -> u32 { times!(x, 3u32) + level!(0u32) }
 fn g() -> u64 { start!(true) }
+
+// `$match` chooses one arm for every value its code may have, and a guard
+// is macro code of type `bool` (`macro.template.fill`).
+macro fn partial_match(n: u32) -> Expr<u32> {
+    `$match n { 0u32 => { 1u32 }, m if m > 5u32 => { 2u32 } }`
+}
+
+macro fn guard_not_bool(n: u32) -> Expr<u32> {
+    `$match n { m if m => { 1u32 }, _ => { 2u32 } }`
+}
+
+macro fn guarded(n: u32) -> Expr<u32> {
+    `$match n { 0u32 => { 1u32 }, m if m > 5u32 => { 2u32 }, _ => { 3u32 } }`
+}

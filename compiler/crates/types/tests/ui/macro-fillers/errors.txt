@@ -65,3 +65,18 @@ help: place its value
    |
 38 |     `{ let mut v = 0u32; $for i in 0u32..n { v = v + $i; } v }`
 
+error[P0214]: `1` is not matched by the `match` on `u32`
+  --> app/main.prvb:47:6
+   |
+47 |     `$match n { 0u32 => { 1u32 }, m if m > 5u32 => { 2u32 } }`
+   |      ^ a value no arm matches
+   |
+   = an arm with a guard does not count, since its guard may be false
+help: add an arm for `1`, or `_ => ..` for every value not matched
+
+error[P0200]: expected `bool`, found `u32`
+  --> app/main.prvb:51:22
+   |
+51 |     `$match n { m if m => { 1u32 }, _ => { 2u32 } }`
+   |                      ^ this is `u32`
+

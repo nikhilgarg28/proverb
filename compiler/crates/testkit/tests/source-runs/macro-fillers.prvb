@@ -2,6 +2,7 @@
 // Fillers in templates (RFC 0016, `macro.template.fill`): the header of
 // `$if` and `$match` is the macro's code, and runs; the bodies it chooses
 // are placed. `bump` places a statement or nothing, `choose` one arm,
+// `band` the first arm whose guard holds,
 // `tier` a branch of `$if .. else $if .. else`.
 use std::macros::Expr;
 
@@ -11,6 +12,10 @@ macro fn bump(a: Expr<u32>, on: bool) -> Expr<u32> {
 
 macro fn choose(a: Expr<u32>, k: u32) -> Expr<u32> {
     `$match k { 0u32 => $a, 1u32 => 5u32, _ => 7u32 }`
+}
+
+macro fn band(k: u32) -> Expr<u32> {
+    `$match k { 0u32 => 10u32, m if m > 5u32 => 20u32, _ => 30u32 }`
 }
 
 macro fn tier(a: Expr<u32>, n: u32) -> Expr<u32> {
@@ -38,6 +43,9 @@ fn main() -> u32 {
     }
     if tier!(4u32, 8u32) != 2u32 {
         return 7u32;
+    }
+    if band!(0u32) != 10u32 || band!(9u32) != 20u32 || band!(3u32) != 30u32 {
+        return 8u32;
     }
     43u32
 }

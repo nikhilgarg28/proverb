@@ -262,17 +262,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
                 let scrutinee = self.in_macro_code(|cx| cx.check(head, None));
                 let mut first: Option<Ty> = None;
-                for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
+                let arms: Vec<Node<'r>> =
+                    n.children().filter(|c| c.kind() == K::MatchArm).collect();
+                for &arm in &arms {
                     let before: Vec<u32> = self.locals.keys().copied().collect();
-                    let mut body = None;
+                    let mut rest = Vec::new();
                     for c in arm.children().filter(|c| !c.is_token()) {
                         if is_pattern_kind(c.kind()) {
                             self.in_macro_code(|cx| cx.pattern(c, scrutinee, super::Mode::Val));
                         } else {
-                            body = Some(c);
+                            rest.push(c);
                         }
                     }
+                    // the pattern's variables are the macro code's; a
+                    // guard, the expression after `if`, is macro code that
+                    // chooses the arm
                     self.own_variables(&before);
+                    if arm.child(K::If).is_some() && rest.len() > 1 {
+                        let guard = rest.remove(0);
+                        let b = self.bool();
+                        self.in_macro_code(|cx| cx.check(guard, Some(&Exp { ty: b, why: None })));
+                    }
+                    let body = rest.last().copied();
                     if let Some(b) = body {
                         let ex = exp.cloned().or(first.map(|ty| Exp { ty, why: None }));
                         let t = self.check(b, ex.as_ref());
@@ -281,6 +292,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     }
                 }
+                // the macro's code chooses one arm for every value
+                // (`macro.template.fill`, `values.match.exhaustive`)
+                self.check_arms(n, scrutinee, &arms);
                 match (first, exp) {
                     (Some(t), _) => t,
                     (None, Some(e)) => e.ty,
