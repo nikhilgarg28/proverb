@@ -4,21 +4,7 @@ impl std::lifetime::RefMut	uses: it uses `std::lifetime::RefMut::deref_mut`, whi
 impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which is not covered
 impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
 impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
-impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
 impl std::perm::impl#732b7a33	typed trees: a declaration with a logical or const parameter
-impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
-impl std::tuple::impl#0da976bf	uses: it uses `std::tuple::impl#0da976bf::cmp`, which is not covered
-impl std::tuple::impl#23325c70	uses: it uses `std::tuple::impl#23325c70::cmp`, which is not covered
-impl std::tuple::impl#d0e6072d	uses: it uses `std::tuple::impl#d0e6072d::cmp`, which is not covered
-impl std::tuple::impl#31eb1ecf	uses: it uses `std::tuple::impl#31eb1ecf::cmp`, which is not covered
-impl std::tuple::impl#e48c2052	uses: it uses `std::tuple::impl#e48c2052::cmp`, which is not covered
-impl std::tuple::impl#0d48a093	uses: it uses `std::tuple::impl#0d48a093::cmp`, which is not covered
-impl std::tuple::impl#ba23db12	uses: it uses `std::tuple::impl#ba23db12::cmp`, which is not covered
-impl std::tuple::impl#ee673f3c	uses: it uses `std::tuple::impl#ee673f3c::cmp`, which is not covered
-impl std::tuple::impl#d446910a	uses: it uses `std::tuple::impl#d446910a::cmp`, which is not covered
-impl std::tuple::impl#dc412084	uses: it uses `std::tuple::impl#dc412084::cmp`, which is not covered
-impl std::tuple::impl#02029037	uses: it uses `std::tuple::impl#02029037::cmp`, which is not covered
-impl std::tuple::impl#54c047b7	uses: it uses `std::tuple::impl#54c047b7::cmp`, which is not covered
 prop std::lifetime::Dead	elaboration: a declared proposition is not supported yet
 fn std::lifetime::read	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::Ref::get	typed trees: a call this stage did not resolve to a function
@@ -37,17 +23,3 @@ fn std::ops::impl#ab6868c8::weaken	uses: it uses `std::ops::impl#ab6868c8`, whic
 fn std::ops::impl#ab6868c8::fail	the chapter 13 checker: std::ops::impl#ab6868c8::fail does not have the signature of std::ops::Assurance::fail
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
-fn std::option::impl#c52c4bda::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::result::impl#d61a4844::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#0da976bf::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#23325c70::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#d0e6072d::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#31eb1ecf::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#e48c2052::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#0d48a093::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#ba23db12::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#ee673f3c::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#d446910a::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#dc412084::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#02029037::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::tuple::impl#54c047b7::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
