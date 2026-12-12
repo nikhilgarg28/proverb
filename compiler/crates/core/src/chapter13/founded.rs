@@ -394,7 +394,11 @@ mod tests {
         for (k, x) in v.as_object().unwrap() {
             base[k] = x.clone();
         }
-        serde_json::from_value(base).unwrap()
+        // The founding checks read no terms: the store the ids are in can go.
+        crate::chapter13::terms::with_store(&mut crate::chapter13::new_store(), || {
+            serde_json::from_value(base)
+        })
+        .unwrap()
     }
 
     fn rule(r: Chk<()>) -> &'static str {
