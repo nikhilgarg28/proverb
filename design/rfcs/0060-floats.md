@@ -259,9 +259,9 @@ constants (`MIN`, `MAX`, `MIN_POSITIVE`, `EPSILON`, `INFINITY`,
 `is_normal`, `is_subnormal`, `classify`; `min`, `max` (NaN-ignoring, as
 IEEE `minNum`), `minimum`, `maximum` (NaN-propagating), `clamp`,
 `total_cmp`; `recip`, `powi`, `to_degrees`, `to_radians`, `div_euclid`,
-`rem_euclid`, `fract`, written over the primitives; `next_up`, `next_down` over the bits; and
-the elementary functions (`sin`, `cos`, `tan`, `exp`, `exp2`, `ln`,
-`log2`, `log10`, `powf`, `cbrt`, `hypot`, ...) as F10 decides.
+`rem_euclid`, `fract`, written over the primitives; `next_up`, `next_down` over the bits;  the
+elementary functions (`sin`, `cos`, `tan`, `exp`, `exp2`, `ln`, `log2`,
+`log10`, `powf`, `cbrt`, `hypot`, ...) come later (F10).
 
 The run-time rules (`ops.float.exact`, extended): no operation is carried
 out at a wider precision, no multiply and add are fused unless written as
@@ -276,10 +276,12 @@ supported.
 ### Elementary functions
 
 `sin`, `exp`, `ln`, `powf` and their kin are not correctly rounded by
-platform math libraries, so their results differ by target. F10 asks
-whether the library offers them now with an opaque result (any float,
-nothing known, not usable in constants) by calling the C math library, or
-waits for correctly rounded implementations written in Proverb.
+platform math libraries, so their results differ by target. Decision F10:
+std does not call the C math library. These functions come later, as
+correctly rounded implementations written in Proverb and proved against
+`Ieee`, so they are exact and the same on every target
+([float-elementary-functions](../../issues/float-elementary-functions.md)).
+This RFC adds none of them.
 
 ### Library traits
 
@@ -391,7 +393,7 @@ is added with the chapter.
 | Modules, compilation and caching | The IEEE library definitions are part of the std sysroot, checked once |
 | C interoperability | `float`, `double`; `long double` stays unsupported |
 | Diagnostics | Literal overflow/underflow; proofs that fail on a NaN case show the NaN case; no core names in messages |
-| Trust model and Lean model | No new trust if the IEEE definitions are ordinary checked code (F11); F10's math library would be trusted to return some float and do nothing else |
+| Trust model and Lean model | No new trust: the bit-level definitions are the prelude's, checked by both kernels; no C math library (F10) |
 
 ## Alternatives
 
