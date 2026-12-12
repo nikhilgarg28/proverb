@@ -2,7 +2,8 @@
 //! the checker accepts erases, and the IR it erases to passes the IR
 //! verifier the backends rely on.
 
-use proverb_core::chapter13::{Fixture, Program};
+use proverb_core::chapter13::{self as c, Fixture, Program};
+use proverb_store::terms::Store;
 use proverb_erase::chapter13::{Checked13, erase};
 use std::path::PathBuf;
 
@@ -10,31 +11,36 @@ fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
 
-fn read<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> T {
+fn read<T: serde::de::DeserializeOwned>(st: &mut Store, path: &std::path::Path) -> T {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    c::terms::with_store(st, || serde_json::from_str(&text))
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn programs() -> Vec<(String, Program)> {
-    let prelude: Program = read(&corpus().join("prelude.json"));
+/// The corpus's accepted programs, their terms in one store.
+fn programs() -> (Store, Vec<(String, Program)>) {
+    let mut st = c::new_store();
+    let st = &mut st;
+    let prelude: Program = read(st, &corpus().join("prelude.json"));
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.to_string_lossy().ends_with(".accept.json"))
         .collect();
     paths.sort();
-    paths
+    let programs = paths
         .iter()
         .map(|p| {
-            let f: Fixture = read(p);
-            (f.name.clone(), f.whole(&prelude))
+            let f: Fixture = read(st, p);
+            (f.name.clone(), f.whole(st, &prelude))
         })
-        .collect()
+        .collect();
+    (std::mem::replace(st, c::new_store()), programs)
 }
 
 #[test]
 fn every_accepted_program_erases_to_verified_ir() {
-    let programs = programs();
+    let (mut st, programs) = programs();
     assert!(programs.len() >= 50, "only {} programs", programs.len());
     let mut failures = vec![];
     // Trait values are checked but not yet compiled (RFC 0022; erasure with
@@ -43,7 +49,7 @@ fn every_accepted_program_erases_to_verified_ir() {
     // lands.
     let mut trait_values = 0;
     for (name, program) in &programs {
-        let checked = Checked13::new(program).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let checked = Checked13::new(&mut st, program).unwrap_or_else(|e| panic!("{name}: {e}"));
         match erase(&checked, proverb_target::Target::LITTLE_64, 1) {
             Ok(ir) => {
                 if let Err(e) = proverb_codegen::verify(&ir, 1) {
@@ -72,8 +78,9 @@ fn every_accepted_program_erases_to_verified_ir() {
 
 #[test]
 fn erasure_does_not_depend_on_the_thread_count() {
-    for (name, program) in programs() {
-        let checked = Checked13::new(&program).unwrap();
+    let (mut st, programs) = programs();
+    for (name, program) in programs {
+        let checked = Checked13::new(&mut st, &program).unwrap();
         let one = erase(&checked, proverb_target::Target::LITTLE_64, 1)
             .map(|p| serde_json::to_string(&p).unwrap());
         for _ in 0..3 {
@@ -99,14 +106,15 @@ fn programs_erase_for_a_32_bit_target() {
     let mut failures = vec![];
     let mut erased = 0;
     let mut records = 0;
-    for (name, program) in programs() {
-        if serde_json::to_string(&program)
+    let (mut st, programs) = programs();
+    for (name, program) in programs {
+        if c::terms::with_store(&mut st, || serde_json::to_string(&program))
             .unwrap()
             .contains("\"size\":true")
         {
             continue;
         }
-        let checked = Checked13::new(&program).unwrap();
+        let checked = Checked13::new(&mut st, &program).unwrap();
         for policy in [
             Specialization::AlwaysSpecialize,
             Specialization::AlwaysShare,

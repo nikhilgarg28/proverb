@@ -60,6 +60,9 @@ pub enum Core {
     Chapter13(Chapter13),
 }
 pub struct Chapter13 {
+    /// The store of the program's terms, sealed: a layer over the
+    /// library's, which checking extends with a layer of its own.
+    pub store: std::sync::Arc<proverb_store::terms::Store>,
     /// The program after the toolchain's checked standard library (and
     /// the prelude), whose functions `checked` names.
     pub program: proverb_core::chapter13::Program,
@@ -737,9 +740,11 @@ pub fn load(
         let width = options.target.pointer_width.bits();
         let library = timings.measure("std-load", || crate::sysroot::load(width))?;
         let library_fns = library.checked_fns();
+        let mut st = library.new_store();
         let (program, origins) = timings
             .measure("chapter13-frontend", || {
                 proverb_elab::from_source::chapter13_program_after(
+                    &mut st,
                     &resolved,
                     &checked,
                     &library.env,
@@ -784,6 +789,7 @@ pub fn load(
             })?;
         return Ok(Loaded {
             core: Core::Chapter13(Chapter13 {
+                store: std::sync::Arc::new(st),
                 program,
                 checked: library_fns,
                 origins,
