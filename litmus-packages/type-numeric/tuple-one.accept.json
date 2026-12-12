@@ -2,7 +2,8 @@
   "question": "Does a 1-component tuple compare?",
   "spec": [
     "gen.std.tuple-impl",
-    "gen.std.equality"
+    "gen.std.equality",
+    "gen.std.ordering"
   ],
   "rfc": "0064",
   "entry": "app",
