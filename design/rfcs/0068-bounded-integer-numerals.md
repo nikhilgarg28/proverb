@@ -1,6 +1,6 @@
 # RFC 0068: Numerals as values of bounded integer types
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/bounded-integer-numerals.md
 - **Supersedes:** none
 
