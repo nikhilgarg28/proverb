@@ -169,21 +169,21 @@ fn embed_named_id(st: &mut Store, t: Tm, names: &[String], depth: u32) -> Tm {
     }
 }
 
-fn kc(name: &str, levels: &[u32]) -> Term {
+pub(super) fn kc(name: &str, levels: &[u32]) -> Term {
     Term::Constant {
         name: name.to_string(),
         levels: levels.to_vec(),
     }
 }
 
-fn kapps(f: Term, xs: impl IntoIterator<Item = Term>) -> Term {
+pub(super) fn kapps(f: Term, xs: impl IntoIterator<Item = Term>) -> Term {
     xs.into_iter().fold(f, |f, a| Term::App {
         r#fn: Box::new(f),
         arg: Box::new(a),
     })
 }
 
-fn knat(n: impl ToString) -> Term {
+pub(super) fn knat(n: impl ToString) -> Term {
     Term::Nat {
         value: n.to_string(),
     }
@@ -207,14 +207,11 @@ pub fn int_parts(width: u32, signed: bool) -> Result<(Term, Term), String> {
 
 /// The snapshot type of an integer type, as a term.
 pub fn int_ty(st: &mut Store, width: u32, signed: bool) -> Tm {
-    match int_parts(width, signed) {
-        Ok((domain, range)) => embed(st, &kapps(kc("PSigma", &[1, 0]), [domain, range])),
-        Err(e) => mk::unrepresented(st, &e),
-    }
+    super::tree::id(st, &super::tree::int_ty(width, signed))
 }
 
 /// `value <= max` for two numerals, by the recursor at `d := max - value`.
-fn numeral_le(value: u128, max: u128) -> Term {
+pub(super) fn numeral_le(value: u128, max: u128) -> Term {
     let v = knat(value);
     let le = |hi: Term| kapps(kc("Nat.le", &[]), [v.clone(), hi]);
     let add = |d: Term| kapps(kc("Nat.add", &[]), [v.clone(), d]);
@@ -253,37 +250,7 @@ fn numeral_le(value: u128, max: u128) -> Term {
 /// The snapshot of an integer constant. A value out of range gives a term the
 /// kernel rejects.
 pub fn int_const(st: &mut Store, value: Integer, width: u32, signed: bool) -> Tm {
-    let (domain, range) = match int_parts(width, signed) {
-        Ok(parts) => parts,
-        Err(e) => return mk::unrepresented(st, &e),
-    };
-    let bits = if signed { width - 1 } else { width };
-    let max = if bits >= 128 {
-        u128::MAX
-    } else {
-        (1u128 << bits) - 1
-    };
-    let (v, magnitude) = if signed {
-        if !value.is_negative() {
-            (
-                kapps(kc("Int.ofNat", &[]), [knat(value.magnitude())]),
-                value.magnitude(),
-            )
-        } else {
-            let n = value.magnitude() - 1;
-            (kapps(kc("Int.negSucc", &[]), [knat(n)]), n)
-        }
-    } else {
-        let n = value.to_u128().unwrap_or(0);
-        (knat(n), n)
-    };
-    embed(
-        st,
-        &kapps(
-            kc("PSigma.mk", &[1, 0]),
-            [domain, range, v, numeral_le(magnitude, max)],
-        ),
-    )
+    super::tree::id(st, &super::tree::int_const(value, width, signed))
 }
 
 // ---------------------------------------------------------------------------
@@ -1551,7 +1518,7 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub(super) fn held_params(&self, st: &mut Store) -> &super::founded::Held {
+    pub(super) fn held_params(&self) -> &super::founded::Held {
         self.held
             .get_or_init(|| super::founded::held_params(self.program))
     }
@@ -2309,7 +2276,7 @@ impl<'p> Kernel<'p> {
         f: impl FnOnce(&mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
         match &mut *self.env.borrow_mut() {
-            Ok(env) => f(env),
+            Ok(env) => env.with_store(st, f),
             Err((_, why)) => Err(why.clone()),
         }
     }
@@ -2325,7 +2292,7 @@ impl<'p> Kernel<'p> {
         f: impl FnOnce(&[(String, LogicalTy)], &[String], &mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
         let inds = &self.program.inductives;
-        let scope = self.scope_context(st, );
+        let scope = self.scope_context(st);
         let wanted = scope.iter().chain(l);
         let mut tele = self.tele.borrow_mut();
         let tele = &mut *tele;
@@ -2344,10 +2311,10 @@ impl<'p> Kernel<'p> {
             tele.before.push(tele.names.len());
             tele.full.push((x.clone(), a.clone()));
             // an entry is lowered under those before it, as `telescope`
-            if let Ok(t) = lower_ty(inds, &tele.full, &tele.names, &[], a) {
+            if let Ok(t) = lower_ty(st, inds, &tele.full, &tele.names, &[], a) {
                 let value = match a {
                     LogicalTy::Defined { value, .. } => {
-                        lower(inds, &tele.full, &tele.names, &[], value).ok()
+                        lower(st, inds, &tele.full, &tele.names, &[], *value).ok()
                     }
                     _ => None,
                 };
@@ -2378,8 +2345,8 @@ impl<'p> Kernel<'p> {
         st: &mut Store, l: &[(String, LogicalTy)], t: &Tm, a: &LogicalTy) -> Result<(), String> {
         let inds = &self.program.inductives;
         self.under(st, l, |l, names, env| {
-            let term = lower(inds, l, names, &[], t)?;
-            let ty = lower_ty(inds, l, names, &[], a)?;
+            let term = lower(env.store(), inds, l, names, &[], *t)?;
+            let ty = lower_ty(env.store(), inds, l, names, &[], a)?;
             env.check_here(&[], &term, &ty)
         })
     }
@@ -2417,11 +2384,11 @@ impl<'p> Kernel<'p> {
                 }
                 let is = is
                     .iter()
-                    .map(|t| lower(inds, l, names, &[], t))
+                    .map(|t| lower(env.store(), inds, l, names, &[], *t))
                     .collect::<Result<Vec<_>, _>>()?;
                 let js = js
                     .iter()
-                    .map(|t| lower(inds, l, names, &[], t))
+                    .map(|t| lower(env.store(), inds, l, names, &[], *t))
                     .collect::<Result<Vec<_>, _>>()?;
                 if is.len() != js.len() {
                     return Err("permission types with different numbers of indices".into());
@@ -2434,8 +2401,8 @@ impl<'p> Kernel<'p> {
                 Ok(())
             }
             _ => {
-                let a = lower_ty(inds, l, names, &[], a)?;
-                let b = lower_ty(inds, l, names, &[], b)?;
+                let a = lower_ty(env.store(), inds, l, names, &[], a)?;
+                let b = lower_ty(env.store(), inds, l, names, &[], b)?;
                 let b = runtime_model::shift(&b, 1, 0)?;
                 env.check_here(&[(a, None)], &Term::Bound { index: 0 }, &b)
             }
@@ -2468,7 +2435,7 @@ impl<'p> Kernel<'p> {
         }
         let inds = &self.program.inductives;
         self.under(st, l, |l, names, env| {
-            let lowered = |t| lower(inds, l, names, &[], t);
+            let lowered = |t: &Tm| lower(env.store(), inds, l, names, &[], *t);
             let t = lowered(t)?;
             // a candidate the kernel does not represent is left out, by index
             let (index, us): (Vec<usize>, Vec<Term>) = candidates
@@ -2489,8 +2456,8 @@ impl<'p> Kernel<'p> {
         }
         let inds = &self.program.inductives;
         self.under(st, l, |l, names, env| {
-            let t = lower(inds, l, names, &[], t)?;
-            let u = lower(inds, l, names, &[], u)?;
+            let t = lower(env.store(), inds, l, names, &[], *t)?;
+            let u = lower(env.store(), inds, l, names, &[], *u)?;
             env.equal_here(&t, &u)
         })
         .unwrap_or(false)
@@ -2503,12 +2470,14 @@ impl<'p> Kernel<'p> {
     pub fn reduce_head(&self,
         st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         let inds = &self.program.inductives;
-        self.under(st, l, |l, names, env| {
-            let lowered = lower(inds, l, names, &[], t)?;
-            let w = env.whnf_opaque_here(&lowered)?;
-            Ok((w != lowered).then(|| embed_named(&w, names, 0)))
-        })
-        .ok()?
+        let (w, names) = self
+            .under(st, l, |l, names, env| {
+                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+                let w = env.whnf_opaque_here(&lowered)?;
+                Ok(((w != lowered).then_some(w), names.to_vec()))
+            })
+            .ok()?;
+        Some(embed_named(st, &w?, &names))
     }
 
     /// The standard library's `pow` (language item `logic.pow`), where
@@ -2540,8 +2509,7 @@ impl<'p> Kernel<'p> {
         )
     }
 
-    pub fn is_linear(&self,
-        st: &mut Store, a: &LogicalTy) -> bool {
+    pub fn is_linear(&self, a: &LogicalTy) -> bool {
         match a {
             LogicalTy::Perm { name, .. } => match self.record(name) {
                 Some(r) => r.linear,
@@ -2562,19 +2530,17 @@ impl<'p> Kernel<'p> {
         match a {
             LogicalTy::Perm { name, indices } => match self.record(name) {
                 Some(r) => LogicalTy::Snap {
-                    s: record_shape(r, indices),
+                    s: record_shape(st, r, indices),
                 },
-                None => LogicalTy::Snap {
-                    s: Shape::Scalar {
-                        r#type: Box::new(unit_ty()),
-                    },
-                },
+                None => {
+                    let u = unit_ty(st);
+                    LogicalTy::Snap { s: mk::scalar(st, u) }
+                }
             },
-            LogicalTy::Root { .. } => LogicalTy::Snap {
-                s: Shape::Scalar {
-                    r#type: Box::new(unit_ty()),
-                },
-            },
+            LogicalTy::Root { .. } => {
+                let u = unit_ty(st);
+                LogicalTy::Snap { s: mk::scalar(st, u) }
+            }
             _ => LogicalTy::None,
         }
     }
@@ -2588,12 +2554,14 @@ impl<'p> Kernel<'p> {
 
     pub fn subst(&self,
         st: &mut Store, s: &Inst, a: &LogicalTy) -> LogicalTy {
-        a.subst(&self.terms_of(st, s))
+        let terms = self.terms_of(st, s);
+        a.subst(st, &terms)
     }
 
     pub fn subst_tm(&self,
         st: &mut Store, s: &Inst, t: &Tm) -> Tm {
-        t.subst(&self.terms_of(st, s))
+        let terms = self.terms_of(st, s);
+        t.subst(st, &terms)
     }
 
     /// A bound under an instantiation: its arguments and its logical
@@ -2610,12 +2578,13 @@ impl<'p> Kernel<'p> {
 
     pub fn subst_ty(&self,
         st: &mut Store, s: &Inst, t: &Ty) -> Ty {
-        t.subst(&s.types, &self.terms_of(st, s))
+        let terms = self.terms_of(st, s);
+        t.subst(st, &s.types, &terms)
     }
 
     pub fn mentions_final(&self,
         st: &mut Store, a: &LogicalTy) -> bool {
-        a.any_var(&is_final)
+        a.any_var(st, &is_final)
     }
 
     pub fn conv_ty(&self,
@@ -2631,94 +2600,76 @@ impl<'p> Kernel<'p> {
                 width,
                 signed,
                 ..
-            } => int_const(*value, *width, *signed),
-            Const::Bool { value } => c(if *value { "Bool.true" } else { "Bool.false" }, &[]),
-            Const::Char { .. } => Tm::Unrepresented {
-                what: "a char".into(),
-            },
-            Const::Unit => c("PUnit.unit", &[1]),
-            Const::Str { .. } => Tm::Unrepresented {
-                what: "a string".into(),
-            },
+            } => int_const(st, *value, *width, *signed),
+            Const::Bool { value } => c(st, if *value { "Bool.true" } else { "Bool.false" }, &[]),
+            Const::Char { .. } => mk::unrepresented(st, "a char"),
+            Const::Unit => c(st, "PUnit.unit", &[1]),
+            Const::Str { .. } => mk::unrepresented(st, "a string"),
         }
     }
 
     pub fn fn_addr(&self,
         st: &mut Store, _g: &str) -> Tm {
-        Tm::Unrepresented {
-            what: "a function pointer".into(),
-        }
+        mk::unrepresented(st, "a function pointer")
     }
 
     pub fn part(&self,
         st: &mut Store, t: &Tm, j: &RProj) -> Tm {
-        match (t, j) {
-            (
-                Tm::Record {
-                    s: Shape::Record { fields, .. },
-                    values,
-                },
-                RProj::Field(f),
-            ) => match fields.iter().zip(values).find(|e| &e.0.0 == f) {
-                Some(e) => e.1.clone(),
-                None => Tm::Unrepresented {
-                    what: format!("no field {f}"),
-                },
-            },
-            (_, RProj::Field(f)) => Tm::Field {
-                t: Box::new(t.clone()),
-                f: f.clone(),
-            },
-            (_, RProj::Elem(_) | RProj::Range(..)) => Tm::Unrepresented {
-                what: "an element of a sequence".into(),
-            },
-            (
-                Tm::Variant {
-                    s: Shape::Enum { variants, .. },
-                    v,
-                    values,
-                },
-                RProj::Payload(w),
-            ) => match lookup(variants, v.as_str()) {
-                Some(ps) if v == w => Tm::Record {
-                    s: ps.clone(),
-                    values: values.clone(),
-                },
-                Some(_) => Tm::Unrepresented {
-                    what: "the payload of another variant".into(),
-                },
-                None => Tm::Unrepresented {
-                    what: "the payload of a variant".into(),
-                },
-            },
-            (_, RProj::Payload(_)) => Tm::Unrepresented {
-                what: "the payload of a value whose variant no case has bound".into(),
-            },
-            (_, RProj::Any) => Tm::Unrepresented {
-                what: "the payload of a trait value".into(),
-            },
+        let view = st.tm_view(*t);
+        match j {
+            RProj::Field(f) => {
+                if let View::Record { s, values } = view
+                    && let ShapeView::Record { fields, .. } = st.shape_view(s)
+                {
+                    let fields = mk::parts_named(st, fields);
+                    let values = st.tms_items(values);
+                    return match fields.iter().zip(values).find(|e| &e.0.0 == f) {
+                        Some(e) => e.1,
+                        None => mk::unrepresented(st, &format!("no field {f}")),
+                    };
+                }
+                mk::field(st, *t, f)
+            }
+            RProj::Elem(_) | RProj::Range(..) => mk::unrepresented(st, "an element of a sequence"),
+            RProj::Payload(w) => {
+                let View::Variant { s, v, values } = view else {
+                    return mk::unrepresented(
+                        st,
+                        "the payload of a value whose variant no case has bound",
+                    );
+                };
+                let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+                    return mk::unrepresented(
+                        st,
+                        "the payload of a value whose variant no case has bound",
+                    );
+                };
+                let v = st.name(v).to_string();
+                let variants = mk::parts_named(st, variants);
+                match lookup(&variants, v.as_str()) {
+                    Some(ps) if &v == w => {
+                        let ps = *ps;
+                        st.tm(View::Record { s: ps, values })
+                    }
+                    Some(_) => mk::unrepresented(st, "the payload of another variant"),
+                    None => mk::unrepresented(st, "the payload of a variant"),
+                }
+            }
+            RProj::Any => mk::unrepresented(st, "the payload of a trait value"),
         }
     }
 
     pub fn with_part(&self,
         st: &mut Store, t: &Tm, j: &RProj, v: Tm) -> Tm {
         match j {
-            RProj::Field(f) => Tm::SetField {
-                t: Box::new(t.clone()),
-                f: f.clone(),
-                v: Box::new(v),
-            },
-            _ => Tm::Unrepresented {
-                what: "a sequence or a variant with a part replaced".into(),
-            },
+            RProj::Field(f) => mk::set_field(st, *t, f, v),
+            _ => mk::unrepresented(st, "a sequence or a variant with a part replaced"),
         }
     }
 
     pub fn len(&self,
         st: &mut Store, _t: &Tm) -> Tm {
-        Tm::Unrepresented {
-            what: "the length of a sequence".into(),
-        }
+        mk::unrepresented(st, "the length of a sequence")
     }
 
     pub fn len_of(&self,
@@ -2732,114 +2683,92 @@ impl<'p> Kernel<'p> {
     pub fn struct_(&self,
         st: &mut Store, t: &Ty, fs: &[(String, Tm)]) -> Tm {
         match self.shape_of_ty(st, t) {
-            Some(Shape::Record { name, fields }) => {
-                let values = fields
+            Some(s) if matches!(st.shape_view(s), ShapeView::Record { .. }) => {
+                let ShapeView::Record { fields, .. } = st.shape_view(s) else {
+                    unreachable!()
+                };
+                let fields = mk::parts_named(st, fields);
+                let values: Vec<Tm> = fields
                     .iter()
-                    .map(|(f, _)| {
-                        lookup(fs, f.as_str())
-                            .cloned()
-                            .unwrap_or(Tm::Unrepresented {
-                                what: format!("the missing field {f}"),
-                            })
+                    .map(|(f, _)| match lookup(fs, f.as_str()) {
+                        Some(v) => *v,
+                        None => mk::unrepresented(st, &format!("the missing field {f}")),
                     })
                     .collect();
-                Tm::Record {
-                    s: Shape::Record { name, fields },
-                    values,
-                }
+                mk::record(st, s, &values)
             }
-            _ => Tm::Unrepresented {
-                what: "a struct value".into(),
-            },
+            _ => mk::unrepresented(st, "a struct value"),
         }
+    }
+
+    fn enum_shape_of(&self, st: &mut Store, t: &Ty) -> Option<Shape> {
+        self.shape_of_ty(st, t)
+            .filter(|s| matches!(st.shape_view(*s), ShapeView::Enum { .. }))
     }
 
     pub fn variant(&self,
         st: &mut Store, t: &Ty, v: &str, ys: Vec<Tm>) -> Tm {
-        match (t, self.shape_of_ty(st, t)) {
-            (Ty::Bool, _) => c(
-                if v == "true" {
-                    "Bool.true"
-                } else {
-                    "Bool.false"
-                },
-                &[],
-            ),
-            (_, Some(s @ Shape::Enum { .. })) => Tm::Variant {
-                s,
-                v: v.into(),
-                values: ys,
-            },
-            _ => Tm::Unrepresented {
-                what: "an enum value".into(),
-            },
+        if let Ty::Bool = t {
+            return c(st, if v == "true" { "Bool.true" } else { "Bool.false" }, &[]);
+        }
+        match self.enum_shape_of(st, t) {
+            Some(s) => mk::variant(st, s, v, &ys),
+            None => mk::unrepresented(st, "an enum value"),
         }
     }
 
     /// `@(t === V(y..))` (`Logic.variantEq`).
     pub fn variant_eq(&self,
         st: &mut Store, ty: &Ty, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
-        match (ty, self.shape_of_ty(st, ty)) {
-            (Ty::Bool, _) => self.is_variant(st, t, v),
-            (_, Some(s @ Shape::Enum { .. })) => LogicalTy::Ty {
-                r#type: apps(
-                    c("Eq", &[1]),
-                    [
-                        Tm::ShapeTy { s: s.clone() },
-                        t.clone(),
-                        Tm::Variant {
-                            s,
-                            v: v.into(),
-                            values: ys,
-                        },
-                    ],
-                ),
-            },
-            _ => LogicalTy::None,
+        if let Ty::Bool = ty {
+            return self.is_variant(st, t, v);
+        }
+        match self.enum_shape_of(st, ty) {
+            Some(s) => {
+                let a = mk::shape_ty(st, s);
+                let w = mk::variant(st, s, v, &ys);
+                LogicalTy::Ty {
+                    r#type: eq(st, a, *t, w),
+                }
+            }
+            None => LogicalTy::None,
         }
     }
 
     /// A tuple value of the tuple type `t`, from its components.
     pub fn tuple(&self,
         st: &mut Store, t: &Ty, ts: Vec<Tm>) -> Tm {
-        match self.shape_of_ty(st, t) {
-            Some(Shape::Record { name, fields }) if fields.len() == ts.len() => Tm::Record {
-                s: Shape::Record { name, fields },
-                values: ts,
-            },
-            Some(Shape::Record { .. }) => Tm::Unrepresented {
-                what: "a tuple value of another length".into(),
-            },
-            _ => Tm::Unrepresented {
-                what: "a tuple value".into(),
-            },
+        match self.shape_of_ty(st, t).map(|s| (s, st.shape_view(s))) {
+            Some((s, ShapeView::Record { fields, .. })) => {
+                if st.parts_items(fields).len() == ts.len() {
+                    mk::record(st, s, &ts)
+                } else {
+                    mk::unrepresented(st, "a tuple value of another length")
+                }
+            }
+            _ => mk::unrepresented(st, "a tuple value"),
         }
     }
 
     pub fn array(&self, st: &mut Store) -> Tm {
-        Tm::Unrepresented {
-            what: "an array value".into(),
-        }
+        mk::unrepresented(st, "an array value")
     }
 
     pub fn is_variant(&self,
         st: &mut Store, t: &Tm, v: &str) -> LogicalTy {
         LogicalTy::Ty {
-            r#type: Tm::IsBool {
-                t: Box::new(t.clone()),
-                value: v == "true",
-            },
+            r#type: mk::is_bool(st, *t, v == "true"),
         }
     }
 
     pub fn repeated(&self, st: &mut Store) -> Tm {
-        self.array(st, )
+        self.array(st)
     }
 
     /// `@False`, what `absurd` takes a proof of (`core.check.absurd`).
     pub fn false_prop(&self, st: &mut Store) -> LogicalTy {
         LogicalTy::Ty {
-            r#type: c("False", &[]),
+            r#type: c(st, "False", &[]),
         }
     }
 
@@ -2849,46 +2778,42 @@ impl<'p> Kernel<'p> {
     /// The model of a snapshot of the unsigned integer type of width `w`.
     pub fn index_model(&self,
         st: &mut Store, w: u32, t: &Tm) -> Tm {
-        int_model_of(w, false, t.clone())
+        int_model_of(st, w, false, *t)
     }
 
     /// `@(i < len)`
     pub fn in_bounds(&self,
         st: &mut Store, i: &Tm, n: &Tm) -> LogicalTy {
-        prop(nat_lt(i.clone(), n.clone()))
+        prop(nat_lt(st, *i, *n))
     }
 
     /// `@(lo <= hi && hi <= len)`
     pub fn range_in(&self,
         st: &mut Store, lo: &Tm, hi: &Tm, n: &Tm) -> LogicalTy {
-        prop(and_prop(
-            nat_le(lo.clone(), hi.clone()),
-            nat_le(hi.clone(), n.clone()),
-        ))
+        let (a, b) = (nat_le(st, *lo, *hi), nat_le(st, *hi, *n));
+        prop(and_prop(st, a, b))
     }
 
     /// `@(i !== j)`
     pub fn ne(&self,
         st: &mut Store, i: &Tm, j: &Tm) -> LogicalTy {
-        prop(not_prop(eq(c("Nat", &[]), i.clone(), j.clone())))
+        let nat = c(st, "Nat", &[]);
+        let e = eq(st, nat, *i, *j);
+        prop(not_prop(st, e))
     }
 
     /// `@(i < lo || hi <= i)`
     pub fn outside(&self,
         st: &mut Store, i: &Tm, lo: &Tm, hi: &Tm) -> LogicalTy {
-        prop(or_prop(
-            nat_lt(i.clone(), lo.clone()),
-            nat_le(hi.clone(), i.clone()),
-        ))
+        let (a, b) = (nat_lt(st, *i, *lo), nat_le(st, *hi, *i));
+        prop(or_prop(st, a, b))
     }
 
     /// `@(hi1 <= lo2 || hi2 <= lo1)`
     pub fn ranges_apart(&self,
         st: &mut Store, lo1: &Tm, hi1: &Tm, lo2: &Tm, hi2: &Tm) -> LogicalTy {
-        prop(or_prop(
-            nat_le(hi1.clone(), lo2.clone()),
-            nat_le(hi2.clone(), lo1.clone()),
-        ))
+        let (a, b) = (nat_le(st, *hi1, *lo2), nat_le(st, *hi2, *lo1));
+        prop(or_prop(st, a, b))
     }
 
     // -- `Decls` ----------------------------------------------------------
@@ -2914,7 +2839,7 @@ impl<'p> Kernel<'p> {
             return Some(s.clone());
         }
         for r in &self.program.records {
-            for (name, s) in record_fns(r) {
+            for (name, s) in record_fns(st, r) {
                 if &name == g {
                     return Some(s);
                 }
@@ -2929,8 +2854,7 @@ impl<'p> Kernel<'p> {
 
     /// A value of the type exists only in checking (`fn.erase.body`): a
     /// logical type, `()`, or a struct whose fields all are.
-    pub fn erasable(&self,
-        st: &mut Store, t: &Ty) -> bool {
+    pub fn erasable(&self, t: &Ty) -> bool {
         match t {
             Ty::Logical { .. } => true,
             Ty::Tuple { elems } => elems.is_empty(),
@@ -2939,27 +2863,30 @@ impl<'p> Kernel<'p> {
                 .structs
                 .iter()
                 .find(|d| &d.name == name)
-                .is_some_and(|d| d.fields.iter().all(|f| self.erasable(st, &f.1))),
+                .is_some_and(|d| d.fields.iter().all(|f| self.erasable(&f.1))),
             _ => false,
         }
     }
 
     /// A root permission type (`perm.root`).
-    pub fn root(&self,
-        st: &mut Store, a: &LogicalTy) -> bool {
+    pub fn root(&self, a: &LogicalTy) -> bool {
         matches!(a, LogicalTy::Root { .. })
     }
 
     /// `Classes::copy` under the type parameters in scope.
     pub fn copy(&self,
         st: &mut Store, t: &Ty) -> bool {
-        self.classes(&|t| self.norm_ty(st, t)).copy(t)
+        // `Classes` reads types through a shared closure
+        let st = RefCell::new(st);
+        self.classes(&|t| self.norm_ty(&mut st.borrow_mut(), t)).copy(t)
     }
 
     /// `Classes::plain` under the type parameters in scope.
     pub fn plain(&self,
         st: &mut Store, t: &Ty) -> bool {
-        self.classes(&|t| self.norm_ty(st, t)).plain(t)
+        // `Classes` reads types through a shared closure
+        let st = RefCell::new(st);
+        self.classes(&|t| self.norm_ty(&mut st.borrow_mut(), t)).plain(t)
     }
 
     fn classes<'a>(&'a self, norm: &'a dyn Fn(&Ty) -> Ty) -> Classes<'a> {
@@ -2995,14 +2922,15 @@ impl<'p> Kernel<'p> {
         let Some(n) = fuel.checked_sub(1) else {
             return false;
         };
-        let discard = |u: &Ty| self.discard(st, n, u);
-        match self.norm_ty(st, t) {
+        let t = self.norm_ty(st, t);
+        let mut discard = |u: &Ty| self.discard(st, n, u);
+        match t {
             Ty::Tuple { elems } => elems.iter().all(discard),
             Ty::Array { elem, .. } => discard(&elem),
             Ty::Any { binders, body, .. } => self
                 .scoped(super::any::in_any(&self.scope, &binders))
-                .discard(n, &body),
-            Ty::Logical { ty } if matches!(ty, LogicalTy::Perm { .. }) => !self.is_linear(st, &ty),
+                .discard(st, n, &body),
+            Ty::Logical { ty } if matches!(ty, LogicalTy::Perm { .. }) => !self.is_linear(&ty),
             Ty::Param { name } => self.scope.iter().any(|q| q.name == name && !q.maybe_linear),
             Ty::Named { name, args, .. } => {
                 let sigma = |ps: &[TyParam]| {
@@ -3047,15 +2975,13 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn depended_on(&self,
-        st: &mut Store, _t: &Ty, _f: &str) -> bool {
+    pub fn depended_on(&self, _t: &Ty, _f: &str) -> bool {
         false
     }
 
     /// A struct type declared `!Discard`: an open place of it keeps an
     /// enclosing obligation until `destruct` (`Kernel.isLinearStruct`).
-    pub fn linear(&self,
-        st: &mut Store, t: &Ty) -> bool {
+    pub fn linear(&self, t: &Ty) -> bool {
         match t {
             Ty::Named { name, .. } => self
                 .program
@@ -3067,8 +2993,7 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn destructible(&self,
-        st: &mut Store, _t: &Ty) -> bool {
+    pub fn destructible(&self, _t: &Ty) -> bool {
         true
     }
 
@@ -3084,8 +3009,7 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn union(&self,
-        st: &mut Store, _t: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
+    pub fn union(&self, _t: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
         None
     }
 
@@ -3099,45 +3023,37 @@ impl<'p> Kernel<'p> {
         Some((d.ty.clone(), self.const_(st, &d.init)))
     }
 
-    pub fn exit_of(&self,
-        st: &mut Store, _f: &super::Target) -> Option<super::Target> {
+    pub fn exit_of(&self, _f: &super::Target) -> Option<super::Target> {
         None
     }
 
-    pub fn usize(&self, st: &mut Store) -> u32 {
+    pub fn usize(&self) -> u32 {
         64
     }
 
-    pub fn complete(&self,
-        st: &mut Store, _t: &Ty) -> bool {
+    pub fn complete(&self, _t: &Ty) -> bool {
         true
     }
 }
 
 /// The snapshot type of a permission record at the given indices: its
 /// logical values.
-fn record_shape(r: &PermRecord, indices: &[Tm]) -> Shape {
+fn record_shape(st: &mut Store, r: &PermRecord, indices: &[Tm]) -> Shape {
     let s: Vec<(String, Tm)> = r
         .indices
         .iter()
         .map(|e| e.0.clone())
         .zip(indices.iter().cloned())
         .collect();
-    Shape::Record {
-        name: r.name.clone(),
-        fields: r
-            .values
-            .iter()
-            .map(|(f, t)| {
-                (
-                    f.clone(),
-                    Shape::Scalar {
-                        r#type: Box::new(t.subst(&s)),
-                    },
-                )
-            })
-            .collect(),
-    }
+    let fields: Vec<(String, Shape)> = r
+        .values
+        .iter()
+        .map(|(f, t)| {
+            let t = t.subst(st, &s);
+            (f.clone(), mk::scalar(st, t))
+        })
+        .collect();
+    mk::record_shape(st, &r.name, &fields)
 }
 
 /// An erased function's signature with no runtime parameters and the
@@ -3169,29 +3085,22 @@ fn erased_sig(
 
 /// The two erased functions a permission record's declaration gives
 /// (`fn.erase.generated`).
-pub(super) fn record_fns(r: &PermRecord) -> Vec<(String, super::FnSig)> {
+pub(super) fn record_fns(st: &mut Store, r: &PermRecord) -> Vec<(String, super::FnSig)> {
     let indices: Vec<Tm> = r
         .indices
         .iter()
-        .map(|e| Tm::Var { x: e.0.clone() })
+        .map(|e| mk::var(st, &e.0))
         .collect();
-    let shape = record_shape(r, &indices);
+    let shape = record_shape(st, r, &indices);
     let ty = LogicalTy::Perm {
         name: r.name.clone(),
         indices: indices.clone(),
     };
+    let rv = mk::var(st, "r");
     let from_snapshot: Vec<(String, Tm)> = r
         .values
         .iter()
-        .map(|e| {
-            (
-                e.0.clone(),
-                Tm::Field {
-                    t: Box::new(Tm::Var { x: "r".into() }),
-                    f: e.0.clone(),
-                },
-            )
-        })
+        .map(|e| (e.0.clone(), mk::field(st, rv, &e.0)))
         .collect();
     let generic: Vec<(String, LogicalTy)> = r
         .indices
@@ -3219,14 +3128,16 @@ pub(super) fn record_fns(r: &PermRecord) -> Vec<(String, super::FnSig)> {
         perm: true,
         after: None,
     };
-    let snapshot = Tm::Record {
-        s: shape.clone(),
-        values: r
-            .values
-            .iter()
-            .map(|e| Tm::Var { x: e.0.clone() })
-            .collect(),
-    };
+    let values: Vec<Tm> = r.values.iter().map(|e| mk::var(st, &e.0)).collect();
+    let snapshot = mk::record(st, shape, &values);
+    let shape_ty = mk::shape_ty(st, shape);
+    let eq_ty = c(st, "Eq", &[1]);
+    let is = apps(st, eq_ty, [shape_ty, rv, snapshot]);
+    let opened: Vec<(String, LogicalTy)> = r
+        .fields
+        .iter()
+        .map(|e| (e.0.clone(), e.1.subst(st, &from_snapshot)))
+        .collect();
     vec![
         (
             format!("{}::new", r.name),
@@ -3248,16 +3159,7 @@ pub(super) fn record_fns(r: &PermRecord) -> Vec<(String, super::FnSig)> {
                     ("r".into(), ty.clone()),
                     (
                         "is".into(),
-                        LogicalTy::Ty {
-                            r#type: apps(
-                                c("Eq", &[1]),
-                                [
-                                    Tm::ShapeTy { s: shape },
-                                    Tm::Var { x: "r".into() },
-                                    snapshot,
-                                ],
-                            ),
-                        },
+                        LogicalTy::Ty { r#type: is },
                     ),
                 ],
             ),
@@ -3267,10 +3169,7 @@ pub(super) fn record_fns(r: &PermRecord) -> Vec<(String, super::FnSig)> {
             erased_sig(
                 generic,
                 vec![perm("r", ty)],
-                r.fields
-                    .iter()
-                    .map(|e| (e.0.clone(), e.1.subst(&from_snapshot)))
-                    .collect(),
+                opened,
             ),
         ),
     ]
@@ -3279,30 +3178,14 @@ pub(super) fn record_fns(r: &PermRecord) -> Vec<(String, super::FnSig)> {
 // ---------------------------------------------------------------------------
 // Lowering to the kernel
 
-/// The shape of a term that names a struct value, read from the context.
-fn shape_of(l: &[(String, LogicalTy)], bound: &[Option<Shape>], t: &Tm) -> Result<Shape, String> {
-    match t {
-        Tm::Bound { i } => (*i as usize)
-            .checked_add(1)
-            .and_then(|j| bound.len().checked_sub(j))
-            .and_then(|j| bound[j].clone())
-            .ok_or_else(|| "a bound variable that is not a described runtime value".to_string()),
-        Tm::Var { x } => lookup(l, x.as_str())
-            .and_then(LogicalTy::shape)
-            .cloned()
-            .ok_or_else(|| format!("{x} is not a described runtime value")),
-        Tm::Field { t, f } => {
-            let Shape::Record { fields, .. } = shape_of(l, bound, t)? else {
-                return Err(format!("a field {f} of a value that is not a struct"));
-            };
-            lookup(&fields, f.as_str())
-                .cloned()
-                .ok_or_else(|| format!("no field {f}"))
-        }
-        Tm::SetField { t, .. } => shape_of(l, bound, t),
-        Tm::Record { s, .. } | Tm::Variant { s, .. } => Ok(s.clone()),
-        _ => Err("the type of this term is not a struct's snapshot type".into()),
-    }
+/// What lowering reads besides the term: the store the term is in, the
+/// program's inductive types, the logical context, and the names of the
+/// binders the term is under, outermost first.
+struct Lo<'a> {
+    st: &'a Store,
+    inds: &'a [Inductive],
+    l: &'a [(String, LogicalTy)],
+    names: &'a [String],
 }
 
 pub(super) fn var_index(names: &[String], depth: u32, x: &str) -> Result<u32, String> {
@@ -3321,255 +3204,380 @@ fn origin(name: &str) -> ModelOrigin {
 
 /// A closed term of the logic as a term of the proof kernel: the type or
 /// value of a definition.
-pub fn lower_closed(t: &Tm) -> Result<Term, String> {
-    lower(&[], &[], &[], &[], t)
+pub fn lower_closed(st: &Store, t: Tm) -> Result<Term, String> {
+    lower(st, &[], &[], &[], &[], t)
 }
 
 /// A term under binders named `names`, outermost first: a variable named
 /// by one of them is that binder's index.
-pub fn lower_under(names: &[String], t: &Tm) -> Result<Term, String> {
-    lower(&[], &[], names, &[], t)
+pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> {
+    lower(st, &[], &[], names, &[], t)
 }
 
 pub(super) fn lower(
+    st: &Store,
     inds: &[Inductive],
     l: &[(String, LogicalTy)],
     names: &[String],
     bound: &[Option<Shape>],
-    t: &Tm,
+    t: Tm,
 ) -> Result<Term, String> {
-    let lo = |t: &Tm| lower(inds, l, names, bound, t).map(Box::new);
-    // Under a binder, the binder's domain is known for its snapshot shape.
-    let under = |domain: &Tm, t: &Tm| {
-        let mut inner = bound.to_vec();
-        inner.push(match domain {
-            Tm::ShapeTy { s } => Some(s.clone()),
-            _ => None,
-        });
-        lower(inds, l, names, &inner, t).map(Box::new)
-    };
-    Ok(match t {
-        Tm::Var { x } => Term::Bound {
-            index: var_index(names, bound.len() as u32, x)?,
-        },
-        Tm::Bound { i } => Term::Bound { index: *i },
-        Tm::Sort { u } => Term::Sort { level: *u },
-        Tm::Const { name, levels } => kc(name, levels),
-        Tm::App { f, a } => Term::App {
-            r#fn: lo(f)?,
-            arg: lo(a)?,
-        },
-        Tm::Lam { domain, body } => Term::Lam {
-            domain: lo(domain)?,
-            body: under(domain, body)?,
-        },
-        Tm::Pi { domain, body } => Term::Pi {
-            domain: lo(domain)?,
-            body: under(domain, body)?,
-        },
-        Tm::LetE { ty, value, body } => Term::LetE {
-            r#type: lo(ty)?,
-            value: lo(value)?,
-            body: under(ty, body)?,
-        },
-        Tm::Nat { n } => Term::Nat { value: n.clone() },
-        Tm::Field { t: inner, f } => {
-            let Shape::Record { name, fields } = shape_of(l, bound, inner)? else {
-                return Err(format!("a field {f} of a value that is not a struct"));
-            };
-            let i = fields
-                .iter()
-                .position(|e| &e.0 == f)
-                .ok_or_else(|| format!("no field {f}"))?;
-            let types = fields
-                .iter()
-                .map(|e| lower_shape(inds, l, names, bound, &e.1))
-                .collect::<Result<Vec<_>, _>>()?;
-            let tail = runtime_model::marker(&origin(&name))?.0;
-            runtime_model::project(&types, &tail, lower(inds, l, names, bound, inner)?, i)?
-        }
-        Tm::SetField { t: inner, f, v } => {
-            let s = shape_of(l, bound, inner)?;
-            let Shape::Record { fields, .. } = &s else {
-                return Err(format!("a field {f} of a value that is not a struct"));
-            };
-            if !fields.iter().any(|e| &e.0 == f) {
-                return Err(format!("no field {f}"));
-            }
-            let values = fields
-                .iter()
-                .map(|e| {
-                    if &e.0 == f {
-                        (**v).clone()
-                    } else {
-                        Tm::Field {
-                            t: inner.clone(),
-                            f: e.0.clone(),
-                        }
-                    }
-                })
-                .collect();
-            lower(
-                inds,
-                l,
-                names,
-                bound,
-                &Tm::Record {
-                    s: s.clone(),
-                    values,
-                },
-            )?
-        }
-        Tm::Record { s, values } => {
-            let Shape::Record { name, fields } = s else {
-                return Err("a struct value of a type that is not a struct".into());
-            };
-            let types = fields
-                .iter()
-                .map(|e| lower_shape(inds, l, names, bound, &e.1))
-                .collect::<Result<Vec<_>, _>>()?;
-            let values = values
-                .iter()
-                .map(|v| lower(inds, l, names, bound, v))
-                .collect::<Result<Vec<_>, _>>()?;
-            let (tail, unit) = runtime_model::marker(&origin(name))?;
-            runtime_model::product_value(&types, tail, &values, unit)?
-        }
-        Tm::Variant { s, v, values } => {
-            let Shape::Enum { variants, .. } = s else {
-                return Err("an enum value of a type that is not an enum".into());
-            };
-            let i = variants
-                .iter()
-                .position(|e| &e.0 == v)
-                .ok_or_else(|| format!("no variant {v}"))?;
-            let payloads = variants
-                .iter()
-                .map(|e| payload_types(inds, l, names, bound, &e.1))
-                .collect::<Result<Vec<_>, _>>()?;
-            let values = values
-                .iter()
-                .map(|v| lower(inds, l, names, bound, v))
-                .collect::<Result<Vec<_>, _>>()?;
-            runtime_model::enum_payload_value(&payloads, i, &values)?
-        }
-        Tm::IsBool { t: inner, value } => kapps(
-            kc("Eq", &[1]),
-            [
-                kc("Bool", &[]),
-                lower(inds, l, names, bound, inner)?,
-                kc(if *value { "Bool.true" } else { "Bool.false" }, &[]),
-            ],
-        ),
-        Tm::ShapeTy { s } => lower_shape(inds, l, names, bound, s)?,
-        Tm::Cases { s, t, r, arms } => {
-            let Shape::Enum { variants, .. } = s else {
-                return Err("a case analysis of a value that is not an enum".into());
-            };
-            let payloads = variants
-                .iter()
-                .map(|e| payload_types(inds, l, names, bound, &e.1))
-                .collect::<Result<Vec<_>, _>>()?;
-            let arms = arms
-                .iter()
-                .map(|a| lower(inds, l, names, bound, a))
-                .collect::<Result<Vec<_>, _>>()?;
-            runtime_model::enum_cases(
-                &payloads,
-                &lower(inds, l, names, bound, r)?,
-                &arms,
-                lower(inds, l, names, bound, t)?,
-            )?
-        }
-        // a tuple's model (`model_of_ty`): the tuple of its components'
-        // models, a component whose model type is its snapshot type kept
-        // as it is
-        Tm::Model { t: inner, r } if matches!(&**r, Tm::ShapeTy { s: Shape::Record { name, .. } } if name == "()") =>
-        {
-            let Tm::ShapeTy {
-                s: s @ Shape::Record { fields, .. },
-            } = &**r
-            else {
-                unreachable!()
-            };
-            let Shape::Record {
-                fields: sources, ..
-            } = shape_of(l, bound, inner)?
-            else {
-                return Err("the model of a tuple of a value that is not a tuple".into());
-            };
-            if sources.len() != fields.len() {
-                return Err("the model of a tuple with another number of components".into());
-            }
-            let mut values = Vec::with_capacity(fields.len());
-            for ((f, r), (_, source)) in fields.iter().zip(&sources) {
-                let Shape::Scalar { r#type } = r else {
-                    return Err("a tuple model component that is not a type".into());
-                };
-                let field = Tm::Field {
-                    t: inner.clone(),
-                    f: f.clone(),
-                };
-                values.push(
-                    if lower_shape(inds, l, names, bound, source)?
-                        == lower(inds, l, names, bound, r#type)?
-                    {
-                        field
-                    } else {
-                        Tm::Model {
-                            t: Box::new(field),
-                            r: r#type.clone(),
-                        }
-                    },
-                );
-            }
-            lower(
-                inds,
-                l,
-                names,
-                bound,
-                &Tm::Record {
-                    s: s.clone(),
-                    values,
-                },
-            )?
-        }
-        Tm::Model { t: inner, r } => {
-            let s = shape_of(l, bound, inner)?;
-            let shape = lowered(inds, l, names, bound, &s)?;
-            let value = lower(inds, l, names, bound, inner)?;
-            model_term(inds, &shape, value, &lower(inds, l, names, bound, r)?)?
-        }
-        Tm::Unrepresented { what } => {
-            return Err(format!("{what} is not represented in the kernel logic"));
-        }
-        Tm::Hole { .. } => return Err("a proof is left to find".to_string()),
-        Tm::Now { x, .. } => return Err(format!("the value of {x} here is left to fill in")),
-    })
+    Lo { st, inds, l, names }.tm(bound, t)
 }
 
-fn lower_shape(
+fn lower_ty(
+    st: &Store,
     inds: &[Inductive],
     l: &[(String, LogicalTy)],
     names: &[String],
     bound: &[Option<Shape>],
-    s: &Shape,
+    a: &LogicalTy,
 ) -> Result<Term, String> {
-    match s {
-        Shape::Scalar { r#type } => lower(inds, l, names, bound, r#type),
-        Shape::Record { name, fields } => {
-            let types = fields
-                .iter()
-                .map(|e| lower_shape(inds, l, names, bound, &e.1))
-                .collect::<Result<Vec<_>, _>>()?;
-            runtime_model::product_type(&types, runtime_model::marker(&origin(name))?.0)
+    Lo { st, inds, l, names }.ty(bound, a)
+}
+
+impl Lo<'_> {
+    fn name(&self, s: Sym) -> &str {
+        self.st.name(s)
+    }
+
+    /// The fields of a record shape, by name; `None` for another shape.
+    fn record(&self, s: Shape) -> Option<(String, Vec<(String, Shape)>)> {
+        match self.st.shape_view(s) {
+            ShapeView::Record { name, fields } => Some((
+                self.name(name).to_string(),
+                mk::parts_named(self.st, fields),
+            )),
+            _ => None,
         }
-        Shape::Enum { variants, .. } => {
-            let payloads = variants
+    }
+
+    /// The shape of a term that names a struct value, read from the
+    /// context.
+    fn shape_of(&self, bound: &[Option<Shape>], t: Tm) -> Result<Shape, String> {
+        match self.st.tm_view(t) {
+            View::Bound { i } => (i as usize)
+                .checked_add(1)
+                .and_then(|j| bound.len().checked_sub(j))
+                .and_then(|j| bound[j])
+                .ok_or_else(|| {
+                    "a bound variable that is not a described runtime value".to_string()
+                }),
+            View::Var { x } => {
+                let x = self.name(x);
+                lookup(self.l, x)
+                    .and_then(LogicalTy::shape)
+                    .ok_or_else(|| format!("{x} is not a described runtime value"))
+            }
+            View::Field { t, f } => {
+                let f = self.name(f);
+                let Some((_, fields)) = self.record(self.shape_of(bound, t)?) else {
+                    return Err(format!("a field {f} of a value that is not a struct"));
+                };
+                lookup(&fields, f)
+                    .copied()
+                    .ok_or_else(|| format!("no field {f}"))
+            }
+            View::SetField { t, .. } => self.shape_of(bound, t),
+            View::Record { s, .. } | View::Variant { s, .. } => Ok(s),
+            _ => Err("the type of this term is not a struct's snapshot type".into()),
+        }
+    }
+
+    fn tms(&self, bound: &[Option<Shape>], ts: &[Tm]) -> Result<Vec<Term>, String> {
+        ts.iter().map(|t| self.tm(bound, *t)).collect()
+    }
+
+    fn shapes(&self, bound: &[Option<Shape>], fields: &[(String, Shape)]) -> Result<Vec<Term>, String> {
+        fields.iter().map(|e| self.shape(bound, e.1)).collect()
+    }
+
+    /// Field `f` of `inner`, a struct value.
+    fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
+        let Some((name, fields)) = self.record(self.shape_of(bound, inner)?) else {
+            return Err(format!("a field {f} of a value that is not a struct"));
+        };
+        let i = fields
+            .iter()
+            .position(|e| e.0 == f)
+            .ok_or_else(|| format!("no field {f}"))?;
+        let types = self.shapes(bound, &fields)?;
+        let tail = runtime_model::marker(&origin(&name))?.0;
+        runtime_model::project(&types, &tail, self.tm(bound, inner)?, i)
+    }
+
+    /// The struct value of shape `name { fields }` with `values`, lowered.
+    fn product(
+        &self,
+        bound: &[Option<Shape>],
+        name: &str,
+        fields: &[(String, Shape)],
+        values: &[Term],
+    ) -> Result<Term, String> {
+        let types = self.shapes(bound, fields)?;
+        let (tail, unit) = runtime_model::marker(&origin(name))?;
+        runtime_model::product_value(&types, tail, values, unit)
+    }
+
+    fn tm(&self, bound: &[Option<Shape>], t: Tm) -> Result<Term, String> {
+        let st = self.st;
+        // a kernel term with no variable is its own lowering
+        let info = st.info(t.0);
+        if !info.has_var()
+            && !info.has_core()
+            && let Some(k) = crate::proof_kernel::stored::unfold(st, t.0)
+        {
+            return Ok(k);
+        }
+        let lo = |t: Tm| self.tm(bound, t).map(Box::new);
+        // Under a binder, the binder's domain is known for its snapshot
+        // shape.
+        let under = |domain: Tm, t: Tm| {
+            let mut inner = bound.to_vec();
+            inner.push(match st.tm_view(domain) {
+                View::ShapeTy { s } => Some(s),
+                _ => None,
+            });
+            self.tm(&inner, t).map(Box::new)
+        };
+        Ok(match st.tm_view(t) {
+            View::Var { x } => Term::Bound {
+                index: var_index(self.names, bound.len() as u32, self.name(x))?,
+            },
+            View::Bound { i } => Term::Bound { index: i },
+            View::Sort { u } => Term::Sort { level: u },
+            View::Const { name, levels } => kc(self.name(name), &st.items(levels)),
+            View::App { f, a } => Term::App {
+                r#fn: lo(f)?,
+                arg: lo(a)?,
+            },
+            View::Lam { domain, body } => Term::Lam {
+                domain: lo(domain)?,
+                body: under(domain, body)?,
+            },
+            View::Pi { domain, body } => Term::Pi {
+                domain: lo(domain)?,
+                body: under(domain, body)?,
+            },
+            View::LetE { ty, value, body } => Term::LetE {
+                r#type: lo(ty)?,
+                value: lo(value)?,
+                body: under(ty, body)?,
+            },
+            View::Nat { n } => Term::Nat {
+                value: self.name(n).to_string(),
+            },
+            View::Field { t: inner, f } => self.field(bound, inner, self.name(f))?,
+            View::SetField { t: inner, f, v } => {
+                let f = self.name(f);
+                let Some((name, fields)) = self.record(self.shape_of(bound, inner)?) else {
+                    return Err(format!("a field {f} of a value that is not a struct"));
+                };
+                if !fields.iter().any(|e| e.0 == f) {
+                    return Err(format!("no field {f}"));
+                }
+                let values = fields
+                    .iter()
+                    .map(|e| {
+                        if e.0 == f {
+                            self.tm(bound, v)
+                        } else {
+                            self.field(bound, inner, &e.0)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.product(bound, &name, &fields, &values)?
+            }
+            View::Record { s, values } => {
+                let Some((name, fields)) = self.record(s) else {
+                    return Err("a struct value of a type that is not a struct".into());
+                };
+                let values = self.tms(bound, &st.tms_items(values))?;
+                self.product(bound, &name, &fields, &values)?
+            }
+            View::Variant { s, v, values } => {
+                let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+                    return Err("an enum value of a type that is not an enum".into());
+                };
+                let v = self.name(v);
+                let variants = mk::parts_named(st, variants);
+                let i = variants
+                    .iter()
+                    .position(|e| e.0 == v)
+                    .ok_or_else(|| format!("no variant {v}"))?;
+                let payloads = variants
+                    .iter()
+                    .map(|e| self.payload_types(bound, e.1))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let values = self.tms(bound, &st.tms_items(values))?;
+                runtime_model::enum_payload_value(&payloads, i, &values)?
+            }
+            View::IsBool { t: inner, value } => kapps(
+                kc("Eq", &[1]),
+                [
+                    kc("Bool", &[]),
+                    self.tm(bound, inner)?,
+                    kc(if value { "Bool.true" } else { "Bool.false" }, &[]),
+                ],
+            ),
+            View::ShapeTy { s } => self.shape(bound, s)?,
+            View::Cases { s, t, r, arms } => {
+                let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+                    return Err("a case analysis of a value that is not an enum".into());
+                };
+                let payloads = mk::parts_named(st, variants)
+                    .iter()
+                    .map(|e| self.payload_types(bound, e.1))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let arms = self.tms(bound, &st.tms_items(arms))?;
+                runtime_model::enum_cases(
+                    &payloads,
+                    &self.tm(bound, r)?,
+                    &arms,
+                    self.tm(bound, t)?,
+                )?
+            }
+            View::Model { t: inner, r } => match self.tuple_model(r) {
+                // a tuple's model (`model_of_ty`): the tuple of its
+                // components' models, a component whose model type is its
+                // snapshot type kept as it is
+                Some(fields) => {
+                    let Some((_, sources)) = self.record(self.shape_of(bound, inner)?) else {
+                        return Err("the model of a tuple of a value that is not a tuple".into());
+                    };
+                    if sources.len() != fields.len() {
+                        return Err(
+                            "the model of a tuple with another number of components".into(),
+                        );
+                    }
+                    let mut values = Vec::with_capacity(fields.len());
+                    for ((f, r), (_, source)) in fields.iter().zip(&sources) {
+                        let ShapeView::Scalar { r#type } = st.shape_view(*r) else {
+                            return Err("a tuple model component that is not a type".into());
+                        };
+                        let field = self.field(bound, inner, f)?;
+                        let model = self.tm(bound, r#type)?;
+                        values.push(if self.shape(bound, *source)? == model {
+                            field
+                        } else {
+                            let x = self.lowered(bound, *source)?;
+                            model_term(self.inds, &x, field, &model)?
+                        });
+                    }
+                    self.product(bound, "()", &fields, &values)?
+                }
+                None => {
+                    let s = self.shape_of(bound, inner)?;
+                    let shape = self.lowered(bound, s)?;
+                    let value = self.tm(bound, inner)?;
+                    model_term(self.inds, &shape, value, &self.tm(bound, r)?)?
+                }
+            },
+            View::Unrepresented { what } => {
+                return Err(format!(
+                    "{} is not represented in the kernel logic",
+                    self.name(what)
+                ));
+            }
+            View::Hole { .. } => return Err("a proof is left to find".to_string()),
+            View::Now { x, .. } => {
+                return Err(format!(
+                    "the value of {} here is left to fill in",
+                    self.name(x)
+                ));
+            }
+        })
+    }
+
+    /// The fields of `r` where it is the type of a tuple's models.
+    fn tuple_model(&self, r: Tm) -> Option<Vec<(String, Shape)>> {
+        let View::ShapeTy { s } = self.st.tm_view(r) else {
+            return None;
+        };
+        let (name, fields) = self.record(s)?;
+        (name == "()").then_some(fields)
+    }
+
+    fn shape(&self, bound: &[Option<Shape>], s: Shape) -> Result<Term, String> {
+        match self.st.shape_view(s) {
+            ShapeView::Scalar { r#type } => self.tm(bound, r#type),
+            ShapeView::Record { name, fields } => {
+                let types = self.shapes(bound, &mk::parts_named(self.st, fields))?;
+                runtime_model::product_type(&types, runtime_model::marker(&origin(self.name(name)))?.0)
+            }
+            ShapeView::Enum { variants, .. } => {
+                let payloads = mk::parts_named(self.st, variants)
+                    .iter()
+                    .map(|e| self.payload_types(bound, e.1))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(runtime_model::enum_payload_type(&payloads)?)
+            }
+        }
+    }
+
+    fn lowered(&self, bound: &[Option<Shape>], s: Shape) -> Result<Lowered, String> {
+        let st = self.st;
+        let all = |fields: &[(String, Shape)]| {
+            fields
                 .iter()
-                .map(|e| payload_types(inds, l, names, bound, &e.1))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(runtime_model::enum_payload_type(&payloads)?)
+                .map(|e| self.lowered(bound, e.1))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let kind = match st.shape_view(s) {
+            ShapeView::Scalar { r#type } => LoweredKind::Scalar {
+                model_of: match st.tm_view(r#type) {
+                    View::Var { x } if self.names.contains(&model_fn_name(self.name(x))) => {
+                        Some(Term::Bound {
+                            index: var_index(
+                                self.names,
+                                bound.len() as u32,
+                                &model_fn_name(self.name(x)),
+                            )?,
+                        })
+                    }
+                    _ => None,
+                },
+            },
+            ShapeView::Record { name, fields } => LoweredKind::Record {
+                fields: all(&mk::parts_named(st, fields))?,
+                tail: runtime_model::marker(&origin(self.name(name)))?.0,
+            },
+            ShapeView::Enum { variants, .. } => LoweredKind::Enum {
+                variants: mk::parts_named(st, variants)
+                    .iter()
+                    .map(|(_, p)| match self.record(*p) {
+                        Some((_, fields)) => all(&fields),
+                        None => Err("a payload that is not a record".to_string()),
+                    })
+                    .collect::<Result<_, _>>()?,
+            },
+        };
+        Ok(Lowered {
+            ty: self.shape(bound, s)?,
+            kind,
+        })
+    }
+
+    /// The types of a payload's components.
+    fn payload_types(&self, bound: &[Option<Shape>], s: Shape) -> Result<Vec<Term>, String> {
+        let Some((_, fields)) = self.record(s) else {
+            return Err("a payload that is not a record".into());
+        };
+        self.shapes(bound, &fields)
+    }
+
+    fn ty(&self, bound: &[Option<Shape>], a: &LogicalTy) -> Result<Term, String> {
+        match a {
+            LogicalTy::Ty { r#type } => self.tm(bound, *r#type),
+            LogicalTy::Snap { s } => self.shape(bound, *s),
+            LogicalTy::Perm { name, .. } => Err(format!(
+                "the permission type {name} is not a type of the kernel"
+            )),
+            LogicalTy::Root { .. } => {
+                Err("a root permission type is not a type of the kernel".into())
+            }
+            LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
+            LogicalTy::Defined { r#type, .. } => self.ty(bound, r#type),
         }
     }
 }
@@ -3623,54 +3631,6 @@ impl Lowered {
     fn types(xs: &[Lowered]) -> Vec<Term> {
         xs.iter().map(|x| x.ty.clone()).collect()
     }
-}
-
-fn lowered(
-    inds: &[Inductive],
-    l: &[(String, LogicalTy)],
-    names: &[String],
-    bound: &[Option<Shape>],
-    s: &Shape,
-) -> Result<Lowered, String> {
-    let all = |fields: &[(String, Shape)]| {
-        fields
-            .iter()
-            .map(|e| lowered(inds, l, names, bound, &e.1))
-            .collect::<Result<Vec<_>, _>>()
-    };
-    let kind = match s {
-        Shape::Scalar { r#type } => LoweredKind::Scalar {
-            model_of: match &**r#type {
-                Tm::Var { x } if names.contains(&model_fn_name(x)) => Some(lower(
-                    inds,
-                    l,
-                    names,
-                    bound,
-                    &Tm::Var {
-                        x: model_fn_name(x),
-                    },
-                )?),
-                _ => None,
-            },
-        },
-        Shape::Record { name, fields } => LoweredKind::Record {
-            fields: all(fields)?,
-            tail: runtime_model::marker(&origin(name))?.0,
-        },
-        Shape::Enum { variants, .. } => LoweredKind::Enum {
-            variants: variants
-                .iter()
-                .map(|(_, p)| match p {
-                    Shape::Record { fields, .. } => all(fields),
-                    _ => Err("a payload that is not a record".to_string()),
-                })
-                .collect::<Result<_, _>>()?,
-        },
-    };
-    Ok(Lowered {
-        ty: lower_shape(inds, l, names, bound, s)?,
-        kind,
-    })
 }
 
 /// The head of an application and its arguments.
@@ -3835,42 +3795,6 @@ fn model_term(inds: &[Inductive], x: &Lowered, value: Term, r: &Term) -> Result<
             let payloads: Vec<Vec<Term>> = variants.iter().map(|v| Lowered::types(v)).collect();
             Ok(runtime_model::enum_cases(&payloads, r, &arms, value)?)
         }
-    }
-}
-
-/// The types of a payload's components.
-fn payload_types(
-    inds: &[Inductive],
-    l: &[(String, LogicalTy)],
-    names: &[String],
-    bound: &[Option<Shape>],
-    s: &Shape,
-) -> Result<Vec<Term>, String> {
-    let Shape::Record { fields, .. } = s else {
-        return Err("a payload that is not a record".into());
-    };
-    fields
-        .iter()
-        .map(|e| lower_shape(inds, l, names, bound, &e.1))
-        .collect()
-}
-
-fn lower_ty(
-    inds: &[Inductive],
-    l: &[(String, LogicalTy)],
-    names: &[String],
-    bound: &[Option<Shape>],
-    a: &LogicalTy,
-) -> Result<Term, String> {
-    match a {
-        LogicalTy::Ty { r#type } => lower(inds, l, names, bound, r#type),
-        LogicalTy::Snap { s } => lower_shape(inds, l, names, bound, s),
-        LogicalTy::Perm { name, .. } => Err(format!(
-            "the permission type {name} is not a type of the kernel"
-        )),
-        LogicalTy::Root { .. } => Err("a root permission type is not a type of the kernel".into()),
-        LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
-        LogicalTy::Defined { r#type, .. } => lower_ty(inds, l, names, bound, r#type),
     }
 }
 
