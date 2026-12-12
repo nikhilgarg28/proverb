@@ -1,0 +1,12 @@
+//~ question: Is an inherent impl member that is not `open` closed to search in a free fn of its module?
+//~ spec: logic.search.bodies, logic.unfold.lookup
+//~ rfc: 0063
+
+struct S {}
+
+impl S {
+    logic fn small(n: Nat) -> Prop { n < 10 }
+}
+
+logic fn law(n: Nat, h: @(S::small(n))) -> @(n < 10) { _ }   //~ error[P0312]: cannot prove
+//~ if-run: search would rely on a body that is not `open`

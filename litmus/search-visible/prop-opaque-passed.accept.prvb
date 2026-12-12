@@ -1,0 +1,11 @@
+//~ question: Is a proof of an opaque proposition passed along like any proof?
+//~ spec: logic.prop.opaque
+//~ rfc: 0063
+
+prop Done(n: Nat);
+
+fn after(n: u32, d: @Done(n)) -> u32 { n }
+
+fn again(n: u32, d: @Done(n)) -> u32 { after(n, d) }
+
+logic fn keep(n: Nat, d: @Done(n)) -> @Done(n) { _ }   // the fact in scope proves it

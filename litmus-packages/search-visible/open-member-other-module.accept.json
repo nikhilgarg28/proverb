@@ -1,0 +1,17 @@
+{
+  "question": "Is an `open` implementation member's body seen by search outside its module?",
+  "spec": [
+    "logic.fn.open",
+    "logic.unfold.lookup"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod m;\nuse crate::m::S;\nlogic fn law(n: Nat, h: @(S::small(n))) -> @(n < 10) { _ }\n",
+    "app/src/m.prvb": "pub struct S {}\nimpl S { pub open logic fn small(n: Nat) -> Prop { n < 10 } }\n"
+  },
+  "unparsed": {
+    "app/src/m.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  }
+}

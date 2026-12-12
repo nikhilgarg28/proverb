@@ -1,0 +1,19 @@
+{
+  "question": "Is `open` rejected on an implementation's member when the trait's member is not `open`?",
+  "spec": [
+    "logic.fn.open"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub trait Small { logic fn small(n: Nat) -> Prop; }\npub struct S {}\nimpl Small for S { open logic fn small(n: Nat) -> Prop { n < 10 } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the trait"
+  }
+}

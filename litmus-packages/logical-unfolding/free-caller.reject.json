@@ -1,5 +1,5 @@
 {
-  "question": "Does a free function lack an implementation context even in the same file?",
+  "question": "Does a free function in a sibling module stay unable to open a member?",
   "spec": [
     "logic.unfold.lookup",
     "logic.unfold.helpers",
@@ -9,11 +9,13 @@
   "rfc": "0008",
   "entry": "app",
   "files": {
-    "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\nlogic fn caller(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using prove!(S::p(n) === unfold!(S::p(n))); _ }\n"
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod owner;\nmod user;\n",
+    "app/src/owner.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n",
+    "app/src/user.prvb": "use crate::owner::S;\nlogic fn caller(n: Nat) -> @(S::p(n)) { rewrite S::p(n) => (n === n) using prove!(S::p(n) === unfold!(S::p(n))); _ }\n"
   },
   "error": {
-    "path": "app/main.prvb",
-    "contains": "not in an implementation context"
+    "path": "app/src/user.prvb",
+    "contains": "an implementation's member may be opened only in the implementation's module and the modules inside it"
   }
 }

@@ -1,0 +1,13 @@
+{
+  "question": "Does `linear` read an application through `rewrite E => unfold!(E);`?",
+  "spec": [
+    "logic.rewrite.unfold",
+    "logic.hole.linear.never"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn three() -> Nat { 3 }\n\nlogic fn law(x: Nat, h: @(x < three())) -> @(x <= 2) {\n    rewrite three() => unfold!(three());\n    _\n}\n"
+  }
+}

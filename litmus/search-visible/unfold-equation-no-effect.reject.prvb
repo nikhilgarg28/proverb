@@ -1,0 +1,11 @@
+//~ question: Does an unfolding equation, proved but not written as `unfold E;`, open nothing?
+//~ spec: logic.rewrite.unfold, logic.unfold.scope, logic.eq.use
+//~ rfc: 0063
+
+logic fn small(n: Nat) -> Prop { n < 10 }
+
+logic fn law(n: Nat, h: @(small(n))) -> @(n < 10) {
+    let e = prove!(small(n) === unfold!(small(n)));
+    _   //~ error[P0312]: cannot prove
+}
+//~ if-run: an equation would change comparison without a rewrite

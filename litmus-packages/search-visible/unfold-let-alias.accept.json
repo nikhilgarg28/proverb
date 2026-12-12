@@ -1,0 +1,13 @@
+{
+  "question": "Does `rewrite f(b) => unfold!(f(b));` match `f(a)` when `b` is bound to `a`?",
+  "spec": [
+    "logic.rewrite.unfold",
+    "logic.rewrite.compare"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn small(n: Nat) -> Prop { n < 10 }\n\nlogic fn law(a: Nat, h: @(small(a))) -> @(a < 10) {\n    let b = a;\n    rewrite small(b) => unfold!(small(b));\n    _\n}\n"
+  }
+}
