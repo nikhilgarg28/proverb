@@ -1,0 +1,53 @@
+{
+  "generic::wrap": [
+    {
+      "constants": [],
+      "made": {
+        "template": {
+          "template": "generic::keep::template#0",
+          "parts": [
+            {
+              "template": {
+                "template": "generic::some::template#0",
+                "parts": [
+                  {
+                    "template": {
+                      "template": "generic::keep::template#0",
+                      "parts": [
+                        {
+                          "argument": 0
+                        }
+                      ],
+                      "types": [
+                        {
+                          "typeArgument": 0
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "types": [
+                  {
+                    "typeArgument": 0
+                  }
+                ]
+              }
+            }
+          ],
+          "types": [
+            {
+              "type": {
+                "shape": "generic::both::type#0",
+                "parts": [
+                  {
+                    "typeArgument": 0
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

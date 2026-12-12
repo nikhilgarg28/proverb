@@ -400,6 +400,13 @@ struct Emit<'a> {
     equalities: &'a [crate::items::Equality],
     /// which form of a macro is emitted, if one is
     form: Form,
+    /// In a macro's or a code-building function's own code: the parameter
+    /// that stands for each of its type parameters, by position
+    /// (`macro.fn.code`)
+    type_locals: HashMap<u32, t::LocalId>,
+    /// the types that code names as type arguments of functions that build
+    /// code, each numbered as `Macro::shape_path` numbers it
+    shapes: Vec<Ty>,
 }
 
 /// What of a macro an [`Emit`] is emitting (`macro.fn`).
@@ -529,6 +536,8 @@ impl<'a> Emit<'a> {
             exit_entries: Vec::new(),
             equalities: &[],
             form: Form::Plain,
+            type_locals: HashMap::new(),
+            shapes: Vec::new(),
         }
     }
 
@@ -689,6 +698,24 @@ impl<'a> Emit<'a> {
             },
             Kind::Array(..) => return unsupported(at, "an array whose length is a parameter"),
             Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
+            // in a macro's own code, a code type is opaque: the run never
+            // looks at what its type arguments are, so they are `()`
+            Kind::Adt(item, l)
+                if matches!(self.form, Form::Run { .. })
+                    && self
+                        .resolved
+                        .world
+                        .lang
+                        .iter()
+                        .any(|(name, id)| *id == item && name.starts_with("macros.")) =>
+            {
+                let unit = self.intern(t::Ty::Tuple(Vec::new()));
+                t::Ty::Adt {
+                    path: self.path(item_path(self.resolved, item)),
+                    args: vec![unit; self.view.list(l).len()],
+                    indices: Vec::new(),
+                }
+            }
             Kind::Adt(item, l) => {
                 let parts = self.view.list(l).to_vec();
                 // an opaque logical parameter's argument is an index term,
@@ -893,7 +920,11 @@ impl<'a> Emit<'a> {
         } else {
             self.type_params(decl, &f.generics, &f.bounds, true)?
         };
-        let mut params = Vec::new();
+        let mut params = if run {
+            self.type_value_params(decl, f)?
+        } else {
+            Vec::new()
+        };
         if let Some((m, token)) = f.receiver {
             let Some(self_ty) = f.written_receiver.or(f.self_ty) else {
                 return unsupported(decl, "a method with no type for `self`");
@@ -2257,7 +2288,14 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an empty template");
         };
         let ty = self.expr_ty(n)?;
-        self.made_call(n, item, code, ty)
+        let mut call = self.made_call(n, item, code, ty)?;
+        // the template's types are those of the code that makes it
+        if let t::ExprKind::Call { args, .. } = &mut call.kind {
+            let mut types = self.own_type_values(n)?;
+            types.append(args);
+            *args = types;
+        }
+        Ok(call)
     }
 
     /// A call of the function that stands, in the macro's code, for the
@@ -2290,6 +2328,150 @@ impl<'a> Emit<'a> {
                 needs: Vec::new(),
             },
         ))
+    }
+
+    /// `Type<()>`, what stands for a type in the code that runs.
+    fn type_value_ty(&mut self, at: Node<'_>) -> R<t::TyId> {
+        let Some(item) = self.resolved.world.lang_item("macros.type") else {
+            return unsupported(at, "a type argument with no `Type` type in the library");
+        };
+        let path = self.path(item_path(self.resolved, item));
+        let unit = self.intern(t::Ty::Tuple(Vec::new()));
+        Ok(self.intern(t::Ty::Adt {
+            path,
+            args: vec![unit],
+            indices: Vec::new(),
+        }))
+    }
+
+    /// In a macro's own code, a parameter that stands for each type
+    /// parameter of `f`, in order, before its others: what a run yields
+    /// records the types (`macro.fn.code`).
+    fn type_value_params(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Param>> {
+        let tree = &self.resolved.world.file(self.file).parsed.tree;
+        let ty = self.type_value_ty(decl)?;
+        let mut params = Vec::new();
+        for (i, g) in f.generics.iter().enumerate() {
+            if g.kind != GenericKind::Type {
+                continue;
+            }
+            let local = self.declare(tree.node(g.decl), &g.name, ty, false);
+            self.type_locals.insert(i as u32, local);
+            params.push(t::Param {
+                local,
+                mode: t::Mode::Val,
+                ty,
+            });
+        }
+        Ok(params)
+    }
+
+    /// The values that stand for this code's own type parameters, in
+    /// order.
+    fn own_type_values(&mut self, at: Node<'a>) -> R<Vec<t::Expr>> {
+        let mut own: Vec<(u32, t::LocalId)> =
+            self.type_locals.iter().map(|(i, l)| (*i, *l)).collect();
+        own.sort_unstable_by_key(|(i, _)| *i);
+        let ty = self.type_value_ty(at)?;
+        Ok(own
+            .into_iter()
+            .map(|(_, local)| {
+                let place = self.node_expr(at, ty, t::ExprKind::Local(local));
+                self.node_expr(
+                    at,
+                    ty,
+                    t::ExprKind::Use {
+                        mode: t::UseMode::Copy,
+                        place: Box::new(place),
+                    },
+                )
+            })
+            .collect())
+    }
+
+    /// A call, in a macro's own code, of a function that builds code with
+    /// type parameters: it has no type arguments while it runs, and takes a
+    /// value that stands for each before its arguments. A type parameter
+    /// of this code is the value that stands for it; another type is a
+    /// shape of this code's, given those values.
+    fn with_type_values(
+        &mut self,
+        n: Node<'a>,
+        sig: &'a FnSig,
+        mut callee: t::Callee,
+        args: Vec<t::Expr>,
+    ) -> R<(t::Callee, Vec<t::Expr>)> {
+        if !matches!(self.form, Form::Run { .. })
+            || !sig.compile_time
+            || !sig.generics.iter().any(|g| g.kind == GenericKind::Type)
+        {
+            return Ok((callee, args));
+        }
+        if sig
+            .generics
+            .iter()
+            .any(|g| g.kind == GenericKind::Type && !g.bound_nodes.is_empty())
+        {
+            return unsupported(
+                n,
+                "a call of a function that builds code whose type parameters have bounds",
+            );
+        }
+        let Some(call) = self.body.calls.get(&n.index()) else {
+            return unsupported(n, "a call this stage did not resolve to a function");
+        };
+        let ty = self.type_value_ty(n)?;
+        let mut values = Vec::new();
+        for (g, arg) in sig.generics.iter().zip(call.arguments.clone()) {
+            if g.kind != GenericKind::Type {
+                continue;
+            }
+            let value = match self.view.kind(arg) {
+                Kind::Param(i) if self.type_locals.contains_key(&i) => {
+                    let local = self.type_locals[&i];
+                    let place = self.node_expr(n, ty, t::ExprKind::Local(local));
+                    self.node_expr(
+                        n,
+                        ty,
+                        t::ExprKind::Use {
+                            mode: t::UseMode::Copy,
+                            place: Box::new(place),
+                        },
+                    )
+                }
+                _ => {
+                    let k = match self.shapes.iter().position(|s| *s == arg) {
+                        Some(k) => k,
+                        None => {
+                            self.shapes.push(arg);
+                            self.shapes.len() - 1
+                        }
+                    };
+                    let item = t::Macro::shape_path(&self.run_path(), k);
+                    let item = self.path(item);
+                    let given = self.own_type_values(n)?;
+                    self.node_expr(
+                        n,
+                        ty,
+                        t::ExprKind::Call {
+                            callee: t::Callee {
+                                item,
+                                types: Vec::new(),
+                                logical: Vec::new(),
+                                impls: Vec::new(),
+                            },
+                            args: given,
+                            needs: Vec::new(),
+                        },
+                    )
+                }
+            };
+            values.push(value);
+        }
+        callee.types.clear();
+        callee.impls.clear();
+        values.extend(args);
+        Ok((callee, values))
     }
 
     /// Each splice that is `piece`'s own, a parameter of the code it is
@@ -4120,6 +4302,7 @@ impl<'a> Emit<'a> {
             .map(|(a, m)| self.argument(a, m))
             .collect::<R<Vec<_>>>()?;
         let needs = self.call_needs(n, sig, &callee.types)?;
+        let (callee, args) = self.with_type_values(n, sig, callee, args)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
@@ -4203,6 +4386,7 @@ impl<'a> Emit<'a> {
             args.push(self.argument(a, p.mode)?);
         }
         let needs = self.call_needs(n, sig, &callee.types)?;
+        let (callee, args) = self.with_type_values(n, sig, callee, args)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
@@ -5094,6 +5278,7 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
                 .collect::<Option<Vec<_>>>()
                 .map(|parts| t::Made::Template {
                     template: t::Macro::template_path(&path, 0),
+                    types: Vec::new(),
                     parts,
                 })
         }
@@ -5112,8 +5297,9 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
     // the macro's own code: where this stage cannot lower it, its
     // templates are still placed as a run recorded elsewhere yields them,
     // and a use that must run it says why it cannot
-    let lowered = || -> R<Vec<t::TypedDecl>> {
+    let lowered = || -> R<(Vec<t::TypedDecl>, Vec<t::TypedDecl>)> {
         let mut run = Vec::new();
+        let mut shapes = Vec::new();
 
         let fillers: Vec<(usize, Fills<'_>)> = nodes
             .iter()
@@ -5135,7 +5321,28 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
         e.form = form();
         let own = e.path(path.clone());
         let kind = e.fn_decl(decl, f)?;
+        let named = std::mem::take(&mut e.shapes);
         run.push(e.finish(own, f.file, f.node, t::DeclKind::Fn(kind)));
+        // each type the code names for a function that builds code: as
+        // placement reads it, written with the type parameters, and in the
+        // code, a function with no body given the values that stand for them
+        for (k, ty) in named.into_iter().enumerate() {
+            let shape = t::Macro::shape_path(&path, k);
+            let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+            let own = e.path(shape.clone());
+            let (type_params, _) = e.type_params(decl, &f.generics, &f.bounds, true)?;
+            let ret = e.ty(decl, ty)?;
+            let mut kind = made_fn(Vec::new(), ret, Vec::new());
+            kind.type_params = type_params;
+            shapes.push(e.finish(own, f.file, f.node, t::DeclKind::Fn(kind)));
+            let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+            e.form = form();
+            let own = e.path(shape);
+            let params = e.type_value_params(decl, f)?;
+            let ret = e.type_value_ty(decl)?;
+            let kind = made_fn(params, ret, std::mem::take(&mut e.locals));
+            run.push(e.finish(own, f.file, f.node, t::DeclKind::Fn(kind)));
+        }
         // the function each template is in that code: it has no body, and
         // what runs the code makes its result
         for (k, template) in nodes.iter().enumerate() {
@@ -5145,7 +5352,9 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
             let Some(code) = first_code(*template) else {
                 return unsupported(*template, "an empty template");
             };
-            let params = e.made_params(code)?;
+            // the values that stand for the type parameters, then the parts
+            let mut params = e.type_value_params(decl, f)?;
+            params.extend(e.made_params(code)?);
             let ret = e.expr_ty(*template)?;
             let kind = made_fn(params, ret, std::mem::take(&mut e.locals));
             run.push(e.finish(own, f.file, template.index(), t::DeclKind::Fn(kind)));
@@ -5177,14 +5386,14 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
             let kind = t::DeclKind::Fn(made_fn(Vec::new(), ret, Vec::new()));
             run.push(e.finish(own, f.file, f.node, kind));
         }
-        Ok(run)
+        Ok((run, shapes))
     };
-    let (run, unrunnable) = if fixed.is_some() {
-        (Vec::new(), None)
+    let (run, shapes, unrunnable) = if fixed.is_some() {
+        (Vec::new(), Vec::new(), None)
     } else {
         match lowered() {
-            Ok(run) => (run, None),
-            Err(why) => (Vec::new(), Some(why.what)),
+            Ok((run, shapes)) => (run, shapes, None),
+            Err(why) => (Vec::new(), Vec::new(), Some(why.what)),
         }
     };
     Ok(t::Macro {
@@ -5197,6 +5406,12 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
         run,
         unrunnable,
         helper: !f.is_macro,
+        shapes,
+        type_params: f
+            .generics
+            .iter()
+            .filter(|g| g.kind == GenericKind::Type)
+            .count() as u32,
     })
 }
 

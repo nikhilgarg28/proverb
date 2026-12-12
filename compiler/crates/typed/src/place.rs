@@ -983,7 +983,14 @@ impl<'f> Placer<'f, '_> {
             Made::Body { .. } | Made::Seq(_) => {
                 self.refuse("a macro that yields what a filler places where code is expected")
             }
-            Made::Template { template, parts } => {
+            Made::TypeArgument(_) | Made::Type { .. } => {
+                self.refuse("a macro that yields a type where code is expected")
+            }
+            Made::Template {
+                template,
+                parts,
+                types,
+            } => {
                 // the template is the macro's own, or one of a function
                 // that builds code which the macro's code called
                 let find = self.find;
@@ -1004,8 +1011,63 @@ impl<'f> Placer<'f, '_> {
                 self.parts += 1;
                 let placed = self.parts(u, parts, times)?;
                 self.parts -= 1;
-                self.place(owner, t, u, placed)
+                let types = types
+                    .iter()
+                    .map(|ty| self.placed_type(u, ty))
+                    .collect::<R<Vec<_>>>()?;
+                self.place(owner, t, u, placed, &types)
             }
+        }
+    }
+
+    /// A type the macro's code recorded, in the user's tables: a type
+    /// argument of the use, or a shape with the type each of its owner's
+    /// type parameters has.
+    fn placed_type(&mut self, u: &Use<'f>, made: &Made) -> R<TyId> {
+        match made {
+            Made::TypeArgument(i) => match u.callee.types.get(*i as usize) {
+                Some(ty) => Ok(*ty),
+                None => self.refuse("a macro that names a type argument the use does not give"),
+            },
+            Made::Type { shape, parts } => {
+                let find = self.find;
+                let owner = if u.m.path == Macro::owner_of(shape) {
+                    Some(u.m)
+                } else {
+                    find(Macro::owner_of(shape))
+                };
+                let Some(decl) = owner.and_then(|o| {
+                    o.shapes
+                        .iter()
+                        .find(|d| d.path_of(d.path) == shape.as_str())
+                }) else {
+                    return self.refuse("a macro that names a type it does not have");
+                };
+                let (DeclKind::Fn(f) | DeclKind::LogicFn(f)) = &decl.kind else {
+                    return self.refuse("a type that is not one");
+                };
+                if f.type_params.len() != parts.len() {
+                    return self.refuse("a type given a different number of parts");
+                }
+                let mut given = Vec::with_capacity(parts.len());
+                for part in parts {
+                    given.push(self.placed_type(u, part)?);
+                }
+                let mut c = Copy {
+                    template: Some(decl),
+                    template_locals: &f.locals,
+                    node: Some(u.node),
+                    types: f
+                        .type_params
+                        .iter()
+                        .zip(given)
+                        .map(|(p, t)| (p.name.clone(), t))
+                        .collect(),
+                    ..Copy::own()
+                };
+                self.ty(&mut c, f.ret)
+            }
+            _ => self.refuse("a macro that names a type with code"),
         }
     }
 
@@ -1126,6 +1188,7 @@ impl<'f> Placer<'f, '_> {
         m: &'f TypedDecl,
         u: &Use<'f>,
         parts: Vec<Part>,
+        recorded: &[TyId],
     ) -> R<Expr> {
         let node = u.node;
         let name = m.path_of(m.path).to_string();
@@ -1139,10 +1202,10 @@ impl<'f> Placer<'f, '_> {
             return self.refuse("a template with no code");
         };
         let callee = &u.callee;
-        // a template of a function that builds code names no type
-        // parameter of the use's macro
+        // a template of a function that builds code has the types the
+        // run recorded; the macro's own, the use's
         let (types, impls): (&[TyId], &[ImplRef]) = if owner.helper {
-            (&[], &[])
+            (recorded, &[])
         } else {
             (&callee.types, &callee.impls)
         };
@@ -1152,8 +1215,10 @@ impl<'f> Placer<'f, '_> {
         if !f.needs.is_empty() || !f.gives.is_empty() || !u.needs.is_empty() {
             return self.refuse("a macro with `needs` or `gives`");
         }
-        if owner.helper && !f.type_params.is_empty() {
-            return self.refuse("a template of a function with type parameters that builds code");
+        if owner.helper && f.type_params.iter().any(|p| !p.bounds.is_empty()) {
+            return self.refuse(
+                "a template of a function that builds code whose type parameters have bounds",
+            );
         }
         let fills = owner.parts_of(&name).map_or(0, |(_, _, fills)| fills) as usize;
         if f.params.len() + fills != parts.len() || f.type_params.len() != types.len() {

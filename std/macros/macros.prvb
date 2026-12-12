@@ -8,3 +8,10 @@
 #[attr(Lang { item: "macros.expr" })]
 #[derive(Copy)]
 pub struct Expr<T> {}
+
+/// A type, as code: in the code of a macro, what stands for a type
+/// argument, so that the code a run yields names the type
+/// (`macro.fn.code`).
+#[attr(Lang { item: "macros.type" })]
+#[derive(Copy)]
+pub struct Type<T> {}

@@ -5438,8 +5438,23 @@ impl<'a> Body<'a> {
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
-            K::Use { mode, place } if self.holds_accessor(place) => self.read_held(e, *mode, place),
             K::Use { mode, place } => {
+                // a template placed at a `Copy` type moves what it read at
+                // its type parameter: a move of a `Copy` value is a copy
+                let mode = match mode {
+                    t::UseMode::Move => {
+                        let ty = self.ty(e)?;
+                        if self.copy(&ty) {
+                            t::UseMode::Copy
+                        } else {
+                            t::UseMode::Move
+                        }
+                    }
+                    t::UseMode::Copy => t::UseMode::Copy,
+                };
+                if self.holds_accessor(place) {
+                    return self.read_held(e, mode, place);
+                }
                 let p = self.place(place)?;
                 Ok(match mode {
                     t::UseMode::Copy => c::Operand::Copy { p },

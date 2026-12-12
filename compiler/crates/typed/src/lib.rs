@@ -75,9 +75,23 @@ pub struct TypedDecl {
 pub enum Made {
     /// A template of the macro, by the path of its typed declaration,
     /// with what each of its splices places, in the order written.
-    Template { template: String, parts: Vec<Made> },
+    Template {
+        template: String,
+        parts: Vec<Made>,
+        /// the type the template has for each type parameter of the
+        /// macro or function it is of, where it is a function's that
+        /// builds code (`macro.fn.code`)
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        types: Vec<Made>,
+    },
     /// The argument the use gives for this parameter, as its code.
     Argument(u32),
+    /// The type argument the use gives for this type parameter of its
+    /// macro.
+    TypeArgument(u32),
+    /// A type the macro's code named, by the path of its shape, with the
+    /// type each type parameter of the shape's owner has.
+    Type { shape: String, parts: Vec<Made> },
     /// A value of a literal type, placed as the literal that builds it.
     Lit(Lit),
     /// What a filler places (`macro.template.fill`): one of its bodies,
@@ -125,6 +139,16 @@ pub struct Macro {
     /// it yields them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub helper: bool,
+    /// Each type the macro's own code names as a type argument of a
+    /// function that builds code, as a function with no body whose result
+    /// is that type, written with the macro's type parameters. The `k`th
+    /// has the path `Macro::shape_path(path, k)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<TypedDecl>,
+    /// How many type parameters the macro or function has: its own code
+    /// takes a value that stands for each, before its other parameters.
+    #[serde(default)]
+    pub type_params: u32,
 }
 
 impl Macro {
@@ -143,7 +167,13 @@ impl Macro {
     /// at `path`.
     pub fn owner_of(path: &str) -> &str {
         path.split_once("::template#")
+            .or_else(|| path.split_once("::type#"))
             .map_or(path, |(owner, _)| owner)
+    }
+
+    /// The path of the `k`th shape of a type the code at `path` names.
+    pub fn shape_path(path: &str, k: usize) -> String {
+        format!("{path}::type#{k}")
     }
 
     /// Whether `path` is that of a function standing for a filler that

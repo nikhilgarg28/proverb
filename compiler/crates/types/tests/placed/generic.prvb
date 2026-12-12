@@ -1,0 +1,30 @@
+// Generic functions that build code (`macro.fn.code`). What each run
+// yields is recorded in `generic.runs.json`: each template a run built
+// records the type its owner's type parameter has, a type argument of the
+// use or a type `both` wrote with its own (`Option<T>`).
+use std::macros::Expr;
+
+fn keep<T>(e: Expr<T>) -> Expr<T> {
+    `{ let x: T = $e; x }`
+}
+
+fn some<T>(e: Expr<T>) -> Expr<Option<T>> {
+    `Some($e)`
+}
+
+fn both<T>(e: Expr<T>) -> Expr<Option<T>> {
+    keep(some(keep(e)))
+}
+
+macro fn wrap<T>(e: Expr<T>) -> Expr<Option<T>> {
+    both(e)
+}
+
+fn f(n: u32) -> bool {
+    let a: Option<u32> = wrap!(n);
+    let b: Option<bool> = wrap!(true);
+    match (a, b) {
+        (Some(_), Some(c)) => c,
+        _ => false,
+    }
+}

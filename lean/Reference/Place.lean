@@ -175,6 +175,10 @@ structure Macro where
   /-- a function that builds code, not a macro: it has no uses, and its
   templates are placed where a macro's code that calls it yields them -/
   helper : Bool := false
+  /-- each type a function that builds code names with its own type
+  parameters, by its shape's path, as a declaration with those type
+  parameters whose `ret` is the type, written out -/
+  shapes : List (String × Json) := []
 
 structure Env where
   /-- each macro, by its path -/
@@ -376,11 +380,51 @@ partial def made (env : Env) (u : Use) (y : Json) : M Json := do
     let some (helper, m) := owner | throw "a macro that yields a template it does not have"
     let some t := m.templates.lookup path
       | throw "a macro that yields a template it does not have"
+    -- the type each type parameter of a function that builds code has,
+    -- as the run recorded it
+    let recorded ← (items (field f "types")).mapM (placedType env u)
     let parts ← partsOf env u (items (field f "parts"))
-    place env t ((m.fills.lookup path).getD 0) helper u parts
+    place env t ((m.fills.lookup path).getD 0) helper u parts recorded
   | some "body" | some "seq" =>
     throw "a macro that yields what a filler places where code is expected"
+  | some "typeArgument" | some "type" => throw "a macro that yields a type where code is expected"
   | _ => throw "a macro that yields a value where code is expected"
+
+/-- A type the macro's code recorded, at the use `u`: a type argument of
+the use, or a shape of a function that builds code with the type each of
+its owner's type parameters has. -/
+partial def placedType (env : Env) (u : Use) (y : Json) : M Json := do
+  match variant? y "Made" with
+  | some "typeArgument" =>
+    let some i := (field y "v").getNat?.toOption
+      | throw "a macro that names a type argument the use does not give"
+    let some ty := (items (field (fieldsOf u.callee) "types"))[i]?
+      | throw "a macro that names a type argument the use does not give"
+    return ty
+  | some "type" =>
+    let f := fieldsOf y
+    let shape := text (field f "shape")
+    let ownerPath := match shape.splitOn "::type#" with
+      | o :: _ => o
+      | [] => shape
+    let owner := if (u.m.shapes.lookup shape).isSome then some u.m else env.macros.lookup ownerPath
+    let some decl := owner.bind (·.shapes.lookup shape)
+      | throw "a macro that names a type it does not have"
+    let kind := field (fieldsOf decl) "kind"
+    let df := fieldsOf (field kind "v")
+    let typeParams := items (field df "type_params")
+    let parts := items (field f "parts")
+    if typeParams.size != parts.size then throw "a type given a different number of parts"
+    let given ← parts.mapM (placedType env u)
+    let outer := (← get).cur
+    modify fun s => { s with cur := {
+      template := true
+      node := some u.node
+      types := (typeParams.zip given).toList.map fun (p, t) => (text (field (fieldsOf p) "name"), t) } }
+    let ty ← walk env (field df "ret")
+    modify fun s => { s with cur := outer }
+    return ty
+  | _ => throw "a macro that passes code where a template takes a type"
 
 /-- What each part of a template or filler body places. -/
 partial def partsOf (env : Env) (u : Use) (ps : Array Json) : M (List Part) :=
@@ -459,7 +503,8 @@ partial def fill (env : Env) (e : Json) (chosen : Part) (bodies : Array Json) : 
 
 /-- The template `m` in place of a use of its macro, with what each of
 its splices places: code, or a value placed as its literal. -/
-partial def place (env : Env) (m : Json) (own : Nat) (helper : Bool) (u : Use) (parts : List Part) : M Json := do
+partial def place (env : Env) (m : Json) (own : Nat) (helper : Bool) (u : Use) (parts : List Part)
+    (recorded : Array Json) : M Json := do
   let mf := fieldsOf m
   let name := pathOf (field mf "path")
   if (← get).opened.contains name then throw "a macro whose template uses the macro itself"
@@ -476,11 +521,11 @@ partial def place (env : Env) (m : Json) (own : Nat) (helper : Bool) (u : Use) (
     throw "a macro with `needs` or `gives`"
   let params := items (field f "params")
   let typeParams := items (field f "type_params")
-  -- a template of a function that builds code names no type parameter of
-  -- the use's macro
-  if helper && !typeParams.isEmpty then
-    throw "a template of a function with type parameters that builds code"
-  let given := if helper then #[] else items (field cf "types")
+  if helper && typeParams.any (fun p => !(items (field (fieldsOf p) "bounds")).isEmpty) then
+    throw "a template of a function that builds code whose type parameters have bounds"
+  -- a template of a function that builds code has the types the run
+  -- recorded; the macro's own, the use's
+  let given := if helper then recorded else items (field cf "types")
   if params.size + own != parts.length || typeParams.size != given.size then
     throw "a use with a different number of arguments"
   let bounds := typeParams.flatMap fun p =>
@@ -564,7 +609,11 @@ def placeCase (c : Json) : Except String Json := do
         code := (items (field mf "code")).map (· == Json.bool true)
         fixed := if fixed.isNull then none else some fixed
         runs := runs.filter (!·.2.isNull)
-        helper := field mf "helper" == Json.bool true }
+        helper := field mf "helper" == Json.bool true
+        shapes := (items (field mf "shapes")).toList.map fun tree =>
+          let t := tablesOf tree
+          let own := written t (field (fieldsOf tree) "path")
+          (pathOf own, withFields tree [("path", own), ("kind", written t (field (fieldsOf tree) "kind"))]) }
       found := (path, info) :: found
   let decls ← (← c.getObjVal? "decls").getArr?
   return Json.mkObj

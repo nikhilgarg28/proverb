@@ -150,6 +150,8 @@ pub enum Value {
     /// the code of this argument of the use, which the run cannot look
     /// into
     Argument(u32),
+    /// this type argument of the use, which the run cannot look into
+    TypeArgument(u32),
     /// an integer, extended to 128 bits as its type extends it
     Int(u128),
     Bool(bool),
@@ -229,11 +231,35 @@ fn constant(lit: &t::Lit, ty: &t::Ty) -> Result<Value, String> {
     })
 }
 
+/// A type a run of the macro `m` passed to a template: a type argument of
+/// the use, or a type that a function which builds code wrote with its
+/// own type parameters.
+fn made_type(m: &t::Macro, v: Value) -> Result<t::Made, String> {
+    match v {
+        Value::TypeArgument(i) => Ok(t::Made::TypeArgument(i)),
+        Value::Template(shape, parts) if shape.contains("::type#") => Ok(t::Made::Type {
+            parts: parts
+                .into_iter()
+                .map(|p| made_type(m, p))
+                .collect::<Result<_, _>>()?,
+            shape,
+        }),
+        _ => Err(format!(
+            "the code of `{}` passes code where a template takes a type",
+            m.path
+        )),
+    }
+}
+
 /// What a run of the macro `m` yielded, as placement takes it. A value a
 /// template places is the literal of the type the template has there.
 fn made(macros: &typed_out::Macros, m: &t::Macro, v: Value) -> Result<t::Made, String> {
     match v {
         Value::Argument(i) => Ok(t::Made::Argument(i)),
+        Value::TypeArgument(_) => Err(format!("the code of `{}` yields a type, not code", m.path)),
+        Value::Template(name, _) if name.contains("::type#") => {
+            Err(format!("the code of `{}` yields a type, not code", m.path))
+        }
         // a filler that places nothing, and one that repeats its body
         Value::Template(name, parts) if t::Macro::is_nothing(&name) => parts
             .into_iter()
@@ -254,6 +280,21 @@ fn made(macros: &typed_out::Macros, m: &t::Macro, v: Value) -> Result<t::Made, S
                     m.path
                 ));
             };
+            let owner = owner.expect("found above");
+            // a template, not a filler's body, is given the values that
+            // stand for its owner's type parameters first
+            let body = owner.bodies.iter().any(|b| b.path == name);
+            let mut parts = parts;
+            let given: Vec<Value> = if body {
+                Vec::new()
+            } else {
+                let n = (owner.type_params as usize).min(parts.len());
+                parts.drain(..n).collect()
+            };
+            let types = given
+                .into_iter()
+                .map(|v| made_type(m, v))
+                .collect::<Result<Vec<_>, _>>()?;
             if params.len() + fills as usize != parts.len() {
                 return Err("a template built with a different number of parts".into());
             }
@@ -278,12 +319,13 @@ fn made(macros: &typed_out::Macros, m: &t::Macro, v: Value) -> Result<t::Made, S
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            if owner.is_some_and(|o| o.bodies.iter().any(|b| b.path == name)) {
+            if body {
                 return Ok(t::Made::Body { body: name, parts });
             }
             Ok(t::Made::Template {
                 template: name,
                 parts,
+                types,
             })
         }
         Value::Int(_) | Value::Bool(_) | Value::Char(_) => {
@@ -472,8 +514,10 @@ fn own_trees(
                 return Err(format!("`{}` has no code to run", m.path));
             };
             let mut constants = constants.iter();
-            let mut args = Vec::new();
-            for (i, (p, is_code)) in f.params.iter().zip(&m.code).enumerate() {
+            // a value that stands for each type argument, then the others
+            let types = m.type_params as usize;
+            let mut args: Vec<Value> = (0..m.type_params).map(Value::TypeArgument).collect();
+            for (i, (p, is_code)) in f.params.iter().skip(types).zip(&m.code).enumerate() {
                 args.push(if *is_code {
                     Value::Argument(i as u32)
                 } else {

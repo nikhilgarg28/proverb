@@ -103,7 +103,10 @@ impl MacroCode for MacroRun<'_> {
         let given = args
             .into_iter()
             .map(|a| match a {
-                Value::Argument(i) => Ok(Val::Made(count + i, Vec::new())),
+                // past the functions: arguments at even places, type
+                // arguments at odd ones
+                Value::Argument(i) => Ok(Val::Made(count + 2 * i, Vec::new())),
+                Value::TypeArgument(i) => Ok(Val::Made(count + 2 * i + 1, Vec::new())),
                 Value::Int(v) => Ok(Val::Int(v)),
                 Value::Bool(b) => Ok(Val::Bool(b)),
                 Value::Char(ch) => Ok(Val::Char(ch)),
@@ -125,7 +128,14 @@ impl MacroCode for MacroRun<'_> {
                             .map(|p| value(names, p))
                             .collect::<Result<_, _>>()?,
                     ),
-                    None => Value::Argument(at - names.len() as u32),
+                    None => {
+                        let past = at - names.len() as u32;
+                        if past.is_multiple_of(2) {
+                            Value::Argument(past / 2)
+                        } else {
+                            Value::TypeArgument(past / 2)
+                        }
+                    }
                 },
                 Val::Int(v) => Value::Int(v),
                 Val::Bool(b) => Value::Bool(b),
