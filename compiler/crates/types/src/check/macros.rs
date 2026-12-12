@@ -47,6 +47,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(expr) = self.cx.reader.resolved().world.lang_item("macros.expr") else {
             return self.error_ty();
         };
+        // a template of declarations (`macro.template`)
+        if let Some(e) = exp
+            && self.declaration_type(e.ty).is_some()
+        {
+            return self.declaration_template(n, e.ty);
+        }
         // the type of the code: the `U` of the `Expr<U>` expected
         let inner = match exp {
             None => None,
@@ -595,4 +601,499 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => None,
         }
     }
+}
+
+/// Where a value a declaration template places stands
+/// (`macro.template.splice`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Among {
+    Items,
+    Fields,
+    /// the members of an `impl` for this type
+    Members(Ty),
+}
+
+impl<'c, 'r> Fcx<'c, 'r> {
+    /// The declaration type a value's type is, by its language item:
+    /// `Struct<S>`, `Field<S>`, `Items` and the rest (`macro.value.decl`).
+    pub(super) fn declaration_type(&mut self, ty: Ty) -> Option<&'static str> {
+        let ty = self.shallow(ty);
+        let Kind::Adt(id, _) = self.tys.kind(ty) else {
+            return None;
+        };
+        let world = &self.cx.reader.resolved().world;
+        [
+            "macros.items",
+            "macros.fields",
+            "macros.struct",
+            "macros.impl",
+            "macros.field",
+            "macros.field_of",
+        ]
+        .into_iter()
+        .find(|name| world.lang_item(name) == Some(id))
+    }
+
+    /// A template whose written type is a declaration type: what it holds
+    /// are declarations, checked here, once, where the macro is declared
+    /// (`macro.template`, `macro.template.opaque`). Its splices are the
+    /// macro's own code; a type it places is the type its code gives.
+    pub(super) fn declaration_template(&mut self, n: Node<'r>, ty: Ty) -> Ty {
+        let outer = self.template.replace(TemplateCx {
+            outer: self.locals.keys().copied().collect(),
+            in_splice: false,
+        });
+        let loops = std::mem::take(&mut self.loops);
+        for c in n.children().filter(|c| !c.is_token()) {
+            self.template_item(c, Among::Items);
+        }
+        self.loops = loops;
+        self.template = outer;
+        ty
+    }
+
+    /// One declaration of a template, or a splice or filler among them.
+    fn template_item(&mut self, n: Node<'r>, among: Among) {
+        match n.kind() {
+            K::Splice => self.placed_declaration(n, among),
+            K::Fill => self.declaration_fill(n, among),
+            K::ImplItem if among == Among::Items => self.template_impl(n),
+            K::FnItem if let Among::Members(self_ty) = among => self.template_method(n, self_ty),
+            K::StructItem if among == Among::Items => self.template_struct(n),
+            K::Field if among == Among::Fields => {
+                if let Some(t) = n.children().find(|c| is_template_type(c.kind())) {
+                    self.template_type(t);
+                }
+            }
+            K::Error => {}
+            _ => self.report(
+                Diagnostic::new(
+                    codes::MACRO_NOT_BUILT,
+                    "this declaration in a template is not built yet",
+                    n.span(),
+                    "not built yet",
+                )
+                .note("a template declares an `impl` or a `struct` for now"),
+            ),
+        }
+    }
+
+    /// `$x` among declarations or fields: a value of the macro's code that
+    /// is what it places (`macro.template.splice`).
+    fn placed_declaration(&mut self, n: Node<'r>, among: Among) {
+        let Some(code) = exprs(n).first().copied() else {
+            return;
+        };
+        let ty = self.in_macro_code(|cx| cx.check(code, None));
+        let fits = match (among, self.declaration_type(ty)) {
+            (Among::Items, Some(d)) => {
+                matches!(d, "macros.items" | "macros.struct" | "macros.impl")
+            }
+            // a method a template declared elsewhere waits on `Fn` values
+            (Among::Members(_), Some(_)) => false,
+            (Among::Fields, Some(d)) => {
+                matches!(d, "macros.fields" | "macros.field" | "macros.field_of")
+            }
+            (_, None) => matches!(self.kind(ty), Kind::Unknown | Kind::Error),
+        };
+        if !fits {
+            let shown = self.show(ty);
+            let (what, forms) = match among {
+                Among::Items => ("declarations", "`Items`, `Struct` or `Impl`"),
+                Among::Fields => ("fields", "`Fields` or a `Field`"),
+                Among::Members(_) => ("the members of an `impl`", "methods written in it"),
+            };
+            self.report(
+                Diagnostic::new(
+                    codes::MACRO_NOT_PLACEABLE,
+                    format!("a value of type `{shown}` cannot be placed among {what}"),
+                    code.span(),
+                    format!("not {forms}"),
+                )
+                .note(format!("among {what}, a template places {forms}")),
+            );
+        }
+    }
+
+    /// `$for`, `$if` or `$match` among declarations or fields
+    /// (`macro.template.fill`): its header is the macro's code, and each
+    /// body holds what the place around it holds.
+    fn declaration_fill(&mut self, n: Node<'r>, among: Among) {
+        let word = n.children().nth(1).map(|w| w.kind());
+        let parts: Vec<Node<'r>> = n.children().filter(|c| !c.is_token()).collect();
+        let before: Vec<u32> = self.locals.keys().copied().collect();
+        let mut bodies = Vec::new();
+        match word {
+            Some(K::For) => {
+                let head = parts
+                    .iter()
+                    .copied()
+                    .find(|c| !is_pattern_kind(c.kind()) && !is_fill_body(c.kind()));
+                let elem = head.and_then(|h| self.in_macro_code(|cx| cx.for_head(n, h)));
+                for p in parts.iter().copied().filter(|c| is_pattern_kind(c.kind())) {
+                    let ty = elem.unwrap_or_else(|| self.unknown());
+                    self.in_macro_code(|cx| {
+                        cx.pattern(p, ty, super::Mode::Val);
+                        cx.require_irrefutable(p, ty, "`$for`");
+                    });
+                }
+                bodies.extend(parts.iter().copied().filter(|c| is_fill_body(c.kind())));
+            }
+            Some(K::If) => {
+                for p in &parts {
+                    if is_fill_body(p.kind()) || p.kind() == K::Fill {
+                        bodies.push(*p);
+                    } else {
+                        let b = self.bool();
+                        self.in_macro_code(|cx| cx.check(*p, Some(&Exp { ty: b, why: None })));
+                    }
+                }
+            }
+            _ => {
+                let Some(head) = parts.first().copied() else {
+                    return;
+                };
+                let scrutinee = self.in_macro_code(|cx| cx.check(head, None));
+                let arms: Vec<Node<'r>> =
+                    n.children().filter(|c| c.kind() == K::MatchArm).collect();
+                for &arm in &arms {
+                    let mut rest = Vec::new();
+                    for c in arm.children().filter(|c| !c.is_token()) {
+                        if is_pattern_kind(c.kind()) {
+                            self.in_macro_code(|cx| cx.pattern(c, scrutinee, super::Mode::Val));
+                        } else {
+                            rest.push(c);
+                        }
+                    }
+                    if arm.child(K::If).is_some() && rest.len() > 1 {
+                        let guard = rest.remove(0);
+                        let b = self.bool();
+                        self.in_macro_code(|cx| cx.check(guard, Some(&Exp { ty: b, why: None })));
+                    }
+                    bodies.extend(rest.last().copied());
+                }
+                self.check_arms(n, scrutinee, &arms);
+            }
+        }
+        // what the header binds is the macro code's
+        self.own_variables(&before);
+        for body in bodies {
+            if body.kind() == K::Fill {
+                // `else $if`
+                self.declaration_fill(body, among);
+            } else {
+                for c in body.children().filter(|c| !c.is_token()) {
+                    self.template_item(c, among);
+                }
+            }
+        }
+    }
+
+    /// A struct a template declares: the types of its fields, and the
+    /// fields its splices place.
+    fn template_struct(&mut self, n: Node<'r>) {
+        if n.child(K::Generics).is_some() {
+            self.report(Diagnostic::new(
+                codes::MACRO_NOT_BUILT,
+                "a generic struct in a template is not built yet",
+                n.span(),
+                "not built yet",
+            ));
+            return;
+        }
+        for list in n.children().filter(|c| c.kind() == K::FieldList) {
+            for c in list.children().filter(|c| !c.is_token()) {
+                self.template_item(c, Among::Fields);
+            }
+        }
+    }
+
+    /// A type written in a template: each splice in it is checked first,
+    /// as the macro's code, and is the type that code gives.
+    fn template_type(&mut self, t: Node<'r>) -> Ty {
+        let tree = self.cx.reader.tree(self.file);
+        let splices: Vec<Node<'r>> = (t.index()..t.end_index())
+            .map(|i| tree.node(i))
+            .filter(|c| c.kind() == K::Splice)
+            .collect();
+        for s in splices {
+            let placed = self.placed_type(s);
+            self.spliced.insert(s.index(), placed);
+        }
+        self.lower(t)
+    }
+
+    /// `$x` in type position: `x` is a `Type<T>`, which places `T`; a
+    /// `Type<Any>` places a type the macro has not named, opaque here
+    /// (`macro.value.type`, `macro.value.any`). The `ty` of a value held
+    /// in a local is the same type wherever it is placed
+    /// (`macro.value.identity`).
+    fn placed_type(&mut self, s: Node<'r>) -> Ty {
+        let Some(code) = exprs(s).first().copied() else {
+            return self.error_ty();
+        };
+        let ty = self.in_macro_code(|cx| cx.check(code, None));
+        let ty = self.shallow(ty);
+        let world = &self.cx.reader.resolved().world;
+        let type_item = world.lang_item("macros.type");
+        let any = world.lang_item("macros.any");
+        match self.tys.kind(ty) {
+            Kind::Adt(id, args) if Some(id) == type_item => {
+                let inner = self.tys.list(args)[0];
+                let inner = self.shallow(inner);
+                match self.tys.kind(inner) {
+                    Kind::Adt(a, _) if Some(a) == any => self.carried_type(code, s),
+                    _ => inner,
+                }
+            }
+            Kind::Unknown | Kind::Error => ty,
+            _ => {
+                let shown = self.show(ty);
+                self.report(
+                    Diagnostic::new(
+                        codes::MACRO_NOT_PLACEABLE,
+                        format!("a value of type `{shown}` cannot be placed where a type is"),
+                        code.span(),
+                        "not a `Type`",
+                    )
+                    .note("where a type stands, a template places a `Type<T>`"),
+                );
+                self.error_ty()
+            }
+        }
+    }
+
+    /// The type a field's value carries, named by the code that reads it:
+    /// `f.ty` and `$f` for a local `f` are one type; any other code gives
+    /// a type of its own.
+    fn carried_type(&mut self, code: Node<'r>, at: Node<'r>) -> Ty {
+        // `f.ty`: the field `f`'s type
+        let holder = match code.kind() {
+            K::FieldExpr => code.children().find(|c| super::is_expr(c.kind())),
+            K::PathExpr => Some(code),
+            _ => None,
+        };
+        let local = holder.and_then(|h| self.root(h).map(|(d, _)| d));
+        if let Some(d) = local
+            && let Some(&t) = self.carried.get(&d)
+        {
+            return t;
+        }
+        // shown as the code that names it: `f.ty`
+        let name = match holder.zip(local) {
+            Some((h, _)) => format!("{}.ty", h.text(self.text)),
+            None => at.text(self.text).to_string(),
+        };
+        let t = self.opaque_type(name);
+        if let Some(d) = local {
+            self.carried.insert(d, t);
+        }
+        t
+    }
+
+    /// A type that only the run of the macro knows: a type parameter of
+    /// the scope, in no relation to any other type.
+    fn opaque_type(&mut self, name: String) -> Ty {
+        let index = self.f.generics.len() as u32;
+        self.f.to_mut().generics.push(crate::items::Generic {
+            decl: u32::MAX,
+            name,
+            kind: crate::items::GenericKind::Type,
+            opaque_index: None,
+            maybe_linear: true,
+            copy: false,
+            logical: false,
+            bound_nodes: Vec::new(),
+            default: None,
+            in_contract: false,
+            closed: false,
+        });
+        self.mk(Kind::Param(index))
+    }
+
+    /// `self.$f`: the field `f` of the subject, of the type `f` carries
+    /// (`macro.value.identity`). `f` is a `Field<S>` or a `FieldOf<S, T>`.
+    pub(super) fn spliced_field(&mut self, n: Node<'r>, base: Node<'r>, s: Node<'r>) -> Ty {
+        let _ = self.check(base, None);
+        let Some(code) = exprs(s).first().copied() else {
+            return self.error_ty();
+        };
+        let ty = self.in_macro_code(|cx| cx.check(code, None));
+        let ty = self.shallow(ty);
+        match self.declaration_type(ty) {
+            Some("macros.field_of") => {
+                let Kind::Adt(_, args) = self.tys.kind(ty) else {
+                    return self.error_ty();
+                };
+                self.tys.list(args)[1]
+            }
+            Some("macros.field") => self.carried_type(code, n),
+            _ if matches!(self.kind(ty), Kind::Unknown | Kind::Error) => ty,
+            _ => {
+                let shown = self.show(ty);
+                self.report(
+                    Diagnostic::new(
+                        codes::MACRO_NOT_PLACEABLE,
+                        format!(
+                            "a value of type `{shown}` cannot be placed where a field is named"
+                        ),
+                        code.span(),
+                        "not a `Field`",
+                    )
+                    .note("after `.`, a template places a `Field` of the type"),
+                );
+                self.error_ty()
+            }
+        }
+    }
+
+    /// An `impl` a template declares, for a type its macro names: each
+    /// method's signature is lowered in the macro's scope, then its body
+    /// is checked as a function's (`macro.template.opaque`).
+    fn template_impl(&mut self, n: Node<'r>) {
+        if n.child(K::For).is_some() || n.child(K::Generics).is_some() {
+            self.report(Diagnostic::new(
+                codes::MACRO_NOT_BUILT,
+                "an implementation of a trait, or a generic one, in a template is not built yet",
+                n.span(),
+                "not built yet",
+            ));
+            return;
+        }
+        let Some(target) = n.children().find(|c| is_template_type(c.kind())) else {
+            return;
+        };
+        let self_ty = self.template_type(target);
+        let Some(list) = n.child(K::ItemList) else {
+            return;
+        };
+        for c in list.children().filter(|c| !c.is_token()) {
+            match c.kind() {
+                K::FnItem => self.template_method(c, self_ty),
+                K::Splice | K::Fill => self.template_item(c, Among::Members(self_ty)),
+                _ => self.report(Diagnostic::new(
+                    codes::MACRO_NOT_BUILT,
+                    "only methods are built in an `impl` in a template",
+                    c.span(),
+                    "not built yet",
+                )),
+            }
+        }
+    }
+
+    /// A method of an `impl` in a template: its signature as written, in
+    /// the macro's scope with `Self` the impl's type, and its body checked
+    /// against it.
+    fn template_method(&mut self, n: Node<'r>, self_ty: Ty) {
+        if n.child(K::Generics).is_some()
+            || n.child(K::Needs).is_some()
+            || n.child(K::Gives).is_some()
+            || n.child(K::Logic).is_some()
+        {
+            self.report(Diagnostic::new(
+                codes::MACRO_NOT_BUILT,
+                "a method in a template is built without generics, contracts or `logic` for now",
+                n.span(),
+                "not built yet",
+            ));
+            return;
+        }
+        let saved_self = self.f.self_ty;
+        self.f.to_mut().self_ty = Some(self_ty);
+        let mut bound: Vec<u32> = Vec::new();
+        if let Some(ps) = n.child(K::Params) {
+            for p in ps.children() {
+                match p.kind() {
+                    K::SelfParam => {
+                        let mode = match (p.child(K::Amp), p.child(K::Mut)) {
+                            (Some(_), Some(_)) => super::Mode::Mut,
+                            (Some(_), None) => super::Mode::Shr,
+                            _ => super::Mode::Val,
+                        };
+                        if let Some(tok) = p.child(K::SelfLower) {
+                            self.bind_template_local(tok, "self", self_ty, mode, true);
+                            bound.push(tok.index());
+                        }
+                    }
+                    K::Param => {
+                        let (Some(name), Some(t)) = (
+                            p.child(K::Ident),
+                            p.children().find(|c| is_template_type(c.kind())),
+                        ) else {
+                            continue;
+                        };
+                        let (mode, inner) = crate::items::mode_of(t);
+                        let ty = match inner {
+                            Some(i) => self.template_type(i),
+                            None => self.unknown(),
+                        };
+                        let text = name.text(self.text).to_string();
+                        self.bind_template_local(name, &text, ty, mode, false);
+                        bound.push(name.index());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (ret, ret_mode) = match n
+            .child(K::Ret)
+            .and_then(|r| r.children().find(|c| is_template_type(c.kind())))
+        {
+            Some(t) => match crate::items::mode_of(t) {
+                (mode, Some(inner)) => (self.template_type(inner), mode),
+                (mode, None) => (self.unknown(), mode),
+            },
+            None => (self.unit(), super::Mode::Val),
+        };
+        if let Some(body) = n.child(K::Block) {
+            let saved_ret = std::mem::replace(&mut self.ret, ret);
+            let saved_mode = std::mem::replace(&mut self.f.to_mut().ret_mode, ret_mode);
+            let result = self.result;
+            self.body(body, ret, None);
+            self.result = result;
+            self.ret = saved_ret;
+            self.f.to_mut().ret_mode = saved_mode;
+        }
+        for d in bound {
+            self.locals.remove(&d);
+        }
+        self.f.to_mut().self_ty = saved_self;
+    }
+
+    fn bind_template_local(
+        &mut self,
+        name: Node<'r>,
+        text: &str,
+        ty: Ty,
+        mode: super::Mode,
+        receiver: bool,
+    ) {
+        self.locals.insert(
+            name.index(),
+            super::Local {
+                name: text.to_string(),
+                ty,
+                mutable: mode == super::Mode::Mut,
+                mode,
+                span: name.span(),
+                deferred: false,
+                origin: if receiver {
+                    super::Origin::Receiver
+                } else {
+                    super::Origin::Param
+                },
+            },
+        );
+    }
+}
+
+/// A type in a template: written, or placed by a splice.
+fn is_template_type(k: K) -> bool {
+    k == K::Splice || crate::items::is_type_node(k)
+}
+
+/// The body of a filler: a block of code, or a list of declarations or
+/// fields.
+fn is_fill_body(k: K) -> bool {
+    matches!(k, K::Block | K::ItemList | K::FieldList)
 }

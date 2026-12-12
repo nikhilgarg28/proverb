@@ -612,6 +612,9 @@ structure TyScope where
   binders : List (Array (Nat × Option Ty)) := []
   /-- what a `Some` written here stands for -/
   someAt : SomeAt := .no
+  /-- in a template of a declaration, the type each splice in type
+  position places, by its node (`macro.template.splice`) -/
+  spliced : Std.HashMap Nat Ty := {}
   deriving Inhabited
 
 /-- The binder a token declares among those around: how many trait value
@@ -1012,6 +1015,8 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
   let f := tf.src
   match f.kind n with
   | "NeverType" => .never
+  -- a type the macro's code gives, which the checker of the template found
+  | "Splice" => sc.spliced[n]?.getD .unknown
   | "PathType" =>
     let (names, generics) := segments f n
     let declaration := (names.back?.bind (fun tok => tf.names[tok]?)).getD .unresolved
@@ -1807,11 +1812,19 @@ def itemKinds : List String :=
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
 
 /-- Named functions inside lexical blocks, independently collected before bodies. -/
-partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Array Nat := Id.run do
+partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false)
+    (template : Bool := false) : Array Nat := Id.run do
   let mut out := #[]
   for child in f.nodes n do
-    if inside && f.kind child == "FnItem" then out := out.push child
-    out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
+    -- a declaration in a template is checked with its macro, and is no
+    -- function of the program; the code of a splice is the macro's own
+    -- (`macro.template.opaque`)
+    if inside && !template && f.kind child == "FnItem" then out := out.push child
+    let template := match f.kind child with
+      | "TemplateExpr" => true
+      | "Splice" => false
+      | _ => template
+    out := out ++ nestedFunctions f child (inside || f.kind child == "Block") template
   return out
 
 /-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
@@ -1894,8 +1907,18 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         -- (`macro.template.opaque`) and a parameter of a literal type takes
         -- a constant argument (`macro.use.const`); anything else is not
         -- built yet
+        -- a declaring macro's subject and what it declares stay as written
+        -- (`macro.value.decl`, `macro.template`)
+        let lang (n : String) (key : _) : Bool := w.lang[n]? == some key
         let code (result : Bool) (t : Ty) : Ty := match t with
-          | .adt key [x] => if w.lang["macros.expr"]? == some key then x else .unknown
+          | .adt key [x] =>
+            if lang "macros.expr" key then x
+            else if !result && lang "macros.struct" key then t
+            else if result && (lang "macros.impl" key || lang "macros.struct" key) then t
+            else .unknown
+          | .adt key [] =>
+            if result && (lang "macros.items" key || lang "macros.fields" key) then t
+            else .unknown
           | .int _ | .bool | .char => if result then .unknown else t
           | _ => .unknown
         let s := collectFn w fi n #[] none

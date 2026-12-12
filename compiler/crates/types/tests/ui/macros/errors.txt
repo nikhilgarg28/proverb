@@ -14,7 +14,7 @@ help: begin its name with `_` if callers must still pass it, or remove it
    |
 25 | macro fn named(_name: (u32, u32)) -> Expr<u32> {
 
-error[P0272]: a parameter of a macro is `Expr<T>`, an integer, a `bool` or a `char` for now
+error[P0272]: a parameter of a macro is `Expr<T>`, `Struct<S>`, an integer, a `bool` or a `char` for now
   --> app/main.prvb:25:22
    |
 25 | macro fn named(name: (u32, u32)) -> Expr<u32> {

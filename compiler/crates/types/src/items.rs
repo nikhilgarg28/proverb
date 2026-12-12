@@ -842,6 +842,9 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub equalities: Vec<Equality>,
     /// What a `Some` type written in the type being lowered stands for.
     pub some: SomeAt,
+    /// In a template of a declaration, the type each splice in type
+    /// position places, by its node (`macro.template.splice`).
+    pub spliced: Option<&'a FastMap<u32, Ty>>,
 }
 
 /// What a `Some` type written where a type is lowered stands for
@@ -893,6 +896,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let text = self.reader.text(self.file);
         match n.kind() {
             K::NeverType => self.mk(Kind::Never),
+            // a type the macro's code gives, which the checker of the
+            // template found (`macro.template.splice`)
+            K::Splice => match self.spliced.and_then(|m| m.get(&n.index())) {
+                Some(&t) => t,
+                None => self.unknown(),
+            },
             K::PathType => self.path(n),
             K::QualifiedType => self.qualified_type(n),
             K::TupleType => {
@@ -1405,6 +1414,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 filled: None,
                 equalities: Vec::new(),
                 some: SomeAt::No,
+                spliced: None,
             };
             let ty = match (p.kind, p.opaque_index) {
                 (_, Some(expected)) => inner.index_argument(default, expected),
@@ -2339,6 +2349,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
         };
         let ty = inner.ty(target);
         self.expanding = inner.expanding;
@@ -2494,6 +2505,7 @@ pub(crate) fn index_parameters<S: Store>(
         filled: None,
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced: None,
     };
     for p in generics.children().filter(|c| !c.is_token()) {
         let Some(name) = p.child(K::Ident) else {
@@ -3113,6 +3125,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
         };
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
@@ -3227,6 +3240,7 @@ pub(crate) fn spec_struct(
         filled: None,
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced: None,
     };
     let mut fields = Vec::new();
     for f in decl
@@ -3284,6 +3298,7 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
         filled: None,
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced: None,
     }
     .ty(t)
 }
@@ -3353,6 +3368,7 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
         };
         let mut fields = Vec::new();
         let mut variants = Vec::new();
@@ -3565,6 +3581,7 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
         };
         let app = TraitApplication {
             interface: id,
@@ -3631,6 +3648,7 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
         };
         let ty = lower.ty(tnode);
         sigs.values.insert(id, ty);
@@ -3664,6 +3682,7 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
         };
         let tys = params.iter().map(|&(_, w)| lower.ty(w)).collect();
         sigs.props.insert(id, tys);
@@ -4080,6 +4099,7 @@ fn implementation(
         filled: None,
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced: None,
     };
     let self_ty = match ty_node {
         Some(t) => lower.ty(t),
@@ -4325,6 +4345,7 @@ fn function(
         filled: Some(&mut filled),
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced: None,
     };
     let mut receiver = None;
     let mut written_receiver = None;

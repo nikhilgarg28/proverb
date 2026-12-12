@@ -169,6 +169,12 @@ structure BSt where
   macro's own code, declared before the template, and whether the code of
   a splice, which is the macro's own, is being checked -/
   template : Option (Std.HashSet Nat × Bool) := none
+  /-- in a template of a declaration, the type each splice in type position
+  places, by its node (`macro.template.splice`) -/
+  spliced : Std.HashMap Nat Ty := {}
+  /-- the type a compile-time value held in a local carries, by the local
+  (`macro.value.identity`) -/
+  carried : Std.HashMap Nat Ty := {}
   broke : List Bool := []
   /-- the `gives` block of each loop around, innermost first (`ops.loop.gives`) -/
   loopGives : List (Option Nat) := []
@@ -244,7 +250,7 @@ def nameOf (tok : Nat) : B RDef := do
 types taken apart so far after its parameters. -/
 def scope : B TyScope := do
   let sc := (← read).sc
-  return { sc with generics := sc.generics ++ (← get).opened }
+  return { sc with generics := sc.generics ++ (← get).opened, spliced := (← get).spliced }
 
 /-- The bounds the body may use: the signature's, then those of the hidden
 types taken apart. -/
@@ -1990,6 +1996,17 @@ def letSome (t : Ty) (n : Nat) : B (Option (Ty × Ty)) := do
     params := params ++ [opened]
   return some ((somesReplaced t vars).1, (somesReplaced t params).1)
 
+/-- A type in a template: written, or placed by a splice. -/
+def isTemplateType (k : String) : Bool := k == "Splice" || isType k
+
+/-- The body of a filler: a block of code, or a list of declarations or
+fields. -/
+def isFillBody (k : String) : Bool := ["Block", "ItemList", "FieldList"].contains k
+
+/-- Where a value a declaration template places stands
+(`macro.template.splice`). -/
+inductive Among | items | fields | members (self : Ty)
+
 mutual
 
 /-- An expression against what it is expected to be. -/
@@ -2192,6 +2209,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if !(← read).sig.isMacro && !(← read).sig.compileTime then
       report "P0271" n
       return .error
+    -- a template of declarations (`macro.template`)
+    if let some e := exp then
+      if (← declarationType e).isSome then return ← declarationTemplate n e
     let some key := (← read).w.lang["macros.expr"]? | return .error
     -- the type of the code: the `U` of the `Expr<U>` expected
     let inner : Option (Option Ty) ← match exp with
@@ -2255,6 +2275,12 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       return .error
   | "MethodCall" => methodCall n exp
   | "FieldExpr" =>
+    -- `self.$f` in a template (`macro.value.identity`)
+    let afterDot := (f.children n).toList.dropWhile (fun c => f.kind c != "Dot")
+    if let some s := afterDot.find? (fun c => f.kind c == "Splice") then
+      let t ← splicedField n parts[0]! s
+      expect n t exp
+      return t
     let t ← fieldOf n
     expect n t exp
     return t
@@ -3102,6 +3128,254 @@ partial def fill (n : Nat) (exp : Option Ty) : B Ty := do
     | some t, _ => return t
     | none, some e => return e
     | none, none => return unit
+
+/-- The declaration type a value's type is, by its language item
+(`macro.value.decl`). -/
+partial def declarationType (t : Ty) : B (Option String) := do
+  let w := (← read).w
+  match ← shallow t with
+  | .adt k _ =>
+    return ["macros.items", "macros.fields", "macros.struct", "macros.impl", "macros.field",
+      "macros.field_of"].find? (fun name => w.lang[name]? == some k)
+  | _ => return none
+
+/-- A type only the run of the macro knows: a type parameter of the scope,
+in no relation to any other type. -/
+partial def opaqueType (name : String) : B Ty := do
+  let f ← file
+  let first := (← scope).generics.size
+  let g : Generic := { decl := f.elems.size + 1 + first, name, kind := .type,
+                       copyClass := false, maybeLinear := true }
+  modify fun st => { st with opened := st.opened.push g }
+  return .param first
+
+/-- The type a field's value carries, named by the code that reads it:
+`f.ty` and `$f` for a local `f` are one type (`macro.value.identity`). -/
+partial def carriedType (code at_ : Nat) : B Ty := do
+  let f ← file
+  let holder := match f.kind code with
+    | "FieldExpr" => (f.nodes code)[0]?
+    | "PathExpr" => some code
+    | _ => none
+  let local_ ← match holder with
+    | some h => do
+      match ← placeRoot h with
+      | some (some d) => pure (if f.kind h == "PathExpr" then some d else some d)
+      | _ => pure none
+    | none => pure none
+  if let some d := local_ then
+    if let some t := (← get).carried[d]? then return t
+  let name := match holder, local_ with
+    | some h, some _ => f.text h ++ ".ty"
+    | _, _ => f.text at_
+  let t ← opaqueType name
+  if let some d := local_ then
+    modify fun st => { st with carried := st.carried.insert d t }
+  return t
+
+/-- `$x` in type position: a `Type<T>` places `T`; a `Type<Any>` a type
+the macro has not named (`macro.value.type`, `macro.value.any`). -/
+partial def placedType (s : Nat) : B Ty := do
+  let f ← file
+  let some code := (f.nodes s)[0]? | return .error
+  let t ← inMacroCode (expr code none)
+  let w := (← read).w
+  match ← shallow t with
+  | .adt k [x] =>
+    if w.lang["macros.type"]? == some k then
+      match ← shallow x with
+      | .adt a _ => if w.lang["macros.any"]? == some a then carriedType code s else pure x
+      | x => pure x
+    else do report "P0275" code; return .error
+  | .unknown => return .unknown
+  | .error => return .error
+  | _ => do report "P0275" code; return .error
+
+/-- A type written in a template: each splice in it is checked first, as
+the macro's code, and is the type that code gives. -/
+partial def templateType (t : Nat) : B Ty := do
+  let f ← file
+  for i in [t:f.elems[t]!.next] do
+    if f.kind i == "Splice" then
+      let placed ← placedType i
+      modify fun st => { st with spliced := st.spliced.insert i placed }
+  return readTy (← read).w (← scope) t
+
+/-- `self.$f`: the field `f` of the subject, of the type `f` carries. -/
+partial def splicedField (n base s : Nat) : B Ty := do
+  let f ← file
+  let _ ← expr base none
+  let some code := (f.nodes s)[0]? | return .error
+  let t ← inMacroCode (expr code none)
+  let t ← shallow t
+  match ← declarationType t with
+  | some "macros.field_of" =>
+    match t with
+    | .adt _ [_, x] => return x
+    | _ => return .error
+  | some "macros.field" => carriedType code n
+  | _ =>
+    match t with
+    | .unknown | .error => return t
+    | _ => do report "P0275" code; return .error
+
+/-- `$x` among declarations or fields: a value of the macro's code that is
+what it places (`macro.template.splice`). -/
+partial def placedDeclaration (n : Nat) (among : Among) : B Unit := do
+  let f ← file
+  let some code := (f.nodes n)[0]? | return
+  let t ← inMacroCode (expr code none)
+  let fits ← match among, ← declarationType t with
+    | .items, some d => pure (["macros.items", "macros.struct", "macros.impl"].contains d)
+    | .fields, some d => pure (["macros.fields", "macros.field", "macros.field_of"].contains d)
+    | .members _, some _ => pure false
+    | _, none => do
+      match ← shallow t with
+      | .unknown | .error => pure true
+      | _ => pure false
+  if !fits then report "P0275" code
+
+/-- One declaration of a template, or a splice or filler among them. -/
+partial def templateItem (n : Nat) (among : Among) : B Unit := do
+  let f ← file
+  match f.kind n, among with
+  | "Splice", _ => placedDeclaration n among
+  | "Fill", _ => declarationFill n among
+  | "ImplItem", .items => templateImpl n
+  | "StructItem", .items => templateStruct n
+  | "FnItem", .members t => templateMethod n t
+  | "Field", .fields =>
+    if let some t := (f.nodes n).find? (fun c => isTemplateType (f.kind c)) then
+      let _ ← templateType t
+  | "Error", _ => pure ()
+  | _, _ => pure ()  -- not built yet: P0272, which the compiler reports
+
+/-- `$for`, `$if` or `$match` among declarations or fields: its header is
+the macro's code, and each body holds what the place around it holds. -/
+partial def declarationFill (n : Nat) (among : Among) : B Unit := do
+  let f ← file
+  let word := (f.children n)[1]?.map f.kind
+  let parts := f.nodes n
+  let before := (← get).locals.fold (fun acc d _ => d :: acc) []
+  let mut bodies : Array Nat := #[]
+  match word with
+  | some "For" =>
+    let head := parts.find? (fun c => !isPatternKind (f.kind c) && !isFillBody (f.kind c))
+    let elem ← match head with
+      | none => pure .unknown
+      | some h => inMacroCode (forHead n h)
+    for p in parts.filter (fun c => isPatternKind (f.kind c)) do
+      let _ ← inMacroCode do
+        pattern p elem .val
+        requireIrrefutable p elem
+        pure .unknown
+    bodies := parts.filter (fun c => isFillBody (f.kind c))
+  | some "If" =>
+    for p in parts do
+      if isFillBody (f.kind p) || f.kind p == "Fill" then bodies := bodies.push p
+      else let _ ← inMacroCode (expr p (some .bool))
+  | _ =>
+    let some head := parts[0]? | return
+    let scrutinee ← inMacroCode (expr head none)
+    let arms := parts.filter (fun c => f.kind c == "MatchArm")
+    for arm in arms do
+      let mut rest := #[]
+      for c in f.nodes arm do
+        if isPatternKind (f.kind c) then
+          let _ ← inMacroCode (do pattern c scrutinee .val; pure .unknown)
+        else rest := rest.push c
+      if f.has arm "If" && rest.size > 1 then
+        let _ ← inMacroCode (expr rest[0]! (some .bool))
+        rest := rest.extract 1 rest.size
+      if let some b := rest.back? then bodies := bodies.push b
+    checkArms n scrutinee arms
+  ownVariables before
+  for body in bodies do
+    if f.kind body == "Fill" then declarationFill body among
+    else for c in f.nodes body do templateItem c among
+
+/-- A struct a template declares: its fields' types, and the fields its
+splices place. -/
+partial def templateStruct (n : Nat) : B Unit := do
+  let f ← file
+  -- not built yet: P0272, which the compiler reports
+  if f.has n "Generics" then return
+  for list in (f.nodes n).filter (f.kind · == "FieldList") do
+    for c in f.nodes list do templateItem c .fields
+
+/-- An `impl` a template declares: each method's signature in the macro's
+scope, then its body (`macro.template.opaque`). -/
+partial def templateImpl (n : Nat) : B Unit := do
+  let f ← file
+  -- not built yet: P0272, which the compiler reports
+  if f.has n "For" || f.has n "Generics" then return
+  let some target := (f.nodes n).find? (fun c => isTemplateType (f.kind c)) | return
+  let selfTy ← templateType target
+  let some list := f.child n "ItemList" | return
+  for c in f.nodes list do
+    match f.kind c with
+    | "FnItem" => templateMethod c selfTy
+    | "Splice" | "Fill" => templateItem c (.members selfTy)
+    | _ => pure ()  -- not built yet: P0272, which the compiler reports
+
+/-- A method of an `impl` in a template: its signature as written, with
+`Self` the impl's type, and its body checked against it. -/
+partial def templateMethod (n : Nat) (selfTy : Ty) : B Unit := do
+  let f ← file
+  -- not built yet: P0272, which the compiler reports
+  if f.has n "Generics" || f.has n "Needs" || f.has n "Gives" || f.has n "Logic" then return
+  withReader (fun cx => { cx with sc := { cx.sc with selfTy := some selfTy } }) do
+    let mut bound : Array Nat := #[]
+    if let some ps := f.child n "Params" then
+      for p in f.nodes ps do
+        match f.kind p with
+        | "SelfParam" =>
+          let mode : Mode := if f.has p "Amp" then (if f.has p "Mut" then .mut else .shr) else .val
+          if let some tok := f.child p "SelfLower" then
+            let l : Local := { ty := selfTy, mode, mutable := mode == .mut, origin := .exempt }
+            modify fun st => { st with locals := st.locals.insert tok l }
+            bound := bound.push tok
+        | "Param" =>
+          let (some name, some t) := (f.child p "Ident", (f.nodes p).find? (fun c => isTemplateType (f.kind c)))
+            | continue
+          let (mode, inner) := if f.kind t == "RefType" then
+              ((if f.has t "Mut" then Mode.mut else .shr), (f.nodes t)[0]?)
+            else (.val, some t)
+          let ty ← match inner with
+            | some i => templateType i
+            | none => pure .unknown
+          let l : Local := { ty, mode, mutable := f.has p "Mut" || mode == .mut, origin := .param }
+          modify fun st => { st with locals := st.locals.insert name l }
+          bound := bound.push name
+        | _ => pure ()
+    let retNode := (f.child n "Ret").bind fun r => (f.nodes r).find? (fun c => isTemplateType (f.kind c))
+    let (ret, retMode) ← match retNode with
+      | some t =>
+        if f.kind t == "RefType" then do
+          let m : Mode := if f.has t "Mut" then .mut else .shr
+          match (f.nodes t)[0]? with
+          | some i => pure ((← templateType i), m)
+          | none => pure (.unknown, m)
+        else pure ((← templateType t), Mode.val)
+      | none => pure (unit, Mode.val)
+    if let some body := f.child n "Block" then
+      let savedRet := (← get).ret
+      modify fun st => { st with ret := some ret }
+      withReader (fun cx => { cx with sig := { cx.sig with retMode } }) do
+        let _ ← exprR body (some ret) true
+      modify fun st => { st with ret := savedRet }
+    for d in bound do modify fun st => { st with locals := st.locals.erase d }
+
+/-- A template whose written type is a declaration type: what it holds are
+declarations, checked here, once (`macro.template`,
+`macro.template.opaque`). -/
+partial def declarationTemplate (n : Nat) (t : Ty) : B Ty := do
+  let f ← file
+  let outer : Std.HashSet Nat := (← get).locals.fold (fun acc d _ => acc.insert d) {}
+  let _ ← apart (some (outer, false)) (do
+    for c in f.nodes n do templateItem c .items
+    pure unit)
+  return t
 
 /-- The right operand of a comparison in logical code, against the left
 one's type: numbers meet at `Nat` or `Int`, anything else compares with its

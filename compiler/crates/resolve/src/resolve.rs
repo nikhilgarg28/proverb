@@ -316,6 +316,12 @@ struct R<'w> {
     member_visibility: Option<Vis>,
     field_visibility: Vec<(u32, Vis)>,
     in_block: bool,
+    /// in a filler or splice among the members of an `impl` in a
+    /// template: a declaration there is a member (`macro.template.fill`)
+    template_members: bool,
+    /// inside a template: a declaration there is checked with its macro,
+    /// and is no function of the program (`macro.template.opaque`)
+    in_template: bool,
     local_functions: Vec<u32>,
     type_namespace: bool,
 }
@@ -596,6 +602,8 @@ impl<'w> R<'w> {
             member_visibility: None,
             field_visibility: Vec::new(),
             in_block: false,
+            template_members: false,
+            in_template: false,
             local_functions: Vec::new(),
             type_namespace: false,
         }
@@ -2898,7 +2906,7 @@ impl<'w> R<'w> {
             .then(|| (vis, format!("`{name}`")));
         match n.kind() {
             Kind::FnItem => {
-                if self.in_block {
+                if self.in_block && !self.in_template {
                     self.local_functions.push(n.index());
                 }
                 self.function(n, site);
@@ -3124,6 +3132,13 @@ impl<'w> R<'w> {
                             self.field_visibility
                                 .push((field_name.index(), field_vis.min(vis)));
                         }
+                    }
+                    // in a template: fields a filler or a splice places
+                    for placed in c
+                        .children()
+                        .filter(|f| matches!(f.kind(), Kind::Fill | Kind::Splice))
+                    {
+                        self.walk(placed);
                     }
                 }
                 _ => self.walk(c),
@@ -3539,6 +3554,15 @@ impl<'w> R<'w> {
                         self.declaration(member, DeclarationSite::ModuleOrMember);
                         self.foreign_signature = None;
                     }
+                    // in a template: members a filler or a splice places
+                    for member in c
+                        .children()
+                        .filter(|m| matches!(m.kind(), Kind::Fill | Kind::Splice))
+                    {
+                        let members = std::mem::replace(&mut self.template_members, true);
+                        self.walk(member);
+                        self.template_members = members;
+                    }
                     self.member_visibility = None;
                 }
                 _ => self.walk(c),
@@ -3677,10 +3701,29 @@ impl<'w> R<'w> {
                 self.children(n);
             }
             Kind::Block => self.block(n),
+            Kind::TemplateExpr => {
+                let was = std::mem::replace(&mut self.in_template, true);
+                self.children(n);
+                self.in_template = was;
+            }
+            // the code of a splice is the macro's own
+            Kind::Splice => {
+                let was = std::mem::replace(&mut self.in_template, false);
+                self.children(n);
+                self.in_template = was;
+            }
             Kind::ForeignBlock => self.header(n, DeclarationSite::BlockHeader),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
-                // a declaration inside a block
-                self.declaration(n, DeclarationSite::Block);
+                // a declaration inside a block, or a member a filler of a
+                // template places
+                let site = if self.template_members {
+                    DeclarationSite::ModuleOrMember
+                } else {
+                    DeclarationSite::Block
+                };
+                let members = std::mem::replace(&mut self.template_members, false);
+                self.declaration(n, site);
+                self.template_members = members;
             }
             Kind::QualifiedExpr | Kind::QualifiedType => {
                 let mut interface = Def::Unresolved;

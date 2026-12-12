@@ -1,0 +1,51 @@
+warning[W0002]: the parameter `s` is never used
+  --> app/main.prvb:23:21
+   |
+23 | macro fn nothing<S>(s: Struct<S>) -> Impl<S> {
+   |                     ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+23 | macro fn nothing<S>(_s: Struct<S>) -> Impl<S> {
+
+error[P0200]: expected `u32`, found `f.ty`
+  --> app/main.prvb:29:38
+   |
+29 |     `impl S { fn get(&self) -> u32 { self.$f } }`
+   |                                      ^^^^^^^ this is `f.ty`
+
+error[P0200]: expected `f.ty`, found `g.ty`
+  --> app/main.prvb:34:44
+   |
+34 |     `impl S { fn get(&self) -> &$(f.ty) { &self.$g } }`
+   |                                            ^^^^^^^ this is `g.ty`
+
+error[P0275]: a value of type `Fields` cannot be placed among declarations
+  --> app/main.prvb:39:19
+   |
+39 |     `struct A {} $more`
+   |                   ^^^^ not `Items`, `Struct` or `Impl`
+   |
+   = among declarations, a template places `Items`, `Struct` or `Impl`
+
+error[P0275]: a value of type `Expr<u32>` cannot be placed where a type is
+  --> app/main.prvb:44:21
+   |
+44 |     `struct V { a: $e }`
+   |                     ^ not a `Type`
+   |
+   = where a type stands, a template places a `Type<T>`
+
+error[P0275]: a value of type `u32` cannot be placed where a field is named
+  --> app/main.prvb:49:42
+   |
+49 |     `impl S { fn g(&self) -> u32 { self.$n } }`
+   |                                          ^ not a `Field`
+   |
+   = after `.`, a template places a `Field` of the type
+
+error[P0272]: an implementation of a trait, or a generic one, in a template is not built yet
+  --> app/main.prvb:54:6
+   |
+54 |     `impl Copy for S {}`
+   |      ^^^^^^^^^^^^^^^^^^ not built yet
+

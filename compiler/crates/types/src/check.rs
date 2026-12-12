@@ -650,6 +650,13 @@ struct Fcx<'c, 'r> {
     loops: Vec<LoopCx<'r>>,
     /// set while a template of a macro is checked
     template: Option<macros::TemplateCx>,
+    /// in a template of a declaration, the type each splice in type
+    /// position places, by its node (`macro.template.splice`)
+    spliced: FastMap<u32, Ty>,
+    /// the type a compile-time value held in a local carries, by the
+    /// local: a field's, the same wherever it is placed
+    /// (`macro.value.identity`)
+    carried: FastMap<u32, Ty>,
     /// with the file each is in
     diags: Vec<(FileId, Diagnostic)>,
     /// integer literals to hold to their type's range: where, the type,
@@ -922,6 +929,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             locals: FastMap::default(),
             loops: Vec::new(),
             template: None,
+            spliced: FastMap::default(),
+            carried: FastMap::default(),
             diags: Vec::new(),
             literals: Vec::new(),
             comparisons: Vec::new(),
@@ -4573,6 +4582,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             filled: Some(&mut self.filled),
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: Some(&self.spliced),
         }
     }
 
@@ -8386,6 +8396,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(base) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
         };
+        // `self.$f` in a template (`macro.value.identity`)
+        if let Some(s) = n
+            .children()
+            .skip_while(|c| c.kind() != K::Dot)
+            .find(|c| c.kind() == K::Splice)
+        {
+            return self.spliced_field(n, base, s);
+        }
         let name_tok = n
             .children()
             .skip_while(|c| c.kind() != K::Dot)
