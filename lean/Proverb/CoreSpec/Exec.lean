@@ -1317,7 +1317,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let A ← tyHere O S A
     let t ← termHere O S t A
     need (O.hasType S.logic t A) (err "core.syntax.terms" s!"the term bound to {x} does not check")
-    inRest <| checkStmt sig J (S.addLogic [(x, A)]) s
+    inRest <| checkStmt sig J (S.addLogic [(x, K.defined A t)]) s
   | .take k p s => do
     let (rp, T, c) ← place K D O S p
     -- a permission, or a logical trait value (`core.any.held`)

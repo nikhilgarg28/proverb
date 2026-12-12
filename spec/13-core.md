@@ -251,6 +251,9 @@ checker adds one for each primitive operation's result
 ([core.check.prim](#checking-statements)), so that later terms and proofs
 name the result instead of restating its value, and the size of a term
 stays linear in the number of operations it depends on.
+It adds one for each `let x := t; s` as well: `x : A := t` in `s`, so that
+a term elaboration names once (where a loop started, a value read before a
+call) keeps its value for the proofs after it.
 
 r[core.ctx.content]
 The content of a place is one of:
