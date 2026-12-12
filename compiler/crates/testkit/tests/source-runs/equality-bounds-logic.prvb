@@ -1,0 +1,10 @@
+//~ exit 42
+// A logic fn whose bound fixes an associated type uses the fixed type, through
+// direct implementations and through the bounds of its generic callers.
+trait Widen<B> { type Out; logic fn widen(a: Self, b: B) -> Out; }
+impl Widen<Nat> for Nat { type Out = Nat; logic fn widen(a: Nat, b: Nat) -> Nat { a + b } }
+logic fn wide<A: Widen<B, Out = Nat>, B>(a: A, b: B) -> Nat { A::widen(a, b) + 1 }
+logic fn twice<A: Widen<B, Out = Nat>, B>(a: A, b: B) -> Nat { wide<A, B>(a, b) + A::widen(a, b) }
+logic fn loose<A: Widen<B>, B>(a: A, b: B) -> A::Out { A::widen(a, b) }
+fn widened(x: u32) -> u32 needs(@(twice<Nat, Nat>(2, 3) === 11), @(loose<Nat, Nat>(2, 3) === 5)) { x }
+fn main() -> u32 { widened(42u32) }

@@ -176,7 +176,8 @@ end
 
 /-- A bound with the type parameters in its arguments replaced. -/
 def Bound.subst (b : Bound Tm LT) (types : List (String × CTy Tm LT)) : Bound Tm LT :=
-  { b with args := b.args.map (CTy.subst types id id) }
+  { b with args := b.args.map (CTy.subst types id id),
+           bindings := b.bindings.map fun (n, t) => (n, t.subst types id id) }
 
 /-- `core.ctx.unsized`. -/
 def CTy.unsized : CTy Tm LT → Bool
@@ -321,7 +322,8 @@ def substTy (σ : Inst Tm LT) (T : CTy Tm LT) : CTy Tm LT :=
 /-- A bound under an instantiation: its arguments and its logical indices,
 which may name the callee's logical parameters. -/
 def substBound (σ : Inst Tm LT) (b : Bound Tm LT) : Bound Tm LT :=
-  { b with args := b.args.map (K.substTy σ), indices := b.indices.map (K.substTm σ) }
+  { b with args := b.args.map (K.substTy σ), indices := b.indices.map (K.substTm σ),
+           bindings := b.bindings.map fun (n, t) => (n, K.substTy σ t) }
 
 /-- The logical type of the fresh variable `r` that is the content of a
 call's result, for a function with the signature `fs` and the result type

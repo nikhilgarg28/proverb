@@ -470,6 +470,9 @@ structure Fx where
   nextLabel : Nat := 0
   /-- Set when lowering a shared body. -/
   shared : Option Shared := none
+  /-- The type parameters a shared body keeps, whose bounds may fix their
+  associated types; none in a body at closed types. -/
+  scope : List Kernel.TyParam := []
   /-- The statics the function refers to: member tables and type records,
   each at a concrete type. -/
   tables : Array (Table × Kernel.Ty) := #[]
@@ -527,7 +530,7 @@ section
 variable (P : Kernel.Program)
 
 def closeTy (t : Kernel.Ty) : FxM Kernel.Ty := do
-  return normTy P (t.subst (← get).types id id)
+  return normTy { P with scope := (← get).scope } (t.subst (← get).types id id)
 
 def rtyM (t : Kernel.Ty) : FxM RTy := liftM (rty P t)
 
@@ -739,7 +742,8 @@ def boundRefs (p : Kernel.TyParam) : List Kernel.Bound := boundTables.boundRefs 
 /-- The bound `b` with the type parameters of `s` replaced in its arguments,
 each normalized. -/
 def boundAt (b : Kernel.Bound) (s : List (String × Kernel.Ty)) : Kernel.Bound :=
-  { trait := b.trait, args := b.args.map fun t => normTy P (t.subst s id id) }
+  { trait := b.trait, args := b.args.map fun t => normTy P (t.subst s id id),
+    bindings := b.bindings.map fun (n, t) => (n, normTy P (t.subst s id id)) }
 
 /-- The types a trait's `Self` and parameters take at a member table's or a
 member call's receiver and arguments, `ts` (receiver first). -/
@@ -1437,10 +1441,12 @@ partial def operands (os : List (Operand KTm KTy)) : LM (List IOperand) := do
 
 end
 
-/-- A signature's parameters and result at closed type arguments. -/
-def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty)) :
+/-- A signature's parameters and result at closed type arguments, under
+the type parameters `scope` of a shared body. -/
+def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty))
+    (scope : List Kernel.TyParam := []) :
     List (String × Mode × Kernel.Ty) × Result KTm KTy :=
-  let c := fun (t : Kernel.Ty) => normTy P (t.subst types id id)
+  let c := fun (t : Kernel.Ty) => normTy { P with scope } (t.subst types id id)
   (sig.params.map fun (x, m, t) => (x, m, c t),
    match sig.ret with
    | .owned t => .owned (c t)
@@ -1495,7 +1501,7 @@ def target (f : Target KTm KTy) :
       liftE (memberFn P I args m types)
   let some sig := runtimeSig P g | pure none
   let s ← liftE (bindTypes sig.typeParams types)
-  let (params, ret) := closeSig P sig s
+  let (params, ret) := closeSig P sig s (← getThe Fx).scope
   pure (some (g, types, params, ret, sig.intrinsic))
 
 /-- The instance a call target names, its parameters and result; none for
@@ -1881,7 +1887,7 @@ types. Also `sig`'s result closed at `types`. -/
 def sharedFnArgs (sig : FnSig KTm KTy) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) :
     LM (Result KTm KTy × List IArg) := do
   let s ← liftE (bindTypes sig.typeParams types)
-  let (params, ret) := closeSig P sig s
+  let (params, ret) := closeSig P sig s (← getThe Fx).scope
   let mut out := []
   for t in types do
     out := out ++ [.value (← liftM (record P t))]
@@ -1957,7 +1963,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
     let some (_, msig) := members[k]? | throwE (unsupported "a member its trait does not declare")
     let own ← liftE (bindTypes msig.typeParams types)
     let s := (← liftE (traitSubst P I targs)) ++ own
-    let (params, ret) := closeSig P msig s
+    let (params, ret) := closeSig P msig s (← getThe Fx).scope
     -- The member's own type arguments: records, then tables.
     let mut out := []
     for u in types do
@@ -2630,7 +2636,7 @@ def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
     let some b := P.bodies.lookup inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
     let body ← block P b
     pure (params, result, .block ((← sh).prologue.toList ++ [body]))
-  let ((ps, result, body), fx) ← go.run { types := [], word }
+  let ((ps, result, body), fx) ← go.run { types := [], word, scope := sig.typeParams }
   pure (finish fx s!"{inst.name}<shared>" false ps result (some body))
 
 /-- The shared glue of a constructor, `fn(record: *u8, value: *u8)`: the

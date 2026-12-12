@@ -4343,7 +4343,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
                         Rule::CheckTrait,
                         "the implementation of {} has no implementation of its supertrait {}",
                         i.r#trait,
-                        super::print::bound(st, &s)
+                        s.r#trait
                     )
                 }
             }
