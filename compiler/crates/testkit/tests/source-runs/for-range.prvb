@@ -1,0 +1,13 @@
+//~ exit 28
+// `for i in a..b` steps std's `Range` through `Iterator::next`
+// (`ops.for.iter`), the loop carrying `within(it₁, it)` from pass to pass
+// (`gen.std.iter.within`).
+fn total() -> u32 {
+    let mut s = 0u32;
+    for i in 0u32..8u32 {
+        s = s.wrapping_add(i);
+    }
+    s
+}
+
+fn main() -> u32 { total() }
