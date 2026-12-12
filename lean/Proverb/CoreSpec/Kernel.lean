@@ -956,11 +956,18 @@ structure Lang where
   pow : Option LangPow := none
   deriving Repr, Inhabited, DecidableEq
 
+deriving instance BEq for CTy, NeedsParam, Proverb.CoreSpec.Bound, Proverb.CoreSpec.TyParam,
+  Result, FnSig
+deriving instance BEq for TraitDecl
+
 /-- A library declaration bound to the prelude's of the same name by
-language item (`core.check.bound`), as elaboration lowered it. -/
+language item (`core.check.bound`), as elaboration lowered it: a logical
+type, a trusted rule, or a trait. -/
 inductive BoundDecl where
   | inductive (d : ProofKernel.Inductive)
-  deriving Repr, Inhabited
+  | trusted (sig : FnSig KTm KTy)
+  | trait (d : TraitDecl)
+  deriving Inhabited
 
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
@@ -2620,15 +2627,42 @@ def Program.langOk (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.prim",
               detail := "it is not the power the program names for shifts, or not one of its recursion equations" }
 
-/-- Each library declaration bound to a prelude inductive is that
-inductive exactly: its parameters, type, and constructors with their names
-and types (`core.check.bound`). The prelude's is the one the program uses;
-the library's is its readable source, and nothing of it is trusted. -/
+/-- A signature's binders in order: its logical arguments, its `needs`,
+its `gives`. -/
+def sigBinders (s : FnSig KTm KTy) : List String :=
+  s.generic.map (·.1) ++ s.needs.map (·.name) ++ s.gives.map (·.1)
+
+/-- `s` with its binders renamed, in order, to `names`, and every mention
+of one renamed with it. -/
+def sigRenamed (s : FnSig KTm KTy) (names : List String) : FnSig KTm KTy :=
+  let σ := ((sigBinders s).zip names).map fun (x, y) => (x, KTm.var y)
+  let g := s.generic.length
+  let n := s.needs.length
+  { s with
+    generic := (s.generic.zip names).map fun ((_, t), y) => (y, t.subst σ)
+    needs := (s.needs.zip (names.drop g)).map fun (p, y) =>
+      { p with name := y, ty := p.ty.subst σ, after := p.after.map (·.subst σ) }
+    gives := (s.gives.zip (names.drop (g + n))).map fun ((_, t), y) => (y, t.subst σ) }
+
+/-- Each library declaration bound to a prelude declaration is that
+declaration exactly (`core.check.bound`): an inductive type with the same
+parameters, type, and constructors with their names and types; a trusted
+rule with the same signature up to the names of its binders; a trait with
+the same interface, parameters, indices, associated types, supertraits and
+members. The prelude's is the one the program uses; the library's is its
+readable source, and nothing of it is trusted. -/
 def Program.boundOk (P : Program) : Chk Unit := do
   for (name, b) in P.bound do
-    let same := match b, P.inductives.find? (·.name == name) with
-      | .inductive d, some i => (Lean.toJson i).compress == (Lean.toJson d).compress
-      | .inductive _, none => false
+    let same : Bool := match b with
+      | .inductive d => match P.inductives.find? (fun (i : ProofKernel.Inductive) => i.name == name) with
+        | some i => (Lean.toJson i).compress == (Lean.toJson d).compress
+        | none => false
+      | .trusted s => match P.trusted.lookup name with
+        | some t => (sigBinders s).length == (sigBinders t).length && sigRenamed s (sigBinders t) == t
+        | none => false
+      | .trait d => match P.traits.find? (fun (t : TraitDecl) => t.name == name) with
+        | some t => d == t
+        | none => false
     unless same do
       throw { decl := name, rule := "core.check.bound",
               detail := "the library's declaration is not the prelude's" }

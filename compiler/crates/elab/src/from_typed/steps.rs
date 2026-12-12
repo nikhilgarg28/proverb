@@ -106,7 +106,7 @@ impl Types<'_> {
         sig: &c::FnSig,
         b: &t::Block,
     ) -> R<c::Stmt> {
-        let step = self.step(st, f, names, false, String::new())?;
+        let step = self.step(st, f, names, String::new())?;
         let mut logical = super::contract_locals(self.d, f);
         let mut deeds = BTreeMap::new();
         for (p, slot) in f.params.iter().zip(&step.params) {
