@@ -12,7 +12,7 @@ program.
 - `Literal` is the class of types whose values can be written out in full
   when the program is compiled. The type of a `static` and of a `const`
   must have it.
-- `Structural` is the class of types whose equality is the equality of
+- `Structural` is the trait of types whose equality is the equality of
   their parts, all the way down.
 - `Static<T>` is a `Copy` handle to a `T` that is in the compiled
   program. It is how a field, a collection or a constant holds text or a
@@ -115,15 +115,17 @@ questions showed it was only a sufficient condition. A type outside it
 proves the law itself:
 
 ```
+#[derive(PartialEq, Eq)]
 struct Meters { v: u32 }
-impl Model for Meters { type M = Nat; logic fn model(s: Snap<Meters>) -> Nat { s.v } }
+impl Model for Meters { type M = Nat; logic fn model(s: Snap<Meters>) -> Nat { u32::model(s.v) } }
 impl Structural for Meters { logic fn identical(a, b, h) -> @(a === b) { .. } }      // provable: the model is faithful
 ```
 
 A model that leaves a field out cannot prove it, and neither can a
 float (`0.0 == -0.0` with different snapshots); function pointers and
-closures have no `Eq`. Integers, `bool`, `char`, `()`, tuples, arrays,
-`str` and `[T]` of such types implement it in `std`, and `Static<T>`
+closures have no `Eq`. Integers, `bool`, `char`, `()`, tuples of 1 to
+12 components (RFC 0064), arrays, `str` and `[T]` of such types
+implement it in `std`, and `Static<T>`
 does when `T` does.
 
 The derive list is long: `Model, PartialEq, Eq, Structural` and the
@@ -216,7 +218,7 @@ frees its data, so no rule ever needs the address. Two consequences: the compile
 representation once, and `Static<T>` is `Structural` whenever `T` is,
 which is what lets an attribute or a macro option hold text.
 
-`as_ptr` gives the address, with the `StaticAt` fact. It is there
+`as_ptr` gives the address of text or a slice, with the `StaticAt` fact. It is there
 because the accepted strings design needs it: `CStr` is built from a
 literal with no copy and hands C a pointer (`design/strings.md`), and
 today's `from_static` receives the address for that reason. Two handles
@@ -295,7 +297,7 @@ a constant or a static must declare `#[derive(Literal)]`.
 | `types.class.structural` | `litmus/types-class/structural-enum.accept.prvb`, `litmus/types-class/structural-written-eq.accept.prvb`, `litmus/types-class/structural-written-model.reject.prvb`, `litmus/types-class/structural-bound-float.reject.prvb` |
 | `types.static` | `litmus/types-static/static-field.accept.prvb`, `litmus/types-static/static-equal-by-contents.accept.prvb`, `litmus/types-static/static-of-pointer.reject.prvb` |
 | `types.static.form` | `litmus/types-static/form-literals.accept.prvb`, `litmus/types-static/form-static-item.accept.prvb`, `litmus/types-static/form-nested.accept.prvb`, `litmus/types-static/form-runtime-value.reject.prvb`, `litmus/types-static/form-local-array.reject.prvb`, `litmus/types-static/form-static-mut.reject.prvb`, `litmus/types-static/form-generic-unknown.reject.prvb` |
-| `types.static.read` | `litmus/types-static/read-outlives-handle.accept.prvb`, `litmus/types-static/read-through-dot.accept.prvb`, `litmus/types-static/address-for-c.accept.prvb`, `litmus/types-static/read-not-written.reject.prvb` |
+| `types.static.read` | `litmus/types-static/read-outlives-handle.accept.prvb`, `litmus/types-static/read-through-dot.accept.prvb`, `litmus/types-static/address-for-c.accept.prvb`, `litmus/types-static/text-address-for-c.accept.prvb`, `litmus/types-static/read-not-written.reject.prvb` |
 | `static.class` | `litmus/static-class/static-literal-struct.accept.prvb`, `litmus/static-class/static-mut-pointer.accept.prvb`, `litmus/static-class/static-not-literal.reject.prvb` |
 | `const.item` | `litmus/const-item/const-static-text.accept.prvb`, `litmus/const-item/const-not-literal.reject.prvb` |
 | `text.static` | `litmus/text-lit/read-without-permission.accept.prvb` |
@@ -342,14 +344,14 @@ the comment at the top of `std/text/text.prvb`.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Two classes beside `Copy`, `Discard` and `Logical`, derived by the compiler and usable as bounds. One type, `Static<T>`, declared in `std::mem` and known to the compiler for its formation rule. `Option` and `Result` in `std` declare both classes; their `PartialEq` is written by hand today, which `Structural` allows. `std` on main still lacks `String` and `StaticStr`; `StaticStr` is not written. A `Static<T>` implements `Deref`, so `self: Static<Self>` is a receiver under `fn.method.receiver` |
+| Types and interfaces | One class, `Literal`, beside `Copy`, `Discard` and `Logical`, derived by the compiler, and one trait with a law, `Structural`; both usable as bounds. One type, `Static<T>`, declared in `std::mem` and known to the compiler for its formation rule. `Option` and `Result` in `std` declare `Literal` and implement `Structural`; their `PartialEq` is written by hand today, which `Structural` allows. `std` on main still lacks `String` and `StaticStr`; `StaticStr` is not written. A `Static<T>` implements `Deref`, so `self: Static<Self>` is a receiver under `fn.method.receiver` |
 | Contracts, logic and proofs | The model of a `Static<T>` is the model of its `T`, so facts about a literal follow by evaluation as they do today (`text.lit.str`). `StaticAt<T>` is a proposition and may be duplicated; user code obtains it from `as_ptr`. `Structural` gives a law the logic can use: two snapshots whose models are equal (`Self::model(a) == Self::model(b)`) are the same snapshot (`a === b`) |
 | Ownership and permissions | A `Static<T>` holds no permission and needs none to read. It cannot hold a permission or a linear value, because `Literal` excludes them |
 | Erasure and runtime behavior | A handle is one word, or two for `str` and `[U]`. Data formed from constant expressions goes in the read-only data of the compiled program. Data with the same representation may be merged. Comparing two handles reads the data |
 | Modules, compilation and caching | Each class is checked once at the type's declaration, from the classes of its fields; an instantiation looks its arguments up. Nothing is evaluated beyond `const.eval`. A static's handle depends only on the static's declaration, so it needs nothing from another body |
 | C interoperability | `as_ptr` gives the address of static data with the fact that it is never written or freed, which is what `CStr` and a table passed to C need. `c"..."` is unchanged |
 | Diagnostics | Three planned codes: P0260 (a `Literal` type with a part that cannot be written out), P0261 (a `Structural` type whose equality is not that of its parts), P0262 (a constant or static whose type is not `Literal`). The numbers leave a gap after main's P0238 because open build branches use up to P0250. Existing codes cover the rest: P0225 for a bound (its page speaks of a call; a bound that fails in a field's type, as in `Static<Ptr<u8>>`, may need its own code when built), P0200 for a value where a `Static<T>` is expected, P0217 for `&` in a type, P0228 for a write |
-| Trust model and Lean model | One trusted fact widens. Today `trusted.static-fact` assumes that literal bytes live for the whole run, and one trusted function, `static_bytes`, reads `[u8]` with it. After this RFC the fact is about a value of any `Literal` type at its address, in the layout the compiler gives that type, and the trusted `Static<T>::get` is generic over `T`, and the trusted `as_ptr` has one signature for a sized `T`, one for `[U]` and one for `str`. The compiler is trusted to place each value so that the place read has the model stated, including valid text for `str`. No new kind of trusted item is added, and reading a static with no permission is already `static.read`. Core gains no form: a handle is a library struct holding an address, and the placed constants are blocks present at the start of a run (`core.dyn.static`). The Lean model has neither classes nor `Static<T>` yet; a build adds them to the model first |
+| Trust model and Lean model | One trusted fact widens. Today `trusted.static-fact` assumes that literal bytes live for the whole run, and one trusted function, `static_bytes`, reads `[u8]` with it. After this RFC the fact is about a value of any `Literal` type at its address, in the layout the compiler gives that type, and the trusted `Static<T>::get` is generic over `T`, and the trusted `as_ptr` is defined for `Static<str>` and `Static<[U]>`. The compiler is trusted to place each value so that the place read has the model stated, including valid text for `str`. No new kind of trusted item is added, and reading a static with no permission is already `static.read`. Core gains no form: a handle is a library struct holding an address, and the placed constants are blocks present at the start of a run (`core.dyn.static`). The Lean model has neither classes nor `Static<T>` yet; a build adds them to the model first |
 | RFC 0018 (language items), not on main | Its `struct Lang { item: &str }` becomes `item: Static<str>`, and its rule that an attribute's value is a constant becomes "a constant of a `Literal + Structural` type". The edit to that RFC's files is made after its PR lands |
 | RFC 0016 (macros), not on main | Will require `Literal + Structural` of non-code parameters, options and attribute values. The value kind it called `Literal` is this class |
 | RFC 0012 (trait values), not on main | Its `Prebuilt` is a different property (the set of types behind a trait value is closed) and keeps its own word |

@@ -24,11 +24,11 @@ only the current rules; the history lives here.
   `Structural` is a trait over `Eq` with one law: equal models give
   identical snapshots. `Static<T>` is a copyable handle to a `T` in the
   program, formed from a constant expression where the type is expected,
-  read with `get` and given as an address by `as_ptr`.
+  read with `get`; a handle to text or a slice gives its address with `as_ptr`.
 - Rename the proposition `Static` to `StaticAt`, now typed, and the
   string-literal trait `Literal` to `FromStatic`, whose method takes a
   `Static<str>`. Before, `Static(a, v)` spoke only of bytes and
-  `from_static` took a borrowed `str`.
+  `from_static` took an address and a length with the facts.
 - `&` is a mode and never part of a stored type. A stored reference is a
   `Static<T>` or a `Ref`.
 - One trusted fact widens: `trusted.static-fact` is now about a value of
