@@ -1,0 +1,10 @@
+//~ exit 7
+// `==` on `Option<()>`: std's generic `eq` runs through the member table at
+// `()`, whose implementation takes `&self` as a lent tuple, lent one
+// component at a time (none here).
+fn main() -> u32 {
+    let a = Some(());
+    let b = Some(());
+    let c: Option<()> = None;
+    if a == b && !(a == c) { 7 } else { 3 }
+}
