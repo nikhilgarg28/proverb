@@ -369,6 +369,15 @@ only the current rules; the history lives here.
   occurrences turned into auxiliary mutual types. Logic fns over nested
   types recurse by a measure (`size_by`); permissions, runtime fields and
   recursive `perm` records stay out.
+## 2026-12-10
+
+### Recorded dependencies for item caches (RFC 0056)
+
+- No rule changes. Per-item caches (module signatures, typed bodies,
+  lowered bodies, proof results, Core memos) are filed by path identity
+  and reused only when the item's text and the declarations it consulted
+  are unchanged, gated by `--verify-incremental` and a randomized edit
+  test.
 
 ## 2026-12-05
 
