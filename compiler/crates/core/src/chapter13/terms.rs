@@ -644,6 +644,73 @@ fn any_var_in(
     found
 }
 
+// Reading and writing programs as JSON trees.
+//
+// Programs travel to and from the Lean model, the corpus and tests as
+// JSON in which a term is a tree (`Tm`). Serde gives a value's
+// `Serialize` no way to reach a store, so [`with_store`] lends one for
+// the length of a single reading or writing, and a term id reads and
+// writes itself through it as the tree it is. Nothing else reaches a
+// store this way: every other use takes the store as an argument.
+
+thread_local! {
+    static SERDE_STORE: std::cell::RefCell<Option<Store>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with `st` lent to the reading and writing of term ids: the
+/// one way a [`TmId`] or [`ShapeId`] serializes (as its tree) or
+/// deserializes (interned in `st`). The store moves in for the call and
+/// back out after, also when `f` panics.
+pub fn with_store<R>(st: &mut Store, f: impl FnOnce() -> R) -> R {
+    struct Restore<'a> {
+        st: &'a mut Store,
+        outer: Option<Store>,
+    }
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            let lent = SERDE_STORE.with(|c| c.replace(self.outer.take()));
+            *self.st = lent.expect("the lent store is back");
+        }
+    }
+    let outer = SERDE_STORE.with(|c| c.replace(Some(std::mem::take(st))));
+    let _restore = Restore { st, outer };
+    f()
+}
+
+fn lent<R>(f: impl FnOnce(&mut Store) -> R) -> R {
+    SERDE_STORE.with(|c| {
+        let mut b = c.borrow_mut();
+        f(b.as_mut()
+            .expect("a term id read or written outside `with_store`"))
+    })
+}
+
+impl serde::Serialize for TmId {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        lent(|st| unfold(st, *self)).serialize(ser)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TmId {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<TmId, D::Error> {
+        let t = Tm::deserialize(de)?;
+        lent(|st| intern(st, &t)).map_err(serde::de::Error::custom)
+    }
+}
+
+impl serde::Serialize for ShapeId {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        lent(|st| unfold_shape(st, *self)).serialize(ser)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for ShapeId {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<ShapeId, D::Error> {
+        let sh = Shape::deserialize(de)?;
+        lent(|st| intern_shape(st, &sh)).map_err(serde::de::Error::custom)
+    }
+}
+
 /// Whether `id` is a term's node (not a shape's).
 pub fn is_tm(s: &Store, id: Id) -> bool {
     proverb_store::terms::sort(s.node(id).tag) == Some(proverb_store::terms::Sort::Term)
@@ -767,6 +834,19 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 1000);
+    }
+
+    #[test]
+    fn term_ids_read_and_write_as_trees() {
+        let t: Tm =
+            serde_json::from_str(r#"{"app":{"f":{"var":{"x":"f"}},"a":{"nat":{"n":"3"}}}}"#)
+                .unwrap();
+        let mut st = Store::new();
+        let id = intern(&mut st, &t).unwrap();
+        let text = with_store(&mut st, || serde_json::to_string(&vec![id, id]).unwrap());
+        assert_eq!(text, serde_json::to_string(&vec![t.clone(), t]).unwrap());
+        let back: Vec<TmId> = with_store(&mut st, || serde_json::from_str(&text).unwrap());
+        assert_eq!(back, vec![id, id]);
     }
 
     #[test]
