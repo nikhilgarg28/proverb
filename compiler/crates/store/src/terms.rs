@@ -826,6 +826,28 @@ impl Base for Store {
     }
 }
 
+/// What [`Store::copy`] has copied from one store into another: the
+/// counts of nodes, names and lists the two share, and what each copied
+/// one became.
+pub struct Copying {
+    shared: (u32, u32, u32),
+    nodes: HashMap<u32, u32>,
+    names: HashMap<u32, u32>,
+    lists: HashMap<u32, u32>,
+}
+
+impl Copying {
+    /// For copying from `from` into `into`.
+    pub fn new(from: &Store, into: &Store) -> Copying {
+        Copying {
+            shared: kept(&from.lineage(), &into.lineage()),
+            nodes: HashMap::default(),
+            names: HashMap::default(),
+            lists: HashMap::default(),
+        }
+    }
+}
+
 /// A store: what the store under it holds, and what it adds.
 pub struct Store {
     /// Which store this is ([`Layer`]).
@@ -1130,6 +1152,69 @@ impl Store {
             }
         };
         memo.insert(id, r);
+        r
+    }
+
+    /// The term `id` of `from`, made in this store: what the two stores
+    /// share from the bottom of their lineages keeps its id, and the rest
+    /// is made here part by part. `copy` remembers what each node, name and
+    /// list became, for every term copied with it from `from`.
+    pub fn copy(&mut self, from: &Store, id: Id, copy: &mut Copying) -> Id {
+        if id.0 < copy.shared.0 {
+            return id;
+        }
+        if let Some(&r) = copy.nodes.get(&id.0) {
+            return Id(r);
+        }
+        let n = from.node(id);
+        let kinds = ops(n.tag).expect("a stored node");
+        let mut out = n;
+        for (k, o) in kinds.iter().zip(out.ops.iter_mut()) {
+            match k {
+                Op::Id(_) => *o = self.copy(from, Id(*o), copy).0,
+                Op::Ids(_) => {
+                    if *o >= copy.shared.2 {
+                        let items: Vec<u32> = from
+                            .items(List(*o))
+                            .into_iter()
+                            .map(|c| self.copy(from, Id(c), copy).0)
+                            .collect();
+                        *o = self.list(&items).0;
+                    }
+                }
+                Op::List => *o = self.copy_list(from, List(*o), copy).0,
+                Op::Sym => *o = self.copy_sym(from, Sym(*o), copy).0,
+                Op::Unused | Op::Num | Op::Bool => {}
+            }
+        }
+        let r = self.mk_node(out);
+        copy.nodes.insert(id.0, r.0);
+        r
+    }
+
+    /// The name `s` of `from`, as [`Store::copy`] gives it.
+    pub fn copy_sym(&mut self, from: &Store, s: Sym, copy: &mut Copying) -> Sym {
+        if s.0 < copy.shared.1 {
+            return s;
+        }
+        if let Some(&r) = copy.names.get(&s.0) {
+            return Sym(r);
+        }
+        let r = self.sym(from.name(s));
+        copy.names.insert(s.0, r.0);
+        r
+    }
+
+    /// The list of numbers `l` of `from`, as [`Store::copy`] gives it.
+    fn copy_list(&mut self, from: &Store, l: List, copy: &mut Copying) -> List {
+        if l.0 < copy.shared.2 {
+            return l;
+        }
+        if let Some(&r) = copy.lists.get(&l.0) {
+            return List(r);
+        }
+        let r = self.list(&from.items(l));
+        copy.lists.insert(l.0, r.0);
         r
     }
 
@@ -1548,5 +1633,45 @@ mod tests {
         z.mk(View::Nat { value: sy });
         let b = z.write();
         assert!(open(b).is_err());
+    }
+
+    #[test]
+    fn copies_a_declarations_terms_into_the_program() {
+        let mut lib = Store::new();
+        let shared = sample(&mut lib);
+        let lib = Arc::new(lib);
+        let mut program = Store::over_sealed(lib.clone());
+        // the program already holds something of its own
+        let other = program.constant("Other", &[2]);
+        let mut decl = Store::over_sealed(lib.clone());
+        let nat = decl.constant("Nat", &[]);
+        let own = decl.constant("Own", &[3, 4]);
+        let pair = decl.app(own, shared);
+        let twice = decl.app(pair, pair);
+        let mut c = Copying::new(&decl, &program);
+        let before = program.len();
+        assert_eq!(program.copy(&decl, nat, &mut c), nat);
+        assert_eq!(program.copy(&decl, shared, &mut c), shared);
+        let t = program.copy(&decl, twice, &mut c);
+        // shared parts made once, the base's kept
+        assert_eq!(program.len(), before + 3);
+        let View::App { r#fn, arg } = program.view(t) else {
+            panic!()
+        };
+        assert_eq!(r#fn, arg);
+        let View::App { r#fn: f, arg: a } = program.view(r#fn) else {
+            panic!()
+        };
+        assert_eq!(a, shared);
+        let View::Constant { name, levels } = program.view(f) else {
+            panic!()
+        };
+        assert_eq!(program.name(name), "Own");
+        assert_eq!(program.items(levels), vec![3, 4]);
+        assert_ne!(f, other);
+        // copying again gives the same ids
+        assert_eq!(program.copy(&decl, twice, &mut c), t);
+        let mut c2 = Copying::new(&decl, &program);
+        assert_eq!(program.copy(&decl, twice, &mut c2), t);
     }
 }

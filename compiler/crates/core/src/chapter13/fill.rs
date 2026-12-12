@@ -6,7 +6,7 @@
 //! and `absurd`; every term of a statement is written here, so a site the
 //! pass resolves later needs no change.
 
-use super::{Arg, LArg, LogicalTy, Operand, Place, RVal, Stmt, Tm};
+use super::{Arg, Callee, LArg, LogicalTy, Operand, Place, RVal, Stmt, Target, Tm, Ty};
 use proverb_store::terms::Store;
 
 /// What [`Stmt::map`] does to each term and to each parameter's logical
@@ -14,6 +14,8 @@ use proverb_store::terms::Store;
 pub trait Map {
     fn tm(&mut self, t: Tm) -> Tm;
     fn lty(&mut self, a: &LogicalTy) -> LogicalTy;
+    /// Each runtime type of a body: left as it is unless a map says.
+    fn ty(&mut self, _: &mut Ty) {}
 }
 
 /// Writing the fills `fs` in, in a store.
@@ -33,6 +35,21 @@ impl Map for Fill<'_> {
 
 fn terms(ts: &mut [Tm], m: &mut dyn Map) {
     ts.iter_mut().for_each(|t| *t = m.tm(*t));
+}
+
+fn types(ts: &mut [Ty], m: &mut dyn Map) {
+    ts.iter_mut().for_each(|t| m.ty(t));
+}
+
+impl Target {
+    fn map(&mut self, m: &mut dyn Map) {
+        if let Callee::Member { args, indices, .. } = &mut self.callee {
+            types(args, m);
+            terms(indices, m);
+        }
+        types(&mut self.types, m);
+        terms(&mut self.indices, m);
+    }
 }
 
 impl Place {
@@ -60,7 +77,12 @@ impl Operand {
         match self {
             Operand::Copy { p } | Operand::Move { p } => p.map(m),
             Operand::Const { .. } => {}
-            Operand::FnAddr { indices, .. } => terms(indices, m),
+            Operand::FnAddr {
+                types: ts, indices, ..
+            } => {
+                types(ts, m);
+                terms(indices, m)
+            }
         }
     }
 }
@@ -86,7 +108,7 @@ impl RVal {
                 apart,
                 ..
             } => {
-                terms(&mut f.indices, m);
+                f.map(m);
                 args(a, m);
                 largs(ls, m);
                 terms(apart, m);
@@ -96,22 +118,38 @@ impl RVal {
                 args(a, m);
             }
             RVal::Struct {
-                fields, logical, ..
+                ty,
+                fields,
+                logical,
             } => {
+                m.ty(ty);
                 fields.iter_mut().for_each(|(_, o)| o.map(m));
                 logical.iter_mut().for_each(|(_, t)| *t = m.tm(*t));
             }
             RVal::Variant {
-                fields, logical, ..
+                ty,
+                fields,
+                logical,
+                ..
             } => {
+                m.ty(ty);
                 fields.iter_mut().for_each(|o| o.map(m));
                 terms(logical, m);
             }
-            RVal::Tuple { elems } | RVal::Array { elems, .. } => {
+            RVal::Tuple { elems } => elems.iter_mut().for_each(|o| o.map(m)),
+            RVal::Array { elem, elems } => {
+                m.ty(elem);
                 elems.iter_mut().for_each(|o| o.map(m))
             }
             RVal::Len { p } => p.map(m),
-            RVal::AnyMk { logical, o, .. } => {
+            RVal::AnyMk {
+                ty,
+                witnesses,
+                logical,
+                o,
+            } => {
+                m.ty(ty);
+                types(witnesses, m);
                 terms(logical, m);
                 o.map(m)
             }
@@ -159,7 +197,7 @@ impl Stmt {
                     rest,
                     ..
                 } => {
-                    terms(&mut f.indices, m);
+                    f.map(m);
                     args(a, m);
                     largs(ls, m);
                     terms(apart, m);
@@ -189,15 +227,24 @@ impl Stmt {
                     rest
                 }
                 Stmt::Enter { f, rest, .. } => {
-                    terms(&mut f.indices, m);
+                    f.map(m);
                     rest
                 }
-                Stmt::AnyHold { logical, rest, .. } => {
+                Stmt::AnyHold {
+                    ty,
+                    witnesses,
+                    logical,
+                    rest,
+                    ..
+                } => {
+                    m.ty(ty);
+                    types(witnesses, m);
                     terms(logical, m);
                     rest
                 }
-                Stmt::OpenAny { p, body, .. } => {
+                Stmt::OpenAny { p, ty, body, .. } => {
                     p.map(m);
+                    m.ty(ty);
                     body
                 }
                 Stmt::Join {
@@ -256,9 +303,11 @@ impl Stmt {
                     return;
                 }
                 Stmt::Abort { .. } => return,
-                Stmt::Var { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
+                Stmt::Var { ty, rest, .. } => {
+                    m.ty(ty);
                     rest
                 }
+                Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => rest,
             };
         }
     }
