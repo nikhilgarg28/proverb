@@ -1,0 +1,19 @@
+{
+  "question": "On a signed type, is the inner sum left unproved by a proof of the outer one?",
+  "spec": [
+    "ops.by.inner"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn total(a: i32, b: i32, c: i32, h: @(-pow2(31) <= a + b + c && a + b + c < pow2(31))) -> i32 {\n    a + b + c by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

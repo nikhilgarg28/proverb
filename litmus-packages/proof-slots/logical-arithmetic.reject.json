@@ -1,0 +1,19 @@
+{
+  "question": "Is `by` after logical arithmetic rejected?",
+  "spec": [
+    "ops.by.ops"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn next(n: Nat, h: @(n < 10)) -> Nat {\n    n + 1 by h\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "needs no proof"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}

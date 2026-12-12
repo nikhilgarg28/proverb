@@ -1,0 +1,15 @@
+{
+  "question": "Does `by _` mean the same as no `by`?",
+  "spec": [
+    "ops.by"
+  ],
+  "rfc": "0036",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn sum(a: u32, b: u32) -> u32 needs(@(a + b < pow2(32))) {\n    a + b by _\n}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`by` after an operation awaits the parser (RFC 0036)"
+  }
+}
