@@ -1,11 +1,10 @@
-trees: 402
+trees: 407
 22: a type this stage does not check yet
 4: a declaration with a logical or const parameter
 4: this logical expression (TupleExpr)
 3: a call this stage did not resolve to a function
 3: a permission field
 3: this expression (UsingExpr)
-2: `#` after something that is not a call
 2: a call whose implementations this stage did not find
 2: an `extern fn` pointer type
 2: this expression (ForExpr)
@@ -19,4 +18,3 @@ trees: 402
 1: this expression (ClosureExpr)
 1: this expression (SnapExpr)
 1: this name as a value
-1: this statement

@@ -1,0 +1,7 @@
+//~ question: Must a result's `#` list pass one entry for each of the function's `gives`?
+//~ spec: fn.contract.return
+
+fn f(n: u32) -> (r: u32)
+    needs(h: @(n > 0))
+    gives(g: @(r > 0))
+{ n # (h, h) } //~ error[P0201]: gives 1 entry
