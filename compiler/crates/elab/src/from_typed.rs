@@ -19,6 +19,8 @@
 //! [`Unsupported`]; nothing is guessed.
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
 use std::fmt;
 use std::mem;
 use std::sync::Arc;
@@ -72,84 +74,84 @@ pub struct StructFields {
 pub struct Env {
     /// The width of `usize` and `isize` on the target.
     pub pointer_width: u32,
-    pub members: BTreeMap<String, Member>,
-    pub structs: BTreeMap<String, StructFields>,
+    pub members: LayeredMap<String, Member>,
+    pub structs: LayeredMap<String, StructFields>,
     /// Permission types, by path: values of these types are logical.
-    pub perms: BTreeSet<String>,
+    pub perms: LayeredSet<String>,
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
-    pub enums: BTreeMap<String, Vec<(String, usize)>>,
+    pub enums: LayeredMap<String, Vec<(String, usize)>>,
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
-    pub adts: (Vec<c::StructDecl>, Vec<c::EnumDecl>),
+    pub adts: (LayeredVec<c::StructDecl>, LayeredVec<c::EnumDecl>),
     /// The `drop` function of each `Drop` implementation, by path
     /// (`core.check.drop-def`).
-    pub drop_fns: BTreeSet<String>,
+    pub drop_fns: LayeredSet<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
-    pub logical_adts: BTreeMap<String, LogicalAdt>,
+    pub logical_adts: LayeredMap<String, LogicalAdt>,
     /// The models of runtime structs and enums, by the declaration's path:
     /// an inductive type over the models of the type parameters, with the
     /// declaration's variants (`mk` for a struct), each field's model in
     /// place of the field (`logic.model`). A recursive declaration, or one
     /// with a field whose model is not represented, has none.
-    pub models: BTreeMap<String, LogicalAdt>,
-    pub model_inductives: Vec<proverb_core::proof_kernel::Inductive>,
+    pub models: LayeredMap<String, LogicalAdt>,
+    pub model_inductives: LayeredVec<proverb_core::proof_kernel::Inductive>,
     /// Each logic fn's type and value as Core terms, by path, lowered once:
     /// its definition, and what `unfold!` of a call of it unfolds to
     /// (`logic.unfold`).
-    pub logic_fns: BTreeMap<String, LogicDef>,
+    pub logic_fns: LayeredMap<String, LogicDef>,
     /// Each logic fn's type, lowered before any body.
-    pub logic_types: BTreeMap<String, c::TmTree>,
+    pub logic_types: LayeredMap<String, c::TmTree>,
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
-    pub gives: BTreeMap<String, usize>,
+    pub gives: LayeredMap<String, usize>,
     /// The functions that are the language item "abort", by path.
-    pub abort_fns: BTreeSet<String>,
+    pub abort_fns: LayeredSet<String>,
     /// The accessors, by path: a call of one is a hold
     /// (`elab.accessor-extent`).
     #[serde(default)]
-    pub accessors: BTreeSet<String>,
+    pub accessors: LayeredSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
-    pub unreachable_fns: BTreeSet<String>,
+    pub unreachable_fns: LayeredSet<String>,
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
-    pub interfaces: BTreeMap<String, Interface>,
+    pub interfaces: LayeredMap<String, Interface>,
     /// The paths of the logic fns, a trait's logical members included.
-    pub logic_decls: BTreeSet<String>,
+    pub logic_decls: LayeredSet<String>,
     /// Each implementation's members, by its path: member name to the
     /// path of the item that implements it.
-    pub impl_members: BTreeMap<String, BTreeMap<String, String>>,
+    pub impl_members: LayeredMap<String, BTreeMap<String, String>>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
-    pub witnesses: BTreeMap<String, (c::TmTree, Vec<c::TmTree>)>,
+    pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
     /// Each run-time fn with generic logical parameters and proof
     /// parameters, by its path: those parameters' names and the proof
     /// parameters' propositions over them, from which a call finds the
     /// arguments it leaves out.
-    pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::TmTree>)>,
+    pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
     /// Each logic fn's type parameters with their bounds' traits, in
     /// order, by its path: what a call passes before its arguments.
-    pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    pub logic_generics: LayeredMap<String, Vec<(String, Vec<String>)>>,
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
-    pub trait_assocs: BTreeMap<String, Vec<String>>,
+    pub trait_assocs: LayeredMap<String, Vec<String>>,
     /// The std declarations bound to Core's own by language item, by path:
     /// the name Core gives each (`Charter`, `Asset`, `Deed`). Each is
     /// checked to equal Core's where it is elaborated.
     #[serde(default)]
-    pub bound: BTreeMap<String, String>,
+    pub bound: LayeredMap<String, String>,
     /// The bound types that a declaration with a body in their own module
     /// names: there it may build one, so the type is not Core's opaque one
     /// (`perm.asset`).
     #[serde(default)]
-    pub opened: BTreeSet<String>,
+    pub opened: LayeredSet<String>,
     /// Each permission step, by its path: what a call of it passes
     /// (`fn.erase`).
     #[serde(default)]
-    pub steps: BTreeMap<String, PermStep>,
+    pub steps: LayeredMap<String, PermStep>,
 }
 
 /// The Core declaration a std language item names, if it binds one.
@@ -158,6 +160,38 @@ impl Env {
     /// the standard library's power is known.
     pub fn pow2_lemma(&self) -> Option<String> {
         self.pow_fn.as_deref().map(pow2_lemma)
+    }
+
+    /// The same view, all of it shared by its clones: a build extends a
+    /// clone of the library's view with its own declarations, copying
+    /// none of the library's ([`crate::layered`]).
+    pub fn freeze(&mut self) {
+        self.adts.0.freeze();
+        self.adts.1.freeze();
+        self.model_inductives.freeze();
+        self.members.freeze();
+        self.structs.freeze();
+        self.perms.freeze();
+        self.enums.freeze();
+        self.drop_fns.freeze();
+        self.logical_adts.freeze();
+        self.models.freeze();
+        self.logic_fns.freeze();
+        self.logic_types.freeze();
+        self.gives.freeze();
+        self.abort_fns.freeze();
+        self.accessors.freeze();
+        self.unreachable_fns.freeze();
+        self.interfaces.freeze();
+        self.logic_decls.freeze();
+        self.impl_members.freeze();
+        self.witnesses.freeze();
+        self.fn_proofs.freeze();
+        self.logic_generics.freeze();
+        self.trait_assocs.freeze();
+        self.bound.freeze();
+        self.opened.freeze();
+        self.steps.freeze();
     }
 
     /// Every term and shape id it holds, replaced as `m` says; the rest of
@@ -319,36 +353,36 @@ impl Env {
 
     /// The view of no declarations.
     pub fn empty(pointer_width: u32) -> Env {
-        let mut bound = BTreeMap::new();
+        let mut bound = LayeredMap::new();
         bound.insert(DEED.to_string(), "Deed".to_string());
         Env {
             pointer_width,
-            members: BTreeMap::new(),
-            structs: BTreeMap::new(),
-            perms: BTreeSet::new(),
-            enums: BTreeMap::new(),
-            adts: (vec![], vec![]),
-            drop_fns: BTreeSet::new(),
-            logical_adts: BTreeMap::new(),
-            models: BTreeMap::new(),
-            model_inductives: vec![],
-            logic_fns: BTreeMap::new(),
-            logic_types: BTreeMap::new(),
-            gives: BTreeMap::new(),
-            abort_fns: BTreeSet::new(),
-            accessors: BTreeSet::new(),
-            unreachable_fns: BTreeSet::new(),
+            members: LayeredMap::new(),
+            structs: LayeredMap::new(),
+            perms: LayeredSet::new(),
+            enums: LayeredMap::new(),
+            adts: (LayeredVec::new(), LayeredVec::new()),
+            drop_fns: LayeredSet::new(),
+            logical_adts: LayeredMap::new(),
+            models: LayeredMap::new(),
+            model_inductives: LayeredVec::new(),
+            logic_fns: LayeredMap::new(),
+            logic_types: LayeredMap::new(),
+            gives: LayeredMap::new(),
+            abort_fns: LayeredSet::new(),
+            accessors: LayeredSet::new(),
+            unreachable_fns: LayeredSet::new(),
             pow_fn: None,
-            interfaces: BTreeMap::new(),
+            interfaces: LayeredMap::new(),
             bound,
-            opened: BTreeSet::new(),
-            steps: BTreeMap::new(),
-            logic_decls: BTreeSet::new(),
-            impl_members: BTreeMap::new(),
-            witnesses: BTreeMap::new(),
-            fn_proofs: BTreeMap::new(),
-            logic_generics: BTreeMap::new(),
-            trait_assocs: BTreeMap::new(),
+            opened: LayeredSet::new(),
+            steps: LayeredMap::new(),
+            logic_decls: LayeredSet::new(),
+            impl_members: LayeredMap::new(),
+            witnesses: LayeredMap::new(),
+            fn_proofs: LayeredMap::new(),
+            logic_generics: LayeredMap::new(),
+            trait_assocs: LayeredMap::new(),
         }
     }
 
@@ -1615,11 +1649,11 @@ fn elaborate_program_over(
         }
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
-    p.inductives = inductives_in_order(mem::take(&mut p.inductives));
+    p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     if !pending.is_empty() || !sigs.is_empty() {
         fill_definitions(st, &mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
     }
-    p.definitions = in_dependency_order(mem::take(&mut p.definitions));
+    p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
     // In the order the trait declares them.
     for d in decls {
         let t::DeclKind::Trait(tr) = &d.kind else {
@@ -1643,8 +1677,8 @@ fn elaborate_program_over(
     // which declaration asked for one first.
     let mut fns = vec![(DROP.to_string(), drop_sig())];
     fns.extend(prims);
-    fns.append(&mut p.fns);
-    p.fns = fns;
+    fns.append(p.fns.make_mut());
+    p.fns = fns.into();
     Ok((p, origins))
 }
 
@@ -1722,7 +1756,7 @@ pub(crate) fn fill_definitions(
 ) -> R<Vec<(String, Unsupported)>> {
     let mut failed: Vec<(String, Unsupported)> = vec![];
     let mut search = c::Program {
-        definitions: vec![],
+        definitions: vec![].into(),
         ..p.clone()
     }
     .linked_after(base);
@@ -1739,7 +1773,8 @@ pub(crate) fn fill_definitions(
         .map(|d| d.name.clone())
         .chain(pending.iter().map(|d| d.name.clone()))
         .collect();
-    let mut ready: Vec<proverb_core::proof_kernel::Definition> = mem::take(&mut p.definitions);
+    let mut ready: Vec<proverb_core::proof_kernel::Definition> =
+        mem::take(p.definitions.make_mut());
     let mut pending = pending;
     while !ready.is_empty() || !pending.is_empty() {
         let failed_names: BTreeSet<String> = failed.iter().map(|(n, _)| n.clone()).collect();
@@ -2196,7 +2231,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
         return vec![];
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
-    p.inductives = inductives_in_order(mem::take(&mut p.inductives));
+    p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     match fill_definitions(
         st,
         &mut p,
