@@ -22,8 +22,9 @@
 //! * steps: one for each call entered, one for each turn of a loop, and
 //!   one for each scalar of a struct, enum or array that a read copies or
 //!   that an array of one repeated value is made of;
-//! * bytes: the sizes, by the backends' layout rule, of the locals of the
-//!   calls in progress;
+//! * bytes: eight for each scalar the locals of the calls in progress can
+//!   hold ([`cells`]), the same on every target, so that whether a run is
+//!   over the bound does not depend on the target;
 //! * depth: the calls in progress.
 //!
 //! Every scalar that exists was made by a step or is written in the
@@ -184,6 +185,34 @@ enum Kind {
     Other,
 }
 
+/// The scalars a value of a type can hold: one for a number, `bool`,
+/// `char` or pointer, two for a slice, an enum's tag and its largest
+/// payload, and the sum over a struct's fields or an array's elements.
+fn cells(p: &Program, t: TypeId) -> u64 {
+    let all =
+        |ts: &mut dyn Iterator<Item = TypeId>| ts.map(|t| cells(p, t)).fold(0, u64::saturating_add);
+    match &p.types[t.0] {
+        Type::Unit => 0,
+        Type::U32
+        | Type::Integer { .. }
+        | Type::Bool
+        | Type::Char
+        | Type::Float(_)
+        | Type::Pointer(_)
+        | Type::FnPtr(..) => 1,
+        Type::Slice(_) => 2,
+        Type::Array(e, n) => cells(p, *e).saturating_mul(*n),
+        Type::Struct(s) => all(&mut p.structs[*s].fields.iter().map(|f| f.ty)),
+        Type::Enum(e) => p.enums[*e]
+            .variants
+            .iter()
+            .map(|v| all(&mut v.fields.iter().copied()))
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1),
+    }
+}
+
 /// What is fixed for a function: the bytes of its locals, and which of
 /// them are parameters passed by reference.
 struct Shape {
@@ -241,8 +270,8 @@ impl<'p, 'h> Machine<'p, 'h> {
                     bytes: f
                         .locals
                         .iter()
-                        .map(|l| u64::from(layouts[l.ty.0].size))
-                        .sum(),
+                        .map(|l| cells(p, l.ty).saturating_mul(8))
+                        .fold(0, u64::saturating_add),
                     by_reference,
                 }
             })

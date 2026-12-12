@@ -30,7 +30,8 @@ A run has three bounds (`macro.fn.code`), each counted here:
 * *steps*: one for each call entered, one for each turn of a loop, and
   one for each scalar of a struct, enum or array that a read copies or
   that `arrayRepeat` writes;
-* *bytes*: the sizes of the locals of the calls in progress;
+* *bytes*: eight for each scalar the locals of the calls in progress
+  can hold (`cells`), the same on every target;
 * *depth*: the calls in progress.
 -/
 
@@ -282,6 +283,21 @@ def placeOf (P : IProgram) (fr : Frame) (p : IPlace) : M (Ref × IType) := do
     | _, _ => stuck "a projection the place's type does not have"
   pure (r, t)
 
+/-- The scalars a value of a type can hold: one for a number, `bool`,
+`char` or pointer, two for a slice, an enum's tag and its largest payload,
+and the sum over a struct's fields or an array's elements. -/
+partial def cells (P : IProgram) : IType → Nat
+  | .unit => 0
+  | .slice _ => 2
+  | .array t n => n * cells P t
+  | .struct n => match P.structs.lookup n with
+    | some fs => (fs.map fun f => cells P f.2).foldl (· + ·) 0
+    | none => 0
+  | .enum n => match P.enums.lookup n with
+    | some vs => 1 + (vs.map fun v => (v.2.map (cells P)).foldl (· + ·) 0).foldl max 0
+    | none => 0
+  | _ => 1
+
 /-- The target's `usize`: `u32` on a 32-bit target. -/
 def usize (P : IProgram) : IType := Erase.wordIType P.word
 
@@ -336,7 +352,7 @@ partial def callFn (P : IProgram) (g : String) (args : List IArg) (caller : Fram
     | none => stuck s!"a call of {g}, which has no body"
   let types := f.locals.toArray.map (·.2)
   let mut bytes := 0
-  for t in types do bytes := bytes + (← lay P t).size
+  for t in types do bytes := bytes + 8 * cells P t
   let before ← get
   if before.left.depth == 0 then throw (.over .depth)
   if before.left.bytes < bytes then throw (.over .bytes)
@@ -689,5 +705,18 @@ private def pointerSize : IProgram := {
 
 #guard render (run pointerSize) == "returns 8"
 #guard render (run { pointerSize with word := 32 }) == "returns 4"
+
+/-- The bound on bytes is the same on every target: a local of three
+pointers holds three scalars, 24 bytes on any target. -/
+private def threePointers : IProgram := {
+  statics := [], structs := [], enums := [],
+  functions := [{
+    name := "main", cAbi := false, params := [], result := .u32,
+    locals := [("a", .array (.ptr .u32) 3)],
+    body := some (.block [.ret (.u32 0)]) }] }
+
+#guard render (run threePointers { bytes := 24 }) == "returns 0"
+#guard render (run threePointers { bytes := 23 }) == "over the bound on bytes"
+#guard render (run { threePointers with word := 32 } { bytes := 23 }) == "over the bound on bytes"
 
 end Proverb.CoreSpec.TreeRun

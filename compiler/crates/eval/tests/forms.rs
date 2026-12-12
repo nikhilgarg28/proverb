@@ -117,6 +117,32 @@ fn a_size_is_the_target_s_usize() {
 }
 
 #[test]
+fn the_bound_on_bytes_is_the_same_on_every_target() {
+    use proverb_target::{Endian, PointerWidth, Target};
+    // A local of three pointers holds three scalars: 24 bytes on any target.
+    let mut p = program(
+        vec![Type::Pointer(TypeId(0)), Type::Array(TypeId(1), 3)],
+        vec![2],
+        vec![Stmt::Return(Operand::U32(0))],
+    );
+    for target in [
+        None,
+        Some(Target {
+            pointer_width: PointerWidth::W32,
+            endian: Endian::Little,
+        }),
+    ] {
+        p.target = target;
+        let b = Budget::default();
+        assert_eq!(run_main(&p, Budget { bytes: 24, ..b }), "returns 0");
+        assert_eq!(
+            run_main(&p, Budget { bytes: 23, ..b }),
+            "over the bound on bytes"
+        );
+    }
+}
+
+#[test]
 fn a_loop_that_never_ends_meets_the_bound_on_steps() {
     let mut p = program(vec![], vec![], vec![]);
     // The body: an empty block, a loop of it, a return, and the block of
