@@ -3128,6 +3128,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if callee.generics.is_empty()
                 || self.diags.iter().any(|(file, d)| {
                     *file == self.file
+                        && !d.is_warning()
                         && d.primary.span.start >= span.start
                         && d.primary.span.start < span.end
                 })
@@ -9018,6 +9019,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .any(|w| matches!(self.kind(*w), Kind::Var(_) | Kind::Unknown | Kind::Error))
                 || self.diags.iter().any(|(file, d)| {
                     *file == self.file
+                        && !d.is_warning()
                         && d.primary.span.start >= span.start
                         && d.primary.span.start < span.end
                 })
