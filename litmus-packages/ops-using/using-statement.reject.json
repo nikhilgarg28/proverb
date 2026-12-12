@@ -11,6 +11,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "write `using text.lend() as s { .. }`"
+    "contains": "a `using` names what it enters with `as`, after the scope",
+    "stage": "syntax"
   }
 }
