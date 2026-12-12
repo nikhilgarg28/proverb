@@ -1,5 +1,3 @@
-def len: (_: Sort 1) -> (_: L #0) -> Nat := @c970427d
-
 linear perm Token;
 
 perm record Box(x: Asset Bool) { tag: Bool; d: Deed(Bool, @1c38616e, x, Bool.true) }
@@ -33,29 +31,10 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (len (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (L (PSigma.{1, 0} Nat u8.fits)) @6ce80f3f b)) 3) {
-    return (true; PSigma.snd.{1, 0} (L (PSigma.{1, 0} Nat u8.fits)) @6ce80f3f b)
+fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)) 3) {
+    return (true; PSigma.snd.{1, 0} (List (PSigma.{1, 0} Nat u8.fits)) @cb73d4ac b)
 }
 
-@14929c8c := L.rec.{1} #1 (fun _: L #1 => Nat) 0 (fun _: #1 => fun _: L #2 => fun _: Nat => Nat.add #0 1) #0
-@ffb3a3e2 := fun _: L #0 => @14929c8c
-@c970427d := fun _: Sort 1 => @ffb3a3e2
-@ce3899f3 := (_: Bool) -> Eq.{1} Bool (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))
-@c02c4db2 := (_: Bool) -> @ce3899f3
-@298cafb4 := (_: Bool) -> @c02c4db2
-@8f06d1f3 := fun _: (_: Bool) -> (_: Bool) -> (_: #6 (#7 #1 #0)) -> #7 #2 => PSigma.{0, 0} (#5 #4) (fun _: #5 #4 => True)
-@96a904f9 := PSigma.{0, 1} ((_: Bool) -> (_: Bool) -> (_: #6 (#7 #1 #0)) -> #7 #2) @8f06d1f3
-@4fb0cc6b := fun _: (_: Bool) -> Eq.{1} Bool (#5 #0 #3) #0 => @96a904f9
-@19f06355 := PSigma.{0, 1} ((_: Bool) -> Eq.{1} Bool (#5 #0 #3) #0) @4fb0cc6b
-@d20e5778 := fun _: @298cafb4 => @19f06355
-@31dda79a := PSigma.{0, 1} @298cafb4 @d20e5778
-@c3449601 := fun _: (_: Bool) -> (_: Bool) -> Eq.{1} Bool (#4 #1 #0) (#4 #0 #1) => @31dda79a
-@3a901225 := PSigma.{0, 1} ((_: Bool) -> (_: Bool) -> Eq.{1} Bool (#4 #1 #0) (#4 #0 #1)) @c3449601
-@cd3c0b2b := fun _: Bool => @3a901225
-@a1294819 := PSigma.{1, 1} Bool @cd3c0b2b
-@8bf46742 := fun _: (_: Bool) -> Sort 0 => @a1294819
-@2289ed91 := PSigma.{1, 1} ((_: Bool) -> Sort 0) @8bf46742
-@523b1d0e := fun _: (_: Bool) -> (_: Bool) -> Bool => @2289ed91
 @7e3c7ce4 := fun _: Bool => Bool.rec.{1} (fun _: Bool => Bool) #0 Bool.true #1
 @ae177031 := fun _: Bool => @7e3c7ce4
 @b5a025f5 := @ae177031 #1 #0
@@ -201,12 +180,5 @@ fn main(b: [u8; 2]) -> (result: val bool; pf: Eq.{1} Nat (len (PSigma.{1, 0} Nat
 @352f6ff7 := fun _: @d169d996 => Eq.refl.{1} Bool #2
 @7332085f := fun _: Bool => @352f6ff7
 @87348ac4 := fun _: Bool => @7332085f
-@bbad58a9 := PSigma.mk.{0, 0} ((fun _: Bool => Eq.{1} Bool #0 #0) Bool.false) (fun _: (fun _: Bool => Eq.{1} Bool #0 #0) Bool.false => True) (Eq.refl.{1} Bool Bool.false) True.intro
-@3a4b1ec3 := PSigma.mk.{0, 1} @b1882683 @fe450c0e @87348ac4 @bbad58a9
-@7f3c3bd3 := PSigma.mk.{0, 1} @e23ce5c8 @633dcbdf @ee5ced11 @3a4b1ec3
-@c4e461b6 := PSigma.mk.{0, 1} @2743dbe9 @bc4a4126 @7e65abdc @7f3c3bd3
-@85b720f5 := PSigma.mk.{0, 1} @7d0bb786 @786b1dd4 @37eb3e3c @c4e461b6
-@b36fb64a := PSigma.mk.{1, 1} Bool @19b4388e Bool.false @85b720f5
-@9e8ea419 := PSigma.mk.{1, 1} ((_: Bool) -> Sort 0) @e6a075d4 (fun _: Bool => Eq.{1} Bool #0 #0) @b36fb64a
-@1c38616e := PSigma.mk.{1, 1} ((_: Bool) -> (_: Bool) -> Bool) @523b1d0e @ae177031 @9e8ea419
-@6ce80f3f := fun _: L (PSigma.{1, 0} Nat u8.fits) => Eq.{1} Nat (len (PSigma.{1, 0} Nat u8.fits) #0) 2
+@b3c4ae0d := Charter.interface.mk Bool @ae177031 (fun _: Bool => Eq.{1} Bool #0 #0) Bool.false @37eb3e3c @7e65abdc @ee5ced11 @87348ac4 (Eq.refl.{1} Bool Bool.false)
+@cb73d4ac := fun _: List (PSigma.{1, 0} Nat u8.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u8.fits) #0) 2
