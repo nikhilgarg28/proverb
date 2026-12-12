@@ -10,10 +10,10 @@ prop std::lifetime::Dead	elaboration: a declared proposition is not supported ye
 fn std::lifetime::read	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::Ref::get	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::Ref::deref	typed trees: a call this stage did not resolve to a function
-fn std::lifetime::begin_shared	typed trees: a type parameter out of place
+fn std::lifetime::begin_shared	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::end_shared	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::RefMut::deref_mut	elaboration: a logical value of this type is not supported yet
-fn std::lifetime::begin_mutable	typed trees: a type parameter out of place
+fn std::lifetime::begin_mutable	elaboration: a function with logical results is not supported yet
 fn std::lifetime::end_mutable	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
 fn std::lifetime::new_live	typed trees: a proof given to `prove!`
