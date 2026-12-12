@@ -786,35 +786,41 @@ pub type Unadmitted = (String, String);
 
 /// The kernel environment of a program's inductive types and definitions,
 /// in order; an error names the first declaration not admitted.
-fn admit(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
-    admit_after(program, &|_| false)
+fn admit(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    admit_after(st, program, &|_| false)
 }
 
-/// The admitted environment of a program's own logical declarations.
-pub(crate) fn admitted(program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
-    admit(program)
+/// The admitted environment of a program's own logical declarations, in
+/// the program's store.
+pub(crate) fn admitted(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    admit(st, program)
 }
 
 /// [`admit`], with the definitions `checked` names (a library checked
 /// when it was built) taken as checked.
 fn admit_after(
+    st: &mut Store,
     program: &Program,
     checked: &dyn Fn(&str) -> bool,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
-    let mut env = CheckedLogicEnv::with_inductives(&program.inductives, vec![]).map_err(|e| {
-        (
-            String::new(),
-            format!("the logical types are not admitted: {e}"),
-        )
+    let mut env =
+        CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
+            (
+                String::new(),
+                format!("the logical types are not admitted: {e}"),
+            )
+        })?;
+    env.with_store(st, |env| {
+        for d in &program.definitions {
+            let admitted = if checked(&d.name) {
+                env.admit_checked(d.clone())
+            } else {
+                env.admit(d.clone())
+            };
+            admitted.map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
+        }
+        Ok::<(), Unadmitted>(())
     })?;
-    for d in &program.definitions {
-        let admitted = if checked(&d.name) {
-            env.admit_checked(d.clone())
-        } else {
-            env.admit(d.clone())
-        };
-        admitted.map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
-    }
     Ok(env)
 }
 
@@ -1496,10 +1502,12 @@ impl<'p> Impls<'p, '_> {
 }
 
 impl<'p> Kernel<'p> {
-    pub fn new(program: &'p Program) -> Kernel<'p> {
+    /// The program's kernel, its definitions admitted in `st`, the store
+    /// its terms are in.
+    pub fn new(st: &mut Store, program: &'p Program) -> Kernel<'p> {
         Kernel {
             program,
-            env: Rc::new(RefCell::new(admit(program))),
+            env: Rc::new(RefCell::new(admit(st, program))),
             held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
@@ -1508,10 +1516,14 @@ impl<'p> Kernel<'p> {
 
     /// A kernel whose definitions `checked` names are a library's,
     /// checked when it was built, and admitted without checking again.
-    pub fn new_after(program: &'p Program, checked: &dyn Fn(&str) -> bool) -> Kernel<'p> {
+    pub fn new_after(
+        st: &mut Store,
+        program: &'p Program,
+        checked: &dyn Fn(&str) -> bool,
+    ) -> Kernel<'p> {
         Kernel {
             program,
-            env: Rc::new(RefCell::new(admit_after(program, checked))),
+            env: Rc::new(RefCell::new(admit_after(st, program, checked))),
             held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],

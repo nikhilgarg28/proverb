@@ -5438,7 +5438,7 @@ fn check_program_bodies(
     };
     // `core.any.kernel`: the constants of the trait value types it writes
     let p = &*super::any::with_any_types(st, p);
-    let mut k = Kernel::new_after(p, checked);
+    let mut k = Kernel::new_after(st, p, checked);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }
