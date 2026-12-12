@@ -2339,8 +2339,10 @@ impl Types<'_> {
                 },
                 at,
             ),
+            // `()` is its own model, as `bool` is (`Kernel::model_of_ty`)
+            t::Ty::Tuple(ts) if ts.is_empty() => at,
             // a tuple's model is its components' (`Kernel::model_of_ty`)
-            t::Ty::Tuple(ts) if !ts.is_empty() => c::TmTree::Model {
+            t::Ty::Tuple(_) => c::TmTree::Model {
                 t: Box::new(at),
                 r: Box::new(self.model_type(node, ty)?),
             },
