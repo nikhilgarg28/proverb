@@ -776,7 +776,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   (`core.syntax.terms`). -/
   | letE {J S x A t s} :
       S.fresh x → K.isPerm A = false → K.hasType S.logic t A →
-      Checks J (S.addLogic [(x, A)]) s →
+      Checks J (S.addLogic [(x, K.defined A t)]) s →
       Checks J S (.letE x A t s)
   /-- `core.check.take`: the snapshot of `k` is the place's content. -/
   | take {J S S1 k p rp A t s} :

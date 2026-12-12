@@ -2939,6 +2939,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::SyntaxTerms,
                     "the term bound to {x} does not check"
                 );
+                // `core.ctx`: the entry keeps its value, as a primitive's
+                // result does.
+                let ty = LogicalTy::Defined {
+                    r#type: std::sync::Arc::new(ty),
+                    value,
+                };
                 let s = s.add_logic([(x.clone(), ty)]);
                 Ok(Some((s, rest)))
             }

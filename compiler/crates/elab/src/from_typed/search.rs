@@ -33,10 +33,12 @@ pub(super) fn prop(st: &mut Store, t: &c::TmTree) -> c::LogicalTy {
     }
 }
 
-/// The proposition of `a`, as a tree, where `a` is one.
+/// The proposition of `a`, as a tree, where `a` is one: a defined entry's
+/// type is its proposition as well (`core.ctx`).
 pub(super) fn prop_of(st: &Store, a: &c::LogicalTy) -> Option<c::TmTree> {
     match a {
         c::LogicalTy::Ty { r#type } => Some(c::tree::tree(st, *r#type)),
+        c::LogicalTy::Defined { r#type, .. } => prop_of(st, r#type),
         _ => None,
     }
 }
