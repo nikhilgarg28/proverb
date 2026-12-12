@@ -209,7 +209,8 @@ may have equal traces. Floats implement `PartialEq` and `PartialOrd` and
 neither `Eq` nor `Ord`; their model is opaque in the logic.
 
 r[gen.std.equality]
-Tuples, arrays, slices, `Option` and `Result` implement `PartialEq` when
+Tuples of up to 12 components ([gen.std.tuple-impl](#gen.std.tuple-impl)),
+arrays, slices, `Option` and `Result` implement `PartialEq` when
 every component type does, and `Eq` when every component does. The bounds
 apply even to empty aggregates and payload-free variants. Equality compares
 corresponding components and, for slices, length; enum variants must match
@@ -219,7 +220,8 @@ same-type and borrow both operands. User types need an explicit or checked
 derived implementation.
 
 r[gen.std.ordering]
-Those same aggregates conditionally implement `PartialOrd` and `Ord` under
+Those same aggregates, tuples again only up to 12 components, conditionally
+implement `PartialOrd` and `Ord` under
 their components' respective bounds. Tuple/sequence comparisons inspect
 components left to right and stop at the first less, greater or unordered
 result. Only if the common prefix is equal does slice length decide, with
@@ -243,12 +245,19 @@ execution, not a promised order across runs. This admits neither
 function-pointer comparisons nor pointer/integer casts.
 
 r[gen.std.tuple-impl]
-For each tuple arity used, the compiler generates comparison implementations
-under the required component bounds and checks their bodies, contracts
-and model-relation laws through the ordinary pipeline. There is no fixed
-arity cap, trusted comparison shortcut or general blanket implementation.
-Arrays, slices, `Option` and `Result` use ordinary conditional library
-implementations. All use [gen.compile](#compilation-of-generics).
+The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord`
+for `()` and for tuples of 1 to 12 components, each under the same bound on
+every component: equality component-wise, order lexicographic. It also
+implements `PartialEquiv`, `Equiv` and `TotalOrder` for the models of those
+tuples, component-wise, which the comparison traits require of the model.
+They are ordinary library implementations, checked with the rest of the
+library; nothing is generated when a program is built. A tuple of more than
+12 components has none of these: comparing two of them is an error, as for
+any type without the implementation, a `T: PartialEq` bound is not met at
+it, and logical `==` is not defined on its model (`===` still is). There is no trusted comparison shortcut or general blanket
+implementation. Arrays, slices, `Option` and `Result` use ordinary
+conditional library implementations. All use
+[gen.compile](#compilation-of-generics).
 
 r[gen.std.iter]
 The traits of iteration, which `for` uses
