@@ -9,5 +9,5 @@ struct Tag { id: u32, note: u32 } //~ error[P0261]: the model of `Tag` is writte
 // agrees with it, and only the written model is reported
 impl Model for Tag {
     type M = (Nat, Nat);
-    logic fn model(s: Snap<Tag>) -> (Nat, Nat) { (s.id, s.note) }
+    logic fn model(s: Snap<Tag>) -> (Nat, Nat) { (u32::model(s.id), u32::model(s.note)) }
 }
