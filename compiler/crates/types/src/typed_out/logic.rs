@@ -428,6 +428,12 @@ impl<'a> Emit<'a> {
                 kind
             }
             K::StructExpr => self.logic_struct(n)?,
+            K::TupleExpr => t::ExprKind::Tuple(
+                n.children()
+                    .filter(|c| !c.is_token())
+                    .map(|c| self.term(c))
+                    .collect::<R<Vec<_>>>()?,
+            ),
             K::MatchExpr | K::IfExpr | K::Block => return self.expr_inner(n),
             K::MatchesExpr => self.matches_form(n)?,
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
