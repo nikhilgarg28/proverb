@@ -547,7 +547,17 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .filter(|(_, p)| p.opaque_index.is_some())
             .map(|(i, _)| parameter(false, i as u32))
             .collect();
-        let bounds = self.bounds(&t.bounds, true)?;
+        // every type has a model (`types.logical.model.structural`), so
+        // `Model` as a supertrait, as of `PartialEq`, asks nothing of an
+        // implementation; a type parameter's projection is in its scope
+        // (`model_bounds`)
+        let supers: Vec<TraitApplication> = t
+            .bounds
+            .iter()
+            .filter(|b| Some(b.interface) != self.sigs.model_trait)
+            .cloned()
+            .collect();
+        let bounds = self.bounds(&supers, true)?;
         let mut associated = vec![];
         for a in t.associated.iter().filter(|a| !a.logical) {
             let n = self.reader.node(t.file, a.node);

@@ -1,7 +1,6 @@
-trees: 2030
-4: a proposition named by its declaration
+trees: 2037
 3: a call this stage did not resolve to a function
-2: a type of the standard library's permissions
 2: a type parameter out of place
-2: a type this stage does not check yet
 1: a declaration with a logical or const parameter
+1: a proof given to `prove!`
+1: a type this stage does not check yet

@@ -57,6 +57,11 @@ impl<'a> Emit<'a> {
         if let Some(e) = self.prop_lit(path) {
             return Ok(e);
         }
+        if let Some(Def::Item(item)) = self.def_of_path(path)
+            && self.resolved.world.item(item).kind == proverb_resolve::ItemKind::Prop
+        {
+            return self.prop_app(path, item);
+        }
         let Some(Def::Local(l)) = self.def_of_path(path) else {
             return unsupported(path, "a proposition named by its declaration");
         };
@@ -89,6 +94,28 @@ impl<'a> Emit<'a> {
             })),
         };
         Ok(self.as_expected(path, read))
+    }
+
+    /// `Dead(k)` of a declared `prop Dead(k: Lifetime)`: the proposition
+    /// at its arguments, each a term (`logic.prop.decl`).
+    fn prop_app(&mut self, path: Node<'a>, item: proverb_resolve::ItemId) -> R<t::Expr> {
+        let mut args = Vec::new();
+        if let Some(written) = path.child(K::ValueArgs) {
+            for arg in written.children().filter(|c| !c.is_token()) {
+                let was = std::mem::replace(&mut self.logic, true);
+                let term = self.term(arg);
+                self.logic = was;
+                args.push(term?);
+            }
+        }
+        let prop = self.path(super::item_path(self.resolved, item));
+        let ty = self.intern(t::Ty::Prop);
+        Ok(t::Expr {
+            node: t::NodeId(path.index()),
+            ty,
+            role: t::Role::Prop,
+            kind: t::ExprKind::PropApp { prop, args },
+        })
     }
 
     /// The type written at `syntax`, which checking found to be `ty`: a
@@ -881,6 +908,19 @@ impl<'a> Emit<'a> {
                     args: vec![elem],
                     indices: Vec::new(),
                 }
+            }
+            // a tuple's model is the tuple of its components' models
+            // (`types.logical.model.structural`)
+            Kind::Tuple(l) if !self.view.list(l).is_empty() => {
+                let parts = self.view.list(l).to_vec();
+                let mut models = Vec::with_capacity(parts.len());
+                for p in parts {
+                    models.push(match self.model_ty(at, p)? {
+                        Some(m) => m,
+                        None => self.ty(at, p)?,
+                    });
+                }
+                t::Ty::Tuple(models)
             }
             // a model is its own model
             Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),

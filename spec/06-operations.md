@@ -269,7 +269,7 @@ fn to_bits(self) -> u32
 fn from_bits(b: u32) -> f32
 
 logic fn bits_round_trip(b: u32)  -> @(f32::from_bits(b).to_bits() === b);
-logic fn float_round_trip(x: f32) -> @(snap(f32::from_bits(x.to_bits())) === snap(x));
+logic fn float_round_trip(x: f32) -> @(snap!(f32::from_bits(x.to_bits())) === snap!(x));
 ```
 
 Nothing else is known about a float in the logic

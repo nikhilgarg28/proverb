@@ -87,9 +87,7 @@ open Proverb.CoreSpec.Kernel.Deeds
 /-- The charter of `bool` from the model's litmus programs: `join` is
 "or", every stake is valid, and `valid(a)` is `a = a`. -/
 def boolWitness : KTm :=
-  match Proverb.GenericLitmus.boolCharterWitness with
-  | .ok t => embed t
-  | .error e => .unrepresented e
+  embed (charterWitness (.constant "Bool" []) Proverb.GenericLitmus.boolCharterFields)
 
 def U : KTm := boolTy
 def star : KTm := c "Bool.true"
@@ -641,7 +639,26 @@ def pickValued (w8 w16 : KTm) (expect : String) (name : String) : TraitCase :=
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
     impls := [flagImpl, { pickImpl u8 with witness := w8 }, { pickImpl (.int 16 false false) with witness := w16 }] }
 
+/-- `Pick` at a tuple argument whose interface is its model: the tuple of
+its components' models, a component without a model of its own (`bool`)
+by its snapshot type (`types.logical.model.structural`). -/
+def pickTuple (w : KTm) (expect : String) (name : String) : TraitCase :=
+  let tup : Ty := .tuple [u8, .bool]
+  { pickCase name [] pair tup "p" expect (sig := concreteSig) with
+    traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
+    impls := [flagImpl, { pickImpl tup with witness := w }] }
+
+def tupleModel (a : KTm) : KTm :=
+  .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
+
+def tupleSnapshot (a : KTm) : KTm :=
+  .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
+
 def traitCases : List TraitCase := [
+  pickTuple (tupleModel (.nat 0)) "ok"
+    "an implementation's witness at a tuple argument is a tuple of its components' models",
+  pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"
+    "an implementation's witness at a tuple argument is not its snapshot",
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
   pickValued (.nat 0) (.nat 0) "ok"
     "an implementation's witness has the interface at its argument",

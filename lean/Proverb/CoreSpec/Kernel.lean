@@ -1381,6 +1381,14 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
       if implementsTy P (.param a) I args then some (.var (modelName (assocName a I N))) else none
     | .assoc .. => none
     | T => modelOfTy P fuel T
+  -- a tuple's is the tuple of its components' models, each a component's
+  -- snapshot type where it has no model of its own; none where no
+  -- component has one, the tuple then being seen by its snapshot type
+  | fuel + 1, .tuple Us => do
+    let ms := Us.map (modelOfTy P fuel)
+    if ms.all Option.isNone then none
+    else some (.shapeTy (positional "()"
+      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (image P U)))))
   | _, _ => none
 
 /-- The model type of a type argument, as a term; a type whose
@@ -1556,6 +1564,18 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
     let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
     let arms ← arms.toList.mapM (lower inds L names bound)
     EnumModel.cases payloads (← lower inds L names bound R) arms (← lower inds L names bound t)
+  -- a tuple's model (`modelOfTy`): the tuple of its components' models,
+  -- a component whose model type is its snapshot type kept as it is
+  | .model t (.shapeTy s@(.record "()" fs)) => do
+    let .record _ sfs ← shapeOf L bound t | throw "the model of a tuple of a value that is not a tuple"
+    unless sfs.toList.length == fs.toList.length do throw "the model of a tuple with another number of components"
+    let mut values := []
+    for (f, r) in fs.toList.zip sfs.toList do
+      let .scalar R := f.2 | throw "a tuple model component that is not a type"
+      let field := KTm.field t f.1
+      values := values ++ [if (← lowerShape inds L names bound r.2) == (← lower inds L names bound R)
+        then field else .model field R]
+    lower inds L names bound (.record s (.ofList values))
   | .model t R => do
     let x ← lowered inds L names bound (← shapeOf L bound t)
     EnumModel.modelTerm inds x (← lower inds L names bound t) (← lower inds L names bound R)

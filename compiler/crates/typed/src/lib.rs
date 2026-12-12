@@ -55,6 +55,10 @@ pub struct TypedDecl {
     pub tys: Vec<Ty>,
     pub terms: Vec<Expr>,
     pub kind: DeclKind,
+    /// The language item the declaration is (`#[attr(Lang { item: .. })]`,
+    /// std only; RFC 0018).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,6 +76,12 @@ pub enum DeclKind {
     Struct(StructDecl),
     Enum(EnumDecl),
     Perm(PermDecl),
+    /// A declared proposition with no ways to prove it written,
+    /// `prop Dead(k: Lifetime);` (`logic.prop.decl`): its parameters, in
+    /// order. It holds where a rule that gives it says so.
+    Prop {
+        params: Vec<LogicalParam>,
+    },
     Trait(TraitDecl),
     Impl(ImplDecl),
 }
@@ -788,6 +798,12 @@ pub enum ExprKind {
         proof: Box<Expr>,
         args: Vec<Expr>,
     },
+    /// `Dead(k)` in `@Dead(k)`: a declared proposition at its arguments,
+    /// each a term of its parameter's type; the role is `Prop`.
+    PropApp {
+        prop: PathId,
+        args: Vec<Expr>,
+    },
     Assume(Box<Expr>),
     Model(Box<Expr>),
     Snap(Box<Expr>),
@@ -1047,6 +1063,7 @@ mod tests {
     fn a_declaration_round_trips_through_json() {
         let unit = TyId(1);
         let decl = TypedDecl {
+            lang: None,
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,

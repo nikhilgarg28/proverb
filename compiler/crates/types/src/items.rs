@@ -421,6 +421,9 @@ pub struct Sigs {
     pub(crate) coherence_parameters: FastMap<ItemId, Vec<GenericKind>>,
     /// constants and statics
     pub values: crate::record::ItemTable<Ty>,
+    /// the parameter types of declared propositions (`logic.prop.decl`)
+    #[serde(default)]
+    pub props: crate::record::ItemTable<Vec<Ty>>,
     /// the impls whose type is an ADT of the program, by the ADT
     #[serde(skip)]
     pub impls_of: crate::record::Map<crate::record::HeadKey, Vec<ImplId>>,
@@ -2327,6 +2330,32 @@ pub(crate) fn index_parameters<S: Store>(
     out
 }
 
+/// The parameters of a declared proposition, `prop Dead(k: Lifetime);`,
+/// each its name and its written type. A proposition with type
+/// parameters, or a parameter with no type, has none here: its arguments
+/// are not checked yet.
+pub(crate) fn prop_parameters(decl: Node<'_>) -> Option<Vec<(Node<'_>, Node<'_>)>> {
+    if decl.child(K::Generics).is_some() {
+        return None;
+    }
+    let Some(params) = decl.child(K::Params) else {
+        return Some(Vec::new());
+    };
+    params
+        .children()
+        .filter(|c| c.kind() == K::Param)
+        .map(|p| {
+            let written = p.children().find(|c| is_type_node(c.kind()))?;
+            // the parameter is named before its type
+            let name = p
+                .child(K::Ident)
+                .or_else(|| p.children().find(|c| !c.is_token()))
+                .unwrap_or(written);
+            Some((name, written))
+        })
+        .collect()
+}
+
 /// Whether an associated type member declares only logical parameters,
 /// `type Bound<p: Prop>`: its arguments are index terms, outside its
 /// identity.
@@ -2622,21 +2651,6 @@ fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) -> bool {
         }
         _ => false,
     }
-}
-
-fn linear_logical_result(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> bool {
-    if node.kind() != K::PathType {
-        return false;
-    }
-    let Some(Def::Item(id)) = last_segment(node).and_then(|name| reader.def(file, name.index()))
-    else {
-        return false;
-    };
-    if !matches!(reader.item(id).kind, ItemKind::Struct | ItemKind::Enum) {
-        return false;
-    }
-    let (_, linear, logical, _) = declared_class(reader, id);
-    linear && logical
 }
 
 /// Read the signatures of every declaration of the packages: each file's
@@ -3354,6 +3368,38 @@ fn collect_file(
         sigs.values.insert(id, ty);
     }
 
+    // declared propositions: their parameters' types
+    for &id in items {
+        let item = world.item(id);
+        if item.kind != ItemKind::Prop {
+            continue;
+        }
+        let decl = reader.node(item.file, item.node);
+        let Some(params) = prop_parameters(decl) else {
+            continue;
+        };
+        let mut lower = Lower {
+            heads: &sigs.short_heads,
+            reader: &reader,
+            interner: &mut sigs.interner,
+            file: item.file,
+            generics: &[],
+            scoped_indices: None,
+            self_ty: None,
+            diags: &mut sigs.diags,
+            aliases,
+            expanding: Vec::new(),
+            binders: Vec::new(),
+            extra_bounds: &[],
+            trait_context: None,
+            short_queries: vec![],
+            filled: None,
+            equalities: Vec::new(),
+        };
+        let tys = params.iter().map(|&(_, w)| lower.ty(w)).collect();
+        sigs.props.insert(id, tys);
+    }
+
     // functions at the top of a file, those of C headers, and those of
     // `impl` blocks
     // the items of a file are in the order of the text
@@ -3428,6 +3474,8 @@ fn merge(
         traits.sort_by_key(|(id, t)| (t.file.0, id.0));
         let mut values: Vec<(ItemId, Ty)> = part.values.into_iter().collect();
         values.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
+        let mut props: Vec<(ItemId, Vec<Ty>)> = part.props.into_iter().collect();
+        props.sort_by_key(|(id, _)| (file_of(*id).0, id.0));
         let mut fns = part.fns;
         let mut impls = part.impls;
         let mut files: Vec<FileId> = adts
@@ -3437,12 +3485,13 @@ fn merge(
             .chain(impls.iter().map(|i| i.file))
             .chain(traits.iter().map(|(_, t)| t.file))
             .chain(values.iter().map(|(id, _)| file_of(*id)))
+            .chain(props.iter().map(|(id, _)| file_of(*id)))
             .collect();
         files.sort_by_key(|f| f.0);
         files.dedup();
         // Runs collect their files in order, so each list is in file order
         // and is walked once.
-        let (mut a, mut n, mut i, mut t, mut v) = (0, 0, 0, 0, 0);
+        let (mut a, mut n, mut i, mut t, mut v, mut q) = (0, 0, 0, 0, 0, 0);
         for file in files {
             while let Some((_, adt)) = adts.get_mut(a).filter(|(_, adt)| adt.file == file) {
                 for b in &mut adt.bounds {
@@ -3567,15 +3616,22 @@ fn merge(
                 *ty = mv(*ty);
                 v += 1;
             }
+            while let Some((_, tys)) = props.get_mut(q).filter(|(id, _)| file_of(*id) == file) {
+                for ty in tys {
+                    *ty = mv(*ty);
+                }
+                q += 1;
+            }
         }
         assert!(
-            (a, n, i, t, v)
+            (a, n, i, t, v, q)
                 == (
                     adts.len(),
                     fns.len(),
                     impls.len(),
                     traits.len(),
-                    values.len()
+                    values.len(),
+                    props.len()
                 ),
             "a run's signatures are in file order"
         );
@@ -3599,6 +3655,9 @@ fn merge(
         }
         for (id, ty) in values {
             out.values.insert(id, ty);
+        }
+        for (id, tys) in props {
+            out.props.insert(id, tys);
         }
         let mut local_fns: Vec<_> = part.local_fns.into_iter().collect();
         local_fns.sort_by_key(|((file, node), _)| (file.0, *node));
@@ -4037,16 +4096,6 @@ fn function(
                         if reader.item(id).kind == ItemKind::Perm
                             && reader.unrecorded().world.is_std_item(id, "perm", "Deed"));
                     returns_named_deed |= logic && deed;
-                    if logical_type_node(lower.reader, file, tnode)
-                        && !deed
-                        && !linear_logical_result(lower.reader, file, tnode)
-                        && !(logic
-                            && declaration
-                                .is_some_and(|def| opaque_index_type(reader, def).is_some()))
-                    {
-                        tys.push(lower.interner.mk(Kind::Unknown));
-                        continue;
-                    }
                     let (m, inner) = mode_of(tnode);
                     mode = m;
                     tys.push(match inner {
