@@ -1,0 +1,12 @@
+//~ question: May an ordinary generic function take `str` for a type parameter through a `Static<T>` argument?
+//~ spec: types.static
+//~ rfc: 0052
+
+fn first<T: Literal>(x: Static<T>) -> Static<T> { x }
+
+fn f() {
+    let a: Static<str> = "north";
+    let c: Static<(u8, bool)> = (1, true);
+    let d = first(c);
+    let e = first(a); //~ error[P0263]: `str` is unsized
+}

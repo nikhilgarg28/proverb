@@ -29,6 +29,9 @@ is written to:
 | S12 | What `Structural` is | A trait over `Eq` with one law: equal models imply identical snapshots. So run-time `==`, model `==` and snapshot `===` coincide. The derive proves it for the structural model; other types prove it by hand. The snapshot of a `Static<T>` is that of its value, without the address |
 | S13 | When the expected type forms a handle | Only when `T` in `Static<T>` is known before the expression is looked at; a handle may sit inside a constant expression; a static cannot name itself |
 | S14 | Whether `#[derive(Structural)]` alone asks for `Model`, `PartialEq`, `Eq` and the model's relations | No. Each is written out, and a missing one is an error that names what to add |
+| S15 | Whether an ordinary generic function may take `str` or `[U]` for a type parameter | No (provisional, owner's card open): only `Static`'s own declaration, impls and members; elsewhere P0263. A written sizedness marker is left to its own RFC |
+| S16 | How Core keeps the address out of a `Static<T>` snapshot | A Core type of its own, `static T`, with `Snap (static T) = Snap T` (provisional, owner's card open). Alternatives: Core special-cases the std struct by lang item; no exception and `Static<T>` not `Structural` |
+| S17 | What `as_ptr` gives for an empty text or slice | A non-null pointer aligned for the element type, with the `StaticAt` fact over the empty sequence (provisional, owner's card open). Alternatives: `Option<Ptr<U>>`; a non-empty precondition |
 
 ## Log
 
@@ -176,3 +179,26 @@ The owner chose "only text and slices": `as_ptr` is defined for
 `Static<str>` (a `Ptr<u8>`) and `Static<[U]>` (a `Ptr<U>`), with no new
 sizedness mechanism. A sized case can come with a later RFC on
 sizedness without breaking these.
+
+### 2026-12-12, owner's second review at 44e5ec622
+
+Five findings. Fixed without a choice: the `from-static` example imports
+`std::text::FromStatic`, and the revision of `text.lit.trait` says the
+trait is declared there and is not in the prelude; the P0261 page uses
+the corrected faithful model of the litmus example. Three needed a
+choice; each was put to the owner on a card, and the text follows the
+recommendation until he answers:
+
+- S15: `g(a)` with `T = str` contradicted the rule that only `Static`'s
+  own items take an unsized type. The example is now a rejection
+  (P0263, new planned code), with `unsized-type-argument.reject`; the
+  revision of `types.param.type` is listed.
+- S16: the snapshot exception was not in the revision table, and Core
+  called the handle an ordinary struct, which `types.logical.snapshot`
+  would snapshot field by field. The handle is now the Core type
+  `static T`, whose snapshot type is `Snap T`; revisions of
+  `core.syntax.types` and `types.logical.snapshot` are listed, and the
+  claim that Core gains no form is withdrawn.
+- S17: `as_ptr` on an empty text or slice gives a non-null, aligned
+  pointer whose fact is over the empty sequence;
+  `empty-text-address.accept` covers it.
