@@ -1,8 +1,8 @@
 //~ question: Is this accepted: fn pointer table?
 //~ spec: fn.pointer
 
-fn inc(x: u32) -> u32 { x + 1 }
-fn dbl(x: u32) -> u32 { x * 2 }
+fn inc(x: u32) -> u32 { x.wrapping_add(1) }
+fn dbl(x: u32) -> u32 { x.wrapping_mul(2) }
 
 fn run(i: usize, x: u32) -> u32 needs(@(i < 2)) {
     let ops: [fn(u32) -> u32; 2] = [inc, dbl];

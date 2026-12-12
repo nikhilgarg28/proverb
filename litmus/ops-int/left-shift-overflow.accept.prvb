@@ -1,8 +1,7 @@
-//~ question: Does a checked left shift whose result does not fit abort, rather than drop bits?
+//~ question: Is a left shift whose result does not fit refused, with `checked_shl` the way to test it, rather than dropping bits?
 //~ spec: ops.int.bits, ops.split
 //~ rfc: 0033
-//~ run: left() => abort
 //~ run: fits() => -128
 
-fn left() -> i8 { 64i8 << 1u32 }
+fn left() -> (r: Option<i8>) gives(@(r === None)) { 64i8.checked_shl(1u32) }
 fn fits() -> i8 { -64i8 << 1u32 }

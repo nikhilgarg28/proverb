@@ -3,4 +3,4 @@
 
 struct Box { width: u32, height: u32 }      // this module's Box, not the library's
 
-fn area(b: Box) -> u32 { b.width * b.height }
+fn area(b: Box) -> u32 { b.width.wrapping_mul(b.height) }

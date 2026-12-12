@@ -2,4 +2,4 @@
 //~ spec: values.modes.operators
 //~ rfc: 0005
 
-fn f(x: u32) -> u32 { let y = x + 1u32; x }
+fn f(x: u32) -> u32 needs(@(x < 10)) { let y = x + 1u32; x }

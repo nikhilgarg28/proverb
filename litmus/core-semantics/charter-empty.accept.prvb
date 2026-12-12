@@ -6,10 +6,10 @@ pub struct Trivial {}
 impl Charter for Trivial {
     logic fn empty() -> Trivial { Trivial {} }
     logic fn join(a: Trivial, b: Trivial) -> Trivial { Trivial {} }
-    logic fn valid(a: Trivial) -> Prop { True }
-    logic fn comm(a: Trivial, b: Trivial) -> @(join(a, b) === join(b, a)) { _ }
-    logic fn assoc(a: Trivial, b: Trivial, c: Trivial) -> @(join(join(a, b), c) === join(a, join(b, c))) { _ }
-    logic fn unit(a: Trivial) -> @(join(a, empty()) === a) { _ }
-    logic fn valid_part(a: Trivial, b: Trivial, v: @(valid(join(a, b)))) -> @(valid(a)) { _ }
-    logic fn valid_empty() -> @(valid(empty())) { _ }
+    logic fn valid(a: Trivial) -> Prop { true }
+    logic fn comm(a: Trivial, b: Trivial) -> @(Self::join(a, b) === Self::join(b, a)) { _ }
+    logic fn assoc(a: Trivial, b: Trivial, c: Trivial) -> @(Self::join(Self::join(a, b), c) === Self::join(a, Self::join(b, c))) { _ }
+    logic fn unit(a: Trivial) -> @(Self::join(a, Self::empty()) === a) { _ }
+    logic fn valid_part(a: Trivial, b: Trivial, v: @(Self::valid(Self::join(a, b)))) -> @(Self::valid(a)) { _ }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) { _ }
 }
