@@ -40,6 +40,8 @@ gen-recursion/interface-argument-grows.reject.prvb:1 P0301 [word: core] the core
 gen-recursion/member-argument-grows.reject.prvb:1 P0301 [word: core] the core checker rejects this program: recursive instantiation can grow an ordinary type parameter
 logic-facts/negated-condition-after-break.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 logic-facts/negated-condition-after-break.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+logic-hole-fact-length/index-past-length.reject.prvb:6 P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet
+logic-hole-fact-length/index-past-length.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate this runtime snapshot type to the core yet
 logic-hole/hole-does-not-instantiate.reject.prvb:4 P0300 [word: core] the compiler cannot translate this runtime snapshot type to the core yet
 logic-hole/hole-does-not-instantiate.reject.prvb:4 P0300 [word: elaboration] the compiler cannot translate this runtime snapshot type to the core yet
 logic-kept/kept-fact-not-reassigned.reject.prvb:4 P0300 [word: core] the compiler cannot translate this runtime body in a typed postcondition to the core yet

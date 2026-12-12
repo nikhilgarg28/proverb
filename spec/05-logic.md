@@ -289,6 +289,20 @@ logic fn either(p: bool, q: bool, r: bool,
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
 ```
 
+r[logic.hole.fact.length]
+The length of an array's contents is a known fact: for `b` of type
+`[T; N]`, `len(b) === N`, where `len` is any logic fn whose definition is,
+after evaluation, the prelude's length of a list (`std::logical::len` is
+one). The searcher states the goal with `N` in place of `len(b)` and
+searches for that; it builds the proof that the two lengths are one from
+the array's snapshot and the list's recursor, and assumes no lemma.
+
+```proverb
+fn zeros(b: [u8; 4])
+    needs(@(forall |i: Nat| i < 4 ==> b[i] === 0))   // `b[i]` needs `i < len(b)`
+{}
+```
+
 r[logic.hole.linear]
 `linear` proves a comparison from the comparisons in scope by linear
 arithmetic over `Nat` and `Int`. Its terms are numerals, atoms, sums, `-`,
