@@ -211,3 +211,14 @@ rounding to integral, the conversions, in addition to C10's set), each
 exact; a NaN result stays a compile error; nothing comes from a C
 library. `const.eval.supplied` was widened to match. There are 104
 cases.
+
+### 2026-12-12, RFC 0060 review
+
+Two corrections passed on from RFC 0060's review. The NaN error of
+`const.eval.supplied` no longer covers negation and `from_bits`, which
+give known bits (the case `float-nan-from-bits.accept` and std's `NAN`
+needed that). `ops.float.exact` no longer says floats are opaque in the
+logic, which RFC 0060's exact model (its F1) made false; it defers to
+`types.float.model`. The evaluator computes floats on bits, never with
+the host's arithmetic.
+

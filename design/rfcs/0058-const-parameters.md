@@ -199,10 +199,14 @@ conversions. Two things make that safe to promise.
   cannot be written. A NaN made from written bits with `from_bits` is
   fine: nothing about it is unspecified.
 
-Functions with no exact IEEE result, such as the trigonometric ones, are
-not supplied, and none comes from a C library (RFC 0060). Floats stay
-opaque in the logic: the rule fixes what is computed and gives proofs no
-law about float arithmetic.
+Negation and `from_bits` give known bits even when the result is a NaN,
+so they never make an evaluation fail; std's `NAN` is written with
+`from_bits`. Functions with no exact IEEE result, such as the
+trigonometric ones, are not supplied, and none comes from a C library
+(RFC 0060). What proofs know of float arithmetic is RFC 0060's model.
+The evaluator computes floats on their bits, by the same definitions,
+and never through the arithmetic or math library of the machine that
+compiles, so a constant does not depend on that machine.
 
 ### What a constant means
 
@@ -762,8 +766,9 @@ comparison of the two:
    early pass shared with macros, the two new kinds of recorded
    dependency, and the evaluator of PR 174 behind today's folding of
    operator expressions. The evaluator needs five changes first: the
-   float operations of `const.eval.supplied` with the NaN check (it may
-   use the host's arithmetic where the host is exactly IEEE 754), a step
+   float operations of `const.eval.supplied` with the NaN check, computed
+   on bits (a port of RFC 0060's definitions, or `rustc_apfloat`) and
+   never through the host's arithmetic or math library, a step
    for each element of an array of elements with no scalar, which the
    macros build made on 2026-12-11, and the target's integer widths,
    float values that can be copied and reading a static through a

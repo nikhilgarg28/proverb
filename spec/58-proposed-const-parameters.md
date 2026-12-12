@@ -139,9 +139,12 @@ lists: `+`, `-`, `*`, `/`, `%`, `sqrt`, `mul_add`, negation, the
 comparisons, rounding to an integral value, the conversions between the
 two float types and between floats and integers, and `to_bits` and
 `from_bits`, each with the exact result that RFC 0060 and
-`ops.float.exact` give. An evaluation in which one of them gives a NaN
-is a compile error at the constant expression, since which NaN that
-would be at run time is not fixed; the error names the operation. No
+`ops.float.exact` give. An evaluation in which `+`, `-`, `*`, `/`, `%`,
+`sqrt`, `mul_add`, a rounding to an integral value or a conversion
+between the float types gives a NaN is a compile error at the constant
+expression, since which NaN that would be at run time is not fixed; the
+error names the operation. Negation and `from_bits` give known bits,
+even for a NaN, and are never such an error. No
 other operation on floats is supplied, and none comes from a C library.
 
 ```
@@ -169,9 +172,8 @@ aborts or needs a proof. This holds when the program runs, on every
 target and backend, and when the compiler evaluates. Which NaN an
 operation gives is not fixed by this rule.
 
-Floats stay opaque in the logic (`types.float.opaque`): this rule fixes
-what a program computes, and states no law a proof can use. A proof
-knows the bits of a float constant, as of any constant.
+What a proof knows of float arithmetic is RFC 0060's `types.float.model`.
+A proof knows the bits of a float constant, as of any constant.
 
 ```
 const Q: f32 = half(3.0);
