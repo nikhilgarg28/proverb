@@ -239,6 +239,10 @@ fn names_const(t: &c::TmTree, name: &str) -> bool {
     }
 }
 
+/// The name a type argument left to elaboration stands under while the
+/// arguments of the call find it ([`Types::generic_args`]).
+const OPEN_TYPE: &str = "?type";
+
 /// Matches `pattern`, whose variables in `solved` stand for what is to be
 /// found, against `given`, recording what each stands for where `given`
 /// has the same shape: first-order, with no unfolding. A variable met
@@ -2716,7 +2720,13 @@ impl Types<'_> {
         }
         // A logical argument written is taken; one left out is found from
         // the types of the arguments after it, by matching (`logic.fn`).
-        let mut solved: Vec<(String, Option<c::TmTree>)> = vec![];
+        let mut solved: Vec<(String, Option<c::TmTree>)> = generic
+            .iter()
+            .filter_map(|g| match g {
+                c::TmTree::Var { x } if x.starts_with(OPEN_TYPE) => Some((x.clone(), None)),
+                _ => None,
+            })
+            .collect();
         for (i, l) in callee.logical.iter().enumerate() {
             let v = match &l.kind {
                 t::ExprKind::Hole => {
@@ -2777,6 +2787,9 @@ impl Types<'_> {
                 // type wanted where the call stands determines: the call
                 // is written at its type, for the search to match
                 // (`elab.hole`).
+                None if x.starts_with(OPEN_TYPE) => {
+                    return unsupported(e.node, "a type argument its arguments do not determine");
+                }
                 None if s.holes.is_none()
                     && let Some(id) = s.next_id
                     && ty.is_some() =>
@@ -3065,10 +3078,18 @@ impl Types<'_> {
         if generics.len() != callee.types.len() {
             return unsupported(node, "a call of a generic logic fn");
         }
+        // a type argument only proofs fix is found with the logical
+        // arguments (`logical_args`)
         let mut out = callee
             .types
             .iter()
-            .map(|u| self.image(node, *u))
+            .enumerate()
+            .map(|(i, u)| match self.d.ty(*u) {
+                t::Ty::Infer => Ok(c::TmTree::Var {
+                    x: format!("{OPEN_TYPE}{i}"),
+                }),
+                _ => self.image(node, *u),
+            })
             .collect::<R<Vec<_>>>()?;
         let mut impls = callee.impls.iter();
         for (_, bounds) in generics {

@@ -2624,6 +2624,7 @@ impl Types<'_> {
                 ret: Box::new(self.ty(st, node, *ret)?),
             },
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
+            t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
             // parameter): its logical type (`core.syntax.types`).
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Arrow { .. } => c::Ty::Logical {
