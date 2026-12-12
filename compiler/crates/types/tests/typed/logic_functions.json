@@ -3,7 +3,7 @@
   "paths": [
     "logic_functions::S"
   ],
-  "file": 32,
+  "file": 33,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -34,7 +34,7 @@
     "logic_functions::cases",
     "logic_functions::S"
   ],
-  "file": 32,
+  "file": 33,
   "node": 23,
   "tys": [
     {
@@ -499,7 +499,7 @@
     "logic_functions::S",
     "logic_functions::cases"
   ],
-  "file": 32,
+  "file": 33,
   "node": 186,
   "tys": [
     {
@@ -842,7 +842,7 @@
     "logic_functions::through",
     "logic_functions::S"
   ],
-  "file": 32,
+  "file": 33,
   "node": 290,
   "tys": [
     {

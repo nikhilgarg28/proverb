@@ -146,7 +146,7 @@ type-numeric/cast-domain.reject.prvb:5 P0206: reported
 type-numeric/explicit-proof-field.reject.prvb:6 P0205: reported
 type-numeric/false-proof-hole.reject.prvb:6 P0312: not yet: proof or permission fields in a source struct
 type-numeric/integer-bytes.reject.prvb:5 P0200: reported
-type-numeric/lexicographic.reject.prvb:6 P0312: not yet: a permission in a contract
+type-numeric/lexicographic.reject.prvb:6 P0312: not yet: the declared equivalence of this logical type
 type-numeric/logical-division.reject.prvb:5 P0312: not yet: this logical expression
 type-numeric/logical-result.reject.prvb:5 P0200: reported
 type-numeric/logical-witness-field.reject.prvb:6 P0205: reported
