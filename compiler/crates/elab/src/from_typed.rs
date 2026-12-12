@@ -3947,6 +3947,41 @@ impl<'a> Body<'a> {
     /// copied into a temporary while they are held, then each released,
     /// innermost first (`elab.accessor-extent`): the read is the smallest
     /// statement that uses the place.
+    /// `p = v` where `p` is reached through an accessor call
+    /// (`fn.accessor`): the value is written to the place the accessor
+    /// yields, which is released after. Only a type with nothing to drop
+    /// in the yielded place, so far.
+    fn assign_through_accessor(
+        &mut self,
+        e: &t::Expr,
+        place: &t::Expr,
+        value: &t::Expr,
+        dest: Dest,
+    ) -> R<()> {
+        let ty = self.ty(place)?;
+        if !self.plain(&ty) {
+            return unsupported(
+                e.node,
+                "an assignment through an accessor's place, of a type with something to drop",
+            );
+        }
+        let depth = self.holds.len();
+        let p = self.place(place)?;
+        let o = self.operand(value)?;
+        if self.ended() {
+            return Ok(());
+        }
+        // the old value has nothing to drop: it is cleared, then written
+        self.push(Frame::Clear { p: p.clone() });
+        self.write_at(e.node, p, c::RVal::Use { o });
+        while self.holds.len() > depth {
+            let h = self.holds.pop().expect("a hold above the depth");
+            self.push(Frame::Release { x: h });
+        }
+        self.unit_into(dest);
+        Ok(())
+    }
+
     fn read_held(&mut self, e: &t::Expr, mode: t::UseMode, place: &t::Expr) -> R<c::Operand> {
         if mode == t::UseMode::Move {
             return unsupported(e.node, "a move out of the place an accessor yields");
@@ -4992,6 +5027,9 @@ impl<'a> Body<'a> {
                 pat,
                 guard,
             } => self.matches_(e, scrutinee, pat, guard.as_deref(), dest),
+            K::Assign { place, value } if self.holds_accessor(place) => {
+                self.assign_through_accessor(e, place, value, dest)
+            }
             K::Assign { place, value } => {
                 let p = self.place(place)?;
                 let initialized = match &p {
