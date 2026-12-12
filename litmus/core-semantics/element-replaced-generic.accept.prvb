@@ -1,0 +1,16 @@
+//~ question: Is an element of a generic type written whole, in a shared body too?
+//~ spec: core.check.replace, core.dyn.steps
+//~ rfc: 0067
+
+fn put<T>(a: &mut [T; 2], x: T) {
+    a[1] = x;
+}
+
+fn written() -> u32 {
+    let mut a: [u32; 2] = [1, 2];
+    put(&mut a, 7);
+    a[1]
+}
+//~ run: written() => 7
+
+fn main() {}

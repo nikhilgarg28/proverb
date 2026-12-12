@@ -16,17 +16,33 @@ this form.
 
 r[core.check.replace]
 `replace(&mut p, o)` writes a whole value into a place that holds one. It
-evaluates `o` first. Then `p` must be whole, of a sized type `T` that is not
-a permission, not a static, and not used against a hold in force; `o`'s type
-converts to `T`. Its value is `p`'s content after `o` was evaluated, and it
-leaves `p` holding `o`'s value, as a write through `&mut p` would. It never
-drops: the old value is the result, owned by the target of the `:=`. An
-element place, a payload fixed by `case &mut`, and any place that is not
-moved out before a write are written whole this way.
+evaluates `o` first, then the index operands on `p`'s path, so `p` names
+the position they have after `o`. Then `p` must be whole and of a sized
+type `T` that is not logical (neither a permission nor a logical trait
+value), and `p` must be writable: rooted in an owned local, a parameter or
+hold name of mode `&mut`, or an exclusive component an accessor yielded,
+not rooted in a static, and not used against a hold in force
+([core.check.hold](13-core.md)). `o`'s type converts to `T`.
+
+Its value is `p`'s content at that point. It leaves the state that a call
+passing `p` by `&mut` leaves when the callee gives back `o`'s value
+(`Writes`, [core.check.call.part](13-core.md)): a payload that `case &mut`
+fixed, or a union payload that `select` made usable, first makes its
+enclosing place whole with the arm's value; the write is refused through a
+field that a sibling's type depends on; and the variant facts of every
+place `p` may meet are forgotten ([core.check.case](13-core.md)). It never
+drops: the old value, with everything `Held<T>` lists of it, is the result,
+owned by the target of the `:=` ([core.ctx.own](13-core.md)).
+
+Elaboration writes a place this way, and only this way, when the place is
+not a local or a field path of one: an element, a place under an element,
+and a payload. A local or a field path of one is moved out and assigned as
+before ([core.check.assign](13-core.md)).
 
 ```
 o has type T' and value t under G, L, leaving G1, L1     T' converts to T
-G1(p) = t0      p : T, sized, not a permission, not a static, writable
+G1(p) = t0      p : T, sized, not logical, writable
+Writes(G1, p, t) = G2
 ----------------------------------------------
-replace(&mut p, o)  has type T and value t0, and leaves  G1[p -> t]
+replace(&mut p, o)  has type T and value t0, and leaves  G2
 ```

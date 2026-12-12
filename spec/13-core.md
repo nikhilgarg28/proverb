@@ -288,8 +288,9 @@ place being whole, not from the term. An open place retains its enclosing
 `!Discard` obligation until explicit consumption; each whole field is the
 home of its own holdings. A moved-out place is the home
 of nothing. A permission moves between homes only by `take`, `put`, a call
-that passes or returns it, and the loss of a place that `end` or `move`
-accounts for.
+that passes or returns it, `replace` (proposed, RFC 0067: the old value's
+holdings go to the target of its `:=`, the operand's into the place), and
+the loss of a place that `end` or `move` accounts for.
 
 r[core.ctx.own.cell]
 The permission for a cell and what the cell's value holds are different
@@ -641,6 +642,12 @@ D; J; G; L |- case M p of { Vi => si } : R
 
 By value, the scrutinee operand is moved only in arms that bind a payload
 field by value.
+
+`p@Vi` stays usable in an arm until the arm writes a place that `p` may be
+part of. Two paths may meet where they take equal steps up to a step that
+is an element or range step in both, whatever the two index terms are,
+since two indices not proved apart may name one position. Any write to a
+place that may meet `p` at or below `p` ends `p@Vi` (proposed, RFC 0067).
 
 r[core.check.select]
 
@@ -1034,8 +1041,8 @@ The deeds that exist are exactly those in the homes of
 [core.ctx.own](#contexts), over all frames, all initialized cells and all
 `static mut`s, each counted once. The ledger's heap value records, for each initialized cell,
 what its stored value holds. Checking
-preserves this: `unpack`, `pack`, `take` and `put` move deeds between
-homes without creating or losing any.
+preserves this: `unpack`, `pack`, `take`, `put` and `replace` (proposed,
+RFC 0067) move deeds between homes without creating or losing any.
 
 r[core.ghost.heap]
 One asset holds the heap charter. Its ledger value determines, for each
