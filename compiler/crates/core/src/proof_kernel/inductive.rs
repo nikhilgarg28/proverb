@@ -151,6 +151,7 @@ fn at_params(name: &str, params: u32, depth: u32) -> Term {
 impl Kernel {
     fn name_taken(&self, n: &str) -> bool {
         self.definitions.contains_key(n)
+            || self.checked_defs.contains_key(n)
             || self.inductive_of(n).is_some()
             || super::prelude::arity(n).is_some()
     }

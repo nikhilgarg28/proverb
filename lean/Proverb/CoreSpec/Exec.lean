@@ -323,6 +323,9 @@ def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) : Bool :=
   | _, _ :: _, _, _ => false
   | _, [], _, _ =>
   match i, ins.map (·.2), sig.ret with
+  -- `&`, `|` and `^` on `bool` (`ops.int.bits`), exact
+  | .arith op .wrapping, [CTy.bool, CTy.bool], .owned CTy.bool =>
+    (op == .and || op == .or || op == .xor) && sig.needs.isEmpty
   | .arith op m, [a, b], .owned r =>
     a.intOf?.isSome && result m a r && sig.needs.length == proofs m &&
       (if op == .shl || op == .shr then (b.intOf?.map (·.2)) == some false else sameScalar a b) &&
