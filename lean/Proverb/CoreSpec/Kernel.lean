@@ -723,6 +723,32 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy))
       let fits := apps (c "Nat.ble.sound") [e, .nat (lim - 1),
         apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, pf]]
       some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits])
+  -- A count of the bits of `x` (`ops.int.bit-methods`) is the prelude's
+  -- count on the `W`-bit unsigned value `u` of its bits (`Int.toBits` of a
+  -- signed `x`), a `u32` as it is at most `W` (`Nat.countOnes_le` and the
+  -- rest, or `Nat.sub_le`).
+  | .bits op, [(a, .int w s _)] =>
+    let u := if s then apps (c "Int.toBits") [.nat (2 ^ w), intModel w true a] else intModel w false a
+    let width : KTm := .nat w
+    -- the count `e` and its proof of `e <= W`
+    let count : Option (KTm × KTm) := match op with
+      | .countOnes => some (apps (c "Nat.countOnes") [width, u], apps (c "Nat.countOnes_le") [width, u])
+      | .countZeros =>
+        let n := apps (c "Nat.countOnes") [width, u]
+        some (apps (c "Nat.sub") [width, n], apps (c "Nat.sub_le") [width, n])
+      | .leadingZeros =>
+        let n := apps (c "Nat.bitLength") [width, u]
+        some (apps (c "Nat.sub") [width, n], apps (c "Nat.sub_le") [width, n])
+      | .trailingZeros =>
+        some (apps (c "Nat.trailingZeros") [width, u], apps (c "Nat.trailingZeros_le") [width, u])
+      | _ => none
+    count.map fun (e, le) =>
+      let (domain, range) := intParts 32 false
+      let max : Nat := 2 ^ 32 - 1
+      let small := apps (c "Nat.ble.sound") [width, .nat max,
+        apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+      apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e,
+        apps (c "Nat.le_trans") [e, width, .nat max, le, small]]
   | _, _ => none
 
 /-- The proposition a proved primitive owes (`core.check.prim`), over its

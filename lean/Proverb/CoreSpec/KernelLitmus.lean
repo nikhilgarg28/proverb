@@ -1120,6 +1120,27 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [mt, lit])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
+  -- `fn main() -> u32 { r := op(a); s := is(copy r; Eq.refl v); return copy s }`:
+  -- a count of a constant's bits computes its value (`core.check.prim`,
+  -- `ops.int.bit-methods`).
+  let counted (name : String) (op : BitsOp) (t : Ty) (a : Int) (value : Nat) (expect : String) : TraitCase :=
+    let (w, sg) : Nat × Bool := match t with
+      | .int w s _ => (w, s)
+      | _ => (8, false)
+    let u32 : Ty := .int 32 false false
+    let isSig : Sig :=
+      { params := [("a0", .val, u32)], ret := .owned u32,
+        needs := [{ name := "pf", ty := .ty (eq (c "Nat") (intModel 32 false "a0") (.nat value)) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.bits op) [t] u32), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned u32 },
+      body := .var "r" u32 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.int a w sg false))] [] [] [])
+        (.var "s" u32 (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [c "Nat", .nat value])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
   -- `fn main() -> bool { r := op(a, b); s := is(copy r; Eq.refl v); return copy s }`:
   -- `&`, `|` and `^` on `bool` constants compute their value
   -- (`core.check.prim`, `ops.int.bits`).
@@ -1158,6 +1179,15 @@ def primCases : List TraitCase :=
     signed "a signed right shift of a negative value rounds down" .shr (-7) 1 u8 (-4) "ok",
     signed "a signed right shift does not truncate toward zero" .shr (-7) 1 u8 (-3) "core.check.call",
     complement "a signed complement is minus the value minus one" i8 5 (-6) "ok",
+    counted "a count of ones counts the one bits" .countOnes u8 0b1011 3 "ok",
+    counted "a count of ones is not the count of zeros" .countOnes u8 0b1011 5 "core.check.call",
+    counted "a count of zeros counts the zero bits of the width" .countZeros u8 0b1011 5 "ok",
+    counted "a count of a negative value's ones counts its two's complement bits" .countOnes i8 (-1) 8 "ok",
+    counted "leading zeros count the zero bits above the highest one" .leadingZeros u8 0b0001_0110 3 "ok",
+    counted "leading zeros of zero are the width" .leadingZeros u8 0 8 "ok",
+    counted "trailing zeros count the zero bits below the lowest one" .trailingZeros u8 0b0001_0100 2 "ok",
+    counted "trailing zeros of zero are the width" .trailingZeros u8 0 8 "ok",
+    counted "trailing zeros are not the leading zeros" .trailingZeros u8 0b0001_0100 3 "core.check.call",
     complement "a signed complement of the minimum is the maximum" i8 (-128) 127 "ok",
     complement "an unsigned complement flips every bit" u8 5 250 "ok",
     complement "an unsigned complement is not the operand" u8 5 5 "core.check.call",

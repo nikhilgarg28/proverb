@@ -601,6 +601,33 @@ def natLor : ProofKernel.Definition :=
 def natXor : ProofKernel.Definition :=
   bitwise "Nat.xor" fun p q => ap (.c "Nat.sub") [ap (.c "Nat.add") [p, q], twice (ap (.c "Nat.mul") [p, q])]
 
+/-! ## Bit counts
+
+The counts of a `W`-bit value's bits (`ops.int.bit-methods`), each a
+recursion on the width `w`, so that it is at most `w` (`NatLemmas`): the one
+bits among the low `w` (`count_ones`), the bits up to the highest one bit
+(`leading_zeros` is `w` less it) and the zero bits below the lowest one bit
+(`trailing_zeros`, `w` for `0`). -/
+
+def natFn1 : N := .pi "_" nat nat
+
+/-- A count by recursion on the width: `0` at width `0`, else `step` of the
+count of the rest at `u / 2`. -/
+def countDef (name : String) (step : N → N → N) : ProofKernel.Definition :=
+  defn name natFn2 <| .lam "w" nat <|
+    ap (.c "Nat.rec" [1]) [.lam "_" nat natFn1, .lam "u" nat (.nat 0),
+      .lam "_" nat <| .lam "ih" natFn1 <| .lam "u" nat <|
+        step (.v "u") (.app (.v "ih") (ap (.c "Nat.div") [.v "u", .nat 2])),
+      .v "w"]
+
+def countOnes : ProofKernel.Definition :=
+  countDef "Nat.countOnes" fun u rest => ap (.c "Nat.add") [rest, ap (.c "Nat.mod") [u, .nat 2]]
+def bitLength : ProofKernel.Definition :=
+  countDef "Nat.bitLength" fun u rest => bnat (succ rest) (.nat 0) (ap (.c "Nat.beq") [u, .nat 0])
+def trailingZeros : ProofKernel.Definition :=
+  countDef "Nat.trailingZeros" fun u rest =>
+    bnat (.nat 0) (succ rest) (ap (.c "Nat.beq") [ap (.c "Nat.mod") [u, .nat 2], .nat 0])
+
 /-- Two's complement (`ops.int.wrapping`): `Int.toBits m x` is the
 unsigned value below `m = 2^W` with the bits of `x`, and `Int.ofBits h r`
 the signed value with the bits `r`, `h = 2^(W-1)` (`NatLemmas.ofBits`). -/
@@ -631,7 +658,7 @@ def fitsAll : List ProofKernel.Definition :=
 
 /-- The definitions, each after those it names. -/
 def definitions : List ProofKernel.Definition :=
-  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
+  fitsAll ++ [modGo, divGo, natMod, natDiv, bitwiseGo, natLand, natLor, natXor, countOnes, bitLength, trailingZeros, order false, order true, negOfNat, subNatNat, neg, add, sub, mul, tdiv, tmod, pow2, toNat, shl, shr,
    intLand, intLor, intXor, intLnot, intShl, intShr, intFdivNat, toBits,
    boolNot, boolAnd, boolOr, boolXor, intBeq, intOrder false, intOrder true,
    beqSound, zeroLe, succLeSucc, bleSound, intBeqSound, intOrderSound false, intOrderSound true,
