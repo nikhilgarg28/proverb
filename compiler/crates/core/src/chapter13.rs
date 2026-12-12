@@ -761,7 +761,11 @@ impl Bound {
     ) -> Bound {
         Bound {
             r#trait: self.r#trait.clone(),
-            args: self.args.iter().map(|t| t.subst(st, types, terms)).collect(),
+            args: self
+                .args
+                .iter()
+                .map(|t| t.subst(st, types, terms))
+                .collect(),
             indices: self.indices.iter().map(|t| t.subst(st, terms)).collect(),
         }
     }

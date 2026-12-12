@@ -160,8 +160,11 @@ pub(super) enum Unfilled {
 
 /// The value `t` of a definition with its holes filled by the search,
 /// each proposition read with the binders around it as named locals.
-pub(super) fn fill(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, t: &c::TmTree) -> Result<c::TmTree, Unfilled> {
+pub(super) fn fill(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    t: &c::TmTree,
+) -> Result<c::TmTree, Unfilled> {
     fill_in(k, st, &[], t)
 }
 
@@ -357,7 +360,9 @@ pub(super) fn constants(t: &c::TmTree) -> std::collections::BTreeSet<&str> {
             c::TmTree::LetE { ty, value, body } => todo.extend([&**ty, &**value, &**body]),
             c::TmTree::Field { t, .. } | c::TmTree::IsBool { t, .. } => todo.push(t),
             c::TmTree::SetField { t, v, .. } => todo.extend([&**t, &**v]),
-            c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => todo.extend(values),
+            c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => {
+                todo.extend(values)
+            }
             c::TmTree::Cases { t, r, arms, .. } => {
                 todo.extend([&**t, &**r]);
                 todo.extend(arms);

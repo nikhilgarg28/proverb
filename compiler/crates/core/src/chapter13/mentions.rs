@@ -37,9 +37,7 @@ impl Place {
             Place::Field { p: q, .. }
             | Place::Payload { p: q, .. }
             | Place::AnyPayload { p: q } => q.mentions(p),
-            Place::Elem { p: q, index, proof } => {
-                q.mentions(p) || index.mentions(p) || p.tm(proof)
-            }
+            Place::Elem { p: q, index, proof } => q.mentions(p) || index.mentions(p) || p.tm(proof),
             Place::Range {
                 p: q,
                 lo,
@@ -94,10 +92,7 @@ impl RVal {
             RVal::CallPtr { o, args: a } => o.mentions(p) || args(a, p),
             RVal::Struct {
                 fields, logical, ..
-            } => {
-                fields.iter().any(|(_, o)| o.mentions(p))
-                    || logical.iter().any(|(_, t)| p.tm(t))
-            }
+            } => fields.iter().any(|(_, o)| o.mentions(p)) || logical.iter().any(|(_, t)| p.tm(t)),
             RVal::Variant {
                 fields, logical, ..
             } => fields.iter().any(|o| o.mentions(p)) || terms(logical, p),

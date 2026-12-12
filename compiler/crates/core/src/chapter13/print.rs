@@ -130,12 +130,19 @@ fn t_raw(t: &TTm) -> String {
         TTm::Lam { domain, body } => format!("fun _: {} => {}", t_term(domain), t_term(body)),
         TTm::Pi { domain, body } => format!("(_: {}) -> {}", t_term(domain), t_term(body)),
         TTm::LetE { ty, value, body } => {
-            format!("let _: {} := {}; {}", t_term(ty), t_term(value), t_term(body))
+            format!(
+                "let _: {} := {}; {}",
+                t_term(ty),
+                t_term(value),
+                t_term(body)
+            )
         }
         TTm::Nat { n } => n.clone(),
         TTm::Field { t, f } => format!("{}.{f}", t_atom(t)),
         TTm::SetField { t, f, v } => format!("{}{{{f} := {}}}", t_atom(t), t_term(v)),
-        TTm::Record { s, values } => format!("{}{{{}}}", t_shape(s), commas(values.iter().map(t_term))),
+        TTm::Record { s, values } => {
+            format!("{}{{{}}}", t_shape(s), commas(values.iter().map(t_term)))
+        }
         TTm::Variant { s, v, values } => {
             format!("{}::{v}({})", t_shape(s), commas(values.iter().map(t_term)))
         }
@@ -161,7 +168,11 @@ fn t_atom(t: &TTm) -> String {
         return s;
     }
     match t {
-        TTm::Sort { .. } | TTm::App { .. } | TTm::Lam { .. } | TTm::Pi { .. } | TTm::LetE { .. } => {
+        TTm::Sort { .. }
+        | TTm::App { .. }
+        | TTm::Lam { .. }
+        | TTm::Pi { .. }
+        | TTm::LetE { .. } => {
             format!("({s})")
         }
         _ => s,
@@ -404,7 +415,12 @@ pub fn place(st: &Store, p: &Place) -> String {
         Place::Stat { x } => format!("static {x}"),
         Place::Field { p, f } => format!("{}.{f}", place(st, p)),
         Place::Elem { p, index, proof } => {
-            format!("{}[{}; {}]", place(st, p), operand(st, index), term(st, proof))
+            format!(
+                "{}[{}; {}]",
+                place(st, p),
+                operand(st, index),
+                term(st, proof)
+            )
         }
         Place::Range { p, lo, hi, proof } => {
             format!(
@@ -527,15 +543,27 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             apart: ap,
         } => call(st, f, args, largs, bs, ap),
         RVal::CallPtr { o, args } => {
-            format!("call {}({})", operand(st, o), commas(args.iter().map(|x| arg(st, x))))
+            format!(
+                "call {}({})",
+                operand(st, o),
+                commas(args.iter().map(|x| arg(st, x)))
+            )
         }
         RVal::Struct {
             ty: t,
             fields,
             logical,
         } => {
-            let rt = commas(fields.iter().map(|(f, o)| format!("{f} = {}", operand(st, o))));
-            let lt = commas(logical.iter().map(|(f, t)| format!("{f} = {}", term(st, t))));
+            let rt = commas(
+                fields
+                    .iter()
+                    .map(|(f, o)| format!("{f} = {}", operand(st, o))),
+            );
+            let lt = commas(
+                logical
+                    .iter()
+                    .map(|(f, t)| format!("{f} = {}", term(st, t))),
+            );
             if logical.is_empty() {
                 format!("{} {{ {rt} }}", ty(st, t))
             } else {
@@ -558,7 +586,11 @@ pub fn rval(st: &Store, r: &RVal) -> String {
         RVal::Tuple { elems } if elems.len() == 1 => format!("({},)", operand(st, &elems[0])),
         RVal::Tuple { elems } => format!("({})", commas(elems.iter().map(|x| operand(st, x)))),
         RVal::Array { elem, elems } => {
-            format!("array<{}>[{}]", ty(st, elem), commas(elems.iter().map(|x| operand(st, x))))
+            format!(
+                "array<{}>[{}]",
+                ty(st, elem),
+                commas(elems.iter().map(|x| operand(st, x)))
+            )
         }
         RVal::Repeated { o, n } => format!("[{}; {n}]", operand(st, o)),
         RVal::Len { p } => format!("len(&{})", place(st, p)),
@@ -567,7 +599,11 @@ pub fn rval(st: &Store, r: &RVal) -> String {
             witnesses,
             logical,
             o,
-        } => format!("{}({})", any_built(st, t, witnesses, logical), operand(st, o)),
+        } => format!(
+            "{}({})",
+            any_built(st, t, witnesses, logical),
+            operand(st, o)
+        ),
     }
 }
 
@@ -597,7 +633,10 @@ fn listed(xs: &[(String, String)]) -> String {
 fn params(st: &Store, ps: &[(String, LogicalTy)]) -> String {
     format!(
         "({})",
-        commas(ps.iter().map(|(y, a)| format!("{y}: {}", logical_ty(st, a))))
+        commas(
+            ps.iter()
+                .map(|(y, a)| format!("{y}: {}", logical_ty(st, a)))
+        )
     )
 }
 
@@ -709,11 +748,10 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 body,
                 rest,
             } => {
-                let ps = commas(
-                    ps.iter()
-                        .zip(inits)
-                        .map(|((y, a), i)| format!("{y}: {} := {}", logical_ty(st, a), larg(st, i))),
-                );
+                let ps =
+                    commas(ps.iter().zip(inits).map(|((y, a), i)| {
+                        format!("{y}: {} := {}", logical_ty(st, a), larg(st, i))
+                    }));
                 line(
                     out,
                     d,
@@ -751,7 +789,10 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                     d,
                     &format!(
                         "return {}",
-                        groups(vec![operand(st, o)], gives.iter().map(|x| larg(st, x)).collect())
+                        groups(
+                            vec![operand(st, o)],
+                            gives.iter().map(|x| larg(st, x)).collect()
+                        )
                     ),
                 );
                 return;
@@ -782,7 +823,10 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 rest,
             } => {
                 let m = if *exclusive { "&mut " } else { "&" };
-                (format!("hold {x} = {m}{}{};", place(st, p), apart(st, ap)), rest)
+                (
+                    format!("hold {x} = {m}{}{};", place(st, p), apart(st, ap)),
+                    rest,
+                )
             }
             Stmt::HoldCall {
                 x,
@@ -897,7 +941,8 @@ fn needs(st: &Store, n: &NeedsParam) -> String {
 }
 
 fn result(st: &Store, r: &FnResult) -> String {
-    let component = |(x, t): &(bool, Ty)| format!("{}{}", if *x { "&mut " } else { "&" }, ty(st, t));
+    let component =
+        |(x, t): &(bool, Ty)| format!("{}{}", if *x { "&mut " } else { "&" }, ty(st, t));
     match r {
         FnResult::Owned { ty: t } => format!("val {}", ty(st, t)),
         FnResult::Places { components } if components.len() == 1 => component(&components[0]),
@@ -1072,7 +1117,10 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
         if e.copy { "#[copy]\n" } else { "" },
         drop_attr(&e.drop),
         e.name,
-        generics(e.type_params.iter().map(|x| ty_param(st, x)).collect(), vec![]),
+        generics(
+            e.type_params.iter().map(|x| ty_param(st, x)).collect(),
+            vec![]
+        ),
         commas(variants)
     )
 }
@@ -1083,7 +1131,11 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
     } else {
         format!(
             ": {}",
-            t.supers.iter().map(|x| bound(st, x)).collect::<Vec<_>>().join(" + ")
+            t.supers
+                .iter()
+                .map(|x| bound(st, x))
+                .collect::<Vec<_>>()
+                .join(" + ")
         )
     };
     let mut out = format!(
@@ -1114,12 +1166,19 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
 fn impl_decl(st: &Store, i: &Impl) -> String {
     let mut out = format!(
         "impl{} {}{} for {} {{\n",
-        generics(i.type_params.iter().map(|x| ty_param(st, x)).collect(), vec![]),
+        generics(
+            i.type_params.iter().map(|x| ty_param(st, x)).collect(),
+            vec![]
+        ),
         i.r#trait,
         generics(i.args.iter().map(|x| ty(st, x)).collect(), vec![]),
         ty(st, &i.ty)
     );
-    line(&mut out, 1, &format!("witness := {};", term(st, &i.witness)));
+    line(
+        &mut out,
+        1,
+        &format!("witness := {};", term(st, &i.witness)),
+    );
     for (n, t) in &i.assoc_tys {
         line(&mut out, 1, &format!("type {n} = {};", ty(st, t)));
     }
@@ -1135,8 +1194,16 @@ fn record(st: &Store, r: &PermRecord) -> String {
         "{}perm record {}({}) {{ {}; {} }}\n",
         if r.linear { "linear " } else { "" },
         r.name,
-        commas(r.indices.iter().map(|(i, t)| format!("{i}: {}", term(st, t)))),
-        commas(r.values.iter().map(|(v, t)| format!("{v}: {}", term(st, t)))),
+        commas(
+            r.indices
+                .iter()
+                .map(|(i, t)| format!("{i}: {}", term(st, t)))
+        ),
+        commas(
+            r.values
+                .iter()
+                .map(|(v, t)| format!("{v}: {}", term(st, t)))
+        ),
         commas(
             r.fields
                 .iter()

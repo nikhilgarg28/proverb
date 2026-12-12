@@ -981,18 +981,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     BTreeMap::new(),
                 ),
                 Some(b) => {
-                    let scope = sig.type_params.clone();
-                    let gives = result_gives(st, &sig);
-                    let body = Body::new(
-                        st,
-                        tys,
-                        f,
-                        names,
-                        scope,
-                        d.node,
-                        sig.drop_def,
-                        gives,
-                    )?;
+                    let body = Body::new(st, tys, f, names, &sig, d.node)?;
                     let ((s, chain), prims) = body.run(b)?;
                     (Some(s), Origins { chain }, prims)
                 }
@@ -1010,7 +999,8 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
                 None if sig.intrinsic.is_some() && !sig.gives.is_empty() => {
-                    let (body, prims) = intrinsic_body(st, env.pow_fn.as_deref(), d.node, f, &mut sig)?;
+                    let (body, prims) =
+                        intrinsic_body(st, env.pow_fn.as_deref(), d.node, f, &mut sig)?;
                     (Some(body), Origins::default(), prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -1815,7 +1805,9 @@ pub(crate) fn fill_definitions(
                 // A body congruence does not pass leaves the fn without its
                 // equation: `unfold!` of it then finds no proof.
                 let mut equation = false;
-                if let Ok(theorems) = fuel::equation(&k, st, &p.inductives, &name, shape, &functional) {
+                if let Ok(theorems) =
+                    fuel::equation(&k, st, &p.inductives, &name, shape, &functional)
+                {
                     equation = true;
                     for t in theorems {
                         let d = proverb_core::proof_kernel::Definition {
@@ -2178,11 +2170,17 @@ fn prim_sig(
 fn convert_sig(st: &mut Store, from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) =
-        match intrinsic_sig(st, None, "convert.proved", mode(c::OpMode::Proved), from, to) {
-            Some(x) => x,
-            None => intrinsic_sig(st, None, "convert", mode(c::OpMode::Wrapping), from, to)?,
-        };
+    let (name, sig) = match intrinsic_sig(
+        st,
+        None,
+        "convert.proved",
+        mode(c::OpMode::Proved),
+        from,
+        to,
+    ) {
+        Some(x) => x,
+        None => intrinsic_sig(st, None, "convert", mode(c::OpMode::Wrapping), from, to)?,
+    };
     // Named by the destination too: `$convert.u32.to.u8`.
     Some((format!("{name}.to.{}", c::print::ty(st, to)), sig))
 }
@@ -2428,7 +2426,9 @@ impl Types<'_> {
             t::Ty::Float { width } => c::Ty::Float { width: *width },
             t::Ty::Str => c::Ty::Str,
             t::Ty::Never => c::Ty::Never,
-            t::Ty::Tuple(es) => c::Ty::Tuple { elems: self.tys(st, node, es)? },
+            t::Ty::Tuple(es) => c::Ty::Tuple {
+                elems: self.tys(st, node, es)?,
+            },
             t::Ty::Array { elem, len } => c::Ty::Array {
                 elem: Box::new(self.ty(st, node, *elem)?),
                 len: match len {
@@ -2541,12 +2541,7 @@ impl Types<'_> {
         }
     }
 
-    fn ty_params(
-        &self,
-        st: &mut Store,
-        node: t::NodeId,
-        ps: &[t::TyParam],
-    ) -> R<Vec<c::TyParam>> {
+    fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
                 let bounds = p
@@ -2789,7 +2784,9 @@ impl Types<'_> {
     fn sig(
         &self,
         st: &mut Store,
-        f: &t::FnDecl, names: &[String]) -> R<(c::FnSig, Vec<holes::Hole>)> {
+        f: &t::FnDecl,
+        names: &[String],
+    ) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
         if f.attrs.erased {
             return Ok((self.step_sig(st, f, names, false)?, vec![]));
@@ -3679,16 +3676,18 @@ impl<'a> Body<'a> {
         Ok(self.id(&t))
     }
 
+    /// The body of `f`, whose Core signature is `sig`.
     fn new(
         st: &'a mut Store,
         tys: Types<'a>,
         f: &'a t::FnDecl,
         names: Vec<String>,
-        scope: Vec<c::TyParam>,
+        sig: &c::FnSig,
         at: t::NodeId,
-        drop_def: bool,
-        result_gives: Option<ResultGives>,
     ) -> R<Body<'a>> {
+        let scope = sig.type_params.clone();
+        let drop_def = sig.drop_def;
+        let result_gives = result_gives(st, sig);
         if f.gives
             .iter()
             .any(|g| !matches!(tys.d.ty(g.ty), t::Ty::Proof(_)))
@@ -4990,7 +4989,7 @@ impl<'a> Body<'a> {
                         );
                         if effect {
                             let ty = self.ty(e)?;
-                let x = self.temp(ty);
+                            let x = self.temp(ty);
                             self.write(c::Place::Loc { x }, r);
                         }
                     }
@@ -7040,9 +7039,9 @@ impl<'a> Body<'a> {
                 Step::Product(fields) => work.push(self.expand(rows, &col, &fields)?),
                 Step::Elems(n) => {
                     let proof = self.id(&c::TmTree::Hole { id: 0 });
-                    work.push(self.expand_elems(rows, &col, n, |i| {
-                        elem_place(&col.place, i, 0, proof)
-                    })?)
+                    work.push(
+                        self.expand_elems(rows, &col, n, |i| elem_place(&col.place, i, 0, proof))?,
+                    )
                 }
                 Step::Test(ctors) => {
                     for (v, n) in &ctors {
@@ -7461,11 +7460,7 @@ impl<'a> Body<'a> {
         if !self.contract.contains(&h) {
             self.contract.push(h);
         }
-        Ok(if holds {
-            prop
-        } else {
-            c::tree::not_prop(prop)
-        })
+        Ok(if holds { prop } else { c::tree::not_prop(prop) })
     }
 
     /// Take apart a product the tree matches by value: a `!Discard`

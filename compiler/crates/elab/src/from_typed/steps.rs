@@ -349,7 +349,8 @@ impl StepBody<'_, '_> {
                         ) = (&need.ty, &ty)
                         {
                             for (w, h) in want.iter().zip(have) {
-                                let (w, h) = (c::tree::tree(self.st, *w), c::tree::tree(self.st, *h));
+                                let (w, h) =
+                                    (c::tree::tree(self.st, *w), c::tree::tree(self.st, *h));
                                 logic::first_order_match(&w, &h, &mut solved);
                             }
                         }

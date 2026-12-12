@@ -21,8 +21,8 @@ use std::collections::BTreeMap;
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
 use proverb_core::chapter13 as c;
-use proverb_store::terms::Store;
 use proverb_core::chapter13::tree::apps;
+use proverb_store::terms::Store;
 
 /// The caps (`logic.hole.linear.facts`, `.split`, `.method`): set well
 /// above what ordinary code needs.
@@ -265,7 +265,9 @@ impl Atoms {
 
     fn read(&mut self, t: &c::TmTree) -> Result<Expr, GaveUp> {
         if let Some(v) = numeral(t) {
-            if !matches!(t, c::TmTree::Nat { .. } | c::TmTree::Const { .. }) && !self.numerals.contains(t) {
+            if !matches!(t, c::TmTree::Nat { .. } | c::TmTree::Const { .. })
+                && !self.numerals.contains(t)
+            {
                 self.numerals.push(t.clone());
             }
             return Ok(Expr::Lit(t.clone(), v));
@@ -520,7 +522,14 @@ impl Proof<'_> {
     }
 
     /// The row of a fact `l <= r`.
-    fn fact(&mut self, l: &Expr, r: &Expr, lt: &c::TmTree, rt: &c::TmTree, h: c::TmTree) -> Option<Row> {
+    fn fact(
+        &mut self,
+        l: &Expr,
+        r: &Expr,
+        lt: &c::TmTree,
+        rt: &c::TmTree,
+        h: c::TmTree,
+    ) -> Option<Row> {
         let ((cl, kl), (cr, kr)) = (form(l, self.n)?, form(r, self.n)?);
         let e: Vec<Z> = cl.iter().zip(&cr).map(|(a, b)| a - b).collect();
         let rr = kr - kl;
@@ -1160,7 +1169,9 @@ fn unsigned_range_bound(fam: &c::TmTree) -> Option<c::TmTree> {
             }),
         c::TmTree::Lam { body, .. } => match spine(body) {
             Some(("Nat.le", le_args)) => match le_args.as_slice() {
-                [c::TmTree::Bound { i: 0 }, bound @ c::TmTree::Nat { .. }] => Some((*bound).clone()),
+                [c::TmTree::Bound { i: 0 }, bound @ c::TmTree::Nat { .. }] => {
+                    Some((*bound).clone())
+                }
                 _ => None,
             },
             _ => None,
@@ -1237,20 +1248,22 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
         }
         let mut rest = facts;
         rest.remove(i);
-        let branch =
-            |cmp: (c::TmTree, c::TmTree), rest: &[Fact], fresh: &mut usize| -> Result<c::TmTree, GaveUp> {
-                *fresh += 1;
-                let x = format!("$lin.h{fresh}");
-                let mut fs = rest.to_vec();
-                fs.push(Fact::Le(cmp.0.clone(), cmp.1.clone(), var(&x)));
-                let body = cases(fs, splits + 1, fresh)?;
-                Ok(c::TmTree::Lam {
-                    domain: Box::new(le(cmp.0, cmp.1)),
-                    body: Box::new(
-                        super::search::abstract_var(&body, &x, 0).ok_or(GaveUp::NotImplied)?,
-                    ),
-                })
-            };
+        let branch = |cmp: (c::TmTree, c::TmTree),
+                      rest: &[Fact],
+                      fresh: &mut usize|
+         -> Result<c::TmTree, GaveUp> {
+            *fresh += 1;
+            let x = format!("$lin.h{fresh}");
+            let mut fs = rest.to_vec();
+            fs.push(Fact::Le(cmp.0.clone(), cmp.1.clone(), var(&x)));
+            let body = cases(fs, splits + 1, fresh)?;
+            Ok(c::TmTree::Lam {
+                domain: Box::new(le(cmp.0, cmp.1)),
+                body: Box::new(
+                    super::search::abstract_var(&body, &x, 0).ok_or(GaveUp::NotImplied)?,
+                ),
+            })
+        };
         let k1 = branch((succ(s.clone()), t.clone()), &rest, fresh)?;
         let k2 = branch((succ(t.clone()), s.clone()), &rest, fresh)?;
         return Ok(apps(konst("Lin.split_ne"), [s, t, h, k1, k2]));
@@ -1454,7 +1467,10 @@ fn share(mut body: c::TmTree, atoms: &Atoms) -> c::TmTree {
 fn trivial(t: &c::TmTree) -> bool {
     matches!(
         t,
-        c::TmTree::Var { .. } | c::TmTree::Bound { .. } | c::TmTree::Nat { .. } | c::TmTree::Const { .. }
+        c::TmTree::Var { .. }
+            | c::TmTree::Bound { .. }
+            | c::TmTree::Nat { .. }
+            | c::TmTree::Const { .. }
     )
 }
 
@@ -1518,17 +1534,26 @@ pub(super) fn prove(
         .flat_map(|(h, p)| comparisons(&h, &p))
         .collect();
     let mut fresh = 0;
-    let refute_with = |st: &mut Store, start: Vec<Fact>, fresh: &mut usize| -> Result<c::TmTree, GaveUp> {
-        let mut facts = reach(k, st, l, start, candidates.clone())?;
-        let powers = powers(k, &facts);
-        facts.extend(powers);
-        cases(facts, 0, fresh)
-    };
-    let le_goal = |st: &mut Store, x: &c::TmTree, y: &c::TmTree, fresh: &mut usize| -> Result<c::TmTree, GaveUp> {
+    let refute_with =
+        |st: &mut Store, start: Vec<Fact>, fresh: &mut usize| -> Result<c::TmTree, GaveUp> {
+            let mut facts = reach(k, st, l, start, candidates.clone())?;
+            let powers = powers(k, &facts);
+            facts.extend(powers);
+            cases(facts, 0, fresh)
+        };
+    let le_goal = |st: &mut Store,
+                   x: &c::TmTree,
+                   y: &c::TmTree,
+                   fresh: &mut usize|
+     -> Result<c::TmTree, GaveUp> {
         // `x <= y` by `Nat.le_of_not_lt`, refuting `y < x`.
         *fresh += 1;
         let h = format!("$lin.goal{fresh}");
-        let body = refute_with(st, vec![Fact::Le(succ(y.clone()), x.clone(), var(&h))], fresh)?;
+        let body = refute_with(
+            st,
+            vec![Fact::Le(succ(y.clone()), x.clone(), var(&h))],
+            fresh,
+        )?;
         let lam = c::TmTree::Lam {
             domain: Box::new(le(succ(y.clone()), x.clone())),
             body: Box::new(super::search::abstract_var(&body, &h, 0).ok_or(GaveUp::NotImplied)?),
@@ -1538,13 +1563,7 @@ pub(super) fn prove(
     let proof = match goal {
         c::TmTree::Const { name, .. } if name == "False" => refute_with(st, vec![], &mut fresh)?,
         // `@false`, `false === true`: as `False`.
-        _ if *goal
-            == c::tree::eq(
-                c::tree::bool_ty(),
-                konst("Bool.false"),
-                konst("Bool.true"),
-            ) =>
-        {
+        _ if *goal == c::tree::eq(c::tree::bool_ty(), konst("Bool.false"), konst("Bool.true")) => {
             apps(
                 c::tree::c("False.elim", &[0]),
                 [goal.clone(), refute_with(st, vec![], &mut fresh)?],

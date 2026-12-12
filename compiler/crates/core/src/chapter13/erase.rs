@@ -3,10 +3,10 @@
 //! A port of `ErasedSig`, `ErasedBody` and `erasedAcyclic` of
 //! `lean/Proverb/CoreSpec`, field for field.
 
-use proverb_store::terms::Store;
 use super::check::{Chk, CoreError, Rule};
 use super::kernel::{Kernel, lookup};
 use super::{Arg, Callee, FnResult, FnSig, LArg, Mode, Operand, Place, RVal, Stmt};
+use proverb_store::terms::Store;
 
 macro_rules! need {
     ($cond:expr, $r:expr, $($msg:tt)*) => {

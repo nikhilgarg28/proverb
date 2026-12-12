@@ -11,9 +11,9 @@
 //! The kernel checks both; no lemma is assumed.
 
 use proverb_core::chapter13 as c;
-use proverb_store::terms::Store;
 use proverb_core::chapter13::kernel as k;
 use proverb_core::chapter13::tree as t_;
+use proverb_store::terms::Store;
 
 use super::holes::shift;
 use super::search::{abstract_term, transport};
@@ -260,7 +260,9 @@ fn find(
         c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
             find(domain).or_else(|| find(body))
         }
-        c::TmTree::LetE { ty, value, body } => find(ty).or_else(|| find(value)).or_else(|| find(body)),
+        c::TmTree::LetE { ty, value, body } => {
+            find(ty).or_else(|| find(value)).or_else(|| find(body))
+        }
         _ => None,
     }
 }
