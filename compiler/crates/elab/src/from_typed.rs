@@ -4403,7 +4403,7 @@ impl<'a> Body<'a> {
         }
         let mut fs = Vec::new();
         let Some(x) = path(&p, &mut fs).map(str::to_string) else {
-            return unsupported(e.node, "an assignment through this place");
+            return self.assign_replace(e, place, p, value, dest);
         };
         let fs: Vec<String> = fs.into_iter().map(str::to_string).collect();
         if !self.seg.flow.whole.contains(&x) && !self.seg.flow.open.contains_key(&x) {
@@ -4499,6 +4499,39 @@ impl<'a> Body<'a> {
                 parent.remove(&inner[depth - 1]);
             }
         }
+        self.unit_into(dest);
+        Ok(())
+    }
+
+    /// `p = value` where `p` is never moved out first: an element, a place
+    /// under one, or a payload `case &mut` fixed. Core's `replace` writes
+    /// the new value and yields the old one into a temporary, which then
+    /// ends here, as Rust drops the old value at the assignment
+    /// (`core.check.replace`).
+    fn assign_replace(
+        &mut self,
+        e: &t::Expr,
+        place: &t::Expr,
+        p: c::Place,
+        value: &t::Expr,
+        dest: Dest,
+    ) -> R<()> {
+        let o = self.operand(value)?;
+        if self.ended() {
+            return Ok(());
+        }
+        let ty = self.ty(place)?;
+        let old = self.temp(ty);
+        // The place's root changes too: a join after this lists it.
+        if let Some(x) = root(&p) {
+            self.seg.written.insert(x.to_string());
+        }
+        self.write_at(
+            e.node,
+            c::Place::Loc { x: old.clone() },
+            c::RVal::Replace { p, o },
+        );
+        self.drop_local(&old)?;
         self.unit_into(dest);
         Ok(())
     }
