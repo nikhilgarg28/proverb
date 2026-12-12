@@ -341,6 +341,10 @@ pub struct ImplSig {
     #[serde(default)]
     pub interface_indices: Vec<Ty>,
     pub generics: Vec<Generic>,
+    /// Each generic's type where it is a logical parameter that is not an
+    /// opaque index (`impl<C, prior: Asset<C>> ..`), as for a function.
+    #[serde(default)]
+    pub logical_tys: Vec<Option<Ty>>,
     pub bounds: Vec<TraitApplication>,
     /// what the bounds' bindings fix, `T: Tr<N = U>`
     #[serde(default)]
@@ -3557,6 +3561,9 @@ fn merge(
                 for t in &mut imp.interface_indices {
                     *t = mv(*t);
                 }
+                for t in imp.logical_tys.iter_mut().flatten() {
+                    *t = mv(*t);
+                }
                 for b in &mut imp.bounds {
                     b.receiver = mv(b.receiver);
                     for t in &mut b.arguments {
@@ -3846,6 +3853,7 @@ fn implementation(
     let bounds = lower.bounds(n);
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(n, None);
+    let logical_tys = logical_tys(&mut lower, file, &generics);
     // A class is derived by the compiler, never implemented
     // (`types.class.derive.compiler`).
     if let Some(i) = iface
@@ -3880,6 +3888,7 @@ fn implementation(
         interface_args,
         interface_indices,
         generics: generics.clone(),
+        logical_tys,
         bounds,
         equalities,
         methods: Vec::new(),
@@ -3910,6 +3919,25 @@ fn implementation(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Each generic's type where it is a logical parameter that is not an
+/// opaque index, `<prior: Asset<C>>`: its written bound, read as a type.
+fn logical_tys<S: Store>(
+    lower: &mut Lower<'_, '_, S>,
+    file: FileId,
+    generics: &[Generic],
+) -> Vec<Option<Ty>> {
+    generics
+        .iter()
+        .map(|g| {
+            if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
+                return None;
+            }
+            let bound = lower.reader.node(file, *g.bound_nodes.first()?);
+            Some(lower.ty(bound.child(K::PathType)?))
+        })
+        .collect()
+}
+
 fn function(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
@@ -4198,16 +4226,7 @@ fn function(
             })
         })
         .collect();
-    let logical_tys = generics
-        .iter()
-        .map(|g| {
-            if g.kind != GenericKind::Logical || g.opaque_index.is_some() {
-                return None;
-            }
-            let bound = reader.node(file, *g.bound_nodes.first()?);
-            Some(lower.ty(bound.child(K::PathType)?))
-        })
-        .collect();
+    let logical_tys = logical_tys(&mut lower, file, &generics);
     let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
