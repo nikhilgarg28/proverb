@@ -137,6 +137,7 @@ r ::= o                                       a moved or copied value, or a cons
     | S::V(o..; t..)                          an enum or union value
     | (o, ..)                                 a tuple value
     | [o, ..] | [o; n]                        an array value: its elements, or n copies of one
+    | replace(&mut p, o)                      the value at p, which o then replaces (core.check.replace, RFC 0067)
     | |x: M T, ..; y: A, ..| s                a closure
 
 f ::= g<T..; t..>                             a declared function
@@ -472,7 +473,8 @@ range place `p[o1..o2; t]` needs `t : @(o1 <= o2 && o2 <= len)`; its type is
 range place is copied, passed or held by `&` or `&mut`, or branched on by
 `case &` or `case &mut`. It is never the operand of `move`, the target of
 `:=`, opened by `unpack`, or the place of a `take` or `put`. Its whole
-changes only by [core.check.call.part](#checking-statements).
+changes only by [core.check.call.part](#checking-statements) or
+[core.check.replace](67-proposed-replace-in-place.md) (proposed, RFC 0067).
 
 r[core.check.len]
 `len(&p)` is a primitive for `p` of type `[T]` or `str`, and its result's
@@ -788,6 +790,7 @@ The remaining forms step as follows.
 | `p[o; t]`, `p[o1..o2; t]` | The address of `p` plus `o` (or `o1`) times the size of the element; a range also has the length `o2 - o1` |
 | `&p` or `&mut p` of a place of type `[T]` or `str` | Pass its address and its length |
 | `len(&p)` | The length passed with `p` |
+| `replace(&mut p, o)` | Read the cells at `p`, then store `o`'s cells there |
 | `fn g` | The address of `g` |
 | `call o(..)` | Call the function whose address `o` holds |
 | `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
