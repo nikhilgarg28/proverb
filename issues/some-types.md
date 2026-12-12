@@ -103,3 +103,4 @@ item 9; the name was chosen in decision 3g). The macros RFC needs a
 - 2026-12-12 15:31Z: owner decided S4 (b), against the recommendation, after asking whether the type checker could check `Some` like a generic: the type checker enforces opacity and the core sees the hidden type itself. Accepted cost: a change to a function's hidden type re-checks its callers in the core. The opaque type definition is dropped.
 - 2026-12-12 15:09Z: S1-S3 decided (a) as recorded above.
 - 2026-12-12 16:01Z: owner decided S5 (a): only the function's generic parameters; no logical binders.
+- 2026-12-12 16:03Z: owner decided S6 (a): per-value hidden types at compile time, opaque types of a let or call block-scoped in compile-time-only functions.
