@@ -312,11 +312,11 @@ mentions a reached atom is taken, and its atoms are reached in turn, until
 nothing new is reached. A conjunction in scope is read as its parts, a
 comparison decided by its decider (`Nat.ble x y === true`) as the
 comparison, and a negated comparison as its opposite. No other connective
-is read. Each `Nat` atom also has the fact `0 <= x`. A power of the
-standard library's `pow` (language item `logic.pow`) whose base and
-exponent are numerals stays an atom and also has its value as facts:
-`pow(2, 8)` has `pow(2, 8) <= 256` and `256 <= pow(2, 8)`, which the
-kernel checks by computing the power. No other call is computed. At most 32 facts and
+is read. Each `Nat` atom also has the fact `0 <= x`. A power of two
+`pow2(e)` (the kernel prelude's, which the core states shifts with) whose
+exponent is a numeral stays an atom and also has its value as facts:
+`pow2(8)` has `pow2(8) <= 256` and `256 <= pow2(8)`, which the kernel
+checks by computing the power. No other call is computed. At most 32 facts and
 32 atoms are considered; a problem past either limit is not proved.
 
 r[logic.hole.linear.split]
