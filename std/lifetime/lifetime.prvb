@@ -1,7 +1,7 @@
 // Lifetimes (chapter 10 of the specification).
 //
 use std::marker::{Copy, Logical};
-use std::logical::{False, sym};
+use std::logical::{False, Model, ModelOf, sym};
 use std::mem::Ptr;
 use std::perm::{Asset, Charter, Deed};
 
@@ -9,8 +9,16 @@ use std::perm::{Asset, Charter, Deed};
 #[derive(Logical, Copy)]
 pub struct Lifetime { asset: Asset<State> }
 
+// A shared reference: its address, and the referent's model when it was
+// made (`life.shared-model`), a logical field that holds nothing.
 #[derive(Copy)]
-pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
+pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T>, captured: ModelOf<T> }
+
+// The model of a shared reference is the captured model of its referent.
+impl<k: Lifetime, T: ?Discard> Model for Ref<k, T> {
+    type M = ModelOf<T>;
+    logic fn model(s: Snap<Self>) -> ModelOf<T> { s.captured }
+}
 
 pub struct RefMut<k: Lifetime, T: ?Discard> { pointer: Ptr<T> }
 
@@ -20,12 +28,12 @@ pub perm Alive(k: Lifetime);
 trusted "Read copies the referent while its lifetime is alive"
 fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> (value: T)
     needs(&Alive(k))
-    gives(@(model(value) === model(r)));
+    gives(@(value === r));
 
 impl<k: Lifetime, T: Copy> Ref<k, T> {
     pub fn get(self) -> (value: T)
         needs(&Alive(k))
-        gives(@(model(value) === model(self)))
+        gives(@(value === self))
     { read(self) }
 }
 
@@ -33,13 +41,13 @@ impl<k: Lifetime, T: ?Discard> Ref<k, T> {
     pub trusted "Read gives a shared place while the lifetime is alive"
     fn deref(self) -> (place: &T)
         needs(&Alive(k))
-        gives(@(model(place) === model(self)));
+        gives(@(place === self));
 }
 
 // Compiler-selected runtime bindings for the shared, held lending rule.
 trusted "Lend held borrows the place and supplies a fresh lifetime"
 fn begin_shared<T: ?Discard>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
-    gives(alive: Alive(key), @(model(reference) === model(place)));
+    gives(alive: Alive(key), @(reference === place));
 
 trusted "End consumes the capability before the place is released"
 fn end_shared<k: Lifetime, T: ?Discard>(place: &T)
