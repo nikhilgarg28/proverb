@@ -12,7 +12,7 @@
 //! [`Info`]: proverb_store::terms::Info
 
 use super::kernel::{lower, var_index};
-use super::terms::{Terms, TmId, View, unfold, unfold_shape};
+use super::terms::{Terms, TmId, View};
 use super::{LogicalTy, Shape};
 use crate::proof_kernel::Inductive;
 use crate::proof_kernel::stored;
@@ -83,8 +83,7 @@ fn go(
         }
         _ => {
             // a Core node: lowered as the tree lowering does it
-            let tree = unfold(st, t);
-            let k = lower(scope.inds, scope.l, scope.names, bound, &tree)?;
+            let k = lower(st, scope.inds, scope.l, scope.names, bound, t)?;
             stored::intern(st, &k)?
         }
     };
@@ -105,7 +104,7 @@ fn under(
     body: TmId,
 ) -> Result<Id, String> {
     let shape = match st.tm_view(domain) {
-        View::ShapeTy { s } => Some(unfold_shape(st, s)),
+        View::ShapeTy { s } => Some(s),
         _ => None,
     };
     bound.push(shape);
@@ -117,19 +116,19 @@ fn under(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chapter13::Tm;
     use crate::chapter13::terms::intern;
 
-    /// Lowering in the store gives what the tree lowering gives, on every
-    /// corpus term, its variables taken as binders.
+    /// Lowering in the store gives what lowering to a kernel tree gives, on
+    /// every corpus term, its variables taken as binders.
     #[test]
     fn lowering_in_the_store_agrees_with_the_tree_lowering() {
         let terms = crate::chapter13::terms::corpus_terms_for_tests();
         let mut st = Store::new();
         let (mut agreed, mut refused) = (0, 0);
         for t in &terms {
+            let id = intern(&mut st, t).unwrap();
             let names = std::cell::RefCell::new(vec![]);
-            let _ = t.any_var(&|x| {
+            let _ = id.any_var(&st, &|x| {
                 names.borrow_mut().push(x.to_string());
                 false
             });
@@ -139,8 +138,7 @@ mod tests {
                 l: &[],
                 names: &names,
             };
-            let want = lower(&[], &[], &names, &[], t);
-            let id = intern(&mut st, t).unwrap();
+            let want = lower(&st, &[], &[], &names, &[], id);
             let have = lower_id(&mut st, &scope, id);
             match (want, have) {
                 (Ok(w), Ok(h)) => {
@@ -154,7 +152,6 @@ mod tests {
                 (w, h) => panic!("tree {w:?}, store {h:?}: {t:?}"),
             }
         }
-        let _: &Tm = &terms[0];
         assert!(agreed > 1000, "agreed {agreed}, refused {refused}");
     }
 }
