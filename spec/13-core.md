@@ -770,7 +770,8 @@ exact. A comparison's result's value is its decider applied to the
 operands' models, a `Bool` that is `true` exactly when the comparison
 holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
-`bool` is `Bool.not` of its operand, so each arm of a `case` on the result
+`bool` is `Bool.not` of its operand, and `&`, `|` and `^` on `bool` are
+`Bool.and`, `Bool.or` and the prelude's `Bool.xor` of theirs, so each arm of a `case` on the result
 knows the comparison's outcome; the prelude's reflection lemmas turn such a
 fact into the comparison or its negation. The prelude's lemmas are checked
 definitions like any other: some are written as terms, and others are
