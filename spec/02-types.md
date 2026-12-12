@@ -139,8 +139,11 @@ logical library types; snapshot types; and structs and enums declared
 r[types.logical.snapshot]
 `Snap<T>` is the snapshot type of the runtime type `T`: the logical image
 of a `T` with nothing left out. A struct, tuple or enum snapshots to its
-fields' snapshots, keeping variant tags and proof fields; an array or slice
-to a `Seq` of element snapshots; a logical type to itself. The snapshot of
+fields' snapshots, keeping variant tags and proof fields; a slice to a
+`List` of element snapshots, and an array `[T; N]` to that list with the
+proof that its length is `N` ([core.check.bound](13-core.md): `List` is the
+twin Core's prelude declares and `std::logical` declares in source); a
+logical type to itself. The snapshot of
 a fixed-width integer is a bounded integer type: `Snap<u16>` is `Nat16`, the
 values 0 to 65535.
 
@@ -202,7 +205,7 @@ A type that does not implement `Model` has its *structural model*:
 | Type | Structural model |
 |---|---|
 | A struct, tuple or enum | A logical struct, tuple or enum with the same field and variant names, each field its type's model. Proof fields are left out |
-| An array or slice | `Seq` of the element type's model |
+| An array or slice | `List` of the element type's model, of length `N` for `[T; N]` |
 | A raw pointer | Its address and erased logical cell identity (`mem.cell.identity`) |
 | A permission, a function pointer | `Unit` |
 | A float, a union | Its snapshot |
