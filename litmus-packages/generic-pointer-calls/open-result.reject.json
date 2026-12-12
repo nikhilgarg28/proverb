@@ -1,0 +1,15 @@
+{
+  "question": "May a generic function call a pointer that returns its type parameter, when the parameter is not Closed?",
+  "spec": [
+    "fn.pointer.generic"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "fn call<T>(f: fn() -> T) -> T {\n    f()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the layout of `T` decides how this call passes values; bound `T` by `Closed`"
+  }
+}
