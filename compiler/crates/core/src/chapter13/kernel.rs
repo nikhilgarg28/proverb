@@ -17,6 +17,7 @@ use super::{
     Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program,
     Shape, StructDecl, Tm, Ty, TyParam,
 };
+use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::syntax::ModelOrigin;
@@ -88,12 +89,15 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
     .collect()
 }
 
-pub fn lookup<'a, K: PartialEq + ?Sized, V>(list: &'a [(String, V)], key: &K) -> Option<&'a V>
+pub fn lookup<'a, K: PartialEq + ?Sized, V: 'a>(
+    list: impl IntoIterator<Item = &'a (String, V)>,
+    key: &K,
+) -> Option<&'a V>
 where
     String: std::borrow::Borrow<K>,
 {
     use std::borrow::Borrow;
-    list.iter().find(|e| e.0.borrow() == key).map(|e| &e.1)
+    list.into_iter().find(|e| e.0.borrow() == key).map(|e| &e.1)
 }
 
 /// The name `final x` has in a `gives` block.
@@ -411,10 +415,10 @@ pub fn int_of_nat(st: &mut Store, n: Tm) -> Tm {
     app(st, f, n)
 }
 
-/// `pow 2 n`, with `pow` the power the program names (`Lang.pow`).
-pub fn pow2_of(st: &mut Store, pow: &str, n: Tm) -> Tm {
-    let (f, two) = (c(st, pow, &[]), nat(st, 2));
-    apps(st, f, [two, n])
+/// `pow2 n`, the prelude's `2^n`, which shifts are stated with.
+pub fn pow2_of(st: &mut Store, n: Tm) -> Tm {
+    let f = c(st, "pow2", &[]);
+    app(st, f, n)
 }
 
 /// `-2^(W-1) <= r && r < 2^(W-1)`: `r` fits the signed type of width `w`,
@@ -820,6 +824,84 @@ fn admit_after(
     Ok(env)
 }
 
+/// A library's logical declarations admitted once, in a store the
+/// library's users build over: a program whose inductives and definitions
+/// start with exactly the library's is admitted from a fork of it, adding
+/// only its own ([`Kernel::new_after`]). Changes no judgement, only how
+/// often the library is admitted.
+pub struct LibraryKernel {
+    env: CheckedLogicEnv,
+    /// The names of the library's inductives and definitions, in order. A
+    /// program is taken to start with the library's when its declarations
+    /// start with these names: the trust a build already gives a library's
+    /// definitions by name (`checked`), and no more.
+    inductives: Vec<String>,
+    definitions: Vec<String>,
+}
+
+impl LibraryKernel {
+    /// The library's declarations admitted in `st`, its definitions as
+    /// checked when the library was built.
+    pub fn admit(st: &mut Store, library: &Program) -> Result<LibraryKernel, Unadmitted> {
+        Ok(LibraryKernel {
+            env: admit_after(st, library, &|_| true)?,
+            inductives: library.inductives.iter().map(|i| i.name.clone()).collect(),
+            definitions: library.definitions.iter().map(|d| d.name.clone()).collect(),
+        })
+    }
+
+    /// The program's environment from this one, when the program starts
+    /// with the library's declarations.
+    fn extended(
+        &self,
+        st: &mut Store,
+        program: &Program,
+        checked: &dyn Fn(&str) -> bool,
+    ) -> Option<Result<CheckedLogicEnv, Unadmitted>> {
+        let (ni, nd) = (self.inductives.len(), self.definitions.len());
+        let same = |a: &str, b: &String| a == b;
+        if program.inductives.len() < ni
+            || program.definitions.len() < nd
+            || !program
+                .inductives
+                .iter()
+                .take(ni)
+                .zip(&self.inductives)
+                .all(|(i, n)| same(&i.name, n))
+            || !program
+                .definitions
+                .iter()
+                .take(nd)
+                .zip(&self.definitions)
+                .all(|(d, n)| same(&d.name, n))
+        {
+            return None;
+        }
+        let mut env = self.env.fork();
+        let admitted = env.with_store(st, |env| {
+            for i in program.inductives.iter().skip(ni) {
+                env.admit_inductive(i.clone()).map_err(|e| {
+                    (
+                        String::new(),
+                        format!("the logical types are not admitted: {e}"),
+                    )
+                })?;
+            }
+            for d in program.definitions.iter().skip(nd) {
+                let admitted = if checked(&d.name) {
+                    env.admit_checked(d.clone())
+                } else {
+                    env.admit(d.clone())
+                };
+                admitted
+                    .map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
+            }
+            Ok::<(), Unadmitted>(())
+        });
+        Some(admitted.map(|()| env))
+    }
+}
+
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
@@ -859,8 +941,8 @@ struct Telescope {
 /// where it can.
 #[derive(Clone, Copy)]
 pub struct Classes<'a> {
-    pub structs: &'a [StructDecl],
-    pub enums: &'a [EnumDecl],
+    pub structs: &'a LayeredVec<StructDecl>,
+    pub enums: &'a LayeredVec<EnumDecl>,
     pub scope: &'a [TyParam],
     pub norm: &'a dyn Fn(&Ty) -> Ty,
 }
@@ -990,7 +1072,7 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
 /// (`Kernel.matchTy`, first-order matching).
 pub fn match_ty(vars: &[&str], s: &mut Vec<(String, Ty)>, p: &Ty, t: &Ty) -> Option<()> {
     match (p, t) {
-        (Ty::Param { name: a }, _) if vars.contains(&a.as_str()) => match lookup(s, a.as_str()) {
+        (Ty::Param { name: a }, _) if vars.contains(&a.as_str()) => match lookup(&*s, a.as_str()) {
             Some(u) => (u == t).then_some(()),
             None => {
                 s.push((a.clone(), t.clone()));
@@ -1077,7 +1159,7 @@ pub fn unify_ty(vars: &[String], s: &mut Vec<(String, Ty)>, a: &Ty, b: &Ty) -> O
     let (a, b) = (walk(a, s), walk(b, s));
     match (&a, &b) {
         (Ty::Param { name: x }, t) | (t, Ty::Param { name: x })
-            if is_var(x) && lookup(s, x.as_str()).is_none() =>
+            if is_var(x) && lookup(&*s, x.as_str()).is_none() =>
         {
             if *t == (Ty::Param { name: x.clone() }) {
                 return Some(());
@@ -1625,9 +1707,23 @@ impl<'p> Kernel<'p> {
         program: &'p Program,
         checked: &dyn Fn(&str) -> bool,
     ) -> Kernel<'p> {
+        Kernel::new_over(st, program, checked, None)
+    }
+
+    /// [`Kernel::new_after`], from `library`'s admitted environment when
+    /// the program starts with its declarations.
+    pub fn new_over(
+        st: &mut Store,
+        program: &'p Program,
+        checked: &dyn Fn(&str) -> bool,
+        library: Option<&LibraryKernel>,
+    ) -> Kernel<'p> {
+        let env = library
+            .and_then(|l| l.extended(st, program, checked))
+            .unwrap_or_else(|| admit_after(st, program, checked));
         Kernel {
             program,
-            env: Rc::new(RefCell::new(admit_after(st, program, checked))),
+            env: Rc::new(RefCell::new(env)),
             held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
@@ -2622,10 +2718,26 @@ impl<'p> Kernel<'p> {
         Some(embed_named(st, &w?, &names))
     }
 
-    /// The standard library's `pow` (language item `logic.pow`), where
-    /// the program names one.
-    pub fn lang_pow(&self) -> Option<&str> {
-        self.program.lang.pow_name()
+    /// `t`, the definition `name` applied, with `name` unfolded once and
+    /// its head then reduced as [`Self::reduce_head`] does: proof search
+    /// reads a library definition through its body so. `None` when the
+    /// kernel does not represent it or `name` is not a definition.
+    pub fn unfold_head(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: &Tm,
+        name: &str,
+    ) -> Option<Tm> {
+        let inds = &self.program.inductives;
+        let (w, names) = self
+            .under(st, l, |l, names, env| {
+                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+                let w = env.whnf_unfolding_here(&lowered, name)?;
+                Ok((w, names.to_vec()))
+            })
+            .ok()?;
+        Some(embed_named(st, &w, &names))
     }
 
     pub fn snap(&self, st: &mut Store, t: &Ty) -> LogicalTy {
@@ -3287,7 +3399,7 @@ pub(super) fn record_fns(st: &mut Store, r: &PermRecord) -> Vec<(String, super::
 /// binders the term is under, outermost first.
 struct Lo<'a> {
     st: &'a Store,
-    inds: &'a [Inductive],
+    inds: &'a LayeredVec<Inductive>,
     l: &'a [(String, LogicalTy)],
     names: &'a [String],
 }
@@ -3309,18 +3421,18 @@ fn origin(name: &str) -> ModelOrigin {
 /// A closed term of the logic as a term of the proof kernel: the type or
 /// value of a definition.
 pub fn lower_closed(st: &Store, t: Tm) -> Result<Term, String> {
-    lower(st, &[], &[], &[], &[], t)
+    lower(st, &LayeredVec::new(), &[], &[], &[], t)
 }
 
 /// A term under binders named `names`, outermost first: a variable named
 /// by one of them is that binder's index.
 pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> {
-    lower(st, &[], &[], names, &[], t)
+    lower(st, &LayeredVec::new(), &[], names, &[], t)
 }
 
 pub(super) fn lower(
     st: &Store,
-    inds: &[Inductive],
+    inds: &LayeredVec<Inductive>,
     l: &[(String, LogicalTy)],
     names: &[String],
     bound: &[Option<Shape>],
@@ -3331,7 +3443,7 @@ pub(super) fn lower(
 
 fn lower_ty(
     st: &Store,
-    inds: &[Inductive],
+    inds: &LayeredVec<Inductive>,
     l: &[(String, LogicalTy)],
     names: &[String],
     bound: &[Option<Shape>],
@@ -3789,7 +3901,7 @@ fn instantiate(body: &Term, value: &Term, depth: u32) -> Result<Term, String> {
 /// The constructors of the inductive type that `r` names, each with its
 /// field types at `r`'s arguments, and those arguments.
 type CtorsAt = (Vec<(String, Vec<Term>)>, Vec<Term>);
-fn ctors_at(inds: &[Inductive], r: &Term) -> Result<CtorsAt, String> {
+fn ctors_at(inds: &LayeredVec<Inductive>, r: &Term) -> Result<CtorsAt, String> {
     let (head, args) = spine(r);
     let Term::Constant { name, .. } = head else {
         return Err("a model whose type is not an inductive type".into());
@@ -3830,7 +3942,12 @@ fn ctors_at(inds: &[Inductive], r: &Term) -> Result<CtorsAt, String> {
 
 /// The model of `value`, a snapshot of shape `x`, at the type `r`
 /// (`Tm::Model`).
-fn model_term(inds: &[Inductive], x: &Lowered, value: Term, r: &Term) -> Result<Term, String> {
+fn model_term(
+    inds: &LayeredVec<Inductive>,
+    x: &Lowered,
+    value: Term,
+    r: &Term,
+) -> Result<Term, String> {
     match &x.kind {
         // An integer snapshot is its value with a proof of its fit, and
         // its model is the value; a value of a type variable `a` at `a`'s

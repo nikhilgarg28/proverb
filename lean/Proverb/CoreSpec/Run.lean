@@ -358,6 +358,9 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (ins : List Kernel.Ty) (operand
     | .cmp op, _, [[.char a], [.char b]] => pure (.bool (Prim.cmp op a b))
     | .not, .int w s _, [[.int a]] => pure (.int (Prim.not w s a))
     | .not, _, [[.bool a]] => pure (.bool !a)
+    | .arith .and _, .bool, [[.bool a], [.bool b]] => pure (.bool (a && b))
+    | .arith .or _, .bool, [[.bool a], [.bool b]] => pure (.bool (a || b))
+    | .arith .xor _, .bool, [[.bool a], [.bool b]] => pure (.bool (a != b))
     | .neg mode, .int w s _, [[.int a]] => pure (Prim.neg (mode.mode flag) w s a)
     | .convert mode, .int w s _, [[.int a]] => pure (Prim.convert (mode.mode flag) w s a)
     | _, _, _ => stuck "a primitive operation on operands of another type"

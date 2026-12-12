@@ -19,8 +19,11 @@
 //! [`Unsupported`]; nothing is guessed.
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
 use std::fmt;
 use std::mem;
+use std::sync::Arc;
 
 use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
@@ -71,87 +74,135 @@ pub struct StructFields {
 pub struct Env {
     /// The width of `usize` and `isize` on the target.
     pub pointer_width: u32,
-    pub members: BTreeMap<String, Member>,
-    pub structs: BTreeMap<String, StructFields>,
+    pub members: LayeredMap<String, Member>,
+    pub structs: LayeredMap<String, StructFields>,
     /// Permission types, by path: values of these types are logical.
-    pub perms: BTreeSet<String>,
+    pub perms: LayeredSet<String>,
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
-    pub enums: BTreeMap<String, Vec<(String, usize)>>,
+    pub enums: LayeredMap<String, Vec<(String, usize)>>,
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
-    pub adts: (Vec<c::StructDecl>, Vec<c::EnumDecl>),
+    pub adts: (LayeredVec<c::StructDecl>, LayeredVec<c::EnumDecl>),
     /// The `drop` function of each `Drop` implementation, by path
     /// (`core.check.drop-def`).
-    pub drop_fns: BTreeSet<String>,
+    pub drop_fns: LayeredSet<String>,
     /// The logical structs and enums, by path (`core.decl.inductive`).
-    pub logical_adts: BTreeMap<String, LogicalAdt>,
+    pub logical_adts: LayeredMap<String, LogicalAdt>,
     /// The models of runtime structs and enums, by the declaration's path:
     /// an inductive type over the models of the type parameters, with the
     /// declaration's variants (`mk` for a struct), each field's model in
     /// place of the field (`logic.model`). A recursive declaration, or one
     /// with a field whose model is not represented, has none.
-    pub models: BTreeMap<String, LogicalAdt>,
-    pub model_inductives: Vec<proverb_core::proof_kernel::Inductive>,
+    pub models: LayeredMap<String, LogicalAdt>,
+    pub model_inductives: LayeredVec<proverb_core::proof_kernel::Inductive>,
     /// Each logic fn's type and value as Core terms, by path, lowered once:
     /// its definition, and what `unfold!` of a call of it unfolds to
     /// (`logic.unfold`).
-    pub logic_fns: BTreeMap<String, LogicDef>,
+    pub logic_fns: LayeredMap<String, LogicDef>,
     /// Each logic fn's type, lowered before any body.
-    pub logic_types: BTreeMap<String, c::TmTree>,
+    pub logic_types: LayeredMap<String, c::TmTree>,
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
-    pub gives: BTreeMap<String, usize>,
+    pub gives: LayeredMap<String, usize>,
     /// The functions that are the language item "abort", by path.
-    pub abort_fns: BTreeSet<String>,
+    pub abort_fns: LayeredSet<String>,
     /// The accessors, by path: a call of one is a hold
     /// (`elab.accessor-extent`).
     #[serde(default)]
-    pub accessors: BTreeSet<String>,
+    pub accessors: LayeredSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
-    pub unreachable_fns: BTreeSet<String>,
+    pub unreachable_fns: LayeredSet<String>,
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
-    pub interfaces: BTreeMap<String, Interface>,
+    pub interfaces: LayeredMap<String, Interface>,
     /// The paths of the logic fns, a trait's logical members included.
-    pub logic_decls: BTreeSet<String>,
+    pub logic_decls: LayeredSet<String>,
     /// Each implementation's members, by its path: member name to the
     /// path of the item that implements it.
-    pub impl_members: BTreeMap<String, BTreeMap<String, String>>,
+    pub impl_members: LayeredMap<String, BTreeMap<String, String>>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
-    pub witnesses: BTreeMap<String, (c::TmTree, Vec<c::TmTree>)>,
+    pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
     /// Each run-time fn with generic logical parameters and proof
     /// parameters, by its path: those parameters' names and the proof
     /// parameters' propositions over them, from which a call finds the
     /// arguments it leaves out.
-    pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::TmTree>)>,
+    pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
     /// Each logic fn's type parameters with their bounds' traits, in
     /// order, by its path: what a call passes before its arguments.
-    pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    pub logic_generics: LayeredMap<String, Vec<(String, Vec<String>)>>,
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
-    pub trait_assocs: BTreeMap<String, Vec<String>>,
+    pub trait_assocs: LayeredMap<String, Vec<String>>,
     /// The std declarations bound to Core's own by language item, by path:
     /// the name Core gives each (`Charter`, `Asset`, `Deed`). Each is
     /// checked to equal Core's where it is elaborated.
     #[serde(default)]
-    pub bound: BTreeMap<String, String>,
+    pub bound: LayeredMap<String, String>,
     /// The bound types that a declaration with a body in their own module
     /// names: there it may build one, so the type is not Core's opaque one
     /// (`perm.asset`).
     #[serde(default)]
-    pub opened: BTreeSet<String>,
+    pub opened: LayeredSet<String>,
     /// Each permission step, by its path: what a call of it passes
     /// (`fn.erase`).
     #[serde(default)]
-    pub steps: BTreeMap<String, PermStep>,
+    pub steps: LayeredMap<String, PermStep>,
 }
 
 /// The Core declaration a std language item names, if it binds one.
+impl Env {
+    /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
+    /// the standard library's power is known.
+    pub fn pow2_lemma(&self) -> Option<String> {
+        self.pow_fn.as_deref().map(pow2_lemma)
+    }
+
+    /// The same view, all of it shared by its clones: a build extends a
+    /// clone of the library's view with its own declarations, copying
+    /// none of the library's ([`crate::layered`]).
+    pub fn freeze(&mut self) {
+        self.adts.0.freeze();
+        self.adts.1.freeze();
+        self.model_inductives.freeze();
+        self.members.freeze();
+        self.structs.freeze();
+        self.perms.freeze();
+        self.enums.freeze();
+        self.drop_fns.freeze();
+        self.logical_adts.freeze();
+        self.models.freeze();
+        self.logic_fns.freeze();
+        self.logic_types.freeze();
+        self.gives.freeze();
+        self.abort_fns.freeze();
+        self.accessors.freeze();
+        self.unreachable_fns.freeze();
+        self.interfaces.freeze();
+        self.logic_decls.freeze();
+        self.impl_members.freeze();
+        self.witnesses.freeze();
+        self.fn_proofs.freeze();
+        self.logic_generics.freeze();
+        self.trait_assocs.freeze();
+        self.bound.freeze();
+        self.opened.freeze();
+        self.steps.freeze();
+    }
+
+    /// Every term and shape id it holds, replaced as `m` says; the rest of
+    /// what it knows is trees.
+    pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
+        self.adts.0.iter_mut().for_each(|d| d.ids(m));
+        self.adts.1.iter_mut().for_each(|d| d.ids(m));
+        self.steps.values_mut().for_each(|s| s.sig.ids(m));
+    }
+}
+
 pub(crate) fn bound_name(lang: &str) -> Option<&'static str> {
     match lang {
         "charter" => Some("Charter"),
@@ -302,36 +353,36 @@ impl Env {
 
     /// The view of no declarations.
     pub fn empty(pointer_width: u32) -> Env {
-        let mut bound = BTreeMap::new();
+        let mut bound = LayeredMap::new();
         bound.insert(DEED.to_string(), "Deed".to_string());
         Env {
             pointer_width,
-            members: BTreeMap::new(),
-            structs: BTreeMap::new(),
-            perms: BTreeSet::new(),
-            enums: BTreeMap::new(),
-            adts: (vec![], vec![]),
-            drop_fns: BTreeSet::new(),
-            logical_adts: BTreeMap::new(),
-            models: BTreeMap::new(),
-            model_inductives: vec![],
-            logic_fns: BTreeMap::new(),
-            logic_types: BTreeMap::new(),
-            gives: BTreeMap::new(),
-            abort_fns: BTreeSet::new(),
-            accessors: BTreeSet::new(),
-            unreachable_fns: BTreeSet::new(),
+            members: LayeredMap::new(),
+            structs: LayeredMap::new(),
+            perms: LayeredSet::new(),
+            enums: LayeredMap::new(),
+            adts: (LayeredVec::new(), LayeredVec::new()),
+            drop_fns: LayeredSet::new(),
+            logical_adts: LayeredMap::new(),
+            models: LayeredMap::new(),
+            model_inductives: LayeredVec::new(),
+            logic_fns: LayeredMap::new(),
+            logic_types: LayeredMap::new(),
+            gives: LayeredMap::new(),
+            abort_fns: LayeredSet::new(),
+            accessors: LayeredSet::new(),
+            unreachable_fns: LayeredSet::new(),
             pow_fn: None,
-            interfaces: BTreeMap::new(),
+            interfaces: LayeredMap::new(),
             bound,
-            opened: BTreeSet::new(),
-            steps: BTreeMap::new(),
-            logic_decls: BTreeSet::new(),
-            impl_members: BTreeMap::new(),
-            witnesses: BTreeMap::new(),
-            fn_proofs: BTreeMap::new(),
-            logic_generics: BTreeMap::new(),
-            trait_assocs: BTreeMap::new(),
+            opened: LayeredSet::new(),
+            steps: LayeredMap::new(),
+            logic_decls: LayeredSet::new(),
+            impl_members: LayeredMap::new(),
+            witnesses: LayeredMap::new(),
+            fn_proofs: LayeredMap::new(),
+            logic_generics: LayeredMap::new(),
+            trait_assocs: LayeredMap::new(),
         }
     }
 
@@ -862,6 +913,30 @@ pub enum Elaborated {
     Nothing,
 }
 
+impl Elaborated {
+    /// Every term and shape id it holds, replaced as `m` says. Kernel
+    /// definitions, inductives and pending definitions are trees.
+    pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
+        match self {
+            Elaborated::Fn(f) => {
+                f.sig.ids(m);
+                if let Some(b) = &mut f.body {
+                    b.ids(m);
+                }
+                f.prims.values_mut().for_each(|s| s.ids(m));
+            }
+            Elaborated::Struct(s) => s.ids(m),
+            Elaborated::Enum(e) => e.ids(m),
+            Elaborated::Trait(t, _) => t.ids(m),
+            Elaborated::Impl(i) => i.ids(m),
+            Elaborated::Definition(_)
+            | Elaborated::Pending(_)
+            | Elaborated::Inductive(_)
+            | Elaborated::Nothing => {}
+        }
+    }
+}
+
 /// A logic fn's definition with holes, of the file `file`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pending {
@@ -999,8 +1074,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
                 None if sig.intrinsic.is_some() && !sig.gives.is_empty() => {
-                    let (body, prims) =
-                        intrinsic_body(st, env.pow_fn.as_deref(), d.node, f, &mut sig)?;
+                    let (body, prims) = intrinsic_body(st, d.node, f, &mut sig)?;
                     (Some(body), Origins::default(), prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -1488,9 +1562,19 @@ fn elaborate_program_over(
     let mut defaults: BTreeSet<String> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![];
     let mut sigs: Vec<PendingSig> = vec![];
+    // Each declaration is elaborated in a store of its own over what the
+    // environment holds, and what it keeps is made in the program's store
+    // in source order: what its search made and dropped is let go with
+    // its store, and the program's ids do not depend on the order in
+    // which declarations are elaborated.
+    let shared = Arc::new(mem::take(st));
+    *st = Store::over_sealed(shared.clone());
     for d in decls {
         let path = d.path_of(d.path).to_string();
-        let elaborated = elaborate(st, env, d)?;
+        let mut own = Store::over_sealed(shared.clone());
+        let mut elaborated = elaborate(&mut own, env, d)?;
+        elaborated.ids(&mut c::ids::Moved::new(&own, st));
+        drop(own);
         if let Some(m) = env.members.get(&path)
             && !env.logic_decls.contains(&path)
         {
@@ -1565,11 +1649,11 @@ fn elaborate_program_over(
         }
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
-    p.inductives = inductives_in_order(mem::take(&mut p.inductives));
+    p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     if !pending.is_empty() || !sigs.is_empty() {
         fill_definitions(st, &mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
     }
-    p.definitions = in_dependency_order(mem::take(&mut p.definitions));
+    p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
     // In the order the trait declares them.
     for d in decls {
         let t::DeclKind::Trait(tr) = &d.kind else {
@@ -1593,8 +1677,8 @@ fn elaborate_program_over(
     // which declaration asked for one first.
     let mut fns = vec![(DROP.to_string(), drop_sig())];
     fns.extend(prims);
-    fns.append(&mut p.fns);
-    p.fns = fns;
+    fns.append(p.fns.make_mut());
+    p.fns = fns.into();
     Ok((p, origins))
 }
 
@@ -1672,7 +1756,7 @@ pub(crate) fn fill_definitions(
 ) -> R<Vec<(String, Unsupported)>> {
     let mut failed: Vec<(String, Unsupported)> = vec![];
     let mut search = c::Program {
-        definitions: vec![],
+        definitions: vec![].into(),
         ..p.clone()
     }
     .linked_after(base);
@@ -1689,7 +1773,8 @@ pub(crate) fn fill_definitions(
         .map(|d| d.name.clone())
         .chain(pending.iter().map(|d| d.name.clone()))
         .collect();
-    let mut ready: Vec<proverb_core::proof_kernel::Definition> = mem::take(&mut p.definitions);
+    let mut ready: Vec<proverb_core::proof_kernel::Definition> =
+        mem::take(p.definitions.make_mut());
     let mut pending = pending;
     while !ready.is_empty() || !pending.is_empty() {
         let failed_names: BTreeSet<String> = failed.iter().map(|(n, _)| n.clone()).collect();
@@ -1823,9 +1908,11 @@ pub(crate) fn fill_definitions(
                         p.definitions.push(d);
                     }
                 }
-                // The power Core states shifts with: its recursion
-                // equations, from its equation, and the program names it
-                // (`Lang.pow`).
+                // The standard library's power (language item
+                // `logic.pow`): its recursion equations, from its equation,
+                // and from them `pow(2, n) = pow2(n)` ([`pow2_lemma`]), by
+                // which the search moves between the library's statements
+                // and Core's shifts, stated with the prelude's `pow2`.
                 if pow == Some(name.as_str()) {
                     let named = equation.then(|| pow_equations(&name)).and_then(|ds| {
                         ds.into_iter()
@@ -1843,11 +1930,6 @@ pub(crate) fn fill_definitions(
                     });
                     match named {
                         Some(ds) => {
-                            p.lang.pow = Some(c::LangPow {
-                                name: name.clone(),
-                                zero: ds[0].name.clone(),
-                                succ: ds[1].name.clone(),
-                            });
                             p.definitions.extend(ds);
                         }
                         None => failed.push((
@@ -1933,13 +2015,12 @@ pub(crate) fn fill_definitions(
     Ok(failed)
 }
 
-/// Why a logic fn is left out when the kernel does not admit it.
-/// The recursion equations of the power `f` (`Lang.pow`), by its equation
-/// `f.unfold`: `f.zero : forall b, f b 0 = 1`, by computation, and
-/// `f.succ : forall b e, f b (e + 1) = b * f b e`, where the body's
-/// recursive call is at `(e + 1) - 1` as a `Nat` (`Int.toNat` of
-/// `Int.subNatNat`), which is `e` by the prelude's `Int.toNat_subNatNat_add`.
-/// Each with its type and proof.
+/// The recursion equations of the power `f` (language item `logic.pow`),
+/// by its equation `f.unfold`: `f.zero : forall b, f b 0 = 1`, by
+/// computation, and `f.succ : forall b e, f b (e + 1) = b * f b e`, where
+/// the body's recursive call is at `(e + 1) - 1` as a `Nat` (`Int.toNat` of
+/// `Int.subNatNat`), which is `e` by the prelude's `Int.toNat_subNatNat_add`;
+/// then [`pow2_lemma`] from them. Each with its type and proof.
 fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
     use c::tree::{app, apps, c as k, eq, nat};
     let n = || k("Nat", &[]);
@@ -2007,6 +2088,42 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
             step,
         ],
     );
+    // `pow2_lemma`: `forall n, f 2 n = pow2 n` by recursion on `n`, from
+    // the two equations: `f 2 0 = 1`, which `pow2 0` computes to, and
+    // `f 2 (m + 1) = 2 * f 2 m = 2 * pow2 m`, which `pow2 (m + 1)` computes
+    // to.
+    let p2 = |e: c::TmTree| app(k("pow2", &[]), e);
+    let two = || nat(2);
+    let claim = |e: c::TmTree| eq(n(), pow(two(), e.clone()), p2(e));
+    let mul2 = |x: c::TmTree| apps(k("Nat.mul", &[]), [two(), x]);
+    // Under `m` (#1) and the claim at `m` (#0).
+    let step_body = apps(
+        k("lean.Eq.trans@1", &[]),
+        [
+            n(),
+            pow(two(), app(k("Nat.succ", &[]), b(1))),
+            mul2(pow(two(), b(1))),
+            mul2(p2(b(1))),
+            apps(k(&format!("{f}.succ"), &[]), [two(), b(1)]),
+            apps(
+                k("Eq.congrArg'", &[]),
+                [n(), n(), lam(mul2(b(0))), pow(two(), b(1)), p2(b(1)), b(0)],
+            ),
+        ],
+    );
+    let step = lam(c::TmTree::Lam {
+        domain: Box::new(claim(b(0))),
+        body: Box::new(step_body),
+    });
+    let by_recursion = lam(apps(
+        k("Nat.rec", &[0]),
+        [
+            lam(claim(b(0))),
+            app(k(&format!("{f}.zero"), &[]), two()),
+            step,
+            b(0),
+        ],
+    ));
     vec![
         (
             format!("{f}.zero"),
@@ -2018,7 +2135,17 @@ fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
             pi(pi(eq(n(), pow(b(1), se), times(b(1), b(0))))),
             lam(lam(succ)),
         ),
+        (pow2_lemma(f), pi(claim(b(0))), by_recursion),
     ]
+}
+
+/// The name of the theorem `forall n, pow(2, n) = pow2(n)` for the standard
+/// library's power `pow` (language item `logic.pow`), which elaboration
+/// proves from its recursion equations where the library defines it: the
+/// search's link between the library's statements, made with `pow`, and
+/// Core's shifts, stated with the prelude's `pow2`.
+pub fn pow2_lemma(pow: &str) -> String {
+    format!("{pow}.pow2")
 }
 
 fn not_admitted() -> Unsupported {
@@ -2104,7 +2231,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
         return vec![];
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
-    p.inductives = inductives_in_order(mem::take(&mut p.inductives));
+    p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     match fill_definitions(
         st,
         &mut p,
@@ -2155,13 +2282,12 @@ fn in_dependency_order(
 /// test), and their proof is a hole elaboration cannot fill yet.
 fn prim_sig(
     st: &mut Store,
-    pow: Option<&str>,
     op: t::PrimOp,
     ins: &[c::Ty],
     ret: &c::Ty,
 ) -> Option<(String, c::FnSig)> {
     let (key, i) = prim_op(op);
-    intrinsic_sig(st, pow, key, i, ins, ret)
+    intrinsic_sig(st, key, i, ins, ret)
 }
 
 /// `x as T` between integers (`ops.int.convert`): exact when every value
@@ -2170,16 +2296,9 @@ fn prim_sig(
 fn convert_sig(st: &mut Store, from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) = match intrinsic_sig(
-        st,
-        None,
-        "convert.proved",
-        mode(c::OpMode::Proved),
-        from,
-        to,
-    ) {
+    let (name, sig) = match intrinsic_sig(st, "convert.proved", mode(c::OpMode::Proved), from, to) {
         Some(x) => x,
-        None => intrinsic_sig(st, None, "convert", mode(c::OpMode::Wrapping), from, to)?,
+        None => intrinsic_sig(st, "convert", mode(c::OpMode::Wrapping), from, to)?,
     };
     // Named by the destination too: `$convert.u32.to.u8`.
     Some((format!("{name}.to.{}", c::print::ty(st, to)), sig))
@@ -2232,7 +2351,6 @@ fn prim_op(op: t::PrimOp) -> (&'static str, c::Intrinsic) {
 /// and the operand types, when Core admits it (`core.check.prim`).
 fn intrinsic_sig(
     st: &mut Store,
-    pow: Option<&str>,
     key: &str,
     i: c::Intrinsic,
     ins: &[c::Ty],
@@ -2255,7 +2373,7 @@ fn intrinsic_sig(
             name: "h".to_string(),
             mode: c::Mode::Val,
             ty: c::LogicalTy::Ty {
-                r#type: c::check::prim_bound(st, pow, i, &named, ret)?,
+                r#type: c::check::prim_bound(st, i, &named, ret)?,
             },
             perm: false,
             after: None,
@@ -2981,7 +3099,6 @@ impl Types<'_> {
 /// a bare operator's is (`$add.wrapping.u32.u32`).
 fn intrinsic_body(
     st: &mut Store,
-    pow: Option<&str>,
     node: t::NodeId,
     f: &t::FnDecl,
     sig: &mut c::FnSig,
@@ -2999,7 +3116,7 @@ fn intrinsic_body(
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
         return unsupported(node, "a primitive operation that returns a place");
     };
-    let Some((g, prim)) = intrinsic_sig(st, pow, key, i, &ins, ret) else {
+    let Some((g, prim)) = intrinsic_sig(st, key, i, &ins, ret) else {
         return unsupported(node, "a primitive operation of this signature");
     };
     if prim.needs.len() != sig.needs.len() {
@@ -3632,6 +3749,9 @@ struct Body<'a> {
     /// do not: each path that reaches it with one whole drops it there
     /// (`values.open.join`, owner decision 2026-12-09).
     doomed: BTreeMap<String, Vec<String>>,
+    /// The depth each match being lowered ends to: an arm reached on one
+    /// path ends the binders of the arms reached on more than one too.
+    match_depths: Vec<usize>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
     /// The locals of the function's logic (`contract_locals`), then the
@@ -3703,6 +3823,20 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
 /// name does.
 fn is_temp(x: &str) -> bool {
     x.starts_with('$')
+}
+
+/// The local a place of fields is in, with the fields from it outward
+/// put in `out`; `None` for any other place.
+fn field_path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
+    match p {
+        c::Place::Loc { x } => Some(x),
+        c::Place::Field { p, f } => {
+            let x = field_path(p, out)?;
+            out.push(f);
+            Some(x)
+        }
+        _ => None,
+    }
 }
 
 fn root(p: &c::Place) -> Option<&str> {
@@ -3796,6 +3930,7 @@ impl<'a> Body<'a> {
             owned,
             scope,
             doomed: BTreeMap::new(),
+            match_depths: Vec::new(),
             prims: BTreeMap::new(),
             contract: contract_locals(tys.d, f),
             perms: f
@@ -4453,19 +4588,8 @@ impl<'a> Body<'a> {
     /// `unpack` where it is whole. Anything else the move breaks, Core
     /// rejects; the flow then only stops tracking the local.
     fn moved(&mut self, node: t::NodeId, p: &c::Place) -> R<()> {
-        fn path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
-            match p {
-                c::Place::Loc { x } => Some(x),
-                c::Place::Field { p, f } => {
-                    let x = path(p, out)?;
-                    out.push(f);
-                    Some(x)
-                }
-                _ => None,
-            }
-        }
         let mut fs = Vec::new();
-        let Some(x) = path(p, &mut fs).map(str::to_string) else {
+        let Some(x) = field_path(p, &mut fs).map(str::to_string) else {
             return unsupported(node, "moving out of this place");
         };
         let Some((last, inner)) = fs.split_last() else {
@@ -4473,7 +4597,11 @@ impl<'a> Body<'a> {
             self.seg.flow.open.remove(&x);
             return Ok(());
         };
-        if !self.owned.contains_key(&x) {
+        // an owned local, or a place lent to the body (a `&mut`
+        // parameter) the flow tracks
+        let tracked =
+            |fx: &Self| fx.seg.flow.whole.contains(&x) || fx.seg.flow.open.contains_key(&x);
+        if !self.owned.contains_key(&x) && !tracked(self) {
             return Ok(());
         }
         let mut at = c::Place::Loc { x: x.clone() };
@@ -4504,6 +4632,45 @@ impl<'a> Body<'a> {
             self.push(Frame::Unpack { p });
         }
         Ok(())
+    }
+
+    /// Open `p` (`values.open`): `unpack` it and each enclosing field
+    /// that is whole, recording them open, every field of `p` whole. A
+    /// place the flow does not track is only unpacked.
+    fn open_place(&mut self, p: &c::Place) {
+        let mut fs = Vec::new();
+        let x = field_path(p, &mut fs).map(str::to_string);
+        let Some(x) =
+            x.filter(|x| self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
+        else {
+            self.push(Frame::Unpack { p: p.clone() });
+            return;
+        };
+        let mut at = c::Place::Loc { x: x.clone() };
+        let mut unpacks = Vec::new();
+        if self.seg.flow.whole.remove(&x) {
+            self.seg.flow.open.insert(x.clone(), Opened::new());
+            unpacks.push(at.clone());
+        }
+        let mut open = self.seg.flow.open.get_mut(&x).expect("open");
+        for f in fs {
+            at = c::Place::Field {
+                p: Box::new(at),
+                f: f.to_string(),
+            };
+            let part = open.entry(f.to_string()).or_insert_with(|| {
+                unpacks.push(at.clone());
+                Part::Open(Opened::new())
+            });
+            match part {
+                Part::Open(next) => open = next,
+                // Core rejects opening what was moved out
+                Part::Moved => break,
+            }
+        }
+        for q in unpacks {
+            self.push(Frame::Unpack { p: q });
+        }
     }
 
     /// The drop of an enum value in `p` (`elab.table`, RFC 0034): a `case`
@@ -6182,8 +6349,7 @@ impl<'a> Body<'a> {
             K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
                 let ret = self.ty(e)?;
-                let Some(prim) = prim_sig(self.st, self.tys.env.pow_fn.as_deref(), *op, &ins, &ret)
-                else {
+                let Some(prim) = prim_sig(self.st, *op, &ins, &ret) else {
                     return unsupported(e.node, "this operator on these operands");
                 };
                 self.prim_call(prim, args, proof.as_deref())?
@@ -6546,11 +6712,17 @@ impl<'a> Body<'a> {
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let mut exits = vec![];
+        // The binders of an arm reached on more than one path, declared
+        // inside the match: every arm ends them before the code after it.
+        let mut shared = vec![];
         for (i, a) in arms.iter().enumerate() {
             if leaves[i] > 1 {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
                     let ty = self.tys.ty(self.st, a.node, self.f_local_ty(x))?;
-                    self.declare(self.local(x), ty);
+                    let x = self.local(x);
+                    self.owned.insert(x.clone(), ty.clone());
+                    self.seg.flow.scope.push(x.clone());
+                    shared.push((x, ty));
                 }
                 exits.push(ArmExit::Join(self.fresh("j")));
             } else {
@@ -6559,7 +6731,8 @@ impl<'a> Body<'a> {
         }
         let inner = self.seg.flow.clone();
         let inner_depth = inner.scope.len();
-        let ((rest, written), ends) = self.with_drops(&end, &base.scope, |fx| {
+        self.match_depths.push(depth);
+        let r = self.with_drops(&end, &base.scope, |fx| {
             let mut arrivals = vec![];
             let mut written = BTreeSet::new();
 
@@ -6633,7 +6806,16 @@ impl<'a> Body<'a> {
                 .map(|(_, f)| f.clone())
                 .collect();
             Ok(((rest, written), ends))
-        })?;
+        });
+        self.match_depths.pop();
+        let ((mut rest, written), ends) = r?;
+        for (x, ty) in shared.into_iter().rev() {
+            rest.0 = c::Stmt::Var {
+                x,
+                ty,
+                rest: Box::new(rest.0),
+            };
+        }
         self.seg.written.extend(written.iter().cloned());
         self.seg.flow = inner;
         if ends.is_empty() {
@@ -7246,7 +7428,7 @@ impl<'a> Body<'a> {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
                         let Some((g, sig)) =
-                            prim_sig(self.st, None, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
+                            prim_sig(self.st, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
                         else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
@@ -7339,17 +7521,22 @@ impl<'a> Body<'a> {
                             })
                             .is_ok_and(|sub| {
                                 sub.iter().any(|r| {
-                                    r.cols
+                                    r.binds
                                         .iter()
-                                        .any(|c| binds.iter().any(|b| mentions(&c.place, b)))
-                                        || r.binds
-                                            .iter()
-                                            .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
+                                        .any(|c| binds.iter().any(|b| mentions(&c.1, b)))
                                 })
                             });
                     plans.push((v, *n, binds, read));
                 }
                 let every = by_value && plans.iter().any(|p| p.3) && !self.plain(&ty);
+                // Where no arm moves the value, a case on its place tests it
+                // and keeps it whole for what the arms bind
+                // (`core.check.case`).
+                let operand = if by_value && !plans.iter().any(|p| p.3) {
+                    None
+                } else {
+                    operand
+                };
                 for (v, n, mut binds, read) in plans {
                     let moving = read || every;
                     let sub = if moving {
@@ -7475,10 +7662,10 @@ impl<'a> Body<'a> {
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
             } else if *how == Binding::Value {
-                if let c::Place::Loc { x } = place {
-                    self.seg.flow.whole.remove(x);
+                // a trait value's payload, or a place the flow tracks
+                if !self.payload_moved(arm.node, place)? {
+                    self.moved(arm.node, place)?;
                 }
-                self.payload_moved(arm.node, place)?;
                 c::Operand::Move { p: place.clone() }
             } else {
                 return unsupported(arm.node, "moving a value out of a matched place");
@@ -7504,7 +7691,8 @@ impl<'a> Body<'a> {
         let go = |fx: &mut Self, arrivals: &mut Vec<(String, Flow)>| -> R<()> {
             match &exits[row.arm] {
                 ArmExit::Inline => {
-                    fx.arm_code(&arm.code, depth, depth, end, dest, arrivals)?;
+                    let outer = fx.match_depths.last().copied().unwrap_or(depth);
+                    fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
                 }
                 ArmExit::Join(j) => {
                     if !fx.ended() {
@@ -7623,7 +7811,7 @@ impl<'a> Body<'a> {
             }
             self.push(Frame::Destruct { p });
         } else {
-            self.push(Frame::Unpack { p });
+            self.open_place(&p);
         }
         self.at = at;
         Ok(())
@@ -7659,8 +7847,8 @@ impl<'a> Body<'a> {
     /// Record a move out of `place` where it is in an open trait value's
     /// payload: a move of the whole payload leaves the open place, an
     /// owned local, moved-out (`core.any.exit`); a move of a part of it is
-    /// not taken apart here.
-    fn payload_moved(&mut self, node: t::NodeId, place: &c::Place) -> R<()> {
+    /// not taken apart here. Whether `place` is in such a payload.
+    fn payload_moved(&mut self, node: t::NodeId, place: &c::Place) -> R<bool> {
         let mut q = place;
         let mut whole = true;
         loop {
@@ -7680,13 +7868,13 @@ impl<'a> Body<'a> {
                     if let c::Place::Loc { x } = &**p {
                         self.seg.flow.whole.remove(x);
                     }
-                    return Ok(());
+                    return Ok(true);
                 }
                 c::Place::Field { p, .. } | c::Place::Payload { p, .. } => {
                     whole = false;
                     q = p;
                 }
-                _ => return Ok(()),
+                _ => return Ok(false),
             }
         }
     }
