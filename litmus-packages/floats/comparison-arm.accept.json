@@ -1,0 +1,12 @@
+{
+  "question": "Does the arm of a comparison know its outcome?",
+  "spec": [
+    "core.check.float"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn below(x: f64) -> (r: f64) gives(@(r < 1.0)) {\n    if x < 1.0 { x } else { 0.0 }\n}\n"
+  }
+}

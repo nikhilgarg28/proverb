@@ -1,0 +1,12 @@
+{
+  "question": "May a constant evaluate sqrt?",
+  "spec": [
+    "ops.float.prims"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const SQRT2: f64 = 2.0f64.sqrt();\n"
+  }
+}

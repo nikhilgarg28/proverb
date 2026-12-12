@@ -1,0 +1,17 @@
+{
+  "question": "Does a proof know which NaN an operation gives?",
+  "spec": [
+    "ops.float.nan",
+    "core.check.float"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn nan_bits() -> (r: u32) gives(@(r === 0x7FC0_0000)) {\n    let n = 0.0f32 / 0.0;\n    n.to_bits()\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "r === 0x7FC0_0000"
+  }
+}

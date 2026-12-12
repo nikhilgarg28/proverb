@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant whose evaluation gives a NaN an error?",
+  "spec": [
+    "ops.float.prims"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const BAD: f64 = (-1.0f64).sqrt();\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "NaN"
+  }
+}

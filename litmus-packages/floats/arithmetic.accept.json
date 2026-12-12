@@ -1,0 +1,12 @@
+{
+  "question": "Are + - * / and % on floats provided without proofs?",
+  "spec": [
+    "ops.float.prims"
+  ],
+  "rfc": "0060",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn mix(a: f64, b: f64) -> f64 { (a + b) * (a - b) / 2.0 % 3.0 }\n"
+  }
+}

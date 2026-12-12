@@ -34,14 +34,16 @@ about, compiled and evaluated, with one meaning everywhere.
   `floor`, `is_nan`, ...), written in Proverb over the core primitives.
 
 Accepting this RFC authorizes the proposed rules in
-`spec/60-proposed-floats.md` (to be written once F1 to F3 are decided) and
+`spec/60-proposed-floats.md` and
 a build in slices: logic and Lean model first, then the core, elaboration,
 erasure, backends and evaluator. It answers
 [floating-point-runtime-semantics](../../issues/floating-point-runtime-semantics.md).
 It revises `types.primitive`, `types.float.opaque`, `ops.float.bits`,
-`ops.int.convert`, `gen.std.compare` (the sentence on floats) and
-`core.syntax.types`, and adds to RFC 0058's `ops.float.exact` and
-`const.eval.supplied`.
+`ops.int.convert`, `ops.as.value` and the sentence on floats in
+`gen.std`, and extends RFC 0058's `ops.float.exact` and
+`const.eval.supplied`. Every decision it needed (F1 to F13 of
+[issues/floats.md](../../issues/floats.md)) was taken by the owner on
+2026-12-12; the text states the chosen options.
 
 Nothing here is implemented. What exists today, read on 2026-12-11 from
 the branches of the new pipeline:
@@ -372,16 +374,33 @@ more oracle that the integers never had, the hardware:
 
 ## Rules
 
-Written after F1 to F3 are decided, in `spec/60-proposed-floats.md`.
-The rules expected: `types.float` (widths, layout, C names),
-`types.float.literal`, `types.float.model` (replaces `types.float.opaque`),
-`ops.float.exact` (extended), `ops.float.nan`, `ops.float.prims`,
-`ops.float.convert`, `ops.float.bits` (revised), `ops.float.env`,
-`gen.std.float`, `core.syntax.float`, `core.check.float`,
-`const.eval.supplied` (extended).
+All in [chapter 60](../../spec/60-proposed-floats.md). New:
+`types.float.literal`, `types.float.model`, `ops.float.prims`,
+`ops.float.nan`, `ops.float.env`, `ops.float.convert`,
+`ops.float.pattern`, `gen.std.float`, `core.syntax.float`,
+`core.check.float`. Revised: `types.primitive`, `types.float.opaque`,
+`ops.float.bits`, `ops.int.convert`, `ops.as.value`. Extended, as prose
+because RFC 0058 is not on the main branch: `ops.float.exact` and
+`const.eval.supplied` (their cases cite `ops.float.prims`).
 
-The table of rules and their package cases (`litmus-packages/floats/`)
-is added with the chapter.
+Every example is a package case, parsed and never run; two wait for a
+lexer that reads hexadecimal float literals. `core.syntax.float` has no
+rejected source example: what it rejects (a constant's bits out of range)
+is malformed core, which only a compiler defect produces.
+
+| Rule | Examples |
+|---|---|
+| `types.float.literal` | `litmus-packages/floats/literal-hex-exact.accept.json`, `litmus-packages/floats/literal-hex-inexact.reject.json`, `litmus-packages/floats/literal-nearest.accept.json`, `litmus-packages/floats/literal-overflow.reject.json`, `litmus-packages/floats/literal-underflow.reject.json`, `litmus-packages/floats/literal-zero.accept.json` |
+| `types.float.model` | `litmus-packages/floats/clamp-nan-forgotten.reject.json`, `litmus-packages/floats/clamp-nan-handled.accept.json`, `litmus-packages/floats/constant-sum.accept.json`, `litmus-packages/floats/rounding-not-real.reject.json`, `litmus-packages/floats/signed-zeros-distinct.reject.json`, `litmus-packages/floats/signed-zeros-equal.accept.json` |
+| `ops.float.prims` | `litmus-packages/floats/arithmetic.accept.json`, `litmus-packages/floats/const-nan.reject.json`, `litmus-packages/floats/const-sqrt.accept.json`, `litmus-packages/floats/divide-by-zero.accept.json`, `litmus-packages/floats/no-elementary.reject.json`, `litmus-packages/floats/sqrt-mul-add.accept.json` |
+| `ops.float.nan` | `litmus-packages/floats/nan-bits-unknown.reject.json`, `litmus-packages/floats/nan-boxing.accept.json`, `litmus-packages/floats/nan-is-nan.accept.json`, `litmus-packages/floats/neg-flips-sign.accept.json` |
+| `ops.float.env` | `litmus-packages/floats/no-rounding-mode.reject.json`, `litmus-packages/floats/subnormal-kept.accept.json` |
+| `ops.float.bits` | `litmus-packages/floats/bits-wrong-width.reject.json`, `litmus-packages/floats/nan-boxing.accept.json` |
+| `ops.float.convert` | `litmus-packages/floats/float-narrow.reject.json`, `litmus-packages/floats/float-widen.accept.json`, `litmus-packages/floats/int-inexact.reject.json`, `litmus-packages/floats/int-widen.accept.json`, `litmus-packages/floats/round-from.accept.json`, `litmus-packages/floats/to-int-proved.accept.json`, `litmus-packages/floats/to-int-unproved.reject.json` |
+| `ops.float.pattern` | `litmus-packages/floats/compare-instead.accept.json`, `litmus-packages/floats/literal-pattern.reject.json` |
+| `gen.std.float` | `litmus-packages/floats/not-eq.reject.json`, `litmus-packages/floats/not-ord.reject.json`, `litmus-packages/floats/partial-ord.accept.json`, `litmus-packages/floats/total-ord.accept.json`, `litmus-packages/floats/total-zeros-differ.accept.json` |
+| `core.syntax.float` | `litmus-packages/floats/literal-nearest.accept.json` |
+| `core.check.float` | `litmus-packages/floats/comparison-arm.accept.json`, `litmus-packages/floats/constant-sum.accept.json`, `litmus-packages/floats/nan-bits-unknown.reject.json`, `litmus-packages/floats/nan-is-nan.accept.json`, `litmus-packages/floats/rounding-not-real.reject.json`, `litmus-packages/floats/subnormal-kept.accept.json` |
 
 ## Interactions
 
@@ -400,7 +419,7 @@ is added with the chapter.
 
 - **Keep floats opaque in the logic.** Cheapest; no proof about a float
   is possible, and `clamp01` cannot be specified. Rejected in the
-  recommendation of F1.
+  decision F1.
 - **Read floats as real numbers in proofs.** What many verifiers do for
   convenience. Unsound: `(1e20 + 1.0) - 1e20` is `0.0`, not `1.0`.
 - **Canonical NaN at run time.** Makes every result's bits known, at the
@@ -429,8 +448,15 @@ is added with the chapter.
 
 ## Unresolved questions
 
-All are rows of [issues/floats.md](../../issues/floats.md), with
-recommendations; asked one at a time.
+None of this RFC's own: F1 to F13 are decided. Left to later RFCs, by
+decision: `f16`, `f128` and `bf16`
+([float-extra-widths](../../issues/float-extra-widths.md)); correctly
+rounded elementary functions
+([float-elementary-functions](../../issues/float-elementary-functions.md));
+directed rounding as explicit library operations; lemmas bounding
+rounding error. The build depends on RFC 0058 for `Ieee<EXP, PREC>`'s
+const parameters (format marker types stand in if it is not accepted
+first) and for constant evaluation.
 
 Implementation sequence after acceptance: (1) the IEEE library
 definitions and their Lean proofs, kernel/kernel differential test;
