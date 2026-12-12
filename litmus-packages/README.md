@@ -3,10 +3,12 @@
 These cases describe virtual package trees, including single-package RFC
 examples whose new syntax is not implemented yet. They supplement
 single-source [litmus](../litmus/README.md).
-They are paper examples: the repository checker validates the fixture and
-parses supported source, but does not resolve packages, read manifests as language
-semantics, or execute the expected verdict. An eventual runner must report
-unsupported features separately from passes and failures.
+The repository checker (`cargo xtask check`) validates each fixture and
+parses supported source. The driver's `package_cases` test builds every
+decided case that has a `Proverb.toml`, with `proverb check --offline` in its
+entry package, and compares the verdict with [`pending.txt`](pending.txt)
+(see below). Cases with an `unparsed` source and cases written for a
+package layout without `Proverb.toml` are not built.
 
 ## Format
 
@@ -54,9 +56,9 @@ Do not add run results until a runner has observed them.
 compiler does not reach yet, one per line as `<topic>/<case>.json: <reason>`,
 the reason naming the RFC whose build will reach it. A design pull request
 that adds such a case lists it in the same pull request; `pr-check` treats
-listing a case that is already on the base as an expectation change. The
-replay expects every listed case to still miss its verdict and every other
-case to meet it, so the pull request that builds the rule must take the
+listing a case that is already on the base as an expectation change. The reason
+also says what the compiler does now. The replay expects every listed case
+to still miss its verdict and every other case to meet it, so the pull request that builds the rule must take the
 case off the list. CI checks the proposal's package cases in every run,
 design-only pull requests included.
 

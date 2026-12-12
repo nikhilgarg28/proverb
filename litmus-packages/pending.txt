@@ -7,6 +7,349 @@
 # pr-check allows a case onto the list only in the pull request that adds
 # it: a decided case is never parked here later.
 #
-# <topic>/<case>.json: <reason>
+# <topic>/<case>.json: <reason> (the RFC that will reach it; what the compiler does now)
 
-type-numeric/tuple-past-twelve.reject.json: RFC 0064 (typer change in PR #193)
+code-organization/alias-normalization.reject.json: RFC 0006; rejected for another reason: dependency aliases collide as `some_dep`
+code-organization/assert-library.accept.json: RFC 0006; rejected: the compiler cannot translate a permission in a contract to the core yet
+code-organization/assert-library.reject.json: RFC 0006; rejected for another reason: the compiler cannot translate a permission in a contract to the core yet
+code-organization/builtin-import.reject.json: RFC 0006; accepted
+code-organization/catalogue-public-sibling.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+code-organization/cfg-builtin-input.reject.json: RFC 0006; rejected for another reason: reserved configuration name `unix`
+code-organization/cfg-cache.accept.json: RFC 0006; rejected: nothing named `value` is in scope
+code-organization/cfg-helpers.reject.json: RFC 0006; rejected for another reason: nothing named `missing` is in scope
+code-organization/cfg-predicate.reject.json: RFC 0006; rejected for another reason: unknown configuration option `trcae`
+code-organization/cfg-selection.reject.json: RFC 0006; rejected for another reason: nothing named `missing` is in scope
+code-organization/crate-cycle.reject.json: RFC 0006; rejected for another reason: cannot access <case> cycle in selected crate dependencies
+code-organization/crate-privacy.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+code-organization/crate-privacy.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+code-organization/descendant-private.reject.json: RFC 0006; rejected for another reason: the field `n` of `S` is visible only in its module and descendants
+code-organization/expect-failure-fact.reject.json: RFC 0006; diagnostics differ: cannot resolve `expect_eq` in this import
+code-organization/field-effective-visibility.reject.json: RFC 0006; rejected for another reason: the struct `Hidden` is visible only in its module and descendants
+code-organization/foreign-inherent.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+code-organization/glob-imports.reject.json: RFC 0006; rejected for another reason: `value` is ambiguous
+code-organization/glob-private.reject.json: RFC 0006; rejected for another reason: nothing named `hidden` is in scope
+code-organization/glob-self.reject.json: RFC 0006; rejected for another reason: a module cannot import itself with a glob
+code-organization/impl-associated-overlap.reject.json: RFC 0006; rejected for another reason: overlapping implementations of `Values`
+code-organization/impl-placement.reject.json: RFC 0006; rejected for another reason: overlapping implementations of `T`
+code-organization/inherent-duplicate.reject.json: RFC 0006; rejected for another reason: `S` already has a method named `n`
+code-organization/integration.reject.json: RFC 0006; accepted
+code-organization/library-alias.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+code-organization/linear-error.accept.json: RFC 0006; rejected: `TestFailure` has no function `message`
+code-organization/linear-error.reject.json: RFC 0006; rejected for another reason: `TestFailure` has no function `message`
+code-organization/logic-opacity.accept.json: RFC 0006; rejected: the compiler cannot translate this logical builtin to the core yet
+code-organization/logic-opacity.reject.json: RFC 0006; rejected for another reason: the compiler cannot translate this logical builtin to the core yet
+code-organization/logical-capture.accept.json: RFC 0006; rejected: the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's ...
+code-organization/logical-capture.reject.json: RFC 0006; rejected for another reason: the compiler cannot translate a name bound where the core cannot bind it yet t...
+code-organization/method-collision.reject.json: RFC 0006; rejected for another reason: `S` has 2 methods named `n`
+code-organization/method-private.reject.json: RFC 0006; rejected for another reason: the method `n` of `S` is visible only in its module and descendants
+code-organization/module-import.reject.json: RFC 0006; rejected for another reason: `run` is already a name in this module
+code-organization/namespaces.reject.json: RFC 0006; rejected for another reason: `helper` is declared twice in the module `app::a`
+code-organization/nested-test.reject.json: RFC 0006; accepted
+code-organization/orphan-local-union.accept.json: RFC 0006; rejected: the compiler cannot translate a union to the core yet
+code-organization/orphan-overlap.reject.json: RFC 0006; rejected for another reason: overlapping implementations of `Convert`
+code-organization/orphan-sibling-crate.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+code-organization/out-of-line.reject.json: RFC 0006; rejected for another reason: cannot access <case> module `a` has two sources at <case> and <case>
+code-organization/parent-path.reject.json: RFC 0006; rejected for another reason: nothing named `f` is in scope
+code-organization/prelude-shadow.reject.json: RFC 0006; rejected for another reason: `assert` takes 0 arguments, and 1 is given
+code-organization/process-isolation.accept.json: RFC 0006; rejected: cannot resolve `expect_eq` in this import
+code-organization/public-contract.reject.json: RFC 0006; rejected for another reason: `f` is visible in every crate, and its declaration mentions `S`, which is visi...
+code-organization/re-export.reject.json: RFC 0006; rejected for another reason: this re-export would widen the visibility of its target
+code-organization/result-normal-code.accept.json: RFC 0006; rejected: cannot resolve `expect_eq` in this import
+code-organization/target-discovery.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+code-organization/target-failure-scheduling.accept.json: RFC 0006; rejected: cannot resolve `expect_eq` in this import
+code-organization/target-kinds.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+code-organization/target-kinds.reject.json: RFC 0006; rejected for another reason: duplicate bin target `tool`
+code-organization/target-name.reject.json: RFC 0006; rejected for another reason: target needs a name
+code-organization/targets.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+code-organization/targets.reject.json: RFC 0006; rejected for another reason: duplicate inferred bin target `tool`
+code-organization/termination.accept.json: RFC 0006; rejected: `TestFailure` has no function `message`
+code-organization/test-cleanup.reject.json: RFC 0006; rejected for another reason: cannot resolve `expect_eq` in this import
+code-organization/test-entry-needs.accept.json: RFC 0006; rejected: cannot resolve `expect_eq` in this import
+code-organization/test-entry-needs.reject.json: RFC 0006; rejected for another reason: cannot resolve `expect_eq` in this import
+code-organization/test-inclusion.accept.json: RFC 0006; rejected: cannot resolve `expect_eq` in this import
+code-organization/test-inclusion.reject.json: RFC 0006; diagnostics differ: cannot resolve `expect_eq` in this import
+code-organization/test-result.accept.json: RFC 0006; rejected: cannot resolve `expect_eq` in this import
+code-organization/test-signature.accept.json: RFC 0006; rejected: cannot resolve `expect_eq` in this import
+code-organization/test-signature.reject.json: RFC 0006; rejected for another reason: cannot resolve `expect_eq` in this import
+code-organization/trait-visibility.reject.json: RFC 0006; rejected for another reason: a trait member inherits the trait's visibility
+code-organization/workflow.accept.json: RFC 0006; rejected: cannot resolve `expect_eq` in this import
+code-organization/wrong-result.reject.json: RFC 0006; accepted
+dependency-visibility/default-private-result.reject.json: RFC 0006; rejected for another reason: `echo` exposes `Url` from a private dependency
+dependency-visibility/non-boolean.reject.json: RFC 0006; rejected for another reason: dependency `url` needs Boolean `public`
+dependency-visibility/private-contract.reject.json: RFC 0006; rejected for another reason: `keep` exposes `ok` from a private dependency
+dependency-visibility/private-interface.reject.json: RFC 0006; rejected for another reason: the public implementation for `Item` exposes `Inspect` from a private dependency
+dependency-visibility/private-model.reject.json: RFC 0006; rejected for another reason: the public implementation for `Item` exposes `Key` from a private dependency
+dependency-visibility/private-proof.accept.json: RFC 0006; rejected: the compiler cannot translate this logical struct constructor to the core yet
+dependency-visibility/private-result.reject.json: RFC 0006; rejected for another reason: `echo` exposes `Url` from a private dependency
+dependency-visibility/public-contract.accept.json: RFC 0006; rejected: the compiler cannot translate this logical struct constructor to the core yet
+dependency-visibility/public-field.reject.json: RFC 0006; rejected for another reason: `Cache` exposes `Table` from a private dependency
+dependency-visibility/public-model.accept.json: RFC 0006; rejected: the compiler cannot translate this logical struct constructor to the core yet
+dependency-visibility/transitive-import.reject.json: RFC 0006; rejected for another reason: nothing named `url` is in scope
+dependency-visibility/transitive-private.reject.json: RFC 0006; rejected for another reason: `echo` exposes `Url` from a private dependency
+fn-contract-entries/borrow-separate-places.reject.json: RFC 0003; rejected for another reason: the compiler cannot translate a permission in a contract to the core yet
+fn-contract-entries/borrow-tuple-place.accept.json: RFC 0003; rejected: the compiler cannot translate a permission in a contract to the core yet
+fn-contract-entries/duplicate-name.reject.json: RFC 0003; rejected for another reason: the compiler cannot translate named entries on this kind of contract to the co...
+fn-contract-entries/sparse-input.accept.json: RFC 0003; rejected: the compiler cannot translate named entries on this kind of contract to the core yet
+fn-contract-entries/sparse-output.accept.json: RFC 0003; rejected: the compiler cannot translate named results on this kind of contract to the core yet
+fn-determined/default-taken.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/entry-passed-disagrees.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-determined/entry-passed.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/expected-result-does-not-fix.reject.json: RFC 0003; rejected for another reason: the compiler cannot translate this name in a proposition to the core yet
+fn-determined/fraction-as-parameter.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/fraction-not-written.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-determined/fraction-written.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/gives-mentions-needs.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/gives-parameter-not-written.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-determined/lifetime-as-parameter.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/lifetime-from-reference.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/lifetime-not-written.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-determined/lifetime-written.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/permission-as-parameter.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/result-determines.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-determined/type-parameter-not-written.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-determined/type-parameter-written.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-entry/entry-called-without-root.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-entry/extern-cannot-request-root.reject.json: RFC 0003; rejected for another reason: nothing named `Abort` is in scope
+fn-entry/main-lists-a-proof.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-entry/main-lists-roots.accept.json: RFC 0003; rejected: nothing named `Abort` is in scope
+fn-find/competing-implicit.reject.json: RFC 0003; diagnostics differ: cannot resolve `Frac` in this import
+fn-find/latest-taken.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-find/other-fraction.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-find/reserved-explicit.accept.json: RFC 0003; rejected: cannot resolve `Frac` in this import
+fn-find/return-either.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-find/taken-then-named.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-find/two-halves.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-find/unnamed-before-named.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-fungible/associated-bounded.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-fungible/associated-unbounded.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-fungible/state-as-parameter.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-fungible/state-as-result.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+fn-fungible/state-in-gives.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+fn-fungible/state-in-needs.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+mem-heap/container-not-released.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+mem-heap/generic-states-the-need.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+mem-heap/push-without-heap.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+mem-heap/system-needs-heap.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+ops-abort/abort-with-authority.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+ops-abort/abort-without-authority.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+ops-as/bool-source.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+ops-as/narrowing-bounded.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+ops-as/narrowing-unbounded.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+ops-as/widening.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+ops-assurance/asserted-method.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+ops-assurance/asserted-without-abort.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+ops-assurance/assurance-not-written.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+ops-assurance/generic-over-assurance.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+ops-no-test/abort-does-not-excuse.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+ops-no-test/assert-then-add.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+ops-no-test/increment-below-bound.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+ops-no-test/increment-unbounded.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/additive-crate-dependencies.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/additive-empty-tables.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/additive-shared-check.reject.json: RFC 0006; rejected for another reason: expected `u32`, found `bool`
+packaging/additive-shared-public.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/api-hidden-contract.reject.json: RFC 0006; rejected for another reason: `keep` exposes `ok` from a private dependency
+packaging/api-hidden-impl.reject.json: RFC 0006; rejected for another reason: the public implementation for `Item` exposes `Inspect` from a private dependency
+packaging/api-hidden-pub.reject.json: RFC 0006; rejected for another reason: `decode` exposes `Packet` from a private dependency
+packaging/api-inferred-type.reject.json: RFC 0006; rejected for another reason: `Holder` exposes `Packet` from a private dependency
+packaging/authorized-domain.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/codec: No such file or directory (os error 2)
+packaging/authorized-domain.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/codec: No such file or directory (os ...
+packaging/binary-dependency.reject.json: RFC 0006; rejected for another reason: dependency has no library target
+packaging/binary-only-fetch.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/unavailable: No such file or directory (os error 2)
+packaging/binary-only-fetch.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/unavailable: No such file or director...
+packaging/build-task-output-boundary.reject.json: RFC 0006; accepted
+packaging/build-task-undeclared-input.reject.json: RFC 0006; accepted
+packaging/build-task-unsupported.reject.json: RFC 0006; accepted
+packaging/catalogue-public.reject.json: RFC 0006; rejected for another reason: dependency `dep` needs Boolean `public`
+packaging/coexisting-types.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/coexisting-versions.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/compatible-exact-pins.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/compatible-exact-pins.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/compatible-line-alternative.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/compatible-unification.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/cross-version-exposure.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/dependency-check.reject.json: RFC 0006; rejected for another reason: expected `u32`, found `bool`
+packaging/dependency-source-family.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/codec: No such file or directory (os error 2)
+packaging/dependency-source-family.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/codec: No such file or directory (os ...
+packaging/development-edge.reject.json: RFC 0006; rejected for another reason: nothing named `helper` is in scope
+packaging/exact-diamond.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/exact-diamond.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/exact-revisions.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/exclusive-selectors.accept.json: RFC 0006; rejected: a Git snapshot version assertion needs one full version: unexpected character '^' while parsing m...
+packaging/explicit-edge.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/feature-candidate.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/codec: No such file or directory (os error 2)
+packaging/feature-cfg-declaration.reject.json: RFC 0006; rejected for another reason: reserved configuration name `feature`
+packaging/feature-cfg-injection.reject.json: RFC 0006; rejected for another reason: configuration request `feature="json"` is not a declared user option
+packaging/feature-combination.reject.json: RFC 0006; rejected for another reason: `process` is declared twice in the module `codec#1`
+packaging/feature-default-absent.reject.json: RFC 0006; rejected for another reason: requested feature `default` is not declared
+packaging/feature-default-boolean.reject.json: RFC 0006; rejected for another reason: dependency `codec` needs Boolean `default-features`
+packaging/feature-exact-cfg.reject.json: RFC 0006; rejected for another reason: cannot access <case> conflicting exact cfg selections for one package instance
+packaging/feature-forward-missing.reject.json: RFC 0006; rejected for another reason: feature `unused` refers to unknown dependency `missing`
+packaging/feature-forward-nested.reject.json: RFC 0006; rejected for another reason: invalid feature entry `json/simd/nested`
+packaging/feature-forward-nonoptional.reject.json: RFC 0006; rejected for another reason: feature `unused` needs an optional dependency named `json`
+packaging/feature-forward-unknown-feature.reject.json: RFC 0006; rejected for another reason: requested feature `absent` is not declared
+packaging/feature-forward-weak-nonoptional.reject.json: RFC 0006; rejected for another reason: feature `unused` needs an optional dependency named `json`
+packaging/feature-group-self.reject.json: RFC 0006; rejected for another reason: feature `unused` includes itself
+packaging/feature-group-unknown.reject.json: RFC 0006; rejected for another reason: feature `unused` includes undeclared feature `jsno`
+packaging/feature-optional-boolean.reject.json: RFC 0006; rejected for another reason: dependency `json` needs Boolean `optional`
+packaging/feature-optional-crate.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/feature-optional-dev.reject.json: RFC 0006; rejected for another reason: development dependency `json` must be private and non-optional
+packaging/feature-optional-hidden-name.reject.json: RFC 0006; rejected for another reason: unknown configuration option `feature = "json"`
+packaging/feature-optional-inactive-alias.reject.json: RFC 0006; rejected for another reason: nothing named `json` is in scope
+packaging/feature-optional-shadow.reject.json: RFC 0006; rejected for another reason: optional dependency `json` is not included in any feature
+packaging/feature-own-library-default.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/feature-production-mask.reject.json: RFC 0006; rejected for another reason: the module `codec#1` declares no `json`
+packaging/feature-unknown-predicate.reject.json: RFC 0006; rejected for another reason: unknown configuration option `feature = "jsno"`
+packaging/feature-unknown-request.reject.json: RFC 0006; rejected for another reason: requested feature `jsno` is not declared
+packaging/feature-unused-catalogue.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/generated-source-check.reject.json: RFC 0006; accepted
+packaging/git-default-and-short-revision.accept.json: RFC 0006; rejected: a Git snapshot version assertion needs one full version: unexpected character '^' while parsing m...
+packaging/git-multiple-selectors.reject.json: RFC 0006; rejected for another reason: select at most one Git branch, tag or revision
+packaging/git-path-snapshot.accept.json: RFC 0006; rejected: list Git refs for https://github.com/acme/toolkit.git: read offline Git refs: No such file or dir...
+packaging/git-release-ambiguity.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/codec: No such file or directory (os ...
+packaging/git-same-version-snapshots.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/codec: No such file or directory (os error 2)
+packaging/git-same-version-snapshots.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/codec: No such file or directory (os ...
+packaging/git-short-ambiguous.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/codec: No such file or directory (os ...
+packaging/git-version-assertion.accept.json: RFC 0006; rejected: a Git snapshot version assertion needs one full version: unexpected character '^' while parsing m...
+packaging/git-version-assertion.reject.json: RFC 0006; rejected for another reason: a Git snapshot version assertion needs one full version: unexpected character ...
+packaging/identity-mismatch.reject.json: RFC 0006; rejected for another reason: list Git refs for https://github.com/acme/toolkit.git: read offline Git refs: ...
+packaging/manifest-version.reject.json: RFC 0006; rejected for another reason: manifest-version must be 1
+packaging/missing-catalogue.reject.json: RFC 0006; rejected for another reason: unsupported dependency field `dependency`
+packaging/moved-tag.accept.json: RFC 0006; rejected: list Git refs for https://github.com/acme/codec.git: read offline Git refs: No such file or direc...
+packaging/multi-package-repo.accept.json: RFC 0006; rejected: list Git refs for https://github.com/acme/toolkit.git: read offline Git refs: No such file or dir...
+packaging/native-providers.reject.json: RFC 0006; accepted
+packaging/nested-source.reject.json: RFC 0006; rejected for another reason: cannot access <case> module file <case> crosses a nested package
+packaging/no-hooks.reject.json: RFC 0006; rejected for another reason: the package compiler does not support `build` yet
+packaging/normal-dev-cfg-conflict.reject.json: RFC 0006; accepted
+packaging/normal-dev-compatible-versions.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/normal-dev-crate-scope.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/normal-dev-different-versions.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/normal-dev-optional-production.reject.json: RFC 0006; rejected for another reason: nothing named `codec` is in scope
+packaging/normal-dev-production.reject.json: RFC 0006; rejected for another reason: the module `codec#1` declares no `test_support`
+packaging/normal-dev-source-conflict.reject.json: RFC 0006; rejected for another reason: dependency `codec` has conflicting source locations
+packaging/one-library.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/one-library.reject.json: RFC 0006; rejected for another reason: TOML parse error at line 12, column 2\n   |\n12 | [lib]\n   |  ^^^\nduplicate ...
+packaging/own-library-c-exposure.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-c-transitive.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-c-transitive.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/own-library-crate-item.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/own-library-dev-alias.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/own-library-executable-exposure.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-exposure.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-external-alias.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/own-library-library-exposure.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/own-library-local-entry.reject.json: RFC 0006; rejected for another reason: unsupported dependency field `local-crate`
+packaging/own-library-no-self-alias.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-normalized-alias.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/own-library-optional-alias.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/own-library-platform-alias.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-private-item.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/own-library-renamed-external.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-self-path.reject.json: RFC 0006; rejected for another reason: dependency `own_api` names its own package
+packaging/own-library-tables.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-test-config.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-transitive-alias.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/own-library-transitive.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-unit-test-exposure.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-unselected-alias.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/own-library-unused-check.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/package-semver.reject.json: RFC 0006; rejected for another reason: invalid package version: unexpected end of input while parsing minor version n...
+packaging/patch-candidate-constraints.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/dep: No such file or directory (os error 2)
+packaging/patch-candidate-constraints.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/dep: No such file or directory (os er...
+packaging/patch-git-candidate.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/dep: No such file or directory (os error 2)
+packaging/patch-preserves-snapshot.accept.json: RFC 0006; rejected: a Git snapshot version assertion needs one full version: unexpected character '^' while parsing m...
+packaging/platform-inactive-alias.reject.json: RFC 0006; rejected for another reason: nothing named `win_api` is in scope
+packaging/platform-key-cfg.reject.json: RFC 0006; accepted
+packaging/platform-key-crate-scope.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/platform-key-exact-overlap.accept.json: RFC 0006; rejected: exact target identifiers need the target toolchain configuration
+packaging/platform-key-public.reject.json: RFC 0006; accepted
+packaging/platform-key-unselected.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/platform-key-version-conflict.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/platform-key-version-select.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/platform-predicate-custom.reject.json: RFC 0006; rejected for another reason: unsupported target predicate option Flag("trace")
+packaging/platform-predicate-feature.reject.json: RFC 0006; rejected for another reason: unsupported target predicate option Value("feature", "json")
+packaging/platform-predicate-test.reject.json: RFC 0006; rejected for another reason: unsupported target predicate option Flag("test")
+packaging/platform-predicate-unknown.reject.json: RFC 0006; rejected for another reason: unsupported target predicate option Value("target_oz", "linux")
+packaging/platform-resolution-bodies.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/platform-resolution-cfg.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/platform-resolution-conflict.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/platform-resolution-false.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/platform-resolution-feature.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/platform-resolution-lock.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/platform-resolution-offline.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/platform-resolution-unused.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/unavailable: No such file or directory (os error 2)
+packaging/platform-resolution-unused.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/unavailable: No such file or director...
+packaging/platform-resolution.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/platform-selectors.accept.json: RFC 0006; rejected: exact target identifiers need the target toolchain configuration
+packaging/prerelease-line-conflict.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/prerelease-opt-in.accept.json: RFC 0006; rejected: list Git refs for https://github.com/acme/codec.git: read offline Git refs: No such file or direc...
+packaging/prerelease-opt-in.reject.json: RFC 0006; rejected for another reason: list Git refs for https://github.com/acme/codec.git: read offline Git refs: No...
+packaging/re-export-consumer.reject.json: RFC 0006; rejected for another reason: nothing named `dep` is in scope
+packaging/re-export.reject.json: RFC 0006; rejected for another reason: re-export of `Token` exposes a private dependency
+packaging/release-metadata.reject.json: RFC 0006; rejected for another reason: list Git refs for https://github.com/acme/toolkit.git: read offline Git refs: ...
+packaging/remote-path-escape.reject.json: RFC 0006; rejected for another reason: list Git refs for https://github.com/acme/toolkit.git: read offline Git refs: ...
+packaging/requirement-matching.accept.json: RFC 0006; rejected: list Git refs for https://github.com/acme/codec.git: read offline Git refs: No such file or direc...
+packaging/requirement-syntax.reject.json: RFC 0006; rejected for another reason: invalid version requirement: expected comma after patch version number, found '|'
+packaging/reserved-alias.reject.json: RFC 0006; rejected for another reason: "std" needs a valid source target name
+packaging/resolution-feature-availability.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/codec: No such file or directory (os ...
+packaging/resolution-inactive-cfg.accept.json: RFC 0006; rejected: cannot access <case> conflicting exact cfg selections for one package instance
+packaging/resolution-lock-contexts.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/codec: No such file or directory (os error 2)
+packaging/resolution-workspace-scope.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/codec: No such file or directory (os error 2)
+packaging/resolution-workspace-scope.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/codec: No such file or directory (os ...
+packaging/retired-forced-override.reject.json: RFC 0006; rejected for another reason: the package compiler does not support `overrides` yet
+packaging/root-discovery-nonmember.reject.json: RFC 0006; rejected for another reason: package is not a member of the enclosing workspace <case>
+packaging/root-discovery-override-owner.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/dep: No such file or directory (os error 2)
+packaging/root-override.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/dep: No such file or directory (os error 2)
+packaging/root-override.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/dep: No such file or directory (os er...
+packaging/shared-local-key-distinct-aliases.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/shared-local-key-features.reject.json: RFC 0006; rejected for another reason: dependency `codec` occurs in both unconditional tables
+packaging/shared-local-key-identical.reject.json: RFC 0006; rejected for another reason: dependency `codec` occurs in both unconditional tables
+packaging/shared-local-key-optional.reject.json: RFC 0006; rejected for another reason: dependency `codec` occurs in both unconditional tables
+packaging/shared-local-key-refactored.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/shared-local-key-test.reject.json: RFC 0006; rejected for another reason: dependency `codec` occurs in both unconditional tables
+packaging/shared-local-key-unselected.reject.json: RFC 0006; rejected for another reason: dependency `codec` occurs in both unconditional tables
+packaging/sibling-exposure.accept.json: RFC 0006; rejected: select one package target with --lib or --bin NAME
+packaging/sibling-exposure.reject.json: RFC 0006; rejected for another reason: select one package target with --lib or --bin NAME
+packaging/stable-range.accept.json: RFC 0006; rejected: list Git refs for https://github.com/acme/codec.git: read offline Git refs: No such file or direc...
+packaging/stable-range.reject.json: RFC 0006; rejected for another reason: list Git refs for https://github.com/acme/codec.git: read offline Git refs: No...
+packaging/version-cfg.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/version-cfg.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/workspace-default-members.reject.json: RFC 0006; rejected for another reason: default member `<case> is not a workspace member
+packaging/workspace-discovery.reject.json: RFC 0006; rejected for another reason: cannot access <case> workspace member manifest not found: No such file or dire...
+packaging/workspace-inheritance-cfg.accept.json: RFC 0006; rejected: cannot access <case> conflicting exact cfg selections for one package instance
+packaging/workspace-inheritance-cfg.reject.json: RFC 0006; rejected for another reason: inherited dependency `helper` changes exact cfg
+packaging/workspace-inheritance-duplicate.reject.json: RFC 0006; rejected for another reason: dependency `helper` occurs in both unconditional tables
+packaging/workspace-inheritance-override.accept.json: RFC 0006; rejected: cannot access <case> conflicting exact cfg selections for one package instance
+packaging/workspace-inheritance.accept.json: RFC 0006; rejected: cannot access <case> conflicting exact cfg selections for one package instance
+packaging/workspace-inheritance.reject.json: RFC 0006; rejected for another reason: workspace dependency `missing` is not defined
+packaging/workspace-locator.reject.json: RFC 0006; rejected for another reason: package.workspace must point to a workspace
+packaging/workspace-members.reject.json: RFC 0006; rejected for another reason: nothing named `codec` is in scope
+packaging/workspace-root-features.reject.json: RFC 0006; accepted
+packaging/zero-major-range.accept.json: RFC 0006; rejected: list Git refs for https://github.com/acme/codec.git: read offline Git refs: No such file or direc...
+packaging/zero-minor-coexist.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+packaging/zero-minor-conflict.reject.json: RFC 0006; rejected for another reason: no offline discovery record for acme.dev/common: No such file or directory (os...
+packaging/zero-patch-coexist.accept.json: RFC 0006; rejected: no offline discovery record for acme.dev/common: No such file or directory (os error 2)
+perm-fungible/abstract-law-as-term.reject.json: RFC 0003; rejected for another reason: the compiler cannot translate a Fungible witness without known pure logical in...
+perm-fungible/agreeing-state.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+perm-fungible/independent-state.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+perm-fungible/pure-concrete-law.accept.json: RFC 0003; rejected: cannot prove `@(snap!(a) === snap!(b))`
+perm-fungible/struct-not-declared.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+perm-fungible/token-proof-tuple.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+perm-root/borrowed-down.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+perm-root/held-in-a-field.accept.json: RFC 0003; rejected: nothing named `Abort` is in scope
+perm-root/made-from-nothing.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+static-globals/acquire-with-globals.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+static-globals/acquire-without-globals.reject.json: RFC 0003; rejected for another reason: select one package target with --lib or --bin NAME
+static-globals/lent-storage-written.accept.json: RFC 0003; rejected: select one package target with --lib or --bin NAME
+trust-assume/branch-escape.reject.json: RFC 0011; rejected for another reason: this compiler cannot yet admit a trusted proof assumption
+trust-assume/explicit-and-inferred.accept.json: RFC 0011; rejected: this compiler cannot yet admit a trusted proof assumption
+trust-assume/export-block-proof.accept.json: RFC 0011; rejected: this compiler cannot yet admit a trusted proof assumption
+trust-assume/missing-expected-type.reject.json: RFC 0011; rejected for another reason: this compiler cannot yet admit a trusted proof assumption
+trust-assume/proof-is-not-a-permission.reject.json: RFC 0011; rejected for another reason: this compiler cannot yet admit a trusted proof assumption
+trust-assume/stale-after-write.reject.json: RFC 0011; rejected for another reason: this compiler cannot yet admit a trusted proof assumption
+trust-roots/call-without-abort.reject.json: RFC 0003; rejected for another reason: nothing named `Abort` is in scope
+trust-roots/import-lists-abort.accept.json: RFC 0003; rejected: nothing named `Abort` is in scope
+type-numeric/opaque-user-index.accept.json: RFC 0005; rejected: the compiler cannot translate proof or permission fields in a source struct to the core yet
+type-numeric/tuple-one.accept.json: RFC 0064; rejected: the compiler cannot translate an operator on a type other than an integer or `bool` to the core yet
+type-numeric/tuple-past-twelve.reject.json: RFC 0064; rejected for another reason: the compiler cannot translate an operator on a type other than an integer or `...
+type-numeric/tuple-unit.accept.json: RFC 0064; rejected: the compiler cannot translate a runtime associated type in logical code to the core yet
