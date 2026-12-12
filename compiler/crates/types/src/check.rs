@@ -7885,8 +7885,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             for &id in candidates {
                 let head = sigs.impls[id.0 as usize].self_ty;
-                if matches!(self.kind(head), Kind::Tuple(_))
-                    && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
+                // the arity exactly, so an erroneous component cannot pick
+                // another arity's implementation
+                let same_arity = match (self.kind(head), self.kind(actual)) {
+                    (Kind::Tuple(h), Kind::Tuple(a)) => {
+                        self.tys.list(h).len() == self.tys.list(a).len()
+                    }
+                    _ => false,
+                };
+                if same_arity && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
                 {
                     if self.cx.locals {
                         selected.push(id);
