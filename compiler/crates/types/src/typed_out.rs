@@ -2647,7 +2647,11 @@ impl<'a> Emit<'a> {
         let nothing = call(self, t::Macro::nothing_path(&self.run_path()), Vec::new());
         let chosen = self.value(body)?;
         let so_far = read(self);
-        let more = call(self, t::Macro::seq_path(&self.run_path()), vec![so_far, chosen]);
+        let more = call(
+            self,
+            t::Macro::seq_path(&self.run_path()),
+            vec![so_far, chosen],
+        );
         let unit = self.intern(t::Ty::Tuple(Vec::new()));
         let target = self.node_expr(n, ty, t::ExprKind::Local(placed));
         let assign = self.node_expr(
