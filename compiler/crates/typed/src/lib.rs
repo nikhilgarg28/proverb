@@ -759,6 +759,14 @@ pub enum ExprKind {
         label: Option<String>,
     },
     Return(Option<Box<Expr>>),
+    /// `v # (p, ..)` returning `v` (the function body's tail, or the value
+    /// of a `return`): one entry for each of the function's `gives`, in
+    /// order; one written `_` or left unnamed is a hole
+    /// (`fn.contract.return`).
+    Giving {
+        value: Box<Expr>,
+        entries: Vec<Entry>,
+    },
     /// `e?` with the `Try` protocol's members.
     Try {
         value: Box<Expr>,

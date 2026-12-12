@@ -35,6 +35,7 @@ fn-closure/move-closure-captures-borrow.reject.prvb: 1 left out
 fn-closure/move-closure-stored.accept.prvb: 1 left out
 fn-contract/index-by-needs.accept.prvb: core accepts
 fn-contract/perm-ambiguous.reject.prvb: 2 left out
+fn-contract/return-entry-by-name.accept.prvb: 1 left out
 fn-pointer/fn-pointer-result-fact.reject.prvb: 1 left out
 fn-pointer/fn-pointer-table.accept.prvb: 1 left out
 gen-assoc/known-at-the-instance.accept.prvb: core accepts
