@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}<main class="lesson"><small>Developer preview</small><h1>Install Proverb</h1>
+<p>Build the CLI from source with Git, stable Rust and a C toolchain. These commands target a POSIX shell.</p>
+{{code('git clone '+repo+'.git\ncd proverb\ngit checkout '+rev+'\ncd compiler\ncargo build --locked -p proverb-driver\nexport PATH="$PWD/target/debug:$PATH"\ncd ..','Shell')}}
+<p>Check the first program from the <a href="{{root}}tour/">Tour</a>.</p>
+{{code('proverb check website/content/identity.prvb','Shell')}}
+<p>The compiler supports a subset of the specification. On Linux x86-64 the default development backend is Cranelift. For LLVM builds, install the LLVM 19 shared library. See the <a href="cli/">CLI guide</a> for build profiles and other targets.</p></main>{% endblock %}
