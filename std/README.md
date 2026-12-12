@@ -8,7 +8,7 @@ names need no import is the table of `mod.prelude`.
 
 | Module | Holds |
 |---|---|
-| `option`, `result` | `Option` and `Result`, with the methods the specification uses |
+| `option`, `result` | `Option` and `Result`, with Rust's API adapted to proofs: extraction is proved, and there is no `Option<&T>` |
 | `class` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
 | `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
 | `logical` | `Model`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
@@ -18,7 +18,8 @@ names need no import is the table of `mod.prelude`.
 | `prim` | The methods of the integer types, one file per type |
 | `perm` | Checked `Resource` laws, opaque locations, and primitive tokens |
 | `iter` | `Iterator::next` and the owning conversion `Consume::into_iter`, publicly re-exported as `std::IntoIterator` |
-| `mem`, `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
+| `mem` | `replace` and `swap`, as ordinary functions. The memory permissions and primitives are still to be written |
+| `alloc`, `vec`, `boxed`, `text`, `hash`, `fmt` | Nothing yet: a file that says what the module will declare |
 
 `Ptr`, `size_of` and `align_of` in `mem` are declared by
 `mod.std.builtin`. What the other modules will declare waits on the

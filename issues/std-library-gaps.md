@@ -190,3 +190,47 @@ The body of the prelude's `std::ops::unreachable(p: @False) -> !` now compiles
 with callers. An empty proof match checks its subject and supplies a typed
 Core elimination. An unproved call rejects and the proof parameter erases.
 This completes the library definition in item 6.
+
+### 2026-12-08, Option, Result and `std::mem` on the foundations of #109
+
+`Option` and `Result` carry Rust's API adapted to proofs, and `std::mem`
+declares `replace` and `swap` as ordinary functions; their names leave the
+provisional list. `Option::take` and `Option::replace` are written over
+`mem::replace`. The `Try` declarations of RFC 0002 are left out until that
+RFC is accepted. Each line below was observed by compiling and running a
+client program against this `std` with `proverb run` (Cranelift, dev).
+
+Run with their contracts checked:
+
+- `Option`: `is_some`, `is_none`, `unwrap`, `unwrap_or`, `or`, `and`, `xor`,
+  `flatten`, `ok_or`, `get`, `get_mut` through `let r = &mut o.get_mut()`,
+  `take`.
+- `Result`: `is_ok`, `is_err`, `ok`, `err`, `unwrap`, `unwrap_err`,
+  `unwrap_or`, `and`, `or`, `flatten`, `get`; `unwrap` of a linear payload.
+- `mem::swap` and `mem::replace`, for `Copy` and linear values.
+- An `unwrap` of `None`, and a false claim about `unwrap_or`'s result, are
+  rejected.
+
+Rejected, with what stops each:
+
+| Client | Stops at |
+|---|---|
+| `map`, `and_then`, `filter`, `unwrap_or_else` and every other method taking a closure | A closure value is not translated |
+| `==`, `eq`, `clone` | "the declared equivalence of this logical type" and "a runtime associated type in logical code": the law `self == other` over `ModelOf<Self>` is not translated |
+| `zip` | Tuples are not translated |
+| `transpose` | A nested logical match pattern, and a logical match whose result type depends on a payload |
+| `*o.get()` and `o.get_mut() = v` | A dereference of a returned place, and an assignment through one |
+| `insert`; `Option::replace`; two `prove`s after `mem::swap` on `Copy` values | "a runtime body in a typed postcondition" |
+| `prove(a === None)` after `take`; `b.unwrap()` when `b === Some(5)` is known | A fact stated with `===` does not establish a requirement stated with `match` on the same value |
+| `get_or_insert`, `take_if`, `Result::get_mut` | Not written: they need the rows above |
+
+A failed call requirement is reported against the whole calling function
+("cannot establish `fn main() ..`") and not at the call, without the goal
+or the facts in scope.
+
+Elaboration does not hold a `Ptr<T>` value, a `Seq<A>` in a logical
+signature, a source struct with a proof or permission field, a pure
+logical function with a contract over a permission, or a recursive logical
+enum. These stop every program that would use the memory permissions, the
+allocator or a container, so `std::mem`'s permissions, `std::alloc` and
+`std::vec` are not written in this change.

@@ -6,7 +6,30 @@
 // Still to be written here: the primitives of `mem.trusted`, `PointsTo`,
 // `Uninit`, `UninitRange`, `Range`, `Cell`, `init`, `take`, `cell_ref`,
 // `cell_mut`, `range_at`, `range_at_mut`, `range_slice`, `range_slice_mut`,
-// `move_range`, `offset`, `cast`, `with_cell`, `free` and `leak`; the logic
-// functions `as_bytes` and `as_cells`; and `swap` and `replace`. Until then
+// `move_range`, `offset`, `cast`, `with_cell`, `free` and `leak`; and the
+// logic functions `as_bytes` and `as_cells`. Until then
 // the compiler finds these names here with no declaration
 // (`issues/compiler-reads-std.md`).
+
+// -- Exchanging values through `&mut` (`values.element.move`) -----------------
+//
+// Ordinary functions, not trusted: a `&mut` place may be moved out of if it
+// is given a value again before the function returns (`values.open`).
+
+// Puts `value` in `dest` and returns what was there.
+pub fn replace<T: ?Discard>(dest: &mut T, value: T) -> (old: T)
+    gives(@(old === dest), @(final(dest) === value))
+{
+    let old = dest;
+    dest = value;
+    old
+}
+
+// Exchanges the values of two places.
+pub fn swap<T: ?Discard>(a: &mut T, b: &mut T)
+    gives(@(final(a) === b), @(final(b) === a))
+{
+    let x = a;
+    a = b;
+    b = x;
+}
