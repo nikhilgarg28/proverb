@@ -2942,13 +2942,13 @@ fn a_narrowing_cast_is_proved_and_a_widening_one_exact() {
 }
 
 /// A form this stage does not cover is reported at its node: here an index
-/// into a slice, whose length waits on the model of sequences.
+/// into text, whose bytes are reached through library functions.
 #[test]
 fn an_unsupported_form_is_reported_at_its_node() {
     let mut b = B::default();
     let u32 = b.u32();
     let usize = b.ty(t::Ty::Int(t::IntTy::Usize));
-    let slice = b.ty(t::Ty::Slice(u32));
+    let slice = b.ty(t::Ty::Str);
     let s = b.local("s", slice);
     let i = b.local("i", usize);
     let base = Box::new(b.place(s));
@@ -2981,7 +2981,7 @@ fn an_unsupported_form_is_reported_at_its_node() {
     assert_eq!(err.node, node);
     assert_eq!(
         err.to_string(),
-        "an index into a slice is not supported yet"
+        "an index into this type is not supported yet"
     );
 }
 

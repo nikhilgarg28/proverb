@@ -415,16 +415,16 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       OperandsOk K D S os Ts ts S1 → RValOk S (.tuple os) (.tuple Ts) (K.tuple (.tuple Ts) ts) S1
   | array {S S1 U os Ts ts} :
       OperandsOk K D S os Ts ts S1 → (∀ T ∈ Ts, K.convTy S.logic [] T U) →
-      RValOk S (.array U os) (.array U (.lit os.length)) (K.array ts) S1
+      RValOk S (.array U os) (.array U (.lit os.length)) (K.array U ts) S1
   /-- `[o; n]`: more than one copy needs a `Copy` operand, and no copy at
   all would lose a value that is not. -/
   | repeated {S S1 o T t n} :
       OperandOk K D S o T t S1 → (D.copy T ∨ n = 1) →
-      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated t n) S1
+      RValOk S (.repeated o n) (.array T (.lit n)) (K.repeated T t n) S1
   /-- `core.check.len`. -/
   | len {S p rp T t} :
       PlaceOk K D S p rp T (.whole t) → T.unsized = true → S.canRead K rp →
-      RValOk S (.len p) (.int D.usize false true) (K.len t) S
+      RValOk S (.len p) (.int D.usize false true) (K.len T t) S
   /-- `core.any.construct`, `core.any.witness`: the operand has the body's
   type at the witnesses; each type witness meets its binder's bounds (an
   opened name only by the traits of the bound it was opened with and their
