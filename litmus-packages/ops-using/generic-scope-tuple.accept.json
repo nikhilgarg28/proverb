@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
     "app/src/lib.prvb": "use std::lifetime::{Lending, Scope};\n\nfn inside<S: Scope>(s: &S) {\n    using s { }\n}\n\npub fn ok(t: &(Lending<Vec<u32>>, Lending<Vec<u32>>)) {\n    inside(t);\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0030 `using` block grammar is not implemented; this is paper source."
   }
 }

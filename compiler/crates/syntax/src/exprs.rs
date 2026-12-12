@@ -923,19 +923,30 @@ impl P<'_> {
         // `=` and a top-level `as` end the head (`ops.using.as`)
         let before = (self.no_struct, self.no_cast);
         (self.no_struct, self.no_cast) = (true, true);
+        let named = self.tok(0).start;
         self.expr_bp(3);
         if self.at(Eq) {
+            // The old statement `using s = scope;`: suggest the block with
+            // the same scope and name (`ops.using.as`).
+            let name = Span::new(named, self.prev_end());
+            let eq = self.tok(0).span();
+            self.bump();
+            let scope = self.tok(0).start;
+            self.expr();
+            let scope = Span::new(scope, self.prev_end());
             self.report(|p| {
                 Diagnostic::new(
                     codes::EXPECTED,
                     "a `using` names what it enters with `as`, after the scope",
-                    p.tok(0).span(),
+                    eq,
                     "not `=`",
                 )
-                .help("write `using scope as pattern { .. }`")
+                .help(format!(
+                    "write `using {} as {} {{ .. }}`",
+                    p.text_at(scope),
+                    p.text_at(name)
+                ))
             });
-            self.bump();
-            self.expr();
         } else if self.eat(As) {
             self.pat();
         }

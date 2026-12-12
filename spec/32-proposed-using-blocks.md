@@ -93,7 +93,7 @@ components' enters and exits directly, which this rule makes equivalent.
 `ops.using.only` is unchanged: `enter` and `exit` of `Scope` are called
 only by `using`.
 
-`ops.using.token` becomes:
+`ops.using.deed` becomes:
 
 > The permission `enter` gives is an ordinary permission in the block's
 > context and may be lent to calls. Every inserted `exit` consumes it. A

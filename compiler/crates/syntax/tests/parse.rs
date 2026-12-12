@@ -525,6 +525,22 @@ fn using_has_a_body_and_binds_with_as() {
     }
 }
 
+/// `ops.using.as`: the old statement's help writes the block with the
+/// statement's own scope and name.
+#[test]
+fn using_with_equals_suggests_the_block_it_means() {
+    let text = "fn f() { using s = text.lend(); }";
+    let parsed = parse(text);
+    let d = parsed.diags.first().expect("a diagnostic");
+    assert!(
+        d.help
+            .iter()
+            .any(|h| h.text == "write `using text.lend() as s { .. }`"),
+        "{:?}",
+        d.help
+    );
+}
+
 #[test]
 fn proof_bang_takes_a_proposition_and_an_optional_witness() {
     let text = "fn f(n: u32) { let h = prove!(n === n); prove!(n === n) by h; }";
