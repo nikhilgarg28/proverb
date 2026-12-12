@@ -1,7 +1,8 @@
 {
-  "question": "Is a function that reaches `concat` rejected when run-time code uses it as a value?",
+  "question": "Is a function that computes a `Name` rejected when run-time code uses it as a value?",
   "spec": [
-    "macro.fn.code"
+    "macro.fn",
+    "macro.value.name"
   ],
   "rfc": "0016",
   "entry": "app",
@@ -10,6 +11,6 @@
     "contains": "runs only at compile time"
   },
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nfn with(name: Static<str>) -> Static<str> { concat(\"with_\", name) }\n\nfn main() { let p: fn(Static<str>) -> Static<str> = with; }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, Name, concat};\nfn with(name: Name) -> Name { concat(\"with_\", name) }\n\nfn main() { let p: fn(Name) -> Name = with; }\n"
   }
 }

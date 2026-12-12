@@ -54,6 +54,7 @@ value. What changed (decisions Q1 to Q6 and B3, B5 to B10 in the issue):
 | Parameters that are not code (B6) | RFC 0058 const parameters: any constant expression of a `Literal + Structural` type (`macro.use.params`) |
 | What a splice places (B7) | Any `Literal` value, as the literal that builds it; the two sides of a template do not mix (`macro.template.splice`) |
 | Type parameters in macro code (B8) | Opaque: passed and placed, never computed with (`macro.fn.code`) |
+| Computed names | `concat` gives a `Name`, a code type; placed as an expression it is a string literal (owner, 2026-12-12) |
 | How often a macro runs (B9) | Once per macro, constant arguments and subject's shape in a package; a one-template macro never runs |
 | Macro code using a macro that runs (B10) | Refused for now (`macro.fn.tier`) |
 
@@ -79,7 +80,7 @@ not on main: expression macros that are one template, the evaluator,
 macro code that runs, and declaring macros placed into the package
 (Evidence). The forms the 12-12 revision added (fillers, per-field
 `require`, helpers as plain functions, const parameters) are not built.
-The 194 package cases are paper source: they are not parsed and have not
+The 195 package cases are paper source: they are not parsed and have not
 been run.
 
 ## Motivation
@@ -155,10 +156,11 @@ The first version of this draft made every helper that touched code a
 (2026-12-12, Q3) so that macros are written as the rest of the language
 is: the signature says what a function can be used for, as it does for
 `logic fn` and `const` parameters, and one keyword is left for the one
-thing that is new, a use. `concat` is the one supplied operation whose
-signature mentions no code type; it is supplied only at compile time,
-so a function that reaches it may not be called at run time
-(`macro.fn.code`).
+thing that is new, a use. `concat`, which joins text, is the one supplied operation whose
+signature would otherwise mention no code type, so it computes a `Name`,
+a code type (`macro.value.name`): signatures alone decide what runs only
+at compile time (owner, 2026-12-12). A `Name` placed where an expression
+goes is a string literal.
 
 ### Three ways to use one
 
@@ -505,8 +507,8 @@ value and compare two of them with the answer `==` would give, and its
 argument is any constant expression of that type, evaluated by the
 shared rules (2026-12-12, B6). Options and attribute values follow the
 same rule. A splice places such a value as the literal that builds it
-(B7). Text is `Static<str>`. A macro computes a name with
-`std::macros::concat`.
+(B7). Text a macro computes is a `Name` (`macro.value.name`), built with
+`std::macros::concat`; a string literal where a `Name` is expected is one.
 
 ```
 #[derive(Model, PartialEq, Eq, Literal, Structural)]
@@ -594,12 +596,13 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 
 | Rule | Examples |
 |---|---|
-| `macro.fn` | `litmus-packages/macros/compile-time-fn-at-run-time.reject.json`, `litmus-packages/macros/composed-error-propagated.reject.json`, `litmus-packages/macros/composed-requirement-unmet.reject.json`, `litmus-packages/macros/fragment-from-helper.accept.json`, `litmus-packages/macros/macro-as-value.reject.json`, `litmus-packages/macros/macro-from-another-package.accept.json`, `litmus-packages/macros/macro-private.reject.json`, `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/template-in-compile-time-fn.accept.json`, `litmus-packages/macros/template-in-run-time-fn.reject.json` |
-| `macro.fn.code` | `litmus-packages/macros/concat-at-run-time.reject.json`, `litmus-packages/macros/concat-fn-as-value.reject.json`, `litmus-packages/macros/helper-call.accept.json`, `litmus-packages/macros/trusted-call.reject.json`, `litmus-packages/macros/type-param-computed.reject.json`, `litmus-packages/macros/type-param-passed.accept.json`, `litmus-packages/macros/type-param-through-generic-helper.reject.json`, `litmus-packages/macros/unbounded.reject.json` |
+| `macro.fn` | `litmus-packages/macros/compile-time-fn-at-run-time.reject.json`, `litmus-packages/macros/composed-error-propagated.reject.json`, `litmus-packages/macros/composed-requirement-unmet.reject.json`, `litmus-packages/macros/concat-at-run-time.reject.json`, `litmus-packages/macros/concat-fn-as-value.reject.json`, `litmus-packages/macros/fragment-from-helper.accept.json`, `litmus-packages/macros/macro-as-value.reject.json`, `litmus-packages/macros/macro-from-another-package.accept.json`, `litmus-packages/macros/macro-private.reject.json`, `litmus-packages/macros/square.accept.json`, `litmus-packages/macros/template-in-compile-time-fn.accept.json`, `litmus-packages/macros/template-in-run-time-fn.reject.json` |
+| `macro.fn.code` | `litmus-packages/macros/helper-call.accept.json`, `litmus-packages/macros/trusted-call.reject.json`, `litmus-packages/macros/type-param-computed.reject.json`, `litmus-packages/macros/type-param-passed.accept.json`, `litmus-packages/macros/type-param-through-generic-helper.reject.json`, `litmus-packages/macros/unbounded.reject.json` |
 | `macro.fn.no-macro` | `litmus-packages/macros/macro-in-function.reject.json`, `litmus-packages/macros/macro-in-template.reject.json`, `litmus-packages/macros/plain-fn-in-template.accept.json` |
 | `macro.fn.tier` | `litmus-packages/macros/declaring-template-uses-macro.reject.json`, `litmus-packages/macros/expression-macro-names-generated.accept.json`, `litmus-packages/macros/expression-template-impl.reject.json`, `litmus-packages/macros/macro-code-uses-running-macro.reject.json`, `litmus-packages/macros/macro-fn-other-result.reject.json`, `litmus-packages/macros/needs-each-other.reject.json`, `litmus-packages/macros/needs-generated-name.reject.json`, `litmus-packages/macros/needs-own-output.reject.json`, `litmus-packages/macros/order-of-items.accept.json`, `litmus-packages/macros/same-package.accept.json` |
 | `macro.value.decl` | `litmus-packages/macros/bind-variant.accept.json`, `litmus-packages/macros/param-mode.accept.json`, `litmus-packages/macros/read-declaration.accept.json`, `litmus-packages/macros/write-declaration.reject.json` |
 | `macro.value.code` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/expr-structure.reject.json`, `litmus-packages/macros/expr-type-read.reject.json`, `litmus-packages/macros/proposition-argument.accept.json`, `litmus-packages/macros/source-compared.accept.json` |
+| `macro.value.name` | `litmus-packages/macros/concat-at-run-time.reject.json`, `litmus-packages/macros/concat-fn-as-value.reject.json`, `litmus-packages/macros/name-as-expression.accept.json` |
 | `macro.value.any` | `litmus-packages/macros/assume-index.reject.json`, `litmus-packages/macros/convert-back.reject.json`, `litmus-packages/macros/forget-index.accept.json` |
 | `macro.value.identity` | `litmus-packages/macros/argument-break.accept.json`, `litmus-packages/macros/argument-names-template-local.reject.json`, `litmus-packages/macros/definition-site-name.accept.json`, `litmus-packages/macros/field-of-other-type.reject.json`, `litmus-packages/macros/local-does-not-capture.accept.json`, `litmus-packages/macros/unshared-name.reject.json` |
 | `macro.value.var` | `litmus-packages/macros/hidden-var.reject.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/unshared-name.reject.json`, `litmus-packages/macros/var-never-declared.reject.json`, `litmus-packages/macros/var-wrong-type.reject.json` |
@@ -609,7 +612,7 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.value.array` | `litmus-packages/macros/array-at-run-time.reject.json`, `litmus-packages/macros/array-operations.accept.json` |
 | `macro.template` | `litmus-packages/macros/fill-plain-for-places-nothing.reject.json`, `litmus-packages/macros/plain-fn-in-template.accept.json`, `litmus-packages/macros/template-as-argument.reject.json`, `litmus-packages/macros/template-category.reject.json`, `litmus-packages/macros/template-in-compile-time-fn.accept.json`, `litmus-packages/macros/template-in-ok.reject.json`, `litmus-packages/macros/template-named-then-ok.accept.json`, `litmus-packages/macros/template-type-renamed.reject.json`, `litmus-packages/macros/template-with-type.accept.json`, `litmus-packages/macros/template-without-type.reject.json` |
 | `macro.template.leave` | `litmus-packages/macros/template-breaks-outward.reject.json`, `litmus-packages/macros/template-own-loop.accept.json`, `litmus-packages/macros/template-returns.reject.json`, `litmus-packages/macros/template-tries.reject.json` |
-| `macro.template.splice` | `litmus-packages/macros/constant-as-literal.accept.json`, `litmus-packages/macros/literal-placed.accept.json`, `litmus-packages/macros/literal-struct-spliced.accept.json`, `litmus-packages/macros/name-not-identifier.reject.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/shorthand-is-identifier-only.accept.json`, `litmus-packages/macros/splice-macro-variable-without-dollar.reject.json`, `litmus-packages/macros/splice-template-variable-with-dollar.reject.json`, `litmus-packages/macros/text-looks-up-member.reject.json`, `litmus-packages/macros/type-as-expression.reject.json` |
+| `macro.template.splice` | `litmus-packages/macros/constant-as-literal.accept.json`, `litmus-packages/macros/literal-placed.accept.json`, `litmus-packages/macros/literal-struct-spliced.accept.json`, `litmus-packages/macros/name-as-expression.accept.json`, `litmus-packages/macros/name-not-identifier.reject.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/shorthand-is-identifier-only.accept.json`, `litmus-packages/macros/splice-macro-variable-without-dollar.reject.json`, `litmus-packages/macros/splice-template-variable-with-dollar.reject.json`, `litmus-packages/macros/text-looks-up-member.reject.json`, `litmus-packages/macros/type-as-expression.reject.json` |
 | `macro.template.fragment` | `litmus-packages/macros/add-on-expr.reject.json`, `litmus-packages/macros/bind-variant.accept.json`, `litmus-packages/macros/builder.accept.json`, `litmus-packages/macros/conditional-member.accept.json`, `litmus-packages/macros/empty-sequence.accept.json`, `litmus-packages/macros/fragment-from-helper.accept.json`, `litmus-packages/macros/sequence-in-wrong-position.reject.json`, `litmus-packages/macros/shared-var.accept.json`, `litmus-packages/macros/skipped-member-absent.reject.json`, `litmus-packages/macros/wrong-sequence.reject.json` |
 | `macro.template.fill` | `litmus-packages/macros/fill-for-in-expression-list.accept.json`, `litmus-packages/macros/fill-for-in-expression.reject.json`, `litmus-packages/macros/fill-for-member-unrequired.reject.json`, `litmus-packages/macros/fill-for-name-after.reject.json`, `litmus-packages/macros/fill-for-required-helper.accept.json`, `litmus-packages/macros/fill-for.accept.json`, `litmus-packages/macros/fill-if-else.accept.json`, `litmus-packages/macros/fill-if-untaken-branch-typed.reject.json`, `litmus-packages/macros/fill-if-without-else-repeated.accept.json`, `litmus-packages/macros/fill-if-without-else.reject.json`, `litmus-packages/macros/fill-match-nonexhaustive-expression.reject.json`, `litmus-packages/macros/fill-match.accept.json`, `litmus-packages/macros/fill-plain-for-places-nothing.reject.json` |
 | `macro.template.opaque` | `litmus-packages/macros/field-moved-without-requirement.accept.json`, `litmus-packages/macros/field-used-twice.reject.json`, `litmus-packages/macros/fill-for-member-unrequired.reject.json`, `litmus-packages/macros/member-without-requirement.reject.json` |
@@ -638,7 +641,7 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 The existing rules this RFC would revise (`gen.derive`, `gen.derive.impl`,
 the three `gen.derive.shape` rules, `types.class.derive.compiler`,
 `logic.forms`, `overview.non-goals`, `builtin.syntax`, `cfg.helpers` and,
-in RFC 0052, `types.static.form`) are listed with their
+in RFC 0058, `const.eval.supplied`) are listed with their
 revisions at the end of chapter 21. `builtin.syntax` today says that
 user definitions in the `!` namespace are rejected and that there is no
 general macro facility; that sentence goes. The accepted record

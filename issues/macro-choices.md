@@ -1242,3 +1242,15 @@ The reviewer read the RFC, chapter 21, this issue and the 187 cases
 - Lows: "where the template is written" wording, `Trait` not passed to
   `require`, "one template" defined, macro and template variables may
   not share a name; four boundary cases added.
+
+### 2026-12-12, the owner on `concat`
+
+Decided (card, 15:20Z): `concat` gives `Name`, a code type, so a
+function's signature alone decides whether it runs only at compile time.
+Written as `macro.value.name`. The author's readings, for the owner to
+confirm: declaration names (`s.name`, `f.name`) are `Name`s; a string
+literal whose expected type is `Name` is one, as an integer literal takes
+its expected type; `Name::of(t)` converts a `Static<str>` (options,
+attribute values, `source`); `Var::new` and `Error::at` take a `Name`; a
+`Name` placed where an expression goes is the string literal of its text.
+The reach rule and the `types.static.form` revision are withdrawn.

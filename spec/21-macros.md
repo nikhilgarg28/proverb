@@ -23,7 +23,7 @@ generated. Its result type is one that a use form takes
 
 The types of `std::macros` that stand for code and declarations (`Expr`,
 `Pat`, `Type`, `Struct`, `Enum`, `Decl`, `Fn`, `Field`, `FieldOf`,
-`Variant`, `Param`, `Generic`, `Impl`, `TraitImpl`, `Var`, `Trait`, `Error`,
+`Variant`, `Param`, `Generic`, `Name`, `Impl`, `TraitImpl`, `Var`, `Trait`, `Error`,
 `ConstArray` and the sequence types of `macro.template.fragment`) are
 *code types*. A code type has no value when the program runs, and code
 that runs when the program runs does not instantiate a type parameter
@@ -65,16 +65,10 @@ it reaches no function without a body except those the compiler supplies
 (`const.eval.supplied`), and holds no permission but `Abort`. A macro may
 write `needs(&Abort)`; an abort while a use is evaluated rejects the use
 (`macro.error`). So macro code performs no input or output, allocates
-nothing and calls no foreign or `trusted` function. `std::macros::concat(a,
-b)`, which gives the text of `a` followed by `b` as a `Static<str>`, is one
-of the supplied operations and is supplied only to compile-time
-evaluation. A function from which `concat` is reached, as
-`const.eval.code` finds what code reaches (calls, uses as a value, and
-the implementations a generic call selects at the types it is used
-with), is compile-time only as well, and code that runs when the program
-runs reaches none: a call of one, or a use of one as a value, from such
-code is rejected where it is written. Its result is in the compiled program only as a template
-places it or a constant is initialized from it. `==` on a value of a `Structural` type is evaluated by
+nothing and calls no foreign or `trusted` function. The operations of `std::macros` on code types, `concat` among them
+(`macro.value.name`), are supplied to compile-time evaluation; their
+signatures mention code types, so the rule of `macro.fn` keeps them out
+of code that runs when the program runs. `==` on a value of a `Structural` type is evaluated by
 comparing the parts; no implementation is run for it.
 
 A type parameter of a macro or of a compile-time-only function is opaque
@@ -91,7 +85,7 @@ where the templates name the parameters.
 Evaluation of one use is bounded at ten million steps, 256 MiB of values
 and 512 nested calls; a use that exceeds a bound is rejected at that use,
 naming the bound. A step is counted as `const.eval.bounds` counts one,
-and also for each scalar a `concat` touches. The bytes of values are eight
+and also for each character a `concat` copies. The bytes of values are eight
 for each scalar the local variables of the calls in progress can hold:
 one for an integer, a `bool`, a `char` or a pointer, two for a slice, the
 sum of the parts for a struct, tuple or array, and the tag plus the
@@ -191,6 +185,25 @@ arguments. `v.bind()` on a variant
 gives a pattern for it, `pat`, and one expression for each field it binds,
 `fields`, each of that field's type.
 
+r[macro.value.name]
+`Name` is text a macro computes: the name of a declaration, field,
+variant, parameter or generic parameter (`s.name`, `f.name`), the
+result of `concat(a, b)`, which is the text of `a` followed by that of
+`b`, and `Name::of(t)` for a `Static<str>` `t`. A string literal whose
+expected type is `Name` is a `Name`. `Name` is a code type, so it has no
+value when the program runs; it is `Literal` and `Structural`, so two
+can be compared with `==`. Placed where a declaration introduces a name
+it is that name and must be an identifier; placed where an expression is
+expected it is the string literal of its text, a `Static<str>`
+(`macro.template.splice`). So a computed name reaches the compiled
+program only as code a template places.
+
+```
+fn with(name: Name) -> Name { concat("with_", name) }                 // accept: compile-time only, by its signature
+fn main() { let n = with("x"); }                                      // reject: macro.fn (a compile-time-only function called at run time)
+macro fn label<S>(s: Struct<S>) -> Impl<S> { `impl S { fn label() -> Static<str> { $(concat(s.name, "!")) } }` }   // accept: placed as a string literal
+```
+
 r[macro.value.code]
 `Expr<T>` is an expression of type `T`, `Pat<T>` a pattern for values of
 type `T`, and `Type<T>` the type `T`. A proposition is an `Expr<Prop>`. A
@@ -235,7 +248,7 @@ checks.
 r[macro.value.var]
 `Var<T>` is a variable a macro creates for its templates, of type `T`.
 `Var::new(n)` creates one that only the macro's templates can refer to;
-`n` is its name in messages and in printed expansions. `Var::receiver()`
+`n`, a `Name`, is its name in messages and in printed expansions. `Var::receiver()`
 creates the receiver of a method. Placed in a binding position, a variable
 is declared there, with its type; placed elsewhere, it refers to that
 declaration. A `Var<Any>` takes its type from the position that declares
@@ -318,10 +331,10 @@ encloses the use (`macro.value.identity`).
 r[macro.template.splice]
 `$( e )` in a template evaluates the macro code `e` when the macro runs
 and places its value there. `$x`, where `x` is an identifier, abbreviates
-`$(x)`; anything longer is written with parentheses. A `Static<str>`
+`$(x)`; anything longer is written with parentheses. A `Name`
 placed where a declaration introduces a name (of an item, a field, a
 variant or a method) is that name, and must be an identifier. Text
-introduces a name and never looks one up: a `Static<str>` placed where a
+introduces a name and never looks one up: a `Name` placed where a
 name is used, as a member after a dot, a type, a path, a callee, or a
 field of a struct expression or pattern, is rejected where the template
 is written. A value of a `Literal` type placed where an expression is
@@ -711,7 +724,7 @@ bounds of the implementation the value it gives is placed in.
 r[macro.error]
 A macro's ordinary code is typed as any function's is. A macro that can
 report an error declares the result `Result<T, Error>`, returns `Ok` or
-`Err` on every path, and may use `?`. `Error::at(v, m)` is an error with
+`Err` on every path, and may use `?`. `Error::at(v, m)`, `m` a `Name`, is an error with
 the message `m` about the value `v`, which is the subject, a part of it,
 an attribute or an argument. A use whose macro returns `Err` is rejected;
 the compiler reports the error at `v`'s place in the program with `m`, the
@@ -744,8 +757,7 @@ evaluated. The item whose macro generated the name is rejected.
 | `logic.forms` | The sentence "Proverb has no macros" is removed |
 | `overview.non-goals` | Macros leave the list |
 | `builtin.syntax` | "User definitions in this bang namespace are rejected" and "No general macro facility is provided" become: `name!(..)` is a built-in form of chapter 20 or a use of a macro (`macro.use.call`). A macro may not be given the name of a built-in form |
-| `types.static.form` (RFC 0052, proposed) | Gains one way to form a `Static<str>`: the result of `std::macros::concat`, which is evaluated only when the program is compiled (`macro.fn`) |
-| `const.eval.supplied` (RFC 0058, proposed) | Gains `std::macros::concat` and the operations of `std::macros` on code types, supplied only to the evaluation of macro code and constants (`macro.fn.code`) |
+| `const.eval.supplied` (RFC 0058, proposed) | Gains the operations of `std::macros` on code types, `concat` among them, supplied only to compile-time evaluation (`macro.fn.code`) |
 | `cfg.helpers`, and the attribute set of RFC 0028 | `#[cfg_attr(p, a)]` keeps its name and meaning. The closed set of attributes gains `derive` entries that name macros, `wrap` and `attr`, and keeps `model` |
 
 The accepted design record `design/derivation.md` ("Proverb has no
