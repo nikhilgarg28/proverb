@@ -767,12 +767,6 @@ impl Bound {
     }
 }
 
-impl std::fmt::Display for Bound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&print::bound(self))
-    }
-}
-
 impl From<&str> for Bound {
     fn from(t: &str) -> Bound {
         Bound::new(t)
@@ -1345,10 +1339,10 @@ pub type Fills = Vec<(String, Vec<(u32, Tm)>)>;
 impl Fixture {
     /// The fixture's program after `prelude`, with what its fill resolves
     /// written in: the program a later stage receives.
-    pub fn whole(self, prelude: &Program) -> Program {
+    pub fn whole(self, st: &mut proverb_store::terms::Store, prelude: &Program) -> Program {
         let p = self.program.after(prelude);
         match &self.fills {
-            Some(fs) => p.filled(fs),
+            Some(fs) => p.filled(st, fs),
             None => p,
         }
     }
@@ -1495,6 +1489,7 @@ pub mod lower;
 pub mod mentions;
 pub mod print;
 pub mod terms;
+pub mod tree;
 
 #[cfg(test)]
 mod tests;

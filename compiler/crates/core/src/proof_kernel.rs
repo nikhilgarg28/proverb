@@ -1566,6 +1566,12 @@ impl CheckedLogicEnv {
     ///
     /// # Panics
     /// When an admitted declaration's terms are not in the store worked in.
+    /// The store the environment works in: during [`Self::with_store`],
+    /// the caller's.
+    pub fn store(&self) -> &Store {
+        &self.kernel.store
+    }
+
     pub fn with_store<R>(&mut self, st: &mut Store, f: impl FnOnce(&mut Self) -> R) -> R {
         if self.kernel.lineage.is_empty() {
             // what was made so far was made in the environment's own store

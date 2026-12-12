@@ -153,7 +153,11 @@ impl Content {
     /// The content with each whole component replaced by `name(p)`, where
     /// `p` is the component's path of field names from the place
     /// (`core.check.join`).
-    pub fn rename_leaves(&self, name: &dyn Fn(&[String]) -> Tm, path: &mut Vec<String>) -> Content {
+    pub fn rename_leaves(
+        &self,
+        name: &mut dyn FnMut(&[String]) -> Tm,
+        path: &mut Vec<String>,
+    ) -> Content {
         match self {
             Content::Whole(_) => Content::Whole(name(path)),
             Content::Opened(fs, ob) => Content::Opened(
