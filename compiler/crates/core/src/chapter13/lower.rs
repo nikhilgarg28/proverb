@@ -14,6 +14,7 @@
 use super::kernel::{lower, var_index};
 use super::terms::{Terms, TmId, View};
 use super::{LogicalTy, Shape};
+use crate::layered::LayeredVec;
 use crate::proof_kernel::Inductive;
 use crate::proof_kernel::stored;
 use proverb_store::fx::FxMap;
@@ -23,7 +24,7 @@ use proverb_store::terms::{Id, Store};
 /// types, the logical context, and the names of the binders the term is
 /// under, outermost first.
 pub struct Scope<'a> {
-    pub inds: &'a [Inductive],
+    pub inds: &'a LayeredVec<Inductive>,
     pub l: &'a [(String, LogicalTy)],
     pub names: &'a [String],
 }
@@ -134,11 +135,11 @@ mod tests {
             });
             let names = names.into_inner();
             let scope = Scope {
-                inds: &[],
+                inds: &LayeredVec::new(),
                 l: &[],
                 names: &names,
             };
-            let want = lower(&st, &[], &[], &names, &[], id);
+            let want = lower(&st, &LayeredVec::new(), &[], &names, &[], id);
             let have = lower_id(&mut st, &scope, id);
             match (want, have) {
                 (Ok(w), Ok(h)) => {
