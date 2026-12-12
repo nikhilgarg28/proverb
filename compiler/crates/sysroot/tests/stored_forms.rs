@@ -25,13 +25,16 @@ fn bounds_read_back_with_any_fields_present() {
     for (args, indices) in [
         (vec![], vec![]),
         (vec![u32_ty.clone()], vec![]),
-        (vec![], vec![key.clone()]),
+        (vec![], vec![key]),
         (vec![u32_ty], vec![key]),
     ] {
-        round_trip(st, &c::Bound {
-            r#trait: "T".into(),
-            args,
-            indices,
-        });
+        round_trip(
+            st,
+            &c::Bound {
+                r#trait: "T".into(),
+                args,
+                indices,
+            },
+        );
     }
 }

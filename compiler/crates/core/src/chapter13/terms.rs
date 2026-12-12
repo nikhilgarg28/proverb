@@ -790,48 +790,87 @@ pub fn map_children<E>(
     f: &mut dyn FnMut(&mut Store, TmId, bool) -> Result<TmId, E>,
 ) -> Result<TmId, E> {
     let v = st.tm_view(t);
-    let all = |st: &mut Store, ts: Tms, f: &mut dyn FnMut(&mut Store, TmId, bool) -> Result<TmId, E>| {
-        let items = st.tms_items(ts);
-        let mut out = Vec::with_capacity(items.len());
-        for x in items {
-            out.push(f(st, x, false)?);
-        }
-        Ok::<_, E>(st.tms(&out))
-    };
+    let all =
+        |st: &mut Store, ts: Tms, f: &mut dyn FnMut(&mut Store, TmId, bool) -> Result<TmId, E>| {
+            let items = st.tms_items(ts);
+            let mut out = Vec::with_capacity(items.len());
+            for x in items {
+                out.push(f(st, x, false)?);
+            }
+            Ok::<_, E>(st.tms(&out))
+        };
     let w = match v {
         View::App { f: g, a } => {
             let g = f(st, g, false)?;
-            View::App { f: g, a: f(st, a, false)? }
+            View::App {
+                f: g,
+                a: f(st, a, false)?,
+            }
         }
         View::Lam { domain, body } => {
             let domain = f(st, domain, false)?;
-            View::Lam { domain, body: f(st, body, true)? }
+            View::Lam {
+                domain,
+                body: f(st, body, true)?,
+            }
         }
         View::Pi { domain, body } => {
             let domain = f(st, domain, false)?;
-            View::Pi { domain, body: f(st, body, true)? }
+            View::Pi {
+                domain,
+                body: f(st, body, true)?,
+            }
         }
         View::LetE { ty, value, body } => {
             let ty = f(st, ty, false)?;
             let value = f(st, value, false)?;
-            View::LetE { ty, value, body: f(st, body, true)? }
+            View::LetE {
+                ty,
+                value,
+                body: f(st, body, true)?,
+            }
         }
-        View::Field { t, f: n } => View::Field { t: f(st, t, false)?, f: n },
+        View::Field { t, f: n } => View::Field {
+            t: f(st, t, false)?,
+            f: n,
+        },
         View::SetField { t, f: n, v } => {
             let t = f(st, t, false)?;
-            View::SetField { t, f: n, v: f(st, v, false)? }
+            View::SetField {
+                t,
+                f: n,
+                v: f(st, v, false)?,
+            }
         }
-        View::Record { s, values } => View::Record { s, values: all(st, values, f)? },
-        View::Variant { s, v, values } => View::Variant { s, v, values: all(st, values, f)? },
-        View::IsBool { t, value } => View::IsBool { t: f(st, t, false)?, value },
+        View::Record { s, values } => View::Record {
+            s,
+            values: all(st, values, f)?,
+        },
+        View::Variant { s, v, values } => View::Variant {
+            s,
+            v,
+            values: all(st, values, f)?,
+        },
+        View::IsBool { t, value } => View::IsBool {
+            t: f(st, t, false)?,
+            value,
+        },
         View::Cases { s, t, r, arms } => {
             let t = f(st, t, false)?;
             let r = f(st, r, false)?;
-            View::Cases { s, t, r, arms: all(st, arms, f)? }
+            View::Cases {
+                s,
+                t,
+                r,
+                arms: all(st, arms, f)?,
+            }
         }
         View::Model { t, r } => {
             let t = f(st, t, false)?;
-            View::Model { t, r: f(st, r, false)? }
+            View::Model {
+                t,
+                r: f(st, r, false)?,
+            }
         }
         _ => return Ok(t),
     };
@@ -852,8 +891,9 @@ pub fn map_free(
     if let View::Bound { i } = st.tm_view(t) {
         return f(st, i - d, d);
     }
-    let r: Result<TmId, std::convert::Infallible> =
-        map_children(st, t, &mut |st, c, under| Ok(map_free(st, c, d + u32::from(under), f)));
+    let r: Result<TmId, std::convert::Infallible> = map_children(st, t, &mut |st, c, under| {
+        Ok(map_free(st, c, d + u32::from(under), f))
+    });
     match r {
         Ok(t) => t,
     }
@@ -1022,10 +1062,6 @@ mod tests {
         }
         out
     }
-
-    /// The tree walks the store's are checked against: the substitution,
-    /// filling and hole listing the checker used on trees before terms
-    /// were put in the store.
 
     /// `t` with each variable made a hole or a capture, by its name's
     /// length: what filling then replaces.

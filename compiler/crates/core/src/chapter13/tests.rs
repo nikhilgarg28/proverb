@@ -1,6 +1,6 @@
 use super::terms;
-use proverb_store::terms::Store;
 use super::{Fixture, Program};
+use proverb_store::terms::Store;
 use std::path::PathBuf;
 
 /// `json` read with its terms interned in `st`.
@@ -54,12 +54,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         let mut st = super::new_store();
         let fixture: Fixture = terms::with_store(&mut st, || serde_json::from_value(json.clone()))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert_eq!(
-            to_json(&mut st, &fixture),
-            json,
-            "{}",
-            path.display()
-        );
+        assert_eq!(to_json(&mut st, &fixture), json, "{}", path.display());
         let kind = if fixture.accept { "accept" } else { "reject" };
         assert!(path.to_string_lossy().ends_with(&format!(".{kind}.json")));
         assert_eq!(
@@ -264,7 +259,8 @@ fn an_exact_result_snapshot_checks() {
                 op,
                 mode: OpMode::Proved,
             };
-            let v = prim_value(&mut st, None, i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
+            let v =
+                prim_value(&mut st, None, i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
             assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "width {w}");
         }
     }
@@ -288,7 +284,10 @@ fn a_wrapping_result_snapshot_checks() {
             size: false,
         };
         let snap = k.snap(&mut st, &t);
-        let l = vec![("x".to_string(), snap.clone()), ("y".to_string(), snap.clone())];
+        let l = vec![
+            ("x".to_string(), snap.clone()),
+            ("y".to_string(), snap.clone()),
+        ];
         for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul] {
             let i = Intrinsic::Arith {
                 op,
@@ -396,9 +395,15 @@ fn enum_cases_reduce_on_a_variant() {
     let eq = |a: Tm, b: Tm| app(app(app(con("Eq", &[1]), nat.clone()), a), b);
     let refl = |a: Tm| app(app(con("Eq.refl", &[1]), nat.clone()), a);
     let some = cases(variant("Some", vec![num("5")]));
-    assert_eq!(check(&k, &mut st, &[], &refl(num("6")), &eq(some, num("6"))), Ok(()));
+    assert_eq!(
+        check(&k, &mut st, &[], &refl(num("6")), &eq(some, num("6"))),
+        Ok(())
+    );
     let none = cases(variant("None", vec![]));
-    assert_eq!(check(&k, &mut st, &[], &refl(num("0")), &eq(none, num("0"))), Ok(()));
+    assert_eq!(
+        check(&k, &mut st, &[], &refl(num("0")), &eq(none, num("0"))),
+        Ok(())
+    );
     let wrong = cases(variant("Some", vec![num("5")]));
     assert!(check(&k, &mut st, &[], &refl(num("5")), &eq(wrong, num("5"))).is_err());
     let l = vec![("o".to_string(), snap(&mut st, &shape))];

@@ -1974,13 +1974,7 @@ fn a_needs_proposition_is_a_core_term_over_the_parameters() {
     use c::tree as k;
     let p = checks(&[below()]);
     let sig = &p.fns.iter().find(|f| f.0 == "app::below").unwrap().1;
-    assert_eq!(
-        sig.generic,
-        vec![(
-            "n".to_string(),
-            lt(k::c("Nat", &[]))
-        )]
-    );
+    assert_eq!(sig.generic, vec![("n".to_string(), lt(k::c("Nat", &[])))]);
     let x = k::int_model(32, false, "x");
     let expected = k::and_prop(
         k::nat_le(c::TmTree::Var { x: "n".into() }, x.clone()),
@@ -2450,7 +2444,10 @@ fn a_prove_in_a_body_is_a_fact_found_in_scope() {
     assert_eq!(value, &id(&c::TmTree::Var { x: "h".into() }));
     assert_eq!(
         ty,
-        &lt(c::tree::nat_lt(c::tree::int_model(32, false, "x"), c::tree::nat(100)))
+        &lt(c::tree::nat_lt(
+            c::tree::int_model(32, false, "x"),
+            c::tree::nat(100)
+        ))
     );
 }
 
@@ -3377,7 +3374,12 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         nats(),
         k::apps(
             k::c("app::Nats.rec", &[1]),
-            [lam(nats(), nat()), k::nat(0), cons, c::TmTree::Bound { i: 0 }],
+            [
+                lam(nats(), nat()),
+                k::nat(0),
+                cons,
+                c::TmTree::Bound { i: 0 },
+            ],
         ),
     );
     assert_eq!(d.value, k::lower_closed(&value).unwrap());
@@ -3571,7 +3573,12 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
         nats(),
         k::apps(
             k::c("app::Nats.rec", &[1]),
-            [lam(nats(), nat()), k::nat(0), cons, c::TmTree::Bound { i: 0 }],
+            [
+                lam(nats(), nat()),
+                k::nat(0),
+                cons,
+                c::TmTree::Bound { i: 0 },
+            ],
         ),
     );
     assert_eq!(d.value, k::lower_closed(&value).unwrap());

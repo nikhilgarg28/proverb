@@ -183,7 +183,14 @@ impl Fuel {
     }
 
     /// `m(ys) < k` from `hy: m(ys) < m(xs)` and `h: m(xs) < k + 1`.
-    fn below(&self, ys: &[String], xs: &[String], k: c::TmTree, hy: c::TmTree, h: c::TmTree) -> c::TmTree {
+    fn below(
+        &self,
+        ys: &[String],
+        xs: &[String],
+        k: c::TmTree,
+        hy: c::TmTree,
+        h: c::TmTree,
+    ) -> c::TmTree {
         apps(
             self::k("Nat.le_trans", &[]),
             [
@@ -825,7 +832,11 @@ impl Cong<'_> {
 
     /// Congruence through an application `head args`, `head` with no
     /// recursive call, argument by argument.
-    fn applied(&mut self, head: &c::TmTree, args: &[c::TmTree]) -> Result<Option<c::TmTree>, Refused> {
+    fn applied(
+        &mut self,
+        head: &c::TmTree,
+        args: &[c::TmTree],
+    ) -> Result<Option<c::TmTree>, Refused> {
         let (mut g1, mut g2) = (head.clone(), head.clone());
         let mut pf: Option<c::TmTree> = None;
         for a in args {
