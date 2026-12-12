@@ -1139,11 +1139,27 @@ pub struct PermRecord {
 /// (`litmus-chapter13/prelude.json`): what every program is checked after
 /// (`Program::after`).
 pub fn prelude() -> &'static Program {
-    static PRELUDE: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+    &prelude_parts().0
+}
+
+/// The prelude with the store its terms are in, read once.
+fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::Store>) {
+    static PRELUDE: std::sync::OnceLock<(Program, std::sync::Arc<proverb_store::terms::Store>)> =
+        std::sync::OnceLock::new();
     PRELUDE.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
-            .expect("the exported prelude reads as a program")
+        let mut st = proverb_store::terms::Store::new();
+        let program = terms::with_store(&mut st, || {
+            serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
+        })
+        .expect("the exported prelude reads as a program");
+        (program, std::sync::Arc::new(st))
     })
+}
+
+/// A store for a program checked after the prelude: the prelude's terms
+/// are its base, so the prelude's ids mean the same in it.
+pub fn new_store() -> proverb_store::terms::Store {
+    proverb_store::terms::Store::over_sealed(prelude_parts().1.clone())
 }
 
 /// A program, without the kernel's own prelude (`Kernel.Exported`).
@@ -1261,17 +1277,20 @@ impl Program {
     /// build checks its own program after it with those definitions taken
     /// as checked (`check::check_program_after`).
     pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
-        let mut env = match kernel::admitted(&self) {
+        let mut env = match kernel::admitted(st, &self) {
             Ok(env) => env,
             Err((_, why)) => return Err(why),
         };
         let mut out = self.without_body_terms(st);
-        for d in &mut out.definitions {
-            if env.is_proposition(&d.r#type)? {
-                d.value = crate::proof_kernel::Term::Sort { level: 0 };
-                d.opaque_body = true;
+        env.with_store(st, |env| {
+            for d in &mut out.definitions {
+                if env.is_proposition(&d.r#type)? {
+                    d.value = crate::proof_kernel::Term::Sort { level: 0 };
+                    d.opaque_body = true;
+                }
             }
-        }
+            Ok::<(), String>(())
+        })?;
         Ok(out)
     }
 
