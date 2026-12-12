@@ -26,8 +26,8 @@ Questions for the RFC that adds them:
    prove, or derive our own.
 3. **Proof cost and compile time.** The proofs are std's, checked once at
    compiler build; users pay nothing.
-4. **Performance.** CORE-MATH's binary64 functions are within a small
-   factor of glibc's; binary32 ones are as fast.
+4. **Performance.** CORE-MATH reports speeds comparable to glibc for
+   many functions; to be measured on our backends before committing.
 5. **Order.** Likely `sqrt`-adjacent first (`cbrt`, `hypot`), then `exp`,
    `ln`, `sin`/`cos`, then `powf`.
 
