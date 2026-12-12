@@ -202,3 +202,12 @@ NaN an operation gives at run time stays open in
 
 The owner decided C11 (a): associated constants of traits are left to a
 later RFC.
+
+### 2026-12-12, RFC 0060 F12
+
+The owner decided RFC 0060's F12 (b): a constant may evaluate every float
+primitive of the core that RFC 0060 lists (`%`, `sqrt`, `mul_add`,
+rounding to integral, the conversions, in addition to C10's set), each
+exact; a NaN result stays a compile error; nothing comes from a C
+library. `const.eval.supplied` was widened to match. There are 104
+cases.

@@ -134,12 +134,15 @@ r[const.eval.supplied]
 The compiler supplies, and evaluates itself, the primitive operations of
 the core on integers, `bool` and `char` (chapter 13), `size_of` and
 `align_of` (`mod.std.builtin`), and `Static<T>::get` (RFC 0052). On `f32`
-and `f64` it supplies `+`, `-`, `*`, `/`, negation, the comparisons, and
-`to_bits` and `from_bits`, with the results `ops.float.exact` and
-`ops.float.bits` give. It supplies no other operation on floats. An
-evaluation in which `+`, `-`, `*` or `/` gives a NaN is a compile error
-at the constant expression, since which NaN that would be at run time is
-not fixed; the error names the operation.
+and `f64` it supplies every primitive operation of the core that RFC 0060
+lists: `+`, `-`, `*`, `/`, `%`, `sqrt`, `mul_add`, negation, the
+comparisons, rounding to an integral value, the conversions between the
+two float types and between floats and integers, and `to_bits` and
+`from_bits`, each with the exact result that RFC 0060 and
+`ops.float.exact` give. An evaluation in which one of them gives a NaN
+is a compile error at the constant expression, since which NaN that
+would be at run time is not fixed; the error names the operation. No
+other operation on floats is supplied, and none comes from a C library.
 
 ```
 const WORD: usize = size_of<usize>();           // accept
@@ -148,6 +151,7 @@ fn half(x: f32) -> f32 { x / 2.0 }
 const Q: f32 = half(3.0);                       // accept: 1.5, the same bits as H
 const INF: f32 = 1.0 / 0.0;                     // accept: positive infinity
 const BELOW: bool = Q < 2.0;                    // accept: true
+const ROOT: f64 = 2.0f64.sqrt();                // accept: correctly rounded
 fn zero_by_zero() -> f32 { let z = 0.0f32; z / z }
 const N: f32 = zero_by_zero();                  // reject: const.eval.supplied (the division gives a NaN)
 ```
@@ -157,7 +161,8 @@ On `f32` and `f64`, the operators `+`, `-`, `*` and `/` give the result
 IEEE 754 defines for binary32 and binary64, rounded to nearest with ties
 to even, whenever that result is not a NaN. Subnormal results are kept,
 an operation is never carried out at a wider precision, and a
-multiplication and an addition are never fused. Negation changes the
+multiplication and an addition written as `a * b + c` are never fused;
+`mul_add` is the one operation that rounds once. Negation changes the
 sign bit and nothing else. A comparison is the one IEEE 754 defines: a
 NaN is unordered, and the two zeros are equal. None of these operations
 aborts or needs a proof. This holds when the program runs, on every

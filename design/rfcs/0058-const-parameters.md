@@ -50,8 +50,8 @@ accepted), 0044 (finding implementations; accepted), 0051 (module specs;
 accepted), 0056 (recorded dependencies; accepted), 0003 (`Abort`; a draft
 on main) and 0016 (macros; proposed). It changes no grammar.
 
-Nothing here is implemented. The 102 package cases are paper source: the
-repository check parses 100 of them, two wait for the parser of RFC 0051,
+Nothing here is implemented. The 104 package cases are paper source: the
+repository check parses 102 of them, two wait for the parser of RFC 0051,
 and nothing has run any of them. The evaluator
 exists on the macros build branch (PR 174) and is compared there with its
 Lean model and the backends; it has never evaluated a constant.
@@ -178,30 +178,31 @@ operations on integers, `bool` and `char`, `size_of` and `align_of`, and
 closed and short on purpose, since each
 entry is code the evaluator and the backends must agree on.
 
-Floats get the narrow form of arithmetic (owner, 2026-12-11, decision
-C10). The compiler evaluates `+`, `-`, `*`, `/`, negation and
-comparisons on `f32` and `f64`, and nothing else on floats. Two things
-make that safe to promise.
+Floats are evaluated exactly. The owner first chose a narrow set
+(2026-12-11, decision C10: `+`, `-`, `*`, `/`, negation and
+comparisons) and then widened it with RFC 0060's decision F12
+(2026-12-12): a constant may use every float primitive of the core that
+RFC 0060 lists, including `%`, `sqrt`, `mul_add`, rounding and the
+conversions. Two things make that safe to promise.
 
-- `ops.float.exact` is new, and is a rule about the running program as
-  much as about the compiler: these operations give exactly the IEEE 754
-  result, with no fused multiply-add and no wider intermediate
-  precision, whenever the result is not a NaN. So the value a constant
+- Every one of those primitives has a single IEEE 754 result when that
+  result is not a NaN, and `ops.float.exact` and RFC 0060 bind the
+  running program to it: no fused multiply-add unless `mul_add` is
+  written, and no wider intermediate precision. So the value a constant
   gets is the value the same code would compute at run time, bit for
-  bit, on every target. This decides part of
-  [floating-point-runtime-semantics](../../issues/floating-point-runtime-semantics.md);
-  which NaN an operation gives stays open there.
+  bit, on every target.
 - An evaluation in which an operation gives a NaN is a compile error
-  (`float-nan.reject`). A NaN's bits are the one thing IEEE 754 does not
-  fix, `to_bits` can observe them, and a proof knows a constant's bits.
-  Rust leaves the same case unspecified and lets a constant and the
-  running program disagree; here the disagreement cannot be written. A
-  NaN made from written bits with `from_bits` is fine: nothing about it
-  is unspecified.
+  (`float-nan.reject`, `float-sqrt-nan.reject`). A NaN's bits are the one
+  thing IEEE 754 does not fix, `to_bits` can observe them, and a proof
+  knows a constant's bits. Rust leaves the same case unspecified and lets
+  a constant and the running program disagree; here the disagreement
+  cannot be written. A NaN made from written bits with `from_bits` is
+  fine: nothing about it is unspecified.
 
-Functions such as square root and the trigonometric ones are not
-supplied. Floats stay opaque in the logic: the rule fixes what is
-computed and gives proofs no law about float arithmetic.
+Functions with no exact IEEE result, such as the trigonometric ones, are
+not supplied, and none comes from a C library (RFC 0060). Floats stay
+opaque in the logic: the rule fixes what is computed and gives proofs no
+law about float arithmetic.
 
 ### What a constant means
 
@@ -574,7 +575,7 @@ is a package case, parsed and never run, except the two of
 | `const.expr` | `litmus-packages/const-eval/abort-held.accept.json`, `litmus-packages/const-eval/call.accept.json`, `litmus-packages/const-eval/closed-in-generic-impl.accept.json`, `litmus-packages/const-eval/control-flow.accept.json`, `litmus-packages/const-eval/handle-from-call.reject.json`, `litmus-packages/const-eval/handle-from-computed-constant.accept.json`, `litmus-packages/const-eval/names-generic-parameter.reject.json`, `litmus-packages/const-eval/names-parameter.reject.json`, `litmus-packages/const-eval/needs-heap.reject.json`, `litmus-packages/const-eval/self-of-generic-impl.reject.json`, `litmus-packages/const-eval/static-handle.accept.json`, `litmus-packages/const-eval/static-initializer.accept.json`, `litmus-packages/const-eval/static-mut-initializer.accept.json`, `litmus-packages/const-eval/static-mut-literal-form.accept.json`, `litmus-packages/const-eval/static-mut-not-literal.reject.json`, `litmus-packages/const-eval/static-read.reject.json`, `litmus-packages/const-params/arithmetic-in-block.reject.json`, `litmus-packages/const-params/arithmetic-in-length.reject.json`, `litmus-packages/const-params/in-constant.reject.json` |
 | `const.eval` | `litmus-packages/const-eval/abort-held.accept.json`, `litmus-packages/const-eval/aborts.reject.json`, `litmus-packages/const-eval/false-assumption.reject.json` |
 | `const.eval.code` | `litmus-packages/const-eval/cross-package.accept.json`, `litmus-packages/const-eval/for-loop.accept.json`, `litmus-packages/const-eval/foreign.reject.json`, `litmus-packages/const-eval/trusted-lemma.accept.json`, `litmus-packages/const-eval/untaken-branch.reject.json` |
-| `const.eval.supplied` | `litmus-packages/const-eval/float-arithmetic.accept.json`, `litmus-packages/const-eval/float-comparison.accept.json`, `litmus-packages/const-eval/float-infinity.accept.json`, `litmus-packages/const-eval/float-literal.accept.json`, `litmus-packages/const-eval/float-moved.accept.json`, `litmus-packages/const-eval/float-nan-from-bits.accept.json`, `litmus-packages/const-eval/float-nan.reject.json`, `litmus-packages/const-eval/size-of.accept.json`, `litmus-packages/const-eval/static-get.accept.json` |
+| `const.eval.supplied` | `litmus-packages/const-eval/float-arithmetic.accept.json`, `litmus-packages/const-eval/float-comparison.accept.json`, `litmus-packages/const-eval/float-infinity.accept.json`, `litmus-packages/const-eval/float-literal.accept.json`, `litmus-packages/const-eval/float-moved.accept.json`, `litmus-packages/const-eval/float-nan-from-bits.accept.json`, `litmus-packages/const-eval/float-nan.reject.json`, `litmus-packages/const-eval/float-sqrt-nan.reject.json`, `litmus-packages/const-eval/float-sqrt.accept.json`, `litmus-packages/const-eval/size-of.accept.json`, `litmus-packages/const-eval/static-get.accept.json` |
 | `const.eval.bounds` | `litmus-packages/const-eval/too-deep.reject.json`, `litmus-packages/const-eval/too-many-steps.reject.json`, `litmus-packages/const-eval/within-bounds.accept.json`, `litmus-packages/const-eval/zero-sized-elements.reject.json` |
 | `const.eval.value` | `litmus-packages/const-eval/as-literal.accept.json`, `litmus-packages/const-eval/contract-not-known.reject.json`, `litmus-packages/const-eval/fact-by-lemma.accept.json`, `litmus-packages/const-eval/float-bits-known.accept.json`, `litmus-packages/const-eval/static-mut-not-literal.reject.json` |
 | `const.eval.order` | `litmus-packages/const-eval/cycle-through-body.reject.json`, `litmus-packages/const-eval/cycle-through-contract.reject.json`, `litmus-packages/const-eval/cycle-through-layout.reject.json`, `litmus-packages/const-eval/cycle-through-static.reject.json`, `litmus-packages/const-eval/cycle-two-constants.reject.json`, `litmus-packages/const-eval/order.accept.json` |
@@ -769,7 +770,7 @@ comparison of the two:
    handle, which it has started.
 6. `std`: the array functions that take a length.
 
-Acceptance of the build: the 102 cases give their verdicts; the
+Acceptance of the build: the 104 cases give their verdicts; the
 declarations stopped at the typed tree for a const parameter compile and
 run under both strategies with equal results; no measured stage regresses
 past the gate without the label.
