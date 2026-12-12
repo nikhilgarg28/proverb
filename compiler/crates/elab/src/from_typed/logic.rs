@@ -4017,7 +4017,7 @@ impl super::Env {
             .filter(|p| self.models.contains_key(p))
             .collect();
         for d in decls {
-            let tys = Types { env: self, d };
+            let tys = Types::new(self, d);
             if let Some(Ok(cs)) = tys.model_ctors() {
                 let path = d.path_of(d.path).to_string();
                 ctors.insert(path.clone(), cs);
@@ -4088,7 +4088,7 @@ impl super::Env {
             let Some(a) = self.models.get(&path) else {
                 continue;
             };
-            let tys = Types { env: self, d };
+            let tys = Types::new(self, d);
             if let Ok(i) = tys.inductive_from(&a.name, &a.params, a.ctors.clone()) {
                 inductives.push((path, i));
             }
