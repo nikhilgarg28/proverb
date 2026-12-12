@@ -9113,9 +9113,9 @@ fn generic_max_uses_checked_comparison_and_reflexivity() {
     for rejected in [
         source.replace("{ b } else { a }", "{ a } else { b }"),
         source.replace("if a { b } else { true }", "if a { true } else { b }"),
-        source.replace("r === true ==> Self::le(a,b)", "r === true ==> Self::le(a,a)"),
-        source.replace("logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a));", "")
-            .replace("    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a)) {\n        rewrite Self::le(a,a) => (a === true ==> a === true) using prove!(Self::le(a,a) === unfold!(Self::le(a,a)));\n        _\n    }\n", ""),
+        source.replace("r === true ==> Self::below(a,b)", "r === true ==> Self::below(a,a)"),
+        source.replace("logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a));", "")
+            .replace("    logic fn refl(a: ModelOf<Self>) -> @(Self::below(a,a)) {\n        rewrite Self::below(a,a) => (a === true ==> a === true) using prove!(Self::below(a,a) === unfold!(Self::below(a,a)));\n        _\n    }\n", ""),
     ] {
         assert_ne!(rejected, source);
         let (core, diagnostics) = elaborate(&rejected);
