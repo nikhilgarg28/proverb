@@ -1941,8 +1941,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }
         if let Some(Def::Item(id)) = def
             && self.reader.item(id).kind == ItemKind::Perm
-            // the item read above is std's or not by its identity
-            && self.reader.unrecorded().world.is_std_item(id, "perm", "Deed")
+            // std's language item `deed` or not, by its identity
+            && self.reader.unrecorded().world.is_lang(id, "deed")
         {
             let args = self.args(n);
             if args.len() != 1
@@ -4094,7 +4094,7 @@ fn function(
                     };
                     let deed = matches!(declaration, Some(Def::Item(id))
                         if reader.item(id).kind == ItemKind::Perm
-                            && reader.unrecorded().world.is_std_item(id, "perm", "Deed"));
+                            && reader.unrecorded().world.is_lang(id, "deed"));
                     returns_named_deed |= logic && deed;
                     let (m, inner) = mode_of(tnode);
                     mode = m;
