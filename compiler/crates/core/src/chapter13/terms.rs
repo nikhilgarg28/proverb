@@ -780,6 +780,125 @@ fn any_var_in(
     found
 }
 
+/// `t` rebuilt from its parts, each part `p` replaced by `f(st, p,
+/// under)`, `under` whether `p` is the body of a binder of `t` (a `Lam`,
+/// `Pi` or `LetE` body). The parts are visited left to right; the first
+/// error stops the walk.
+pub fn map_children<E>(
+    st: &mut Store,
+    t: TmId,
+    f: &mut dyn FnMut(&mut Store, TmId, bool) -> Result<TmId, E>,
+) -> Result<TmId, E> {
+    let v = st.tm_view(t);
+    let all = |st: &mut Store, ts: Tms, f: &mut dyn FnMut(&mut Store, TmId, bool) -> Result<TmId, E>| {
+        let items = st.tms_items(ts);
+        let mut out = Vec::with_capacity(items.len());
+        for x in items {
+            out.push(f(st, x, false)?);
+        }
+        Ok::<_, E>(st.tms(&out))
+    };
+    let w = match v {
+        View::App { f: g, a } => {
+            let g = f(st, g, false)?;
+            View::App { f: g, a: f(st, a, false)? }
+        }
+        View::Lam { domain, body } => {
+            let domain = f(st, domain, false)?;
+            View::Lam { domain, body: f(st, body, true)? }
+        }
+        View::Pi { domain, body } => {
+            let domain = f(st, domain, false)?;
+            View::Pi { domain, body: f(st, body, true)? }
+        }
+        View::LetE { ty, value, body } => {
+            let ty = f(st, ty, false)?;
+            let value = f(st, value, false)?;
+            View::LetE { ty, value, body: f(st, body, true)? }
+        }
+        View::Field { t, f: n } => View::Field { t: f(st, t, false)?, f: n },
+        View::SetField { t, f: n, v } => {
+            let t = f(st, t, false)?;
+            View::SetField { t, f: n, v: f(st, v, false)? }
+        }
+        View::Record { s, values } => View::Record { s, values: all(st, values, f)? },
+        View::Variant { s, v, values } => View::Variant { s, v, values: all(st, values, f)? },
+        View::IsBool { t, value } => View::IsBool { t: f(st, t, false)?, value },
+        View::Cases { s, t, r, arms } => {
+            let t = f(st, t, false)?;
+            let r = f(st, r, false)?;
+            View::Cases { s, t, r, arms: all(st, arms, f)? }
+        }
+        View::Model { t, r } => {
+            let t = f(st, t, false)?;
+            View::Model { t, r: f(st, r, false)? }
+        }
+        _ => return Ok(t),
+    };
+    Ok(if w == v { t } else { st.tm(w) })
+}
+
+/// `t` with each index `i` free at binder depth `d` (`i >= d`) replaced
+/// by `f(i - d, d)`. A part with no index free there is kept as it is.
+pub fn map_free(
+    st: &mut Store,
+    t: TmId,
+    d: u32,
+    f: &mut dyn FnMut(&mut Store, u32, u32) -> TmId,
+) -> TmId {
+    if st.info(t.0).loose() <= d {
+        return t;
+    }
+    if let View::Bound { i } = st.tm_view(t) {
+        return f(st, i - d, d);
+    }
+    let r: Result<TmId, std::convert::Infallible> =
+        map_children(st, t, &mut |st, c, under| Ok(map_free(st, c, d + u32::from(under), f)));
+    match r {
+        Ok(t) => t,
+    }
+}
+
+/// `t` moved under `by` more binders.
+pub fn shift(st: &mut Store, t: TmId, by: u32) -> TmId {
+    if by == 0 {
+        return t;
+    }
+    map_free(st, t, 0, &mut |st, j, d| mk::bound(st, j + by + d))
+}
+
+/// `t`, found under `by` binders, outside them: none where it names one
+/// of them.
+pub fn unshift(st: &mut Store, t: TmId, by: u32) -> Option<TmId> {
+    let mut inner = false;
+    let out = map_free(st, t, 0, &mut |st, j, d| {
+        if j < by {
+            inner = true;
+        }
+        mk::bound(st, j.saturating_sub(by) + d)
+    });
+    (!inner).then_some(out)
+}
+
+/// The body `t` of a binder with its variable replaced by `v`.
+pub fn instantiate(st: &mut Store, t: TmId, v: TmId) -> TmId {
+    map_free(st, t, 0, &mut |st, j, d| match j {
+        0 => shift(st, v, d),
+        j => mk::bound(st, j - 1 + d),
+    })
+}
+
+/// The names of the constants `t` mentions.
+pub fn constants(st: &Store, t: TmId) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    st.visit(t.0, &|_| false, &mut |_, n| {
+        if n.tag == tag::CONSTANT {
+            out.insert(st.name(Sym(n.ops[0])).to_string());
+        }
+    });
+    out
+}
+
 // Reading and writing programs as JSON trees.
 //
 // Programs travel to and from the Lean model, the corpus and tests as
@@ -907,271 +1026,6 @@ mod tests {
     /// The tree walks the store's are checked against: the substitution,
     /// filling and hole listing the checker used on trees before terms
     /// were put in the store.
-    mod reference {
-        use crate::chapter13::kernel::lookup;
-        use crate::chapter13::{ShapeTree as Shape, TmTree as Tm};
-
-        impl Tm {
-            /// Replace variables by terms; binders are indices, so nothing is captured.
-            pub(super) fn subst(&self, s: &[(String, Tm)]) -> Tm {
-                let b = |t: &Tm| Box::new(t.subst(s));
-                match self {
-                    Tm::Var { x } => lookup(s, x.as_str())
-                        .cloned()
-                        .unwrap_or_else(|| self.clone()),
-                    Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
-                    Tm::Lam { domain, body } => Tm::Lam {
-                        domain: b(domain),
-                        body: b(body),
-                    },
-                    Tm::Pi { domain, body } => Tm::Pi {
-                        domain: b(domain),
-                        body: b(body),
-                    },
-                    Tm::LetE { ty, value, body } => Tm::LetE {
-                        ty: b(ty),
-                        value: b(value),
-                        body: b(body),
-                    },
-                    Tm::Field { t, f } => Tm::Field {
-                        t: b(t),
-                        f: f.clone(),
-                    },
-                    Tm::SetField { t, f, v } => Tm::SetField {
-                        t: b(t),
-                        f: f.clone(),
-                        v: b(v),
-                    },
-                    Tm::Record { s: shape, values } => Tm::Record {
-                        s: shape.subst(s),
-                        values: values.iter().map(|v| v.subst(s)).collect(),
-                    },
-                    Tm::Variant {
-                        s: shape,
-                        v,
-                        values,
-                    } => Tm::Variant {
-                        s: shape.subst(s),
-                        v: v.clone(),
-                        values: values.iter().map(|v| v.subst(s)).collect(),
-                    },
-                    Tm::IsBool { t, value } => Tm::IsBool {
-                        t: b(t),
-                        value: *value,
-                    },
-                    Tm::ShapeTy { s: shape } => Tm::ShapeTy { s: shape.subst(s) },
-                    Tm::Cases {
-                        s: shape,
-                        t,
-                        r,
-                        arms,
-                    } => Tm::Cases {
-                        s: shape.subst(s),
-                        t: b(t),
-                        r: b(r),
-                        arms: arms.iter().map(|a| a.subst(s)).collect(),
-                    },
-                    Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
-                    _ => self.clone(),
-                }
-            }
-
-            pub(super) fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
-                match self {
-                    Tm::Var { x } => p(x),
-                    Tm::App { f, a } => f.any_var(p) || a.any_var(p),
-                    Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-                        domain.any_var(p) || body.any_var(p)
-                    }
-                    Tm::LetE { ty, value, body } => ty.any_var(p) || value.any_var(p) || body.any_var(p),
-                    Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.any_var(p),
-                    Tm::SetField { t, v, .. } => t.any_var(p) || v.any_var(p),
-                    Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
-                        s.any_var(p) || values.iter().any(|v| v.any_var(p))
-                    }
-                    Tm::ShapeTy { s } => s.any_var(p),
-                    Tm::Cases { s, t, r, arms } => {
-                        s.any_var(p) || t.any_var(p) || r.any_var(p) || arms.iter().any(|a| a.any_var(p))
-                    }
-                    Tm::Model { t, r } => t.any_var(p) || r.any_var(p),
-                    _ => false,
-                }
-            }
-
-            /// Replace each `hole i` and `now i x` whose `i` has an entry in `fs`
-            /// (`elab.hole`).
-            pub(super) fn fill(&self, fs: &[(u32, Tm)]) -> Tm {
-                let b = |t: &Tm| Box::new(t.fill(fs));
-                let find = |i: &u32| fs.iter().find(|e| e.0 == *i).map(|e| e.1.clone());
-                match self {
-                    Tm::Hole { id } | Tm::Now { id, .. } => find(id).unwrap_or_else(|| self.clone()),
-                    Tm::App { f, a } => Tm::App { f: b(f), a: b(a) },
-                    Tm::Lam { domain, body } => Tm::Lam {
-                        domain: b(domain),
-                        body: b(body),
-                    },
-                    Tm::Pi { domain, body } => Tm::Pi {
-                        domain: b(domain),
-                        body: b(body),
-                    },
-                    Tm::LetE { ty, value, body } => Tm::LetE {
-                        ty: b(ty),
-                        value: b(value),
-                        body: b(body),
-                    },
-                    Tm::Field { t, f } => Tm::Field {
-                        t: b(t),
-                        f: f.clone(),
-                    },
-                    Tm::SetField { t, f, v } => Tm::SetField {
-                        t: b(t),
-                        f: f.clone(),
-                        v: b(v),
-                    },
-                    Tm::Record { s, values } => Tm::Record {
-                        s: s.fill(fs),
-                        values: values.iter().map(|v| v.fill(fs)).collect(),
-                    },
-                    Tm::Variant { s, v, values } => Tm::Variant {
-                        s: s.fill(fs),
-                        v: v.clone(),
-                        values: values.iter().map(|v| v.fill(fs)).collect(),
-                    },
-                    Tm::IsBool { t, value } => Tm::IsBool {
-                        t: b(t),
-                        value: *value,
-                    },
-                    Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
-                    Tm::Cases { s, t, r, arms } => Tm::Cases {
-                        s: s.fill(fs),
-                        t: b(t),
-                        r: b(r),
-                        arms: arms.iter().map(|a| a.fill(fs)).collect(),
-                    },
-                    Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
-                    _ => self.clone(),
-                }
-            }
-
-            /// The holes (`None`) and current values (`Some(x)`) of the term, by
-            /// id, in order.
-            pub(super) fn holes(&self) -> Vec<(u32, Option<String>)> {
-                let mut out = vec![];
-                self.holes_into(&mut out);
-                out
-            }
-
-            fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
-                match self {
-                    Tm::Hole { id } => out.push((*id, None)),
-                    Tm::Now { id, x } => out.push((*id, Some(x.clone()))),
-                    Tm::App { f, a } => {
-                        f.holes_into(out);
-                        a.holes_into(out);
-                    }
-                    Tm::Lam { domain, body } | Tm::Pi { domain, body } => {
-                        domain.holes_into(out);
-                        body.holes_into(out);
-                    }
-                    Tm::LetE { ty, value, body } => {
-                        ty.holes_into(out);
-                        value.holes_into(out);
-                        body.holes_into(out);
-                    }
-                    Tm::Field { t, .. } | Tm::IsBool { t, .. } => t.holes_into(out),
-                    Tm::SetField { t, v, .. } => {
-                        t.holes_into(out);
-                        v.holes_into(out);
-                    }
-                    Tm::Record { s, values } | Tm::Variant { s, values, .. } => {
-                        s.holes_into(out);
-                        values.iter().for_each(|v| v.holes_into(out));
-                    }
-                    Tm::ShapeTy { s } => s.holes_into(out),
-                    Tm::Cases { s, t, r, arms } => {
-                        s.holes_into(out);
-                        t.holes_into(out);
-                        r.holes_into(out);
-                        arms.iter().for_each(|a| a.holes_into(out));
-                    }
-                    Tm::Model { t, r } => {
-                        t.holes_into(out);
-                        r.holes_into(out);
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        impl Shape {
-            fn fill(&self, fs: &[(u32, Tm)]) -> Shape {
-                match self {
-                    Shape::Scalar { r#type } => Shape::Scalar {
-                        r#type: Box::new(r#type.fill(fs)),
-                    },
-                    Shape::Record { name, fields } => Shape::Record {
-                        name: name.clone(),
-                        fields: fields
-                            .iter()
-                            .map(|(f, x)| (f.clone(), x.fill(fs)))
-                            .collect(),
-                    },
-                    Shape::Enum { name, variants } => Shape::Enum {
-                        name: name.clone(),
-                        variants: variants
-                            .iter()
-                            .map(|(f, x)| (f.clone(), x.fill(fs)))
-                            .collect(),
-                    },
-                }
-            }
-
-            fn holes_into(&self, out: &mut Vec<(u32, Option<String>)>) {
-                match self {
-                    Shape::Scalar { r#type } => r#type.holes_into(out),
-                    Shape::Record { fields, .. }
-                    | Shape::Enum {
-                        variants: fields, ..
-                    } => fields.iter().for_each(|(_, x)| x.holes_into(out)),
-                }
-            }
-        }
-
-        impl Shape {
-            pub(super) fn subst(&self, s: &[(String, Tm)]) -> Shape {
-                match self {
-                    Shape::Scalar { r#type } => Shape::Scalar {
-                        r#type: Box::new(r#type.subst(s)),
-                    },
-                    Shape::Record { name, fields } => Shape::Record {
-                        name: name.clone(),
-                        fields: fields
-                            .iter()
-                            .map(|(f, x)| (f.clone(), x.subst(s)))
-                            .collect(),
-                    },
-                    Shape::Enum { name, variants } => Shape::Enum {
-                        name: name.clone(),
-                        variants: variants
-                            .iter()
-                            .map(|(f, x)| (f.clone(), x.subst(s)))
-                            .collect(),
-                    },
-                }
-            }
-
-            fn any_var(&self, p: &dyn Fn(&str) -> bool) -> bool {
-                match self {
-                    Shape::Scalar { r#type } => r#type.any_var(p),
-                    Shape::Record { fields, .. }
-                    | Shape::Enum {
-                        variants: fields, ..
-                    } => fields.iter().any(|(_, x)| x.any_var(p)),
-                }
-            }
-
-        }
-    }
 
     /// `t` with each variable made a hole or a capture, by its name's
     /// length: what filling then replaces.

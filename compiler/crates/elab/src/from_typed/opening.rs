@@ -11,7 +11,7 @@
 //! the same term; when no arm is taken nothing is folded.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::kernel::apps;
+use proverb_core::chapter13::tree::apps;
 
 use super::holes::{instantiate, unshift};
 use super::{Env, LogicalAdt};
@@ -22,12 +22,12 @@ const STEPS: usize = 64;
 /// `value` (a definition `fun xs => body`) applied to `spine`, reduced at
 /// its head, with each instance of `body` in a taken arm written as `f`
 /// applied to its arguments.
-pub(super) fn one_layer(env: &Env, f: &c::Tm, value: &c::Tm, spine: Vec<c::Tm>) -> c::Tm {
+pub(super) fn one_layer(env: &Env, f: &c::TmTree, value: &c::TmTree, spine: Vec<c::TmTree>) -> c::TmTree {
     let mut t = apps(value.clone(), spine);
     let mut taken = false;
     for _ in 0..STEPS {
         t = beta_head(t);
-        if let c::Tm::LetE { value, body, .. } = &t {
+        if let c::TmTree::LetE { value, body, .. } = &t {
             t = instantiate(body, value);
             continue;
         }
@@ -47,16 +47,16 @@ pub(super) fn one_layer(env: &Env, f: &c::Tm, value: &c::Tm, spine: Vec<c::Tm>) 
 }
 
 /// `(fun x => b) a ..` with its head redexes reduced.
-fn beta_head(t: c::Tm) -> c::Tm {
+fn beta_head(t: c::TmTree) -> c::TmTree {
     let mut t = t;
     loop {
-        let c::Tm::App { f, a } = &t else {
+        let c::TmTree::App { f, a } = &t else {
             return t;
         };
         match beta_head((**f).clone()) {
-            c::Tm::Lam { body, .. } => t = instantiate(&body, a),
+            c::TmTree::Lam { body, .. } => t = instantiate(&body, a),
             f => {
-                return c::Tm::App {
+                return c::TmTree::App {
                     f: Box::new(f),
                     a: a.clone(),
                 };
@@ -66,16 +66,16 @@ fn beta_head(t: c::Tm) -> c::Tm {
 }
 
 /// `t` and its arguments, when `t` is a constant applied to them.
-fn spine(t: &c::Tm) -> Option<(&str, &[u32], Vec<&c::Tm>)> {
+fn spine(t: &c::TmTree) -> Option<(&str, &[u32], Vec<&c::TmTree>)> {
     let mut args = vec![];
     let mut f = t;
-    while let c::Tm::App { f: g, a } = f {
+    while let c::TmTree::App { f: g, a } = f {
         args.push(&**a);
         f = g;
     }
     args.reverse();
     match f {
-        c::Tm::Const { name, levels } => Some((name, levels, args)),
+        c::TmTree::Const { name, levels } => Some((name, levels, args)),
         _ => None,
     }
 }
@@ -92,7 +92,7 @@ fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
 /// is the arm of `C` at the fields and the recursor at each recursive
 /// field, then `extra`. `None` unless the major premise is a constructor
 /// value of a type whose recursive fields are the type itself.
-fn iota(env: &Env, t: &c::Tm) -> Option<c::Tm> {
+fn iota(env: &Env, t: &c::TmTree) -> Option<c::TmTree> {
     let (name, levels, args) = spine(t)?;
     let a = adt(env, name.strip_suffix(".rec")?)?;
     let (n, m) = (a.params.len(), a.ctors.len());
@@ -107,7 +107,7 @@ fn iota(env: &Env, t: &c::Tm) -> Option<c::Tm> {
         return None;
     }
     let rec = apps(
-        c::Tm::Const {
+        c::TmTree::Const {
             name: name.to_string(),
             levels: levels.to_vec(),
         },
@@ -126,10 +126,10 @@ fn iota(env: &Env, t: &c::Tm) -> Option<c::Tm> {
 }
 
 /// The leading binders of `value` and its body under them.
-fn binders(value: &c::Tm) -> (u32, &c::Tm) {
+fn binders(value: &c::TmTree) -> (u32, &c::TmTree) {
     let mut n = 0;
     let mut t = value;
-    while let c::Tm::Lam { body, .. } = t {
+    while let c::TmTree::Lam { body, .. } = t {
         n += 1;
         t = body;
     }
@@ -138,7 +138,7 @@ fn binders(value: &c::Tm) -> (u32, &c::Tm) {
 
 /// `t` with each subterm that is `body` at some arguments (`body` under
 /// `arity` binders, the definition's parameters) written as `f` at them.
-fn fold(t: &c::Tm, f: &c::Tm, body: &c::Tm, arity: u32) -> c::Tm {
+fn fold(t: &c::TmTree, f: &c::TmTree, body: &c::TmTree, arity: u32) -> c::TmTree {
     let mut found = vec![None; arity as usize];
     if matches(body, t, arity, 0, &mut found)
         && let Some(xs) = found.into_iter().collect::<Option<Vec<_>>>()
@@ -146,18 +146,18 @@ fn fold(t: &c::Tm, f: &c::Tm, body: &c::Tm, arity: u32) -> c::Tm {
         // `found[i]` is binder `i` counted from the innermost.
         return apps(f.clone(), xs.into_iter().rev());
     }
-    let go = |u: &c::Tm| Box::new(fold(u, f, body, arity));
+    let go = |u: &c::TmTree| Box::new(fold(u, f, body, arity));
     match t {
-        c::Tm::App { f: g, a } => c::Tm::App { f: go(g), a: go(a) },
-        c::Tm::Lam { domain, body: b } => c::Tm::Lam {
+        c::TmTree::App { f: g, a } => c::TmTree::App { f: go(g), a: go(a) },
+        c::TmTree::Lam { domain, body: b } => c::TmTree::Lam {
             domain: go(domain),
             body: go(b),
         },
-        c::Tm::Pi { domain, body: b } => c::Tm::Pi {
+        c::TmTree::Pi { domain, body: b } => c::TmTree::Pi {
             domain: go(domain),
             body: go(b),
         },
-        c::Tm::LetE { ty, value, body: b } => c::Tm::LetE {
+        c::TmTree::LetE { ty, value, body: b } => c::TmTree::LetE {
             ty: go(ty),
             value: go(value),
             body: go(b),
@@ -169,9 +169,9 @@ fn fold(t: &c::Tm, f: &c::Tm, body: &c::Tm, arity: u32) -> c::Tm {
 /// `t` is pattern `p`, both under `e` binders of the pattern's own and
 /// `p` under the `arity` parameters outside them, with `found` the
 /// parameters' values so far, each outside the `e` binders.
-fn matches(p: &c::Tm, t: &c::Tm, arity: u32, e: u32, found: &mut Vec<Option<c::Tm>>) -> bool {
+fn matches(p: &c::TmTree, t: &c::TmTree, arity: u32, e: u32, found: &mut Vec<Option<c::TmTree>>) -> bool {
     match (p, t) {
-        (c::Tm::Bound { i }, _) if *i >= e && *i - e < arity => {
+        (c::TmTree::Bound { i }, _) if *i >= e && *i - e < arity => {
             let Some(v) = unshift(t, e) else {
                 return false;
             };
@@ -185,21 +185,21 @@ fn matches(p: &c::Tm, t: &c::Tm, arity: u32, e: u32, found: &mut Vec<Option<c::T
             }
         }
         // A binder of the pattern's own.
-        (c::Tm::Bound { i }, c::Tm::Bound { i: j }) => *i < e && i == j,
-        (c::Tm::App { f, a }, c::Tm::App { f: g, a: b }) => {
+        (c::TmTree::Bound { i }, c::TmTree::Bound { i: j }) => *i < e && i == j,
+        (c::TmTree::App { f, a }, c::TmTree::App { f: g, a: b }) => {
             matches(f, g, arity, e, found) && matches(a, b, arity, e, found)
         }
-        (c::Tm::Lam { domain: a, body: b }, c::Tm::Lam { domain: x, body: y })
-        | (c::Tm::Pi { domain: a, body: b }, c::Tm::Pi { domain: x, body: y }) => {
+        (c::TmTree::Lam { domain: a, body: b }, c::TmTree::Lam { domain: x, body: y })
+        | (c::TmTree::Pi { domain: a, body: b }, c::TmTree::Pi { domain: x, body: y }) => {
             matches(a, x, arity, e, found) && matches(b, y, arity, e + 1, found)
         }
         (
-            c::Tm::LetE {
+            c::TmTree::LetE {
                 ty: a,
                 value: b,
                 body: c,
             },
-            c::Tm::LetE {
+            c::TmTree::LetE {
                 ty: x,
                 value: y,
                 body: z,
@@ -209,7 +209,7 @@ fn matches(p: &c::Tm, t: &c::Tm, arity: u32, e: u32, found: &mut Vec<Option<c::T
                 && matches(b, y, arity, e, found)
                 && matches(c, z, arity, e + 1, found)
         }
-        (c::Tm::Bound { .. }, _) | (_, c::Tm::Bound { .. }) => false,
+        (c::TmTree::Bound { .. }, _) | (_, c::TmTree::Bound { .. }) => false,
         // Any other form only when it names no binder at all.
         _ => p == t && unshift(p, e + arity).as_ref() == Some(p),
     }

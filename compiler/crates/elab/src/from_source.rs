@@ -4,6 +4,7 @@
 //! start here.
 
 use proverb_core::chapter13 as c;
+use proverb_store::terms::Store;
 use proverb_resolve::Resolved;
 use proverb_types::typed_out;
 
@@ -35,8 +36,11 @@ pub struct Stop {
 /// [`std_declarations`]: each of its declarations has a tree, elaborates
 /// and passes the chapter 13 checker, or is listed by
 /// [`std_coverage`](crate::std_coverage) with why. A build leaves the
-/// listed ones out; a listed declaration's users are listed too.
+/// listed ones out; a listed declaration's users are listed too. The
+/// program's terms are in `st`, a store over the prelude's
+/// ([`c::new_store`]).
 pub fn chapter13_program(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     pointer_width: u32,
@@ -74,8 +78,8 @@ pub fn chapter13_program(
             }
         }
     }
-    let env = Env::of(pointer_width, &decls);
-    elaborate_program_with_origins(&env, &decls).map_err(|e| Stop {
+    let env = Env::of(st, pointer_width, &decls);
+    elaborate_program_with_origins(st, &env, &decls).map_err(|e| Stop {
         stage: "elaboration",
         why: e.to_string(),
         unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
@@ -124,13 +128,15 @@ fn std_trees(
 /// What elaboration knows of the standard library's covered declarations,
 /// built once with the library ([`std_library`]): a build extends it
 /// with its own declarations ([`Env::with`]) instead of building it again.
+/// Its terms are in `st`, the store a build's program shares.
 pub fn std_env(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<Env, String> {
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
-    Ok(Env::of(pointer_width, &std))
+    Ok(Env::of(st, pointer_width, &std))
 }
 
 fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
@@ -148,18 +154,19 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
 /// (`core.syntax.decls`). An error is a rejection that no one declaration
 /// owns, as for [`std_declarations`].
 pub fn std_library(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<c::Program, String> {
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
-    let env = Env::of(pointer_width, &std);
-    let (program, _) = elaborate_program_with_origins(&env, &std)
+    let env = Env::of(st, pointer_width, &std);
+    let (program, _) = elaborate_program_with_origins(st, &env, &std)
         .map_err(|e| format!("the standard library does not elaborate: {e}"))?;
     let program = program.after(c::prelude());
-    let fills = c::check::check_program_with(&program, Some(&crate::from_typed::FactSearch))
+    let fills = c::check::check_program_with(st, &program, Some(&crate::from_typed::FactSearch))
         .map_err(|e| format!("the standard library does not check: {e}"))?;
-    Ok(program.filled(&fills))
+    Ok(program.filled(st, &fills))
 }
 
 /// [`chapter13_program`] against `library`, the standard library as
@@ -168,14 +175,15 @@ pub fn std_library(
 /// follow the library. Check the result with
 /// [`c::check::check_program_after`], naming the library's functions.
 pub fn chapter13_program_after(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     std_env: &Env,
     library: &c::Program,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let own = own_trees(resolved, checked)?;
-    let env = std_env.clone().with(&own);
-    elaborate_program_after(&env, &own, library).map_err(elaboration_stop)
+    let env = std_env.clone().with(st, &own);
+    elaborate_program_after(st, &env, &own, library).map_err(elaboration_stop)
 }
 
 /// Each declaration of the standard library by its kind and canonical
@@ -196,14 +204,15 @@ pub fn std_declarations(
         .filter_map(|(_, _, t)| t.as_ref().ok())
         .cloned()
         .collect();
-    let env = Env::of(pointer_width, &trees);
+    let st = &mut c::new_store();
+    let env = Env::of(st, pointer_width, &trees);
     let mut items = vec![];
     let mut out: Vec<_> = named
         .into_iter()
         .map(|(_, path, tree)| {
             let outcome = match tree {
                 Err(why) => Err(("typed trees", why.what)),
-                Ok(d) => match elaborate(&env, &d) {
+                Ok(d) => match elaborate(st, &env, &d) {
                     Ok(e) => {
                         items.push(e);
                         Ok(d)
@@ -215,7 +224,7 @@ pub fn std_declarations(
         })
         .collect();
     // A logic fn whose proofs the search does not find is not covered.
-    for (name, why) in crate::from_typed::unfilled(&env, items) {
+    for (name, why) in crate::from_typed::unfilled(st, &env, items) {
         if let Some((_, o)) = out.iter_mut().find(|(k, _)| *k == format!("fn {name}")) {
             *o = Err(("elaboration", why));
         }
@@ -243,14 +252,15 @@ fn core_checks_covered(
             .filter_map(|(_, o)| o.as_ref().ok())
             .cloned()
             .collect();
-        let env = Env::of(pointer_width, &trees);
-        let (program, origins) = elaborate_program_with_origins(&env, &trees)
+        let st = &mut c::new_store();
+        let env = Env::of(st, pointer_width, &trees);
+        let (program, origins) = elaborate_program_with_origins(st, &env, &trees)
             .map_err(|e| format!("the covered declarations do not elaborate together: {e}"))?;
         let joined = program.after(c::prelude());
         // Every rejected body in one pass; a rejection outside a body ends
         // the pass at that declaration.
         let rejected =
-            match c::check::check_program_each(&joined, Some(&crate::from_typed::FactSearch)) {
+            match c::check::check_program_each(st, &joined, Some(&crate::from_typed::FactSearch)) {
                 Ok((_, failed)) if failed.is_empty() => return Ok(()),
                 Ok((_, failed)) => failed,
                 Err(e) => vec![e],

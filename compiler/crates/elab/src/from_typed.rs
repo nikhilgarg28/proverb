@@ -23,6 +23,7 @@ use std::fmt;
 use std::mem;
 
 use proverb_core::chapter13 as c;
+use proverb_store::terms::Store;
 use proverb_typed as t;
 
 mod arrays;
@@ -97,7 +98,7 @@ pub struct Env {
     /// (`logic.unfold`).
     pub logic_fns: BTreeMap<String, LogicDef>,
     /// Each logic fn's type, lowered before any body.
-    pub logic_types: BTreeMap<String, c::Tm>,
+    pub logic_types: BTreeMap<String, c::TmTree>,
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: BTreeMap<String, usize>,
@@ -122,12 +123,12 @@ pub struct Env {
     pub impl_members: BTreeMap<String, BTreeMap<String, String>>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
-    pub witnesses: BTreeMap<String, (c::Tm, Vec<c::Tm>)>,
+    pub witnesses: BTreeMap<String, (c::TmTree, Vec<c::TmTree>)>,
     /// Each run-time fn with generic logical parameters and proof
     /// parameters, by its path: those parameters' names and the proof
     /// parameters' propositions over them, from which a call finds the
     /// arguments it leaves out.
-    pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::Tm>)>,
+    pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::TmTree>)>,
     /// Each logic fn's type parameters with their bounds' traits, in
     /// order, by its path: what a call passes before its arguments.
     pub logic_generics: BTreeMap<String, Vec<(String, Vec<String>)>>,
@@ -174,7 +175,7 @@ pub struct Interface {
     /// The trait's associated types, by their own names: the last
     /// parameters.
     pub assocs: Vec<String>,
-    pub members: Vec<(String, c::Tm)>,
+    pub members: Vec<(String, c::TmTree)>,
     /// The members that are laws, whose values are proofs: their fields
     /// are eliminated into `Prop` (`core.check.trait`).
     pub laws: BTreeSet<String>,
@@ -192,9 +193,9 @@ pub struct Interface {
 pub struct Where {
     /// The model of `X` and of `J`'s arguments, over the interface's
     /// parameters.
-    pub at: c::Tm,
+    pub at: c::TmTree,
     pub r#trait: String,
-    pub args: Vec<c::Tm>,
+    pub args: Vec<c::TmTree>,
     /// `J`'s associated types, each the hidden associated type
     /// [`where_assoc`] of the trait.
     pub assocs: Vec<String>,
@@ -217,14 +218,14 @@ pub fn where_assoc(k: usize, n: &str) -> String {
 impl Interface {
     /// The interface as Core's family of types: a function of its
     /// parameters, each in `Type`, to the structure at them.
-    fn family(&self) -> c::Tm {
+    fn family(&self) -> c::TmTree {
         let n = self.params.len() as u32;
-        let whole = c::kernel::apps(
-            c::kernel::c(&self.name, &[]),
-            (0..n).map(|j| c::Tm::Bound { i: n - 1 - j }),
+        let whole = c::tree::apps(
+            c::tree::c(&self.name, &[]),
+            (0..n).map(|j| c::TmTree::Bound { i: n - 1 - j }),
         );
-        (0..n).fold(whole, |body, _| c::Tm::Lam {
-            domain: Box::new(c::Tm::Sort { u: 1 }),
+        (0..n).fold(whole, |body, _| c::TmTree::Lam {
+            domain: Box::new(c::TmTree::Sort { u: 1 }),
             body: Box::new(body),
         })
     }
@@ -244,7 +245,7 @@ pub struct LogicalAdt {
 }
 
 /// A constructor's name and its fields with their types.
-pub type LogicalCtor = (String, Vec<(String, c::Tm)>);
+pub type LogicalCtor = (String, Vec<(String, c::TmTree)>);
 
 /// The trait `Model` (`types.logical.model`). Every type has a model,
 /// its structural one unless it implements `Model`, so a `Model` bound or
@@ -294,9 +295,9 @@ pub fn drop_sig() -> c::FnSig {
 }
 
 impl Env {
-    /// The view of a set of declarations.
-    pub fn of(pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
-        Env::empty(pointer_width).with(decls)
+    /// The view of a set of declarations, its terms in `st`.
+    pub fn of(st: &mut Store, pointer_width: u32, decls: &[t::TypedDecl]) -> Env {
+        Env::empty(pointer_width).with(st, decls)
     }
 
     /// The view of no declarations.
@@ -339,7 +340,9 @@ impl Env {
     /// `decls` (a library's view, extended with a program's own
     /// declarations). Only `decls` are visited, so a program does not
     /// rebuild its library's view.
-    pub fn with(self, decls: &[t::TypedDecl]) -> Env {
+    /// The Core terms the view holds (signatures, declarations) are in
+    /// `st`, the store of the programs elaborated with it.
+    pub fn with(self, st: &mut Store, decls: &[t::TypedDecl]) -> Env {
         let mut env = self;
         for d in decls {
             let path = d.path_of(d.path).to_string();
@@ -572,7 +575,7 @@ impl Env {
                 _ => (false, path.clone()),
             };
             let names = local_names(f);
-            if let Ok(step) = (Types { env: &env, d }).step(f, &names, bound, callee) {
+            if let Ok(step) = (Types { env: &env, d }).step(st, f, &names, bound, callee) {
                 env.steps.insert(path, step);
             }
         }
@@ -587,12 +590,12 @@ impl Env {
                 continue;
             }
             let names = local_names(f);
-            if let Ok((sig, _)) = (Types { env: &env, d }).sig(f, &names) {
+            if let Ok((sig, _)) = (Types { env: &env, d }).sig(st, f, &names) {
                 let props = sig.needs[..proofs]
                     .iter()
                     .map(|q| match &q.ty {
-                        c::LogicalTy::Ty { r#type } => r#type.clone(),
-                        _ => c::Tm::Unrepresented {
+                        c::LogicalTy::Ty { r#type } => c::tree::tree(st, *r#type),
+                        _ => c::TmTree::Unrepresented {
                             what: "a proof parameter's proposition".into(),
                         },
                     })
@@ -635,7 +638,7 @@ impl Env {
         }
         let mut adts = (vec![], vec![]);
         for d in decls {
-            match elaborate(&env, d) {
+            match elaborate(st, &env, d) {
                 Ok(Elaborated::Struct(s)) => adts.0.push(s),
                 Ok(Elaborated::Enum(e)) => adts.1.push(e),
                 _ => {}
@@ -753,8 +756,8 @@ fn logic_fns_in_dependency_order(decls: &[t::TypedDecl]) -> Vec<(&t::TypedDecl, 
 /// holes its value leaves to the search (`elab.hole`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicDef {
-    pub ty: c::Tm,
-    pub value: c::Tm,
+    pub ty: c::TmTree,
+    pub value: c::TmTree,
     pub holes: Vec<holes::Hole>,
     /// A fn with a measure: `value` is its functional, `f.body`
     /// (`logic.fn.total`).
@@ -914,7 +917,7 @@ pub struct PendingSig {
 }
 
 /// Elaborate one declaration.
-pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
+pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     let tys = Types { env, d };
     let name = d.path_of(d.path).to_string();
     let wheres = match &d.kind {
@@ -943,8 +946,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if !f.attrs.trusted || f.body.is_some() {
                 return unsupported(d.node, "a bound rule that is not trusted or has a body");
             }
-            let sig = tys.step_sig(f, &names, true)?;
-            if same_rule(&sig, core).is_err() {
+            let sig = tys.step_sig(st, f, &names, true)?;
+            if same_rule(st, &sig, core).is_err() {
                 return unsupported(d.node, "a rule whose signature is not Core's");
             }
             Ok(Elaborated::Nothing)
@@ -967,26 +970,28 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     },
                 })
                 .collect();
-            let (mut sig, sig_holes) = tys.sig(f, &names)?;
+            let (mut sig, sig_holes) = tys.sig(st, f, &names)?;
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
             let (body, origins, prims) = match &f.body {
                 Some(b) if f.attrs.erased => (
-                    Some(tys.step_body(f, &names, &sig, b)?),
+                    Some(tys.step_body(st, f, &names, &sig, b)?),
                     Origins::default(),
                     BTreeMap::new(),
                 ),
                 Some(b) => {
                     let scope = sig.type_params.clone();
+                    let gives = result_gives(st, &sig);
                     let body = Body::new(
+                        st,
                         tys,
                         f,
                         names,
                         scope,
                         d.node,
                         sig.drop_def,
-                        result_gives(&sig),
+                        gives,
                     )?;
                     let ((s, chain), prims) = body.run(b)?;
                     (Some(s), Origins { chain }, prims)
@@ -1005,7 +1010,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 // what the operation computes (`core.check.prim`), so it
                 // is not taken on trust.
                 None if sig.intrinsic.is_some() && !sig.gives.is_empty() => {
-                    let (body, prims) = intrinsic_body(env.pow_fn.as_deref(), d.node, f, &mut sig)?;
+                    let (body, prims) = intrinsic_body(st, env.pow_fn.as_deref(), d.node, f, &mut sig)?;
                     (Some(body), Origins::default(), prims)
                 }
                 None => (None, Origins::default(), BTreeMap::new()),
@@ -1046,8 +1051,8 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 })));
             }
             let LogicDef { ty, value, .. } = def;
-            let lower = |t: &c::Tm| {
-                c::kernel::lower_closed(t)
+            let lower = |t: &c::TmTree| {
+                c::tree::lower_closed(t)
                     .or_else(|_| unsupported(d.node, "a logic fn the kernel does not represent"))
             };
             let value = lower(&value)?;
@@ -1112,13 +1117,13 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let fields = s
                 .fields
                 .iter()
-                .map(|f| Ok((f.name.clone(), tys.ty(d.node, f.ty)?)))
+                .map(|f| Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?)))
                 .collect::<R<Vec<_>>>()?;
             let model = env.models.get(&name).map(|m| m.name.clone());
             Ok(Elaborated::Struct(c::StructDecl {
                 model,
                 name,
-                type_params: tys.ty_params(d.node, &s.type_params)?,
+                type_params: tys.ty_params(st, d.node, &s.type_params)?,
                 indices: s.indices.iter().map(|i| i.name.clone()).collect(),
                 plain: !s.linear && !s.drops,
                 linear: s.linear,
@@ -1134,7 +1139,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .map(|(v, fs)| {
                     let us = fs
                         .iter()
-                        .map(|f| tys.ty(d.node, f.ty))
+                        .map(|f| tys.ty(st, d.node, f.ty))
                         .collect::<R<Vec<_>>>()?;
                     Ok((v.clone(), us))
                 })
@@ -1143,7 +1148,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             Ok(Elaborated::Enum(c::EnumDecl {
                 model,
                 name,
-                type_params: tys.ty_params(d.node, &e.type_params)?,
+                type_params: tys.ty_params(st, d.node, &e.type_params)?,
                 variants,
                 plain: !e.linear && !e.drops,
                 copy: e.copy,
@@ -1165,9 +1170,9 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                         args: b
                             .args
                             .iter()
-                            .map(|a| tys.ty(d.node, *a))
+                            .map(|a| tys.ty(st, d.node, *a))
                             .collect::<R<_>>()?,
-                        indices: tys.index_tms(d.node, &b.indices)?,
+                        indices: tys.index_ids(st, d.node, &b.indices)?,
                     })
                 })
                 .collect::<R<Vec<_>>>()?;
@@ -1183,6 +1188,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 Some(i) => i.family(),
                 None => trivial_interface(1 + tr.type_params.len() + tr.assocs.len()),
             };
+            let interface = c::tree::id(st, &interface);
             let trait_decl = c::TraitDecl {
                 supers,
                 name,
@@ -1195,7 +1201,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                         Ok((
                             x.name.clone(),
                             c::LogicalTy::Ty {
-                                r#type: tys.logical_type(d.node, x.ty)?,
+                                r#type: c::tree::id(st, &tys.logical_type(d.node, x.ty)?),
                             },
                         ))
                     })
@@ -1247,19 +1253,21 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 (Some(_), Some(w)) => w.clone(),
                 // Elaborated again to report why it does not lower.
                 (Some(iface), None) => tys.witness(d.node, iface, i, tr)?,
-                (None, _) => (c::kernel::c("PUnit.unit", &[1]), vec![]),
+                (None, _) => (c::tree::c("PUnit.unit", &[1]), vec![]),
             };
             // the hidden associated types of the trait's `where` bounds
             // (`gen.trait.where`), each a logical type
             let mut assoc_tys = i
                 .assoc_tys
                 .iter()
-                .map(|(n, t)| Ok((n.clone(), tys.ty(d.node, *t)?)))
+                .map(|(n, t)| Ok((n.clone(), tys.ty(st, d.node, *t)?)))
                 .collect::<R<Vec<_>>>()?;
             if let Some(iface) = env.interfaces.get(path) {
                 for (n, m) in iface.assocs.iter().zip(models) {
                     if !assoc_tys.iter().any(|(a, _)| a == n) {
-                        let ty = c::LogicalTy::Ty { r#type: m };
+                        let ty = c::LogicalTy::Ty {
+                            r#type: c::tree::id(st, &m),
+                        };
                         assoc_tys.push((n.clone(), c::Ty::Logical { ty }));
                     }
                 }
@@ -1268,7 +1276,7 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // declares them (`core.check.trait`). Its logical members are
             // in its witness.
             Ok(Elaborated::Impl(c::Impl {
-                type_params: tys.ty_params(d.node, &i.type_params)?,
+                type_params: tys.ty_params(st, d.node, &i.type_params)?,
                 indices: i
                     .indices
                     .iter()
@@ -1276,19 +1284,19 @@ pub fn elaborate(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                         Ok((
                             x.name.clone(),
                             c::LogicalTy::Ty {
-                                r#type: tys.logical_type(d.node, x.ty)?,
+                                r#type: c::tree::id(st, &tys.logical_type(d.node, x.ty)?),
                             },
                         ))
                     })
                     .collect::<R<_>>()?,
-                trait_indices: tys.index_tms(d.node, &tr.indices)?,
-                ty: tys.ty(d.node, i.self_ty)?,
+                trait_indices: tys.index_ids(st, d.node, &tr.indices)?,
+                ty: tys.ty(st, d.node, i.self_ty)?,
                 r#trait,
-                witness,
+                witness: c::tree::id(st, &witness),
                 args: tr
                     .args
                     .iter()
-                    .map(|t| tys.ty(d.node, *t))
+                    .map(|t| tys.ty(st, d.node, *t))
                     .collect::<R<Vec<_>>>()?,
                 assoc_tys,
                 members: i
@@ -1368,11 +1376,11 @@ fn build_interface(
                 .ok()?;
             if field {
                 let ji = &env.interfaces[&j];
-                let ty = c::kernel::apps(
-                    c::kernel::c(&ji.name, &[]),
+                let ty = c::tree::apps(
+                    c::tree::c(&ji.name, &[]),
                     std::iter::once(at.clone())
                         .chain(args.iter().cloned())
-                        .chain(js.iter().map(|n| c::Tm::Var {
+                        .chain(js.iter().map(|n| c::TmTree::Var {
                             x: model(&where_assoc(k, n)),
                         })),
                 );
@@ -1415,9 +1423,9 @@ fn build_interface(
 /// receiver, the trait's arguments and its associated types (`arity` in
 /// all), every interface is `PUnit`, and every implementation's witness is
 /// its one value (`TraitDecl.dictTy`).
-fn trivial_interface(arity: usize) -> c::Tm {
-    (0..arity).fold(c::kernel::c("PUnit", &[1]), |body, _| c::Tm::Lam {
-        domain: Box::new(c::Tm::Sort { u: 1 }),
+fn trivial_interface(arity: usize) -> c::TmTree {
+    (0..arity).fold(c::tree::c("PUnit", &[1]), |body, _| c::TmTree::Lam {
+        domain: Box::new(c::TmTree::Sort { u: 1 }),
         body: Box::new(body),
     })
 }
@@ -1437,24 +1445,25 @@ pub struct FnOrigins {
 /// Check a program, filling each body's holes and current values by
 /// elaboration's search in the same pass, and write what each resolved to
 /// in (`elab.hole`): the program it leaves is the one that pass checked.
-pub fn fill_holes(p: &mut c::Program) -> Result<(), c::error::CoreError> {
-    let fs = c::check::check_program_with(p, Some(&FactSearch))?;
-    *p = mem::take(p).filled(&fs);
+pub fn fill_holes(st: &mut Store, p: &mut c::Program) -> Result<(), c::error::CoreError> {
+    let fs = c::check::check_program_with(st, p, Some(&FactSearch))?;
+    *p = mem::take(p).filled(st, &fs);
     Ok(())
 }
 
 /// Elaborate a set of declarations into one program, in their order.
-pub fn elaborate_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
-    elaborate_program_with_origins(env, decls).map(|(p, _)| p)
+pub fn elaborate_program(st: &mut Store, env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
+    elaborate_program_with_origins(st, env, decls).map(|(p, _)| p)
 }
 
 /// `elaborate_program`, with where each function's statements come from,
 /// for locating Core's errors (`CoreError.path`) in the source.
 pub fn elaborate_program_with_origins(
+    st: &mut Store,
     env: &Env,
     decls: &[t::TypedDecl],
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    elaborate_program_over(env, decls, c::prelude())
+    elaborate_program_over(st, env, decls, c::prelude())
 }
 
 /// The program of `decls` linked after `library`, a program already
@@ -1463,15 +1472,17 @@ pub fn elaborate_program_with_origins(
 /// own declarations follow it. The bodies of `library` are not to be
 /// checked again (`core.syntax.decls`, [`c::check::check_program_after`]).
 pub fn elaborate_program_after(
+    st: &mut Store,
     env: &Env,
     decls: &[t::TypedDecl],
     library: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    let (p, origins) = elaborate_program_over(env, decls, library)?;
+    let (p, origins) = elaborate_program_over(st, env, decls, library)?;
     Ok((p.linked_after(library), origins))
 }
 
 fn elaborate_program_over(
+    st: &mut Store,
     env: &Env,
     decls: &[t::TypedDecl],
     base: &c::Program,
@@ -1489,7 +1500,7 @@ fn elaborate_program_over(
     let mut sigs: Vec<PendingSig> = vec![];
     for d in decls {
         let path = d.path_of(d.path).to_string();
-        let elaborated = elaborate(env, d)?;
+        let elaborated = elaborate(st, env, d)?;
         if let Some(m) = env.members.get(&path)
             && !env.logic_decls.contains(&path)
         {
@@ -1566,7 +1577,7 @@ fn elaborate_program_over(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(&mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
+        fill_definitions(st, &mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
     // In the order the trait declares them.
@@ -1661,6 +1672,7 @@ fn inductives_in_order(
 /// `strict`, the first logic fn whose proofs are not found stops; else
 /// each is left out, with those that use it, and listed with why.
 pub(crate) fn fill_definitions(
+    st: &mut Store,
     p: &mut c::Program,
     pending: Vec<Pending>,
     sigs: Vec<PendingSig>,
@@ -1680,7 +1692,7 @@ pub(crate) fn fill_definitions(
     // checked when it was built, whose proofs it does not keep), and the
     // checker admits the program again on its own
     let base_names: BTreeSet<&str> = base.definitions.iter().map(|d| d.name.as_str()).collect();
-    let mut k = c::kernel::Kernel::new_after(&search, &|n| base_names.contains(n));
+    let mut k = c::kernel::Kernel::new_after(st, &search, &|n| base_names.contains(n));
     let names: BTreeSet<String> = p
         .definitions
         .iter()
@@ -1741,7 +1753,7 @@ pub(crate) fn fill_definitions(
                 "a logic fn using one whose proofs are not found or the kernel does not admit",
             )
         } else {
-            match holes::fill(&k, &def.value) {
+            match holes::fill(&k, st, &def.value) {
                 Ok(v) => Ok(v),
                 Err(holes::Unfilled::Unproved(id)) => {
                     let h = def.holes.iter().find(|h| h.id == id);
@@ -1768,8 +1780,8 @@ pub(crate) fn fill_definitions(
                 continue;
             }
         };
-        let lower = |t: &c::Tm| {
-            c::kernel::lower_closed(t)
+        let lower = |t: &c::TmTree| {
+            c::tree::lower_closed(t)
                 .or_else(|_| unsupported(node, "a logic fn the kernel does not represent"))
         };
         if let Some(shape) = &def.fuel {
@@ -1799,11 +1811,11 @@ pub(crate) fn fill_definitions(
                 p.definitions.push(d);
             }
             if admitted && shape.level == 1 {
-                let functional = c::kernel::embed(&functional);
+                let functional = c::tree::embed(&functional);
                 // A body congruence does not pass leaves the fn without its
                 // equation: `unfold!` of it then finds no proof.
                 let mut equation = false;
-                if let Ok(theorems) = fuel::equation(&k, &p.inductives, &name, shape, &functional) {
+                if let Ok(theorems) = fuel::equation(&k, st, &p.inductives, &name, shape, &functional) {
                     equation = true;
                     for t in theorems {
                         let d = proverb_core::proof_kernel::Definition {
@@ -1828,8 +1840,8 @@ pub(crate) fn fill_definitions(
                             .map(|(n, ty, v)| {
                                 let d = proverb_core::proof_kernel::Definition {
                                     name: n,
-                                    r#type: c::kernel::lower_closed(&ty).ok()?,
-                                    value: c::kernel::lower_closed(&v).ok()?,
+                                    r#type: c::tree::lower_closed(&ty).ok()?,
+                                    value: c::tree::lower_closed(&v).ok()?,
                                     opaque_body: false,
                                 };
                                 k.admit_definition(d.clone()).ok()?;
@@ -1888,13 +1900,13 @@ pub(crate) fn fill_definitions(
             .chain(sig.gives.iter().map(|g| &g.1))
         {
             if let c::LogicalTy::Ty { r#type } = a {
-                used.extend(holes::constants(r#type).into_iter().map(str::to_string));
+                used.extend(c::terms::constants(st, *r#type));
             }
         }
         let uses_failed = used.iter().any(|n| failed_names.contains(n.as_str()));
         drop(failed_names);
         let outcome = if !uses_failed {
-            fill_sig(&k, &mut p.fns[at].1).map_err(|e| match e {
+            fill_sig(&k, st, &mut p.fns[at].1).map_err(|e| match e {
                 holes::Unfilled::Unproved(id) => {
                     let h = holes.iter().find(|h| h.id == id);
                     Unsupported {
@@ -1936,21 +1948,21 @@ pub(crate) fn fill_definitions(
 /// recursive call is at `(e + 1) - 1` as a `Nat` (`Int.toNat` of
 /// `Int.subNatNat`), which is `e` by the prelude's `Int.toNat_subNatNat_add`.
 /// Each with its type and proof.
-fn pow_equations(f: &str) -> Vec<(String, c::Tm, c::Tm)> {
-    use c::kernel::{app, apps, c as k, eq, nat};
+fn pow_equations(f: &str) -> Vec<(String, c::TmTree, c::TmTree)> {
+    use c::tree::{app, apps, c as k, eq, nat};
     let n = || k("Nat", &[]);
-    let b = |i: u32| c::Tm::Bound { i };
-    let pi = |body: c::Tm| c::Tm::Pi {
+    let b = |i: u32| c::TmTree::Bound { i };
+    let pi = |body: c::TmTree| c::TmTree::Pi {
         domain: Box::new(n()),
         body: Box::new(body),
     };
-    let lam = |body: c::Tm| c::Tm::Lam {
+    let lam = |body: c::TmTree| c::TmTree::Lam {
         domain: Box::new(n()),
         body: Box::new(body),
     };
-    let pow = |x: c::Tm, e: c::Tm| apps(k(f, &[]), [x, e]);
-    let unfold = |x: c::Tm, e: c::Tm| apps(k(&fuel::unfold_name(f), &[]), [x, e]);
-    let times = |x: c::Tm, e: c::Tm| apps(k("Nat.mul", &[]), [x.clone(), pow(x, e)]);
+    let pow = |x: c::TmTree, e: c::TmTree| apps(k(f, &[]), [x, e]);
+    let unfold = |x: c::TmTree, e: c::TmTree| apps(k(&fuel::unfold_name(f), &[]), [x, e]);
+    let times = |x: c::TmTree, e: c::TmTree| apps(k("Nat.mul", &[]), [x.clone(), pow(x, e)]);
     // Under `b` (#1) and `e` (#0).
     let se = app(k("Nat.succ", &[]), b(0));
     let one_le = apps(
@@ -1984,7 +1996,7 @@ fn pow_equations(f: &str) -> Vec<(String, c::Tm, c::Tm)> {
         ],
     );
     // `b * f b x` at `x`, under one more binder.
-    let at = c::Tm::Lam {
+    let at = c::TmTree::Lam {
         domain: Box::new(n()),
         body: Box::new(times(b(2), b(0))),
     };
@@ -2032,31 +2044,39 @@ fn not_admitted() -> Unsupported {
 /// logical parameters and the parameters' snapshots as locals, and the
 /// entries before it as facts; each `gives` entry's also with every
 /// `needs` entry, the result and each `&mut` parameter's final value.
-fn fill_sig(k: &c::kernel::Kernel<'_>, sig: &mut c::FnSig) -> Result<(), holes::Unfilled> {
+fn fill_sig(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    sig: &mut c::FnSig,
+) -> Result<(), holes::Unfilled> {
     let mut l: Vec<(String, c::LogicalTy)> = sig.generic.clone();
     for (x, (_, ty)) in &sig.params {
-        l.push((x.clone(), k.snap(ty)));
+        l.push((x.clone(), k.snap(st, ty)));
     }
-    for q in &mut sig.needs {
-        if let c::LogicalTy::Ty { r#type } = &q.ty {
-            let filled = holes::fill_in(k, &l, r#type)?;
-            q.ty = c::LogicalTy::Ty { r#type: filled };
+    let fill = |st: &mut Store, l: &[(String, c::LogicalTy)], a: &mut c::LogicalTy| {
+        if let c::LogicalTy::Ty { r#type } = a
+            && st.info(r#type.0).has_hole()
+        {
+            let t = c::tree::tree(st, *r#type);
+            let filled = holes::fill_in(k, st, l, &t)?;
+            *r#type = c::tree::id(st, &filled);
         }
+        Ok(())
+    };
+    for q in &mut sig.needs {
+        fill(st, &l, &mut q.ty)?;
         l.push((q.name.clone(), q.ty.clone()));
     }
     if let c::FnResult::Owned { ty } = &sig.ret {
-        l.push((sig.result.clone(), k.snap(ty)));
+        l.push((sig.result.clone(), k.snap(st, ty)));
     }
     for (x, (m, ty)) in &sig.params {
         if *m == c::Mode::Mut {
-            l.push((c::kernel::final_name(x), k.snap(ty)));
+            l.push((c::kernel::final_name(x), k.snap(st, ty)));
         }
     }
     for (x, a) in &mut sig.gives {
-        if let c::LogicalTy::Ty { r#type } = a {
-            let filled = holes::fill_in(k, &l, r#type)?;
-            *a = c::LogicalTy::Ty { r#type: filled };
-        }
+        fill(st, &l, a)?;
         l.push((x.clone(), a.clone()));
     }
     Ok(())
@@ -2065,7 +2085,7 @@ fn fill_sig(k: &c::kernel::Kernel<'_>, sig: &mut c::FnSig) -> Result<(), holes::
 /// The logic fns among `items` whose proofs the search does not find,
 /// by path, and why: what a program of these declarations would leave
 /// out (`elab.hole`).
-pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
+pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
     let mut p = c::Program::default();
     let mut pending = vec![];
     let mut sigs = vec![];
@@ -2094,6 +2114,7 @@ pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
     match fill_definitions(
+        st,
         &mut p,
         pending,
         sigs,
@@ -2141,25 +2162,29 @@ fn in_dependency_order(
 /// `a.add<Proved>(b)`, lowered to a proved primitive with no run-time
 /// test), and their proof is a hole elaboration cannot fill yet.
 fn prim_sig(
+    st: &mut Store,
     pow: Option<&str>,
     op: t::PrimOp,
     ins: &[c::Ty],
     ret: &c::Ty,
 ) -> Option<(String, c::FnSig)> {
     let (key, i) = prim_op(op);
-    intrinsic_sig(pow, key, i, ins, ret)
+    intrinsic_sig(st, pow, key, i, ins, ret)
 }
 
 /// `x as T` between integers (`ops.int.convert`): exact when every value
 /// of the source fits `T`, and otherwise proved, taking a proof that `x`
 /// fits (RFC 0003, `ops.by.prop`).
-fn convert_sig(from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
+fn convert_sig(st: &mut Store, from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) = intrinsic_sig(None, "convert.proved", mode(c::OpMode::Proved), from, to)
-        .or_else(|| intrinsic_sig(None, "convert", mode(c::OpMode::Wrapping), from, to))?;
+    let (name, sig) =
+        match intrinsic_sig(st, None, "convert.proved", mode(c::OpMode::Proved), from, to) {
+            Some(x) => x,
+            None => intrinsic_sig(st, None, "convert", mode(c::OpMode::Wrapping), from, to)?,
+        };
     // Named by the destination too: `$convert.u32.to.u8`.
-    Some((format!("{name}.to.{}", c::print::ty(to)), sig))
+    Some((format!("{name}.to.{}", c::print::ty(st, to)), sig))
 }
 
 /// The intrinsic an operator on primitive operands is, and the key its
@@ -2208,6 +2233,7 @@ fn prim_op(op: t::PrimOp) -> (&'static str, c::Intrinsic) {
 /// The primitive operation `i` on operands of types `ins`, named by `key`
 /// and the operand types, when Core admits it (`core.check.prim`).
 fn intrinsic_sig(
+    st: &mut Store,
     pow: Option<&str>,
     key: &str,
     i: c::Intrinsic,
@@ -2217,7 +2243,7 @@ fn intrinsic_sig(
     let mut name = format!("${key}");
     for u in ins {
         name.push('.');
-        name.push_str(&c::print::ty(u));
+        name.push_str(&c::print::ty(st, u));
     }
     let params: Vec<(String, (c::Mode, c::Ty))> = ins
         .iter()
@@ -2231,7 +2257,7 @@ fn intrinsic_sig(
             name: "h".to_string(),
             mode: c::Mode::Val,
             ty: c::LogicalTy::Ty {
-                r#type: c::check::prim_bound(pow, i, &named, ret)?,
+                r#type: c::check::prim_bound(st, pow, i, &named, ret)?,
             },
             perm: false,
             after: None,
@@ -2355,7 +2381,7 @@ impl Types<'_> {
 
     /// An index term of a type: a logical parameter of the declaration
     /// (`types.logical.opaque`), by its Core name.
-    fn index_tm(&self, node: t::NodeId, id: t::TermId) -> R<c::Tm> {
+    fn index_tm(&self, node: t::NodeId, id: t::TermId) -> R<c::TmTree> {
         let t::ExprKind::Local(l) = self.d.term(id).kind else {
             return unsupported(node, "an index term that is not a parameter");
         };
@@ -2366,16 +2392,27 @@ impl Types<'_> {
             t::DeclKind::Trait(tr) => tr.locals[l.0 as usize].name.clone(),
             _ => return unsupported(node, "an index term outside a parameter's scope"),
         };
-        Ok(c::Tm::Var { x: name })
+        Ok(c::TmTree::Var { x: name })
     }
 
-    fn index_tms(&self, node: t::NodeId, ids: &[t::TermId]) -> R<Vec<c::Tm>> {
+    fn index_tms(&self, node: t::NodeId, ids: &[t::TermId]) -> R<Vec<c::TmTree>> {
         ids.iter().map(|i| self.index_tm(node, *i)).collect()
     }
 
-    fn ty(&self, node: t::NodeId, id: t::TyId) -> R<c::Ty> {
-        let tys =
-            |ids: &[t::TyId]| -> R<Vec<c::Ty>> { ids.iter().map(|i| self.ty(node, *i)).collect() };
+    /// [`Self::index_tms`], interned.
+    fn index_ids(&self, st: &mut Store, node: t::NodeId, ids: &[t::TermId]) -> R<Vec<c::Tm>> {
+        Ok(self
+            .index_tms(node, ids)?
+            .iter()
+            .map(|t| c::tree::id(st, t))
+            .collect())
+    }
+
+    fn tys(&self, st: &mut Store, node: t::NodeId, ids: &[t::TyId]) -> R<Vec<c::Ty>> {
+        ids.iter().map(|i| self.ty(st, node, *i)).collect()
+    }
+
+    fn ty(&self, st: &mut Store, node: t::NodeId, id: t::TyId) -> R<c::Ty> {
         Ok(match self.d.ty(id) {
             t::Ty::Int(i) => {
                 let (width, signed) = self.int(*i);
@@ -2391,19 +2428,19 @@ impl Types<'_> {
             t::Ty::Float { width } => c::Ty::Float { width: *width },
             t::Ty::Str => c::Ty::Str,
             t::Ty::Never => c::Ty::Never,
-            t::Ty::Tuple(es) => c::Ty::Tuple { elems: tys(es)? },
+            t::Ty::Tuple(es) => c::Ty::Tuple { elems: self.tys(st, node, es)? },
             t::Ty::Array { elem, len } => c::Ty::Array {
-                elem: Box::new(self.ty(node, *elem)?),
+                elem: Box::new(self.ty(st, node, *elem)?),
                 len: match len {
                     t::LenKey::Lit(n) => c::Len::Lit { n: *n },
                     t::LenKey::Param(x) => c::Len::Param { name: x.clone() },
                 },
             },
             t::Ty::Slice(e) => c::Ty::Slice {
-                elem: Box::new(self.ty(node, *e)?),
+                elem: Box::new(self.ty(st, node, *e)?),
             },
             t::Ty::Ptr(e) => c::Ty::Ptr {
-                target: Box::new(self.ty(node, *e)?),
+                target: Box::new(self.ty(st, node, *e)?),
             },
             // A deed's Core type comes from the binding that introduced it:
             // a rule's `gives`, a `needs` or `gives` entry, an annotated
@@ -2429,7 +2466,7 @@ impl Types<'_> {
             {
                 c::Ty::Logical {
                     ty: c::LogicalTy::Ty {
-                        r#type: self.logical_type(node, id)?,
+                        r#type: c::tree::id(st, &self.logical_type(node, id)?),
                     },
                 }
             }
@@ -2443,11 +2480,8 @@ impl Types<'_> {
                 }
                 c::Ty::Named {
                     name: self.path(*path),
-                    args: tys(args)?,
-                    indices: indices
-                        .iter()
-                        .map(|i| self.index_tm(node, *i))
-                        .collect::<R<_>>()?,
+                    args: self.tys(st, node, args)?,
+                    indices: self.index_ids(st, node, indices)?,
                 }
             }
             t::Ty::Param(x) => c::Ty::Param { name: x.clone() },
@@ -2459,7 +2493,7 @@ impl Types<'_> {
             } if indices.is_empty() => c::Ty::Assoc {
                 r#trait: self.path(*r#trait),
                 name: name.clone(),
-                args: tys(args)?,
+                args: self.tys(st, node, args)?,
                 indices: vec![],
             },
             t::Ty::Assoc { .. } => {
@@ -2467,15 +2501,15 @@ impl Types<'_> {
             }
             t::Ty::FnPtr { modes, params, ret } => c::Ty::FnPtr {
                 modes: modes.iter().map(|m| mode(*m)).collect(),
-                params: tys(params)?,
-                ret: Box::new(self.ty(node, *ret)?),
+                params: self.tys(st, node, params)?,
+                ret: Box::new(self.ty(st, node, *ret)?),
             },
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
             // A logical value in a run-time position (a field, a
             // parameter): its logical type (`core.syntax.types`).
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Arrow { .. } => c::Ty::Logical {
                 ty: c::LogicalTy::Ty {
-                    r#type: self.logical_type(node, id)?,
+                    r#type: c::tree::id(st, &self.logical_type(node, id)?),
                 },
             },
             t::Ty::Proof(_) => return unsupported(node, "a proof in this position"),
@@ -2483,7 +2517,7 @@ impl Types<'_> {
             // snapshot type (`types.logical.snapshot`)
             t::Ty::Snap(u) => c::Ty::Logical {
                 ty: c::LogicalTy::Ty {
-                    r#type: self.snapshot_type(node, *u)?,
+                    r#type: c::tree::id(st, &self.snapshot_type(node, *u)?),
                 },
             },
         })
@@ -2507,7 +2541,12 @@ impl Types<'_> {
         }
     }
 
-    fn ty_params(&self, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
+    fn ty_params(
+        &self,
+        st: &mut Store,
+        node: t::NodeId,
+        ps: &[t::TyParam],
+    ) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
                 let bounds = p
@@ -2517,8 +2556,8 @@ impl Types<'_> {
                     .map(|b| {
                         Ok(c::Bound {
                             r#trait: self.path(b.r#trait),
-                            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
-                            indices: self.index_tms(node, &b.indices)?,
+                            args: self.tys(st, node, &b.args)?,
+                            indices: self.index_ids(st, node, &b.indices)?,
                         })
                     })
                     .collect::<R<Vec<_>>>()?;
@@ -2540,14 +2579,21 @@ impl Types<'_> {
     /// (`deed.create` and the others) leaves out the generics its
     /// signature never names, as Core's rules do: nothing at a call could
     /// give them.
-    fn step_sig(&self, f: &t::FnDecl, names: &[String], bound: bool) -> R<c::FnSig> {
-        Ok(self.step(f, names, bound, String::new())?.sig)
+    fn step_sig(
+        &self,
+        st: &mut Store,
+        f: &t::FnDecl,
+        names: &[String],
+        bound: bool,
+    ) -> R<c::FnSig> {
+        Ok(self.step(st, f, names, bound, String::new())?.sig)
     }
 
     /// [`Self::step_sig`] with where a call finds each generic argument
     /// and each parameter's place in it, as `callee` names the step.
     pub(super) fn step(
         &self,
+        st: &mut Store,
         f: &t::FnDecl,
         names: &[String],
         bound: bool,
@@ -2562,9 +2608,7 @@ impl Types<'_> {
         for q in &f.type_params {
             generic.push((
                 self.model_var(&q.name),
-                c::LogicalTy::Ty {
-                    r#type: c::Tm::Sort { u: 1 },
-                },
+                logic::Entry::Ty(c::TmTree::Sort { u: 1 }),
             ));
             from.push(Gen::Type(from.len()));
         }
@@ -2579,14 +2623,12 @@ impl Types<'_> {
                 }
                 generic.push((
                     c::kernel::dict_name(&q.name, &self.core_name(tr)),
-                    c::LogicalTy::Ty {
-                        r#type: c::kernel::apps(
-                            c::kernel::c(&iface.name, &[]),
-                            [c::Tm::Var {
-                                x: self.model_var(&q.name),
-                            }],
-                        ),
-                    },
+                    logic::Entry::Ty(c::tree::apps(
+                        c::tree::c(&iface.name, &[]),
+                        [c::TmTree::Var {
+                            x: self.model_var(&q.name),
+                        }],
+                    )),
                 ));
                 from.push(Gen::Type(from.len()));
             }
@@ -2604,25 +2646,28 @@ impl Types<'_> {
             let l = &f.locals[x.0 as usize];
             generic.push((
                 names[x.0 as usize].clone(),
-                c::LogicalTy::Ty {
-                    r#type: self.logical_type(l.node, l.ty)?,
-                },
+                logic::Entry::Ty(self.logical_type(l.node, l.ty)?),
             ));
             from.push(Gen::Logical(k));
         }
-        let mut needs = vec![];
+        struct Need {
+            name: String,
+            mode: c::Mode,
+            ty: logic::Entry,
+            perm: bool,
+        }
+        let mut needs: Vec<Need> = vec![];
         let mut slots: BTreeMap<t::LocalId, steps::Slot> = BTreeMap::new();
         for p in &values {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
             if perm {
                 slots.insert(p.local, steps::Slot::Need(needs.len()));
-                needs.push(c::NeedsParam {
+                needs.push(Need {
                     name: names[p.local.0 as usize].clone(),
                     mode: mode(p.mode),
                     ty,
                     perm,
-                    after: None,
                 });
             } else if p.mode != t::Mode::Val {
                 return unsupported(
@@ -2640,12 +2685,11 @@ impl Types<'_> {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
             slots.insert(p.local, steps::Slot::Need(needs.len()));
-            needs.push(c::NeedsParam {
+            needs.push(Need {
                 name: names[p.local.0 as usize].clone(),
                 mode: mode(p.mode),
                 ty,
                 perm,
-                after: None,
             });
         }
         if !f.needs.is_empty() || !f.gives.is_empty() {
@@ -2672,10 +2716,10 @@ impl Types<'_> {
         // a generic the signature never names is no parameter of the rule:
         // nothing at a call could give it
         let named = |x: &str| {
-            let tm = |t: &c::Tm| t.any_var(&|y| y == x);
-            let lt = |t: &c::LogicalTy| match t {
-                c::LogicalTy::Ty { r#type } => tm(r#type),
-                c::LogicalTy::Perm { indices, .. } => indices.iter().any(tm),
+            let tm = |t: &c::TmTree| t.any_var(&|y| y == x);
+            let lt = |t: &logic::Entry| match t {
+                logic::Entry::Ty(t) => tm(t),
+                logic::Entry::Perm { indices, .. } => indices.iter().any(tm),
                 _ => true,
             };
             generic.iter().any(|(y, t)| y != x && lt(t))
@@ -2687,8 +2731,19 @@ impl Types<'_> {
             .iter()
             .zip(&keep)
             .filter(|(_, k)| **k)
-            .map(|(g, _)| g.clone())
+            .map(|((x, t), _)| (x.clone(), t.core(st)))
             .collect();
+        let needs = needs
+            .into_iter()
+            .map(|n: Need| c::NeedsParam {
+                name: n.name,
+                mode: n.mode,
+                ty: n.ty.core(st),
+                perm: n.perm,
+                after: None,
+            })
+            .collect();
+        let gives = gives.into_iter().map(|(x, t)| (x, t.core(st))).collect();
         let from: Vec<Gen> = from
             .into_iter()
             .zip(&keep)
@@ -2731,10 +2786,13 @@ impl Types<'_> {
         })
     }
 
-    fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<(c::FnSig, Vec<holes::Hole>)> {
+    fn sig(
+        &self,
+        st: &mut Store,
+        f: &t::FnDecl, names: &[String]) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
         if f.attrs.erased {
-            return Ok((self.step_sig(f, names, false)?, vec![]));
+            return Ok((self.step_sig(st, f, names, false)?, vec![]));
         }
         // A trusted std fn with no body stays a Core fn with no body, as it
         // was before the typed tree said which are trusted; those bound to
@@ -2772,7 +2830,7 @@ impl Types<'_> {
             .map(|p| {
                 Ok((
                     names[p.local.0 as usize].clone(),
-                    (mode(p.mode), self.ty(node, p.ty)?),
+                    (mode(p.mode), self.ty(st, node, p.ty)?),
                 ))
             })
             .collect::<R<Vec<_>>>()?;
@@ -2794,7 +2852,7 @@ impl Types<'_> {
             generic.push((
                 names[x.0 as usize].clone(),
                 c::LogicalTy::Ty {
-                    r#type: self.logical_type(l.node, l.ty)?,
+                    r#type: c::tree::id(st, &self.logical_type(l.node, l.ty)?),
                 },
             ));
         }
@@ -2806,6 +2864,7 @@ impl Types<'_> {
             let mut s = logic::Scope::new(&logical, params_only, names);
             s.holes = Some(mem::take(&mut sig_holes));
             let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
+            let ty = ty.core(st);
             sig_holes = s.holes.take().unwrap_or_default();
             needs.push(c::NeedsParam {
                 name: names[p.local.0 as usize].clone(),
@@ -2822,6 +2881,7 @@ impl Types<'_> {
             let mut s = logic::Scope::new(&logical, params_only, names);
             s.holes = Some(mem::take(&mut sig_holes));
             let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            let ty = ty.core(st);
             sig_holes = s.holes.take().unwrap_or_default();
             needs.push(c::NeedsParam {
                 name: names[q.local.0 as usize].clone(),
@@ -2841,20 +2901,20 @@ impl Types<'_> {
                 .map(|(i, p)| {
                     (
                         *p,
-                        c::Tm::Field {
-                            t: Box::new(c::Tm::Var { x: result.clone() }),
+                        c::TmTree::Field {
+                            t: Box::new(c::TmTree::Var { x: result.clone() }),
                             f: i.to_string(),
                         },
                     )
                 })
                 .collect();
             s.holes = Some(mem::take(&mut sig_holes));
-            let ty = self.entry_type(node, g.ty, &mut s)?.0;
+            let ty = self.entry_type(node, g.ty, &mut s)?.0.core(st);
             sig_holes = s.holes.take().unwrap_or_default();
             gives.push((names[g.local.0 as usize].clone(), ty));
         }
         let sig = c::FnSig {
-            type_params: self.ty_params(node, &f.type_params)?,
+            type_params: self.ty_params(st, node, &f.type_params)?,
             generic,
             params,
             needs,
@@ -2862,10 +2922,10 @@ impl Types<'_> {
             // (`core.check.accessor-def`)
             ret: match f.ret_mode {
                 t::Mode::Val => c::FnResult::Owned {
-                    ty: self.ty(node, f.ret)?,
+                    ty: self.ty(st, node, f.ret)?,
                 },
                 m => c::FnResult::Places {
-                    components: vec![(m == t::Mode::Mut, self.ty(node, f.ret)?)],
+                    components: vec![(m == t::Mode::Mut, self.ty(st, node, f.ret)?)],
                 },
             },
             result,
@@ -2887,6 +2947,7 @@ impl Types<'_> {
 /// a hole. The function becomes an ordinary one; the primitive is named as
 /// a bare operator's is (`$add.wrapping.u32.u32`).
 fn intrinsic_body(
+    st: &mut Store,
     pow: Option<&str>,
     node: t::NodeId,
     f: &t::FnDecl,
@@ -2905,7 +2966,7 @@ fn intrinsic_body(
     let c::FnResult::Owned { ty: ret } = &sig.ret else {
         return unsupported(node, "a primitive operation that returns a place");
     };
-    let Some((g, prim)) = intrinsic_sig(pow, key, i, &ins, ret) else {
+    let Some((g, prim)) = intrinsic_sig(st, pow, key, i, &ins, ret) else {
         return unsupported(node, "a primitive operation of this signature");
     };
     if prim.needs.len() != sig.needs.len() {
@@ -2933,7 +2994,7 @@ fn intrinsic_body(
             .needs
             .iter()
             .map(|q| c::LArg::Term {
-                t: c::Tm::Var { x: q.name.clone() },
+                t: c::tree::id(st, &c::TmTree::Var { x: q.name.clone() }),
             })
             .collect(),
         binds: vec![],
@@ -2941,7 +3002,7 @@ fn intrinsic_body(
     };
     let gives = (0..sig.gives.len() as u32)
         .map(|id| c::LArg::Term {
-            t: c::Tm::Hole { id },
+            t: c::tree::id(st, &c::TmTree::Hole { id }),
         })
         .collect();
     let body = c::Stmt::Var {
@@ -3046,7 +3107,7 @@ fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
 /// Whether `ours`, a std rule's signature, is `core`'s up to the names
 /// of its generics, `needs` and `gives`, which are renamed in order; else
 /// the first part that differs.
-fn same_rule(ours: &c::FnSig, core: &c::FnSig) -> Result<(), String> {
+fn same_rule(st: &mut Store, ours: &c::FnSig, core: &c::FnSig) -> Result<(), String> {
     if ours.generic.len() != core.generic.len()
         || ours.needs.len() != core.needs.len()
         || ours.gives.len() != core.gives.len()
@@ -3061,7 +3122,7 @@ fn same_rule(ours: &c::FnSig, core: &c::FnSig) -> Result<(), String> {
             core.gives.len()
         ));
     }
-    let renames: Vec<(String, c::Tm)> = ours
+    let renames: Vec<(String, String)> = ours
         .generic
         .iter()
         .map(|(x, _)| x)
@@ -3078,33 +3139,40 @@ fn same_rule(ours: &c::FnSig, core: &c::FnSig) -> Result<(), String> {
                 .map(|(x, _)| x)
                 .zip(core.gives.iter().map(|(y, _)| y)),
         )
-        .map(|(x, y)| (x.clone(), c::Tm::Var { x: y.clone() }))
+        .map(|(x, y)| (x.clone(), y.clone()))
         .collect();
-    let renamed = |t: &c::LogicalTy| match t {
+    let renames: Vec<(proverb_store::terms::Sym, c::Tm)> = renames
+        .iter()
+        .map(|(x, y)| {
+            let v = c::tree::id(st, &c::TmTree::Var { x: y.clone() });
+            (st.sym(x), v)
+        })
+        .collect();
+    let renamed = |st: &mut Store, t: &c::LogicalTy| match t {
         c::LogicalTy::Ty { r#type } => c::LogicalTy::Ty {
-            r#type: holes::subst_under(r#type, &renames),
+            r#type: c::terms::subst(st, *r#type, &renames),
         },
         c::LogicalTy::Perm { name, indices } => c::LogicalTy::Perm {
             name: name.clone(),
             indices: indices
                 .iter()
-                .map(|i| holes::subst_under(i, &renames))
+                .map(|i| c::terms::subst(st, *i, &renames))
                 .collect(),
         },
         other => other.clone(),
     };
     for (i, ((_, a), (x, b))) in ours.generic.iter().zip(&core.generic).enumerate() {
-        if renamed(a) != *b {
+        if renamed(st, a) != *b {
             return Err(format!("generic {i} (`{x}`) differs"));
         }
     }
     for (a, b) in ours.needs.iter().zip(&core.needs) {
-        if renamed(&a.ty) != b.ty || a.mode != b.mode || a.perm != b.perm {
+        if renamed(st, &a.ty) != b.ty || a.mode != b.mode || a.perm != b.perm {
             return Err(format!("`needs` entry `{}` differs", b.name));
         }
     }
     for ((_, a), (x, b)) in ours.gives.iter().zip(&core.gives) {
-        if renamed(a) != *b {
+        if renamed(st, a) != *b {
             return Err(format!("`gives` entry `{x}` differs"));
         }
     }
@@ -3285,7 +3353,7 @@ fn arms(e: &t::Expr) -> bool {
 /// fill. Each name a return gives a value is paired with the local whose
 /// content that value is: the result with its temporary (left empty
 /// here), a `final x` with `x`.
-fn result_gives(sig: &c::FnSig) -> Option<ResultGives> {
+fn result_gives(st: &Store, sig: &c::FnSig) -> Option<ResultGives> {
     let params = if sig.drop_def {
         sig.params.get(1..).unwrap_or(&[])
     } else {
@@ -3299,9 +3367,13 @@ fn result_gives(sig: &c::FnSig) -> Option<ResultGives> {
     let ok = matches!(sig.ret, c::FnResult::Owned { .. })
         && !sig.gives.is_empty()
         && sig.gives.iter().all(|(_, a)| {
-            matches!(a, c::LogicalTy::Ty { .. })
-                && a.holes().is_empty()
-                && !a.any_var(&|x| x.starts_with("final ") && !finals.iter().any(|(f, _)| f == x))
+            let c::LogicalTy::Ty { r#type } = a else {
+                return false;
+            };
+            c::terms::holes(st, *r#type).is_empty()
+                && !c::terms::any_var(st, *r#type, &|x| {
+                    x.starts_with("final ") && !finals.iter().any(|(f, _)| f == x)
+                })
         });
     let mut values = vec![(sig.result.clone(), String::new())];
     values.extend(finals);
@@ -3491,6 +3563,7 @@ enum Exit {
 }
 
 struct Body<'a> {
+    st: &'a mut Store,
     tys: Types<'a>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
@@ -3586,7 +3659,28 @@ fn root(p: &c::Place) -> Option<&str> {
 }
 
 impl<'a> Body<'a> {
+    /// `t` interned in the program's store.
+    fn id(&mut self, t: &c::TmTree) -> c::Tm {
+        c::tree::id(self.st, t)
+    }
+
+    /// `let x: @prop := value`, interned.
+    fn let_fact(&mut self, x: String, prop: &c::TmTree, value: &c::TmTree) {
+        let ty = c::LogicalTy::Ty {
+            r#type: self.id(prop),
+        };
+        let value = self.id(value);
+        self.push(Frame::LetE { x, ty, value });
+    }
+
+    /// [`Self::logic_term`], interned.
+    fn logic_id(&mut self, e: &t::Expr) -> R<c::Tm> {
+        let t = self.logic_term(e)?;
+        Ok(self.id(&t))
+    }
+
     fn new(
+        st: &'a mut Store,
         tys: Types<'a>,
         f: &'a t::FnDecl,
         names: Vec<String>,
@@ -3610,7 +3704,7 @@ impl<'a> Body<'a> {
         for (k, (p, x)) in runtime.iter().zip(&params).enumerate() {
             // A drop's `self` is owned: the drop ends what of it is left.
             if p.mode == t::Mode::Val || (drop_def && k == 0) {
-                owned.insert(x.clone(), tys.ty(at, p.ty)?);
+                owned.insert(x.clone(), tys.ty(st, at, p.ty)?);
             }
         }
         let drop_self = if drop_def {
@@ -3624,6 +3718,7 @@ impl<'a> Body<'a> {
             open: BTreeMap::new(),
         };
         Ok(Body {
+            st,
             tys,
             at,
             locals: &f.locals,
@@ -3805,7 +3900,7 @@ impl<'a> Body<'a> {
         let mut largs = vec![];
         for a in proofs {
             largs.push(c::LArg::Term {
-                t: self.logic_term(a)?,
+                t: self.logic_id(a)?,
             });
         }
         largs.extend(self.entries(e.node, needs)?);
@@ -3883,8 +3978,8 @@ impl<'a> Body<'a> {
         self.seg.tail.is_some()
     }
 
-    fn ty(&self, e: &t::Expr) -> R<c::Ty> {
-        self.tys.ty(e.node, e.ty)
+    fn ty(&mut self, e: &t::Expr) -> R<c::Ty> {
+        self.tys.ty(self.st, e.node, e.ty)
     }
 
     fn local(&self, l: t::LocalId) -> String {
@@ -4076,7 +4171,7 @@ impl<'a> Body<'a> {
     }
 
     /// The fields of a struct or tuple type, with their types.
-    fn fields_of(&self, ty: &c::Ty) -> R<Vec<(String, c::Ty)>> {
+    fn fields_of(&mut self, ty: &c::Ty) -> R<Vec<(String, c::Ty)>> {
         match ty {
             c::Ty::Tuple { elems } => Ok(elems
                 .iter()
@@ -4103,9 +4198,10 @@ impl<'a> Body<'a> {
                     .cloned()
                     .zip(indices.iter().cloned())
                     .collect();
+                let st = &mut *self.st;
                 Ok(d.fields
                     .iter()
-                    .map(|(f, u)| (f.clone(), u.subst(&sigma, &at)))
+                    .map(|(f, u)| (f.clone(), u.subst(st, &sigma, &at)))
                     .collect())
             }
             _ => unsupported(self.at, "dropping a value of this type"),
@@ -4600,7 +4696,7 @@ impl<'a> Body<'a> {
                     return Ok(());
                 };
                 let x = self.local(*local);
-                let ty = self.tys.ty(pat.node, pat.ty)?;
+                let ty = self.tys.ty(self.st, pat.node, pat.ty)?;
                 self.declare(x.clone(), ty);
                 if let Some(e) = init {
                     self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
@@ -4825,7 +4921,7 @@ impl<'a> Body<'a> {
                 let [p] = args.as_slice() else {
                     return unsupported(e.node, "an `unreachable` call without one proof");
                 };
-                let t = self.logic_term(p)?;
+                let t = self.logic_id(p)?;
                 if !self.ended() {
                     self.end_with(c::Stmt::Absurd { t }, vec![]);
                 }
@@ -4893,7 +4989,8 @@ impl<'a> Body<'a> {
                             }
                         );
                         if effect {
-                            let x = self.temp(self.ty(e)?);
+                            let ty = self.ty(e)?;
+                let x = self.temp(ty);
                             self.write(c::Place::Loc { x }, r);
                         }
                     }
@@ -4965,14 +5062,11 @@ impl<'a> Body<'a> {
                     let id = self.next_id;
                     self.next_id += 1;
                     let x = self.fresh("q");
-                    self.push(Frame::LetE {
-                        x: x.clone(),
-                        ty: c::LogicalTy::Ty { r#type },
-                        value: c::Tm::Hole { id },
-                    });
-                    c::Tm::Var { x }
+                    self.let_fact(x.clone(), &r#type, &c::TmTree::Hole { id });
+                    c::TmTree::Var { x }
                 }
             };
+            let t = self.id(&t);
             args.push(c::LArg::Term { t });
         }
         self.end_to(self.loops[i].depth)?;
@@ -5033,13 +5127,9 @@ impl<'a> Body<'a> {
                 let r#type = if holds {
                     prop.clone()
                 } else {
-                    c::kernel::not_prop(prop.clone())
+                    c::tree::not_prop(prop.clone())
                 };
-                fx.push(Frame::LetE {
-                    x: x.clone(),
-                    ty: c::LogicalTy::Ty { r#type },
-                    value: c::Tm::Hole { id },
-                });
+                fx.let_fact(x.clone(), &r#type, &c::TmTree::Hole { id });
             }
         };
         let j = self.fresh("j");
@@ -5174,14 +5264,17 @@ impl<'a> Body<'a> {
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
         let exit_params = gives_params
             .into_iter()
-            .map(|(x, r#type)| (x, c::LogicalTy::Ty { r#type }))
             .chain(never.iter().map(|z| {
-                let r#type = c::Tm::Const {
+                let r#type = c::TmTree::Const {
                     name: "False".into(),
                     levels: vec![],
                 };
-                (z.clone(), c::LogicalTy::Ty { r#type })
+                (z.clone(), r#type)
             }))
+            .map(|(x, r#type)| {
+                let r#type = c::tree::id(self.st, &r#type);
+                (x, c::LogicalTy::Ty { r#type })
+            })
             .collect();
         self.push(Frame::Loop {
             l,
@@ -5192,12 +5285,8 @@ impl<'a> Body<'a> {
         });
         self.seg.flow = flow;
         if let Some(z) = never {
-            self.end_with(
-                c::Stmt::Absurd {
-                    t: c::Tm::Var { x: z },
-                },
-                vec![],
-            );
+            let t = self.id(&c::TmTree::Var { x: z });
+            self.end_with(c::Stmt::Absurd { t }, vec![]);
         }
         Ok(())
     }
@@ -5340,19 +5429,19 @@ impl<'a> Body<'a> {
         let mut named = vec![];
         for (g, a) in gives {
             // each value is the content of its local at the jump
-            let mut subst: Vec<(String, c::Tm)> = values
-                .iter()
-                .map(|(v, local)| {
-                    let id = self.next_id;
-                    self.next_id += 1;
-                    let x = if local.is_empty() { x } else { local };
-                    (v.clone(), c::Tm::Now { id, x: x.clone() })
-                })
-                .collect();
+            let mut subst: Vec<(String, c::Tm)> = vec![];
+            for (v, local) in values.iter() {
+                let id = self.next_id;
+                self.next_id += 1;
+                let x = if local.is_empty() { x } else { local };
+                let now = self.id(&c::TmTree::Now { id, x: x.clone() });
+                subst.push((v.clone(), now));
+            }
             subst.extend(named.iter().cloned());
             let y = self.fresh("gives");
-            params.push((y.clone(), a.subst(&subst)));
-            named.push((g, c::Tm::Var { x: y }));
+            params.push((y.clone(), a.subst(self.st, &subst)));
+            let v = self.id(&c::TmTree::Var { x: y });
+            named.push((g, v));
         }
         self.join_proofs.insert(j.to_string(), params);
     }
@@ -5365,7 +5454,7 @@ impl<'a> Body<'a> {
                 let id = self.next_id;
                 self.next_id += 1;
                 c::LArg::Term {
-                    t: c::Tm::Hole { id },
+                    t: c::tree::id(self.st, &c::TmTree::Hole { id }),
                 }
             })
             .collect();
@@ -5376,7 +5465,7 @@ impl<'a> Body<'a> {
         es.iter().map(|e| self.operand(e)).collect()
     }
 
-    fn lit(&self, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
+    fn lit(&mut self, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
         Ok(match lit {
             t::Lit::Int(digits) => {
                 let c::Ty::Int {
@@ -5451,10 +5540,11 @@ impl<'a> Body<'a> {
                 let index = self.operand(index)?;
                 let id = self.next_id;
                 self.next_id += 1;
+                let proof = self.id(&c::TmTree::Hole { id });
                 Ok(c::Place::Elem {
                     p: Box::new(p),
                     index: Box::new(index),
-                    proof: c::Tm::Hole { id },
+                    proof,
                 })
             }
             K::Index { .. } => unsupported(e.node, "an overloaded index"),
@@ -5497,15 +5587,17 @@ impl<'a> Body<'a> {
                 };
                 let id = self.next_id;
                 self.next_id += 1;
+                let proof = self.id(&c::TmTree::Hole { id });
                 Ok(c::Place::Range {
                     p: Box::new(p),
                     lo: Box::new(lo),
                     hi: Box::new(hi),
-                    proof: c::Tm::Hole { id },
+                    proof,
                 })
             }
             _ => {
-                let x = self.temp(self.ty(e)?);
+                let ty = self.ty(e)?;
+                let x = self.temp(ty);
                 let p = c::Place::Loc { x };
                 self.expr_into(e, Dest::Place(p.clone(), e.node))?;
                 Ok(p)
@@ -5522,7 +5614,7 @@ impl<'a> Body<'a> {
         node: t::NodeId,
         callee: &t::Callee,
         args: &[t::Expr],
-    ) -> R<Vec<c::Tm>> {
+    ) -> R<Vec<c::TmTree>> {
         if !callee
             .logical
             .iter()
@@ -5534,7 +5626,7 @@ impl<'a> Body<'a> {
         let Some((generics, props)) = self.tys.env.fn_proofs.get(&path) else {
             return unsupported(node, "a generic logical argument left to infer");
         };
-        let mut solved: Vec<(String, Option<c::Tm>)> = vec![];
+        let mut solved: Vec<(String, Option<c::TmTree>)> = vec![];
         for (g, a) in generics.iter().zip(&callee.logical) {
             let known = match a.kind {
                 t::ExprKind::Hole => None,
@@ -5549,7 +5641,7 @@ impl<'a> Body<'a> {
             let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
             let (given, _) = self.tys.entry_type(a.node, a.ty, &mut s)?;
             self.next_id = s.next_id.unwrap_or(self.next_id);
-            if let c::LogicalTy::Ty { r#type } = given {
+            if let logic::Entry::Ty(r#type) = given {
                 logic::first_order_match(pattern, &r#type, &mut solved);
             }
         }
@@ -5565,7 +5657,7 @@ impl<'a> Body<'a> {
             .collect()
     }
 
-    fn indices(&self, callee: &t::Callee) -> R<Vec<c::Tm>> {
+    fn indices(&self, callee: &t::Callee) -> R<Vec<c::TmTree>> {
         callee
             .logical
             .iter()
@@ -5580,18 +5672,24 @@ impl<'a> Body<'a> {
             .collect()
     }
 
-    fn target(&self, node: t::NodeId, callee: &t::Callee) -> R<c::Target> {
+    fn target(&mut self, node: t::NodeId, callee: &t::Callee) -> R<c::Target> {
         let indices = self.indices(callee)?;
         self.target_at(node, callee, indices)
     }
 
     /// The callee at its type and logical arguments.
-    fn target_at(&self, node: t::NodeId, callee: &t::Callee, indices: Vec<c::Tm>) -> R<c::Target> {
+    fn target_at(
+        &mut self,
+        node: t::NodeId,
+        callee: &t::Callee,
+        indices: Vec<c::TmTree>,
+    ) -> R<c::Target> {
+        let indices: Vec<c::Tm> = indices.iter().map(|t| self.id(t)).collect();
         let path = self.tys.path(callee.item);
         let types = callee
             .types
             .iter()
-            .map(|t| self.tys.ty(node, *t))
+            .map(|t| self.tys.ty(self.st, node, *t))
             .collect::<R<Vec<_>>>()?;
         Ok(match self.tys.env.members.get(&path) {
             Some(m) => {
@@ -5642,13 +5740,13 @@ impl<'a> Body<'a> {
         let largs = match (proved, proof) {
             (false, _) => vec![],
             (true, Some(p)) => vec![c::LArg::Term {
-                t: self.logic_term(p)?,
+                t: self.logic_id(p)?,
             }],
             (true, None) => {
                 let id = self.next_id;
                 self.next_id += 1;
                 vec![c::LArg::Term {
-                    t: c::Tm::Hole { id },
+                    t: c::tree::id(self.st, &c::TmTree::Hole { id }),
                 }]
             }
         };
@@ -5673,13 +5771,13 @@ impl<'a> Body<'a> {
         for q in needs {
             out.push(match q {
                 t::Entry::Given(p) => c::LArg::Term {
-                    t: self.logic_term(p)?,
+                    t: self.logic_id(p)?,
                 },
                 t::Entry::Hole => {
                     let id = self.next_id;
                     self.next_id += 1;
                     c::LArg::Term {
-                        t: c::Tm::Hole { id },
+                        t: c::tree::id(self.st, &c::TmTree::Hole { id }),
                     }
                 }
                 // the unit permission holds nothing: its value
@@ -5687,7 +5785,7 @@ impl<'a> Body<'a> {
                     if matches!(self.tys.d.ty(*ty), t::Ty::Tuple(parts) if parts.is_empty()) =>
                 {
                     c::LArg::Term {
-                        t: c::kernel::c("PUnit.unit", &[1]),
+                        t: c::tree::id(self.st, &c::tree::c("PUnit.unit", &[1])),
                     }
                 }
                 // A shared entry of a type that is no permission type the
@@ -5700,9 +5798,13 @@ impl<'a> Body<'a> {
                 } if !self.tys.perm_ty(*ty) => {
                     match self.perms.iter().find(|(_, u)| u == ty) {
                         Some((x, _)) => c::LArg::Term {
-                            t: c::Tm::Var {
-                                x: self.names[x.0 as usize].clone(),
-                            },
+                            t: c::tree::id(
+                                self.st,
+                                &c::TmTree::Var {
+                                    x: self.names[x.0 as usize].clone(),
+                                },
+
+                            ),
                         },
                         None => {
                             return unsupported(node, "a permission the caller does not hold");
@@ -5730,7 +5832,7 @@ impl<'a> Body<'a> {
                 let prop = self.logic_term(p)?;
                 let id = self.next_id;
                 self.next_id += 1;
-                (prop, c::Tm::Hole { id })
+                (prop, c::TmTree::Hole { id })
             }
             _ => {
                 let t::Ty::Proof(p) = self.tys.d.ty(e.ty) else {
@@ -5757,11 +5859,7 @@ impl<'a> Body<'a> {
                 (prop, value)
             }
         };
-        self.push(Frame::LetE {
-            x,
-            ty: c::LogicalTy::Ty { r#type: prop },
-            value,
-        });
+        self.let_fact(x, &prop, &value);
         Ok(())
     }
 
@@ -5773,7 +5871,7 @@ impl<'a> Body<'a> {
                 let id = self.next_id;
                 self.next_id += 1;
                 c::LArg::Term {
-                    t: c::Tm::Hole { id },
+                    t: c::tree::id(self.st, &c::TmTree::Hole { id }),
                 }
             })
             .collect()
@@ -5782,7 +5880,7 @@ impl<'a> Body<'a> {
     /// A logical term of the body, its current values numbered on.
     /// Each `Nat` quotient it writes gives its facts, which join `L` here,
     /// before the term's use (see [`logic::quotients`]).
-    fn logic_term(&mut self, e: &t::Expr) -> R<c::Tm> {
+    fn logic_term(&mut self, e: &t::Expr) -> R<c::TmTree> {
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         let t = self.tys.term(e, &mut s)?;
         self.next_id = s.next_id.unwrap_or(self.next_id);
@@ -5794,11 +5892,7 @@ impl<'a> Body<'a> {
                 let r#type = self.renumber_now(&prop, &mut ids);
                 let value = self.renumber_now(&proof, &mut ids);
                 let x = self.fresh("given");
-                self.push(Frame::LetE {
-                    x,
-                    ty: c::LogicalTy::Ty { r#type },
-                    value,
-                });
+                self.let_fact(x, &r#type, &value);
             }
         }
         Ok(t)
@@ -5806,28 +5900,28 @@ impl<'a> Body<'a> {
 
     /// `t` with each current value `Now` given a fresh number, the same for
     /// the same number in `ids`.
-    fn renumber_now(&mut self, t: &c::Tm, ids: &mut BTreeMap<u32, u32>) -> c::Tm {
+    fn renumber_now(&mut self, t: &c::TmTree, ids: &mut BTreeMap<u32, u32>) -> c::TmTree {
         match t {
-            c::Tm::Now { id, x } => {
+            c::TmTree::Now { id, x } => {
                 let id = *ids.entry(*id).or_insert_with(|| {
                     self.next_id += 1;
                     self.next_id - 1
                 });
-                c::Tm::Now { id, x: x.clone() }
+                c::TmTree::Now { id, x: x.clone() }
             }
-            c::Tm::App { f, a } => c::Tm::App {
+            c::TmTree::App { f, a } => c::TmTree::App {
                 f: Box::new(self.renumber_now(f, ids)),
                 a: Box::new(self.renumber_now(a, ids)),
             },
-            c::Tm::Lam { domain, body } => c::Tm::Lam {
+            c::TmTree::Lam { domain, body } => c::TmTree::Lam {
                 domain: Box::new(self.renumber_now(domain, ids)),
                 body: Box::new(self.renumber_now(body, ids)),
             },
-            c::Tm::Pi { domain, body } => c::Tm::Pi {
+            c::TmTree::Pi { domain, body } => c::TmTree::Pi {
                 domain: Box::new(self.renumber_now(domain, ids)),
                 body: Box::new(self.renumber_now(body, ids)),
             },
-            c::Tm::Field { t, f } => c::Tm::Field {
+            c::TmTree::Field { t, f } => c::TmTree::Field {
                 t: Box::new(self.renumber_now(t, ids)),
                 f: f.clone(),
             },
@@ -5921,7 +6015,7 @@ impl<'a> Body<'a> {
                         return unsupported(e.node, "a struct with a field left out");
                     };
                     if *is_logical {
-                        logical.push((f.clone(), self.logic_term(v)?));
+                        logical.push((f.clone(), self.logic_id(v)?));
                     } else {
                         ordered.push((f.clone(), self.operand(v)?));
                     }
@@ -5960,7 +6054,7 @@ impl<'a> Body<'a> {
                 let mut largs = vec![];
                 for a in proofs {
                     largs.push(c::LArg::Term {
-                        t: self.logic_term(a)?,
+                        t: self.logic_id(a)?,
                     });
                 }
                 largs.extend(self.entries(e.node, needs)?);
@@ -5980,14 +6074,16 @@ impl<'a> Body<'a> {
             }
             K::Prim { op, args, proof } => {
                 let ins = args.iter().map(|a| self.ty(a)).collect::<R<Vec<_>>>()?;
-                let Some(prim) = prim_sig(self.tys.env.pow_fn.as_deref(), *op, &ins, &self.ty(e)?)
+                let ret = self.ty(e)?;
+                let Some(prim) = prim_sig(self.st, self.tys.env.pow_fn.as_deref(), *op, &ins, &ret)
                 else {
                     return unsupported(e.node, "this operator on these operands");
                 };
                 self.prim_call(prim, args, proof.as_deref())?
             }
             K::Cast { value } => {
-                let Some(prim) = convert_sig(&self.ty(value)?, &self.ty(e)?) else {
+                let (from, to) = (self.ty(value)?, self.ty(e)?);
+                let Some(prim) = convert_sig(self.st, &from, &to) else {
                     return unsupported(e.node, "a cast between these types");
                 };
                 self.prim_call(prim, std::slice::from_ref(&**value), None)?
@@ -6143,7 +6239,7 @@ impl<'a> Body<'a> {
         // `match p {}` on a proof of `False` ends the path
         // (`core.check.absurd`, `logic.unreachable`).
         if arms.is_empty() && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
-            let t = self.logic_term(scrutinee)?;
+            let t = self.logic_id(scrutinee)?;
             self.end_with(c::Stmt::Absurd { t }, vec![]);
             return Ok(());
         }
@@ -6308,7 +6404,8 @@ impl<'a> Body<'a> {
                 place,
             } if matches!(place.kind, K::Local(_)) => (self.place(place)?, true),
             _ => {
-                let x = self.temp(self.ty(scrutinee)?);
+                let ty = self.ty(scrutinee)?;
+                let x = self.temp(ty);
                 let p = c::Place::Loc { x };
                 self.expr_into(scrutinee, Dest::Place(p.clone(), scrutinee.node))?;
                 (p, true)
@@ -6333,7 +6430,7 @@ impl<'a> Body<'a> {
         for (i, a) in arms.iter().enumerate() {
             if leaves[i] > 1 {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
-                    let ty = self.tys.ty(a.node, self.f_local_ty(x))?;
+                    let ty = self.tys.ty(self.st, a.node, self.f_local_ty(x))?;
                     self.declare(self.local(x), ty);
                 }
                 exits.push(ArmExit::Join(self.fresh("j")));
@@ -6666,7 +6763,10 @@ impl<'a> Body<'a> {
                 }
                 // Reached on more than one path (alternatives): the rest of
                 // the chain is a join point, its bindings declared first.
-                let ty_of = |fx: &Self, x| fx.tys.ty(pat.node, fx.f_local_ty(x));
+                let ty_of = |fx: &mut Self, x| {
+                    let id = fx.f_local_ty(x);
+                    fx.tys.ty(fx.st, pat.node, id)
+                };
                 for x in pat_locals(pat) {
                     let ty = ty_of(self, x)?;
                     self.declare(self.local(x), ty);
@@ -6748,7 +6848,7 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         for x in pat_locals(pat) {
-            let ty = self.tys.ty(pat.node, self.f_local_ty(x))?;
+            let ty = self.tys.ty(self.st, pat.node, self.f_local_ty(x))?;
             self.declare(self.local(x), ty);
         }
         let scope = self.seg.flow.scope.clone();
@@ -6812,12 +6912,15 @@ impl<'a> Body<'a> {
         // `h: let p = e else {..};`: each path where `p` matched passes
         // the proof that it did (`ops.match.named.let`)
         let params = match name {
-            Some(h) => vec![(
-                self.local(h),
-                c::LogicalTy::Ty {
-                    r#type: self.named_prop(h, pat.node, true)?,
-                },
-            )],
+            Some(h) => {
+                let prop = self.named_prop(h, pat.node, true)?;
+                vec![(
+                    self.local(h),
+                    c::LogicalTy::Ty {
+                        r#type: self.id(&prop),
+                    },
+                )]
+            }
             None => vec![],
         };
         self.push(Frame::Join {
@@ -6920,7 +7023,7 @@ impl<'a> Body<'a> {
 
     /// How many paths of the tree reach each arm, found by building the
     /// tree's shape without writing it.
-    fn count_leaves(&self, rows: Vec<Row>, arms: &[ArmRef]) -> R<Vec<usize>> {
+    fn count_leaves(&mut self, rows: Vec<Row>, arms: &[ArmRef]) -> R<Vec<usize>> {
         let mut counts = vec![0; arms.len()];
         let mut work = vec![rows];
         while let Some(rows) = work.pop() {
@@ -6935,9 +7038,12 @@ impl<'a> Body<'a> {
             let col = first.cols[0].clone();
             match self.step(&col)? {
                 Step::Product(fields) => work.push(self.expand(rows, &col, &fields)?),
-                Step::Elems(n) => work.push(self.expand_elems(rows, &col, n, |i| {
-                    elem_place(&col.place, i, 0, c::Tm::Hole { id: 0 })
-                })?),
+                Step::Elems(n) => {
+                    let proof = self.id(&c::TmTree::Hole { id: 0 });
+                    work.push(self.expand_elems(rows, &col, n, |i| {
+                        elem_place(&col.place, i, 0, proof)
+                    })?)
+                }
                 Step::Test(ctors) => {
                     for (v, n) in &ctors {
                         work.push(
@@ -6995,14 +7101,14 @@ impl<'a> Body<'a> {
             Step::Compare => match self.compare_split(&rows, &col)? {
                 Split::Matched(rows) => self.tree(rows, arms, exits, end, depth, dest, arrivals),
                 Split::Test { op, value, yes, no } => {
-                    let ty = self.tys.ty(col.pat.node, col.ty)?;
+                    let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
                     let at = mem::replace(&mut self.at, col.pat.node);
                     let r = (|| {
                         let Some(k) = ranges::decode(&ty, value) else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
                         let Some((g, sig)) =
-                            prim_sig(None, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
+                            prim_sig(self.st, None, op, &[ty.clone(), ty.clone()], &c::Ty::Bool)
                         else {
                             return unsupported(col.pat.node, "a literal pattern of this type");
                         };
@@ -7059,7 +7165,7 @@ impl<'a> Body<'a> {
                 }
             },
             Step::Test(ctors) => {
-                let ty = self.tys.ty(col.pat.node, col.ty)?;
+                let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
                 let h = self.fresh("h");
                 let is_bool = ty == c::Ty::Bool;
                 let mut outs = vec![];
@@ -7227,7 +7333,7 @@ impl<'a> Body<'a> {
                 continue;
             }
             let name = self.local(*x);
-            let ty = self.tys.ty(arm.node, self.f_local_ty(*x))?;
+            let ty = self.tys.ty(self.st, arm.node, self.f_local_ty(*x))?;
             let o = if self.copy(&ty) {
                 c::Operand::Copy { p: place.clone() }
             } else if *how == Binding::Value {
@@ -7268,8 +7374,9 @@ impl<'a> Body<'a> {
                         let args = match arm.name {
                             Some((h, holds)) if passed => {
                                 fx.named_fact(h, arm.node, holds)?;
+                                let x = fx.local(h);
                                 vec![c::LArg::Term {
-                                    t: c::Tm::Var { x: fx.local(h) },
+                                    t: fx.id(&c::TmTree::Var { x }),
                                 }]
                             }
                             _ => vec![],
@@ -7340,17 +7447,13 @@ impl<'a> Body<'a> {
         let r#type = self.named_prop(h, at, holds)?;
         let id = self.next_id;
         self.next_id += 1;
-        self.push(Frame::LetE {
-            x: self.local(h),
-            ty: c::LogicalTy::Ty { r#type },
-            value: c::Tm::Hole { id },
-        });
+        self.let_fact(self.local(h), &r#type, &c::TmTree::Hole { id });
         Ok(())
     }
 
     /// The proposition a name proves (`holds`) or refutes, and the name
     /// a logical one from here on.
-    fn named_prop(&mut self, h: t::LocalId, at: t::NodeId, holds: bool) -> R<c::Tm> {
+    fn named_prop(&mut self, h: t::LocalId, at: t::NodeId, holds: bool) -> R<c::TmTree> {
         let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) else {
             return unsupported(at, "a name of this type");
         };
@@ -7361,7 +7464,7 @@ impl<'a> Body<'a> {
         Ok(if holds {
             prop
         } else {
-            c::kernel::not_prop(prop)
+            c::tree::not_prop(prop)
         })
     }
 
@@ -7412,8 +7515,8 @@ impl<'a> Body<'a> {
     /// How the first row's literal or range at `col` splits `rows`: by
     /// `==` for a literal, else by the end of its range that the values
     /// still possible do not already meet.
-    fn compare_split<'e>(&self, rows: &[Row<'e>], col: &Col<'e>) -> R<Split<'e>> {
-        let ty = self.tys.ty(col.pat.node, col.ty)?;
+    fn compare_split<'e>(&mut self, rows: &[Row<'e>], col: &Col<'e>) -> R<Split<'e>> {
+        let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
         let Some(all) = Values::of(&ty) else {
             return unsupported(col.pat.node, "a literal pattern of this type");
         };
@@ -7500,11 +7603,11 @@ impl<'a> Body<'a> {
     }
 
     /// What the column's pattern asks of its place.
-    fn step(&self, col: &Col) -> R<Step> {
+    fn step(&mut self, col: &Col) -> R<Step> {
         Ok(match &col.pat.kind {
             t::PatKind::Tuple(ps) => Step::Product((0..ps.len()).map(|i| i.to_string()).collect()),
             t::PatKind::Struct { .. } => {
-                let c::Ty::Named { name, .. } = self.tys.ty(col.pat.node, col.ty)? else {
+                let c::Ty::Named { name, .. } = self.tys.ty(self.st, col.pat.node, col.ty)? else {
                     return unsupported(col.pat.node, "a struct pattern of this type");
                 };
                 let Some(d) = self.tys.env.structs.get(&name) else {
@@ -7520,7 +7623,7 @@ impl<'a> Body<'a> {
                 else {
                     return unsupported(col.pat.node, "a slice pattern on a slice");
                 };
-                let elem = self.tys.ty(col.pat.node, *elem)?;
+                let elem = self.tys.ty(self.st, col.pat.node, *elem)?;
                 if !self.tys.env.classes(&self.scope).copy(&elem) {
                     return unsupported(
                         col.pat.node,
@@ -7534,7 +7637,7 @@ impl<'a> Body<'a> {
             }
             t::PatKind::Lit(_) | t::PatKind::Range { .. } => Step::Compare,
             t::PatKind::Variant { .. } => {
-                let c::Ty::Named { name, .. } = self.tys.ty(col.pat.node, col.ty)? else {
+                let c::Ty::Named { name, .. } = self.tys.ty(self.st, col.pat.node, col.ty)? else {
                     return unsupported(col.pat.node, "a variant pattern of this type");
                 };
                 let Some(vs) = self.tys.env.enums.get(&name) else {
@@ -7663,7 +7766,7 @@ impl<'a> Body<'a> {
         let t::Ty::Array { elem, .. } = self.tys.d.ty(col.ty) else {
             return unsupported(col.pat.node, "a slice pattern on a slice");
         };
-        let elem = self.tys.ty(col.pat.node, *elem)?;
+        let elem = self.tys.ty(self.st, col.pat.node, *elem)?;
         let width = self.tys.env.pointer_width;
         let at = mem::replace(&mut self.at, col.pat.node);
         let mut temps = BTreeMap::new();
@@ -7671,7 +7774,8 @@ impl<'a> Body<'a> {
             let x = self.temp(elem.clone());
             let id = self.next_id;
             self.next_id += 1;
-            let p = elem_place(&col.place, k, width, c::Tm::Hole { id });
+            let proof = self.id(&c::TmTree::Hole { id });
+            let p = elem_place(&col.place, k, width, proof);
             self.write(
                 c::Place::Loc { x: x.clone() },
                 c::RVal::Use {
