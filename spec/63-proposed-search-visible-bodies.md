@@ -64,17 +64,31 @@ opens one layer per stated opening. Nothing new is opened: writing
 a recorded body dependency (`logic.unfold.dependencies`).
 
 r[logic.fn.open]
-`open` before `logic fn` marks a pure logic fn that has a body, free or
-an implementation member, as *open*. Its body may be opened by `unfold!`
-(chapter 22) and is seen by search (`logic.search.bodies`) wherever its
-name is visible and, for a member, its implementation can be selected,
-in other crates and packages too. `open` is an error (P0255) on a
-recursive fn, a permission step, a declaration without a body, and a
-trait's member declaration, with or without a default body (an inherited
-default is never opened, `logic.unfold.defaults`). On a private fn it is allowed. An `open`
-fn's body is part of its interface: a change to the body, or removing
-`open`, is a change to the fn's interface for every user
-(`logic.unfold.dependencies`).
+`open` before `logic fn` marks a pure logic fn as *open*. It is part of
+the fn's signature. It may be written on a free logic fn with a body, on
+a member with a body of an implementation that implements no trait, and
+on a trait's logic member, with or without a default body. A trait's
+member and each implementation's member for it agree: the
+implementation's member is `open` exactly when the trait's is, and a
+difference either way is an error at the implementation's member
+(P0258), as any other difference from the trait's signature is. An open
+fn's body may be opened by `unfold!` (chapter 22) and is seen by search
+(`logic.search.bodies`) wherever its name is visible and, for a member,
+its implementation can be selected, in other crates and packages too.
+Through a type parameter's evidence no implementation is selected, so a
+trait's `open` member stays closed there (`logic.unfold.generic`). An
+`open` trait member's default body, in an implementation that inherits
+it, is that implementation's body: it is seen and may be opened where
+the implementation is selected (revised `logic.unfold.defaults`). `open`
+is an error (P0255) on a recursive fn, on a permission step, on a free
+or implementation declaration without a body, and on a trait member
+whose default body is recursive; an implementation's member for an
+`open` trait member that is recursive or has no body is an error there
+(P0255). On a private fn it is allowed. An `open` fn's body is part of
+its interface: a change to the body, or removing `open`, is a change to
+the fn's interface for every user (`logic.unfold.dependencies`); for a
+trait's member, adding or removing `open` changes what every
+implementation must write.
 
 r[logic.fn.open.privacy]
 The body of an `open` fn names only declarations, fields and helpers
@@ -134,6 +148,12 @@ body, and may be opened from any context where its name is visible".
 opened" reads "Helper calls inside an opened body stay closed unless
 search sees their bodies (`logic.search.bodies`) or they are separately
 opened (`logic.search.opened`)".
+
+`logic.unfold.defaults`, revised: adds: An `open` trait member's
+default body (`logic.fn.open`) is the exception. An implementation that
+inherits it has it as its own body, which is seen and may be opened
+where that implementation is selected; through a type parameter's
+evidence it stays closed.
 
 `logic.unfold.lookup`, revised: adds: An `open` implementation member
 may be opened from any context where it is visible and its

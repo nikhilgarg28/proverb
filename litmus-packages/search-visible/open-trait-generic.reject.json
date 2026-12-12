@@ -1,0 +1,20 @@
+{
+  "question": "Does a trait's `open` member stay closed through a type parameter's evidence, where no single body is known?",
+  "spec": [
+    "logic.fn.open",
+    "logic.unfold.generic"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub trait Small { open logic fn small(n: Nat) -> Prop; }\nlogic fn law<T: Small>(n: Nat, h: @(T::small(n))) -> @(n < 10) { _ }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

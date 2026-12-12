@@ -48,3 +48,13 @@ no, an impl member's `open` adds facts only where that impl is known,
 and changes no signature. RFC 0063 revised; the decided example
 `equation-no-effect.reject` gets its equation in an inner block; its old
 source is `equation-opens-application.accept`.
+
+### 2026-12-12 08:58Z, same thread
+
+The owner kept the qualifier `open logic fn` (not `#[open]`): `open` is
+part of the signature. A trait's member decides it, and every
+implementation's member matches (P0258 on a difference). Recorded on
+the agent's stated reading, open to his objection: members of inherent
+implementations may be `open` like free fns; an `open` trait default
+inherited by an implementation is seen where that implementation is
+selected.

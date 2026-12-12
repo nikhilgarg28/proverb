@@ -191,26 +191,55 @@ function    = (`trusted` string)? (`open`? `logic` | `extern`)? `fn` name generi
 ```
 
 `open` is a name everywhere except directly before `logic`
-(`syntax.lex.contextual`). It may be written on a pure logic fn with a
-body, free or an implementation member. Before `fn` alone it is a name,
-so `open fn` is a syntax error. It is an error:
+(`syntax.lex.contextual`), so `open fn` is a syntax error. `open` is
+part of the fn's signature (`logic.fn.open`):
 
-- on a recursive fn (P0255): search never unfolds a recursive body;
-- on a permission step or a declaration with no body (P0255);
-- on a trait's member declaration, a default body included: an
-  implementation's member says for itself whether it is `open`, and an
-  inherited default is never opened (`logic.unfold.defaults`) (P0255).
-  A later RFC may give `open` on a default a meaning (a body no
-  implementation overrides, seen by generic code); until then it is an
-  error, so adding that meaning changes no accepted program.
+- On a free logic fn with a body, and on a member with a body of an
+  implementation that implements no trait, the author writes it or not.
+- On a trait's logic member, the trait author decides it, and every
+  implementation's member for it follows: it is `open` exactly when the
+  trait's member is. Writing `open` where the trait does not, or leaving
+  it off where the trait has it, is an error (P0258), like any other
+  difference from the trait's signature. The owner chose this on
+  2026-12-12 (08:58Z): `open` changes what other code may rely on, so it
+  is a qualifier and part of the signature, and a trait author can use it
+  to make every implementation ergonomic to prove against.
+
+```
+pub trait Store {
+    open logic fn spec(&self) -> Nat;
+    fn get(&self) -> (r: u32) gives(@(widen(r) === self.spec()));
+}
+impl Store for Cell {
+    open logic fn spec(&self) -> Nat { widen(self.v) }   // must be open
+    fn get(&self) -> (r: u32) gives(..) { self.v }         // proved by seeing spec
+}
+fn use_cell(c: &Cell) { .. c.spec() .. }                   // sees Cell's spec
+fn use_any<S: Store>(s: &S) { .. s.spec() .. }             // closed: no single body
+```
+
+Through a type parameter's evidence no implementation is selected, so a
+trait's `open` member stays closed in generic code. Generic code relies
+on the trait's contracts, which state the relations every
+implementation proves. An `open` trait member with a default body gives
+that body to each implementation that inherits it, seen where that
+implementation is selected (revised `logic.unfold.defaults`; an
+inherited default is otherwise never opened).
+
+`open` is an error (P0255) on a recursive fn, on a permission step, on
+a free or implementation declaration without a body, and on a trait
+member whose default body is recursive. An implementation's member for
+an `open` trait member must have a body and must not be recursive
+(P0255).
 
 An `open` fn's body is seen by search, and may be opened by `unfold!`,
 wherever its name is visible and its implementation, for a member, can
 be selected (`logic.unfold.generic`). Since its body is now part of what
 other modules rely on, under S3 the body must name only declarations
 whose effective visibility reaches as far as the fn's, as a signature
-must (P0257, `logic.fn.open.privacy`). On a private fn `open` is allowed. Removing `open`, or changing an `open` fn's
-body, is a breaking change for its users, like removing `pub`.
+must (P0257, `logic.fn.open.privacy`). On a private fn `open` is
+allowed. Removing `open`, or changing an `open` fn's body, is a breaking
+change for its users, like removing `pub`.
 
 Why a qualifier and not an attribute: a qualifier changes what other
 code may rely on (`pub`, `unsafe`, `extern`); an attribute tells the
@@ -257,13 +286,13 @@ Proposed rules are in `spec/63-proposed-search-visible-bodies.md`.
 | `logic.fn.recursive` | `litmus/search-visible/recursive-sealed-at-home.reject.prvb`, `litmus/search-visible/recursive-by-unfold.accept.prvb`, `litmus/search-visible/calls-recursive.accept.prvb` |
 | `logic.search.bodies` | `litmus/search-visible/module-helper-sealed.reject.prvb`, `litmus-packages/search-visible/other-module-sealed.reject.json`, `litmus/search-visible/impl-member-from-free-fn.reject.prvb`, `litmus-packages/search-visible/open-other-module.accept.json` |
 | `logic.search.opened` | `litmus/search-visible/stated-opening.accept.prvb`, `litmus/search-visible/stated-opening-one-application.reject.prvb`, `litmus/search-visible/linear-stated-opening.accept.prvb`, `litmus/search-visible/calls-recursive.accept.prvb`, `litmus/search-visible/recursive-by-unfold.accept.prvb`, `litmus-packages/logical-unfolding/equation-opens-application.accept.json` |
-| `logic.fn.open` | `litmus-packages/search-visible/open-other-module.accept.json`, `litmus-packages/search-visible/open-member-other-module.accept.json`, `litmus-packages/search-visible/open-other-package.accept.json`, `litmus-packages/search-visible/open-recursive.reject.json`, `litmus-packages/search-visible/open-trait-member.reject.json`, `litmus-packages/search-visible/open-no-body.reject.json` |
+| `logic.fn.open` | `litmus-packages/search-visible/open-other-module.accept.json`, `litmus-packages/search-visible/open-member-other-module.accept.json`, `litmus-packages/search-visible/open-other-package.accept.json`, `litmus-packages/search-visible/open-recursive.reject.json`, `litmus-packages/search-visible/open-no-body.reject.json`, `litmus-packages/search-visible/open-trait-member.accept.json`, `litmus-packages/search-visible/open-impl-not-in-trait.reject.json`, `litmus-packages/search-visible/open-impl-missing.reject.json`, `litmus-packages/search-visible/open-trait-generic.reject.json`, `litmus-packages/search-visible/open-default-inherited.accept.json` |
 | `logic.fn.open.privacy` | `litmus-packages/search-visible/open-body-private.reject.json`, `litmus-packages/search-visible/open-body-public.accept.json` |
 | `logic.prop.opaque` | `litmus/search-visible/prop-opaque-passed.accept.prvb`, `litmus/search-visible/prop-opaque-match.reject.prvb`, `litmus/search-visible/prop-opaque-search.reject.prvb`, `litmus/search-visible/prop-opaque-unfold.reject.prvb` |
 
 Revised, in chapter 63's revisions section: `logic.fn.opaque`,
 `logic.hole`, `logic.hole.fact`, `logic.hole.linear`,
-`logic.hole.linear.never`, `logic.unfold.helpers`, `logic.unfold.lookup`,
+`logic.hole.linear.never`, `logic.unfold.defaults`, `logic.unfold.helpers`, `logic.unfold.lookup`,
 `logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.checked`,
 `logic.unfold.dependencies`, `logic.unfold.diagnostic`,
 `mod.vis.signature`, `mod.dependency.exposure`, `mod.spec.items`,
@@ -303,7 +332,7 @@ the opening is not in scope at the hole.
 | Erasure and runtime behavior | None: `open` and opaque propositions erase. |
 | Modules, compilation and caching | A body seen by search is a recorded body dependency, as an explicit `unfold!` is (`logic.unfold.dependencies`). Fewer bodies in reach means fewer proofs re-checked after an edit. In a `spec mod` (RFC 0051), an `open` fn is a complete item written with its body, and that body resolves no name to the implementation (revised `mod.spec.items`, `mod.spec.final`). Chapter 51 already calls an item without its body an "open item", the reverse of `open logic fn`; chapter 51's prose term should be renamed (for example "body-less item") when this is accepted. |
 | C interoperability | None. |
-| Diagnostics | P0255 (misplaced `open`), P0256 (match on an opaque proposition), P0257 (an `open` body naming a less visible declaration), P0250 (`unfold!` of an opaque proposition). A failed hole whose goal mentions a closed body names the fn and why (not `open`, or recursive) and suggests a stated opening or `open` (revised `logic.unfold.diagnostic`). |
+| Diagnostics | P0255 (misplaced `open`), P0258 (`open` differs between a trait's member and an implementation's), P0256 (match on an opaque proposition), P0257 (an `open` body naming a less visible declaration), P0250 (`unfold!` of an opaque proposition). A failed hole whose goal mentions a closed body names the fn and why (not `open`, or recursive) and suggests a stated opening or `open` (revised `logic.unfold.diagnostic`). |
 | Trust model and Lean model | No new trust. The opaque proposition's `True` value is an existing kernel form. Lean's reference model of holes is untouched: it checks the proof elaboration writes. |
 | Compile time | Search tries one more step (replacing an application by a seen body or a stated opening). The sealed set is one set for the program, not one per module, so the kernel's search caches need no scope in their keys. The merged compiler sees every body, so far fewer bodies are unfolded. |
 
@@ -324,6 +353,12 @@ the opening is not in scope at the hole.
   scope per module. The owner preferred one rule on the fn.
 - **Crate scope** (bodies seen anywhere in the crate). Same costs as
   module scope, and abstraction inside a crate is lost.
+- **`open` decided by each implementation**, not by the trait (this
+  RFC's draft of 08:4xZ). Through a bound no body is known either way,
+  but then a trait author could not require implementations to be
+  ergonomic to prove against, and an attribute-like per-impl choice
+  would let an implementation change its signature. The owner chose the
+  trait (08:58Z).
 - **Stated openings as general rewriting** (search rewrites with any
   equation fact in scope). More general, but every equation becomes a
   rewrite to try, with no bound on the steps. A stated opening is a
