@@ -1098,3 +1098,68 @@ others.
   bodies), not over the argument's syntax, which `slots = f()` got
   around (found by RFC 0058's review). Same intent as R3; no new choice.
   Case option-size-through-call.reject.
+
+### 2026-12-12, the owner's choices after the study "Macros as typed code literals"
+
+The owner walked through the study's questions Q1-Q6 and the build's
+choices B5-B10 one at a time. All are decided; RFC 0016 is to be revised
+to match.
+
+- Q1: `$for`, `$if` and `$match` fill code in place inside a template:
+  the header is macro code, the body is template, placed once per element
+  (or for the branch or arm taken), typed once as a generic body. `+=` on
+  code values STAYS, as ordinary std `Add`/`AddAssign` on sequence
+  fragments (`Items`, `Fields`, `Arms` and the like, not `Expr` or
+  `Type`), with an empty value (`Items::new()`, or an empty template
+  whose type a typed `let` gives). No macro-specific typing rule: a plain
+  `for` in macro code is ordinary code.
+- Q2: no flow-tracked requirement facts. A bound on a field is in a type:
+  `let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();`, one field at
+  a time; `require` is compiler-supplied and typed by its target, and
+  checks at the use that the field's type meets every bound. The owner
+  ruled out `Fields<S, Same>` and `require(Same)`: a trait is not a type
+  argument or a value. `s.fields` is a plain list. This needs the `Some`
+  RFC (dyn thread) to allow one hidden type per compile-time value; the
+  dyn thread has agreed to carry it (a per-value `Some` type holds
+  compile-time values only).
+- Q3: any plain `fn` may build code. A function whose signature mentions
+  a code type may run only at compile time; the signature alone decides.
+  Macro code may call any function that needs no permission but `Abort`
+  (RFC 0058's rule for constants). `macro fn` marks only entry points,
+  used as `m!(..)` or `#[derive(..)]`.
+- Pipeline (asked with Q3): parse once; resolve with names a macro may
+  add left pending; check the compile-time closure (macro fns and all
+  they reach) first and fully, once, reused by the package; run and
+  place; finish resolution; type check the package; evaluate constants
+  on demand. The closure is elaborated and checked once.
+- Q4: no `Compile` permission: every compile-time-only operation found
+  so far mentions a code type. A permission comes with the first
+  operation that needs one.
+- Q5: template kinds stay read from written types (B1);
+  issues/template-kind-inference.md stays `later`.
+- Q6: no header fast path in placement. Instead the closure is to cost
+  single-digit milliseconds (measured 12-12: about 105 ms on a release
+  build, nearly all std setup repeated: elaboration context, std
+  admitted again by the Core check, the std elaboration view cloned).
+- B5: the bound on bytes counts eight for each scalar the locals of the
+  calls in progress can hold (one per number, `bool`, `char` or pointer,
+  two per slice, an enum's tag plus its largest payload), the same on
+  every target. Built (PR #174, ce595c9f).
+- B6: a macro's parameter that is not code is an RFC 0058 const
+  parameter: any `Literal + Structural` type naming no generic
+  parameter, any constant expression as its argument, evaluated by the
+  shared rules.
+- B7: a splice places code as code and any `Literal` value as the
+  literal that builds it; a macro variable named in a template without
+  `$`, and a template variable named after `$`, are errors at the
+  declaration.
+- B8: type parameters are opaque to macro code: a run's result records
+  the type arguments of each template call; macro code that computes
+  with a type parameter (`size_of::<S>()`, a trait method on `S`) is an
+  error at the declaration.
+- B9: a macro runs once per (macro, constant arguments, subject's shape)
+  in a package, the shape being names, attributes and field count with
+  types opaque; a one-template macro never runs.
+- B10 (against the author's recommendation): macro code that uses a
+  macro which must run is refused for now; the extra round comes when a
+  real case needs it.
