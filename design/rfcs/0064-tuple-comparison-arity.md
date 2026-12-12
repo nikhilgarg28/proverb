@@ -1,6 +1,6 @@
 # RFC 0064: Tuple comparisons for 1 to 12 components, in the library
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/tuple-comparison-arity.md
 - **Supersedes:** none
 

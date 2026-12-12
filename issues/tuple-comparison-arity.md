@@ -1,7 +1,8 @@
 # Tuple comparison arity
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner’s acceptance of RFC 0064, 2026-12-12
 - **Blocks:** std tuple comparison implementations (RFC 0064 build)
 - **Rules:** `gen.std.tuple-impl`
 
@@ -20,10 +21,8 @@ Should tuple comparison implementations be generated per arity used, or be a fix
 |---|---|---|
 | 1 | Where do tuple comparison implementations live? | Owner, 2026-12-12: in std, for 1 to 12 components, written from a template; no build-time generation (Rust's choice). Raising to 20 is allowed if needed. |
 
-## Open
-
-Accepting RFC 0064.
 
 ## Log
 
 - 2026-12-12: owner chose a fixed set in std, 1 to 12 components (thread "Close elab gaps in litmus programs"); RFC 0064 drafted.
+- 2026-12-12: owner accepted RFC 0064 (decision card in the same thread).
