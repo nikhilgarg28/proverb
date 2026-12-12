@@ -1075,8 +1075,10 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm
       (err "core.any.construct" "the value is not of the body's type at the witnesses")
     need ((binders.zip Cs).all fun e => (boundsAt K Cs ts e.1.1).all fun b => O.implements e.2 b)
       (err "core.any.construct" "a witness does not meet its binder's bound")
-    need ((binders.zip Cs).all fun e => e.1.2 || !O.linear e.2)
+    need ((binders.zip Cs).all fun e => e.1.2.1 || !O.linear e.2)
       (err "core.any.construct" "a linear witness for a binder whose bound is not ?Discard")
+    need ((binders.zip Cs).all fun e => !e.1.2.2 || O.copy e.2)
+      (err "core.any.construct" "a witness that is not Copy for a binder bounded Copy")
     let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
     need ((ls.zip ts).all fun e => O.hasType S.logic e.2 (K.subst σ e.1))
       (err "core.any.construct" "a logical witness does not have its binder's type")
@@ -1420,8 +1422,10 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       (err "core.any.construct" "the value is not of the body's type at the witnesses")
     need ((binders.zip Cs).all fun e => (boundsAt K Cs ts e.1.1).all fun b => O.implements e.2 b)
       (err "core.any.construct" "a witness does not meet its binder's bound")
-    need ((binders.zip Cs).all fun e => e.1.2 || !O.linear e.2)
+    need ((binders.zip Cs).all fun e => e.1.2.1 || !O.linear e.2)
       (err "core.any.construct" "a linear witness for a binder whose bound is not ?Discard")
+    need ((binders.zip Cs).all fun e => !e.1.2.2 || O.copy e.2)
+      (err "core.any.construct" "a witness that is not Copy for a binder bounded Copy")
     let σ : Inst Tm LT := { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) }
     need ((ls.zip ts).all fun e => O.hasType S.logic e.2 (K.subst σ e.1))
       (err "core.any.construct" "a logical witness does not have its binder's type")

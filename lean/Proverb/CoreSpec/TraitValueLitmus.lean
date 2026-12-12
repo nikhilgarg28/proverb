@@ -59,7 +59,8 @@ def withTraitValues (P : Program) : Program :=
 def B (i : Nat) : Ty := .param (anyBinder 0 i)
 
 /-- `Any<|S: <bounds>| <body>>` with one type binder. -/
-def any1 (bounds : List String) (body : Ty) : Ty := .any [(bounds.map (·, [], []), false)] [] body
+def any1 (bounds : List String) (body : Ty) (copy := false) : Ty :=
+  .any [(bounds.map (·, [], []), false, copy)] [] body
 
 /-- `Any<|S: Named| u32>` -/
 def named : Ty := any1 ["Named"] u32
@@ -132,7 +133,7 @@ def heldTokL : KTy := (anyLT (fun _ => unitTy) heldTok).getD .none
 
 /-- `Any<|S: Within<; n>| Token>`: a logical trait value type whose bound
 has a logical index, which its type as a variable of `L` depends on. -/
-def withinTok (n : Nat) : Ty := .any [([("Within", [], [.nat n])], false)] [] (.logical token)
+def withinTok (n : Nat) : Ty := .any [([("Within", [], [.nat n])], false, false)] [] (.logical token)
 def withinTokL (n : Nat) : KTy := (anyLT (fun _ => unitTy) (withinTok n)).getD .none
 
 /-- `fn hide(; k: Token) -> ((); w: Any<|S: Named| Token>)` -/
@@ -163,6 +164,11 @@ def mkFn : String × Sg × S := ("mk8", { params := [], ret := .owned u8 }, .ret
 mentions the hidden type, so its drop runs at the witness in the cell. -/
 def holderOf (t : Ty) : Ty := .named "Holder" [t] []
 def heldMaker : Ty := any1 ["Named"] (holderOf (.fnPtr [] [] (B 0)))
+
+/-- `fn copyIdOf<T: Named + Copy>() -> u32 { Named<T>::id() }`. -/
+def copyIdOf : String × Sg × S :=
+  ("copyIdOf", { typeParams := [{ name := "T", bounds := ["Named"], copy := true }], ret := .owned u32 },
+    member "a" "Named" "id" (.param "T") <| ret "a")
 
 /-- `fn idOf<T: Named>() -> u32 { Named<T>::id() }`, called at an opened
 type: through its shared body, whatever the policy. -/
@@ -316,6 +322,29 @@ def cases : List Case := [
       .anyHold "x" (withinTok 1) [u8] [] "k" (.ret (.const .unit) [.perm "x" .val]))]
     body := .ret (int 0 32 false) []
     expect := "core.check.call" },
+  { name := "a trait value whose binder is bounded Copy, copied"
+    body := build "v" (any1 ["Named"] u32 true) u8 1 <|
+      .var "w" (any1 ["Named"] u32 true) <| .assign (loc "w") (.use (.copy (loc "v"))) <|
+      .ret (int 0 32 false) []
+    expect := "ok", result := some 0 },
+  { name := "a generic function needing Copy called at a type opened from a Copy binder"
+    fns := [copyIdOf]
+    body :=
+      build "v" (any1 ["Named"] u32 true) u64 1 <|
+      .openAny (loc "v") (any1 ["Named"] u32 true) ["S"] [] <|
+        .var "a" u32 <| .assign (loc "a") (call "copyIdOf" [.param "S"] []) <|
+        .pack (loc "v") [] <| ret "a"
+    expect := "ok", result := some 20 },
+  { name := "a trait value whose binder is bounded Copy is not one whose binder is not"
+    body := build "v" (any1 ["Named"] u32 true) u8 1 <|
+      .var "w" named <| .assign (loc "w") (.use (.copy (loc "v"))) <|
+      .ret (int 0 32 false) []
+    expect := "core.check.assign" },
+  { name := "a witness that is not Copy for a binder bounded Copy"
+    body := .var "v" (any1 ["Named"] u32 true) <|
+      .assign (loc "v") (.anyMk (any1 ["Named"] u32 true) [guard] [] (int 1 32 false)) <|
+      .ret (int 0 32 false) []
+    expect := "core.any.construct" },
   { name := "a trait value's snapshot is a value of the kernel's opaque type, equal to itself"
     fns := [("same", sameSig (.var "v"), sameBody (refl namedK (.var "v")))]
     body := .ret (int 0 32 false) []

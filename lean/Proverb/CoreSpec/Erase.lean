@@ -193,7 +193,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .table _ | .record _ => panic! "a member table or a record is no type argument"
   | .hidden d i => .param (anyBinder d i)
   | .any bs _ body =>
-    .any (bs.map fun b => (b.map fun (I, as) => (I, as.map RTy.toTy, []), false)) [] body.toTy
+    .any (bs.map fun b => (b.map fun (I, as) => (I, as.map RTy.toTy, []), false, false)) [] body.toTy
 
 /-! ## The IR, as trees -/
 
@@ -1301,7 +1301,7 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
 opened as: each one's record (its size and alignment loaded from it) and
 member tables, as a shared body binds its type parameters'
 (`core.any.dyn`). -/
-def openCell (p : IPlace) (bs : List (List (String × List Kernel.Ty × List Kernel.KTm) × Bool)) (names : List String) :
+def openCell (p : IPlace) (bs : List (List (String × List Kernel.Ty × List Kernel.KTm) × Bool × Bool)) (names : List String) :
     FxM Unit := do
   let mut c := 0
   for (((bounds, _), name), i) in (bs.zip names).zipIdx do
@@ -3141,7 +3141,7 @@ def lowerThunk (word : Nat) (inst : Instance) (I : String) (member : Nat) : Exce
 /-- The drop glue of a trait value type: its body's drop, at the witnesses
 in its cell, through their records (`gen.any.compile`). The binders stand
 for themselves, as a shared body's type parameters. -/
-def lowerAnyGlue (word : Nat) (inst : Instance) (bs : List (List (String × List Kernel.Ty × List Kernel.KTm) × Bool))
+def lowerAnyGlue (word : Nat) (inst : Instance) (bs : List (List (String × List Kernel.Ty × List Kernel.KTm) × Bool × Bool))
     (body : Kernel.Ty) : Except EraseError Lowered := do
   let [t] := inst.types | throw (EraseError.of (unsupported "drop glue of other than one type"))
   let go : LM (List (Nat × IMode)) := do

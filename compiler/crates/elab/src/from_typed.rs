@@ -2669,9 +2669,6 @@ impl Types<'_> {
             t::Ty::Any { binders, body } => {
                 let mut out = Vec::with_capacity(binders.len());
                 for b in binders {
-                    if b.copy {
-                        return unsupported(node, "a trait value type whose hidden type is `Copy`");
-                    }
                     let mut bounds = Vec::with_capacity(b.bounds.len());
                     // as for a type parameter's bound (`Self::ty_params`):
                     // the associated types a bound fixes are checked by
@@ -2683,7 +2680,11 @@ impl Types<'_> {
                             indices: self.index_ids(st, node, &r.indices)?,
                         });
                     }
-                    out.push((bounds, b.maybe_linear));
+                    out.push(c::AnyBinder {
+                        bounds,
+                        maybe_linear: b.maybe_linear,
+                        copy: b.copy,
+                    });
                 }
                 c::Ty::Any {
                     binders: out,
@@ -7981,9 +7982,9 @@ impl<'a> Body<'a> {
             for (x, b) in params.iter().zip(binders) {
                 self.scope.push(c::TyParam {
                     name: x.clone(),
-                    bounds: c::any::bounds_at(self.st, &cs, &[], &b.0),
-                    maybe_linear: b.1,
-                    copy: false,
+                    bounds: c::any::bounds_at(self.st, &cs, &[], &b.bounds),
+                    maybe_linear: b.maybe_linear,
+                    copy: b.copy,
                 });
             }
             self.push(Frame::OpenAny {

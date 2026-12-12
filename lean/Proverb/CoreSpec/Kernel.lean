@@ -1246,12 +1246,13 @@ partial def anySkeletonAt (k : Nat) (T : Ty) : StateT (List Ty) Option String :=
 where
   -- a bound's logical indices are left out: they constrain the hidden
   -- type, not the value, as selecting an implementation disregards them
-  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty × List KTm) × Bool)) (body : Ty) :
+  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty × List KTm) × Bool × Bool)) (body : Ty) :
       StateT (List Ty) Option String := do
-    let binders ← bs.mapM fun (bounds, maybeLinear) => do
+    let binders ← bs.mapM fun (bounds, maybeLinear, copy) => do
       let bounds ← bounds.mapM fun (I, args, _) =>
         return s!"{I}<{", ".intercalate (← args.mapM (anySkeletonAt (k + 1)))}>"
-      return (if maybeLinear then "?Discard + " else "") ++ " + ".intercalate bounds
+      return (if maybeLinear then "?Discard + " else "") ++ (if copy then "Copy + " else "") ++
+        " + ".intercalate bounds
     return s!"Any<|{", ".intercalate binders}| {← anySkeletonAt (k + 1) body}>"
 
 /-- The skeleton of a trait value type and the parts it abstracts, in
@@ -1286,8 +1287,9 @@ def anyLT (image : Ty → KTm) : Ty → Option KTy
   | .any bs ls (.logical B) => do
     let bound (b : String × List Ty × List KTm) : StateT (List Ty) Option String :=
       return s!"{b.1}<{", ".intercalate (← b.2.1.mapM (anySkeletonAt 1))}>"
-    let binderKey (b : List (String × List Ty × List KTm) × Bool) : StateT (List Ty) Option String :=
-      return (if b.2 then "?Discard + " else "") ++ " + ".intercalate (← b.1.mapM bound)
+    let binderKey (b : List (String × List Ty × List KTm) × Bool × Bool) : StateT (List Ty) Option String :=
+      return (if b.2.1 then "?Discard + " else "") ++ (if b.2.2 then "Copy + " else "") ++
+        " + ".intercalate (← b.1.mapM bound)
     let (binders, tys) ← (bs.mapM binderKey).run []
     let binder (x : String) : Bool := x.startsWith "%any"
     -- a bound's logical indices are abstracted as the body's terms are:
@@ -1889,10 +1891,11 @@ def logic (P : Program) : Logic KTm KTy where
 /-- The program inside the body of a trait value type with these binders:
 each binder a type parameter so bounded (`gen.any.class`), the names of
 enclosing binders one level further out. -/
-def Program.inAny (P : Program) (bs : List (List (String × List Ty × List KTm) × Bool)) : Program :=
+def Program.inAny (P : Program) (bs : List (List (String × List Ty × List KTm) × Bool × Bool)) : Program :=
   { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
-      bs.mapIdx fun i (bounds, maybeLinear) =>
-        { name := anyBinder 0 i, bounds := bounds.map fun (I, args, indices) => { trait := I, args, indices }, maybeLinear } }
+      bs.mapIdx fun i (bounds, maybeLinear, copy) =>
+        { name := anyBinder 0 i, bounds := bounds.map fun (I, args, indices) => { trait := I, args, indices },
+          maybeLinear, copy } }
 
 /-- A value of the type may be copied (`core.check.copy`): a primitive, a
 pointer or a function pointer; a tuple or array of Copy types; a type

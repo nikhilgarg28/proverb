@@ -19,6 +19,7 @@ trait Show {
     fn show(&self) -> u32;
 }
 
+#[derive(Copy)]
 struct Num {
     n: u32,
 }
@@ -91,6 +92,16 @@ fn inside<k: Lifetime, T: Within<k>>(_h: &Holder<T>) -> u32 {
 /// Functions the checker accepts, by name, and the statements their Core
 /// bodies must have.
 const ACCEPT: &[(&str, &str, &[&str])] = &[
+    (
+        "copied",
+        "fn copied(h: Holder<Num>) -> u32 {
+            let x: Any<|S: Show + Copy| -> Holder<S>> = Any(h);
+            match &x {
+                Any::<S>(b) => shown(&b),
+            }
+        }",
+        &["%any0.0: Copy + example::Show|", "shown<S>(&x@any)"],
+    ),
     (
         "fixed",
         "fn fixed(h: Holder<Num>) -> u32 {

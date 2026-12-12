@@ -14,7 +14,7 @@
 use super::context::RProj;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    AnyBound, Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam,
+    AnyBinder, AnyBound, Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam,
     PermRecord, Program, Shape, StructDecl, Tm, Ty, TyParam,
 };
 use crate::layered::LayeredVec;
@@ -631,13 +631,16 @@ impl Ty {
             } => Ty::Any {
                 binders: binders
                     .iter()
-                    .map(|(bounds, d)| {
-                        let bounds = bounds.iter().map(|b| AnyBound {
+                    .map(|binder| {
+                        let bounds = binder.bounds.iter().map(|b| AnyBound {
                             r#trait: b.r#trait.clone(),
                             args: all(&b.args),
                             indices: b.indices.clone(),
                         });
-                        (bounds.collect(), *d)
+                        AnyBinder {
+                            bounds: bounds.collect(),
+                            ..binder.clone()
+                        }
                     })
                     .collect(),
                 logicals: logicals.clone(),
@@ -713,8 +716,9 @@ impl Ty {
             } => Ty::Any {
                 binders: binders
                     .iter()
-                    .map(|(bounds, d)| {
-                        let bounds = bounds
+                    .map(|binder| {
+                        let bounds = binder
+                            .bounds
                             .iter()
                             .map(|b| AnyBound {
                                 r#trait: b.r#trait.clone(),
@@ -722,7 +726,10 @@ impl Ty {
                                 indices: terms(st, &b.indices),
                             })
                             .collect();
-                        (bounds, *d)
+                        AnyBinder {
+                            bounds,
+                            ..binder.clone()
+                        }
                     })
                     .collect(),
                 logicals: logicals.iter().map(|a| a.subst(st, s)).collect(),

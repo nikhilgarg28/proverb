@@ -120,8 +120,8 @@ impl Ty {
                 logicals,
                 body,
             } => {
-                for (bounds, _) in binders {
-                    for b in bounds {
+                for binder in binders {
+                    for b in &mut binder.bounds {
                         types(&mut b.args, m);
                         terms(&mut b.indices, m);
                     }

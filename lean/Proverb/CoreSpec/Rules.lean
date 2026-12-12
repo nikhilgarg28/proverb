@@ -337,7 +337,7 @@ type with the binders named; each opened type in `L` as a type parameter
 with its binder's bounds; each opened logical name in `L` at its binder's
 type; every opened name recorded with the place's type. -/
 def openedState (S1 : State Tm LT) (T : CTy Tm LT)
-    (binders : List (List (String × List (CTy Tm LT) × List Tm) × Bool)) (ls : List LT)
+    (binders : List (List (String × List (CTy Tm LT) × List Tm) × Bool × Bool)) (ls : List LT)
     (names lnames : List String) : State Tm LT :=
   let Cs := names.map CTy.param
   let ts := lnames.map K.var
@@ -437,7 +437,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       T = .any binders ls body → D.anyType T → Cs.length = binders.length → ts.length = ls.length →
       OperandOk K D S o U u S1 → K.convTy S.logic [] U (anyAt K Cs ts body) →
       (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
-      (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
+      (∀ e ∈ binders.zip Cs, e.1.2.1 = false → D.linear e.2 = false) →
+      (∀ e ∈ binders.zip Cs, e.1.2.2 = true → D.copy e.2) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
       (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →
@@ -624,7 +625,8 @@ partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
     (names.zip bs).map (fun e =>
       { name := e.1
         bounds := boundsAt K (names.map CTy.param) (lnames.map K.var) e.2.1
-        maybeLinear := e.2.2 }) ++ b.openedScope
+        maybeLinear := e.2.2.1
+        copy := e.2.2.2 }) ++ b.openedScope
   | .openAny _ _ _ _ b | .anyHold _ _ _ _ _ b => b.openedScope
   | _ => []
 
@@ -802,7 +804,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       S.perms.lookup k = some pv → pv.lent = none → ¬ S.pinned k → ¬ S.permHeld k false →
       anyAt K Cs ts (.logical B) = .logical B' → K.conv S.logic [] pv.ty B' →
       (∀ e ∈ binders.zip Cs, ∀ b ∈ boundsAt K Cs ts e.1.1, D.implements e.2 b) →
-      (∀ e ∈ binders.zip Cs, e.1.2 = false → D.linear e.2 = false) →
+      (∀ e ∈ binders.zip Cs, e.1.2.1 = false → D.linear e.2 = false) →
+      (∀ e ∈ binders.zip Cs, e.1.2.2 = true → D.copy e.2) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
       (∀ C ∈ Cs, TypeWitnessOk K S T C) → (∀ t ∈ ts, LogicWitnessOk K S t) →

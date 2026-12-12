@@ -300,7 +300,11 @@ fn to_ty(t: &RTy) -> Ty {
                 .iter()
                 .map(|b| {
                     let bounds = b.iter().map(|(i, a)| c::AnyBound::new(i.clone(), all(a)));
-                    (bounds.collect(), false)
+                    c::AnyBinder {
+                        bounds: bounds.collect(),
+                        maybe_linear: false,
+                        copy: false,
+                    }
                 })
                 .collect(),
             logicals: vec![],

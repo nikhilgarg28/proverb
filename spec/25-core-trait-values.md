@@ -17,8 +17,8 @@ position, and mentions every type binder outside a projection. A bound set
 is a list of trait bounds, each with its arguments, its logical index terms
 (one for each logical index the trait declares, as in a type parameter's
 bound, [core.check.trait](13-core.md)) and its associated type equalities
-(in the order the trait declares its associated types), and `?Discard` or
-not. An index term may mention the function's logical variables and the
+(in the order the trait declares its associated types), `?Discard` or
+not, and `Copy` or not. An index term may mention the function's logical variables and the
 trait value type's own logical binders. A
 bound set names each trait at most once, and its bounds are in the order of
 their traits' declarations: by package (packages ordered by their names in the
@@ -45,8 +45,8 @@ There is one witness `Ci` for each type binder and one term `tj` for each
 logical binder, and `o` has the type `T` with each `Si` replaced by `Ci` and
 each `aj` by `tj`. Each `Ci` satisfies the bounds of `Si` as
 [core.check.trait](13-core.md) requires of a concrete or abstract receiver,
-including the associated-type equalities, and is `Discard` unless the bound
-has `?Discard`. A witness that is a name bound by an enclosing `open`
+including the associated-type equalities, is `Discard` unless the bound
+has `?Discard`, and is `Copy` when the bound has `Copy`. A witness that is a name bound by an enclosing `open`
 satisfies a trait only when that trait is in the bound of the binder it was
 opened from, or is a supertrait of one
 ([gen.any.construct](23-trait-values.md)). Each `tj` is checked by the

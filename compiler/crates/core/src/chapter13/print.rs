@@ -342,31 +342,30 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             logicals,
             body,
         } => {
-            let tys = binders
-                .iter()
-                .enumerate()
-                .map(|(i, (bounds, maybe_linear))| {
-                    let bs: Vec<String> = maybe_linear
-                        .then(|| "?Discard".to_string())
-                        .into_iter()
-                        .chain(bounds.iter().map(|b| {
-                            format!(
-                                "{}{}",
-                                b.r#trait,
-                                generics(
-                                    b.args.iter().map(|x| ty(st, x)).collect(),
-                                    b.indices.iter().map(|t| term(st, t)).collect()
-                                )
+            let tys = binders.iter().enumerate().map(|(i, binder)| {
+                let bs: Vec<String> = binder
+                    .maybe_linear
+                    .then(|| "?Discard".to_string())
+                    .into_iter()
+                    .chain(binder.copy.then(|| "Copy".to_string()))
+                    .chain(binder.bounds.iter().map(|b| {
+                        format!(
+                            "{}{}",
+                            b.r#trait,
+                            generics(
+                                b.args.iter().map(|x| ty(st, x)).collect(),
+                                b.indices.iter().map(|t| term(st, t)).collect()
                             )
-                        }))
-                        .collect();
-                    let name = super::any_binder(0, i);
-                    if bs.is_empty() {
-                        name
-                    } else {
-                        format!("{name}: {}", bs.join(" + "))
-                    }
-                });
+                        )
+                    }))
+                    .collect();
+                let name = super::any_binder(0, i);
+                if bs.is_empty() {
+                    name
+                } else {
+                    format!("{name}: {}", bs.join(" + "))
+                }
+            });
             let ls = logicals
                 .iter()
                 .enumerate()

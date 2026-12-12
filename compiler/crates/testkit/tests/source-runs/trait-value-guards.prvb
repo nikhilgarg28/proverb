@@ -1,11 +1,13 @@
 //~ exit 42
 // Two trait value patterns on one value: a guarded arm and an arm that
 // names the hidden type differently, both read through one open; and a
-// pattern on a borrowed part of a value, opened through a hold.
+// pattern on a borrowed part of a value, opened through a hold; and a
+// trait value whose hidden type is `Copy`.
 trait Named {
     fn id() -> u32;
 }
 
+#[derive(Copy)]
 struct A {}
 
 impl Named for A {
@@ -82,10 +84,19 @@ fn first(p: &(Tagged, u32)) -> u32 {
     }
 }
 
+type Copied = Any<|S: Named + Copy| -> Tag<S>>;
+
+fn copied_id(v: &Copied) -> u32 {
+    match &v {
+        Any::<S>(_t) => id_of<S>(),
+    }
+}
+
 fn main() -> u32 {
     let v: Tagged = Any(tag<A>(5u32));
     let a = pick(&v, true);
     let b = pick(&v, false);
     let p = (v, 1u32);
-    if a == 7u32 && b == 5u32 && first(&p) == 7u32 { 42u32 } else { 0u32 }
+    let c: Copied = Any(tag<A>(1u32));
+    if a == 7u32 && b == 5u32 && first(&p) == 7u32 && copied_id(&c) == 7u32 { 42u32 } else { 0u32 }
 }

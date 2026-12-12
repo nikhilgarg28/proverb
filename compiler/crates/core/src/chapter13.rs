@@ -286,9 +286,34 @@ pub enum Ty {
     },
 }
 
-/// A type binder of a trait value type: its bounds and whether it is
-/// `?Discard`.
-pub type AnyBinder = (Vec<AnyBound>, bool);
+/// A type binder of a trait value type: its bounds, whether it is
+/// `?Discard`, and whether it is bounded `Copy` (`core.any.type`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    from = "(Vec<AnyBound>, (bool, bool))",
+    into = "(Vec<AnyBound>, (bool, bool))"
+)]
+pub struct AnyBinder {
+    pub bounds: Vec<AnyBound>,
+    pub maybe_linear: bool,
+    pub copy: bool,
+}
+
+impl From<(Vec<AnyBound>, (bool, bool))> for AnyBinder {
+    fn from((bounds, (maybe_linear, copy)): (Vec<AnyBound>, (bool, bool))) -> AnyBinder {
+        AnyBinder {
+            bounds,
+            maybe_linear,
+            copy,
+        }
+    }
+}
+
+impl From<AnyBinder> for (Vec<AnyBound>, (bool, bool)) {
+    fn from(b: AnyBinder) -> Self {
+        (b.bounds, (b.maybe_linear, b.copy))
+    }
+}
 
 /// A bound of a trait value type's binder: a trait, its arguments after
 /// the receiver and its logical indices (`core.any.type`). Written as

@@ -663,7 +663,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let k = self.k;
         need!(
             binders.iter().zip(cs).all(|(b, c)| {
-                super::any::bounds_at(self.st, cs, ts, &b.0)
+                super::any::bounds_at(self.st, cs, ts, &b.bounds)
                     .iter()
                     .all(|bound| k.meets(self.st, c, bound))
             }),
@@ -671,9 +671,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "a witness does not meet its binder's bound"
         );
         need!(
-            binders.iter().zip(cs).all(|(b, c)| b.1 || !k.linear(c)),
+            binders
+                .iter()
+                .zip(cs)
+                .all(|(b, c)| b.maybe_linear || !k.linear(c)),
             Rule::AnyConstruct,
             "a linear witness for a binder whose bound is not ?Discard"
+        );
+        need!(
+            binders
+                .iter()
+                .zip(cs)
+                .all(|(b, c)| !b.copy || k.copy(self.st, c)),
+            Rule::AnyConstruct,
+            "a witness that is not Copy for a binder bounded Copy"
         );
         let terms: Vec<(String, Tm)> = ts
             .iter()
@@ -3298,7 +3309,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     names.iter().zip(binders).all(|(x, b)| {
                         let me = Ty::Param { name: x.clone() };
-                        super::any::bounds_at(self.st, &cs, &ts, &b.0)
+                        super::any::bounds_at(self.st, &cs, &ts, &b.bounds)
                             .iter()
                             .all(|bound| k.meets(self.st, &me, bound))
                     }),
@@ -3315,7 +3326,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let mut s1 = s1;
                 for (x, b) in names.iter().zip(binders) {
                     s1.logic.extend({
-                        let bs = super::any::bounds_at(self.st, &cs, &ts, &b.0);
+                        let bs = super::any::bounds_at(self.st, &cs, &ts, &b.bounds);
                         k.type_var_context(self.st, x, bs)
                     });
                 }
