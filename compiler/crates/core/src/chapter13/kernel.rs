@@ -1368,6 +1368,97 @@ impl<'p> Impls<'p, '_> {
         seen
     }
 
+    /// [`Impls::closure_at`] by types alone, for erasure: indices are
+    /// erased, so each bound's are left out.
+    pub fn closure_types(&self, t: &Ty, b: &Bound) -> Vec<Bound> {
+        let erased = |b: &Bound| Bound {
+            r#trait: b.r#trait.clone(),
+            args: b.args.clone(),
+            indices: vec![],
+        };
+        let mut seen: Vec<Bound> = vec![];
+        let mut todo = std::collections::VecDeque::from([erased(b)]);
+        while let Some(c) = todo.pop_front() {
+            if seen.contains(&c) {
+                continue;
+            }
+            if let Some(tr) = self.program.traits.iter().find(|tr| tr.name == c.r#trait) {
+                let mut sigma = vec![("Self".to_string(), t.clone())];
+                sigma.extend(tr.params.iter().cloned().zip(c.args.iter().cloned()));
+                todo.extend(tr.supers.iter().map(|s| erased(&s.subst(&sigma))));
+            }
+            seen.push(c);
+        }
+        seen
+    }
+
+    /// [`Impls::implements`] by types alone, for erasure: implementations
+    /// are selected by types (`core.check.trait`), and indices are erased.
+    pub fn implements_types(&self, t: &Ty, i: &str, args: &[Ty]) -> bool {
+        match t {
+            Ty::Param { name } => self.scope.iter().any(|q| {
+                &q.name == name
+                    && q.bounds.iter().any(|b| {
+                        self.closure_types(t, b)
+                            .iter()
+                            .any(|c| c.r#trait == i && c.args == args)
+                    })
+            }),
+            _ => {
+                let ts: Vec<Ty> = std::iter::once(t.clone())
+                    .chain(args.iter().cloned())
+                    .collect();
+                self.program
+                    .impls
+                    .iter()
+                    .any(|m| m.r#trait == i && self.impl_match_types(m, &ts).is_some())
+            }
+        }
+    }
+
+    /// [`Impls::impl_match_at`] by types alone, with no index asked about.
+    pub fn impl_match_types(&self, m: &super::Impl, ts: &[Ty]) -> Option<TySubst> {
+        let vars: Vec<&str> = m.type_params.iter().map(|q| q.name.as_str()).collect();
+        let mut s = vec![];
+        let head: Vec<Ty> = std::iter::once(m.ty.clone())
+            .chain(m.args.iter().cloned())
+            .collect();
+        match_tys(&vars, &mut s, &head, ts)?;
+        let hold = m.type_params.iter().all(|q| {
+            q.bounds.iter().all(|b| match lookup(&s, q.name.as_str()) {
+                Some(u) => {
+                    let b = b.subst(&s);
+                    self.implements_types(u, &b.r#trait, &b.args)
+                }
+                None => false,
+            })
+        });
+        hold.then_some(s)
+    }
+
+    /// [`Impls::impl_at`] by types alone: the unique implementation whose
+    /// head matches, with the types its parameters take.
+    pub fn impl_at_types(
+        &self,
+        recv: &Ty,
+        i: &str,
+        args: &[Ty],
+    ) -> Option<(&'p super::Impl, TySubst)> {
+        let ts: Vec<Ty> = std::iter::once(recv.clone())
+            .chain(args.iter().cloned())
+            .collect();
+        let mut found = self
+            .program
+            .impls
+            .iter()
+            .filter(|m| m.r#trait == i)
+            .filter_map(|m| self.impl_match_types(m, &ts).map(|s| (m, s)));
+        match (found.next(), found.next()) {
+            (Some(one), None) => Some(one),
+            _ => None,
+        }
+    }
+
     /// The traits a bound on `i` brings, by name
     /// (`Kernel.Program.boundClosure`).
     pub fn bound_closure(&self,
