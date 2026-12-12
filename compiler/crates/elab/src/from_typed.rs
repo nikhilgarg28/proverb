@@ -153,6 +153,16 @@ pub struct Env {
 }
 
 /// The Core declaration a std language item names, if it binds one.
+impl Env {
+    /// Every term and shape id it holds, replaced as `m` says; the rest of
+    /// what it knows is trees.
+    pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
+        self.adts.0.iter_mut().for_each(|d| d.ids(m));
+        self.adts.1.iter_mut().for_each(|d| d.ids(m));
+        self.steps.values_mut().for_each(|s| s.sig.ids(m));
+    }
+}
+
 pub(crate) fn bound_name(lang: &str) -> Option<&'static str> {
     match lang {
         "charter" => Some("Charter"),

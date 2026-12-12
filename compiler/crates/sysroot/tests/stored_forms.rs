@@ -1,32 +1,38 @@
 //! The forms of Core the library file holds read back as written: the file
-//! is MessagePack with field names, and a form that skips empty fields must
-//! say how many it writes.
+//! is postcard, which does not describe itself, so a form that leaves empty
+//! fields out of JSON must write them all there.
 use proverb_core::chapter13 as c;
 
 fn round_trip<T>(st: &mut proverb_store::terms::Store, v: &T)
 where
     T: serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug + PartialEq,
 {
-    let mut bytes = Vec::new();
-    c::terms::with_store(st, || rmp_serde::encode::write_named(&mut bytes, v)).unwrap();
-    let back: T = c::terms::with_store(st, || rmp_serde::from_slice(&bytes)).unwrap();
+    let bytes = c::terms::with_ids(st, || postcard::to_allocvec(v)).unwrap();
+    let back: T = c::terms::with_ids(st, || postcard::from_bytes(&bytes)).unwrap();
     assert_eq!(&back, v);
+    // and as JSON, its terms as trees
+    let json = c::terms::with_store(st, || serde_json::to_string(v)).unwrap();
+    let back: T = c::terms::with_store(st, || serde_json::from_str(&json)).unwrap();
+    assert_eq!(&back, v);
+}
+
+fn u32_ty() -> c::Ty {
+    c::Ty::Int {
+        width: 32,
+        signed: false,
+        size: false,
+    }
 }
 
 #[test]
 fn bounds_read_back_with_any_fields_present() {
-    let u32_ty = c::Ty::Int {
-        width: 32,
-        signed: false,
-        size: false,
-    };
     let st = &mut c::new_store();
     let key = c::tree::id(st, &c::TmTree::Var { x: "k".into() });
     for (args, indices) in [
         (vec![], vec![]),
-        (vec![u32_ty.clone()], vec![]),
+        (vec![u32_ty()], vec![]),
         (vec![], vec![key]),
-        (vec![u32_ty], vec![key]),
+        (vec![u32_ty()], vec![key]),
     ] {
         round_trip(
             st,
@@ -37,4 +43,58 @@ fn bounds_read_back_with_any_fields_present() {
             },
         );
     }
+}
+
+#[test]
+fn fields_left_out_of_json_read_back() {
+    let st = &mut c::new_store();
+    for size in [false, true] {
+        round_trip(
+            st,
+            &c::Const::Int {
+                value: "7".parse().unwrap(),
+                width: 64,
+                signed: false,
+                size,
+            },
+        );
+    }
+    let sig = |closed: Vec<String>| c::FnSig {
+        type_params: vec![],
+        generic: vec![],
+        params: vec![("x".into(), (c::Mode::Val, u32_ty()))],
+        needs: vec![],
+        ret: c::FnResult::Owned { ty: u32_ty() },
+        result: "r".into(),
+        gives: vec![],
+        scope_enter: false,
+        scope_exit: false,
+        c_abi: false,
+        drop_def: false,
+        erased: false,
+        intrinsic: None,
+        closed,
+    };
+    round_trip(st, &sig(vec![]));
+    round_trip(st, &sig(vec!["T".into()]));
+}
+
+#[test]
+fn an_id_of_another_store_or_sort_is_refused() {
+    let st = &mut c::new_store();
+    let past = st.len() + 5;
+    let bytes = postcard::to_allocvec(&past).unwrap();
+    let back: Result<c::Tm, _> = c::terms::with_ids(st, || postcard::from_bytes(&bytes));
+    assert!(back.is_err());
+    let shape = c::tree::shape_id(
+        st,
+        &c::ShapeTree::Scalar {
+            r#type: Box::new(c::TmTree::Var { x: "t".into() }),
+        },
+    );
+    let bytes = postcard::to_allocvec(&shape.0.0).unwrap();
+    let back: Result<c::Tm, _> = c::terms::with_ids(st, || postcard::from_bytes(&bytes));
+    assert!(back.is_err());
+    let back: c::Shape = c::terms::with_ids(st, || postcard::from_bytes(&bytes)).unwrap();
+    assert_eq!(back, shape);
 }
