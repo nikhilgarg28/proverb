@@ -59,6 +59,11 @@ pub struct TypedDecl {
     /// std only; RFC 0018).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<String>,
+    /// The language items among the declarations the tree names without
+    /// a tree of their own to say so (`Deed`, which the checker builds
+    /// in): each path's item, std only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub langs: Vec<(PathId, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1064,6 +1069,7 @@ mod tests {
         let unit = TyId(1);
         let decl = TypedDecl {
             lang: None,
+            langs: vec![],
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,
