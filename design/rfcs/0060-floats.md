@@ -92,9 +92,10 @@ let f = f64::INFINITY;
 let g = f64::NAN;            // one fixed bit pattern, 0x7FF8000000000000
 ```
 
-`f32` and `f64` are binary32 and binary64. Each is `Copy`, has size and
-alignment of its width in bytes, and is passed to C as `float` and
-`double`.
+`f32` and `f64` are binary32 and binary64. Each is `Copy`, has the size
+of its width in bytes and the alignment the target's C ABI gives `float`
+and `double` (as in Rust, `f64` is 4-aligned on 32-bit x86 Linux), and
+is passed to C as `float` and `double`.
 
 A decimal literal denotes the float nearest its exact decimal value, ties
 to even: `0.1f32` is the binary32 nearest one tenth. A literal whose value
@@ -108,9 +109,12 @@ This is decision F8, decided as written.
 
 Every float has two logical views (F1, F3):
 
-- its **snapshot**, the bit pattern, a `Nat` below `2^W`. Snapshot
-  identity `a === b` is equality of bits, so `+0.0 !== -0.0`, and two NaNs
-  with different payloads are different snapshots;
+- its **snapshot**, the bit pattern, of the bounded integer type `Nat32`
+  or `Nat64`, as for `u32` and `u64`. `snap!(a) === snap!(b)` is equality
+  of bits, so two NaNs with different payloads are different snapshots,
+  and logical code reads the bits as `as_nat(snap!(x))`. A float named
+  bare in logical code is its model (`logic.capture`), so there `a === b`
+  holds for any two NaNs;
 - its **model**, a value of the logical type `Ieee` at its format's widths:
 
 ```
@@ -221,7 +225,7 @@ keep or change exactly the bits they say (F3): NaN boxing can be proved.
 ```
 fn boxed(tag: u64) -> (r: f64)
     needs(@(tag < pow2(51)))
-    gives(@(r.to_bits() === 0x7FF8_0000_0000_0000 + tag))
+    gives(@(as_nat(snap!(r)) === 0x7FF8_0000_0000_0000 + tag))
 { f64::from_bits(0x7FF8_0000_0000_0000 + tag) }            // accept
 ```
 
@@ -244,7 +248,7 @@ The core primitives on a float format `F` (F5):
 | Operation | Written | Result |
 |---|---|---|
 | `+ - * /` | `a + b` | IEEE, round to nearest even |
-| `%` | `a % b` | exactly `a - trunc(a / b) * b`, always representable (C's `fmod`, not IEEE `remainder`); NaN for `x % 0` and `inf % y`; `x % inf` is `x` |
+| `%` | `a % b` | `a - n * b` exactly, `n` the exact quotient rounded toward zero; always representable; a zero result has `a`'s sign (`-4.0 % 2.0` is `-0.0`); C's `fmod`, not IEEE `remainder`; NaN for `x % 0` and `inf % y`; `x % inf` is `x` |
 | `sqrt` | `x.sqrt()` | correctly rounded; `sqrt(-0.0)` is `-0.0` |
 | `mul_add` | `a.mul_add(b, c)` | `a * b + c` rounded once |
 | negation | `-a` | flips the sign bit only |
@@ -252,7 +256,7 @@ The core primitives on a float format `F` (F5):
 | round to integral | `floor ceil trunc round round_ties_even` | exact |
 | float to float | `as` widening, `F::round_from(x)` narrowing | widening exact; narrowing rounds |
 | int to float | `as` when every value is exact, `F::round_from(i)` otherwise | see F7 |
-| float to int | `as` proved, `T::try_from`, `T::saturating_from` | see F7 |
+| float to int | `as` proved (integral and in range), `T::trunc_from` proved (in range), `T::try_from`, `T::saturating_from` | see F7 |
 | bits | `to_bits`, `from_bits` | every bit kept |
 
 None aborts. Only `as` from a float to an integer has an obligation;
@@ -279,7 +283,12 @@ The run-time rules are RFC 0058's `ops.float.exact` and this RFC's
 multiply and add are fused unless written as `mul_add`, subnormal inputs
 and results are kept (no flush to zero), the rounding mode is always to
 nearest even, and the floating-point environment (rounding mode,
-exception flags, traps) cannot be read or changed (F9). Backends compile
+exception flags, traps) cannot be read or changed (F9). A caller's
+environment is not reset: foreign code that calls Proverb, and C code
+that Proverb calls, must keep the default environment (no other rounding
+mode, no flush to zero). Rust, C++ and Java assume the same; it is a
+trusted obligation of the foreign boundary, like an `extern` contract,
+and costs nothing per call. Backends compile
 accordingly: LLVM without fast-math flags, C with `-ffp-contract=off`,
 without `-ffast-math`, and with `FLT_EVAL_METHOD == 0`.
 
@@ -327,6 +336,7 @@ impl PartialEq for f32 { .. }       // IEEE ==
 impl PartialOrd for f32 { .. }      // IEEE order; None when either is NaN
 // no Eq, no Ord, no Hash on f32
 
+#[derive(Clone, Copy)]              // when F is
 pub struct Total<F>(pub F);         // same layout as F; model: TotalBits<32>, the bits
 impl PartialEq for Total<f32> { .. }  impl Eq for Total<f32> {}
 impl PartialOrd for Total<f32> { .. } impl Ord for Total<f32> { .. }
@@ -368,8 +378,8 @@ may be a const parameter's type under RFC 0058; `f32` may not.
 - a float constant `float(w, bits)`, validated like an integer constant;
 - primitives `fadd`, `fsub`, `fmul`, `fdiv`, `frem`, `fsqrt`, `ffma`,
   `fneg`, the six comparisons, `fround(mode)`, `fconv(w)` between widths,
-  `itof` and `ftoi` (proved: the operand is not NaN and its truncation
-  fits) with their declarations in `D` like other primitives
+  `itof` and `ftoi` (proved: the operand is integral and fits; std's
+  `trunc_from` is `fround(trunc)` then `ftoi`) with their declarations in `D` like other primitives
   (`core.check.prim`);
 - the result rule above: a comparison's result is the decider applied to
   bits (`lt_bits(a, b)`), like integer comparisons, so a `case` arm knows
@@ -450,7 +460,7 @@ is unchanged: the lemma `bits_round_trip` keeps its name.
 | Rule | Examples |
 |---|---|
 | `types.float.literal` | `litmus-packages/floats/literal-hex-exact.accept.json`, `litmus-packages/floats/literal-hex-inexact.reject.json`, `litmus-packages/floats/literal-nearest.accept.json`, `litmus-packages/floats/literal-overflow.reject.json`, `litmus-packages/floats/literal-underflow.reject.json`, `litmus-packages/floats/literal-zero.accept.json` |
-| `types.float.model` | `litmus-packages/floats/clamp-nan-forgotten.reject.json`, `litmus-packages/floats/clamp-nan-handled.accept.json`, `litmus-packages/floats/constant-sum.accept.json`, `litmus-packages/floats/rounding-not-real.reject.json`, `litmus-packages/floats/signed-zeros-distinct.reject.json`, `litmus-packages/floats/signed-zeros-equal.accept.json` |
+| `types.float.model` | `litmus-packages/floats/clamp-nan-forgotten.reject.json`, `litmus-packages/floats/clamp-nan-handled.accept.json`, `litmus-packages/floats/constant-sum.accept.json`, `litmus-packages/floats/models-identify-nans.accept.json`, `litmus-packages/floats/rounding-not-real.reject.json`, `litmus-packages/floats/signed-zeros-distinct.reject.json`, `litmus-packages/floats/signed-zeros-equal.accept.json` |
 | `logic.eq.equiv` | `litmus-packages/floats/clamp-nan-forgotten.reject.json`, `litmus-packages/floats/clamp-nan-handled.accept.json` |
 | `gen.std.logical` | `litmus-packages/floats/clamp-nan-handled.accept.json` |
 | `ops.float.prims` | `litmus-packages/floats/arithmetic.accept.json`, `litmus-packages/floats/divide-by-zero.accept.json`, `litmus-packages/floats/mul-add-every-target.accept.json`, `litmus-packages/floats/no-shift.reject.json`, `litmus-packages/floats/sqrt-mul-add.accept.json` |
@@ -458,7 +468,7 @@ is unchanged: the lemma `bits_round_trip` keeps its name.
 | `ops.float.env` | `litmus-packages/floats/subnormal-kept.accept.json` |
 | `ops.float.routines` | `litmus-packages/floats/mul-add-every-target.accept.json` |
 | `ops.float.bits` | `litmus-packages/floats/bits-wrong-width.reject.json`, `litmus-packages/floats/nan-boxing.accept.json` |
-| `ops.float.convert` | `litmus-packages/floats/float-narrow.reject.json`, `litmus-packages/floats/float-widen.accept.json`, `litmus-packages/floats/int-inexact.reject.json`, `litmus-packages/floats/int-widen.accept.json`, `litmus-packages/floats/round-from.accept.json`, `litmus-packages/floats/to-int-proved.accept.json`, `litmus-packages/floats/to-int-unproved.reject.json` |
+| `ops.float.convert` | `litmus-packages/floats/float-narrow.reject.json`, `litmus-packages/floats/float-widen.accept.json`, `litmus-packages/floats/int-inexact.reject.json`, `litmus-packages/floats/int-widen.accept.json`, `litmus-packages/floats/round-from.accept.json`, `litmus-packages/floats/to-int-fraction.reject.json`, `litmus-packages/floats/to-int-proved.accept.json`, `litmus-packages/floats/to-int-unproved.reject.json`, `litmus-packages/floats/trunc-from.accept.json` |
 | `ops.float.pattern` | `litmus-packages/floats/compare-instead.accept.json`, `litmus-packages/floats/constant-pattern.reject.json`, `litmus-packages/floats/literal-pattern.reject.json` |
 | `gen.std.float` | `litmus-packages/floats/not-eq.reject.json`, `litmus-packages/floats/not-ord.reject.json`, `litmus-packages/floats/partial-ord.accept.json`, `litmus-packages/floats/total-ord.accept.json`, `litmus-packages/floats/total-zeros-differ.accept.json` |
 | `core.syntax.float` | `litmus-packages/floats/literal-nearest.accept.json` |

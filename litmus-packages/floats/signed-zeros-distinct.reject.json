@@ -1,5 +1,5 @@
 {
-  "question": "Are the two zeros different snapshots?",
+  "question": "Are the two zeros different models?",
   "spec": [
     "types.float.model"
   ],

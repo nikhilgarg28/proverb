@@ -44,21 +44,27 @@ that follow from the definitions its model is stated with; in particular
 no law of real arithmetic.
 
 r[types.float.model]
-The snapshot of a float of width `W` is its bit pattern, a `Nat` below
-`2^W`; `a === b` holds exactly when the bits are equal, so `0.0 !== -0.0`
-and NaNs with different bits are different snapshots. The model is a
+The snapshot of a float of width `W` is its bit pattern, of the bounded
+integer type `Nat32` or `Nat64` (`types.logical.snapshot.int`), as for
+`u32` and `u64`; `snap!(a) === snap!(b)` holds exactly when the bits are
+equal, so NaNs with different bits are different snapshots, and logical
+code reads the bits as `as_nat(snap!(x))`. The model is a
 value of std's logical type `Ieee<EXP, PREC>` (`Ieee32 = Ieee<8, 24>` for
 `f32`, `Ieee64 = Ieee<11, 53>` for `f64`): `Nan`, an infinity of either
 sign, or a finite value with its sign, zeros included. Every NaN has the
 model `Nan`. std implements `Model` for each float type by decoding the
 bits. Every relation and operation on `Ieee` is defined through the
 prelude's bit-level definitions after encoding its operands, so it is
-total on every `Ieee` value, normalized or not. In contracts, `x == y` on
+total on every `Ieee` value, normalized or not. A float named in logical
+code is its model (`logic.capture`), so `a === b` there compares models:
+it holds for any two NaNs, and not for `0.0` and `-0.0`. In contracts, `x == y` on
 floats is the model's relation, IEEE equality, under which `Nan` equals
 nothing and the two zeros are equal; `x < y` and `x <= y` are IEEE's
 order, false when either side is `Nan` (`logic.eq.equiv`).
 
 ```
+fn same(a: f32, b: f32) needs(@(!(a == a) && !(b == b))) gives(@(a === b)) {}   // accept: both models are Nan
+
 fn clamp01(x: f32) -> (r: f32)
     gives(@(0.0 <= r && r <= 1.0))
 {
@@ -87,9 +93,11 @@ order, and neither `Equiv` nor `TotalOrder`.
 
 r[ops.float.prims]
 The operations on floats that the language provides as primitives are:
-`+`, `-`, `*`, `/`; `%`, whose result is exactly `a - trunc(a / b) * b`
-(always representable), NaN when `b` is a zero or `a` an infinity, and
-`a` when `b` is an infinity and `a` is finite; negation, which changes
+`+`, `-`, `*`, `/`; `%`, whose result is `a - n * b` computed exactly,
+where `n` is the exact quotient of `a` by `b` rounded toward zero (not the
+rounded `a / b`), always representable, with `a`'s sign when it is zero
+(`-4.0 % 2.0` is `-0.0`), NaN when `b` is a zero or `a` an infinity, and
+`a` when `b` is an infinity and `a` is finite (C's `fmod`); negation, which changes
 the sign bit only; `sqrt` (`sqrt(-0.0)` is `-0.0`); `mul_add(a, b, c)`,
 `a * b + c` rounded once; `floor`, `ceil`, `trunc`, `round` (ties away
 from zero) and `round_ties_even`; the comparisons `==`, `!=`, `<`, `<=`,
@@ -126,7 +134,7 @@ fn nan_bits() -> (r: u32) gives(@(r === 0x7FC0_0000)) {
 
 fn boxed(tag: u64) -> (r: f64)
     needs(@(tag < pow2(51)))
-    gives(@(r.to_bits() === 0x7FF8_0000_0000_0000 + tag))
+    gives(@(as_nat(snap!(r)) === 0x7FF8_0000_0000_0000 + tag))
 { f64::from_bits(0x7FF8_0000_0000_0000 + tag) }           // accept
 ```
 
@@ -134,7 +142,12 @@ r[ops.float.env]
 Every float operation rounds to nearest, ties to even. Subnormal inputs
 and results are kept. The floating-point environment (rounding mode,
 exception flags, traps) cannot be read or changed by a program, and no
-operation's result depends on it. Every backend compiles every float
+operation's result depends on it. Every Proverb function may assume, on
+entry and on return from any function it calls through `extern`, that the
+environment is the default one (round to nearest, ties to even; no flush
+of subnormals to zero; exceptions masked): foreign code that calls
+Proverb, or that Proverb calls, must keep it so. This is an obligation of
+the foreign boundary, trusted like an `extern` contract. Every backend compiles every float
 operation with these semantics on every target: where a target lacks an
 instruction that gives the exact result, or carries floats in registers
 that change them (x87), the operation is carried out by a routine
@@ -167,22 +180,26 @@ value of the integer type is exactly a value of the float type (`i32`,
 `u32` and narrower to `f64`; `i16`, `u16` and narrower to `f32`); `usize`
 and `isize` never do, since their width depends on the target. `f32`
 converts to `f64` with `as`. A float converts to an integer with `as`
-when it is not a NaN and its value rounded toward zero is a value of the
-integer type, an obligation at the use. No other `as` between floats or
-from or to a float is defined. std provides the rest by name:
-`F::round_from(x)` converts an integer or an `f64` to `F` by IEEE 754
-`convertFromInt` or `convertFormat`, ties to even, an infinity when the
-value is beyond `F`'s range, and a NaN for a NaN; its body is the same
-primitive as `as`. `T::try_from(x)` gives `Some` exactly when `x as T`
-would be defined; `T::saturating_from(x)` clamps to `T`'s range and gives
-`0` for a NaN.
+when its value is an integer that is a value of the integer type, an
+obligation at the use. No other `as` between floats or from or to a float
+is defined. std provides the rest by name: `F::round_from(x)` converts an
+integer or an `f64` to `F` by IEEE 754 `convertFromInt` or
+`convertFormat`, ties to even, giving an infinity only when the rounded
+value overflows `F` (the `f64` just above `f32::MAX` rounds to
+`f32::MAX`), and a NaN for a NaN; its body is the same primitive as `as`.
+`T::trunc_from(x)` drops the fractional part, with the obligation that
+`x` is not a NaN and its value rounded toward zero is a value of `T`.
+`T::try_from(x)` gives `Some` exactly when `x as T` would be defined;
+`T::saturating_from(x)` truncates, clamps to `T`'s range and gives `0`
+for a NaN.
 
 ```
 fn widen(x: i32) -> f64 { x as f64 }                       // accept
 fn wide(x: u64) -> f64 { x as f64 }                        // reject: ops.float.convert (not every u64 is an f64)
 fn narrow(x: f64) -> f32 { x as f32 }                      // reject: ops.float.convert
 fn count(x: f64) -> i32 { x as i32 }                       // reject: ops.float.convert (nothing says x fits)
-fn count2(x: f64) -> i32 needs(@(0.0 <= x && x < 100.0)) { x as i32 }   // accept
+fn count2(x: f64) -> i32 needs(@(0.0 <= x && x < 100.0)) { x as i32 }   // reject: ops.float.convert (x may have a fraction)
+fn count3(x: f64) -> i32 needs(@(0.0 <= x && x < 100.0)) { i32::trunc_from(x) }   // accept
 ```
 
 r[ops.float.pattern]
@@ -202,7 +219,8 @@ comparison, `Copy`, `Clone`, the operator traits `Add`, `Sub`, `Mul`,
 `Div`, `Rem` and `Neg` with no bound, and none of `Eq`, `Ord`, `Hash` or
 `Structural`. `x.total_cmp(&y)` is IEEE 754 `totalOrder`, under which two
 floats are equal exactly when their bits are. std's
-`pub struct Total<F>(pub F)` has `F`'s layout. Its model is the logical
+`pub struct Total<F>(pub F)` has `F`'s layout and is `Copy` and `Clone`
+when `F` is. Its model is the logical
 type `TotalBits<W>`, the bits, whose `Equiv` is `===` and whose
 `TotalOrder` is the prelude's `Float.total_le_bits`; it implements
 `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, `Literal` and
