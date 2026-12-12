@@ -1,0 +1,34 @@
+// An argument that binds locals of its own is placed twice: the second
+// copy binds fresh locals. An argument that is itself a use of a macro is
+// placed first.
+use std::macros::Expr;
+
+macro fn double(a: Expr<u32>) -> Expr<u32> {
+    `$a + $a`
+}
+
+macro fn first<T: Copy, U>(a: Expr<T>, b: Expr<U>) -> Expr<T> {
+    `{ let kept = $a; let other = $b; kept }`
+}
+
+fn f(n: u32) -> u32 {
+    double!({ let t = n; let (p, q) = (t, 1u32); p + q })
+}
+
+fn g(n: u32) -> u32 {
+    double!(double!({ let t = n; t }))
+}
+
+fn h(n: u32, flag: bool) -> u32 {
+    first!(double!(if flag { let w = n; w } else { 0u32 }), (flag, n))
+}
+
+fn k(n: u32) -> u32 {
+    let mut total = 0u32;
+    let mut i = 0u32;
+    while i < n {
+        total = total + double!(match i { 0u32 => 1u32, other => other });
+        i = i + 1u32;
+    }
+    total
+}

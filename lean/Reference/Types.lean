@@ -408,6 +408,13 @@ structure FnSig where
   bounds : Array TraitApplication := #[]
   /-- what the bounds' bindings fix, `T: Tr<N = U>` -/
   equalities : Array Equality := #[]
+  /-- a `macro fn` (`macro.fn`): its template is checked as this function's
+  body, `e: Expr<T>` a parameter of type `T` -/
+  isMacro : Bool := false
+  /-- a macro's parameter types and result type as written, which its own
+  body is checked against: there `e: Expr<T>` is a value of type `Expr<T>`
+  (`macro.value.code`) -/
+  written : Option (Array Ty × Ty) := none
   deriving Inhabited
 
 structure World where
@@ -1574,7 +1581,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
            equalities := declarationEqualities w sc n }
 
 def itemKinds : List String :=
-  ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
+  ["FnItem", "MacroItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
 
 /-- Named functions inside lexical blocks, independently collected before bodies. -/
@@ -1660,6 +1667,20 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       | "FnItem" =>
         w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size,
                       fns := w.fns.push (collectFn w fi n #[] none) }
+      | "MacroItem" =>
+        -- at a use, `Expr<T>` in a macro's signature is code of type `T`
+        -- (`macro.template.opaque`) and a parameter of a literal type takes
+        -- a constant argument (`macro.use.const`); anything else is not
+        -- built yet
+        let code (result : Bool) (t : Ty) : Ty := match t with
+          | .adt key [x] => if w.lang["macros.expr"]? == some key then x else .unknown
+          | .int _ | .bool | .char => if result then .unknown else t
+          | _ => .unknown
+        let s := collectFn w fi n #[] none
+        let s := { s with isMacro := true, ret := code true s.ret,
+                          written := some (s.params.map (·.ty), s.ret),
+                          params := s.params.map fun p => { p with ty := code false p.ty } }
+        w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size, fns := w.fns.push s }
       | "TraitItem" =>
         let key := keyOf tf n
         let selfParam : Generic :=

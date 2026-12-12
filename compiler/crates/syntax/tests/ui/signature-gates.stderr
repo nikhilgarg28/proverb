@@ -34,3 +34,12 @@ error[P0023]: configuration cannot change a signature
    = configuration selects whole declarations: one that is selected is the one written
 help: gate the whole declaration instead, and write it once for each configuration
 
+error[P0023]: configuration cannot change a signature
+  --> signature-gates.prvb:14:29
+   |
+14 | macro fn pick(a: Expr<u32>, #[cfg(test)] b: Expr<u32>) -> Expr<u32> { `$a` }
+   |                             ^^^^^^^^^^^^ gates a parameter
+   |
+   = configuration selects whole declarations: one that is selected is the one written
+help: gate the whole declaration instead, and write it once for each configuration
+

@@ -14,6 +14,7 @@ pub mod identity;
 mod items;
 pub mod kind;
 pub mod lex;
+pub mod macros;
 mod parser;
 mod pats;
 pub mod tree;

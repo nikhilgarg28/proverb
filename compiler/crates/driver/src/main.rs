@@ -3,6 +3,7 @@ mod build_options;
 mod cache;
 mod dependency_trust;
 mod feature_report;
+mod macro_code;
 mod manifest;
 mod package_graph;
 mod pipeline;

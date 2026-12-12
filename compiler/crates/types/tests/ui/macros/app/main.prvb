@@ -1,0 +1,92 @@
+// Macros that are one template (RFC 0016): what is checked where the
+// macro is declared, and what at a use.
+use std::macros::Expr;
+
+// The template is checked once, here: `T` is any type, so `+` on it is
+// rejected whatever the uses are (`macro.template.opaque`).
+macro fn twice<T>(e: Expr<T>, n: Expr<u32>) -> Expr<u32> {
+    `{ let x = $n; x + $e }`
+}
+
+macro fn larger(a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
+    `if $a > $b { $a } else { $b }`
+}
+
+// A macro's body is ordinary code: `a` is a value of type `Expr<u32>`,
+// a template is a value of type `Expr<..>`, and a parameter of a literal
+// type is a value the use gives as a constant (`macro.value.code`).
+macro fn counted(a: Expr<u32>, n: u32) -> Expr<u32> {
+    let twice: Expr<u32> = `$a + $a`;
+    let k = n + 1u32;
+    if k > 2u32 { `$twice + $(k)` } else { `$a` }
+}
+
+// Not built yet: a parameter that is neither code nor a literal value.
+macro fn named(name: (u32, u32)) -> Expr<u32> {
+    `1u32`
+}
+
+// A variable of the macro's own code is placed with `$`; a variable the
+// template declares is not a value of the macro's code
+// (`macro.value.identity`).
+macro fn sides(a: Expr<u32>, n: u32) -> Expr<u32> {
+    `{ let t = a + n; $(t) }`
+}
+
+// What is placed is code or a value of a literal type
+// (`macro.template.splice`).
+macro fn pair(a: Expr<u32>, n: u32) -> Expr<u32> {
+    let p = (n, n);
+    `$a + $(p)`
+}
+
+// A template is a value of type `Expr<..>` (`macro.template`); and the
+// macro's own code does not compute with code.
+macro fn not_code(a: Expr<u32>) -> Expr<u32> {
+    let n: u32 = `1u32`;
+    let m = a + 1u32;
+    `$a`
+}
+
+fn plain(a: u32) -> u32 { a }
+
+fn user(a: u32) -> u32 {
+    // a template outside a macro (`macro.fn`)
+    let _t = `a`;
+    // a use is checked as a call: the result and each argument
+    let _b: bool = larger!(a, a);
+    let _c = larger!(a, true);
+    let _d = larger!(a);
+    // a constant argument: a literal for now (`macro.use.const`)
+    let _e = counted!(a, 2u32);
+    let _f = counted!(a, a);
+    // a macro is used with `!`, a function without (`macro.use.call`)
+    larger(a, a) + plain!(a)
+}
+
+// A template does not leave the function of a use (`macro.template`).
+macro fn capped(a: Expr<u32>) -> Expr<u32> {
+    `{ if $a > 100u32 { return 0u32; } $a }`
+}
+
+macro fn stop_if(c: Expr<bool>) -> Expr<()> {
+    `if $c { break; }`
+}
+
+// A loop the template wrote is the template's to leave.
+macro fn count_to(n: Expr<u32>) -> Expr<u32> {
+    `{ let mut i = 0u32; loop { if i >= $n { break; } i = i + 1u32; } i }`
+}
+
+macro fn stray(a: Expr<u32>) -> Expr<u32> {
+    `$a + $({ break; 1u32 })`
+}
+
+macro fn turns(a: Expr<u32>) -> Expr<u32> {
+    let mut n = 0u32;
+    while n < 3u32 {
+        let _t: Expr<u32> = `{ if $a > 1u32 { break; } $a }`;
+        n = n + 1u32;
+    }
+    `loop { break $a; }`
+}

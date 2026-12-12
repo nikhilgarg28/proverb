@@ -50,6 +50,19 @@ struct Lexer<'a> {
     out: Lexed,
     /// whether a Rust lifetime has been reported; one report says it for all
     lifetime_reported: bool,
+    /// the templates and splices the text at `pos` stands in, innermost
+    /// last (`macro.template`)
+    modes: Vec<Mode>,
+}
+
+/// Where a backquote, `$` and a parenthesis mean something for templates.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// directly in a template that opens at this offset: a backquote
+    /// closes it and `$` is a splice
+    Template(u32),
+    /// in the parentheses of a splice, with how many are open
+    Code(u32),
 }
 
 /// Return the UTF-8 text of an ordinary or raw string token.
@@ -202,6 +215,7 @@ pub fn lex(text: &str) -> Lexed {
         bytes: text.as_bytes(),
         pos: 0,
         lifetime_reported: false,
+        modes: Vec::new(),
         out: Lexed {
             toks: Vec::with_capacity(text.len() / 4 + 1),
             comments: Vec::new(),
@@ -240,6 +254,20 @@ impl Lexer<'_> {
         }
         let end = self.bytes.len();
         self.pos = end;
+        // a template with no closing backquote, reported where it opens
+        for mode in std::mem::take(&mut self.modes) {
+            if let Mode::Template(open) = mode {
+                self.error(
+                    Diagnostic::new(
+                        codes::UNCLOSED_LITERAL,
+                        "this template is not closed",
+                        Span::new(open, open + 1),
+                        "the template opens here",
+                    )
+                    .help("close it with a backquote"),
+                );
+            }
+        }
         self.push(Kind::Eof, end);
     }
 
@@ -380,6 +408,40 @@ impl Lexer<'_> {
                     self.out
                         .comments
                         .push(Span::new(start as u32, self.pos as u32));
+                }
+                b'`' => {
+                    // a backquote closes the template it stands in, and
+                    // opens one anywhere else (`macro.template`)
+                    self.pos += 1;
+                    if matches!(self.modes.last(), Some(Mode::Template(_))) {
+                        self.modes.pop();
+                        self.push(Kind::TemplateClose, start);
+                    } else {
+                        self.modes.push(Mode::Template(start as u32));
+                        self.push(Kind::TemplateOpen, start);
+                    }
+                }
+                b'$' if matches!(self.modes.last(), Some(Mode::Template(_))) => {
+                    self.pos += 1;
+                    self.push(Kind::Dollar, start);
+                    if self.peek(0) == b'(' {
+                        // the splice's own code, up to its `)`
+                        self.modes.push(Mode::Code(0));
+                    }
+                }
+                b'(' | b')' if matches!(self.modes.last(), Some(Mode::Code(_))) => {
+                    let Some(Mode::Code(depth)) = self.modes.last_mut() else {
+                        unreachable!()
+                    };
+                    if b == b'(' {
+                        *depth += 1;
+                    } else {
+                        *depth -= 1;
+                    }
+                    if *depth == 0 {
+                        self.modes.pop();
+                    }
+                    self.punctuation(start);
                 }
                 b'"' => self.string(start, 1, true),
                 b'r' if self.raw_hashes().is_some() => self.raw_string(start),
@@ -925,7 +987,7 @@ impl Lexer<'_> {
             span,
             "not part of the language",
         );
-        if written == "$" || written == "~" || written == "`" || written == "\\" {
+        if written == "$" || written == "~" || written == "\\" {
             d = d.note("no operator or name is written with this character");
         }
         self.error(d);

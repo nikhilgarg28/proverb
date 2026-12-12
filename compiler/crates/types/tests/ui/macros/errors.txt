@@ -1,0 +1,193 @@
+error[P0200]: expected `u32`, found `T`
+ --> app/main.prvb:8:25
+  |
+8 |     `{ let x = $n; x + $e }`
+  |                    - the other operand
+  |                         ^ this is `T`
+
+warning[W0002]: the parameter `name` is never used
+  --> app/main.prvb:25:16
+   |
+25 | macro fn named(name: (u32, u32)) -> Expr<u32> {
+   |                ^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+25 | macro fn named(_name: (u32, u32)) -> Expr<u32> {
+
+error[P0272]: a parameter of a macro is `Expr<T>`, an integer, a `bool` or a `char` for now
+  --> app/main.prvb:25:22
+   |
+25 | macro fn named(name: (u32, u32)) -> Expr<u32> {
+   |                      ^^^^^^^^^^ not built yet
+   |
+   = macros that take or give other values are not built yet
+
+error[P0274]: `a` is a variable of the macro's code, named in a template
+  --> app/main.prvb:33:16
+   |
+33 |     `{ let t = a + n; $(t) }`
+   |                ^ placed with `$`
+   |
+   = a template is code the macro generates; a value of the macro's own code is placed in it with `$`
+help: place its value
+   |
+33 |     `{ let t = $a + n; $(t) }`
+
+error[P0274]: `n` is a variable of the macro's code, named in a template
+  --> app/main.prvb:33:20
+   |
+33 |     `{ let t = a + n; $(t) }`
+   |                    ^ placed with `$`
+   |
+   = a template is code the macro generates; a value of the macro's own code is placed in it with `$`
+help: place its value
+   |
+33 |     `{ let t = a + $n; $(t) }`
+
+error[P0274]: `t` is a variable the template declares, named in the macro's code
+  --> app/main.prvb:33:25
+   |
+33 |     `{ let t = a + n; $(t) }`
+   |                         ^ exists only in the generated code
+   |
+   = code after `$` runs when the macro is used, before the code it generates exists
+
+error[P0275]: a value of type `(u32, u32)` cannot be placed in a template
+  --> app/main.prvb:40:13
+   |
+40 |     `$a + $(p)`
+   |             ^ neither code nor a literal
+   |
+   = a template places an `Expr`, or a value of a literal type as the literal that builds it
+
+warning[W0003]: `n` is never used
+  --> app/main.prvb:46:9
+   |
+46 |     let n: u32 = `1u32`;
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+46 |     let _n: u32 = `1u32`;
+
+error[P0276]: a template is code, where `u32` is expected
+  --> app/main.prvb:46:18
+   |
+46 |     let n: u32 = `1u32`;
+   |                  ^^^^^^ a value of type `Expr<..>`
+   |
+   = a template of an expression is a value of type `Expr<T>`
+
+warning[W0003]: `m` is never used
+  --> app/main.prvb:47:9
+   |
+47 |     let m = a + 1u32;
+   |         ^ unused name
+help: begin the name with `_`, or remove it
+   |
+47 |     let _m = a + 1u32;
+
+error[P0206]: `+` is not defined for `Expr<u32>`
+  --> app/main.prvb:47:15
+   |
+47 |     let m = a + 1u32;
+   |               ^ `+` on `Expr<u32>`
+   |
+   = the arithmetic operators are defined on integers and floats of one type
+
+error[P0200]: expected `Expr<u32>`, found `u32`
+  --> app/main.prvb:47:17
+   |
+47 |     let m = a + 1u32;
+   |             - the other operand
+   |                 ^^^^ this is `u32`
+
+error[P0271]: a template is written only in a `macro fn`
+  --> app/main.prvb:55:14
+   |
+55 |     let _t = `a`;
+   |              ^^^ code between backquotes
+   |
+   = code between backquotes is what a macro generates
+
+error[P0200]: expected `bool`, found `u32`
+  --> app/main.prvb:57:20
+   |
+57 |     let _b: bool = larger!(a, a);
+   |             ---- annotated as `bool`
+   |                    ^^^^^^^^^^^^^ this is `u32`
+
+error[P0200]: expected `u32`, found `bool`
+  --> app/main.prvb:58:25
+   |
+11 | macro fn larger(a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
+   |                                  --------- the parameter `b` is `u32`
+...
+58 |     let _c = larger!(a, true);
+   |                         ^^^^ this is `bool`
+
+error[P0201]: `larger` takes 2 arguments, and 1 is given
+  --> app/main.prvb:59:14
+   |
+11 | macro fn larger(a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
+   |          ------ declared here
+...
+59 |     let _d = larger!(a);
+   |              ^^^^^^ 1 given
+
+error[P0272]: a constant argument of a macro is a literal for now
+  --> app/main.prvb:62:26
+   |
+62 |     let _f = counted!(a, a);
+   |                          ^ not a literal
+   |
+   = this parameter of the macro is a value, not code: the compiler needs it when it runs the macro
+
+error[P0270]: `larger` is a macro, and is used as `larger!(..)`
+  --> app/main.prvb:64:5
+   |
+64 |     larger(a, a) + plain!(a)
+   |     ^^^^^^ called as a function
+help: write the `!`
+   |
+64 |     larger!(a, a) + plain!(a)
+
+error[P0270]: `plain` is a function, not a macro
+  --> app/main.prvb:64:20
+   |
+64 |     larger(a, a) + plain!(a)
+   |                    ^^^^^ used with `!`
+help: call it without the `!`: `plain(..)`
+
+error[P0273]: a template cannot hold `return`
+  --> app/main.prvb:69:25
+   |
+69 |     `{ if $a > 100u32 { return 0u32; } $a }`
+   |                         ^^^^^^^^^^^ would leave the function that uses the macro
+   |
+   = a template is checked once, where the macro is declared, and does not know the function it is used in
+help: write the `return` in an argument of the macro, which is the user's code
+
+error[P0273]: a template cannot hold `break`
+  --> app/main.prvb:73:14
+   |
+73 |     `if $c { break; }`
+   |              ^^^^^ would leave a loop around the use of the macro
+   |
+   = a template is checked once, where the macro is declared, and does not know the function it is used in
+help: write the `break` in an argument of the macro, which is the user's code
+
+error[P0212]: `break` outside a loop
+  --> app/main.prvb:82:15
+   |
+82 |     `$a + $({ break; 1u32 })`
+   |               ^^^^^ not inside `loop`, `while` or `for`
+
+error[P0273]: a template cannot hold `break`
+  --> app/main.prvb:88:47
+   |
+88 |         let _t: Expr<u32> = `{ if $a > 1u32 { break; } $a }`;
+   |                                               ^^^^^ would leave a loop around the use of the macro
+   |
+   = a template is checked once, where the macro is declared, and does not know the function it is used in
+help: write the `break` in an argument of the macro, which is the user's code
+

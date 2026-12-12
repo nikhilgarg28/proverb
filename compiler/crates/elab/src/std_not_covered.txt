@@ -2,11 +2,11 @@ impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::get`, which is not co
 impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::deref`, which is not covered
 impl std::lifetime::RefMut	uses: it uses `std::lifetime::RefMut::deref_mut`, which is not covered
 impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which is not covered
-impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
-impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
-impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
-impl std::perm::impl#732b7a33	typed trees: a declaration with a logical or const parameter
-impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
+impl std::ops::impl#8e4f0472	uses: it uses `std::ops::impl#8e4f0472::fail`, which is not covered
+impl std::ops::impl#73e98c17	elaboration: a logical member at a type without a model is not supported yet
+impl std::option::impl#9260271e	uses: it uses `std::option::impl#9260271e::cmp`, which is not covered
+impl std::perm::impl#81c122ed	typed trees: a declaration with a logical or const parameter
+impl std::result::impl#c2793da1	uses: it uses `std::result::impl#c2793da1::cmp`, which is not covered
 prop std::lifetime::Dead	elaboration: a declared proposition is not supported yet
 fn std::lifetime::read	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::Ref::get	typed trees: a call this stage did not resolve to a function
@@ -21,9 +21,9 @@ fn std::lifetime::new_live	typed trees: a proof given to `prove!`
 fn std::lifetime::end_live	uses: it uses `std::lifetime::State::end_frame`, which is not covered
 fn std::lifetime::certify_death	elaboration: a declared proposition is not supported yet
 fn std::lifetime::end_with_proof	elaboration: a declared proposition is not supported yet
-fn std::ops::impl#ab6868c8::weaken	uses: it uses `std::ops::impl#ab6868c8`, which is not covered
-fn std::ops::impl#ab6868c8::fail	the chapter 13 checker: std::ops::impl#ab6868c8::fail does not have the signature of std::ops::Assurance::fail
-fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
-fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
-fn std::option::impl#c52c4bda::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
-fn std::result::impl#d61a4844::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::ops::impl#8e4f0472::weaken	uses: it uses `std::ops::impl#8e4f0472`, which is not covered
+fn std::ops::impl#8e4f0472::fail	the chapter 13 checker: std::ops::impl#8e4f0472::fail does not have the signature of std::ops::Assurance::fail
+fn std::ops::impl#73e98c17::weaken	uses: it uses `std::ops::impl#73e98c17`, which is not covered
+fn std::ops::impl#73e98c17::fail	uses: it uses `std::ops::impl#73e98c17`, which is not covered
+fn std::option::impl#9260271e::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::result::impl#c2793da1::cmp	the chapter 13 checker: no fact in scope proves what the hole needs

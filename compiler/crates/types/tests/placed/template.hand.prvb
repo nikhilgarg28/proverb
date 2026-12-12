@@ -1,0 +1,21 @@
+// `template.prvb` with each use of a macro written out by hand.
+trait Score {
+    fn score(self) -> u32;
+}
+
+impl Score for u32 {
+    fn score(self) -> u32 { self }
+}
+
+impl Score for bool {
+    fn score(self) -> u32 { if self { 1u32 } else { 0u32 } }
+}
+
+fn main() -> u32 {
+    let x = 7u32;
+    let a = { let x = true.score(); let y = 41u32.score(); if x > y { x } else { y } };
+    let b = { let x = x.score(); let y = false.score(); if x > y { x } else { y } };
+    // the template's `x` is not this `x`
+    let c = { let x = x; let y = 3u32; if x > y { x } else { y } };
+    if a > 100u32 { c } else { { let x = c; let y = { let x = a; let y = b; if x > y { x } else { y } }; if x > y { x } else { y } } }
+}

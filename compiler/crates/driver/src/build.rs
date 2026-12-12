@@ -139,11 +139,12 @@ fn build(
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
+    evaluated: &mut Option<Evaluated>,
 ) -> Result<Option<PathBuf>> {
     let program = match &loaded.core {
         Core::Legacy(program) => program,
         Core::Chapter13(source) => {
-            return build_chapter13(source, loaded, options, timings, toolchain);
+            return build_chapter13(source, loaded, options, timings, toolchain, evaluated);
         }
     };
     let specialized = if options.release && !program.generics.is_empty() {
@@ -254,6 +255,51 @@ fn build(
     emit(ir, entry, loaded, options, timings, toolchain)
 }
 
+/// How `run --evaluate` ended: the status the built program would exit
+/// with.
+struct Evaluated(u8);
+
+/// The signal the runtime's abort raises (the C `abort`), which `run`
+/// reports as 128 plus the signal, as a shell does.
+const ABORT_SIGNAL: u8 = 6;
+
+/// `run --evaluate`: the compiler runs the program's entry function itself,
+/// on the IR the backends would compile.
+fn evaluate(
+    ir: &proverb_erase::Program,
+    entry: Option<proverb_codegen::Entry<'_>>,
+    timings: &mut Timings,
+) -> Result<Evaluated> {
+    let cannot = |why: String| {
+        Failure::new(
+            903,
+            format!("the compiler cannot run this program itself: {why}"),
+            "Run it without --evaluate.",
+        )
+    };
+    let Some(entry) = entry else {
+        return Err(cannot("it has no main function".into()));
+    };
+    let (result, _) = timings.measure("evaluate", || {
+        proverb_eval::run(ir, entry.function(), proverb_eval::Budget::default())
+    });
+    match result {
+        Ok(proverb_eval::Val::Int(status)) => Ok(Evaluated(status as u8)),
+        Ok(proverb_eval::Val::Unit) => Ok(Evaluated(0)),
+        Ok(_) => Err(cannot("its main function returns another type".into())),
+        Err(proverb_eval::Stop::Abort) => Ok(Evaluated(128 + ABORT_SIGNAL)),
+        Err(proverb_eval::Stop::Stuck(why)) => Err(cannot(why)),
+        Err(proverb_eval::Stop::Over(bound)) => Err(cannot(
+            match bound {
+                proverb_eval::Bound::Steps => "it takes more than ten million steps",
+                proverb_eval::Bound::Bytes => "its calls in progress hold more than 256 MiB",
+                proverb_eval::Bound::Depth => "it nests more than 512 calls",
+            }
+            .into(),
+        )),
+    }
+}
+
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
 /// the same backends as the old path.
 fn build_chapter13(
@@ -262,6 +308,7 @@ fn build_chapter13(
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
+    evaluated: &mut Option<Evaluated>,
 ) -> Result<Option<PathBuf>> {
     use proverb_erase::chapter13::{Checked13, erase_with};
     // The program follows the toolchain's checked standard library and the
@@ -279,6 +326,7 @@ fn build_chapter13(
                 &mut joined,
                 &|n| source.checked.contains(n),
                 &proverb_elab::from_typed::FactSearch,
+                source.library_kernel.as_deref(),
             )
         })
         .map_err(|e| {
@@ -375,6 +423,10 @@ fn build_chapter13(
             .map_err(unsupported)?;
         (&ordinary, None)
     };
+    if options.evaluate {
+        *evaluated = Some(evaluate(ir, entry, timings)?);
+        return Ok(None);
+    }
     emit(ir, entry, loaded, options, timings, toolchain)
 }
 
@@ -894,8 +946,9 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
             return ExitCode::FAILURE;
         }
     }
+    let mut evaluated = None;
     let result = match &loaded {
-        Ok(loaded) => build(loaded, options, &mut timings, toolchain),
+        Ok(loaded) => build(loaded, options, &mut timings, toolchain, &mut evaluated),
         Err(_) => Err(Failure {
             code: 0,
             message: String::new(),
@@ -927,6 +980,9 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
         Ok(path) => path,
         Err(_) => return ExitCode::FAILURE,
     };
+    if let Some(Evaluated(status)) = evaluated {
+        return ExitCode::from(status);
+    }
     if mode == Mode::Check {
         eprintln!(
             "Checked {}",

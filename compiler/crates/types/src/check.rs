@@ -10,6 +10,7 @@ use crate::codes;
 
 mod by;
 pub(crate) mod chain;
+mod macros;
 mod patterns;
 mod unused;
 pub(crate) mod usefulness;
@@ -480,6 +481,8 @@ struct Fcx<'c, 'r> {
     vars: Vec<Var>,
     locals: FastMap<u32, Local>,
     loops: Vec<LoopCx<'r>>,
+    /// set while a template of a macro is checked
+    template: Option<macros::TemplateCx>,
     /// with the file each is in
     diags: Vec<(FileId, Diagnostic)>,
     /// integer literals to hold to their type's range: where, the type,
@@ -710,13 +713,13 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         reason: Reason::Returns,
     });
     if logic {
-        fcx.logical(|s| s.body(body, f.ret, why));
+        fcx.logical(|s| s.body(body, f.own_ret(), why));
         fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
         return result;
     }
-    fcx.body(body, f.ret, why);
+    fcx.body(body, f.own_ret(), why);
     fcx.unused_locals(decl);
     fcx.finish()
 }
@@ -735,6 +738,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             vars: Vec::new(),
             locals: FastMap::default(),
             loops: Vec::new(),
+            template: None,
             diags: Vec::new(),
             literals: Vec::new(),
             comparisons: Vec::new(),
@@ -837,6 +841,8 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         ret_mode: Mode::Val,
         ret_span: None,
         logic: true,
+        is_macro: false,
+        written: None,
         permission_step: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
@@ -941,6 +947,8 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         ret_mode: Mode::Val,
         ret_span: None,
         logic: true,
+        is_macro: false,
+        written: None,
         permission_step: false,
         owner: None,
         self_ty: None,
@@ -1922,13 +1930,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 },
             );
         }
-        for p in &f.params {
+        for (i, p) in f.params.iter().enumerate() {
             let span = self.cx.reader.node(self.file, p.decl).span();
             self.locals.insert(
                 p.decl,
                 Local {
                     name: p.name.clone(),
-                    ty: p.ty,
+                    // a macro's own body has its parameters as written
+                    ty: f.written.as_ref().map_or(p.ty, |w| w.0[i]),
                     mutable: p.mutable || p.mode == Mode::Mut,
                     mode: p.mode,
                     span,
@@ -2005,7 +2014,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .filter(|c| c.kind() == K::Param)
                 .filter_map(|p| p.child(K::Ident))
                 .collect();
-            let ret = self.f.ret;
+            let ret = self.f.own_ret();
             let parts: Vec<Ty> = match self.tys.kind(ret) {
                 Kind::Tuple(l) if names.len() != 1 => self.tys.list(l).to_vec(),
                 _ => vec![ret],
@@ -4737,6 +4746,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 t
             }
+            K::TemplateExpr => self.template(n, exp),
+            K::Splice => self.splice(n, exp),
+            K::BangExpr => {
+                let t = self.macro_use(n, exp);
+                self.expect(n, t, exp);
+                t
+            }
             _ => {
                 let t = self.infer(n);
                 self.expect(n, t, exp);
@@ -4899,6 +4915,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.exit_entries(w, gives, "`break`");
                 }
                 match self.loops.last().map(|l| l.kind) {
+                    None if self.template_leaves(n, "break") => {}
                     None => {
                         self.report(Diagnostic::new(
                             codes::OUTSIDE_LOOP,
@@ -4930,7 +4947,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.never()
             }
             K::ContinueExpr => {
-                if self.loops.is_empty() {
+                if self.loops.is_empty() && !self.template_leaves(n, "continue") {
                     self.report(Diagnostic::new(
                         codes::OUTSIDE_LOOP,
                         "`continue` outside a loop",
@@ -4942,9 +4959,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::AbortExpr => self.never(),
             K::ReturnExpr => {
+                if self.template_leaves(n, "return") {
+                    // The function a use sits in is not known here, so its
+                    // result type says nothing about the value.
+                    if let Some(v) = first_expr(n) {
+                        self.check(v, None);
+                    }
+                    return self.never();
+                }
                 let f = self.sig;
                 let exp = Exp {
-                    ty: f.ret,
+                    ty: f.own_ret(),
                     why: f.ret_span.map(|span| Why {
                         file: self.file,
                         span,
@@ -4958,7 +4983,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     None => {
                         let unit = self.unit();
-                        if !self.unify(unit, f.ret) {
+                        if !self.unify(unit, f.own_ret()) {
                             self.mismatch(n, &exp, unit);
                         }
                     }
@@ -4994,6 +5019,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 t
             }
             K::WithPerms | K::WitnessExpr | K::TryExpr => {
+                if n.kind() == K::TryExpr {
+                    self.template_leaves(n, "?");
+                }
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
                     let was = std::mem::replace(&mut self.contract_call, n.kind() == K::WithPerms);
@@ -5334,7 +5362,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let name = last.text(self.text);
         match self.cx.reader.def(self.file, last.index()) {
             Some(Def::Local(l)) => match self.locals.get(&l.decl) {
-                Some(loc) => loc.ty,
+                Some(loc) => {
+                    let ty = loc.ty;
+                    if self.variable_side(last, l.decl) {
+                        ty
+                    } else {
+                        self.error_ty()
+                    }
+                }
                 None => {
                     // a type parameter is not a value; a constant one is a
                     // value this stage does not follow
@@ -5689,6 +5724,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
                     (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
+                    (ItemKind::Macro, _) => self.macro_called(last, &args),
                     (ItemKind::Struct, _)
                         if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
                     {

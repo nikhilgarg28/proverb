@@ -57,6 +57,7 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
         .find_map(|l| l.trim().strip_prefix("//~ exit "))
         .map(|n| n.trim().parse::<i32>().unwrap());
     let mut failures = Vec::new();
+    let mut compiled = None;
     // Dev builds go through shared bodies, release builds specialize.
     for (backend, profile) in [
         ("c", "dev"),
@@ -115,6 +116,37 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
         }
         if stderr.contains("error") {
             failures.push(format!("{at}: {stderr}"));
+        }
+        if (backend, profile) == ("c", "release") {
+            compiled = Some(new);
+        }
+    }
+    // The compiler's own evaluator (`proverb-eval`) runs what a release
+    // build compiles, and ends as the compiled program does.
+    if let Some(compiled) = compiled {
+        let evaluated = proverb(
+            &dir,
+            &[
+                "run",
+                "--profile",
+                "release",
+                "--chapter13",
+                "--loose",
+                "--evaluate",
+                ".",
+            ],
+        );
+        if (compiled.status.code(), &compiled.stdout)
+            != (evaluated.status.code(), &evaluated.stdout)
+        {
+            failures.push(format!(
+                "{name}: the compiled program and the compiler's evaluator differ: compiled {:?} {:?}, evaluated {:?} {:?}\n{}",
+                compiled.status.code(),
+                String::from_utf8_lossy(&compiled.stdout),
+                evaluated.status.code(),
+                String::from_utf8_lossy(&evaluated.stdout),
+                String::from_utf8_lossy(&evaluated.stderr)
+            ));
         }
     }
     Some(failures)

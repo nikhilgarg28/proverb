@@ -49,6 +49,13 @@ enum Operand<'a> {
     },
 }
 
+fn unsupported_at<T>(node: u32, what: impl Into<String>) -> R<T> {
+    Err(Unsupported {
+        node,
+        what: what.into(),
+    })
+}
+
 fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
     Err(Unsupported {
         node: node.index(),
@@ -76,7 +83,12 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
         .iter()
         .find(|(_, g)| **g == id)
         .map(|(item, _)| *item)
-        .filter(|item| resolved.world.item(*item).kind == ItemKind::Fn)
+        .filter(|item| {
+            matches!(
+                resolved.world.item(*item).kind,
+                ItemKind::Fn | ItemKind::Macro
+            )
+        })
         && f.owner.is_none()
         && f.trait_owner.is_none()
     {
@@ -386,6 +398,25 @@ struct Emit<'a> {
     exit_entries: Vec<t::Entry>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
+    /// which form of a macro is emitted, if one is
+    form: Form,
+}
+
+/// What of a macro an [`Emit`] is emitting (`macro.fn`).
+enum Form {
+    /// not a macro
+    Plain,
+    /// The macro's own code, to run: each type parameter is `()`, since
+    /// no value of such a type exists while it runs, and each template is
+    /// a call of the function that stands for it.
+    Run {
+        path: String,
+        /// the macro's templates, by node, in the order written
+        templates: Vec<u32>,
+    },
+    /// One template, as code: each of its splices, by node, is a
+    /// parameter that stands for what the splice places.
+    Template { holes: HashMap<u32, t::LocalId> },
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -490,6 +521,7 @@ impl<'a> Emit<'a> {
             yields: HashSet::default(),
             exit_entries: Vec::new(),
             equalities: &[],
+            form: Form::Plain,
         }
     }
 
@@ -505,6 +537,7 @@ impl<'a> Emit<'a> {
             tys: self.tys,
             terms: self.terms,
             kind,
+            placed: Vec::new(),
         }
     }
 
@@ -696,6 +729,7 @@ impl<'a> Emit<'a> {
                         what: "a type parameter out of place".into(),
                     });
             }
+            Kind::Param(_) if matches!(self.form, Form::Run { .. }) => t::Ty::Tuple(Vec::new()),
             Kind::Param(i) => {
                 let Some(g) = self.generics.get(i as usize) else {
                     return unsupported(at, "a type parameter out of place");
@@ -819,6 +853,13 @@ impl<'a> Emit<'a> {
         if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
             return unsupported(decl, "a deed record in `needs` or `gives`");
         }
+        // a macro's own code has its signature as written, and no type
+        // parameters: each is `()` while it runs
+        let run = matches!(self.form, Form::Run { .. });
+        let own = |i: usize, ty: Ty| match &f.written {
+            Some(w) if run => w.0[i],
+            _ => ty,
+        };
         let tree = &self.resolved.world.file(self.file).parsed.tree;
         // the logical parameters, `<p: Prop>`, `<k: Lifetime>`: locals at
         // their types, which the signature's types and terms name
@@ -840,7 +881,11 @@ impl<'a> Emit<'a> {
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
-        let (type_params, wheres) = self.type_params(decl, &f.generics, &f.bounds, true)?;
+        let (type_params, wheres) = if run {
+            (Vec::new(), Vec::new())
+        } else {
+            self.type_params(decl, &f.generics, &f.bounds, true)?
+        };
         let mut params = Vec::new();
         if let Some((m, token)) = f.receiver {
             let Some(self_ty) = f.written_receiver.or(f.self_ty) else {
@@ -864,14 +909,14 @@ impl<'a> Emit<'a> {
         if written.len() != f.params.len() {
             return unsupported(decl, "a parameter list this stage did not read");
         }
-        for (p, syntax) in f.params.iter().zip(written) {
+        for (i, (p, syntax)) in f.params.iter().zip(written).enumerate() {
             let token = tree.node(p.decl);
             let ty = match syntax
                 .children()
                 .find(|c| crate::items::is_type_node(c.kind()))
             {
-                Some(written) => self.written_ty(written, p.ty)?,
-                None => self.ty(token, p.ty)?,
+                Some(written) => self.written_ty(written, own(i, p.ty))?,
+                None => self.ty(token, own(i, p.ty))?,
             };
             let local = self.declare(token, &p.name, ty, p.mutable);
             params.push(t::Param {
@@ -895,7 +940,8 @@ impl<'a> Emit<'a> {
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
         // the result, each named part as written and in scope in the parts
         // after it (`-> (at: Asset<C>, deed: Deed<C>(at, s))`)
-        let (ret, result, result_parts) = self.result(decl, f.ret, written_ret)?;
+        let own_ret = if run { f.own_ret() } else { f.ret };
+        let (ret, result, result_parts) = self.result(decl, own_ret, written_ret)?;
         let needs = self.needs(decl, f)?;
         let gives = self.gives(decl, f)?;
         // `#[decreases(e)]`: the measure, logical code over the parameters
@@ -1277,6 +1323,12 @@ impl<'a> Emit<'a> {
 
     fn impl_ref(&mut self, at: Node<'_>, c: &CallImpl) -> R<t::ImplRef> {
         Ok(match c {
+            CallImpl::Bound(_) if matches!(self.form, Form::Run { .. }) => {
+                return unsupported(
+                    at,
+                    "code of a macro that uses a bound of the macro's type parameter",
+                );
+            }
             CallImpl::Bound(b) => {
                 let r = self.trait_ref(at, b)?;
                 let receiver = self.ty(at, b.receiver)?;
@@ -2180,7 +2232,100 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// A template in a macro's own code: a call of the function that
+    /// stands for it, with the value each of its splices places
+    /// (`macro.template`).
+    fn template_made(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let Form::Run { path, templates } = &self.form else {
+            return unsupported(n, "a template inside the code of a template");
+        };
+        let Some(k) = templates.iter().position(|t| *t == n.index()) else {
+            return unsupported(n, "a template this stage did not number");
+        };
+        let item = t::Macro::template_path(path, k);
+        let item = self.path(item);
+        let args = direct_splices(n)
+            .into_iter()
+            .map(|s| match first_code(s) {
+                Some(code) => self.value(code),
+                None => unsupported(s, "an empty splice"),
+            })
+            .collect::<R<Vec<_>>>()?;
+        let ty = self.expr_ty(n)?;
+        Ok(self.node_expr(
+            n,
+            ty,
+            t::ExprKind::Call {
+                callee: t::Callee {
+                    item,
+                    types: Vec::new(),
+                    logical: Vec::new(),
+                    impls: Vec::new(),
+                },
+                args,
+                needs: Vec::new(),
+            },
+        ))
+    }
+
+    /// A splice in the code of a template: a read of the parameter that
+    /// stands for what it places (`macro.template.splice`).
+    fn splice_read(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let hole = match &self.form {
+            Form::Template { holes } => holes.get(&n.index()).copied(),
+            _ => None,
+        };
+        let Some(hole) = hole else {
+            return unsupported(n, "a splice outside the code of a template");
+        };
+        let ty = self.expr_ty(n)?;
+        let copy = self
+            .body
+            .exprs
+            .get(&n.index())
+            .is_some_and(|ty| self.is_copy(*ty));
+        let place = self.node_expr(n, ty, t::ExprKind::Local(hole));
+        Ok(self.node_expr(
+            n,
+            ty,
+            t::ExprKind::Use {
+                mode: if copy {
+                    t::UseMode::Copy
+                } else {
+                    t::UseMode::Move
+                },
+                place: Box::new(place),
+            },
+        ))
+    }
+
+    /// `m!(a, b)`: a call of the function the macro is checked as. The
+    /// template takes its place in `emit_all`.
+    fn macro_use(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (sig, callee) = self.callee(n)?;
+        let written: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).skip(1).collect();
+        if written.len() != sig.params.len() {
+            return unsupported(n, "a use with a different number of arguments");
+        }
+        let args = written
+            .into_iter()
+            .map(|a| self.value(a))
+            .collect::<R<Vec<_>>>()?;
+        // a use passes no permission: a macro's `needs` are its own code's,
+        // granted where that code runs (`macro.fn.code`)
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs: Vec::new(),
+        })
+    }
+
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        match n.kind() {
+            K::TemplateExpr => return self.template_made(n),
+            K::Splice => return self.splice_read(n),
+            _ => {}
+        }
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
             return self.term(n);
         }
@@ -2432,6 +2577,7 @@ impl<'a> Emit<'a> {
                 return e;
             }
             K::CallExpr => self.call(n)?,
+            K::BangExpr => self.macro_use(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
             K::CastExpr => {
@@ -4133,6 +4279,9 @@ fn is_expr(k: K) -> bool {
             | K::LetExpr
             | K::WithPerms
             | K::ByExpr
+            | K::BangExpr
+            | K::TemplateExpr
+            | K::Splice
     )
 }
 
@@ -4340,10 +4489,29 @@ fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
 /// blocks, then functions, in the order of the signatures. Each is a tree
 /// or why there is none.
 pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
-    emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
-        .into_iter()
-        .map(|(file, _, tree)| (file, tree))
-        .collect()
+    emit_where(
+        resolved,
+        checked,
+        |file| !resolved.world.beside_std(file),
+        Some(&mut no_run),
+    )
+    .into_iter()
+    .map(|(file, _, tree)| (file, tree))
+    .collect()
+}
+
+/// [`emit_all`] before any use of a macro is placed, each declaration with
+/// its name as [`emit_std_named`] gives it: what [`place_macros`] takes.
+pub fn emit_unplaced(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+) -> Vec<(u32, String, R<t::TypedDecl>)> {
+    emit_where(
+        resolved,
+        checked,
+        |file| !resolved.world.beside_std(file),
+        None,
+    )
 }
 
 /// The typed trees of the standard library's declarations, in the order
@@ -4364,13 +4532,19 @@ pub fn emit_std_named(
     resolved: &Resolved,
     checked: &crate::Checked,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
-    emit_where(resolved, checked, |file| resolved.world.beside_std(file))
+    emit_where(
+        resolved,
+        checked,
+        |file| resolved.world.beside_std(file),
+        Some(&mut no_run),
+    )
 }
 
 fn emit_where(
     resolved: &Resolved,
     checked: &crate::Checked,
     wanted: impl Fn(FileId) -> bool,
+    place: Option<t::place::Run<'_>>,
 ) -> Vec<(u32, String, R<t::TypedDecl>)> {
     let world = &resolved.world;
     let sigs = &checked.sigs;
@@ -4423,7 +4597,9 @@ fn emit_where(
     }
     let empty = Body::default();
     for (i, f) in sigs.fns.iter().enumerate() {
-        if !wanted(f.file) {
+        // a macro is no declaration of the program: its template is placed
+        // at each use, below
+        if !wanted(f.file) || f.is_macro {
             continue;
         }
         let id = FnId(i as u32);
@@ -4455,7 +4631,312 @@ fn emit_where(
             tree,
         ));
     }
+    if let Some(run) = place {
+        place_macros(&macros(resolved, checked), &mut out, run);
+    }
     out
+}
+
+/// What placement reads, for the comparison with its reference: the typed
+/// trees of the program's declarations as type checking leaves them, each
+/// use of a macro still a call, and each macro by its path.
+#[allow(clippy::type_complexity)]
+pub fn emit_before_placing(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+) -> (Vec<(u32, R<t::TypedDecl>)>, Macros) {
+    let trees = emit_where(
+        resolved,
+        checked,
+        |file| !resolved.world.beside_std(file),
+        None,
+    )
+    .into_iter()
+    .map(|(file, _, tree)| (file, tree))
+    .collect();
+    (trees, macros(resolved, checked))
+}
+
+/// The macros of every package, by path, each as typed trees or why it
+/// has none.
+pub type Macros = std::collections::BTreeMap<String, R<t::Macro>>;
+
+/// The first part of a node that is not a token: the code of a template,
+/// of a splice or of a statement.
+fn first_code<'a>(n: Node<'a>) -> Option<Node<'a>> {
+    n.children().find(|c| !c.is_token())
+}
+
+/// The templates in `n`, in the order written; one inside a splice of
+/// another follows it.
+fn templates_in<'a>(n: Node<'a>, out: &mut Vec<Node<'a>>) {
+    for c in n.children().filter(|c| !c.is_token()) {
+        if c.kind() == K::TemplateExpr {
+            out.push(c);
+        }
+        templates_in(c, out);
+    }
+}
+
+/// The splices of the template `n` itself, in the order written: not
+/// those of a template inside one of them.
+fn direct_splices<'a>(n: Node<'a>) -> Vec<Node<'a>> {
+    fn walk<'a>(n: Node<'a>, out: &mut Vec<Node<'a>>) {
+        for c in n.children().filter(|c| !c.is_token()) {
+            if c.kind() == K::Splice {
+                out.push(c);
+            } else {
+                walk(c, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(n, &mut out);
+    out
+}
+
+/// The typed trees of one macro (`macro.fn`): each template as code, and
+/// either what the macro yields, when no code need run to know it, or its
+/// own code to run.
+pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::Macro> {
+    let f = &sigs.fns[id.0 as usize];
+    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let path = fn_path(resolved, sigs, id);
+    let Some(block) = decl.child(K::Block) else {
+        return unsupported(decl, "a macro with no body");
+    };
+    if f.generics.iter().any(|g| g.kind != GenericKind::Type) {
+        return unsupported(decl, "a macro with a parameter that is not a type");
+    }
+    let mut nodes = Vec::new();
+    templates_in(block, &mut nodes);
+    let mut templates = Vec::new();
+    for (k, template) in nodes.iter().enumerate() {
+        let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+        e.equalities = &f.equalities;
+        let own = e.path(t::Macro::template_path(&path, k));
+        let (type_params, wheres) = e.type_params(decl, &f.generics, &f.bounds, true)?;
+        let mut params = Vec::new();
+        let mut holes = HashMap::new();
+        for splice in direct_splices(*template) {
+            let ty = e.expr_ty(splice)?;
+            let name = first_code(splice)
+                .map_or("", |c| c.text(e.text))
+                .to_string();
+            let local = e.declare(splice, &name, ty, false);
+            holes.insert(splice.index(), local);
+            params.push(t::Param {
+                local,
+                mode: t::Mode::Val,
+                ty,
+            });
+        }
+        e.form = Form::Template { holes };
+        let Some(code) = first_code(*template) else {
+            return unsupported(*template, "an empty template");
+        };
+        let code = e.value(code)?;
+        let ret = code.ty;
+        let kind = t::FnDecl {
+            type_params,
+            wheres,
+            generic: Vec::new(),
+            params,
+            needs: Vec::new(),
+            ret,
+            ret_mode: t::Mode::Val,
+            result: None,
+            result_parts: Vec::new(),
+            gives: Vec::new(),
+            decreases: None,
+            attrs: t::FnAttrs::default(),
+            unwritten: body
+                .unwritten
+                .iter()
+                .filter_map(|n| e.local_index.get(n).copied())
+                .collect(),
+            locals: std::mem::take(&mut e.locals),
+            body: Some(t::Block {
+                node: t::NodeId(template.index()),
+                ty: ret,
+                stmts: Vec::new(),
+                tail: Some(Box::new(code)),
+            }),
+        };
+        templates.push(e.finish(own, f.file, template.index(), t::DeclKind::Fn(kind)));
+    }
+    // the body is one template, each splice of which names a parameter:
+    // what the macro yields is known here
+    let stmts: Vec<Node<'_>> = block.children().filter(|c| !c.is_token()).collect();
+    let fixed = match (stmts.as_slice(), nodes.as_slice()) {
+        ([only], [template])
+            if only.kind() == K::ExprStmt
+                && first_code(*only).is_some_and(|c| c.index() == template.index()) =>
+        {
+            let uses = &resolved.files[f.file.0 as usize].uses;
+            direct_splices(*template)
+                .into_iter()
+                .map(|splice| {
+                    let code = first_code(splice).filter(|c| c.kind() == K::PathExpr)?;
+                    let segments: Vec<Node<'_>> =
+                        code.children().filter(|c| c.kind() == K::PathSeg).collect();
+                    let [segment] = segments.as_slice() else {
+                        return None;
+                    };
+                    let token = segment.children().find(|c| c.kind() == K::Ident)?;
+                    let at = uses.binary_search_by_key(&token.index(), |u| u.at).ok()?;
+                    let Def::Local(local) = uses[at].def else {
+                        return None;
+                    };
+                    let i = f.params.iter().position(|p| p.decl == local.decl)?;
+                    Some(t::Made::Argument(i as u32))
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(|parts| t::Made::Template {
+                    template: t::Macro::template_path(&path, 0),
+                    parts,
+                })
+        }
+        _ => None,
+    };
+    let expr = resolved.world.lang_item("macros.expr");
+    let code = match &f.written {
+        Some((params, _)) => params
+            .iter()
+            .map(
+                |ty| matches!(sigs.interner.global_kind(*ty), Kind::Adt(id, _) if Some(id) == expr),
+            )
+            .collect(),
+        None => vec![true; f.params.len()],
+    };
+    let mut run = Vec::new();
+    if fixed.is_none() {
+        let form = || Form::Run {
+            path: path.clone(),
+            templates: nodes.iter().map(|n| n.index()).collect(),
+        };
+        let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+        e.form = form();
+        let own = e.path(path.clone());
+        let kind = e.fn_decl(decl, f)?;
+        run.push(e.finish(own, f.file, f.node, t::DeclKind::Fn(kind)));
+        // the function each template is in that code: it has no body, and
+        // what runs the code makes its result
+        for (k, template) in nodes.iter().enumerate() {
+            let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+            e.form = form();
+            let own = e.path(t::Macro::template_path(&path, k));
+            let mut params = Vec::new();
+            for splice in direct_splices(*template) {
+                let Some(code) = first_code(splice) else {
+                    return unsupported(splice, "an empty splice");
+                };
+                let ty = e.expr_ty(code)?;
+                let local = e.declare(splice, "placed", ty, false);
+                params.push(t::Param {
+                    local,
+                    mode: t::Mode::Val,
+                    ty,
+                });
+            }
+            let ret = e.expr_ty(*template)?;
+            let kind = t::FnDecl {
+                type_params: Vec::new(),
+                wheres: Vec::new(),
+                generic: Vec::new(),
+                params,
+                needs: Vec::new(),
+                ret,
+                ret_mode: t::Mode::Val,
+                result: None,
+                result_parts: Vec::new(),
+                gives: Vec::new(),
+                decreases: None,
+                attrs: t::FnAttrs::default(),
+                unwritten: Vec::new(),
+                locals: std::mem::take(&mut e.locals),
+                body: None,
+            };
+            run.push(e.finish(own, f.file, template.index(), t::DeclKind::Fn(kind)));
+        }
+    }
+    Ok(t::Macro {
+        path,
+        templates,
+        code,
+        fixed,
+        run,
+    })
+}
+
+/// Each macro of every package, by its path.
+pub fn macros(resolved: &Resolved, checked: &crate::Checked) -> Macros {
+    let sigs = &checked.sigs;
+    let mut macros = Macros::new();
+    for (i, f) in sigs.fns.iter().enumerate().filter(|(_, f)| f.is_macro) {
+        let id = FnId(i as u32);
+        let tree = checked.bodies.get(i).and_then(|b| b.as_ref()).map_or_else(
+            || unsupported_at(f.node, "a macro whose body was not checked"),
+            |body| emit_macro(resolved, sigs, body, id),
+        );
+        macros.insert(fn_path(resolved, sigs, id), tree);
+    }
+    macros
+}
+
+/// What a build without an evaluator says of a macro that has code to run.
+pub fn no_run(m: &t::Macro, _: &[t::Lit]) -> Result<t::Made, String> {
+    Err(format!(
+        "a use of `{}`, a macro that runs code of its own, where nothing can run it",
+        m.path
+    ))
+}
+
+/// Put the code each macro yields in place of its uses
+/// (`macro.use.expansion`). The macros are those of every package: a
+/// macro is used wherever it is visible. `run` runs the code of a macro
+/// that has some. Gives each use not placed, by its file: every use whose
+/// macro's code gave nothing, and the first each declaration refuses.
+pub fn place_macros(
+    macros: &Macros,
+    out: &mut [(u32, String, R<t::TypedDecl>)],
+    run: t::place::Run<'_>,
+) -> Vec<(u32, Unsupported)> {
+    let mut failed = Vec::new();
+    if macros.is_empty() {
+        return failed;
+    }
+    let find = |path: &str| macros.get(path).and_then(|t| t.as_ref().ok());
+    for (_, _, tree) in out.iter_mut() {
+        let Ok(decl) = tree else { continue };
+        if let Some(why) = decl.paths.iter().find_map(|p| match macros.get(p) {
+            Some(Err(why)) => Some(why),
+            _ => None,
+        }) {
+            *tree = Err(Unsupported {
+                node: decl.node.0,
+                what: format!("a use of a macro that has {}", why.what),
+            });
+            continue;
+        }
+        if let Err(nots) = t::place::place_macros(decl, &find, &mut *run) {
+            let file = decl.file;
+            for not in &nots {
+                failed.push((
+                    file,
+                    Unsupported {
+                        node: not.node.0,
+                        what: not.what.clone(),
+                    },
+                ));
+            }
+            *tree = Err(Unsupported {
+                node: nots[0].node.0,
+                what: nots[0].what.clone(),
+            });
+        }
+    }
+    failed
 }
 
 /// Whether every part of `p` is named or a literal, so that it reads as a

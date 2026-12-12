@@ -3,7 +3,7 @@
   "paths": [
     "trait_wheres::Total"
   ],
-  "file": 32,
+  "file": 33,
   "node": 9,
   "tys": [],
   "terms": [],
@@ -34,7 +34,7 @@
     "trait_wheres::Total",
     "trait_wheres::Join::join"
   ],
-  "file": 32,
+  "file": 33,
   "node": 52,
   "tys": [
     {
@@ -99,10 +99,10 @@
 {
   "path": 0,
   "paths": [
-    "trait_wheres::impl#ec8012d8",
+    "trait_wheres::impl#c87105bb",
     "trait_wheres::Total"
   ],
-  "file": 32,
+  "file": 33,
   "node": 26,
   "tys": [
     "nat"
@@ -131,12 +131,12 @@
 {
   "path": 0,
   "paths": [
-    "trait_wheres::impl#6d299590",
+    "trait_wheres::impl#bd59636e",
     "trait_wheres::Join",
-    "trait_wheres::impl#6d299590::join",
-    "trait_wheres::impl#ec8012d8"
+    "trait_wheres::impl#bd59636e::join",
+    "trait_wheres::impl#c87105bb"
   ],
-  "file": 32,
+  "file": 33,
   "node": 116,
   "tys": [
     {
@@ -179,7 +179,7 @@
     "trait_wheres::Join::join",
     "trait_wheres::Join"
   ],
-  "file": 32,
+  "file": 33,
   "node": 94,
   "tys": [
     {
@@ -259,9 +259,9 @@
 {
   "path": 0,
   "paths": [
-    "trait_wheres::impl#6d299590::join"
+    "trait_wheres::impl#bd59636e::join"
   ],
-  "file": 32,
+  "file": 33,
   "node": 133,
   "tys": [
     {

@@ -140,6 +140,9 @@ pub struct Options {
     /// its erasure) instead of the old one. A developer flag until that
     /// path covers the corpus.
     pub chapter13: bool,
+    /// `run --chapter13 --evaluate`: the compiler runs `main` itself
+    /// (`proverb-eval`) in place of building and running an executable.
+    pub evaluate: bool,
     pub standard: Option<PathBuf>,
     pub threads: usize,
     pub executable_check: bool,
@@ -195,6 +198,7 @@ impl Options {
             output_root: None,
             core: false,
             chapter13: false,
+            evaluate: false,
             standard: None,
             threads: 0,
             executable_check: false,
@@ -305,6 +309,7 @@ impl Options {
                 "--trust-report" => result.trust_report = Some(value()?.into()),
                 "--core" => result.core = true,
                 "--chapter13" => result.chapter13 = true,
+                "--evaluate" => result.evaluate = true,
                 "--loose" => result.loose = true,
                 "--executable" => result.executable_check = true,
                 "--types" => result.types = true,
@@ -383,6 +388,23 @@ impl Options {
             return Err(
                 "--emit and --output belong to build; run always builds an executable".into(),
             );
+        }
+        if result.evaluate {
+            if mode != Mode::Run || !result.chapter13 {
+                return Err("--evaluate belongs to run --chapter13".into());
+            }
+            if backend.is_some() {
+                return Err(
+                    "--evaluate runs the program in the compiler and cannot be combined with --backend"
+                        .into(),
+                );
+            }
+            if !result.release {
+                return Err(
+                    "--evaluate runs the program as a release build compiles it; add --profile release"
+                        .into(),
+                );
+            }
         }
         if mode != Mode::Check && (result.executable_check || result.types) {
             return Err("--executable and --types belong to check".into());

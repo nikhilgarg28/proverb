@@ -44,6 +44,7 @@ import Proverb.CoreSpec.Run
 import Proverb.CoreSpec.Erase
 import Proverb.CoreSpec.Layout
 import Proverb.CoreSpec.IRRun
+import Proverb.CoreSpec.TreeRun
 import Proverb.CoreSpec.Deeds
 import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers

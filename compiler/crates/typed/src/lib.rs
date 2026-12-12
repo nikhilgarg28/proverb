@@ -19,6 +19,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod place;
+
 /// The index of a canonical item path in [`TypedDecl::paths`]: a path such
 /// as `std::option::Option`, `app::Point::norm`, or `std::ops::Add::add`
 /// for a trait member.
@@ -59,6 +61,67 @@ pub struct TypedDecl {
     /// std only; RFC 0018).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lang: Option<String>,
+    /// The uses of macros whose templates were placed in this declaration
+    /// (`macro.use.expansion`), for a report about placed code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placed: Vec<Placed>,
+}
+
+/// What running a macro's own code yields (`macro.use.expansion`): a tree
+/// of the templates it built, down to the arguments of the use and the
+/// values it computed.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Made {
+    /// A template of the macro, by the path of its typed declaration,
+    /// with what each of its splices places, in the order written.
+    Template { template: String, parts: Vec<Made> },
+    /// The argument the use gives for this parameter, as its code.
+    Argument(u32),
+    /// A value of a literal type, placed as the literal that builds it.
+    Lit(Lit),
+}
+
+/// A macro as what follows type checking has it (`macro.fn`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Macro {
+    pub path: String,
+    /// Each template of the macro, as a function whose parameters stand
+    /// for what its splices place, in the order written; its type
+    /// parameters and bounds are the macro's. The `k`th has the path
+    /// `{path}::template#{k}`.
+    pub templates: Vec<TypedDecl>,
+    /// For each parameter, whether it is code (`Expr<T>`); the others
+    /// take constant arguments, which the macro's code reads.
+    pub code: Vec<bool>,
+    /// What the macro yields when that is known without running it: its
+    /// body is one template, each splice of which names a parameter.
+    pub fixed: Option<Made>,
+    /// The macro's own code, to run where `fixed` is `None`: its function,
+    /// in which each type parameter is `()` and each template is a call of
+    /// a function with no body, and those functions, by the templates'
+    /// paths.
+    pub run: Vec<TypedDecl>,
+}
+
+impl Macro {
+    /// The path of the `k`th template of the macro at `path`.
+    pub fn template_path(path: &str, k: usize) -> String {
+        format!("{path}::template#{k}")
+    }
+}
+
+/// A use of a macro that placement replaced by the macro's template.
+/// Every node of the placed code is the node of the use; this says whose
+/// template the code is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placed {
+    /// the use, a node of the declaration's file
+    pub node: NodeId,
+    /// the macro's file
+    pub file: u32,
+    /// the macro's template, a node of the macro's file
+    pub template: NodeId,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -388,7 +451,7 @@ pub struct Expr {
 }
 
 /// A literal, typed after literal fallback.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Lit {
     /// Decimal digits, so a literal of any width round-trips.
@@ -1063,6 +1126,7 @@ mod tests {
     fn a_declaration_round_trips_through_json() {
         let unit = TyId(1);
         let decl = TypedDecl {
+            placed: Vec::new(),
             lang: None,
             path: PathId(0),
             paths: vec!["app::main".into()],

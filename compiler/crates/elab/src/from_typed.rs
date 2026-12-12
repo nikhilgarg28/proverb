@@ -1468,8 +1468,19 @@ pub struct FnOrigins {
     pub file: u32,
     pub decl: t::NodeId,
     pub origins: Origins,
+    /// The uses of macros whose code was placed in the function, each
+    /// with whose template the code is (`macro.use.expansion`).
+    pub placed: Vec<t::Placed>,
     /// What the body may leave unused (RFC 0050 U2).
     pub unwritten: Vec<Unwritten>,
+}
+
+impl FnOrigins {
+    /// The use of a macro whose placed code the node `node` is, if it is
+    /// one.
+    pub fn origins_placed(&self, node: t::NodeId) -> Option<&t::Placed> {
+        self.placed.iter().find(|p| p.node == node)
+    }
 }
 
 /// Check a program, filling each body's holes and current values by
@@ -1594,6 +1605,7 @@ fn elaborate_program_over(
                     file: d.file,
                     decl: d.node,
                     origins: o,
+                    placed: d.placed.clone(),
                     unwritten,
                 });
                 if let Some(b) = body {

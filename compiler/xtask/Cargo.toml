@@ -16,8 +16,10 @@ proverb-resolve = { path = "../crates/resolve" }
 proverb-types = { path = "../crates/types" }
 proverb-elab = { path = "../crates/elab" }
 proverb-erase = { path = "../crates/erase" }
+proverb-eval = { path = "../crates/eval" }
 proverb-backend-c = { path = "../crates/backend_c" }
 proverb-testkit = { path = "../crates/testkit" }
 serde = "1"
+proverb-typed = { path = "../crates/typed" }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 proverb-backend-llvm = { path = "../crates/backend_llvm" }

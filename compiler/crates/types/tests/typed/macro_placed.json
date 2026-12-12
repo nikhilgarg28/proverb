@@ -1,0 +1,233 @@
+{
+  "path": 0,
+  "paths": [
+    "macro_placed::f",
+    "macro_placed::larger"
+  ],
+  "file": 33,
+  "node": 104,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    "bool"
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 0
+        },
+        {
+          "local": 1,
+          "mode": "val",
+          "ty": 0
+        }
+      ],
+      "needs": [],
+      "ret": 0,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "n",
+          "ty": 0,
+          "mutable": false,
+          "node": 110
+        },
+        {
+          "name": "m",
+          "ty": 0,
+          "mutable": false,
+          "node": 117
+        },
+        {
+          "name": "x",
+          "ty": 0,
+          "mutable": false,
+          "node": 131
+        }
+      ],
+      "body": {
+        "node": 128,
+        "ty": 0,
+        "stmts": [],
+        "tail": {
+          "node": 131,
+          "ty": 0,
+          "role": "runtime",
+          "kind": {
+            "block": {
+              "node": 131,
+              "ty": 0,
+              "stmts": [
+                {
+                  "let": {
+                    "pat": {
+                      "node": 131,
+                      "ty": 0,
+                      "kind": {
+                        "bind": {
+                          "local": 2,
+                          "mode": "byValue",
+                          "sub": null
+                        }
+                      }
+                    },
+                    "init": {
+                      "node": 137,
+                      "ty": 0,
+                      "role": "runtime",
+                      "kind": {
+                        "use": {
+                          "mode": "copy",
+                          "place": {
+                            "node": 137,
+                            "ty": 0,
+                            "role": "runtime",
+                            "kind": {
+                              "local": 0
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "els": null
+                  }
+                }
+              ],
+              "tail": {
+                "node": 131,
+                "ty": 0,
+                "role": "runtime",
+                "kind": {
+                  "if": {
+                    "cond": {
+                      "node": 131,
+                      "ty": 1,
+                      "role": "runtime",
+                      "kind": {
+                        "prim": {
+                          "op": "gt",
+                          "args": [
+                            {
+                              "node": 131,
+                              "ty": 0,
+                              "role": "runtime",
+                              "kind": {
+                                "use": {
+                                  "mode": "copy",
+                                  "place": {
+                                    "node": 131,
+                                    "ty": 0,
+                                    "role": "runtime",
+                                    "kind": {
+                                      "local": 2
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "node": 141,
+                              "ty": 0,
+                              "role": "runtime",
+                              "kind": {
+                                "use": {
+                                  "mode": "copy",
+                                  "place": {
+                                    "node": 141,
+                                    "ty": 0,
+                                    "role": "runtime",
+                                    "kind": {
+                                      "local": 1
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "then": {
+                      "node": 131,
+                      "ty": 0,
+                      "stmts": [],
+                      "tail": {
+                        "node": 131,
+                        "ty": 0,
+                        "role": "runtime",
+                        "kind": {
+                          "use": {
+                            "mode": "copy",
+                            "place": {
+                              "node": 131,
+                              "ty": 0,
+                              "role": "runtime",
+                              "kind": {
+                                "local": 2
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "els": {
+                      "node": 131,
+                      "ty": 0,
+                      "role": "runtime",
+                      "kind": {
+                        "block": {
+                          "node": 131,
+                          "ty": 0,
+                          "stmts": [],
+                          "tail": {
+                            "node": 141,
+                            "ty": 0,
+                            "role": "runtime",
+                            "kind": {
+                              "use": {
+                                "mode": "copy",
+                                "place": {
+                                  "node": 141,
+                                  "ty": 0,
+                                  "role": "runtime",
+                                  "kind": {
+                                    "local": 1
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "placed": [
+    {
+      "node": 131,
+      "file": 33,
+      "template": 58
+    }
+  ]
+}

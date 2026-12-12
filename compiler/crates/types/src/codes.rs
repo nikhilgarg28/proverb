@@ -55,6 +55,25 @@ pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
 pub const INFINITE_SIZE: Code = Code(248);
 pub const UNFOLD_NOT_OPENABLE: Code = Code(249);
 pub const UNFOLD_ACCESS: Code = Code(250);
+/// a macro called as a function, or `name!(..)` of what is not a macro
+/// (`macro.use.call`, `macro.fn`)
+pub const MACRO_USE_FORM: Code = Code(270);
+/// a template, a splice or a type of `std::macros` outside a `macro fn`
+/// (`macro.fn`)
+pub const MACRO_CODE_OUTSIDE: Code = Code(271);
+/// a form of macro the compiler does not build yet
+pub const MACRO_NOT_BUILT: Code = Code(272);
+/// `return` or `?` in a template (`macro.template`)
+pub const MACRO_TEMPLATE_LEAVES: Code = Code(273);
+/// a variable of a macro's code named in a template without `$`, or a
+/// variable a template declares named in the macro's code
+/// (`macro.template.splice`, `macro.value.identity`)
+pub const MACRO_VARIABLE_SIDE: Code = Code(274);
+/// a value placed in a template that is not code and not a literal
+/// (`macro.template.splice`)
+pub const MACRO_NOT_PLACEABLE: Code = Code(275);
+/// a template where the type expected is not code (`macro.template`)
+pub const MACRO_TEMPLATE_TYPE: Code = Code(276);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
 /// function, or a restating `impl` block, differs from the spec
 pub const SPEC_RESTATE: Code = Code(251);
@@ -119,6 +138,13 @@ pub const ALL: &[Code] = &[
     INFINITE_SIZE,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,
+    MACRO_USE_FORM,
+    MACRO_CODE_OUTSIDE,
+    MACRO_NOT_BUILT,
+    MACRO_TEMPLATE_LEAVES,
+    MACRO_VARIABLE_SIDE,
+    MACRO_NOT_PLACEABLE,
+    MACRO_TEMPLATE_TYPE,
     SPEC_RESTATE,
     SPEC_FIELDS,
     SPEC_INCOMPLETE,

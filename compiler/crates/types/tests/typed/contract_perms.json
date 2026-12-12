@@ -3,7 +3,7 @@
   "paths": [
     "contract_perms::Asserted"
   ],
-  "file": 32,
+  "file": 33,
   "node": 20,
   "tys": [],
   "terms": [],
@@ -26,7 +26,7 @@
   "paths": [
     "contract_perms::Assurance"
   ],
-  "file": 32,
+  "file": 33,
   "node": 1,
   "tys": [],
   "terms": [],
@@ -53,12 +53,12 @@
 {
   "path": 0,
   "paths": [
-    "contract_perms::impl#3a386812",
+    "contract_perms::impl#8f9464de",
     "contract_perms::Assurance",
     "contract_perms::Asserted",
     "std::perm::Abort"
   ],
-  "file": 32,
+  "file": 33,
   "node": 28,
   "tys": [
     {
@@ -101,7 +101,7 @@
     "contract_perms::guarded",
     "contract_perms::Assurance"
   ],
-  "file": 32,
+  "file": 33,
   "node": 48,
   "tys": [
     {
@@ -209,9 +209,9 @@
     "std::perm::Abort",
     "contract_perms::guarded",
     "contract_perms::Asserted",
-    "contract_perms::impl#3a386812"
+    "contract_perms::impl#8f9464de"
   ],
-  "file": 32,
+  "file": 33,
   "node": 96,
   "tys": [
     {
@@ -341,7 +341,7 @@
   "paths": [
     "contract_perms::halve"
   ],
-  "file": 32,
+  "file": 33,
   "node": 143,
   "tys": [
     {

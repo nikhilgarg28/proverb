@@ -1,0 +1,24 @@
+// `twice.prvb` with each use of a macro written out by hand. Parentheses
+// stand where a block could not be read as an operand; they are not in a
+// typed tree.
+fn f(n: u32) -> u32 {
+    ({ let t = n; let (p, q) = (t, 1u32); p + q }) + ({ let t = n; let (p, q) = (t, 1u32); p + q })
+}
+
+fn g(n: u32) -> u32 {
+    (({ let t = n; t }) + ({ let t = n; t })) + (({ let t = n; t }) + ({ let t = n; t }))
+}
+
+fn h(n: u32, flag: bool) -> u32 {
+    { let kept = (if flag { let w = n; w } else { 0u32 }) + (if flag { let w = n; w } else { 0u32 }); let other = (flag, n); kept }
+}
+
+fn k(n: u32) -> u32 {
+    let mut total = 0u32;
+    let mut i = 0u32;
+    while i < n {
+        total = total + ((match i { 0u32 => 1u32, other => other }) + (match i { 0u32 => 1u32, other => other }));
+        i = i + 1u32;
+    }
+    total
+}

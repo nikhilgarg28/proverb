@@ -523,6 +523,7 @@ impl Selector<'_> {
             node.kind(),
             Kind::ModItem
                 | Kind::FnItem
+                | Kind::MacroItem
                 | Kind::StructItem
                 | Kind::EnumItem
                 | Kind::UnionItem

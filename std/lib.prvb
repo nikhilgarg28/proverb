@@ -8,6 +8,8 @@ pub mod alloc;
 pub mod any;
 #[path = "boxed/boxed.prvb"]
 pub mod boxed;
+#[path = "macros/macros.prvb"]
+pub mod macros;
 #[path = "marker/drop.prvb"]
 pub mod marker;
 #[path = "clone/clone.prvb"]

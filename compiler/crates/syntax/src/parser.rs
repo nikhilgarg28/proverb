@@ -69,6 +69,11 @@ pub(crate) struct P<'a> {
     pub(crate) had_let: bool,
     /// how many times something has been found wrong, reported or not
     pub(crate) trouble: usize,
+    /// inside a `macro fn`, what its written result says a template in
+    /// result position holds
+    pub(crate) macro_result: Option<crate::macros::Category>,
+    /// whether the function about to be read is a `macro fn`
+    pub(crate) macro_signature: bool,
     /// where the literals start that the lexer found unclosed: what follows
     /// one on its line was meant to be inside it
     pub(crate) unclosed: Vec<u32>,
@@ -156,6 +161,8 @@ impl<'a> P<'a> {
             link: false,
             had_let: false,
             trouble: 0,
+            macro_result: None,
+            macro_signature: false,
         }
     }
 

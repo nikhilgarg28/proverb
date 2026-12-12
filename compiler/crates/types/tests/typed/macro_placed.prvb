@@ -1,0 +1,13 @@
+// A use of a macro is the macro's typed template in the typed tree: no
+// call of the macro is left, the template's local is a local of `f`, and
+// the argument's code stands where the parameter is read, once for each
+// read (`macro.use.expansion`).
+use std::macros::Expr;
+
+macro fn larger(a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
+    `{ let x = $a; if x > $b { x } else { $b } }`
+}
+
+fn f(n: u32, m: u32) -> u32 {
+    larger!(n, m)
+}

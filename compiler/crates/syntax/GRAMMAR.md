@@ -46,7 +46,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
 
 ```
 file        = item*
-item        = attr* vis? ( use | function | struct | enum | union
+item        = attr* vis? ( use | function | macro | struct | enum | union
                          | trait | impl | type | const | static
                          | prop | perm )
 attr        = `#` `[` `derive` `(` list( `!`? type ) `)` `]`   -- at most one
@@ -59,6 +59,7 @@ use         = `use` name (`::` name)* (`::` `{` list(name) `}`)? (`as` name)? `;
 function    = (`trusted` string)? (`logic` | `extern`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
+macro       = `macro` function                -- `macro` is a word only before `fn`
 param       = `&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type
                                          -- `= ..` after it is an error: no default
 result      = type | `(` list(name `:` type) `)`
@@ -181,12 +182,26 @@ atom        = literal | `_` | path
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | `unfold` `!` `(` expr `)`
             | name `!` `(` bang-args `)`                -- a built-in form
+            | name `!` `(` list(expr) `)`               -- a use of a macro
+            | template | splice
             | format
+template    = `` ` `` template-code `` ` ``
+template-code = expr       -- in the result position of a macro whose result
+                           -- is written `Expr<..>`
+              | (token | splice | template)*    -- anywhere else, for now
+splice      = `$` name | `$` `(` expr `)`       -- only inside a template
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
 format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
               (`?` | `x` | `X` | `b` | `e`)?
 path        = (name | `self` | `Self`) generic-args? (`::` (name | `Self`) generic-args?)*
 ```
+
+A backquote opens a template, and the next backquote that is not inside
+a splice's parentheses closes it; so a template holds another only inside
+a splice. What a template holds is read from the type written where it
+stands, by that type's name (`macro.template`). `$` is a token only
+inside a template. A name before `!` that is not a form of chapter 20 is
+the name of a macro.
 
 The built-in forms of chapter 20 and what each takes between its
 parentheses:

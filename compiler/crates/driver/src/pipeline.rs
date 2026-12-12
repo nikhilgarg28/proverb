@@ -68,6 +68,8 @@ pub struct Chapter13 {
     pub program: proverb_core::chapter13::Program,
     /// The functions whose bodies are checked already (`core.syntax.decls`).
     pub checked: std::collections::HashSet<String>,
+    /// The library's logical declarations, admitted once.
+    pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
@@ -107,8 +109,20 @@ impl Loaded {
         // function's declaration.
         let node = f.origins.node_at(&error.path).unwrap_or(f.decl);
         let span = file.tree.node(node.0).span();
-        let d =
+        let mut d =
             Diagnostic::new(Code(failure.code), failure.message, span, "here").help(failure.help);
+        // Code a macro placed has the node of the use: show whose
+        // template it is.
+        if let Some(placed) = f.origins_placed(node) {
+            let of = &self.files[placed.file as usize];
+            d = d
+                .related(
+                    &Source::new(&of.path, &of.text),
+                    of.tree.node(placed.template.0).span(),
+                    "the code is this template's, placed by the use",
+                )
+                .note("a template is type checked once, where its macro is declared; what a use needs proved is found at the use");
+        }
         diagnostic(file, &d, json);
         Failure::reported()
     }
@@ -743,15 +757,49 @@ pub fn load(
         let mut st = library.new_store();
         let (program, origins) = timings
             .measure("chapter13-frontend", || {
-                proverb_elab::from_source::chapter13_program_after(
+                proverb_elab::from_source::chapter13_program_running(
                     &mut st,
                     &resolved,
                     &checked,
                     &library.env,
                     &library.program,
+                    &mut crate::macro_code::MacroRun::new(
+                        &library_fns,
+                        library.kernel.as_deref(),
+                        options.target,
+                        options.threads,
+                    ),
                 )
             })
             .map_err(|stop| {
+                if !stop.stopped.is_empty() {
+                    for stopped in &stop.stopped {
+                        let Some(f) = resolved.world.files.get(stopped.file as usize) else {
+                            continue;
+                        };
+                        let file = &SourceFile {
+                            path: f.path.clone(),
+                            text: f.text.clone(),
+                            tree: f.parsed.tree.clone(),
+                        };
+                        let name = stopped.name.rsplit("::").next().unwrap_or(&stopped.name);
+                        let d = Diagnostic::new(
+                            Code(908),
+                            format!(
+                                "the macro `{name}` gives no code here: its code {}",
+                                stopped.how
+                            ),
+                            file.tree.node(stopped.node.0).span(),
+                            "this use",
+                        )
+                        .note(
+                            "a macro's code runs when the macro is used, within fixed bounds, \
+                             and must end with the code to place",
+                        );
+                        diagnostic(file, &d, options.json);
+                    }
+                    return Failure::reported();
+                }
                 if let Some((file, node, help)) = &stop.unproved
                     && let Some(f) = resolved.world.files.get(*file as usize)
                 {
@@ -792,6 +840,7 @@ pub fn load(
                 store: std::sync::Arc::new(st),
                 program,
                 checked: library_fns,
+                library_kernel: library.kernel.clone(),
                 origins,
                 main,
             }),

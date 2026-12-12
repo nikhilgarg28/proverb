@@ -607,6 +607,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-package",
  "proverb-resolve",
  "proverb-store",
@@ -652,6 +653,15 @@ dependencies = [
  "proverb-target",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "proverb-eval"
+version = "0.0.0"
+dependencies = [
+ "proverb-codegen",
+ "proverb-erase",
+ "proverb-target",
 ]
 
 [[package]]
@@ -1046,12 +1056,14 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-resolve",
  "proverb-std",
  "proverb-store",
  "proverb-syntax",
  "proverb-target",
  "proverb-testkit",
+ "proverb-typed",
  "proverb-types",
  "serde",
  "serde_json",

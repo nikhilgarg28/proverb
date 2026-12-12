@@ -1,0 +1,22 @@
+// Uses that placement does not place yet: each is refused, and says so.
+use std::macros::Expr;
+
+macro fn again(a: Expr<u32>) -> Expr<u32> {
+    `if $a > 3u32 { $a } else { again!($a + 1u32) }`
+}
+
+macro fn stored(a: Expr<u32>) -> Expr<u32> {
+    `{ let mut x = 0u32; x = $a; x }`
+}
+
+macro fn ok(a: Expr<u32>) -> Expr<u32> {
+    `$a + 1u32`
+}
+
+fn uses_again(n: u32) -> u32 { again!(n) }
+
+fn uses_stored(n: u32) -> u32 { stored!(n) }
+
+fn uses_ok(n: u32) -> u32 { ok!(n) }
+
+fn uses_none(n: u32) -> u32 { n }

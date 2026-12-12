@@ -42,16 +42,41 @@ pub const WIDTHS: [u32; 1] = [64];
 
 /// The checked standard library for one pointer width.
 pub struct Library {
-    /// The store of the library's terms, over the prelude's, sealed: a
-    /// build's store is a layer over it ([`Library::new_store`]).
+    /// The store of the library's terms, over the prelude's, with the
+    /// terms of its admitted declarations ([`Library::kernel`]) in a layer
+    /// above, sealed: a build's store is a layer over it
+    /// ([`Library::new_store`]).
     pub store: Arc<Store>,
+    /// The library's own terms, without that layer: what is stored.
+    terms: Arc<Store>,
     /// The library's Core program, checked, stored without its proofs.
     pub program: c::Program,
     /// Elaboration's view of the library's declarations.
     pub env: proverb_elab::from_typed::Env,
+    /// The library's logical declarations admitted once, in the top layer
+    /// of `store`: each check of a program after the library extends it
+    /// rather than admitting the library again. None when they are not
+    /// admitted, and each check then admits them itself.
+    pub kernel: Option<Arc<c::kernel::LibraryKernel>>,
 }
 
 impl Library {
+    /// The library of a program and view whose terms are in `terms`, its
+    /// logical declarations admitted in a layer over `terms`.
+    fn new(terms: Arc<Store>, program: c::Program, env: proverb_elab::from_typed::Env) -> Library {
+        let mut top = Store::over_sealed(terms.clone());
+        let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
+            .ok()
+            .map(Arc::new);
+        Library {
+            store: Arc::new(top),
+            terms,
+            program,
+            env,
+            kernel,
+        }
+    }
+
     /// A store for a build against the library: a layer over the
     /// library's, in which the library's terms keep their ids.
     pub fn new_store(&self) -> Store {
@@ -64,7 +89,7 @@ impl Library {
     /// ids), and its program and elaboration's view in postcard, each term
     /// written as its id in that store ([`c::terms::with_ids`]).
     fn write(&self, width: u32) -> Result<Vec<u8>, postcard::Error> {
-        let terms = self.store.write();
+        let terms = self.terms.write();
         let mut st = self.new_store();
         let (program, env) = c::terms::with_ids(&mut st, || {
             Ok::<_, postcard::Error>((
@@ -242,11 +267,7 @@ impl Library {
         let mut m = c::ids::Moved::new(st, &mut kept);
         program.ids(&mut m);
         env.ids(&mut m);
-        Library {
-            store: Arc::new(kept),
-            program,
-            env,
-        }
+        Library::new(Arc::new(kept), program, env)
     }
 }
 
@@ -318,11 +339,7 @@ fn decode(bytes: Bytes, width: u32) -> Option<Library> {
             .join()
             .ok()?
     })?;
-    Some(Library {
-        store: Arc::new(st),
-        program,
-        env,
-    })
+    Some(Library::new(Arc::new(st), program, env))
 }
 
 #[cfg(test)]
@@ -350,7 +367,7 @@ mod tests {
     fn a_stored_library_reads_back() {
         let (mut st, program, env) = made(64).expect("the standard library is made");
         let library = Library::kept(&st, program.clone(), env.clone());
-        assert!(library.store.len() < st.len());
+        assert!(library.terms.len() < st.len());
         std::thread::scope(|s| {
             std::thread::Builder::new()
                 .stack_size(1 << 30)
