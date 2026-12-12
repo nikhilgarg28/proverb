@@ -1,5 +1,5 @@
-trees: 424
-23: a type this stage does not check yet
+trees: 404
+22: a type this stage does not check yet
 4: a declaration with a logical or const parameter
 4: this logical expression (TupleExpr)
 3: a call this stage did not resolve to a function
@@ -7,7 +7,6 @@ trees: 424
 3: this expression (UsingExpr)
 2: a call whose implementations this stage did not find
 2: an `extern fn` pointer type
-2: this expression (ForExpr)
 1: a borrow of a value that is not a place
 1: a call of a runtime function in logical code
 1: a permission this stage did not type
