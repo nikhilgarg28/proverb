@@ -124,6 +124,12 @@ fn numeral(t: &c::TmTree) -> Option<Z> {
                 _ => None,
             },
             ("Nat.succ", args) if args.len() == 1 => Some(numeral(args[0])? + 1),
+            // a power of two at a numeral, as Core states a shift by a
+            // constant count: the kernel computes it
+            ("pow2", args) if args.len() == 1 => {
+                let e = u32::try_from(numeral(args[0])?).ok()?;
+                (u64::from(e) <= BITS).then(|| num_traits::Pow::pow(Z::from(2), e))
+            }
             ("Lin.ipos" | "Lin.ineg", _) => numeral(&int_part_value(t)?),
             _ => None,
         },
@@ -1006,6 +1012,7 @@ fn reach(
                 }
             }
             nat_facts(k, st, l, &a, &mut own);
+            quotient_facts(&a, &mut own);
             if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(&a)
                 && let [x] = args.as_slice()
                 && !ints.contains(x)
@@ -1020,6 +1027,25 @@ fn reach(
         }
     }
     Ok(taken)
+}
+
+/// A quotient or remainder by a positive numeral, `a / m` or `a % m` (a
+/// shift by a constant count divides by a power of two): `a % m < m` and
+/// `a = a / m * m + a % m`, by the prelude's `Nat.mod_lt` and
+/// `Nat.div_mod_eq` (`logic.hole.linear.facts`).
+fn quotient_facts(a: &c::TmTree, own: &mut Vec<Fact>) {
+    let Some(("Nat.div" | "Nat.mod", args)) = spine(a) else {
+        return;
+    };
+    let [x, m] = args.as_slice() else {
+        return;
+    };
+    if !numeral(m).is_some_and(|m| m > Z::zero()) {
+        return;
+    }
+    for (prop, proof) in super::logic::quotient_gives_positive(x, m) {
+        own.extend(comparisons(&proof, &prop));
+    }
 }
 
 /// A `Nat` atom's own facts: an integer snapshot's bound,
@@ -1563,9 +1589,9 @@ fn powers(facts: &[Fact]) -> Vec<Fact> {
         while let Some(t) = stack.pop() {
             if let Some((name, args)) = spine(t)
                 && name == "pow2"
-                && let [c::TmTree::Nat { n: e }] = args[..]
+                && let [e] = args[..]
                 && !found.iter().any(|(u, _)| u == t)
-                && let Ok(e) = e.parse::<u32>()
+                && let Some(e) = numeral(e).and_then(|e| u32::try_from(e).ok())
                 && u64::from(e) <= BITS
             {
                 found.push((t.clone(), num_traits::Pow::pow(Z::from(2), e)));
