@@ -1657,15 +1657,12 @@ impl<'p> Kernel<'p> {
     /// search of those after it. One not admitted leaves the environment
     /// as it was. The checker's admission of the program stays independent
     /// of this one.
-    pub fn admit_definition(&self, d: Definition) -> Result<(), String> {
-        match &mut *self.env.borrow_mut() {
-            Ok(e) => {
-                let name = d.name.clone();
-                e.admit(d)
-                    .map_err(|e| format!("`{name}` is not admitted: {e}"))
-            }
-            Err((_, why)) => Err(why.clone()),
-        }
+    pub fn admit_definition(&self, st: &mut Store, d: Definition) -> Result<(), String> {
+        let name = d.name.clone();
+        self.with_env(st, |e| {
+            e.admit(d)
+                .map_err(|e| format!("`{name}` is not admitted: {e}"))
+        })
     }
 
     /// Why the program's logical declarations are not admitted, and the

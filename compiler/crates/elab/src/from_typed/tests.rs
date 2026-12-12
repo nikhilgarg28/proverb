@@ -2602,7 +2602,15 @@ fn a_named_part_of_the_result_is_its_component() {
     f.gives = vec![t::Give { local: r, ty: r_ty }];
     let p = checks(&[d]);
     let sig = &p.fns.iter().find(|f| f.0 == "app::split").unwrap().1;
-    let text = format!("{:?}", sig.gives);
+    let gives: Vec<_> = sig
+        .gives
+        .iter()
+        .map(|(x, a)| match a {
+            c::LogicalTy::Ty { r#type } => (x, Some(tree(*r#type))),
+            _ => (x, None),
+        })
+        .collect();
+    let text = format!("{gives:?}");
     assert!(text.contains("Field") && text.contains("\"0\""), "{text}");
 }
 
@@ -3449,7 +3457,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
             ty: lt(k::c("app::Credits", &[]))
         }
     );
-    let text = format!("{:?}", body_of(&p, "app::open"));
+    let text = show(body_of(&p, "app::open"));
     assert!(text.contains("app::Credits.mk"), "{text}");
 }
 
