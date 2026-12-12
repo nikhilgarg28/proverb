@@ -884,7 +884,8 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | .str => return names.contains "PartialEq" || names.contains "Eq"
   | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
-  | .tuple ts => ts.allM (hasComparison · names)
+  -- std ships tuple comparisons for `()` and 1 to 12 components only (gen.std.tuple-impl).
+  | .tuple ts => if ts.length > 12 then return false else ts.allM (hasComparison · names)
   | .array elem _ | .slice elem => hasComparison elem names
   | .adt k args =>
     if standardComparisonAggregate (← read).w k then args.allM (hasComparison · names)
