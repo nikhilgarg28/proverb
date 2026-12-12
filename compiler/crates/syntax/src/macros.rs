@@ -4,7 +4,9 @@
 //! What a template holds is read from the type written where it stands,
 //! by the name of that type. Only the result of a function is read so far:
 //! a template in a function, a `macro fn` or one that builds code, whose
-//! result is written `Expr<..>` is an expression.
+//! result is written `Expr<..>` is an expression; one whose result is a
+//! declaration value (`Items`, `Struct`, `Enum`, `Decl`, `Impl`,
+//! `TraitImpl`) holds declarations (`macro.value.decl`).
 
 use crate::Kind::{self, *};
 use crate::parser::{Closed, P};
@@ -14,6 +16,8 @@ use crate::tree::Node;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Category {
     Expr,
+    /// declarations, as a module or an implementation holds them
+    Items,
 }
 
 impl Category {
@@ -21,9 +25,19 @@ impl Category {
     pub fn of_type_name(name: &str) -> Option<Category> {
         match name {
             "Expr" => Some(Category::Expr),
+            "Items" | "Struct" | "Enum" | "Decl" | "Impl" | "TraitImpl" => Some(Category::Items),
             _ => None,
         }
     }
+}
+
+/// What the place of a splice or filler holds, which says what a filler's
+/// bodies hold.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Among {
+    Expr,
+    Items,
+    Fields,
 }
 
 /// Whether a `FnItem`-shaped node is a `macro fn`.
@@ -66,6 +80,22 @@ impl P<'_> {
                     self.expr();
                 }
             }
+            Some(Category::Items) => {
+                while !self.at(TemplateClose) && !self.at(Eof) {
+                    if self.at(Dollar) {
+                        self.splice_among(Among::Items);
+                    } else if self.at_item_start() {
+                        self.item();
+                    } else {
+                        let before = self.pos;
+                        self.not_an_item("a declaration or the backquote that closes the template");
+                        if self.pos == before {
+                            // a stray closing bracket
+                            self.skip();
+                        }
+                    }
+                }
+            }
             // what it holds is not known here: its tokens stand as they
             // are, and a later stage says what is wrong
             None => {
@@ -103,7 +133,7 @@ impl P<'_> {
         self.bump();
         let adjacent = self.tok_before().end == self.tok(0).start;
         if adjacent && self.at_any(&[For, If, Match]) {
-            let kind = self.filler();
+            let kind = self.filler(Among::Expr);
             return self.close(m, kind);
         }
         if self.at(Ident) {
@@ -130,30 +160,56 @@ impl P<'_> {
         self.close(m, Splice)
     }
 
+    /// At `$` where a template repeats declarations or fields: a filler
+    /// whose bodies hold more of them, or a splice that places some.
+    pub(crate) fn splice_among(&mut self, among: Among) -> Closed {
+        if self.at_filler() {
+            let m = self.open();
+            self.bump();
+            let kind = self.filler(among);
+            self.close(m, kind)
+        } else {
+            self.splice()
+        }
+    }
+
+    /// A filler's body: template code in braces, of what its place holds.
+    fn fill_body(&mut self, among: Among, what: &str) {
+        match among {
+            Among::Expr => self.body(what),
+            Among::Items if self.at(LBrace) => {
+                self.item_list();
+            }
+            Among::Fields if self.at(LBrace) => self.fields(),
+            Among::Items | Among::Fields => self.expected("`{`"),
+        }
+    }
+
     /// After `$`, at `for`, `if` or `match`: a filler. Its header is the
-    /// macro's code; each body is template code, in braces.
-    fn filler(&mut self) -> Kind {
+    /// macro's code; each body is template code, in braces, of what the
+    /// filler's place holds (`among`).
+    fn filler(&mut self, among: Among) -> Kind {
         match self.nth(0) {
             For => {
                 self.bump();
                 self.pat_top();
                 self.expect(In, "`in` and what to fill for");
                 self.head_expr();
-                self.body("the code to place for each element");
+                self.fill_body(among, "the code to place for each element");
                 Fill
             }
             If => {
                 self.bump();
                 self.condition();
-                self.body("the code to place when it holds");
+                self.fill_body(among, "the code to place when it holds");
                 if self.eat(Else) {
                     if self.at(Dollar) && self.nth(1) == If {
                         let m = self.open();
                         self.bump();
-                        let kind = self.filler();
+                        let kind = self.filler(among);
                         self.close(m, kind);
                     } else {
-                        self.body("the code to place otherwise");
+                        self.fill_body(among, "the code to place otherwise");
                     }
                 }
                 Fill

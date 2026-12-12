@@ -65,6 +65,12 @@ impl P<'_> {
     pub(crate) fn ty_no_arrow(&mut self) -> Closed {
         let m = self.open();
         let kind = match self.nth(0) {
+            // in a template: a type the macro's code gives
+            // (`macro.template.splice`)
+            Dollar => {
+                self.abandon(m);
+                return self.splice();
+            }
             Bang => {
                 self.bump();
                 NeverType
