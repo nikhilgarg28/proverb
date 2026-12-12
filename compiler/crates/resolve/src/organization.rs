@@ -535,6 +535,32 @@ pub fn read_script_with_parser(
     )
 }
 
+/// Read a one-file crate named `name` from `text` alone, as a single-file
+/// package (`pkg.script`) whose root holds that text is read: what a
+/// build of the organized layout resolves beside the library when no
+/// package is on disk (the sysroot's own build of the library).
+pub fn read_embedded_script(
+    name: &str,
+    text: &str,
+    cfg: &Configuration,
+) -> io::Result<OrganizedCrate> {
+    let package = PathBuf::from(name);
+    let root = Path::new("main.prvb");
+    let embedded = BTreeMap::from([(package.join(root), text.to_string())]);
+    let mut out = load(
+        package,
+        root,
+        name,
+        Some(embedded),
+        cfg,
+        &mut |_, text| parse_module(text),
+        true,
+    )?;
+    // read from memory, but not the library
+    out.source.standard = false;
+    Ok(out)
+}
+
 /// Read a standard library from its source texts, given by path relative to
 /// `package`, the directory they are shown under.
 pub(crate) fn read_embedded_standard(

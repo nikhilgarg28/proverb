@@ -359,11 +359,10 @@ fn manifest_prefix(
     options: &Options,
     timings: &mut Timings,
 ) -> Option<std::sync::Arc<proverb_sysroot::Prefix>> {
-    options.standard.is_none().then(|| {
-        timings.measure("std-prefix", || {
-            proverb_sysroot::organized_prefix(options.target)
-        })
-    })
+    options
+        .standard
+        .is_none()
+        .then(|| timings.measure("std-prefix", || proverb_sysroot::prefix(options.target)))
 }
 
 /// Resolve packages with manifests: after the library's `prefix`, or with

@@ -136,31 +136,20 @@ pub struct Prefix {
 }
 
 /// The [`Prefix`] for `target`, built on first use in this process, of
-/// the library as packages without manifests load it
-/// (`proverb_resolve::resolve_beside`).
+/// the library in its own module tree (`std::range::Range`): what every
+/// build resolves beside (`proverb_resolve::resolve_organized_beside` for
+/// packages with manifests and single files, `proverb_resolve::resolve_beside`
+/// for packages without), so that it and the stored library name each item
+/// the same way.
 pub fn prefix(target: proverb_target::Target) -> Arc<Prefix> {
-    built(target, false)
-}
-
-/// The [`Prefix`] for `target` of the library as packages with manifests
-/// load it (`proverb_resolve::resolve_organized_beside`).
-pub fn organized_prefix(target: proverb_target::Target) -> Arc<Prefix> {
-    built(target, true)
-}
-
-fn built(target: proverb_target::Target, organized: bool) -> Arc<Prefix> {
-    type Built = std::collections::HashMap<(proverb_target::Target, bool), Arc<Prefix>>;
+    type Built = std::collections::HashMap<proverb_target::Target, Arc<Prefix>>;
     static BUILT: OnceLock<Mutex<Built>> = OnceLock::new();
     let built = BUILT.get_or_init(Default::default);
     let mut built = built.lock().unwrap_or_else(|p| p.into_inner());
     built
-        .entry((target, organized))
+        .entry(target)
         .or_insert_with(|| {
-            let resolved = if organized {
-                proverb_resolve::StdPrefix::organized(target, 0)
-            } else {
-                proverb_resolve::StdPrefix::new(target, 0)
-            };
+            let resolved = proverb_resolve::StdPrefix::organized(target, 0);
             let types = proverb_types::TypesPrefix::new(&resolved, 0);
             Arc::new(Prefix { resolved, types })
         })
@@ -243,8 +232,28 @@ pub fn make(width: u32) -> Result<Library, String> {
 /// The library's program and view, and the store elaborating and checking
 /// them made their terms in.
 fn made(width: u32) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
-    let resolved =
-        proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
+    let target = proverb_target::Target {
+        pointer_width: proverb_target::PointerWidth::from_bits(width)
+            .ok_or_else(|| format!("no {width}-bit target"))?,
+        ..proverb_target::Target::host()
+    };
+    // The library as every build resolves it (its own module tree), beside
+    // one package: only a world with a package beside the library names
+    // the library's declarations for elaboration.
+    let script = proverb_resolve::organization::read_embedded_script(
+        "example",
+        "fn main() {}",
+        &Default::default(),
+    )
+    .map_err(|e| format!("the package beside the library: {e}"))?;
+    let resolved = proverb_resolve::resolve_organized_beside(
+        &proverb_resolve::StdPrefix::organized(target, 0),
+        vec![script.source],
+        script.parsed,
+        script.modules.into_iter().map(Some).collect(),
+        vec![proverb_resolve::CrateEdges::default()],
+        0,
+    );
     let checked = proverb_types::check_with_locals(&resolved, 1);
     if resolved.errors() > 0 || checked.errors() > 0 {
         return Err("the standard library does not resolve and type check".into());
@@ -370,6 +379,14 @@ mod tests {
     #[test]
     fn a_stored_library_reads_back() {
         let (mut st, program, env) = made(64).expect("the standard library is made");
+        // named as every build names it: in std's own module tree
+        assert!(
+            program
+                .structs
+                .iter()
+                .any(|s| s.name == "std::range::Range"),
+            "the library is not named by its own module tree"
+        );
         let library = Library::kept(&st, program.clone(), env.clone());
         assert!(library.terms.len() < st.len());
         assert!(library.kernel.is_some(), "the library is admitted");
