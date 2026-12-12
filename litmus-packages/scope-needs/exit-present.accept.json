@@ -1,0 +1,17 @@
+{
+  "question": "Does an exclusive NeedsMut borrow become available again at exit after a call-scoped reborrow?",
+  "spec": [
+    "ops.using.needs",
+    "core.check.enter.token",
+    "ops.using.token"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn touch<S: Scope>() needs(&mut S::NeedsMut) {}\nfn run<S: Scope>(s: &S) needs(&S::Needs, &mut S::NeedsMut) { using s as x; touch<S>(); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

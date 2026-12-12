@@ -1,0 +1,20 @@
+{
+  "question": "Does return reject a consumed Needs even when the token remains pinned?",
+  "spec": [
+    "ops.using.needs",
+    "elab.hold"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nuse std::perm::Fungible;\ntrait Park<P: ?Discard + Fungible> { fn put(&mut self) needs(P); }\nfn run<S: Scope, P: Park<S::NeedsMut>>(s: &S, park: &mut P) -> u32 needs(&S::Needs, S::NeedsMut) { using s as value; park.put(); return 1u32; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "missing mutable Scope::NeedsMut at return"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "Can an ordinary call consume the token of an entered scope by value?",
+  "spec": [
+    "ops.using.token",
+    "core.check.enter.token"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn steal<S: Scope, k: S::Key>() needs(S::Token<k>) { loop {} }\nfn run<S: Scope>(s: &S) needs(&S::Needs, &mut S::NeedsMut) { using s as (key, value); steal<S, key>(); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the scope token may be consumed only by its matching exit"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Can a block-form scope omit its binding and preserve the value of its body?",
+  "spec": [
+    "ops.using.binding",
+    "ops.using.block"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn run<S: Scope>(s: &S) -> u32 needs(&S::Needs, &mut S::NeedsMut) { using s { 42u32 } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

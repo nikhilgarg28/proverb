@@ -1,0 +1,15 @@
+{
+  "question": "Does ordinary deterministic matching admit two eligible permissions of the exact same scope requirement type?",
+  "spec": [
+    "ops.using.needs"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname=\"app\"\nversion=\"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn run<S: Scope>(s: &S) needs(&S::Needs, a: &mut S::NeedsMut, b: &mut S::NeedsMut) { using s as x; }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}

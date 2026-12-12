@@ -1,0 +1,18 @@
+{
+  "question": "Does a group enter left to right and clean up in reverse order?",
+  "spec": [
+    "ops.using.group",
+    "ops.using.order",
+    "ops.using.pattern"
+  ],
+  "rfc": "0015",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::Scope;\nfn run<S: Scope>(a: &S, b: &S) needs(&S::Needs, &mut S::NeedsMut) { using (a, b) as (x, y) { return; } }\n",
+    "app/scenario.txt": "Instantiate with scopes that emit EnterA, EnterB, ExitB, ExitA in a checked log. Check the observable event sequence after returning.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0015 using head awaits parser support"
+  }
+}
