@@ -1741,6 +1741,19 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     expect n t exp
     return t
   | "TupleExpr" =>
+    -- an accessor's result that is a tuple of places: each component is a
+    -- place yielded in its own mode (`fn.accessor.one`)
+    let modes := (← read).sig.retPlaces
+    if res && !modes.isEmpty && modes.length == parts.size then
+      let expParts : List (Option Ty) := match exp with
+        | some (.tuple ts) => if ts.length == parts.size then ts.map some else parts.toList.map (fun _ => none)
+        | _ => parts.toList.map (fun _ => none)
+      let mut ts := #[]
+      for ((p, e), m) in (parts.toList.zip expParts).zip modes do
+        ts := ts.push (← yieldedComponent p e m)
+      let t := Ty.tuple ts.toList
+      expect n t exp
+      return t
     let expParts : List (Option Ty) := match exp with
       | some (.tuple ts) => if ts.length == parts.size then ts.map some else parts.toList.map (fun _ => none)
       | _ => parts.toList.map (fun _ => none)
@@ -3003,6 +3016,23 @@ partial def borrowableResult (n : Nat) : B Bool := do
       (f.text tok).startsWith "\"" || (f.text tok).startsWith "r\""
   | "PrefixExpr" => return f.has n "Star"
   | _ => return false
+
+/-- One component of a tuple of places an accessor yields, in the mode its
+signature gives it (`fn.accessor.one`): a place, or a borrow of one in
+that mode. -/
+partial def yieldedComponent (p : Nat) (exp : Option Ty) (mode : Mode) : B Ty := do
+  let f ← file
+  if f.kind p == "RefExpr" then
+    let place := (f.nodes p)[0]!
+    let t ← exprR place exp false
+    let written := if f.has p "Mut" then Mode.mut else .shr
+    checkYieldedPlace place (written == .mut && mode == .mut)
+    if written != mode then report "P0202" p
+    record p t
+    return t
+  let t ← exprR p exp false
+  if t != .never && t != .error then checkYieldedPlace p (mode == .mut)
+  return t
 
 partial def checkYieldedPlace (place : Nat) (mutable : Bool) : B Unit := do
   let base := resultBase (← file) place
@@ -5275,7 +5305,7 @@ def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
         if !same a.ty b.ty then out := out.push (i.file, "P0200", pos); found := true; break
       if found then continue
       let retAt := ((f.child m "Ret").bind fun r => (f.nodes r)[0]?).getD nameAt
-      if own.retMode != declared.retMode then out := out.push (i.file, "P0202", retAt); continue
+      if own.retMode != declared.retMode || own.retPlaces != declared.retPlaces then out := out.push (i.file, "P0202", retAt); continue
       if !same own.ret declared.ret then out := out.push (i.file, "P0200", retAt)
   return out
 

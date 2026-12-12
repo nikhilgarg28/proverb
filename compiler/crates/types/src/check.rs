@@ -853,6 +853,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         contract_tys: Vec::new(),
         ret,
         ret_mode: Mode::Val,
+        ret_places: Vec::new(),
         ret_span: None,
         logic: true,
         permission_step: false,
@@ -957,6 +958,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         contract_tys: Vec::new(),
         ret,
         ret_mode: Mode::Val,
+        ret_places: Vec::new(),
         ret_span: None,
         logic: true,
         permission_step: false,
@@ -4669,7 +4671,43 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::LoopExpr => self.loop_body(n, LoopKind::Loop, exp),
             K::WhileExpr => self.while_expr(n, exp),
             K::ForExpr => self.for_expr(n, exp),
-            K::RefExpr if result && self.f.ret_mode != Mode::Val => self.returned_borrow(n, exp),
+            K::RefExpr if result && self.f.ret_mode != Mode::Val => {
+                self.returned_borrow(n, exp, self.f.ret_mode)
+            }
+            // an accessor's result that is a tuple of places: each component
+            // is a place yielded in its own mode (`fn.accessor.one`)
+            K::TupleExpr
+                if result
+                    && !self.f.ret_places.is_empty()
+                    && exprs(n).len() == self.f.ret_places.len() =>
+            {
+                let parts = exprs(n);
+                let expected: Vec<Option<Exp<'r>>> = match exp
+                    .map(|e| (self.kind(self.shallow(e.ty)), e.why.clone()))
+                {
+                    Some((Kind::Tuple(l), why)) if self.tys.list(l).len() == parts.len() => self
+                        .tys
+                        .list(l)
+                        .iter()
+                        .map(|t| {
+                            Some(Exp {
+                                ty: *t,
+                                why: why.clone(),
+                            })
+                        })
+                        .collect(),
+                    _ => parts.iter().map(|_| None).collect(),
+                };
+                let modes = self.f.ret_places.clone();
+                let mut tys = Vec::new();
+                for ((part, e), mode) in parts.into_iter().zip(&expected).zip(modes) {
+                    tys.push(self.yielded_component(part, e.as_ref(), mode));
+                }
+                let l = self.tys.mk_list(&tys);
+                let t = self.mk(Kind::Tuple(l));
+                self.expect(n, t, exp);
+                t
+            }
             // `[a, b]` where an array is expected: each element where its
             // element type is expected
             K::ArrayExpr
@@ -4822,8 +4860,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// `&p` or `&mut p` as an accessor's result: the place it yields.
-    fn returned_borrow(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+    /// One component of a tuple of places an accessor yields, in the mode
+    /// its signature gives it (`fn.accessor.one`): a place, or a borrow of
+    /// one in that mode.
+    fn yielded_component(&mut self, part: Node<'r>, exp: Option<&Exp<'r>>, mode: Mode) -> Ty {
+        if part.kind() == K::RefExpr {
+            let t = self.returned_borrow(part, exp, mode);
+            if self.cx.locals {
+                self.exprs.push((part.index(), t));
+            }
+            return t;
+        }
+        let t = self.check(part, exp);
+        if !matches!(self.kind(t), Kind::Error | Kind::Never) {
+            self.check_yielded_place(part, mode == Mode::Mut);
+        }
+        t
+    }
+
+    /// `&p` or `&mut p` as an accessor's result, or a component of one: the
+    /// place it yields in `mode`.
+    fn returned_borrow(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, mode: Mode) -> Ty {
         let written = if n.child(K::Mut).is_some() {
             Mode::Mut
         } else {
@@ -4833,8 +4890,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let t = self.check(place, exp);
-        self.check_yielded_place(place, written == Mode::Mut && written == self.f.ret_mode);
-        let mode = self.f.ret_mode;
+        self.check_yielded_place(place, written == Mode::Mut && written == mode);
         if written != mode {
             let start = n.span().start;
             let d = Diagnostic::new(

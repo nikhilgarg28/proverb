@@ -2761,6 +2761,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::AnyExit,
                         "a place of a trait value opened with read access is returned by &mut"
                     );
+                    // coexisting yielded places, one of them exclusive,
+                    // are apart
+                    for (q, qex) in rps.clone() {
+                        need!(
+                            !(*ex || qex) || !self.overlaps(&rp, &q),
+                            Rule::CheckAccessorDef,
+                            "an exclusive yielded place overlaps another"
+                        );
+                    }
                     ts.push(w);
                     rps.push((rp, *ex));
                 }
