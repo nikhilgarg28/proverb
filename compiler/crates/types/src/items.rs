@@ -2615,8 +2615,6 @@ fn derive_list_arguments(
     }
 }
 
-/// The mode a parameter's or a result's type node is written with, and the
-/// node of the type itself.
 /// The modes of a result of several components: a tuple of places when
 /// every component is a place (`fn.accessor.one`), borrowed `&mut` only
 /// when every component is; otherwise an owned tuple.
@@ -2633,6 +2631,8 @@ fn tuple_of_places(modes: &[Mode]) -> (Mode, Vec<Mode>) {
     }
 }
 
+/// The mode a parameter's or a result's type node is written with, and the
+/// node of the type itself.
 pub(crate) fn mode_of(n: Node<'_>) -> (Mode, Option<Node<'_>>) {
     if n.kind() == K::RefType {
         let mode = if n.child(K::Mut).is_some() {
