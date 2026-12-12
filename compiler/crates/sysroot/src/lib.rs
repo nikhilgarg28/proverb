@@ -51,6 +51,11 @@ pub struct Library {
     pub program: c::Program,
     /// Elaboration's view of the library's declarations.
     pub env: proverb_elab::from_typed::Env,
+    /// The library's logical declarations admitted once, in the top layer
+    /// of `store`: each check of a program after the library extends it
+    /// rather than admitting the library again. None when they are not
+    /// admitted, and each check then admits them itself.
+    pub kernel: Option<Arc<c::kernel::LibraryKernel>>,
 }
 
 /// A library as it is written: its terms as trees, read and written in
@@ -68,6 +73,21 @@ struct Read {
 }
 
 impl Library {
+    /// The library of a program and view whose terms are in `st`, its
+    /// logical declarations admitted in a layer over `st`.
+    fn new(st: Store, program: c::Program, env: proverb_elab::from_typed::Env) -> Library {
+        let mut top = Store::over_sealed(Arc::new(st));
+        let kernel = c::kernel::LibraryKernel::admit(&mut top, &program)
+            .ok()
+            .map(Arc::new);
+        Library {
+            store: Arc::new(top),
+            program,
+            env,
+            kernel,
+        }
+    }
+
     /// A store for a build against the library: a layer over the
     /// library's, in which the library's terms keep their ids.
     pub fn new_store(&self) -> Store {
@@ -226,11 +246,7 @@ pub fn make(width: u32) -> Result<Library, String> {
     let program = proverb_elab::from_source::std_library(&mut st, &resolved, &checked, width)?
         .stored_library(&mut st)?;
     let env = proverb_elab::from_source::std_env(&mut st, &resolved, &checked, width)?;
-    Ok(Library {
-        store: Arc::new(st),
-        program,
-        env,
-    })
+    Ok(Library::new(st, program, env))
 }
 
 /// Make the library and store it under this compiler's stamp, replacing
@@ -276,11 +292,7 @@ fn decode(bytes: &[u8]) -> Option<Library> {
                 de.set_max_depth(usize::MAX);
                 let mut st = c::new_store();
                 let read = c::terms::with_store(&mut st, || Read::deserialize(&mut de)).ok()?;
-                Some(Library {
-                    store: Arc::new(st),
-                    program: read.program,
-                    env: read.env,
-                })
+                Some(Library::new(st, read.program, read.env))
             })
             .ok()?
             .join()

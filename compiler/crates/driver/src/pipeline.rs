@@ -68,6 +68,8 @@ pub struct Chapter13 {
     pub program: proverb_core::chapter13::Program,
     /// The functions whose bodies are checked already (`core.syntax.decls`).
     pub checked: std::collections::HashSet<String>,
+    /// The library's logical declarations, admitted once.
+    pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
@@ -792,6 +794,7 @@ pub fn load(
                 store: std::sync::Arc::new(st),
                 program,
                 checked: library_fns,
+                library_kernel: library.kernel.clone(),
                 origins,
                 main,
             }),
