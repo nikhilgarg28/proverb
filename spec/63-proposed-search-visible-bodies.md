@@ -159,7 +159,13 @@ evidence it stays closed.
 may be opened from any context where it is visible and its
 implementation can be selected (`logic.unfold.generic`).
 
-`logic.unfold.scope`, revised: "calls introduced by the expanded body
+`logic.unfold.scope`, revised: "Obtaining or retaining it does not
+change logical comparison, open another application, or introduce an
+automatic equality-rewrite search" reads "Obtaining or retaining it does
+not change logical comparison or open another application; where it is
+in scope at a hole and has the form `E === unfold!(E)`, it is a stated
+opening of `E` for that hole's search (`logic.search.opened`), and no
+other equality-rewrite search is introduced". "calls introduced by the expanded body
 stay opaque until separately opened" reads "stay closed unless search
 sees their bodies or they are separately opened
 (`logic.search.opened`)". The last sentence
