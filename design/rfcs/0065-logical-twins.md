@@ -24,7 +24,8 @@ native type's *twin*, and records five rules about twins:
    and `types.logical.model.structural`). An array or slice snapshots to a
    `List` of its elements' snapshots and models to a `List` of their
    models. Until now these rules said `Seq`. An array's snapshot also
-   carries the proof that its list has the array's length.
+   carries the proof that its list has the array's length, and a slice's the
+   proof that its length fits `usize`.
 4. **Who knows an array's length (`logic.hole.length`, which amends
    `logic.hole`).** Proof search knows that `[T; N]` has `N` elements: it
    rewrites the goal with that fact. Elaboration and Core don't know it.
@@ -103,7 +104,9 @@ pub logic fn get<T>(l: List<T>, i: Nat) -> T needs(@(i < len(l))) { .. }
   length `List.length`, defined by the recursor.
 - **Snapshots.** The snapshot of `[T; N]` is a list of `Snap<T>`, together
   with the proof that the list's `List.length` is `N`. The snapshot of
-  `[T]` is a list of `Snap<T>`.
+  `[T]` is a list of `Snap<T>` with the proof that its length is below
+  `2^W`, so that `len(&p)` fits `usize` (the owner chose this bound on
+  2026-12-12; built by agent 4).
 - **Models.** The model of an array or slice is the list of its elements'
   models, mapped by the recursor.
 - **In `std`.** `len`, `get` and `map` are ordinary logic fns over `List`,
