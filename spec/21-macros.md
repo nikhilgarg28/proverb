@@ -679,6 +679,7 @@ a parameter of the function called, or the written result type of the
 function or closure that returns it; it is not inferred. A parameter
 whose written type is the `Some` form is a target; a parameter whose type
 is a named type parameter of the function called is not.
+Hiding follows RFC 0066 (`gen.some.hide`, `gen.some.compile-time`).
 It must be `Some<|T: X| -> FieldOf<S, T>>` for a field and `Some<|T: X|
 -> Expr<T>>` for an `Expr`. A
 bound on the subject's type is a bound on the macro's type parameter
