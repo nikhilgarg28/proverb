@@ -1,6 +1,7 @@
-//~ question: Do checked and overflowing shifts report count validity rather than discarded bits?
+//~ question: Does an overflowing left shift report whether `x * 2^n` does not fit?
 //~ spec: ops.int.shift-methods
 //~ rfc: 0005
 
-fn shifted() -> (r: (u8, bool)) gives(@(r === (0, false))) { 128u8.overflowing_shl(1u32) }
-fn full() -> (r: (u8, bool)) gives(@(r === (1, true))) { 1u8.overflowing_shl(8u32) }
+fn shifted() -> (r: (u8, bool)) gives(@(r === (0, true))) { 128u8.overflowing_shl(1u32) }
+fn full() -> (r: (u8, bool)) gives(@(r === (0, true))) { 1u8.overflowing_shl(8u32) }
+fn fits() -> (r: (u8, bool)) gives(@(r === (128, false))) { 64u8.overflowing_shl(1u32) }

@@ -170,7 +170,7 @@ type-numeric/aggregate-equality.accept.prvb: 2 left out
 type-numeric/arithmetic-copies.accept.prvb: core accepts
 type-numeric/bool-order.accept.prvb: 1 left out
 type-numeric/bool-order.reject.prvb: 1 left out
-type-numeric/checked-shifts.accept.prvb: 4 left out
+type-numeric/checked-shifts.accept.prvb: 5 left out
 type-numeric/explicit-proof-field.accept.prvb: 2 left out
 type-numeric/false-proof-hole.reject.prvb: 2 left out
 type-numeric/integer-bytes.accept.prvb: 3 left out
@@ -198,7 +198,7 @@ type-numeric/right-shift-families.accept.prvb: 3 left out
 type-numeric/rotate.accept.prvb: 3 left out
 type-numeric/rotate.reject.prvb: 1 left out
 type-numeric/rotation-max-count.accept.prvb: 3 left out
-type-numeric/shift-families.accept.prvb: 2 left out
+type-numeric/shift-families.accept.prvb: 3 left out
 type-numeric/shift-families.reject.prvb: 1 left out
 type-numeric/signed-division.accept.prvb: 2 left out
 type-numeric/signed-division.reject.prvb: core rejects
