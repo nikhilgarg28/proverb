@@ -734,6 +734,12 @@ pub fn terms_in_json(v: &serde_json::Value, out: &mut Vec<Tm>) {
     }
 }
 
+/// Every term of the exported chapter 13 corpus, for tests.
+#[cfg(test)]
+pub(crate) fn corpus_terms_for_tests() -> Vec<Tm> {
+    tests::corpus_terms()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -868,10 +874,4 @@ mod tests {
             assert_eq!(intern(&mut again, t).unwrap(), *id);
         }
     }
-}
-
-/// Every term of the exported chapter 13 corpus, for tests.
-#[cfg(test)]
-pub(crate) fn corpus_terms_for_tests() -> Vec<Tm> {
-    tests::corpus_terms()
 }
