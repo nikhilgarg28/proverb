@@ -909,9 +909,9 @@ impl<'a> Emit<'a> {
                     indices: Vec::new(),
                 }
             }
-            // a tuple's model is the tuple of its components' models
-            // (`types.logical.model.structural`)
-            Kind::Tuple(l) if !self.view.list(l).is_empty() => {
+            // a tuple's model is the tuple of its components' models, and
+            // `()` is its own (`types.logical.model.structural`)
+            Kind::Tuple(l) => {
                 let parts = self.view.list(l).to_vec();
                 let mut models = Vec::with_capacity(parts.len());
                 for p in parts {

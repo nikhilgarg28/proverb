@@ -58,8 +58,9 @@ Recorded as [issues](../issues/README.md) of kind `soundness`.
 ## Type and numeric reconciliation obligations
 
 [RFC 0005](rfcs/0005-type-and-numeric-decisions.md) adds no trusted rule or
-proof shortcut. Generated tuple comparisons and accessor restoration are
-checked; address comparisons must retain the distinction between physical
+proof shortcut. Tuple comparisons (library implementations for up to 12
+components, [RFC 0064](rfcs/0064-tuple-comparison-arity.md)) and accessor
+restoration are checked; address comparisons must retain the distinction between physical
 addresses and erased cell identity, including zero-sized cells and reuse.
 The existing backend obligation includes defined C address ordering and
 finite-bit operations without undefined shifts or remainder. The target

@@ -7,6 +7,54 @@ impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a m
 impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
 impl std::perm::impl#732b7a33	typed trees: a declaration with a logical or const parameter
 impl std::result::impl#d61a4844	uses: it uses `std::result::impl#d61a4844::cmp`, which is not covered
+impl std::tuple::impl#416851b8	uses: it uses `std::tuple::impl#416851b8::eq`, which is not covered
+impl std::tuple::impl#3b6aba72	uses: it needs `std::tuple::impl#416851b8`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#31352181	uses: it needs `std::tuple::impl#416851b8`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#0da976bf	uses: it uses `std::tuple::impl#0da976bf::cmp`, which is not covered
+impl std::tuple::impl#e274abff	uses: it uses `std::tuple::impl#e274abff::eq`, which is not covered
+impl std::tuple::impl#3fa73b1d	uses: it needs `std::tuple::impl#e274abff`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#731e5dc6	uses: it needs `std::tuple::impl#e274abff`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#23325c70	uses: it uses `std::tuple::impl#23325c70::cmp`, which is not covered
+impl std::tuple::impl#a8a8ff70	uses: it uses `std::tuple::impl#a8a8ff70::eq`, which is not covered
+impl std::tuple::impl#c2157c66	uses: it needs `std::tuple::impl#a8a8ff70`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#2de01263	uses: it needs `std::tuple::impl#a8a8ff70`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#d0e6072d	uses: it uses `std::tuple::impl#d0e6072d::cmp`, which is not covered
+impl std::tuple::impl#4585e498	uses: it uses `std::tuple::impl#4585e498::eq`, which is not covered
+impl std::tuple::impl#bc06730e	uses: it needs `std::tuple::impl#4585e498`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#65b75059	uses: it needs `std::tuple::impl#4585e498`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#31eb1ecf	uses: it uses `std::tuple::impl#31eb1ecf::cmp`, which is not covered
+impl std::tuple::impl#02f409e4	uses: it uses `std::tuple::impl#02f409e4::eq`, which is not covered
+impl std::tuple::impl#262668b9	uses: it needs `std::tuple::impl#02f409e4`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#169570fc	uses: it needs `std::tuple::impl#02f409e4`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#e48c2052	uses: it uses `std::tuple::impl#e48c2052::cmp`, which is not covered
+impl std::tuple::impl#4dbe308c	uses: it uses `std::tuple::impl#4dbe308c::eq`, which is not covered
+impl std::tuple::impl#1ca89e7d	uses: it needs `std::tuple::impl#4dbe308c`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#8b620728	uses: it needs `std::tuple::impl#4dbe308c`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#0d48a093	uses: it uses `std::tuple::impl#0d48a093::cmp`, which is not covered
+impl std::tuple::impl#b32f2bed	uses: it uses `std::tuple::impl#b32f2bed::eq`, which is not covered
+impl std::tuple::impl#5771dc46	uses: it needs `std::tuple::impl#b32f2bed`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#f375d99e	uses: it needs `std::tuple::impl#b32f2bed`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#ba23db12	uses: it uses `std::tuple::impl#ba23db12::cmp`, which is not covered
+impl std::tuple::impl#cf2e9a0e	uses: it uses `std::tuple::impl#cf2e9a0e::eq`, which is not covered
+impl std::tuple::impl#722a6436	uses: it needs `std::tuple::impl#cf2e9a0e`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#6bdc281e	uses: it needs `std::tuple::impl#cf2e9a0e`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#ee673f3c	uses: it uses `std::tuple::impl#ee673f3c::cmp`, which is not covered
+impl std::tuple::impl#4f931e59	uses: it uses `std::tuple::impl#4f931e59::eq`, which is not covered
+impl std::tuple::impl#38999f8d	uses: it needs `std::tuple::impl#4f931e59`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#1b0263ca	uses: it needs `std::tuple::impl#4f931e59`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#d446910a	uses: it uses `std::tuple::impl#d446910a::cmp`, which is not covered
+impl std::tuple::impl#ee818c57	uses: it uses `std::tuple::impl#ee818c57::eq`, which is not covered
+impl std::tuple::impl#60aa24bc	uses: it needs `std::tuple::impl#ee818c57`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#bb60bacf	uses: it needs `std::tuple::impl#ee818c57`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#dc412084	uses: it uses `std::tuple::impl#dc412084::cmp`, which is not covered
+impl std::tuple::impl#381785eb	uses: it uses `std::tuple::impl#381785eb::eq`, which is not covered
+impl std::tuple::impl#04c020a3	uses: it needs `std::tuple::impl#381785eb`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#18f8223f	uses: it needs `std::tuple::impl#381785eb`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#02029037	uses: it uses `std::tuple::impl#02029037::cmp`, which is not covered
+impl std::tuple::impl#de33c8f9	uses: it uses `std::tuple::impl#de33c8f9::eq`, which is not covered
+impl std::tuple::impl#1046f2e7	uses: it needs `std::tuple::impl#de33c8f9`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#751ca61e	uses: it needs `std::tuple::impl#de33c8f9`, its type's implementation of a supertrait, which is not covered
+impl std::tuple::impl#54c047b7	uses: it uses `std::tuple::impl#54c047b7::cmp`, which is not covered
 prop std::lifetime::Dead	elaboration: a declared proposition is not supported yet
 fn std::lifetime::read	typed trees: a call this stage did not resolve to a function
 fn std::lifetime::Ref::get	typed trees: a call this stage did not resolve to a function
@@ -27,3 +75,27 @@ fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, whic
 fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
 fn std::option::impl#c52c4bda::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
 fn std::result::impl#d61a4844::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#416851b8::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#0da976bf::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#e274abff::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#23325c70::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#a8a8ff70::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#d0e6072d::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#4585e498::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#31eb1ecf::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#02f409e4::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#e48c2052::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#4dbe308c::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#0d48a093::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#b32f2bed::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#ba23db12::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#cf2e9a0e::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#ee673f3c::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#4f931e59::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#d446910a::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#ee818c57::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#dc412084::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#381785eb::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#02029037::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#de33c8f9::eq	the chapter 13 checker: no fact in scope proves what the hole needs
+fn std::tuple::impl#54c047b7::cmp	the chapter 13 checker: no fact in scope proves what the hole needs
