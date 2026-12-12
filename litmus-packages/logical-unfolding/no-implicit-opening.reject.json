@@ -1,5 +1,5 @@
 {
-  "question": "Does the proof hole keep a source definition opaque until explicitly opened?",
+  "question": "Does the proof hole keep a recursive definition closed until explicitly opened?",
   "spec": [
     "logic.fn.opaque",
     "logic.unfold.application"
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\nimpl S { logic fn law(n: Nat) -> @(S::p(n)) { _ } }\n"
+    "app/main.prvb": "struct S {}\nimpl S { #[decreases(k)]\npub logic fn p(n: Nat, k: Nat) -> Prop { if k === 0 { n === n } else { Self::p(n, k - 1) } } }\nimpl S { logic fn law(n: Nat) -> @(S::p(n, 0)) { _ } }\n"
   },
   "error": {
     "path": "app/main.prvb",

@@ -1,0 +1,17 @@
+{
+  "question": "Is a non-recursive logic fn's body closed to search outside its module when the fn is not `open`?",
+  "spec": [
+    "logic.search.bodies"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn law(n: Nat) -> @(crate::m::next(n) === n + 1) { _ }\n",
+    "app/src/m/m.prvb": "pub logic fn next(n: Nat) -> Nat { n + 1 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot prove"
+  }
+}

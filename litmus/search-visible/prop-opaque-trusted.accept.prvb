@@ -1,0 +1,17 @@
+//~ question: Does a proof of an opaque proposition come from a trusted declaration's `gives`?
+//~ spec: logic.prop.opaque
+//~ rfc: 0063
+
+prop Done(n: Nat);
+
+trusted "finishing gives Done"
+fn finish(n: u32) gives(@Done(n));
+
+fn after(n: u32, d: @Done(n)) -> u32 { n }
+
+fn main() -> u32 {
+    finish(3);
+    after(3, _)
+}
+
+//~ run: main() => 3

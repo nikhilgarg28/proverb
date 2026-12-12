@@ -1,0 +1,20 @@
+{
+  "question": "Is `open` rejected anywhere but before `logic fn`?",
+  "spec": [
+    "logic.fn.open",
+    "syntax.lex.contextual"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub open fn add(a: u32, b: u32) -> u32 { a + b }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "only a logic fn"
+  }
+}

@@ -1,0 +1,9 @@
+//~ question: Is a recursive logic fn's body closed to search even in its own module?
+//~ spec: logic.fn.recursive, logic.search.bodies
+//~ rfc: 0063
+
+#[decreases(n)]
+logic fn sum_to(n: Nat) -> Nat { if n === 0 { 0 } else { n + sum_to(n - 1) } }
+
+logic fn law() -> @(sum_to(0) === 0) { _ }   //~ error[P0312]: cannot prove
+//~ if-run: search would unfold recursive bodies with no bound on how far

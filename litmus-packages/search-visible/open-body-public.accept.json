@@ -1,0 +1,17 @@
+{
+  "question": "May an `open` fn's body call a fn as visible as it is, which stays closed unless open itself?",
+  "spec": [
+    "logic.fn.open.privacy",
+    "logic.search.bodies"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn law(n: Nat) -> @(crate::m::outer(n) === crate::m::inner(n)) { _ }\n",
+    "app/src/m/m.prvb": "pub logic fn inner(n: Nat) -> Nat { n + 1 }\npub open logic fn outer(n: Nat) -> Nat { inner(n) }\n"
+  },
+  "unparsed": {
+    "app/src/m/m.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  }
+}

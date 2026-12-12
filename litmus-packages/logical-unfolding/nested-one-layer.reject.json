@@ -1,5 +1,5 @@
 {
-  "question": "Does one opening leave the called helper opaque?",
+  "question": "Does one opening leave a recursive called helper closed?",
   "spec": [
     "logic.unfold.helpers",
     "logic.unfold.application"
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { logic fn q(n: Nat) -> Prop { n === n } logic fn p(n: Nat) -> Prop { Self::q(n) } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (Self::q(n)) using prove!(Self::p(n) === unfold!(Self::p(n))); _ } }\n"
+    "app/main.prvb": "struct S {}\nimpl S { #[decreases(k)]\nlogic fn q(n: Nat, k: Nat) -> Prop { if k === 0 { n === n } else { Self::q(n, k - 1) } } logic fn p(n: Nat) -> Prop { Self::q(n, 0) } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (Self::q(n, 0)) using prove!(Self::p(n) === unfold!(Self::p(n))); _ } }\n"
   },
   "error": {
     "path": "app/main.prvb",

@@ -1,10 +1,11 @@
-//~ question: Does a fact about an application stay closed when the expected type does not write `unfold!`?
+//~ question: Does a fact about an application of a recursive fn stay closed when the expected type does not write `unfold!`?
 //~ spec: logic.unfold.open
 //~ rfc: 0046
 
-logic fn small(n: Nat) -> Prop { n < 10 }
+#[decreases(k)]
+logic fn small(n: Nat, k: Nat) -> Prop { if k === 0 { n < 10 } else { small(n, k - 1) } }
 
-fn get(v: &[u32; 10], i: usize, h: @(small(i))) -> u32 {
+fn get(v: &[u32; 10], i: usize, h: @(small(i, 0))) -> u32 {
     v[i]                                 //~ error[P0312]: cannot prove this index is in bounds
 }
 //~ if-run: an index would be proved through a body no `unfold!` names

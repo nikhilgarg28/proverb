@@ -1,0 +1,12 @@
+//~ question: Is an inherent impl member's body closed to a free fn in the same module, as `unfold!` of it is?
+//~ spec: logic.search.bodies, logic.unfold.lookup
+//~ rfc: 0063
+
+struct S {}
+
+impl S {
+    logic fn small(n: Nat) -> Prop { n < 10 }
+}
+
+logic fn law(n: Nat, h: @(S::small(n))) -> @(n < 10) { _ }   //~ error[P0312]: cannot prove
+//~ if-run: a free fn would see a member body it may not open with `unfold!`

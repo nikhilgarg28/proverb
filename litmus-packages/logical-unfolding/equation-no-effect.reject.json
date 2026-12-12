@@ -1,5 +1,5 @@
 {
-  "question": "Does obtaining an unused equation leave the call opaque?",
+  "question": "Does obtaining an unused equation leave a recursive fn's call closed?",
   "spec": [
     "logic.unfold.scope"
   ],
@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "logic fn p(n: Nat) -> Prop { n === n }\nlogic fn law(n: Nat) -> @(p(n)) { let h = prove!(p(n) === unfold!(p(n))); _ }\n"
+    "app/main.prvb": "#[decreases(k)]\nlogic fn p(n: Nat, k: Nat) -> Prop { if k === 0 { n === n } else { p(n, k - 1) } }\nlogic fn law(n: Nat) -> @(p(n, 0)) { let h = prove!(p(n, 0) === unfold!(p(n, 0))); _ }\n"
   },
   "error": {
     "path": "app/main.prvb",

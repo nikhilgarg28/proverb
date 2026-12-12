@@ -1,0 +1,7 @@
+//~ question: Does `linear` use a body that search sees?
+//~ spec: logic.search.bodies, logic.hole.linear.never
+//~ rfc: 0063
+
+logic fn three() -> Nat { 3 }
+
+logic fn law(x: Nat, h: @(x < three())) -> @(x <= 2) { _ }

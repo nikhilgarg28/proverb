@@ -1,0 +1,7 @@
+//~ question: Does a hole see a non-recursive logic fn's body in the fn's own module?
+//~ spec: logic.search.bodies, logic.fn.opaque
+//~ rfc: 0063
+
+logic fn next(n: Nat) -> Nat { n + 1 }
+
+logic fn law(n: Nat) -> @(next(n) === n + 1) { _ }
