@@ -247,7 +247,7 @@ def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) :
   ∃ σ S2, ListedWhole S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinear K S2 ∧
     unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
-    (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
+    (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content.movedOut = true) ∧
     (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ l.content.sameShape e.2 = true) ∧
     S.holds = sig.base.holds ∧ lentPerms S2 = lentPerms sig.base
 

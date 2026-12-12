@@ -411,6 +411,13 @@ inductive Content (Tm LT : Type) where
   payload `p@any`, of type `ty` with content `payload`. -/
   | anyOpen (m : Mode) (t : Tm) (ty : CTy Tm LT) (payload : Content Tm LT)
 
+/-- Moved-out: moved, or an open trait value place with owned access whose
+payload is moved out (`core.any.exit`). -/
+def Content.movedOut : Content Tm LT → Bool
+  | .moved => true
+  | .anyOpen .val _ _ .moved => true
+  | _ => false
+
 /-- The path goes into the payload of a trait value place opened with read
 access, which `p@any` keeps (`core.any.open`): nothing there is changed. -/
 def Content.sharedOpenOn : Content Tm LT → List (RProj Tm) → Bool

@@ -1905,7 +1905,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let moved: Vec<String> = s
             .locals
             .iter()
-            .filter(|e| e.1.content == Content::Moved)
+            .filter(|e| e.1.content.moved_out())
             .map(|e| e.0.clone())
             .collect();
         let partly: Vec<(String, Content)> = s

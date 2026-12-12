@@ -38,7 +38,7 @@ pub(super) struct Shared {
     /// Where a dynamic result is written.
     out: Option<(LocalId, Ty)>,
     /// The slot stack's top on entry.
-    mark: LocalId,
+    pub(super) mark: LocalId,
     /// The statements run on entry, in order, and every statement they
     /// contain: `flush` leaves them out of the block being built.
     pub(super) prologue: Vec<StmtId>,
@@ -328,6 +328,29 @@ impl Fx<'_, '_> {
         }
         let l = match t {
             Ty::Tuple { elems } => self.tuple_layout(elems)?,
+            // A pointer's layout depends only on whether its target is
+            // sized: a slice or `str` makes it two words, any other target
+            // (type parameters are sized) one.
+            Ty::Ptr { .. } | Ty::FnPtr { .. } => {
+                let shape = match t {
+                    Ty::Ptr { target } => match &**target {
+                        Ty::Slice { .. } => RTy::Ptr(Box::new(RTy::Slice(Box::new(RTy::Int {
+                            bits: 8,
+                            signed: false,
+                        })))),
+                        Ty::Str => RTy::Ptr(Box::new(RTy::Str)),
+                        _ => byte_ptr(),
+                    },
+                    _ => byte_ptr(),
+                };
+                let id = self.type_id(shape);
+                Layout {
+                    size: Operand::SizeOf(id),
+                    align: Operand::AlignOf(id),
+                    fields: vec![],
+                    variants: vec![],
+                }
+            }
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 self.tuple_layout(&fields)?
@@ -2278,5 +2301,334 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         params,
         result,
         Some(body),
+    ))
+}
+
+// ---- trait values (`core.any.dyn`, `gen.any.compile`) ----
+
+impl Fx<'_, '_> {
+    /// The witnesses in the cell of the trait value at `p`, its type
+    /// binders `binders`, bound on entry to the names `names` they are
+    /// opened as: each one's record (its size and alignment loaded from it)
+    /// and member tables, as a shared body binds its type parameters'
+    /// (`core.any.dyn`).
+    fn open_cell(&mut self, p: &Place, binders: &[c::AnyBinder], names: &[String]) {
+        let mut at = 0;
+        for (i, ((bounds, _), name)) in binders.iter().zip(names).enumerate() {
+            let r = self.new_local(&format!("{name}.record"), byte_ptr());
+            self.entry(Stmt::Assign(
+                Place::local(r),
+                Value::Use(Operand::Read(p.clone().field(at))),
+            ));
+            at += 1;
+            self.sh().records.insert(name.clone(), r);
+            self.load_witness(name, r);
+            for b in super::super::cell_bounds(self.cx, bounds, i) {
+                let l = self.new_local(
+                    &format!("{name}.{}", b.r#trait),
+                    RTy::Ptr(Box::new(RTy::Table(b.r#trait.clone()))),
+                );
+                self.entry(Stmt::Assign(
+                    Place::local(l),
+                    Value::Use(Operand::Read(p.clone().field(at))),
+                ));
+                at += 1;
+                self.sh().tables.insert((name.clone(), b.r#trait), l);
+            }
+        }
+    }
+
+    /// `open p: T as <names..> { body }` (`core.any.open`): the opened
+    /// names are bound to the witnesses in the cell, as a shared body's type
+    /// parameters are; what is computed from them, and the slots of the
+    /// values of their types, are made where the open is entered, and freed
+    /// when it is left (`find_label`, `ret_shared`).
+    pub(super) fn open_any(
+        &mut self,
+        p: &c::Place,
+        ty: &Ty,
+        names: &[String],
+        body: &c::Stmt,
+        start: usize,
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
+        let t = self.close(ty);
+        let Ty::Any { binders, .. } = &t else {
+            return Err(unsupported("erasure: an open of a place not a trait value"));
+        };
+        let PlaceL::Whole(path, _) = self.place(p)? else {
+            return Err(unsupported(
+                "an open of a trait value that is not a whole place",
+            ));
+        };
+        self.flush(start, out);
+        let saved = {
+            let sh = self.sh();
+            (
+                std::mem::take(&mut sh.prologue),
+                sh.params.clone(),
+                sh.records.clone(),
+                sh.tables.clone(),
+                sh.built.clone(),
+                sh.layouts.clone(),
+            )
+        };
+        let mark = self.new_local("mark", self.cx.usize_rty());
+        self.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
+        self.open_cell(&path, binders, names);
+        self.opens.push(OpenAt {
+            place: p.clone(),
+            names: names.to_vec(),
+            mark,
+        });
+        let inner = self.nested(0, body)?;
+        self.opens.pop();
+        // What was computed inside is not reused after it.
+        let sh = self.sh();
+        let mut opened = std::mem::replace(&mut sh.prologue, saved.0);
+        (sh.params, sh.records, sh.tables, sh.built, sh.layouts) =
+            (saved.1, saved.2, saved.3, saved.4, saved.5);
+        opened.push(inner);
+        let id = self.emit(Stmt::Block(opened));
+        out.push(id);
+        Ok(())
+    }
+
+    /// `q@any`: the body of the trait value open at `q`, its type binders
+    /// the names they were opened as (`core.any.open`), after the cell.
+    pub(super) fn any_payload(&mut self, q: &c::Place) -> Result<PlaceL> {
+        let names = self
+            .opens
+            .iter()
+            .rev()
+            .find(|o| o.place == *q)
+            .map(|o| o.names.clone())
+            .ok_or_else(|| unsupported("erasure: the payload of a place not open"))?;
+        let PlaceL::Whole(path, t) = self.place(q)? else {
+            return Err(unsupported("a trait value that is not a whole place"));
+        };
+        let Ty::Any { body, .. } = &t else {
+            return Err(unsupported(
+                "erasure: the payload of a place not a trait value",
+            ));
+        };
+        let RTy::Any {
+            cell, body: body_r, ..
+        } = self.rty(&t)?
+        else {
+            return Err(unsupported("erasure: a trait value's runtime type"));
+        };
+        let opened: Vec<Ty> = names
+            .iter()
+            .map(|n| Ty::Param { name: n.clone() })
+            .collect();
+        let ty = self.cx.close(&inst_types(body, &opened), &vec![]);
+        let in_body = path.field(cell.len());
+        if !self.is_dyn(&ty) {
+            return Ok(PlaceL::Whole(in_body, ty));
+        }
+        let typed = self.address_of(in_body, *body_r);
+        let bp = byte_ptr();
+        let bid = self.type_id(bp.clone());
+        let l = self.temp(bp);
+        self.emit(Stmt::Assign(
+            Place::local(l),
+            Value::PointerCast(Operand::Read(typed), bid),
+        ));
+        Ok(PlaceL::Dyn(l, ty))
+    }
+
+    /// The record of the type `t` for a cell or a call, as a byte pointer: a
+    /// static for a concrete type, else made in the frame ([`Self::record`]).
+    fn record_of(&mut self, t: &Ty) -> Result<Operand> {
+        if mentions_param(t) {
+            self.record(t)
+        } else {
+            Ok(self.static_record(t))
+        }
+    }
+
+    /// `path := Any<..>[Cs..](o)` (`core.any.construct`): the cell holds each
+    /// witness's record and the member tables its binder's bound brings, at
+    /// the witness (`core.any.dyn`); the body is `o`.
+    pub(super) fn assign_any(
+        &mut self,
+        path: Place,
+        t: &Ty,
+        witnesses: &[Ty],
+        o: &c::Operand,
+    ) -> Result<()> {
+        let Ty::Any { binders, body, .. } = t else {
+            return Err(unsupported("erasure: a trait value of another type"));
+        };
+        let RTy::Any {
+            cell, body: body_r, ..
+        } = self.rty(t)?
+        else {
+            return Err(unsupported("erasure: a trait value's runtime type"));
+        };
+        let cs: Vec<Ty> = witnesses.iter().map(|c| self.close(c)).collect();
+        let at_cs = |fx: &Self, u: &Ty| fx.cx.close(&inst_types(u, &cs), &vec![]);
+        let mut at = 0;
+        for (i, ((bounds, _), w)) in binders.iter().zip(&cs).enumerate() {
+            let rec = self.record_of(w)?;
+            self.emit(Stmt::Assign(path.clone().field(at), Value::Use(rec)));
+            at += 1;
+            for b in super::super::cell_bounds(self.cx, bounds, i) {
+                let b = c::Bound {
+                    r#trait: b.r#trait,
+                    args: b.args.iter().map(|a| at_cs(self, a)).collect(),
+                    indices: b.indices,
+                };
+                let table = self.table_of(&b, w)?;
+                self.emit(Stmt::Assign(path.clone().field(at), Value::Use(table)));
+                at += 1;
+            }
+        }
+        let ty = at_cs(self, body);
+        let in_body = path.field(cell.len());
+        if self.is_dyn(&ty) {
+            let src = self.dyn_source(o)?;
+            let typed = self.address_of(in_body, *body_r);
+            let dst = self.byte_address(typed);
+            let (size, _) = self.witness(&ty)?;
+            self.emit(Stmt::CopyBytes(dst, Operand::Read(Place::local(src)), size));
+            return Ok(());
+        }
+        let Some(v) = self.operand(o)? else {
+            return Ok(());
+        };
+        let rt = self.rty(&ty)?;
+        if rt == *body_r {
+            self.emit(Stmt::Assign(in_body, Value::Use(v)));
+            return Ok(());
+        }
+        // The body at its witnesses is laid out as at the binders
+        // (`gen.any.layout`): written through a pointer of its own type.
+        let typed = self.address_of(in_body, *body_r);
+        let pt = RTy::Ptr(Box::new(rt));
+        let pid = self.type_id(pt.clone());
+        let q = self.temp(pt);
+        self.emit(Stmt::Assign(
+            Place::local(q),
+            Value::PointerCast(Operand::Read(typed), pid),
+        ));
+        self.emit(Stmt::Assign(Place::local(q).deref(), Value::Use(v)));
+        Ok(())
+    }
+
+    /// The body of a function that opens a trait value: opened types are
+    /// compiled as a shared body's type parameters are (`gen.any.compile`),
+    /// with no parameter of its own.
+    pub(super) fn opening_block(&mut self, b: &c::Stmt, result: RTy) -> Result<StmtId> {
+        let mark = self.new_local("mark", self.cx.usize_rty());
+        self.shared = Some(Shared {
+            params: FxMap::default(),
+            records: FxMap::default(),
+            built: vec![],
+            tables: FxMap::default(),
+            out: None,
+            mark,
+            prologue: vec![],
+            prologue_ids: HashSet::new(),
+            layouts: vec![],
+            result,
+        });
+        self.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
+        let body = self.block(b)?;
+        let mut all = self.sh().prologue.clone();
+        all.push(body);
+        Ok(self.emit(Stmt::Block(all)))
+    }
+}
+
+/// A trait value type's body with its type binders replaced by `tys`, its
+/// logical binders left as they are (erasure ignores them).
+fn inst_types(t: &Ty, tys: &[Ty]) -> Ty {
+    t.inst_any(
+        &mut (),
+        0,
+        tys,
+        &c::any::AnyInst {
+            tm: &|_, _, t| *t,
+            lt: &|_, _, a| a.clone(),
+        },
+    )
+}
+
+/// The drop glue of a trait value type: its body's drop, at the witnesses
+/// in its cell, through their records (`gen.any.compile`). The binders
+/// stand for themselves, as a shared body's type parameters.
+pub(crate) fn lower_any_glue(
+    cx: &Cx<'_>,
+    inst: &Instance,
+    binders: &[c::AnyBinder],
+    body: &Ty,
+) -> Result<Lowered> {
+    let [t] = inst.types.as_slice() else {
+        return Err(unsupported("drop glue of other than one type"));
+    };
+    let mut fx = Fx::new(cx, vec![]);
+    let rt = fx.rty(t)?;
+    let x = fx.new_local("x", rt.clone());
+    let RTy::Any {
+        cell, body: body_r, ..
+    } = rt
+    else {
+        return Err(unsupported("erasure: a trait value's runtime type"));
+    };
+    let mark = fx.new_local("mark", cx.usize_rty());
+    fx.shared = Some(Shared {
+        params: FxMap::default(),
+        records: FxMap::default(),
+        built: vec![],
+        tables: FxMap::default(),
+        out: None,
+        mark,
+        prologue: vec![],
+        prologue_ids: HashSet::new(),
+        layouts: vec![],
+        result: RTy::unit(),
+    });
+    fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
+    let names: Vec<String> = (0..binders.len()).map(|i| c::any_binder(0, i)).collect();
+    fx.open_cell(&Place::local(x), binders, &names);
+    let start = fx.stmts.len();
+    let in_body = Place::local(x).field(cell.len());
+    let u = fx.temp(RTy::unit());
+    if fx.is_dyn(body) {
+        let typed = fx.address_of(in_body, *body_r);
+        let bp = byte_ptr();
+        let bid = fx.type_id(bp.clone());
+        let l = fx.temp(bp);
+        fx.emit(Stmt::Assign(
+            Place::local(l),
+            Value::PointerCast(Operand::Read(typed), bid),
+        ));
+        let v = fx.drop_dyn(l, body)?;
+        fx.emit(Stmt::Assign(Place::local(u), v));
+    } else if fx.cleanup(body)? {
+        let g = fx.glue(body)?;
+        fx.emit(Stmt::Assign(
+            Place::local(u),
+            Value::Call(g, vec![Arg::Mutable(in_body)]),
+        ));
+    }
+    fx.emit(Stmt::SlotRelease(Operand::Read(Place::local(mark))));
+    fx.emit(Stmt::Return(Operand::Unit));
+    let mut all = fx.sh().prologue.clone();
+    fx.flush(start, &mut all);
+    let block = fx.emit(Stmt::Block(all));
+    let params = vec![Param {
+        local: x,
+        mode: super::super::link::mode(CMode::Mut),
+    }];
+    let result = fx.type_id(RTy::unit());
+    Ok(fx.finish(
+        instance_name(inst),
+        crate::Linkage::Internal,
+        params,
+        result,
+        Some(block),
     ))
 }

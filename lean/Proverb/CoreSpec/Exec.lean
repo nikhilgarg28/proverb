@@ -897,7 +897,7 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   let S2 ← jumpArgs K O S σ as sig.params
   need (noLinear K S2) (err "core.check.return" "a linear permission is left in L at a jump")
   let d ← differing sig.listed S sig.base
-  let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
+  let moved := (S.locals.filter fun e => e.2.content.movedOut).map Prod.fst
   let partly := (S.locals.filter fun e => d.contains e.1 && e.2.content.partlyMoved).map
     fun e => (e.1, e.2.content)
   need (d.all fun x => mergeable O sig.base x || moved.contains x || (partly.lookup x).isSome)

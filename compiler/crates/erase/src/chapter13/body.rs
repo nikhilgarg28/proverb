@@ -73,6 +73,20 @@ struct Fx<'a, 'p> {
     /// The member tables the function refers to: a static past the
     /// program's own, `Root::Static(statics + k)`, is the `k`th.
     tables: Vec<(super::Table, Ty)>,
+    /// The trait values open where the statement being lowered is, the
+    /// innermost last (`core.any.open`).
+    opens: Vec<OpenAt>,
+    /// How many trait values were open where each label was made.
+    label_opens: FxMap<String, usize>,
+}
+
+/// A trait value open in the body being lowered: the place opened, the
+/// names its type binders are opened as, and the slot stack's top when it
+/// was opened, which leaving it restores.
+struct OpenAt {
+    place: c::Place,
+    names: Vec<String>,
+    mark: LocalId,
 }
 
 fn tuple_index(f: &str) -> Result<usize> {
@@ -152,7 +166,7 @@ impl Fx<'_, '_> {
 
     fn place(&mut self, p: &c::Place) -> Result<PlaceL> {
         Ok(match p {
-            c::Place::AnyPayload { .. } => return Err(unsupported("a trait value")),
+            c::Place::AnyPayload { p: q } => return self.any_payload(q),
             c::Place::Loc { x } => match self.names.get(x) {
                 Some(Bind::Place(path, t)) => PlaceL::Whole(path.clone(), t.clone()),
                 Some(Bind::Split(parts, t)) => PlaceL::Split(parts.clone(), t.clone()),
@@ -1153,6 +1167,16 @@ impl Fx<'_, '_> {
     fn assign(&mut self, p: &c::Place, r: &c::RVal, out: &mut Vec<StmtId>) -> Result<()> {
         let start = self.stmts.len();
         let dest = self.place(p)?;
+        if let c::RVal::AnyMk { witnesses, o, .. } = r {
+            let PlaceL::Whole(path, t) = dest else {
+                return Err(unsupported(
+                    "a trait value built into a place that is not whole",
+                ));
+            };
+            self.assign_any(path, &t, witnesses, o)?;
+            self.flush(start, out);
+            return Ok(());
+        }
         if let PlaceL::Dyn(l, t) = &dest {
             return self.assign_dyn(*l, &t.clone(), r, start, out);
         }
@@ -1272,7 +1296,12 @@ impl Fx<'_, '_> {
                     self.assign(p, r, out)?;
                     rest
                 }
-                c::Stmt::OpenAny { .. } => return Err(unsupported("a trait value")),
+                c::Stmt::OpenAny {
+                    p, ty, types, body, ..
+                } => {
+                    self.open_any(p, ty, types, body, start, out)?;
+                    return Ok(None);
+                }
                 // a step: nothing at run time
                 c::Stmt::AnyHold { rest, .. }
                 | c::Stmt::LetE { rest, .. }
@@ -1355,13 +1384,13 @@ impl Fx<'_, '_> {
                     return Ok(None);
                 }
                 c::Stmt::Jump { j: l, .. } | c::Stmt::Break { l, .. } => {
-                    let label = self.find_label(l)?;
+                    let label = self.find_label(l, out)?;
                     let id = self.emit(Stmt::Break(label));
                     out.push(id);
                     return Ok(None);
                 }
                 c::Stmt::Continue { l, .. } => {
-                    let label = self.find_label(l)?;
+                    let label = self.find_label(l, out)?;
                     let id = self.emit(Stmt::Continue(label));
                     out.push(id);
                     return Ok(None);
@@ -1398,14 +1427,25 @@ impl Fx<'_, '_> {
         let id = self.next_label;
         self.next_label += 1;
         self.labels.insert(name.to_string(), id);
+        self.label_opens.insert(name.to_string(), self.opens.len());
         id
     }
 
-    fn find_label(&self, name: &str) -> Result<usize> {
-        self.labels
+    /// The IR label of a label, and before a jump to it the release of the
+    /// slots made in each trait value open here and not where the label was
+    /// made: back to the mark of the outermost such open.
+    fn find_label(&mut self, name: &str, out: &mut Vec<StmtId>) -> Result<usize> {
+        let l = self
+            .labels
             .get(name)
             .copied()
-            .ok_or_else(|| unsupported("a jump to a label not in scope"))
+            .ok_or_else(|| unsupported("a jump to a label not in scope"))?;
+        let depth = self.label_opens.get(name).copied().unwrap_or(0);
+        if let Some(o) = self.opens.get(depth) {
+            let id = self.emit(Stmt::SlotRelease(Operand::Read(Place::local(o.mark))));
+            out.push(id);
+        }
+        Ok(l)
     }
 
     /// `hold x = M p`: `x` names `p`, with each index fixed at the hold.
@@ -1772,6 +1812,8 @@ impl<'a, 'p> Fx<'a, 'p> {
             next_label: 0,
             shared: None,
             tables: vec![],
+            opens: vec![],
+            label_opens: FxMap::default(),
         }
     }
 
@@ -1880,8 +1922,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         fx.param(x, *mode, t, &mut params)?;
     }
     let result_rt = result_rty(cx, &closed.ret)?;
-    let result = fx.type_id(result_rt);
+    let result = fx.type_id(result_rt.clone());
     let body = match cx.bodies.get(inst.name.as_str()) {
+        Some(b) if has_open(b) => Some(fx.opening_block(b, result_rt)?),
         Some(b) => Some(fx.block(b)?),
         None => None,
     };
@@ -1893,12 +1936,50 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     Ok(fx.finish(instance_name(inst), linkage, params, result, body))
 }
 
+/// Whether a body opens a trait value.
+fn has_open(s: &c::Stmt) -> bool {
+    let mut s = s;
+    loop {
+        s = match s {
+            c::Stmt::OpenAny { .. } => return true,
+            c::Stmt::Var { rest, .. }
+            | c::Stmt::Assign { rest, .. }
+            | c::Stmt::LetE { rest, .. }
+            | c::Stmt::Take { rest, .. }
+            | c::Stmt::Put { rest, .. }
+            | c::Stmt::Unpack { rest, .. }
+            | c::Stmt::Destruct { rest, .. }
+            | c::Stmt::Pack { rest, .. }
+            | c::Stmt::Select { rest, .. }
+            | c::Stmt::EndE { rest, .. }
+            | c::Stmt::Clear { rest, .. }
+            | c::Stmt::Hold { rest, .. }
+            | c::Stmt::HoldCall { rest, .. }
+            | c::Stmt::Release { rest, .. }
+            | c::Stmt::Enter { rest, .. }
+            | c::Stmt::AnyHold { rest, .. } => rest,
+            c::Stmt::Case { arms, .. } => return arms.iter().any(|(_, (_, a))| has_open(a)),
+            c::Stmt::CasePlace { arms, .. } => return arms.iter().any(|(_, a)| has_open(a)),
+            c::Stmt::Join { body, rest, .. } | c::Stmt::Loop { body, rest, .. } => {
+                if has_open(body) {
+                    return true;
+                }
+                rest
+            }
+            _ => return false,
+        };
+    }
+}
+
 /// The drop glue of a concrete type: `fn(x: &mut T)`, its body
 /// [`Fx::glue_body`] followed by a return.
 fn lower_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let [t] = inst.types.as_slice() else {
         return Err(unsupported("drop glue of other than one type"));
     };
+    if let Ty::Any { binders, body, .. } = t {
+        return shared::lower_any_glue(cx, inst, binders, body);
+    }
     let mut fx = Fx::new(cx, vec![]);
     let rt = fx.rty(t)?;
     let x = fx.new_local("x", rt);
