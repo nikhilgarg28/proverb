@@ -185,7 +185,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let parts: Vec<Node<'r>> = n.children().filter(|c| !c.is_token()).collect();
         match word {
             Some(K::For) => {
-                let head = parts.iter().copied().find(|c| !is_pattern_kind(c.kind()) && c.kind() != K::Block);
+                let head = parts
+                    .iter()
+                    .copied()
+                    .find(|c| !is_pattern_kind(c.kind()) && c.kind() != K::Block);
                 let elem = head.and_then(|h| self.in_macro_code(|cx| cx.for_item(h)));
                 let before: Vec<u32> = self.locals.keys().copied().collect();
                 for p in parts.iter().copied().filter(|c| is_pattern_kind(c.kind())) {
@@ -198,7 +201,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.own_variables(&before);
                 if let Some(body) = parts.iter().copied().rfind(|c| c.kind() == K::Block) {
                     let unit = self.unit();
-                    self.check(body, Some(&Exp { ty: unit, why: None }));
+                    self.check(
+                        body,
+                        Some(&Exp {
+                            ty: unit,
+                            why: None,
+                        }),
+                    );
                 }
                 self.statement_only(n, exp, "`$for` places its body once for each element")
             }
@@ -214,9 +223,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     None => {
                         if let Some(t) = then {
                             let unit = self.unit();
-                            self.check(t, Some(&Exp { ty: unit, why: None }));
+                            self.check(
+                                t,
+                                Some(&Exp {
+                                    ty: unit,
+                                    why: None,
+                                }),
+                            );
                         }
-                        self.statement_only(n, exp, "`$if` without `else` places nothing when its condition is false")
+                        self.statement_only(
+                            n,
+                            exp,
+                            "`$if` without `else` places nothing when its condition is false",
+                        )
                     }
                     Some(e) => {
                         let Some(t) = then else {
@@ -270,7 +289,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Checks macro code inside a template: a filler's header.
     fn in_macro_code<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let was = self.template.as_mut().map(|cx| std::mem::replace(&mut cx.in_splice, true));
+        let was = self
+            .template
+            .as_mut()
+            .map(|cx| std::mem::replace(&mut cx.in_splice, true));
         let loops = std::mem::take(&mut self.loops);
         let out = f(self);
         self.loops = loops;
@@ -282,7 +304,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The variables declared since `before` are the macro's code's.
     fn own_variables(&mut self, before: &[u32]) {
-        let new: Vec<u32> = self.locals.keys().copied().filter(|d| !before.contains(d)).collect();
+        let new: Vec<u32> = self
+            .locals
+            .keys()
+            .copied()
+            .filter(|d| !before.contains(d))
+            .collect();
         if let Some(cx) = &mut self.template {
             cx.outer.extend(new);
         }

@@ -79,6 +79,9 @@ struct Copy<'m> {
     arguments: HashMap<u32, Expr>,
     /// how many times each argument has been placed
     placed: HashMap<u32, u32>,
+    /// what the macro's code chose for each filler of the template or
+    /// filler body being copied, by its part
+    fills: HashMap<u32, Filled>,
     /// the macro's type parameters, each with the use's type argument
     types: HashMap<String, TyId>,
     /// what meets each bound of the macro at the use: the parameter's
@@ -100,6 +103,7 @@ impl Copy<'_> {
             rebind: false,
             arguments: HashMap::new(),
             placed: HashMap::new(),
+            fills: HashMap::new(),
             types: HashMap::new(),
             impls: Vec::new(),
             node: None,
@@ -843,6 +847,12 @@ impl<'f> Placer<'f, '_> {
                 }
             }
             K::Abort => K::Abort,
+            K::Fill { part, bodies } => {
+                let Some(filled) = c.fills.get(part).cloned() else {
+                    return self.refuse("a filler the macro's code did not fill");
+                };
+                return self.fill(c, e, filled, bodies);
+            }
             K::LogicOp { op, args } => K::LogicOp {
                 op: *op,
                 args: self.exprs(c, args)?,
@@ -966,6 +976,9 @@ impl<'f> Placer<'f, '_> {
                 self.expr(&mut own, argument)
             }
             Made::Lit(_) => self.refuse("a macro that yields a value where code is expected"),
+            Made::Body { .. } | Made::Seq(_) => {
+                self.refuse("a macro that yields what a filler places where code is expected")
+            }
             Made::Template { template, parts } => {
                 let Some(t) =
                     u.m.templates
@@ -975,17 +988,120 @@ impl<'f> Placer<'f, '_> {
                     return self.refuse("a macro that yields a template it does not have");
                 };
                 self.parts += 1;
-                let mut placed = Vec::with_capacity(parts.len());
-                for part in parts {
-                    placed.push(match part {
-                        Made::Lit(l) => Part::Lit(l.clone()),
-                        other => Part::Code(Box::new(self.made(u, other, times)?)),
-                    });
-                }
+                let placed = self.parts(u, parts, times)?;
                 self.parts -= 1;
                 self.place(t, u, placed)
             }
         }
+    }
+
+    /// What each part of a template or filler body places, its code in
+    /// the user's tables.
+    fn parts(&mut self, u: &Use<'f>, parts: &[Made], times: &mut [u32]) -> R<Vec<Part>> {
+        let mut placed = Vec::with_capacity(parts.len());
+        for part in parts {
+            placed.push(match part {
+                Made::Lit(l) => Part::Lit(l.clone()),
+                Made::Body { .. } | Made::Seq(_) => Part::Fill(self.filled(u, part, times)?),
+                other => Part::Code(Box::new(self.made(u, other, times)?)),
+            });
+        }
+        Ok(placed)
+    }
+
+    /// What the macro's code chose for a filler, with the parts of each
+    /// body it chose.
+    fn filled(&mut self, u: &Use<'f>, made: &Made, times: &mut [u32]) -> R<Filled> {
+        match made {
+            Made::Seq(items) => Ok(Filled::Seq(
+                items
+                    .iter()
+                    .map(|m| self.filled(u, m, times))
+                    .collect::<R<_>>()?,
+            )),
+            Made::Body { body, parts } => Ok(Filled::Body {
+                path: body.clone(),
+                parts: self.parts(u, parts, times)?,
+            }),
+            _ => self.refuse("a filler that places code that is not one of its bodies"),
+        }
+    }
+
+    /// A filler of the template being copied, as the bodies chosen for it
+    /// (`macro.template.fill`): a body is its code with what its parts
+    /// place, and each copy of it binds locals of its own; a sequence is
+    /// one statement for each.
+    fn fill(&mut self, c: &mut Copy<'_>, e: &Expr, filled: Filled, bodies: &[FillBody]) -> R<Expr> {
+        match filled {
+            Filled::Seq(items) => {
+                let mut stmts = Vec::with_capacity(items.len());
+                for item in items {
+                    stmts.push(Stmt::Expr(self.fill(c, e, item, bodies)?));
+                }
+                let node = self.node(c, e.node);
+                let ty = self.ty(c, e.ty)?;
+                Ok(Expr {
+                    node,
+                    ty,
+                    role: e.role,
+                    kind: ExprKind::Block(Block {
+                        node,
+                        ty,
+                        stmts,
+                        tail: None,
+                    }),
+                })
+            }
+            Filled::Body { path, parts } => {
+                let Some(body) = bodies.iter().find(|b| b.path == path) else {
+                    return self.refuse("a filler given a body it does not have");
+                };
+                if body.params.len() + body.fills as usize != parts.len() {
+                    return self.refuse("a filler body given a different number of parts");
+                }
+                // the locals the body binds are its own in each copy; the
+                // ones it names from around it are already mapped
+                let locals = c.locals.clone();
+                let outer = self.bind_parts(c, &body.params, parts)?;
+                let code = self.expr(c, &body.code);
+                c.locals = locals;
+                c.fills = outer;
+                code
+            }
+        }
+    }
+
+    /// Give each parameter its part and each filler after them its own,
+    /// for the code to be copied next; returns the fillers' parts before.
+    fn bind_parts(
+        &mut self,
+        c: &mut Copy<'_>,
+        params: &[Param],
+        parts: Vec<Part>,
+    ) -> R<HashMap<u32, Filled>> {
+        let mut fills = HashMap::new();
+        for (i, part) in parts.into_iter().enumerate() {
+            let code = match (params.get(i), part) {
+                (None, Part::Fill(f)) => {
+                    fills.insert(i as u32, f);
+                    continue;
+                }
+                (Some(_), Part::Code(code)) => *code,
+                // a value is placed as its literal, of the type the
+                // template has there
+                (Some(p), Part::Lit(l)) => Expr {
+                    node: self.at,
+                    ty: self.ty(c, p.ty)?,
+                    role: Role::Runtime,
+                    kind: ExprKind::Lit(l),
+                },
+                _ => return self.refuse("a part that does not fit where it is placed"),
+            };
+            let local = params[i].local.0;
+            c.arguments.insert(local, code);
+            c.placed.remove(&local);
+        }
+        Ok(std::mem::replace(&mut c.fills, fills))
     }
 
     /// The template `m` in place of a use of its macro, with what each of
@@ -1009,7 +1125,8 @@ impl<'f> Placer<'f, '_> {
         if !f.needs.is_empty() || !f.gives.is_empty() || !u.needs.is_empty() {
             return self.refuse("a macro with `needs` or `gives`");
         }
-        if f.params.len() != parts.len() || f.type_params.len() != callee.types.len() {
+        let fills = u.m.parts_of(&name).map_or(0, |(_, _, fills)| fills) as usize;
+        if f.params.len() + fills != parts.len() || f.type_params.len() != callee.types.len() {
             return self.refuse("a use with a different number of arguments");
         }
         let bounds: Vec<(String, TraitRef)> = f
@@ -1037,20 +1154,7 @@ impl<'f> Placer<'f, '_> {
                 .collect(),
             ..Copy::own()
         };
-        for (p, part) in f.params.iter().zip(parts) {
-            let code = match part {
-                Part::Code(code) => *code,
-                // a value is placed as its literal, of the type the
-                // template has there
-                Part::Lit(l) => Expr {
-                    node,
-                    ty: self.ty(&mut c, p.ty)?,
-                    role: Role::Runtime,
-                    kind: ExprKind::Lit(l),
-                },
-            };
-            c.arguments.insert(p.local.0, code);
-        }
+        self.bind_parts(&mut c, &f.params, parts)?;
         if self.open.is_empty() && self.parts == 0 {
             // the code of a use inside a template has the node of the
             // outermost use, so that one is the use a report names
@@ -1090,7 +1194,17 @@ struct Use<'f> {
 }
 
 /// What a splice of a template places.
+#[derive(Clone)]
 enum Part {
     Code(Box<Expr>),
     Lit(Lit),
+    Fill(Filled),
+}
+
+/// What the macro's code chose for a filler: a body with the parts it
+/// places, or several one after another.
+#[derive(Clone)]
+enum Filled {
+    Seq(Vec<Filled>),
+    Body { path: String, parts: Vec<Part> },
 }

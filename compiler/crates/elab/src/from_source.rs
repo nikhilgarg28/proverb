@@ -234,29 +234,35 @@ fn constant(lit: &t::Lit, ty: &t::Ty) -> Result<Value, String> {
 fn made(m: &t::Macro, v: Value) -> Result<t::Made, String> {
     match v {
         Value::Argument(i) => Ok(t::Made::Argument(i)),
+        // a filler that places nothing, and one that repeats its body
+        Value::Template(name, parts) if name == t::Macro::nothing_path(&m.path) => parts
+            .into_iter()
+            .map(|p| made(m, p))
+            .collect::<Result<_, _>>()
+            .map(t::Made::Seq),
         Value::Template(name, parts) => {
-            let Some(template) = m.templates.iter().find(|d| d.path_of(d.path) == name) else {
+            let Some((template, params, fills)) = m.parts_of(&name) else {
                 return Err(format!(
                     "the code of `{}` yields a template of another macro",
                     m.path
                 ));
             };
-            let t::DeclKind::Fn(f) = &template.kind else {
-                return Err("a template that is not code".into());
-            };
-            if f.params.len() != parts.len() {
+            if params.len() + fills as usize != parts.len() {
                 return Err("a template built with a different number of parts".into());
             }
             let parts = parts
                 .into_iter()
-                .zip(&f.params)
-                .map(|(part, p)| {
-                    Ok(match (part, signed(template.ty(p.ty))) {
-                        (Value::Int(v), Some(true)) => {
+                .enumerate()
+                .map(|(i, part)| {
+                    let signed = params.get(i).map(|p| signed(template.ty(p.ty)));
+                    Ok(match (part, signed) {
+                        (Value::Int(v), Some(Some(true))) => {
                             t::Made::Lit(t::Lit::Int((v as i128).to_string()))
                         }
-                        (Value::Int(v), Some(false)) => t::Made::Lit(t::Lit::Int(v.to_string())),
-                        (Value::Int(_), None) => {
+                        (Value::Int(v), Some(Some(false))) => {
+                            t::Made::Lit(t::Lit::Int(v.to_string()))
+                        }
+                        (Value::Int(_), _) => {
                             return Err("an integer placed where the template has none".to_string());
                         }
                         (Value::Bool(b), _) => t::Made::Lit(t::Lit::Bool(b)),
@@ -265,6 +271,9 @@ fn made(m: &t::Macro, v: Value) -> Result<t::Made, String> {
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
+            if m.bodies.iter().any(|b| b.path == name) {
+                return Ok(t::Made::Body { body: name, parts });
+            }
             Ok(t::Made::Template {
                 template: name,
                 parts,
@@ -291,6 +300,13 @@ fn load_macro_code(
     let Some(library) = library else {
         return Err("a macro that runs code of its own, where nothing can run it".into());
     };
+    if let Some(why) = macros
+        .values()
+        .filter_map(|m| m.as_ref().ok())
+        .find_map(|m| m.unrunnable.clone())
+    {
+        return Err(format!("the code of a macro: {why}"));
+    }
     let roots: Vec<t::TypedDecl> = macros
         .values()
         .filter_map(|m| m.as_ref().ok())
@@ -442,6 +458,9 @@ fn own_trees(
                 ));
             }
             load(&mut *code, &mut unproved)?;
+            if let Some(why) = &m.unrunnable {
+                return Err(format!("a use of `{}`, a macro with {why}", m.path));
+            }
             let Some(t::DeclKind::Fn(f)) = m.run.first().map(|d| &d.kind) else {
                 return Err(format!("`{}` has no code to run", m.path));
             };

@@ -1,0 +1,43 @@
+//~ exit 43
+// Fillers in templates (RFC 0016, `macro.template.fill`): the header of
+// `$if` and `$match` is the macro's code, and runs; the bodies it chooses
+// are placed. `bump` places a statement or nothing, `choose` one arm,
+// `tier` a branch of `$if .. else $if .. else`.
+use std::macros::Expr;
+
+macro fn bump(a: Expr<u32>, on: bool) -> Expr<u32> {
+    `{ let mut v = $a; $if on { v = 40u32; } v }`
+}
+
+macro fn choose(a: Expr<u32>, k: u32) -> Expr<u32> {
+    `$match k { 0u32 => $a, 1u32 => 5u32, _ => 7u32 }`
+}
+
+macro fn tier(a: Expr<u32>, n: u32) -> Expr<u32> {
+    `$if n == 0u32 { $a } else $if n == 1u32 { 1u32 } else { 2u32 }`
+}
+
+fn main() -> u32 {
+    if bump!(1u32, true) != 40u32 {
+        return 1u32;
+    }
+    if bump!(2u32, false) != 2u32 {
+        return 2u32;
+    }
+    if choose!(3u32, 0u32) != 3u32 {
+        return 3u32;
+    }
+    if choose!(3u32, 9u32) != 7u32 {
+        return 4u32;
+    }
+    if tier!(4u32, 1u32) != 1u32 {
+        return 5u32;
+    }
+    if tier!(4u32, 0u32) != 4u32 {
+        return 6u32;
+    }
+    if tier!(4u32, 8u32) != 2u32 {
+        return 7u32;
+    }
+    43u32
+}

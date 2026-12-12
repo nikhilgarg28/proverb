@@ -413,10 +413,17 @@ enum Form {
         path: String,
         /// the macro's templates, by node, in the order written
         templates: Vec<u32>,
+        /// each body of a filler, by node, with its path: in the macro's
+        /// code it is a call of the function that stands for it
+        bodies: HashMap<u32, String>,
     },
     /// One template, as code: each of its splices, by node, is a
-    /// parameter that stands for what the splice places.
-    Template { holes: HashMap<u32, t::LocalId> },
+    /// parameter that stands for what the splice places, and each of its
+    /// fillers, by node, is its part and the paths of its bodies.
+    Template {
+        holes: HashMap<u32, t::LocalId>,
+        fills: HashMap<u32, (u32, Vec<String>)>,
+    },
 }
 
 fn mode(m: Mode) -> t::Mode {
@@ -2236,22 +2243,39 @@ impl<'a> Emit<'a> {
     /// stands for it, with the value each of its splices places
     /// (`macro.template`).
     fn template_made(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let Form::Run { path, templates } = &self.form else {
+        let Form::Run {
+            path, templates, ..
+        } = &self.form
+        else {
             return unsupported(n, "a template inside the code of a template");
         };
         let Some(k) = templates.iter().position(|t| *t == n.index()) else {
             return unsupported(n, "a template this stage did not number");
         };
         let item = t::Macro::template_path(path, k);
+        let Some(code) = first_code(n) else {
+            return unsupported(n, "an empty template");
+        };
+        let ty = self.expr_ty(n)?;
+        self.made_call(n, item, code, ty)
+    }
+
+    /// A call of the function that stands, in the macro's code, for the
+    /// template or filler body `code`: its arguments are what each of its
+    /// own splices places, and then what each of its own fillers does.
+    fn made_call(&mut self, n: Node<'a>, item: String, code: Node<'a>, ty: t::TyId) -> R<t::Expr> {
         let item = self.path(item);
-        let args = direct_splices(n)
+        let (splices, fills) = own_parts(code);
+        let mut args = splices
             .into_iter()
             .map(|s| match first_code(s) {
                 Some(code) => self.value(code),
                 None => unsupported(s, "an empty splice"),
             })
             .collect::<R<Vec<_>>>()?;
-        let ty = self.expr_ty(n)?;
+        for fill in fills {
+            args.push(self.fill_made(fill)?);
+        }
         Ok(self.node_expr(
             n,
             ty,
@@ -2268,11 +2292,185 @@ impl<'a> Emit<'a> {
         ))
     }
 
+    /// Each splice that is `piece`'s own, a parameter of the code it is
+    /// in that stands for what it places.
+    fn holes(&mut self, piece: Node<'a>, holes: &mut HashMap<u32, t::LocalId>) -> R<Vec<t::Param>> {
+        own_parts(piece)
+            .0
+            .into_iter()
+            .map(|splice| {
+                let ty = self.expr_ty(splice)?;
+                let name = first_code(splice)
+                    .map_or("", |c| c.text(self.text))
+                    .to_string();
+                let local = self.declare(splice, &name, ty, false);
+                holes.insert(splice.index(), local);
+                Ok(t::Param {
+                    local,
+                    mode: t::Mode::Val,
+                    ty,
+                })
+            })
+            .collect()
+    }
+
+    /// The parameters of the function that stands, in the macro's code,
+    /// for the template or filler body `piece`: what each of its own
+    /// splices places, then the code each of its own fillers makes.
+    fn made_params(&mut self, piece: Node<'a>) -> R<Vec<t::Param>> {
+        let (splices, fills) = own_parts(piece);
+        let mut params = Vec::new();
+        for splice in splices {
+            let Some(code) = first_code(splice) else {
+                return unsupported(splice, "an empty splice");
+            };
+            let ty = self.expr_ty(code)?;
+            let local = self.declare(splice, "placed", ty, false);
+            params.push(t::Param {
+                local,
+                mode: t::Mode::Val,
+                ty,
+            });
+        }
+        for fill in fills {
+            let inner = self.expr_ty(fill)?;
+            let ty = self.code_ty(fill, inner)?;
+            let local = self.declare(fill, "filled", ty, false);
+            params.push(t::Param {
+                local,
+                mode: t::Mode::Val,
+                ty,
+            });
+        }
+        Ok(params)
+    }
+
+    /// `Expr<inner>`, the type of code.
+    fn code_ty(&mut self, at: Node<'_>, inner: t::TyId) -> R<t::TyId> {
+        let Some(expr) = self.resolved.world.lang_item("macros.expr") else {
+            return unsupported(at, "code with no `Expr` type in the library");
+        };
+        let path = self.path(item_path(self.resolved, expr));
+        Ok(self.intern(t::Ty::Adt {
+            path,
+            args: vec![inner],
+            indices: Vec::new(),
+        }))
+    }
+
+    /// A filler in the macro's own code (`macro.template.fill`): its
+    /// header runs, and it makes the code of the bodies it chooses.
+    fn fill_made(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let inner = self.expr_ty(n)?;
+        let ty = self.code_ty(n, inner)?;
+        let parts: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).collect();
+        let kind = match n.children().nth(1).map(|w| w.kind()) {
+            Some(K::For) => {
+                return unsupported(
+                    n,
+                    "`$for` in code that runs, since `for` loops are not lowered yet",
+                );
+            }
+            Some(K::If) => {
+                let [cond, then, rest @ ..] = parts.as_slice() else {
+                    return unsupported(n, "a `$if` with a missing part");
+                };
+                if cond.kind() == K::LetExpr {
+                    return unsupported(*cond, "`$if let`");
+                }
+                let cond = self.value(*cond)?;
+                let then = self.value(*then)?;
+                let els = match rest.first() {
+                    Some(e) => self.value(*e)?,
+                    // nothing is placed
+                    None => {
+                        let item = t::Macro::nothing_path(&self.run_path());
+                        let item = self.path(item);
+                        self.node_expr(
+                            n,
+                            ty,
+                            t::ExprKind::Call {
+                                callee: t::Callee {
+                                    item,
+                                    types: Vec::new(),
+                                    logical: Vec::new(),
+                                    impls: Vec::new(),
+                                },
+                                args: Vec::new(),
+                                needs: Vec::new(),
+                            },
+                        )
+                    }
+                };
+                t::ExprKind::If {
+                    cond: Box::new(cond),
+                    then: t::Block {
+                        node: t::NodeId(then.node.0),
+                        ty,
+                        stmts: Vec::new(),
+                        tail: Some(Box::new(then)),
+                    },
+                    els: Some(Box::new(els)),
+                    name: None,
+                }
+            }
+            // each arm's body is the code it makes
+            _ => self.match_expr(n)?,
+        };
+        Ok(self.node_expr(n, ty, kind))
+    }
+
+    fn run_path(&self) -> String {
+        match &self.form {
+            Form::Run { path, .. } => path.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// A filler in the code of a template: what the macro's code chose
+    /// for it is a part, and each of its bodies is code whose splices are
+    /// parameters as a template's are.
+    fn fill_code(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let (part, paths, holes) = match &self.form {
+            Form::Template { holes, fills } => match fills.get(&n.index()) {
+                Some((part, paths)) => (*part, paths.clone(), holes.clone()),
+                None => return unsupported(n, "a filler this stage did not number"),
+            },
+            Form::Run { .. } => return self.fill_made(n),
+            Form::Plain => return unsupported(n, "a filler outside a template"),
+        };
+        let mut bodies = Vec::new();
+        for (body, path) in fill_bodies(n).into_iter().zip(paths) {
+            let (splices, fills) = own_parts(body);
+            let params = splices
+                .iter()
+                .map(|s| {
+                    let Some(&local) = holes.get(&s.index()) else {
+                        return unsupported(*s, "a splice this stage did not number");
+                    };
+                    Ok(t::Param {
+                        local,
+                        mode: t::Mode::Val,
+                        ty: self.locals[local.0 as usize].ty,
+                    })
+                })
+                .collect::<R<Vec<_>>>()?;
+            bodies.push(t::FillBody {
+                path,
+                params,
+                fills: fills.len() as u32,
+                code: self.value(body)?,
+            });
+        }
+        let ty = self.expr_ty(n)?;
+        Ok(self.node_expr(n, ty, t::ExprKind::Fill { part, bodies }))
+    }
+
     /// A splice in the code of a template: a read of the parameter that
     /// stands for what it places (`macro.template.splice`).
     fn splice_read(&mut self, n: Node<'a>) -> R<t::Expr> {
         let hole = match &self.form {
-            Form::Template { holes } => holes.get(&n.index()).copied(),
+            Form::Template { holes, .. } => holes.get(&n.index()).copied(),
             _ => None,
         };
         let Some(hole) = hole else {
@@ -2321,9 +2519,19 @@ impl<'a> Emit<'a> {
     }
 
     fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if let Form::Run { bodies, .. } = &self.form
+            && let Some(path) = bodies.get(&n.index())
+        {
+            // a filler's body, in the macro's code, is the code it makes
+            let path = path.clone();
+            let inner = self.expr_ty(n)?;
+            let ty = self.code_ty(n, inner)?;
+            return self.made_call(n, path, n, ty);
+        }
         match n.kind() {
             K::TemplateExpr => return self.template_made(n),
             K::Splice => return self.splice_read(n),
+            K::Fill => return self.fill_code(n),
             _ => {}
         }
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
@@ -4695,6 +4903,78 @@ fn direct_splices<'a>(n: Node<'a>) -> Vec<Node<'a>> {
     out
 }
 
+/// The splices and fillers of a piece of template code that are its own:
+/// not those in the body of one of its fillers, nor in a template inside
+/// one of its splices.
+fn own_parts<'a>(code: Node<'a>) -> (Vec<Node<'a>>, Vec<Node<'a>>) {
+    fn walk<'a>(n: Node<'a>, splices: &mut Vec<Node<'a>>, fills: &mut Vec<Node<'a>>) {
+        for c in n.children().filter(|c| !c.is_token()) {
+            match c.kind() {
+                K::Splice => splices.push(c),
+                K::Fill => fills.push(c),
+                _ => walk(c, splices, fills),
+            }
+        }
+    }
+    let (mut splices, mut fills) = (Vec::new(), Vec::new());
+    match code.kind() {
+        K::Splice => splices.push(code),
+        K::Fill => fills.push(code),
+        _ => walk(code, &mut splices, &mut fills),
+    }
+    (splices, fills)
+}
+
+/// The bodies of a filler, in the order written: the body of `$for`, the
+/// branches of `$if` (an `else $if` is one), the arms' bodies of `$match`.
+fn fill_bodies<'a>(n: Node<'a>) -> Vec<Node<'a>> {
+    let parts: Vec<Node<'a>> = n.children().filter(|c| !c.is_token()).collect();
+    match n.children().nth(1).map(|w| w.kind()) {
+        Some(K::For) => parts
+            .into_iter()
+            .rfind(|c| c.kind() == K::Block)
+            .into_iter()
+            .collect(),
+        Some(K::If) => parts.into_iter().skip(1).collect(),
+        _ => n
+            .children()
+            .filter(|c| c.kind() == K::MatchArm)
+            .filter_map(|arm| {
+                arm.children()
+                    .filter(|c| !c.is_token() && !is_pattern(c.kind()))
+                    .last()
+            })
+            .collect(),
+    }
+}
+
+/// Each filler of the template at `path` whose code is `code`, in the
+/// order numbered: its node, its part in the code it is in, and each of
+/// its bodies with its path.
+type Fills<'a> = Vec<(Node<'a>, u32, Vec<(Node<'a>, String)>)>;
+
+fn fills_of<'a>(path: &str, code: Node<'a>) -> Fills<'a> {
+    fn visit<'a>(path: &str, code: Node<'a>, out: &mut Fills<'a>) {
+        let (splices, fills) = own_parts(code);
+        for (i, fill) in fills.into_iter().enumerate() {
+            let j = out.len();
+            let bodies: Vec<(Node<'a>, String)> = fill_bodies(fill)
+                .into_iter()
+                .enumerate()
+                .map(|(b, body)| (body, t::Macro::body_path(path, j, b)))
+                .collect();
+            out.push((fill, (splices.len() + i) as u32, bodies.clone()));
+            // a body that is a filler (`else $if`) has it as its own part
+            for (body, _) in bodies {
+                visit(path, body, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visit(path, code, &mut out);
+    out
+}
+
 /// The typed trees of one macro (`macro.fn`): each template as code, and
 /// either what the macro yields, when no code need run to know it, or its
 /// own code to run.
@@ -4711,29 +4991,45 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
     let mut nodes = Vec::new();
     templates_in(block, &mut nodes);
     let mut templates = Vec::new();
+    let mut fills = Vec::new();
+    let mut bodies = Vec::new();
     for (k, template) in nodes.iter().enumerate() {
         let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
         e.equalities = &f.equalities;
-        let own = e.path(t::Macro::template_path(&path, k));
+        let template_path = t::Macro::template_path(&path, k);
+        let own = e.path(template_path.clone());
         let (type_params, wheres) = e.type_params(decl, &f.generics, &f.bounds, true)?;
-        let mut params = Vec::new();
-        let mut holes = HashMap::new();
-        for splice in direct_splices(*template) {
-            let ty = e.expr_ty(splice)?;
-            let name = first_code(splice)
-                .map_or("", |c| c.text(e.text))
-                .to_string();
-            let local = e.declare(splice, &name, ty, false);
-            holes.insert(splice.index(), local);
-            params.push(t::Param {
-                local,
-                mode: t::Mode::Val,
-                ty,
-            });
-        }
-        e.form = Form::Template { holes };
         let Some(code) = first_code(*template) else {
             return unsupported(*template, "an empty template");
+        };
+        let fillers = fills_of(&template_path, code);
+        // each splice, the template's own and its fillers' bodies', is a
+        // parameter of the code it is in
+        let mut holes = HashMap::new();
+        let params = e.holes(code, &mut holes)?;
+        for (_, _, fill_bodies) in &fillers {
+            for (b, body_path) in fill_bodies {
+                let params = e.holes(*b, &mut holes)?;
+                bodies.push(t::BodyParts {
+                    path: body_path.clone(),
+                    template: k as u32,
+                    params,
+                    fills: own_parts(*b).1.len() as u32,
+                });
+            }
+        }
+        fills.push(own_parts(code).1.len() as u32);
+        e.form = Form::Template {
+            holes,
+            fills: fillers
+                .iter()
+                .map(|(n, part, bs)| {
+                    (
+                        n.index(),
+                        (*part, bs.iter().map(|(_, p)| p.clone()).collect()),
+                    )
+                })
+                .collect(),
         };
         let code = e.value(code)?;
         let ret = code.ty;
@@ -4771,7 +5067,8 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
     let fixed = match (stmts.as_slice(), nodes.as_slice()) {
         ([only], [template])
             if only.kind() == K::ExprStmt
-                && first_code(*only).is_some_and(|c| c.index() == template.index()) =>
+                && first_code(*only).is_some_and(|c| c.index() == template.index())
+                && fills.iter().all(|n| *n == 0) =>
         {
             let uses = &resolved.files[f.file.0 as usize].uses;
             direct_splices(*template)
@@ -4809,11 +5106,27 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
             .collect(),
         None => vec![true; f.params.len()],
     };
-    let mut run = Vec::new();
-    if fixed.is_none() {
+    // the macro's own code: where this stage cannot lower it, its
+    // templates are still placed as a run recorded elsewhere yields them,
+    // and a use that must run it says why it cannot
+    let lowered = || -> R<Vec<t::TypedDecl>> {
+        let mut run = Vec::new();
+
+        let fillers: Vec<(usize, Fills<'_>)> = nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(k, n)| {
+                first_code(*n).map(|code| (k, fills_of(&t::Macro::template_path(&path, k), code)))
+            })
+            .collect();
         let form = || Form::Run {
             path: path.clone(),
             templates: nodes.iter().map(|n| n.index()).collect(),
+            bodies: fillers
+                .iter()
+                .flat_map(|(_, fs)| fs.iter().flat_map(|(_, _, bs)| bs.iter()))
+                .map(|(b, p)| (b.index(), p.clone()))
+                .collect(),
         };
         let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
         e.form = form();
@@ -4826,47 +5139,83 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
             let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
             e.form = form();
             let own = e.path(t::Macro::template_path(&path, k));
-            let mut params = Vec::new();
-            for splice in direct_splices(*template) {
-                let Some(code) = first_code(splice) else {
-                    return unsupported(splice, "an empty splice");
-                };
-                let ty = e.expr_ty(code)?;
-                let local = e.declare(splice, "placed", ty, false);
-                params.push(t::Param {
-                    local,
-                    mode: t::Mode::Val,
-                    ty,
-                });
-            }
-            let ret = e.expr_ty(*template)?;
-            let kind = t::FnDecl {
-                type_params: Vec::new(),
-                wheres: Vec::new(),
-                generic: Vec::new(),
-                params,
-                needs: Vec::new(),
-                ret,
-                ret_mode: t::Mode::Val,
-                result: None,
-                result_parts: Vec::new(),
-                gives: Vec::new(),
-                decreases: None,
-                attrs: t::FnAttrs::default(),
-                unwritten: Vec::new(),
-                locals: std::mem::take(&mut e.locals),
-                body: None,
+            let Some(code) = first_code(*template) else {
+                return unsupported(*template, "an empty template");
             };
+            let params = e.made_params(code)?;
+            let ret = e.expr_ty(*template)?;
+            let kind = made_fn(params, ret, std::mem::take(&mut e.locals));
             run.push(e.finish(own, f.file, template.index(), t::DeclKind::Fn(kind)));
         }
-    }
+        // the function each filler body is, and the one that places
+        // nothing: none has a body, and what runs the code makes their
+        // results
+        for (_, fs) in &fillers {
+            for (_, _, bs) in fs {
+                for (b, body_path) in bs {
+                    let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+                    e.form = form();
+                    let own = e.path(body_path.clone());
+                    let params = e.made_params(*b)?;
+                    let inner = e.expr_ty(*b)?;
+                    let ret = e.code_ty(*b, inner)?;
+                    let locals = std::mem::take(&mut e.locals);
+                    let kind = t::DeclKind::Fn(made_fn(params, ret, locals));
+                    run.push(e.finish(own, f.file, b.index(), kind));
+                }
+            }
+        }
+        if fillers.iter().any(|(_, fs)| !fs.is_empty()) {
+            let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+            e.form = form();
+            let own = e.path(t::Macro::nothing_path(&path));
+            let unit = e.intern(t::Ty::Tuple(Vec::new()));
+            let ret = e.code_ty(decl, unit)?;
+            let kind = t::DeclKind::Fn(made_fn(Vec::new(), ret, Vec::new()));
+            run.push(e.finish(own, f.file, f.node, kind));
+        }
+        Ok(run)
+    };
+    let (run, unrunnable) = if fixed.is_some() {
+        (Vec::new(), None)
+    } else {
+        match lowered() {
+            Ok(run) => (run, None),
+            Err(why) => (Vec::new(), Some(why.what)),
+        }
+    };
     Ok(t::Macro {
         path,
         templates,
+        fills,
+        bodies,
         code,
         fixed,
         run,
+        unrunnable,
     })
+}
+
+/// A function with no body that stands, in a macro's code, for code it
+/// makes.
+fn made_fn(params: Vec<t::Param>, ret: t::TyId, locals: Vec<t::LocalDecl>) -> t::FnDecl {
+    t::FnDecl {
+        type_params: Vec::new(),
+        wheres: Vec::new(),
+        generic: Vec::new(),
+        params,
+        needs: Vec::new(),
+        ret,
+        ret_mode: t::Mode::Val,
+        result: None,
+        result_parts: Vec::new(),
+        gives: Vec::new(),
+        decreases: None,
+        attrs: t::FnAttrs::default(),
+        unwritten: Vec::new(),
+        locals,
+        body: None,
+    }
 }
 
 /// Each macro of every package, by its path.

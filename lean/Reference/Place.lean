@@ -121,6 +121,17 @@ def pathOf (j : Json) : String := text (field j "v")
 
 /-! ## Placement -/
 
+/-- What a splice or filler of a template places, its code in the user's
+terms: code, a value placed as its literal, or what the macro's code
+chose for a filler (`macro.template.fill`): several, one after another,
+or one body with what its own parts place. -/
+inductive Part where
+  | code (j : Json)
+  | lit (j : Json)
+  | seq (items : List Part)
+  | body (path : String) (parts : List Part)
+  deriving Inhabited
+
 /-- How one piece of code is copied. -/
 structure Copy where
   /-- the code is a macro's template, not the user's own -/
@@ -135,6 +146,9 @@ structure Copy where
   arguments : List (Nat × Json) := []
   /-- how many times each argument has been placed -/
   placed : List (Nat × Nat) := []
+  /-- what the macro's code chose for each filler of the template or
+  filler body being copied, by its part -/
+  fills : List (Nat × Part) := []
   /-- the macro's type parameters, each with the use's type argument -/
   types : List (String × Json) := []
   /-- what meets each bound of the macro at the use -/
@@ -147,6 +161,8 @@ structure Macro where
   /-- each template, by its path, as a function whose parameters stand
   for what its splices place, written out -/
   templates : List (String × Json)
+  /-- for each template, by its path, how many fillers are its own -/
+  fills : List (String × Nat) := []
   /-- for each parameter, whether it is code; the others take constant
   arguments -/
   code : Array Bool
@@ -197,6 +213,13 @@ partial def binders (j : Json) : List Nat :=
       | .arr xs => xs.toList.flatMap binders
       | .obj _ => (parts j).flatMap fun (_, v) => binders v
       | _ => []
+
+/-- The parameter `param` stands for `code` in the copy. -/
+def bindArgument (param : Json) (code : Json) : M Unit := do
+  let some l := idOf? param "LocalId" | return
+  modify fun s => { s with cur := { s.cur with
+    arguments := (l, code) :: s.cur.arguments
+    placed := s.cur.placed.filter (·.1 != l) } }
 
 mutual
 
@@ -259,6 +282,11 @@ partial def expr (env : Env) (j : Json) : M Json := do
           let times := (c.placed.lookup l).getD 0 + 1
           modify fun s => { s with cur := { s.cur with placed := (l, times) :: s.cur.placed } }
           return ← argumentCode env (times > 1) argument
+  | some "fill" =>
+    let kf := fieldsOf kind
+    let some part := (field kf "part").getNat?.toOption | throw "a filler with no part"
+    let some filled := c.fills.lookup part | throw "a filler the macro's code did not fill"
+    return ← fill env j filled (items (field kf "bodies"))
   | some "return" => if c.template then throw "`return` in the template of a macro"
   | some "try" => if c.template then throw "`?` in the template of a macro"
   | some "closure" => if c.template || c.again then throw "a closure in code a macro places"
@@ -332,18 +360,93 @@ partial def made (env : Env) (u : Use) (y : Json) : M Json := do
     argumentCode env (times > 1) argument
   | some "template" =>
     let f := fieldsOf y
-    let some t := u.m.templates.lookup (text (field f "template"))
+    let path := text (field f "template")
+    let some t := u.m.templates.lookup path
       | throw "a macro that yields a template it does not have"
-    let mut parts : Array (Json ⊕ Json) := #[]
-    for p in items (field f "parts") do
-      if variant? p "Made" == some "lit" then parts := parts.push (.inr (field p "v"))
-      else parts := parts.push (.inl (← made env u p))
-    place env t u parts
+    let parts ← partsOf env u (items (field f "parts"))
+    place env t ((u.m.fills.lookup path).getD 0) u parts
+  | some "body" | some "seq" =>
+    throw "a macro that yields what a filler places where code is expected"
   | _ => throw "a macro that yields a value where code is expected"
+
+/-- What each part of a template or filler body places. -/
+partial def partsOf (env : Env) (u : Use) (ps : Array Json) : M (List Part) :=
+  ps.toList.mapM fun p =>
+    match variant? p "Made" with
+    | some "lit" => pure (.lit (field p "v"))
+    | some "body" | some "seq" => filled env u p
+    | _ => return .code (← made env u p)
+
+/-- What the macro's code chose for a filler. -/
+partial def filled (env : Env) (u : Use) (y : Json) : M Part := do
+  match variant? y "Made" with
+  | some "seq" => return .seq (← (items (field y "v")).toList.mapM (filled env u))
+  | some "body" =>
+    let f := fieldsOf y
+    return .body (text (field f "body")) (← partsOf env u (items (field f "parts")))
+  | _ => throw "a filler that places code that is not one of its bodies"
+
+/-- Give each parameter its part, and each filler after them its own. -/
+partial def bindParts (env : Env) (params : Array Json) (parts : List Part) : M Unit := do
+  let mut fills := []
+  let mut i := 0
+  for part in parts do
+    match params[i]?, part with
+    | none, .seq _ | none, .body .. => fills := (i, part) :: fills
+    | some p, .code code => bindArgument (field (fieldsOf p) "local") code
+    | some p, .lit l =>
+      -- a value is placed as its literal, of the type the template has there
+      let ty ← walk env (field (fieldsOf p) "ty")
+      let node := (← get).cur.node.getD .null
+      bindArgument (field (fieldsOf p) "local") (Json.mkObj
+        [("s", "Expr"),
+         ("f", Json.mkObj
+           [("node", node), ("ty", ty),
+            ("role", Json.mkObj [("e", "Role"), ("c", "runtime")]),
+            ("kind", Json.mkObj [("e", "ExprKind"), ("c", "lit"), ("v", l)])])])
+    | _, _ => throw "a part that does not fit where it is placed"
+    i := i + 1
+  modify fun s => { s with cur := { s.cur with fills } }
+
+/-- A filler of the template being copied, as the bodies chosen for it: a
+body is its code with what its parts place, and each copy of it binds
+locals of its own; several are one statement each. -/
+partial def fill (env : Env) (e : Json) (chosen : Part) (bodies : Array Json) : M Json := do
+  match chosen with
+  | .seq items =>
+    let mut stmts := #[]
+    for item in items do
+      stmts := stmts.push (Json.mkObj [("e", "Stmt"), ("c", "expr"), ("v", ← fill env e item bodies)])
+    let f := fieldsOf e
+    let node ← walk env (field f "node")
+    let ty ← walk env (field f "ty")
+    let block := Json.mkObj
+      [("s", "Block"),
+       ("f", Json.mkObj [("node", node), ("ty", ty), ("stmts", Json.arr stmts), ("tail", .null)])]
+    return Json.mkObj
+      [("s", "Expr"),
+       ("f", Json.mkObj
+         [("node", node), ("ty", ty), ("role", field f "role"),
+          ("kind", Json.mkObj [("e", "ExprKind"), ("c", "block"), ("v", block)])])]
+  | .body path parts =>
+    let some body := bodies.find? (fun b => text (field (fieldsOf b) "path") == path)
+      | throw "a filler given a body it does not have"
+    let bf := fieldsOf body
+    let params := items (field bf "params")
+    let own := ((field bf "fills").getNat?.toOption).getD 0
+    if params.size + own != parts.length then
+      throw "a filler body given a different number of parts"
+    -- the locals the body binds are its own in each copy
+    let outer := (← get).cur
+    bindParts env params parts
+    let code ← walk env (field bf "code")
+    modify fun s => { s with cur := { s.cur with locals := outer.locals, fills := outer.fills } }
+    return code
+  | _ => throw "a filler that places code that is not one of its bodies"
 
 /-- The template `m` in place of a use of its macro, with what each of
 its splices places: code, or a value placed as its literal. -/
-partial def place (env : Env) (m : Json) (u : Use) (parts : Array (Json ⊕ Json)) : M Json := do
+partial def place (env : Env) (m : Json) (own : Nat) (u : Use) (parts : List Part) : M Json := do
   let mf := fieldsOf m
   let name := pathOf (field mf "path")
   if (← get).opened.contains name then throw "a macro whose template uses the macro itself"
@@ -361,7 +464,7 @@ partial def place (env : Env) (m : Json) (u : Use) (parts : Array (Json ⊕ Json
   let params := items (field f "params")
   let typeParams := items (field f "type_params")
   let given := items (field cf "types")
-  if params.size != parts.size || typeParams.size != given.size then
+  if params.size + own != parts.length || typeParams.size != given.size then
     throw "a use with a different number of arguments"
   let bounds := typeParams.flatMap fun p =>
     (items (field (fieldsOf p) "bounds")).map fun b => (text (field (fieldsOf p) "name"), b)
@@ -376,22 +479,8 @@ partial def place (env : Env) (m : Json) (u : Use) (parts : Array (Json ⊕ Json
     types := (typeParams.zip given).toList.map fun (p, t) => (text (field (fieldsOf p) "name"), t)
     impls := (bounds.zip met).toList.map fun ((p, b), i) => (p, b, i) }
   modify fun s => { s with cur := copy }
-  -- a value is placed as its literal, of the type the template has there
-  let mut arguments := []
-  for (p, part) in params.zip parts do
-    let some l := idOf? (field (fieldsOf p) "local") "LocalId" | continue
-    let code ← match part with
-      | .inl code => pure code
-      | .inr lit =>
-        let ty ← walk env (field (fieldsOf p) "ty")
-        pure (Json.mkObj
-          [("s", "Expr"),
-           ("f", Json.mkObj
-             [("node", u.node), ("ty", ty),
-              ("role", Json.mkObj [("e", "Role"), ("c", "runtime")]),
-              ("kind", Json.mkObj [("e", "ExprKind"), ("c", "lit"), ("v", lit)])])])
-    arguments := (l, code) :: arguments
-  modify fun s => { s with cur := { s.cur with arguments }, opened := name :: s.opened }
+  bindParts env params parts
+  modify fun s => { s with opened := name :: s.opened }
   let block ← walk env body
   -- a body that is its template alone is that template's code
   let code := field (fieldsOf block) "tail"
@@ -449,10 +538,12 @@ def placeCase (c : Json) : Except String Json := do
         let t := tablesOf tree
         let own := written t (field (fieldsOf tree) "path")
         (pathOf own, withFields tree [("path", own), ("kind", written t (field (fieldsOf tree) "kind"))])
+      let counts := (items (field mf "fills")).toList.map fun n => (n.getNat?.toOption).getD 0
       let fixed := field mf "fixed"
       let runs := (items (field m "runs")).toList.map fun r => (field r "constants", field r "made")
       let info : Macro := {
         templates
+        fills := templates.map (·.1) |>.zip counts
         code := (items (field mf "code")).map (· == Json.bool true)
         fixed := if fixed.isNull then none else some fixed
         runs := runs.filter (!·.2.isNull) }

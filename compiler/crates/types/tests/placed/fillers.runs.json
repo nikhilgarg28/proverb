@@ -1,0 +1,172 @@
+{
+  "fillers::bump": [
+    {
+      "constants": [
+        {
+          "bool": true
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "fillers::bump::template#0",
+          "parts": [
+            {
+              "argument": 0
+            },
+            {
+              "body": {
+                "body": "fillers::bump::template#0::fill#0::body#0",
+                "parts": []
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "constants": [
+        {
+          "bool": false
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "fillers::bump::template#0",
+          "parts": [
+            {
+              "argument": 0
+            },
+            {
+              "seq": []
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "fillers::times": [
+    {
+      "constants": [
+        {
+          "int": "2"
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "fillers::times::template#0",
+          "parts": [
+            {
+              "seq": [
+                {
+                  "body": {
+                    "body": "fillers::times::template#0::fill#0::body#0",
+                    "parts": [
+                      {
+                        "lit": {
+                          "int": "0"
+                        }
+                      },
+                      {
+                        "argument": 0
+                      }
+                    ]
+                  }
+                },
+                {
+                  "body": {
+                    "body": "fillers::times::template#0::fill#0::body#0",
+                    "parts": [
+                      {
+                        "lit": {
+                          "int": "1"
+                        }
+                      },
+                      {
+                        "argument": 0
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "fillers::choose": [
+    {
+      "constants": [
+        {
+          "int": "1"
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "fillers::choose::template#0",
+          "parts": [
+            {
+              "body": {
+                "body": "fillers::choose::template#0::fill#0::body#1",
+                "parts": []
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "fillers::tier": [
+    {
+      "constants": [
+        {
+          "int": "0"
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "fillers::tier::template#0",
+          "parts": [
+            {
+              "body": {
+                "body": "fillers::tier::template#0::fill#0::body#0",
+                "parts": [
+                  {
+                    "argument": 0
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "constants": [
+        {
+          "int": "1"
+        }
+      ],
+      "made": {
+        "template": {
+          "template": "fillers::tier::template#0",
+          "parts": [
+            {
+              "body": {
+                "body": "fillers::tier::template#0::fill#0::body#1",
+                "parts": [
+                  {
+                    "body": {
+                      "body": "fillers::tier::template#0::fill#1::body#0",
+                      "parts": []
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

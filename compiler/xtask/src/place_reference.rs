@@ -535,8 +535,11 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
         for (n, (mine, theirs)) in ours[i].iter().zip(reference).enumerate() {
             compared += 1;
             let line = match (mine, theirs["refused"].as_str()) {
-                (Err(_), Some(_)) => {
+                (Err(why), Some(theirs)) => {
                     refused += 1;
+                    if verbose {
+                        eprintln!("refused by both: {name}, declaration {n}: {why} / {theirs}");
+                    }
                     continue;
                 }
                 (Err(why), None) => format!("the compiler refuses ({why}), the reference places"),

@@ -80,6 +80,13 @@ pub enum Made {
     Argument(u32),
     /// A value of a literal type, placed as the literal that builds it.
     Lit(Lit),
+    /// What a filler places (`macro.template.fill`): one of its bodies,
+    /// by the body's path, with what each of the body's splices places and
+    /// then what each filler of its own places.
+    Body { body: String, parts: Vec<Made> },
+    /// What a filler places: these, one after another, each as a
+    /// statement.
+    Seq(Vec<Made>),
 }
 
 /// A macro as what follows type checking has it (`macro.fn`).
@@ -91,6 +98,13 @@ pub struct Macro {
     /// parameters and bounds are the macro's. The `k`th has the path
     /// `{path}::template#{k}`.
     pub templates: Vec<TypedDecl>,
+    /// For each template, how many fillers are its own: what the macro
+    /// yields gives one part for each after the parts of its parameters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fills: Vec<u32>,
+    /// The body of every filler of every template, with its parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<BodyParts>,
     /// For each parameter, whether it is code (`Expr<T>`); the others
     /// take constant arguments, which the macro's code reads.
     pub code: Vec<bool>,
@@ -102,6 +116,10 @@ pub struct Macro {
     /// a function with no body, and those functions, by the templates'
     /// paths.
     pub run: Vec<TypedDecl>,
+    /// Why the macro's own code is not lowered yet, where it is not: `run`
+    /// is then empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unrunnable: Option<String>,
 }
 
 impl Macro {
@@ -109,6 +127,59 @@ impl Macro {
     pub fn template_path(path: &str, k: usize) -> String {
         format!("{path}::template#{k}")
     }
+
+    /// The path of the `b`th body of the `j`th filler of the template at
+    /// `template`, its fillers counted in the order written.
+    pub fn body_path(template: &str, j: usize, b: usize) -> String {
+        format!("{template}::fill#{j}::body#{b}")
+    }
+
+    /// The path of the function that stands, in the macro's own code, for
+    /// a filler that places nothing.
+    pub fn nothing_path(path: &str) -> String {
+        format!("{path}::fill#nothing")
+    }
+
+    /// The parameters of the template or filler body at `path`, and how
+    /// many fillers are its own.
+    pub fn parts_of(&self, path: &str) -> Option<(&TypedDecl, &[Param], u32)> {
+        for (k, t) in self.templates.iter().enumerate() {
+            let (DeclKind::Fn(f) | DeclKind::LogicFn(f)) = &t.kind else {
+                continue;
+            };
+            if t.path_of(t.path) == path {
+                return Some((t, &f.params, self.fills.get(k).copied().unwrap_or(0)));
+            }
+        }
+        let b = self.bodies.iter().find(|b| b.path == path)?;
+        let t = self.templates.get(b.template as usize)?;
+        Some((t, &b.params, b.fills))
+    }
+}
+
+/// One body of a filler in a template (`macro.template.fill`): the body of
+/// `$for`, a branch of `$if`, an arm of `$match`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FillBody {
+    /// `Macro::body_path`
+    pub path: String,
+    /// what each splice of the body places, in the order written, as the
+    /// parameters of a template are
+    pub params: Vec<Param>,
+    /// how many fillers in `code` are the body's own
+    pub fills: u32,
+    pub code: Expr,
+}
+
+/// The parts of one body of a filler, as `Macro::bodies` lists them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BodyParts {
+    pub path: String,
+    /// the template it is in, by its index in `Macro::templates`, whose
+    /// tables its types are in
+    pub template: u32,
+    pub params: Vec<Param>,
+    pub fills: u32,
 }
 
 /// A use of a macro that placement replaced by the macro's template.
@@ -818,6 +889,13 @@ pub enum ExprKind {
         protocol: Callee,
     },
     Abort,
+    /// `$for`, `$if`, `$match` in a template (`macro.template.fill`): it
+    /// places what the macro's code chose, which is part `part` of the
+    /// enclosing template or filler body.
+    Fill {
+        part: u32,
+        bodies: Vec<FillBody>,
+    },
 
     // Logical forms.
     /// An operator of the logic, used where the role is `Term` or `Prop`;
