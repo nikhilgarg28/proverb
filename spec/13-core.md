@@ -660,7 +660,14 @@ The states of all places must agree across the jumps to one join point:
 this is [values.open.join](03-values-and-places.md), including its exception
 for an owned, unborrowed plain local that merges as unavailable. Such a
 local supplies no content variable or fact and cannot be one of the join's
-listed whole places until initialized on every path.
+listed whole places until initialized on every path. A local that every
+jump leaves partly moved in one shape (the same fields opened, moved-out in
+the same places and whole in the same places) enters `s1` in that shape,
+each whole component at a fresh logical variable of its snapshot type,
+about which nothing is known; a loop's exit takes no such shape
+(`core.check.loop`). The checker finds the shape from the jumps, as it
+finds the locals that merge as unavailable, so the statement does not
+write it.
 
 r[core.check.loop]
 A loop is a join point that its own body may jump to. On entry and at each
