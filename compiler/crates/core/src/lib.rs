@@ -16,6 +16,7 @@ pub mod generics;
 pub mod intern;
 pub mod intrinsics;
 pub mod ir;
+pub mod layered;
 pub mod linear;
 pub mod logical_witness;
 mod permission_steps;

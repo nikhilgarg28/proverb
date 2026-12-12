@@ -1652,15 +1652,16 @@ impl CheckedLogicEnv {
     /// An environment admitted in `st`, a store the caller keeps: the
     /// environment is then used in `st` or a store over it
     /// ([`Self::with_store`]).
-    pub fn with_inductives_in(
+    pub fn with_inductives_in<'a>(
         st: &mut Store,
-        inductives: &[Inductive],
+        inductives: impl IntoIterator<Item = &'a Inductive>,
         definitions: Vec<Definition>,
     ) -> Result<Self> {
+        let inductives: Vec<Inductive> = inductives.into_iter().cloned().collect();
         let mut kernel = Kernel::default();
         std::mem::swap(&mut kernel.store, st);
         let admitted = (|| {
-            for i in inductives {
+            for i in &inductives {
                 kernel.admit_inductive(i)?;
             }
             for d in &definitions {
@@ -1672,7 +1673,7 @@ impl CheckedLogicEnv {
         std::mem::swap(&mut kernel.store, st);
         admitted?;
         Ok(Self {
-            inductives: Arc::new(inductives.to_vec()),
+            inductives: Arc::new(inductives),
             definitions: Arc::new(definitions.into_iter().map(Arc::new).collect()),
             kernel,
             telescope: Context::default(),
