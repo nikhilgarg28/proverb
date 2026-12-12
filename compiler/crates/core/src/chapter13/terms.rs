@@ -14,12 +14,18 @@
 //! written, and a list's items before the list. A shape's named part is a
 //! node of its name and its shape.
 
-use super::{Shape, Tm};
+use super::{ShapeTree as Shape, TmTree as Tm};
 use proverb_store::terms::{Id, List, Node, Store, Sym, numeral, tag};
 
 /// A Core term: the id of its node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TmId(pub Id);
+
+impl From<Id> for TmId {
+    fn from(i: Id) -> TmId {
+        TmId(i)
+    }
+}
 
 /// A snapshot shape: the id of its node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -341,6 +347,136 @@ impl Whole for Store {
         } else {
             self.tms(&self.tms_items(l)).list
         }
+    }
+}
+
+/// Building Core terms in a store, one function for each form of
+/// [`View`], and reading the commonest heads back.
+pub mod mk {
+    use super::*;
+
+    pub fn var(st: &mut Store, x: &str) -> TmId {
+        let x = st.sym(x);
+        st.tm(View::Var { x })
+    }
+    pub fn bound(st: &mut Store, i: u32) -> TmId {
+        st.tm(View::Bound { i })
+    }
+    pub fn sort(st: &mut Store, u: u32) -> TmId {
+        st.tm(View::Sort { u })
+    }
+    pub fn c(st: &mut Store, name: &str, levels: &[u32]) -> TmId {
+        let (name, levels) = (st.sym(name), st.list(levels));
+        st.tm(View::Const { name, levels })
+    }
+    pub fn app(st: &mut Store, f: TmId, a: TmId) -> TmId {
+        st.tm(View::App { f, a })
+    }
+    pub fn apps(st: &mut Store, f: TmId, xs: impl IntoIterator<Item = TmId>) -> TmId {
+        xs.into_iter().fold(f, |f, a| app(st, f, a))
+    }
+    pub fn lam(st: &mut Store, domain: TmId, body: TmId) -> TmId {
+        st.tm(View::Lam { domain, body })
+    }
+    pub fn pi(st: &mut Store, domain: TmId, body: TmId) -> TmId {
+        st.tm(View::Pi { domain, body })
+    }
+    pub fn let_e(st: &mut Store, ty: TmId, value: TmId, body: TmId) -> TmId {
+        st.tm(View::LetE { ty, value, body })
+    }
+    /// The numeral `n`.
+    pub fn nat(st: &mut Store, n: impl ToString) -> TmId {
+        let n = st.sym(&n.to_string());
+        st.tm(View::Nat { n })
+    }
+    pub fn field(st: &mut Store, t: TmId, f: &str) -> TmId {
+        let f = st.sym(f);
+        st.tm(View::Field { t, f })
+    }
+    pub fn set_field(st: &mut Store, t: TmId, f: &str, v: TmId) -> TmId {
+        let f = st.sym(f);
+        st.tm(View::SetField { t, f, v })
+    }
+    pub fn record(st: &mut Store, s: ShapeId, values: &[TmId]) -> TmId {
+        let values = st.tms(values);
+        st.tm(View::Record { s, values })
+    }
+    pub fn variant(st: &mut Store, s: ShapeId, v: &str, values: &[TmId]) -> TmId {
+        let (v, values) = (st.sym(v), st.tms(values));
+        st.tm(View::Variant { s, v, values })
+    }
+    pub fn is_bool(st: &mut Store, t: TmId, value: bool) -> TmId {
+        st.tm(View::IsBool { t, value })
+    }
+    pub fn shape_ty(st: &mut Store, s: ShapeId) -> TmId {
+        st.tm(View::ShapeTy { s })
+    }
+    pub fn cases(st: &mut Store, s: ShapeId, t: TmId, r: TmId, arms: &[TmId]) -> TmId {
+        let arms = st.tms(arms);
+        st.tm(View::Cases { s, t, r, arms })
+    }
+    pub fn model(st: &mut Store, t: TmId, r: TmId) -> TmId {
+        st.tm(View::Model { t, r })
+    }
+    pub fn unrepresented(st: &mut Store, what: &str) -> TmId {
+        let what = st.sym(what);
+        st.tm(View::Unrepresented { what })
+    }
+    pub fn hole(st: &mut Store, id: u32) -> TmId {
+        st.tm(View::Hole { id })
+    }
+    pub fn now(st: &mut Store, id: u32, x: &str) -> TmId {
+        let x = st.sym(x);
+        st.tm(View::Now { id, x })
+    }
+
+    pub fn scalar(st: &mut Store, r#type: TmId) -> ShapeId {
+        st.shape(ShapeView::Scalar { r#type })
+    }
+    pub fn record_shape(st: &mut Store, name: &str, fields: &[(String, ShapeId)]) -> ShapeId {
+        let name = st.sym(name);
+        let items: Vec<(Sym, ShapeId)> = fields.iter().map(|(f, s)| (st.sym(f), *s)).collect();
+        let fields = st.parts(&items);
+        st.shape(ShapeView::Record { name, fields })
+    }
+    pub fn enum_shape(st: &mut Store, name: &str, variants: &[(String, ShapeId)]) -> ShapeId {
+        let name = st.sym(name);
+        let items: Vec<(Sym, ShapeId)> = variants.iter().map(|(f, s)| (st.sym(f), *s)).collect();
+        let variants = st.parts(&items);
+        st.shape(ShapeView::Enum { name, variants })
+    }
+
+    /// The name of variable `t`, if it is one.
+    pub fn as_var(st: &Store, t: TmId) -> Option<&str> {
+        match st.tm_view(t) {
+            View::Var { x } => Some(st.name(x)),
+            _ => None,
+        }
+    }
+    /// The name of constant `t`, if it is one.
+    pub fn as_const(st: &Store, t: TmId) -> Option<&str> {
+        match st.tm_view(t) {
+            View::Const { name, .. } => Some(st.name(name)),
+            _ => None,
+        }
+    }
+    /// `t`'s head and arguments, the head not an application.
+    pub fn spine(st: &Store, t: TmId) -> (TmId, Vec<TmId>) {
+        let mut args = vec![];
+        let mut h = t;
+        while let View::App { f, a } = st.tm_view(h) {
+            args.push(a);
+            h = f;
+        }
+        args.reverse();
+        (h, args)
+    }
+    /// The named parts of a shape: its fields or variants, by name.
+    pub fn parts_named(st: &Store, p: Parts) -> Vec<(String, ShapeId)> {
+        st.parts_items(p)
+            .into_iter()
+            .map(|(f, s)| (st.name(f).to_string(), s))
+            .collect()
     }
 }
 
