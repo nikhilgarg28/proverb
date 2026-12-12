@@ -359,11 +359,10 @@ fn manifest_prefix(
     options: &Options,
     timings: &mut Timings,
 ) -> Option<std::sync::Arc<proverb_sysroot::Prefix>> {
-    options.standard.is_none().then(|| {
-        timings.measure("std-prefix", || {
-            proverb_sysroot::organized_prefix(options.target)
-        })
-    })
+    options
+        .standard
+        .is_none()
+        .then(|| timings.measure("std-prefix", || proverb_sysroot::prefix(options.target)))
 }
 
 /// Resolve packages with manifests: after the library's `prefix`, or with
@@ -465,13 +464,6 @@ pub fn load(
     // that a program loaded beside it starts from; not for a library that
     // `--std` names
     let mut prefix = None;
-    // the layout the library is resolved in, and so the checked library a
-    // chapter 13 build links
-    let layout = if package.is_some() {
-        proverb_sysroot::Layout::Organized
-    } else {
-        proverb_sysroot::Layout::Loose
-    };
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         // The cache keys on the compiler, whose standard library `--std`
@@ -747,7 +739,7 @@ pub fn load(
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
         let width = options.target.pointer_width.bits();
-        let library = timings.measure("std-load", || crate::sysroot::load(width, layout))?;
+        let library = timings.measure("std-load", || crate::sysroot::load(width))?;
         let library_fns = library.checked_fns();
         let mut st = library.new_store();
         let (program, origins) = timings
