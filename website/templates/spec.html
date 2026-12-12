@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% macro node(n,title) %}<span class="tno">{{n}}</span><span class="tn">{{title}}</span>{% endmacro %}
+{% block content %}
+<main id="reader" data-scale="1"><div class="folio">
+<aside id="indexpane" aria-label="Specification contents">
+<div class="itop"><div class="spread"><strong>Specification</strong><button id="treeReset">Collapse all</button><button aria-label="Close contents" id="closeindex">×</button></div>
+<label class="localfind">{{icon("lens")}}<input type="search" id="rulesearch" placeholder="Find a rule…" aria-label="Find a rule"><kbd>/</kbd></label></div>
+<nav id="tree" aria-label="Chapters, sections and rules">
+{% for ch in chapters %}
+<details class="twig" {% if ch==chapter %}open{% endif %}>
+<summary>{{icon("chevron")}}{{node(ch.num,ch.title)}}</summary><div class="branch">
+{% for s in ch.sections %}
+{% if s.rules %}
+<details class="twig"><summary>{{icon("chevron")}}{{node(s.num,s.title)}}</summary><div class="branch">
+{% for r in s.rules %}<a data-id="{{r.id}}" title="{{r.id}}" href="{{root}}{{r.url}}">{{node(r.num,r.title)}}</a>{% endfor %}
+</div></details>
+{% else %}<a class="plainsection" href="{{root}}{{ch.url}}#s{{s.num}}">{{node(s.num,s.title)}}</a>{% endif %}
+{% endfor %}
+</div></details>
+{% endfor %}
+</nav>
+<div class="treeend"><button id="current">◎　Current rule</button><span>{{rules|length}} rules</span></div>
+</aside>
+<button class="scrim" tabindex="-1" aria-label="Dismiss"></button>
+<div class="bookmain">
+<div class="readingtools"><button id="showindex" aria-expanded="false">☰　Contents</button><button class="chapname">{{chapter.title}}</button>
+<div class="bookcontrols"><label><input type="checkbox" id="toggleEx" checked> Examples</label>
+<button id="smaller" aria-label="Smaller text">A−</button><button id="bigger" aria-label="Larger text">A+</button><button id="readmode">Focus mode</button></div></div>
+<article class="textblock">
+{% if chapter.intro %}<div class="preamble">{{md(chapter.intro,chapter.path)}}</div>{% endif %}
+{% for s in chapter.sections %}
+<h1 id="s{{s.num}}"><span>{{s.num}}</span> {{s.title}}</h1>
+{% if s.intro %}<div class="preamble">{{md(s.intro,chapter.path)}}</div>{% endif %}
+{% for r in s.rules %}
+<section class="passage" id="{{r.id}}" data-number="{{r.num}}">
+<h2><a class="ruleno" href="#{{r.id}}">{{r.num}}</a>{{r.title}}</h2>
+{% for doc in r.related if doc.status in ['draft','proposed'] %}<a class="proposal" href="{{root}}{{routes[doc.path]}}">RFC {{doc.slug[:4]}} · {{doc.status}}</a>{% endfor %}
+{{md(r.body,chapter.path)}}
+{% if r.id=="fn.contract" and not r.example %}
+{{code(read("website/content/identity.prvb"),"From the Tour","website/content/identity.prvb")}}
+{% elif r.example %}
+{% set p,src=r.example %}
+{{code(src,"Expected rejection" if ".reject." in p else "Expected acceptance",p,src.count("\n")<18)}}
+{% endif %}
+<div class="meta">
+<a href="{{blob}}{{chapter.path}}#L{{r.line}}" class="source">View source ↗</a>
+{% for doc in r.related %}<a href="{{root}}{{routes[doc.path]}}">{{doc.title}}</a>{% endfor %}
+{% if r.cases %}<details><summary>Cases ({{r.cases|length}})</summary>{% for p in r.cases %}<a href="{{blob}}{{p}}">{{p.split('/')[-1]}}</a>{% endfor %}</details>{% endif %}
+</div>
+</section>
+{% endfor %}{% endfor %}
+</article></div>
+<aside class="annotation"><div class="refnum"></div><div class="identifier"></div>
+<div class="sideactions"><button id="permalink">Copy link</button><button id="cite">Copy citation</button></div>
+<div class="margroup" id="related"></div>
+<div class="margroup"><small>Source edition</small><br><a href="{{repo}}/commit/{{rev}}">{{rev[:8]}} ↗</a></div></aside>
+</div></main>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<main class="wrap landing">
+<section class="cover">
+<div class="copy"><h1>A systems language<br>with <i>proofs.</i></h1>
+<p>In Proverb, a function’s signature tells you what it needs and what it guarantees. The compiler checks the proofs, then erases them.</p>
+<div class="row"><a class="primary" href="tour/">Take the tour {{icon("arrow")}}</a>
+<a class="under" href="install/">{{icon("terminal")}} Install Proverb</a></div></div>
+<div class="art tape"><img src="assets/tape.svg" width="540" height="380" alt="Measure twice, cut once. A folded measuring tape forms a P."></div>
+</section>
+<section class="feature"><div class="explainhome"><h2>Can <i>max(2, 5)</i> return 6?</h2>
+<p id="reason" aria-live="polite">Six is larger than both inputs. That’s all the contract asks. We forgot to say that the result must be one of them.</p>
+<button id="change">Strengthen the contract {{icon("arrow")}}</button></div>
+{% include "demo.html" %}</section>
+<div class="principles">
+<section><h3>Local reasoning</h3><p>When you call a function, you can use the facts it promises without reading its implementation.</p></section>
+<section><h3>Ownership in libraries</h3><p>Permissions describe who can use a resource. Library authors use them to express ownership of memory and other resources.</p></section>
+<section><h3>Native code</h3><p>Proverb compiles to native code without a garbage collector. The preview compiler supports a growing subset of the language.</p></section>
+</div>
+<div class="readmore"><small>From the essays</small><a href="essays/upper-bound/">When a maximum is only an upper bound {{icon("arrow")}}</a><p>What can a caller learn from two inequalities?</p></div></main>
+{% endblock %}
