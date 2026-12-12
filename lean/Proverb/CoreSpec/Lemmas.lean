@@ -39,7 +39,7 @@ theorem PlaceOk.elem_inv {S : State Tm LT} {p : Place Tm LT} {o : Operand Tm LT}
     (h : PlaceOk K D S (.elem p o pr) rp T c) :
     ∃ rp0 T0 t n w z i, PlaceOk K D S p rp0 T0 (.whole t) ∧ K.elems T0 t = some (T, n) ∧
       OperandOk K D S o (.int w false z) i S ∧ K.hasType S.logic pr (K.inBounds (K.indexModel w i) n) ∧
-      rp = rp0.push (.elem (K.indexModel w i)) ∧ c = .whole (K.part t (.elem (K.indexModel w i))) := by
+      rp = rp0.push (.elem (K.indexModel w i)) ∧ c = .whole (K.elem T0 t (K.indexModel w i) pr) := by
   cases h with
   | elem hp he ho hpr => exact ⟨_, _, _, _, _, _, _, hp, he, ho, hpr, rfl, rfl⟩
 
