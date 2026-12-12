@@ -6,6 +6,6 @@
   "rfc": "0062",
   "entry": "app",
   "files": {
-    "app/main.prvb": "fn each<T>(x: &T, f: fn(&T) -> u32) -> u32 {\n    f(x)\n}\n"
+    "app/main.prvb": "fn each<T>(x: &T, f: fn(&T) -> u32) -> u32 {\n    f(&x)\n}\n"
   }
 }
