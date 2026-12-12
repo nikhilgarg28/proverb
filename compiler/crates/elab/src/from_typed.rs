@@ -1729,7 +1729,7 @@ pub(crate) fn fill_definitions(
                 ));
                 continue;
             }
-            if k.admit_definition(d.clone()).is_err() {
+            if k.admit_definition(st, d.clone()).is_err() {
                 failed.push((d.name.clone(), not_admitted()));
             }
             p.definitions.push(d);
@@ -1804,7 +1804,7 @@ pub(crate) fn fill_definitions(
             }
             let mut admitted = true;
             for d in defs {
-                if admitted && k.admit_definition(d.clone()).is_err() {
+                if admitted && k.admit_definition(st, d.clone()).is_err() {
                     failed.push((name.clone(), not_admitted()));
                     admitted = false;
                 }
@@ -1824,7 +1824,7 @@ pub(crate) fn fill_definitions(
                             value: lower(&t.value)?,
                             opaque_body: false,
                         };
-                        if k.admit_definition(d.clone()).is_err() {
+                        if k.admit_definition(st, d.clone()).is_err() {
                             equation = false;
                             break;
                         }
@@ -1844,7 +1844,7 @@ pub(crate) fn fill_definitions(
                                     value: c::tree::lower_closed(&v).ok()?,
                                     opaque_body: false,
                                 };
-                                k.admit_definition(d.clone()).ok()?;
+                                k.admit_definition(st, d.clone()).ok()?;
                                 Some(d)
                             })
                             .collect::<Option<Vec<_>>>()
@@ -1878,7 +1878,7 @@ pub(crate) fn fill_definitions(
             name,
             opaque_body: false,
         };
-        if k.admit_definition(d.clone()).is_err() {
+        if k.admit_definition(st, d.clone()).is_err() {
             failed.push((d.name.clone(), not_admitted()));
         }
         p.definitions.push(d);
