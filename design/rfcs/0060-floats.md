@@ -148,13 +148,17 @@ on models: `add`, `sub`, `mul`, `div`, `rem`, `sqrt`, `fma`, `neg`, the
 conversions, the comparisons `eq`, `lt`, `le`, `total_le`, and `round`, the
 rounding of an exact dyadic value (an `Int` times a power of two) to the
 format, from which the arithmetic is built. These are the semantics.
-From them std defines the same operations on bits, for the core:
-`add_bits<EXP, PREC>(a: Nat, b: Nat) -> Nat` is
-`encode(add(decode(a), decode(b)))`, with one canonical NaN pattern when
-the value is `Nan`, and `lt_bits`, `is_nan_bits` and the rest likewise.
-The core names these bit-level functions by lang item, as it names `pow`,
-and states each primitive's result with them. The core and its prelude
-never mention `Ieee`.
+The core owns the operations on bits: its prelude defines
+`Float.add_bits(e, p, a, b)` (the bits of the IEEE sum, one canonical NaN
+pattern when the value is NaN), `Float.lt_bits`, `Float.is_nan_bits` and
+the rest, written in Lean and exported like the prelude's other
+definitions, so both kernels check them. The core states each primitive's
+result with them and names no std definition (the owner's direction of
+2026-12-12: the core does not name std definitions, as with `pow2`). std's
+`Ieee` operations are defined over them through `decode` and `encode`
+(`Ieee32::add(x, y)` is `decode(Float.add_bits(8, 24, encode(x),
+encode(y)))`), and search gets the built-in facts that relate the two
+forms. The prelude never mentions `Ieee`.
 
 In contracts, `x == y` on floats is the model's equivalence, IEEE
 equality: `NaN == NaN` is false and `0.0 == -0.0` is true. It is a partial
