@@ -792,7 +792,9 @@ impl<'a> Emit<'a> {
             | Kind::Trait(..)
             | Kind::Equal(..)
             | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
-            Kind::Var(_) => return unsupported(at, "a type inference could not settle"),
+            // a type the type checker leaves to elaboration, which fixes it
+            // from the propositions of the proofs given
+            Kind::Var(_) => t::Ty::Infer,
             Kind::Unknown => return unsupported(at, "a type this stage does not check yet"),
             Kind::Error => return unsupported(at, "a type with an error"),
         };
@@ -2551,6 +2553,14 @@ impl<'a> Emit<'a> {
             // included, is logical code: its value is a term or a proof
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
+            // `snap!(x)` in run-time code is logical: its value is a term
+            // (`logic.capture`)
+            K::SnapExpr => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;

@@ -1,0 +1,24 @@
+// Snapshots of structs, a generic struct, an enum and a tuple as logical
+// values of a body: the kernel checks each `let` against the shape it is
+// given (`types.logical.snapshot`, `Kernel.shapeOfTy`).
+struct Inner { a: u8, b: bool }
+struct Outer { i: Inner, n: i32 }
+struct Pair<T> { x: T, y: T }
+enum Shape { Dot, Line(u32), Box(Inner, u16) }
+
+fn shapes(o: &Outer, p: &Pair<Inner>, s: &Shape, t: &(u32, Inner)) {
+    let _a = snap!(o);
+    let _b = snap!(p);
+    let _c = snap!(s);
+    let _d = snap!(t);
+}
+
+//~ exit 9
+fn main() -> u32 {
+    let o = Outer { i: Inner { a: 1, b: true }, n: -2 };
+    let p = Pair { x: Inner { a: 2, b: false }, y: Inner { a: 3, b: true } };
+    let s = Shape::Line(4);
+    let t = (5, Inner { a: 6, b: false });
+    shapes(&o, &p, &s, &t);
+    9
+}

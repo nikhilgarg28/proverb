@@ -49,6 +49,9 @@ structure BCx where
 structure BSt where
   vars : Array (Option Ty) := #[]
   vkinds : Array VKind := #[]
+  /-- numerals of logical code that no arithmetic used: they may be values
+  of a bounded integer type (`types.logical.snapshot.int`) -/
+  numerals : Std.HashSet Nat := {}
   locals : Std.HashMap Nat Local := {}
   exprs : Array (Nat × Ty) := #[]
   /-- Selected call modes in an accessor body, used when it yields a place. -/
@@ -194,6 +197,13 @@ def bind (i : Nat) (t : Ty) : B Unit :=
   modify fun s => { s with vars := s.vars.set! i (some t) }
 
 def isInt : Ty → Bool | .int _ => true | _ => false
+
+/-- The integer type whose range a literal of type `t` must fit: an
+integer type, or a bounded integer, the snapshot of one
+(`types.logical.snapshot.int`). -/
+def literalInt : Ty → Option String
+  | .int name | .snap (.int name) => some name
+  | _ => none
 def isFloat : Ty → Bool | .float _ => true | _ => false
 
 private partial def containsAssociated : Ty → Bool
@@ -366,10 +376,14 @@ partial def unify (a b : Ty) : B Bool := do
   | .var i, .var j =>
     if i == j then return true
     let (ki, kj) := ((← get).vkinds[i]!, (← get).vkinds[j]!)
+    let numerals := (← get).numerals
     if ki == .any then
       bind i b
       return true
     if kj == .any || ki == kj then
+      -- `j` stands for both: a numeral if each `.int` side is one
+      let numeral := numerals.contains i && (kj == .any || numerals.contains j)
+      modify fun s => { s with numerals := if numeral then s.numerals.insert j else s.numerals.erase j }
       bind j a
       return true
     return false
@@ -379,7 +393,13 @@ partial def unify (a b : Ty) : B Bool := do
       bind i t
       return true
     | .int =>
-      if isInt t || t == .nat || t == .logicInt then
+      -- a numeral where a bounded integer is expected is one
+      -- (`types.logical.snapshot.int`)
+      let numeral := (← get).numerals.contains i
+      let bounded := match t with
+        | .snap (.int _) => numeral
+        | _ => false
+      if isInt t || t == .nat || t == .logicInt || bounded then
         bind i t
         return true
       return false
@@ -1717,10 +1737,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | none => pure .unknown
     expect n t exp
     return t
-  -- `snap!(x)` in logical code: the snapshot of the place's value, a
+  -- `snap!(x)`: the snapshot of the place's value, a
   -- `Snap<T>` (`logic.capture`)
   | "SnapExpr" =>
-    if !(← get).logic then return .unknown
     let t ← match parts[0]? with
       | some e => snapTy (← expr e none)
       | none => pure .unknown
@@ -2161,6 +2180,8 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
         let v ← fresh .int
         if (← get).logic then
           modify fun st => { st with logicLiterals := st.logicLiterals.push (v, negative) }
+          if let .var i := v then
+            modify fun st => { st with numerals := st.numerals.insert i }
         pure v
     | "Float" => match suffix (f.text tok) with
       | some "f32" => pure (Ty.float 32)
@@ -2718,6 +2739,9 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
         report "P0206" n
         expect n .error exp
         return .error
+      -- a result of arithmetic is not a numeral (`types.logical.snapshot.int`)
+      if let .var i ← shallow t then
+        modify fun s => { s with numerals := s.numerals.erase i }
       let t := if op == "-" && (match t with | .nat | .var _ => true | _ => false) then .logicInt else t
       expect n t exp
       return t
@@ -2912,7 +2936,8 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     -- a negative number is one literal
     let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner exp
     match ← shallow t with
-    | .int _ | .var _ =>
+    -- a negated numeral may be a bounded integer (`types.logical.snapshot.int`)
+    | .int _ | .var _ | .snap (.int _) =>
       modify fun s => { s with negations := s.negations.push (n, t) }
       return t
     | .float _ | .unknown | .error | .param _ | .logicInt => return t
@@ -4523,10 +4548,10 @@ def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
       report "P0206" n
       failed := group :: failed
   for (n, t) in (← get).negations do
-    if let .int name ← zonk t then
+    if let some name := literalInt (← zonk t) then
       if !signed name then report "P0206" n
   for (n, t, magnitude, negative) in (← get).literals do
-    if let .int name ← zonk t then
+    if let some name := literalInt (← zonk t) then
       -- The unsigned-minus error already explains this invalid operand.
       if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
         report "P0207" n
