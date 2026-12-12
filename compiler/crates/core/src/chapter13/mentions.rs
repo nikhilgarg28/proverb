@@ -100,6 +100,7 @@ impl RVal {
                 elems.iter().any(|o| o.mentions(p))
             }
             RVal::Len { p: q } => q.mentions(p),
+            RVal::Replace { p: q, o } => q.mentions(p) || o.mentions(p),
             RVal::AnyMk { logical, o, .. } => terms(logical, p) || o.mentions(p),
         }
     }

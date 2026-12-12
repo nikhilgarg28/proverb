@@ -594,6 +594,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
         }
         RVal::Repeated { o, n } => format!("[{}; {n}]", operand(st, o)),
         RVal::Len { p } => format!("len(&{})", place(st, p)),
+        RVal::Replace { p, o } => format!("replace(&mut {}, {})", place(st, p), operand(st, o)),
         RVal::AnyMk {
             ty: t,
             witnesses,

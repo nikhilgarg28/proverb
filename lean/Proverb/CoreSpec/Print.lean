@@ -238,6 +238,7 @@ def rval : RVal KTm KTy → String
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ toString n ++ "]"
   | .len p => "len(&" ++ place p ++ ")"
+  | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .anyMk t Cs ts o => ty t ++ "[" ++ commas (Cs.map ty) ++ "; " ++ commas (ts.map term) ++ "](" ++ operand o ++ ")"
 
 /-- `[x -> v, ..]`, nothing when nothing is listed. -/
