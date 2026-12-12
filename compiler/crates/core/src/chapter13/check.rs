@@ -4549,6 +4549,13 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
         _ => same_scalar(r, a),
     };
     match (i, ins.as_slice()) {
+        // `&`, `|` and `^` on `bool` (`ops.int.bits`), exact
+        (I::Arith { op, mode }, [Ty::Bool, Ty::Bool]) => {
+            matches!(op, A::And | A::Or | A::Xor)
+                && mode == OpMode::Wrapping
+                && *r == Ty::Bool
+                && logicals == 0
+        }
         (I::Arith { op, mode }, [a, b]) => {
             int_of(a).is_some()
                 && result(mode, a, r)
@@ -4980,6 +4987,22 @@ fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) ->
             s: shape,
             values: vec![value, over],
         });
+    }
+    // On `bool`, `&`, `|` and `^` are `Bool.and`, `Bool.or` and `Bool.xor`.
+    if let (
+        I::Arith {
+            op: op @ (A::And | A::Or | A::Xor),
+            mode: Wrapping,
+        },
+        [(a, Ty::Bool), (b, Ty::Bool)],
+    ) = (i, ins)
+    {
+        let f = match op {
+            A::And => "Bool.and",
+            A::Or => "Bool.or",
+            _ => "Bool.xor",
+        };
+        return Some(apps(c(f, &[]), [super::tree::var(a), super::tree::var(b)]));
     }
     // `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
     // of the operands, below `2^W` as both operands are (`Nat.land_lt` and
@@ -5431,7 +5454,7 @@ pub fn check_program_with(
     p: &Program,
     search: Option<&dyn Search>,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, &|_| false)
+    check_program_bodies(st, p, search, None, &|_| false, None)
 }
 
 /// `check_program_with` on a program that adds declarations to a library
@@ -5446,7 +5469,20 @@ pub fn check_program_after(
     checked: &dyn Fn(&str) -> bool,
     search: Option<&dyn Search>,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, checked)
+    check_program_bodies(st, p, search, None, checked, None)
+}
+
+/// [`check_program_after`], admitting the program's logical declarations
+/// from `library`'s admitted environment when the program starts with
+/// them ([`super::kernel::LibraryKernel`]).
+pub fn check_program_over(
+    st: &mut Store,
+    p: &Program,
+    checked: &dyn Fn(&str) -> bool,
+    search: Option<&dyn Search>,
+    library: &super::kernel::LibraryKernel,
+) -> Chk<super::Fills> {
+    check_program_bodies(st, p, search, None, checked, Some(library))
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -5458,7 +5494,7 @@ pub fn check_program_each(
     search: Option<&dyn Search>,
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
-    let fills = check_program_bodies(st, p, search, Some(&mut failed), &|_| false)?;
+    let fills = check_program_bodies(st, p, search, Some(&mut failed), &|_| false, None)?;
     Ok((fills, failed))
 }
 
@@ -5468,6 +5504,7 @@ fn check_program_bodies(
     search: Option<&dyn Search>,
     mut failed: Option<&mut Vec<CoreError>>,
     checked: &dyn Fn(&str) -> bool,
+    library: Option<&super::kernel::LibraryKernel>,
 ) -> Chk<super::Fills> {
     let mut out = vec![];
     // A rejected body ends the check, or is recorded and the check goes on.
@@ -5480,7 +5517,7 @@ fn check_program_bodies(
     };
     // `core.any.kernel`: the constants of the trait value types it writes
     let p = &*super::any::with_any_types(st, p);
-    let mut k = Kernel::new_after(st, p, checked);
+    let mut k = Kernel::new_over(st, p, checked, library);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }

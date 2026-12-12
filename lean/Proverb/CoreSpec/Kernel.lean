@@ -585,6 +585,10 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy))
     if w == 0 then none else
     some <| signedExact w (apps (c "Int.mul")
       [intModel w true a, .app (c "Int.ofNat") (two (intModel wn false n))]) pf
+  -- On `bool`, `&`, `|` and `^` are `Bool.and`, `Bool.or` and `Bool.xor`.
+  | .arith .and .wrapping, [(a, .bool), (b, .bool)], _ => some (apps (c "Bool.and") [.var a, .var b])
+  | .arith .or .wrapping, [(a, .bool), (b, .bool)], _ => some (apps (c "Bool.or") [.var a, .var b])
+  | .arith .xor .wrapping, [(a, .bool), (b, .bool)], _ => some (apps (c "Bool.xor") [.var a, .var b])
   -- `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
   -- of the operands, below `2^W` as both operands are (`Nat.land_lt` and
   -- the rest).

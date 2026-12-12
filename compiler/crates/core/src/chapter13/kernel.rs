@@ -820,6 +820,80 @@ fn admit_after(
     Ok(env)
 }
 
+/// A library's logical declarations admitted once, in a store the
+/// library's users build over: a program whose inductives and definitions
+/// start with exactly the library's is admitted from a fork of it, adding
+/// only its own ([`Kernel::new_after`]). Changes no judgement, only how
+/// often the library is admitted.
+pub struct LibraryKernel {
+    env: CheckedLogicEnv,
+    /// The names of the library's inductives and definitions, in order. A
+    /// program is taken to start with the library's when its declarations
+    /// start with these names: the trust a build already gives a library's
+    /// definitions by name (`checked`), and no more.
+    inductives: Vec<String>,
+    definitions: Vec<String>,
+}
+
+impl LibraryKernel {
+    /// The library's declarations admitted in `st`, its definitions as
+    /// checked when the library was built.
+    pub fn admit(st: &mut Store, library: &Program) -> Result<LibraryKernel, Unadmitted> {
+        Ok(LibraryKernel {
+            env: admit_after(st, library, &|_| true)?,
+            inductives: library.inductives.iter().map(|i| i.name.clone()).collect(),
+            definitions: library.definitions.iter().map(|d| d.name.clone()).collect(),
+        })
+    }
+
+    /// The program's environment from this one, when the program starts
+    /// with the library's declarations.
+    fn extended(
+        &self,
+        st: &mut Store,
+        program: &Program,
+        checked: &dyn Fn(&str) -> bool,
+    ) -> Option<Result<CheckedLogicEnv, Unadmitted>> {
+        let (ni, nd) = (self.inductives.len(), self.definitions.len());
+        let same = |a: &str, b: &String| a == b;
+        if program.inductives.len() < ni
+            || program.definitions.len() < nd
+            || !program.inductives[..ni]
+                .iter()
+                .zip(&self.inductives)
+                .all(|(i, n)| same(&i.name, n))
+            || !program.definitions[..nd]
+                .iter()
+                .zip(&self.definitions)
+                .all(|(d, n)| same(&d.name, n))
+        {
+            return None;
+        }
+        let mut env = self.env.fork();
+        let admitted = env.with_store(st, |env| {
+            for i in &program.inductives[ni..] {
+                env.admit_inductive(i.clone()).map_err(|e| {
+                    (
+                        String::new(),
+                        format!("the logical types are not admitted: {e}"),
+                    )
+                })?;
+            }
+            for d in &program.definitions[nd..] {
+                let admitted = if checked(&d.name) {
+                    env.admit_checked(d.clone())
+                } else {
+                    env.admit(d.clone())
+                };
+                admitted
+                    .map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
+            }
+            Ok::<(), Unadmitted>(())
+        });
+        Some(admitted.map(|()| env))
+    }
+}
+
 /// A program with its admitted kernel environment and the type parameters
 /// of the function being checked.
 pub struct Kernel<'p> {
@@ -1625,9 +1699,23 @@ impl<'p> Kernel<'p> {
         program: &'p Program,
         checked: &dyn Fn(&str) -> bool,
     ) -> Kernel<'p> {
+        Kernel::new_over(st, program, checked, None)
+    }
+
+    /// [`Kernel::new_after`], from `library`'s admitted environment when
+    /// the program starts with its declarations.
+    pub fn new_over(
+        st: &mut Store,
+        program: &'p Program,
+        checked: &dyn Fn(&str) -> bool,
+        library: Option<&LibraryKernel>,
+    ) -> Kernel<'p> {
+        let env = library
+            .and_then(|l| l.extended(st, program, checked))
+            .unwrap_or_else(|| admit_after(st, program, checked));
         Kernel {
             program,
-            env: Rc::new(RefCell::new(admit_after(st, program, checked))),
+            env: Rc::new(RefCell::new(env)),
             held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
