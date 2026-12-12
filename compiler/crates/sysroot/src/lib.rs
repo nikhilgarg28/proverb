@@ -23,8 +23,9 @@
 //! tests and the `proverb` they run share one library.
 
 use proverb_core::chapter13 as c;
-use proverb_store::terms::Store;
-use serde::{Deserialize, Serialize};
+use proverb_store::Bytes;
+use proverb_store::container::{self, Header, kind};
+use proverb_store::terms::{Frozen, Store};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write as _;
@@ -39,9 +40,6 @@ pub const STAMP: [u8; 32] = include!(concat!(env!("OUT_DIR"), "/stamp.rs"));
 /// library coverage list of their own.
 pub const WIDTHS: [u32; 1] = [64];
 
-/// What a stored file starts with, before the stamp.
-const MAGIC: &[u8; 8] = b"prvbstd1";
-
 /// The checked standard library for one pointer width.
 pub struct Library {
     /// The store of the library's terms, over the prelude's, sealed: a
@@ -53,20 +51,6 @@ pub struct Library {
     pub env: proverb_elab::from_typed::Env,
 }
 
-/// A library as it is written: its terms as trees, read and written in
-/// a store ([`c::terms::with_store`]).
-#[derive(Serialize)]
-struct Written<'a> {
-    program: &'a c::Program,
-    env: &'a proverb_elab::from_typed::Env,
-}
-
-#[derive(Deserialize)]
-struct Read {
-    program: c::Program,
-    env: proverb_elab::from_typed::Env,
-}
-
 impl Library {
     /// A store for a build against the library: a layer over the
     /// library's, in which the library's terms keep their ids.
@@ -74,19 +58,28 @@ impl Library {
         Store::over_sealed(self.store.clone())
     }
 
-    /// The library's program and view written, their terms as trees.
-    fn write(&self, out: &mut Vec<u8>) -> Result<(), rmp_serde::encode::Error> {
+    /// The library as it is stored, for pointer width `width`: a container
+    /// (`proverb_store::container`) filed under [`STAMP`] whose sections
+    /// are the library's term store (the prelude's terms included, at their
+    /// ids), and its program and elaboration's view in postcard, each term
+    /// written as its id in that store ([`c::terms::with_ids`]).
+    fn write(&self, width: u32) -> Result<Vec<u8>, postcard::Error> {
+        let terms = self.store.write();
         let mut st = self.new_store();
-        c::terms::with_store(&mut st, || {
-            // field names kept: the library skips empty fields when written
-            rmp_serde::encode::write_named(
-                out,
-                &Written {
-                    program: &self.program,
-                    env: &self.env,
-                },
-            )
-        })
+        let (program, env) = c::terms::with_ids(&mut st, || {
+            Ok::<_, postcard::Error>((
+                postcard::to_allocvec(&self.program)?,
+                postcard::to_allocvec(&self.env)?,
+            ))
+        })?;
+        Ok(container::write(
+            Header { key: STAMP, width },
+            &[
+                (kind::TERMS, &terms),
+                (kind::CORE_PROGRAM, &program),
+                (kind::ELAB_ENV, &env),
+            ],
+        ))
     }
 
     /// The names of the library's functions, whose bodies are checked
@@ -183,7 +176,7 @@ pub fn ensure(width: u32, warn: &mut dyn FnMut(String)) -> Result<Arc<Library>, 
 
 fn load_or_make(dir: &Path, width: u32, warn: &mut dyn FnMut(String)) -> Result<Library, String> {
     let path = file(dir, width);
-    if let Some(library) = load(&path) {
+    if let Some(library) = load(&path, width) {
         return Ok(library);
     }
     // Another process may be making it: wait for it rather than make it
@@ -192,12 +185,12 @@ fn load_or_make(dir: &Path, width: u32, warn: &mut dyn FnMut(String)) -> Result<
         .and_then(|()| File::create(dir.join(format!("std-{width}.lock"))))
         .and_then(|f| f.lock().map(|()| f));
     if lock.is_ok()
-        && let Some(library) = load(&path)
+        && let Some(library) = load(&path, width)
     {
         return Ok(library);
     }
     let library = make(width)?;
-    if let Err(e) = store(&path, &library) {
+    if let Err(e) = store(&path, &library, width) {
         warn(format!(
             "the standard library is checked but cannot be stored at {}: {e}",
             path.display()
@@ -214,6 +207,13 @@ pub fn make(width: u32) -> Result<Library, String> {
             "the standard library is not yet available for {width}-bit targets"
         ));
     }
+    let (st, program, env) = made(width)?;
+    Ok(Library::kept(&st, program, env))
+}
+
+/// The library's program and view, and the store elaborating and checking
+/// them made their terms in.
+fn made(width: u32) -> Result<(Store, c::Program, proverb_elab::from_typed::Env), String> {
     let resolved =
         proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
     let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -226,11 +226,28 @@ pub fn make(width: u32) -> Result<Library, String> {
     let program = proverb_elab::from_source::std_library(&mut st, &resolved, &checked, width)?
         .stored_library(&mut st)?;
     let env = proverb_elab::from_source::std_env(&mut st, &resolved, &checked, width)?;
-    Ok(Library {
-        store: Arc::new(st),
-        program,
-        env,
-    })
+    Ok((st, program, env))
+}
+
+impl Library {
+    /// The library of `program` and `env`, whose terms are in `st`, with
+    /// only the terms they hold copied into a store of its own: what
+    /// elaborating and checking made on the way is left behind.
+    fn kept(
+        st: &Store,
+        mut program: c::Program,
+        mut env: proverb_elab::from_typed::Env,
+    ) -> Library {
+        let mut kept = c::new_store();
+        let mut m = c::ids::Moved::new(st, &mut kept);
+        program.ids(&mut m);
+        env.ids(&mut m);
+        Library {
+            store: Arc::new(kept),
+            program,
+            env,
+        }
+    }
 }
 
 /// Make the library and store it under this compiler's stamp, replacing
@@ -240,16 +257,14 @@ pub fn rebuild(width: u32) -> Result<(PathBuf, u64), String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let library = make(width)?;
     let path = file(&dir, width);
-    let size = store(&path, &library).map_err(|e| format!("{}: {e}", path.display()))?;
+    let size = store(&path, &library, width).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((path, size))
 }
 
-/// Written whole, then moved in place, so no reader sees half a library.
-fn store(path: &Path, library: &Library) -> std::io::Result<u64> {
-    let mut bytes = Vec::with_capacity(1 << 24);
-    bytes.extend_from_slice(MAGIC);
-    bytes.extend_from_slice(&STAMP);
-    library.write(&mut bytes).map_err(std::io::Error::other)?;
+/// Written whole, then moved in place, so no reader sees half a library
+/// (and a reader that mapped the old file keeps its contents).
+fn store(path: &Path, library: &Library, width: u32) -> std::io::Result<u64> {
+    let bytes = library.write(width).map_err(std::io::Error::other)?;
     let part = path.with_extension(format!("part{}", std::process::id()));
     let mut f = File::create(&part)?;
     f.write_all(&bytes)?;
@@ -258,33 +273,55 @@ fn store(path: &Path, library: &Library) -> std::io::Result<u64> {
     Ok(bytes.len() as u64)
 }
 
-/// The library at `path` if it is stored under this compiler's stamp.
-fn load(path: &Path) -> Option<Library> {
-    let bytes = std::fs::read(path).ok()?;
-    let rest = bytes.strip_prefix(MAGIC)?.strip_prefix(&STAMP[..])?;
-    decode(rest)
+/// The library at `path` if it is stored under this compiler's stamp,
+/// mapped: its terms are read in place.
+fn load(path: &Path, width: u32) -> Option<Library> {
+    decode(Bytes::map(path)?, width)
 }
 
-/// Core terms nest deeply: the decoder's depth limit is raised to its
-/// maximum and the decoding thread gets the stack that nesting needs.
-fn decode(bytes: &[u8]) -> Option<Library> {
-    std::thread::scope(|s| {
+/// The library stored in `bytes`, or `None` when it is of another
+/// compiler or width or damaged. The term store is checked whole and must
+/// hold the prelude's terms at their ids; each term of the program and of
+/// the view is a checked id in it. Core bodies nest deeply: the decoding
+/// thread gets the stack that nesting needs.
+fn decode(bytes: Bytes, width: u32) -> Option<Library> {
+    let file = container::open(&bytes)?;
+    if file.header != (Header { key: STAMP, width }) {
+        return None;
+    }
+    let at = |k: u32| {
+        let start = file.offset(k)?;
+        Some(start..start + file.section(k)?.len())
+    };
+    let (terms, program, env) = (
+        at(kind::TERMS)?,
+        at(kind::CORE_PROGRAM)?,
+        at(kind::ELAB_ENV)?,
+    );
+    let frozen = Frozen::open(bytes.clone(), terms).ok()?;
+    let mut st = Store::over(Arc::new(frozen));
+    if !st.extends(c::prelude_store()) {
+        return None;
+    }
+    let (program, env) = std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn_scoped(s, || {
-                let mut de = rmp_serde::Deserializer::from_read_ref(bytes);
-                de.set_max_depth(usize::MAX);
-                let mut st = c::new_store();
-                let read = c::terms::with_store(&mut st, || Read::deserialize(&mut de)).ok()?;
-                Some(Library {
-                    store: Arc::new(st),
-                    program: read.program,
-                    env: read.env,
+                c::terms::with_ids(&mut st, || {
+                    Some((
+                        postcard::from_bytes::<c::Program>(&bytes[program]).ok()?,
+                        postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()?,
+                    ))
                 })
             })
             .ok()?
             .join()
             .ok()?
+    })?;
+    Some(Library {
+        store: Arc::new(st),
+        program,
+        env,
     })
 }
 
@@ -293,21 +330,42 @@ mod tests {
     use super::*;
 
     fn round_trip(library: &Library) {
-        let mut bytes = Vec::new();
-        library.write(&mut bytes).unwrap();
-        let back = decode(&bytes).expect("the library reads back");
-        assert_eq!(back.program.fns.len(), library.program.fns.len());
+        let bytes = library.write(64).unwrap();
+        let back = decode(Bytes::from(bytes.clone()), 64).expect("the library reads back");
+        assert_eq!(back.program, library.program);
+        assert_eq!(back.env, library.env);
+        // written again from what was read: the same bytes
+        assert_eq!(back.write(64).unwrap(), bytes);
+        // another width or a damaged file is refused
+        assert!(decode(Bytes::from(bytes.clone()), 32).is_none());
+        let mut bad = bytes.clone();
+        let n = bad.len();
+        bad[n / 2] ^= 0x55;
+        let _ = decode(Bytes::from(bad), 64);
     }
 
     /// A made library reads back from its stored bytes: otherwise every
     /// build would make it again.
     #[test]
     fn a_stored_library_reads_back() {
-        let library = make(64).expect("the standard library is made");
+        let (mut st, program, env) = made(64).expect("the standard library is made");
+        let library = Library::kept(&st, program.clone(), env.clone());
+        assert!(library.store.len() < st.len());
         std::thread::scope(|s| {
             std::thread::Builder::new()
                 .stack_size(1 << 30)
                 .spawn_scoped(s, || {
+                    // what was kept is what was made, term for term
+                    let mut kept = library.new_store();
+                    let trees =
+                        |st: &mut Store, p: &c::Program, e: &proverb_elab::from_typed::Env| {
+                            c::terms::with_store(st, || serde_json::to_string(&(p, e)).unwrap())
+                        };
+                    assert!(
+                        trees(&mut st, &program, &env)
+                            == trees(&mut kept, &library.program, &library.env),
+                        "the kept library differs from the one made"
+                    );
                     round_trip(&library);
                 })
                 .unwrap()
