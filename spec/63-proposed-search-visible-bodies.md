@@ -1,8 +1,8 @@
 # 63. Proposed: which logic bodies proof search sees (RFC 0063)
 
 **Every rule in this chapter is from
-[RFC 0063](../design/rfcs/0063-search-visible-bodies.md), proposed. None
-binds or is implemented.** On acceptance, the new rules join chapter 5
+[RFC 0063](../design/rfcs/0063-search-visible-bodies.md), accepted by the
+owner on 2026-12-12. None is implemented yet.** On acceptance, the new rules join chapter 5
 and the revised rules replace their current text in chapters 5, 16, 17,
 22, 30 and 51. Sentences marked (S3) or (S4) follow the
 option the owner chose for that question on 2026-12-12 (both "yes";

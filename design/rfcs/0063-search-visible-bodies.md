@@ -1,6 +1,6 @@
 # RFC 0063: Which logic bodies proof search sees, `open logic fn`, and opaque propositions
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/logic-body-visibility.md
 - **Supersedes:** none
 - **Depends on:** RFC 0008 (explicit logical unfolding, proposed, built),

@@ -1,7 +1,8 @@
 # Which logic bodies proof search sees
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** the owner's acceptance of RFC 0063 on 2026-12-12 18:54Z, recorded on PR #191
 - **Blocks:** RFC 0063; std coverage with sealed search (546 declarations on `claude/search-sealing-wip`); `std::logical`'s `open` marks
 - **Rules:** `logic.search.bodies`, `logic.rewrite.unfold`, `logic.rewrite.compare`, `logic.unfold.open`, `logic.fn.open`, `logic.fn.open.privacy`, `logic.fn.recursive`, `logic.prop.opaque`, `logic.fn.opaque`
 
@@ -116,4 +117,14 @@ module should be the unit for both. The owner chose yes on a card at
 18:43Z: `logic.unfold.lookup` revised so any declaration in the member's
 module or a descendant may open it. Three RFC 0008 rejections are
 expectation changes (sources moved; see the RFC).
+
+### 2026-12-12 18:54Z, acceptance
+
+The owner accepted RFC 0063 as revised (card "Accept RFC 0063 as
+revised, with the three readings?"): D1-D5, S3, S4, S5 reversed (no
+statement), the module as the unit of body access, and the agent's three
+readings (inherent members may be `open`; an inherited `open` default is
+seen where its implementation is selected; comparison evaluates after
+each rewrite). Build: agent 1 parses `open`; agent 3 builds sealing,
+the module rule, the rewrite hint and the std migration.
 

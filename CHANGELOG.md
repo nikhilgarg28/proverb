@@ -3,6 +3,23 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-12
+
+### Which logic bodies proof search sees ([RFC 0063](design/rfcs/0063-search-visible-bodies.md))
+
+- A logic fn's body is closed to proof search everywhere, its own module
+  included, unless the fn is `open logic fn` (`logic.search.bodies`,
+  `logic.fn.open`). An `open` body is part of the fn's interface; a
+  trait decides `open` for its members and every implementation matches.
+  Recursive fns are never `open`.
+- One application is opened for search by `rewrite E => unfold!(E);`
+  (`logic.rewrite.unfold`); a rewrite now evaluates after each step
+  (`logic.rewrite.compare`). An unfolding equation alone opens nothing.
+- A closed implementation member opens from its module and the modules
+  inside it, as a free fn does (`logic.unfold.lookup`).
+- `prop P(..);` with no arms is an opaque proposition, proved only by
+  the trust base (`logic.prop.opaque`).
+
 ## 2026-12-10
 
 ### How trait values are written ([RFC 0057](design/rfcs/0057-trait-value-syntax.md))
