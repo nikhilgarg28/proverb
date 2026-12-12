@@ -1,0 +1,16 @@
+{
+  "question": "Is a restated signature rejected when it leaves out a contract entry?",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod arith {\n    pub fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n        gives(@(r === x + 1));\n}\nimpl mod arith {\n    fn next(x: u32) -> (r: u32)\n        needs(@(x < 100))\n    { x + 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the signature of `next` differs from the spec"
+  }
+}

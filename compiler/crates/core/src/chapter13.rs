@@ -23,10 +23,19 @@
 use crate::proof_kernel::Definition;
 use serde::{Deserialize, Serialize};
 
-/// A term of the logic (`Kernel.KTm`).
+/// A term of the logic (`Kernel.KTm`): the id of its node in the store
+/// the program's terms are in ([`terms`]). It reads and writes as its tree
+/// ([`TmTree`]) within [`terms::with_store`].
+pub type Tm = terms::TmId;
+
+/// A snapshot shape (`Kernel.Shape`): the id of its node in the store.
+pub type Shape = terms::ShapeId;
+
+/// A term of the logic as a tree: the form terms take in JSON, for the
+/// Lean model and the corpus, and the form [`terms::intern`] reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum Tm {
+pub enum TmTree {
     Var {
         x: String,
     },
@@ -41,21 +50,21 @@ pub enum Tm {
         levels: Vec<u32>,
     },
     App {
-        f: Box<Tm>,
-        a: Box<Tm>,
+        f: Box<TmTree>,
+        a: Box<TmTree>,
     },
     Lam {
-        domain: Box<Tm>,
-        body: Box<Tm>,
+        domain: Box<TmTree>,
+        body: Box<TmTree>,
     },
     Pi {
-        domain: Box<Tm>,
-        body: Box<Tm>,
+        domain: Box<TmTree>,
+        body: Box<TmTree>,
     },
     LetE {
-        ty: Box<Tm>,
-        value: Box<Tm>,
-        body: Box<Tm>,
+        ty: Box<TmTree>,
+        value: Box<TmTree>,
+        body: Box<TmTree>,
     },
     /// A numeral, as a string of digits.
     Nat {
@@ -63,43 +72,43 @@ pub enum Tm {
     },
     /// `t.f`
     Field {
-        t: Box<Tm>,
+        t: Box<TmTree>,
         f: String,
     },
     /// `t{f := v}`
     SetField {
-        t: Box<Tm>,
+        t: Box<TmTree>,
         f: String,
-        v: Box<Tm>,
+        v: Box<TmTree>,
     },
     /// A struct value, its fields in declaration order.
     Record {
-        s: Shape,
-        values: Vec<Tm>,
+        s: ShapeTree,
+        values: Vec<TmTree>,
     },
     /// An enum value: the variant and its payload, in order.
     Variant {
-        s: Shape,
+        s: ShapeTree,
         v: String,
-        values: Vec<Tm>,
+        values: Vec<TmTree>,
     },
     /// `@(t === V)` for a `bool`.
     IsBool {
-        t: Box<Tm>,
+        t: Box<TmTree>,
         value: bool,
     },
     /// A snapshot type, as a type of the kernel.
     ShapeTy {
-        s: Shape,
+        s: ShapeTree,
     },
     /// `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
     /// into the type `r`: each arm, in variant order, a function of its
     /// variant's payload to `r`.
     Cases {
-        s: Shape,
-        t: Box<Tm>,
-        r: Box<Tm>,
-        arms: Vec<Tm>,
+        s: ShapeTree,
+        t: Box<TmTree>,
+        r: Box<TmTree>,
+        arms: Vec<TmTree>,
     },
     /// `model t : r`, the model of `t`, a snapshot of a struct or enum
     /// value, as a value of `r`, an inductive type whose constructors
@@ -108,8 +117,8 @@ pub enum Tm {
     /// scalar itself, a struct or enum field's model at the constructor's
     /// field type.
     Model {
-        t: Box<Tm>,
-        r: Box<Tm>,
+        t: Box<TmTree>,
+        r: Box<TmTree>,
     },
     /// A term of a type that is not represented.
     Unrepresented {
@@ -132,18 +141,18 @@ pub enum Tm {
 /// The snapshot type of a runtime type (`Kernel.Shape`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum Shape {
+pub enum ShapeTree {
     Scalar {
-        r#type: Box<Tm>,
+        r#type: Box<TmTree>,
     },
     Record {
         name: String,
-        fields: Vec<(String, Shape)>,
+        fields: Vec<(String, ShapeTree)>,
     },
     /// An enum: each variant with the record shape of its payload.
     Enum {
         name: String,
-        variants: Vec<(String, Shape)>,
+        variants: Vec<(String, ShapeTree)>,
     },
 }
 
@@ -172,7 +181,7 @@ pub enum LogicalTy {
     /// and is copied at each step.
     Defined {
         r#type: std::sync::Arc<LogicalTy>,
-        value: std::sync::Arc<Tm>,
+        value: Tm,
     },
 }
 
@@ -260,6 +269,76 @@ pub enum Ty {
     Logical {
         ty: LogicalTy,
     },
+    /// `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`).
+    /// One type binder per entry of `binders`: its bounds, each a trait and
+    /// its arguments after the receiver, in trait declaration order, and
+    /// whether it is `?Discard`. One logical binder per entry of
+    /// `logicals`. Binders have no names: `body` writes type binder `i` of
+    /// the trait value type `d` levels out as the parameter
+    /// [`any_binder`]`(d, i)`, and logical binder `j` as the variable
+    /// [`any_logical`]`(d, j)`.
+    Any {
+        binders: Vec<AnyBinder>,
+        logicals: Vec<LogicalTy>,
+        body: Box<Ty>,
+    },
+}
+
+/// A type binder of a trait value type: its bounds and whether it is
+/// `?Discard`.
+pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
+
+/// The name by which a trait value type's body writes its type binder `i`,
+/// `d` trait value types out (`core.any.type`). No source name has this
+/// form.
+pub fn any_binder(d: usize, i: usize) -> String {
+    format!("%any{d}.{i}")
+}
+
+/// The name of a trait value type's logical binder `j`, `d` trait value
+/// types out.
+pub fn any_logical(d: usize, j: usize) -> String {
+    format!("%anyl{d}.{j}")
+}
+
+/// The level and index a type binder's name writes; none for any other
+/// name.
+fn any_binder_parts(x: &str) -> Option<(usize, usize)> {
+    if x.starts_with("%anyl") {
+        return None;
+    }
+    let (d, i) = x.strip_prefix("%any")?.split_once('.')?;
+    // the model reads naturals: digits only
+    let nat = |t: &str| {
+        (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| t.parse().ok())
+            .flatten()
+    };
+    Some((nat(d)?, nat(i)?))
+}
+
+/// How many trait value types out the type binder a name writes is bound;
+/// none for any other name.
+pub fn any_binder_depth(x: &str) -> Option<usize> {
+    any_binder_parts(x).map(|(d, _)| d)
+}
+
+/// The name as seen from one trait value type further in.
+pub fn any_binder_in(x: &str) -> String {
+    match any_binder_parts(x) {
+        Some((d, i)) => any_binder(d + 1, i),
+        None => x.to_string(),
+    }
+}
+
+/// The name as seen from one trait value type further out; none for a
+/// binder of the innermost level.
+pub fn any_binder_out(x: &str) -> Option<String> {
+    match any_binder_parts(x) {
+        Some((0, _)) => None,
+        Some((d, i)) => Some(any_binder(d - 1, i)),
+        None => Some(x.to_string()),
+    }
 }
 
 /// A constant: an integer carries its value and its resolved type.
@@ -271,7 +350,7 @@ pub enum Const {
         width: u32,
         signed: bool,
         /// A constant of `usize`/`isize`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[serde(default, skip_serializing_if = "terms::omit_false")]
         size: bool,
     },
     Bool {
@@ -316,6 +395,10 @@ pub enum Place {
     Payload {
         p: Box<Place>,
         variant: String,
+    },
+    /// `p@any`, the payload of an open trait value place (`core.any.open`).
+    AnyPayload {
+        p: Box<Place>,
     },
 }
 
@@ -371,7 +454,8 @@ pub enum LArg {
 }
 
 /// What a call names: a declared function, or a trait member for a
-/// full trait application, receiver first.
+/// full trait application, receiver first, with the trait's logical
+/// indices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Callee {
@@ -382,6 +466,8 @@ pub enum Callee {
         r#trait: String,
         args: Vec<Ty>,
         m: String,
+        #[serde(default)]
+        indices: Vec<Tm>,
     },
 }
 
@@ -437,6 +523,14 @@ pub enum RVal {
     },
     Len {
         p: Place,
+    },
+    /// `Any<..>[C..; t..](o)`, a trait value built from the payload `o`
+    /// with the witnesses given (`core.any.construct`).
+    AnyMk {
+        ty: Ty,
+        witnesses: Vec<Ty>,
+        logical: Vec<Tm>,
+        o: Operand,
     },
 }
 
@@ -593,6 +687,26 @@ pub enum Stmt {
         pin: String,
         rest: Box<Stmt>,
     },
+    /// `open p: T as <S.., a..> { s }` (`core.any.open`): the trait value
+    /// place `p`, of the type written, opened for the body, which has no
+    /// continuation.
+    OpenAny {
+        p: Place,
+        ty: Ty,
+        types: Vec<String>,
+        logicals: Vec<String>,
+        body: Box<Stmt>,
+    },
+    /// `x := Any<..>[C..; t..](k); s` (`core.any.held`): the logical trait
+    /// value built from the permission `k`, as the variable `x` of `L`.
+    AnyHold {
+        x: String,
+        ty: Ty,
+        witnesses: Vec<Ty>,
+        logical: Vec<Tm>,
+        k: String,
+        rest: Box<Stmt>,
+    },
 }
 
 /// A parameter of a `needs` block.
@@ -607,14 +721,15 @@ pub struct NeedsParam {
     pub after: Option<LogicalTy>,
 }
 
-/// A bound `I<U..>`: a trait and its arguments after the receiver, which
-/// may name the bounded parameter and the others in scope
-/// (`core.check.trait`). One with no arguments is written as the trait's
-/// name.
+/// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
+/// its logical indices, which may name the bounded parameter and the others
+/// in scope (`core.check.trait`). One with no arguments or indices is
+/// written as the trait's name; an empty list of either is left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub r#trait: String,
     pub args: Vec<Ty>,
+    pub indices: Vec<Tm>,
 }
 
 impl Bound {
@@ -622,21 +737,37 @@ impl Bound {
         Bound {
             r#trait: r#trait.into(),
             args: vec![],
+            indices: vec![],
         }
     }
 
-    /// The bound with type parameters in its arguments replaced.
+    /// The bound with type parameters in its arguments replaced; its
+    /// indices are kept (`Bound.subst`).
     pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
         Bound {
             r#trait: self.r#trait.clone(),
-            args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
+            args: self.args.iter().map(|t| t.subst_types(types)).collect(),
+            indices: self.indices.clone(),
         }
     }
-}
 
-impl std::fmt::Display for Bound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&print::bound(self))
+    /// The bound with type parameters replaced and terms substituted in its
+    /// arguments and indices.
+    pub fn subst_all(
+        &self,
+        st: &mut proverb_store::terms::Store,
+        types: &[(String, Ty)],
+        terms: &[(String, Tm)],
+    ) -> Bound {
+        Bound {
+            r#trait: self.r#trait.clone(),
+            args: self
+                .args
+                .iter()
+                .map(|t| t.subst(st, types, terms))
+                .collect(),
+            indices: self.indices.iter().map(|t| t.subst(st, terms)).collect(),
+        }
     }
 }
 
@@ -655,12 +786,28 @@ impl From<String> for Bound {
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        if self.args.is_empty() {
+        if terms::as_ids() {
+            // every field, in a format that is not self-describing
+            let mut st = s.serialize_struct("Bound", 3)?;
+            st.serialize_field("trait", &self.r#trait)?;
+            st.serialize_field("args", &self.args)?;
+            st.serialize_field("indices", &self.indices)?;
+            return st.end();
+        }
+        if self.args.is_empty() && self.indices.is_empty() {
             return s.serialize_str(&self.r#trait);
         }
-        let mut st = s.serialize_struct("Bound", 2)?;
+        // the number of fields written: a format that writes the count
+        // first (MessagePack) reads exactly that many
+        let len = 1 + usize::from(!self.args.is_empty()) + usize::from(!self.indices.is_empty());
+        let mut st = s.serialize_struct("Bound", len)?;
         st.serialize_field("trait", &self.r#trait)?;
-        st.serialize_field("args", &self.args)?;
+        if !self.args.is_empty() {
+            st.serialize_field("args", &self.args)?;
+        }
+        if !self.indices.is_empty() {
+            st.serialize_field("indices", &self.indices)?;
+        }
         st.end()
     }
 }
@@ -668,14 +815,46 @@ impl Serialize for Bound {
 impl<'de> Deserialize<'de> for Bound {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Bound, D::Error> {
         #[derive(Deserialize)]
+        struct Stored {
+            r#trait: String,
+            args: Vec<Ty>,
+            indices: Vec<Tm>,
+        }
+        if terms::as_ids() {
+            let Stored {
+                r#trait,
+                args,
+                indices,
+            } = Stored::deserialize(d)?;
+            return Ok(Bound {
+                r#trait,
+                args,
+                indices,
+            });
+        }
+        #[derive(Deserialize)]
         #[serde(untagged)]
         enum Form {
             Name(String),
-            Full { r#trait: String, args: Vec<Ty> },
+            Full {
+                r#trait: String,
+                #[serde(default)]
+                args: Vec<Ty>,
+                #[serde(default)]
+                indices: Vec<Tm>,
+            },
         }
         Ok(match Form::deserialize(d)? {
             Form::Name(t) => Bound::new(t),
-            Form::Full { r#trait, args } => Bound { r#trait, args },
+            Form::Full {
+                r#trait,
+                args,
+                indices,
+            } => Bound {
+                r#trait,
+                args,
+                indices,
+            },
         })
     }
 }
@@ -727,6 +906,10 @@ pub struct FnSig {
     /// (`core.check.prim`).
     #[serde(default)]
     pub intrinsic: Option<Intrinsic>,
+    /// The type parameters, logical parameters and `gives` names of class
+    /// `Closed` (`core.any.witness`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
 }
 
 /// A binary arithmetic or bitwise operation.
@@ -914,6 +1097,12 @@ pub struct TraitDecl {
     /// The trait's type parameters after the receiver.
     #[serde(default)]
     pub params: Vec<String>,
+    /// The trait's logical indices, with their types, which may mention
+    /// `Self` and `params` (`gen.trait.logical`). A member's signature and
+    /// the supertraits may mention them by name; the interface leaves them
+    /// out (`core.check.trait`).
+    #[serde(default)]
+    pub indices: Vec<(String, LogicalTy)>,
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
@@ -942,12 +1131,21 @@ pub struct Impl {
     /// functions takes them first, by these names (`core.syntax.decls`).
     #[serde(default)]
     pub type_params: Vec<TyParam>,
+    /// `impl<..; i..>`: its logical indices, with their types, after its
+    /// type parameters. Each occurs as an index of the receiver, of an
+    /// argument or of the trait (`core.check.trait`); each of its functions
+    /// takes them first among its logical parameters.
+    #[serde(default)]
+    pub indices: Vec<(String, LogicalTy)>,
     pub ty: Ty,
     pub r#trait: String,
     pub witness: Tm,
     /// The trait's arguments after the receiver.
     #[serde(default)]
     pub args: Vec<Ty>,
+    /// The trait's logical indices.
+    #[serde(default)]
+    pub trait_indices: Vec<Tm>,
     /// The associated types it gives.
     #[serde(default)]
     pub assoc_tys: Vec<(String, Ty)>,
@@ -971,11 +1169,32 @@ pub struct PermRecord {
 /// (`litmus-chapter13/prelude.json`): what every program is checked after
 /// (`Program::after`).
 pub fn prelude() -> &'static Program {
-    static PRELUDE: std::sync::OnceLock<Program> = std::sync::OnceLock::new();
+    &prelude_parts().0
+}
+
+/// The prelude with the store its terms are in, read once.
+fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::Store>) {
+    static PRELUDE: std::sync::OnceLock<(Program, std::sync::Arc<proverb_store::terms::Store>)> =
+        std::sync::OnceLock::new();
     PRELUDE.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
-            .expect("the exported prelude reads as a program")
+        let mut st = proverb_store::terms::Store::new();
+        let program = terms::with_store(&mut st, || {
+            serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
+        })
+        .expect("the exported prelude reads as a program");
+        (program, std::sync::Arc::new(st))
     })
+}
+
+/// The store of the prelude's terms, sealed.
+pub fn prelude_store() -> &'static std::sync::Arc<proverb_store::terms::Store> {
+    &prelude_parts().1
+}
+
+/// A store for a program checked after the prelude: the prelude's terms
+/// are its base, so the prelude's ids mean the same in it.
+pub fn new_store() -> proverb_store::terms::Store {
+    proverb_store::terms::Store::over_sealed(prelude_parts().1.clone())
 }
 
 /// A program, without the kernel's own prelude (`Kernel.Exported`).
@@ -1051,10 +1270,10 @@ pub struct StaticDecl {
 impl Program {
     /// The program with the holes and current values of each body written
     /// in as `fills` resolves them (`elab.hole`).
-    pub fn filled(mut self, fills: &Fills) -> Program {
+    pub fn filled(mut self, st: &mut proverb_store::terms::Store, fills: &Fills) -> Program {
         for (name, fs) in fills {
             if let Some(b) = self.bodies.iter_mut().find(|b| b.0 == *name) {
-                b.1.fill(fs);
+                b.1.fill(st, fs);
             }
         }
         self
@@ -1065,20 +1284,23 @@ impl Program {
     /// are checked once, then only erasure reads them, which ignores
     /// every term. Each term becomes the constant `$erased`, which no
     /// check accepts, so a body read as unchecked is refused.
-    pub fn without_body_terms(mut self) -> Program {
-        let m = fill::Map {
-            tm: &|_| Tm::Const {
-                name: "$erased".into(),
-                levels: vec![],
-            },
-            lty: &|_| LogicalTy::None,
-        };
+    pub fn without_body_terms(mut self, st: &mut proverb_store::terms::Store) -> Program {
+        struct Erased(Tm);
+        impl fill::Map for Erased {
+            fn tm(&mut self, _: Tm) -> Tm {
+                self.0
+            }
+            fn lty(&mut self, _: &LogicalTy) -> LogicalTy {
+                LogicalTy::None
+            }
+        }
+        let mut m = Erased(terms::mk::c(st, "$erased", &[]));
         for (_, b) in &mut self.bodies {
-            b.map(&m);
+            b.map(&mut m);
         }
         for (_, (_, b)) in &mut self.erased_fns {
             if let Some(b) = b {
-                b.map(&m);
+                b.map(&mut m);
             }
         }
         self
@@ -1089,18 +1311,21 @@ impl Program {
     /// its definitions as its statement alone, opaque with no value. A
     /// build checks its own program after it with those definitions taken
     /// as checked (`check::check_program_after`).
-    pub fn stored_library(self) -> Result<Program, String> {
-        let mut env = match kernel::admitted(&self) {
+    pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
+        let mut env = match kernel::admitted(st, &self) {
             Ok(env) => env,
             Err((_, why)) => return Err(why),
         };
-        let mut out = self.without_body_terms();
-        for d in &mut out.definitions {
-            if env.is_proposition(&d.r#type)? {
-                d.value = crate::proof_kernel::Term::Sort { level: 0 };
-                d.opaque_body = true;
+        let mut out = self.without_body_terms(st);
+        env.with_store(st, |env| {
+            for d in &mut out.definitions {
+                if env.is_proposition(&d.r#type)? {
+                    d.value = crate::proof_kernel::Term::Sort { level: 0 };
+                    d.opaque_body = true;
+                }
             }
-        }
+            Ok::<(), String>(())
+        })?;
         Ok(out)
     }
 
@@ -1168,10 +1393,10 @@ pub type Fills = Vec<(String, Vec<(u32, Tm)>)>;
 impl Fixture {
     /// The fixture's program after `prelude`, with what its fill resolves
     /// written in: the program a later stage receives.
-    pub fn whole(self, prelude: &Program) -> Program {
+    pub fn whole(self, st: &mut proverb_store::terms::Store, prelude: &Program) -> Program {
         let p = self.program.after(prelude);
         match &self.fills {
-            Some(fs) => p.filled(fs),
+            Some(fs) => p.filled(st, fs),
             None => p,
         }
     }
@@ -1306,14 +1531,20 @@ impl<'de> Deserialize<'de> for Integer {
     }
 }
 
+pub mod any;
 pub mod check;
 pub mod context;
 pub mod erase;
 pub mod error;
 pub mod fill;
 pub mod founded;
+pub mod ids;
 pub mod kernel;
+pub mod lower;
+pub mod mentions;
 pub mod print;
+pub mod terms;
+pub mod tree;
 
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,7 @@
   "paths": [
     "assoc_indices::Proved"
   ],
-  "file": 0,
+  "file": 33,
   "node": 35,
   "tys": [],
   "terms": [],
@@ -26,7 +26,7 @@
   "paths": [
     "assoc_indices::Assurance"
   ],
-  "file": 0,
+  "file": 33,
   "node": 1,
   "tys": [
     "prop"
@@ -72,7 +72,7 @@
     "assoc_indices::Twice::ok",
     "assoc_indices::Twice::twice"
   ],
-  "file": 0,
+  "file": 33,
   "node": 84,
   "tys": [],
   "terms": [],
@@ -97,11 +97,11 @@
 {
   "path": 0,
   "paths": [
-    "assoc_indices::impl#0",
+    "assoc_indices::impl#7667b129",
     "assoc_indices::Assurance",
     "assoc_indices::Proved"
   ],
-  "file": 0,
+  "file": 33,
   "node": 43,
   "tys": [
     {
@@ -170,7 +170,7 @@
     "assoc_indices::Twice::ok",
     "assoc_indices::Twice"
   ],
-  "file": 0,
+  "file": 33,
   "node": 91,
   "tys": [
     "nat",
@@ -231,7 +231,7 @@
     "assoc_indices::Assurance",
     "assoc_indices::Twice::ok"
   ],
-  "file": 0,
+  "file": 33,
   "node": 110,
   "tys": [
     {
@@ -406,7 +406,7 @@
     "assoc_indices::direct",
     "assoc_indices::Assurance"
   ],
-  "file": 0,
+  "file": 33,
   "node": 178,
   "tys": [
     {

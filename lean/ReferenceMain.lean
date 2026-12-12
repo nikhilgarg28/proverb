@@ -60,8 +60,7 @@ def resolve (input : Json) : Except String Json := do
     [("codes", Json.arr (Resolve.codes.toArray.map jstr)), ("cases", Json.arr cases)]
 
 /-- What the compiler's resolver made of each file of a case. -/
-def namesOf (c : Json) : Except String (Std.HashMap String (Std.HashMap Nat Types.RDef)) := do
-  let files ← (← c.getObjVal? "names").getArr?
+def namesIn (files : Array Json) : Except String (Std.HashMap String (Std.HashMap Nat Types.RDef)) := do
   let mut out := {}
   for f in files do
     let key := s!"{← f.getObjValAs? String "package"}/{← f.getObjValAs? String "path"}"
@@ -72,8 +71,12 @@ def namesOf (c : Json) : Except String (Std.HashMap String (Std.HashMap Nat Type
     out := out.insert key m
   return out
 
+def namesOf (c : Json) : Except String (Std.HashMap String (Std.HashMap Nat Types.RDef)) := do
+  namesIn (← (← c.getObjVal? "names").getArr?)
+
 def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c : Json)
-    (std32 : Option SPackage := none) :
+    (std32 : Option SPackage := none)
+    (stdNames : Std.HashMap String (Std.HashMap Nat Types.RDef) := {}) :
     Except String Json := do
   let name ← c.getObjValAs? String "name"
   -- A missing field is the legacy 64-bit target. An explicit malformed or
@@ -91,9 +94,15 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c :
     | .error _ => pure (pkgs.isEmpty || pkgs.all (·.standard))
     | .ok value => value.getBool?
   let names ← namesOf c
+  -- the shipped library's names are given once, beside the cases
+  let shared := !pkgs.any (·.standard)
+  let nameOf (key : String) :=
+    match names[key]? with
+    | some m => m
+    | none => if shared then stdNames[key]?.getD {} else {}
   let files := all.flatMap fun p => p.files.map fun f =>
     ({ pkg := p.name, path := f.path, standard := p.standard, src := f,
-       names := names[s!"{p.name}/{f.path}"]?.getD {} } : Types.TFile)
+       names := nameOf s!"{p.name}/{f.path}" } : Types.TFile)
   let (results, unsupported) := Types.checkAll files alone pointerBits
   let files := results.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
@@ -118,8 +127,13 @@ def types (input : Json) : Except String Json := do
   let std32 ← match input.getObjVal? "std32" with
     | .error _ => pure std
     | .ok value => packageOfJson kinds tokens value
+  let stdNames ← match input.getObjVal? "std_names" with
+    | .error _ => pure {}
+    | .ok value => namesIn (← value.getArr?)
   let cases ← (← input.getObjVal? "cases").getArr?
-  let cases ← cases.mapM (fun c => typesCase kinds tokens std c (some std32))
+  -- each case is checked on its own: in parallel
+  let tasks := cases.map fun c => Task.spawn fun _ => typesCase kinds tokens std c (some std32) stdNames
+  let cases ← tasks.mapM Task.get
   return Json.mkObj
     [("codes", Json.arr (Types.codes.toArray.map jstr)), ("cases", Json.arr cases)]
 

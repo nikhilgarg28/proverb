@@ -49,7 +49,32 @@ impl P<'_> {
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
             || self.at_macro_item()
+            || self.at_spec_mod()
             || self.word_from_rust().is_some()
+    }
+
+    /// `spec mod name`: `spec` is a word only here (`syntax.lex.contextual`).
+    fn at_spec_mod(&self) -> bool {
+        self.explicit_modules
+            && self.at_word(0, "spec")
+            && self.at_word(1, "mod")
+            && self.nth(2) == Ident
+    }
+
+    /// `impl mod name` starts a module's implementation block, not an
+    /// implementation for a type (`mod.spec.syntax`).
+    fn at_impl_mod(&self) -> bool {
+        self.explicit_modules && self.at(Impl) && self.at_word(1, "mod") && self.nth(2) == Ident
+    }
+
+    /// The name and the inline body or `;` of a module declaration.
+    fn module_rest(&mut self) {
+        self.expect(Ident, "the module name");
+        if self.at(LBrace) {
+            self.item_list();
+        } else {
+            self.expect(Semi, "`;` or a module body");
+        }
     }
 
     /// Something that is not a declaration stands where one must. Report it
@@ -236,6 +261,22 @@ impl P<'_> {
             Struct => self.structure(),
             Enum | Union => self.enumeration(),
             Trait => self.interface(),
+            Impl if self.at_impl_mod() => {
+                if vis {
+                    self.report(|p| {
+                        Diagnostic::new(
+                            codes::EXPECTED,
+                            "an implementation block takes no visibility",
+                            p.tok(0).span(),
+                            "the module's visibility is written on its `spec mod`",
+                        )
+                    });
+                }
+                self.bump();
+                self.bump();
+                self.module_rest();
+                ImplModItem
+            }
             Impl => self.implementation(),
             Type => self.type_item(),
             Const | Static => self.constant(),
@@ -248,13 +289,14 @@ impl P<'_> {
             Ident if self.at_macro_item() => self.macro_item(),
             Ident if self.explicit_modules && self.at_word(0, "mod") => {
                 self.bump();
-                self.expect(Ident, "the module name");
-                if self.at(LBrace) {
-                    self.item_list();
-                } else {
-                    self.expect(Semi, "`;` or a module body");
-                }
+                self.module_rest();
                 ModItem
+            }
+            Ident if self.at_spec_mod() => {
+                self.bump();
+                self.bump();
+                self.module_rest();
+                SpecModItem
             }
             Ident if self.word_from_rust().is_some() => self.rust_word(),
             _ => {
@@ -819,23 +861,28 @@ impl P<'_> {
     }
 
     /// `A + ?B + !C`
-    fn bounds(&mut self) {
+    pub(crate) fn bounds(&mut self) {
         let m = self.open();
         loop {
-            let b = self.open();
-            if !self.eat(Question) {
-                self.eat(Bang);
-            }
-            // the trait of a bound may fix its associated types
-            self.bound_args = self.at_any(&[Ident, SelfUpper, ColonColon]);
-            self.ty_no_arrow();
-            self.bound_args = false;
-            self.close(b, Bound);
+            self.bound();
             if !self.eat(Plus) {
                 break;
             }
         }
         self.close(m, Bounds);
+    }
+
+    /// One bound: `A`, `?A` or `!A`.
+    pub(crate) fn bound(&mut self) {
+        let b = self.open();
+        if !self.eat(Question) {
+            self.eat(Bang);
+        }
+        // the trait of a bound may fix its associated types
+        self.bound_args = self.at_any(&[Ident, SelfUpper, ColonColon]);
+        self.ty_no_arrow();
+        self.bound_args = false;
+        self.close(b, Bound);
     }
 
     fn where_clause(&mut self) {

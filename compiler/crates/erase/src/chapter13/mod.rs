@@ -50,47 +50,60 @@ pub(crate) fn unsupported(what: &str) -> Error {
 /// A chapter 13 program the chapter 13 checker accepted. The constructor is
 /// the checking boundary: erasure reads only checked programs.
 pub struct Checked13<'p> {
+    st: &'p proverb_store::terms::Store,
     program: &'p c::Program,
 }
 
 impl<'p> Checked13<'p> {
-    pub fn new(program: &'p c::Program) -> Result<Self> {
-        c::check::check_program(program).map_err(|e| Error {
+    pub fn new(st: &'p mut proverb_store::terms::Store, program: &'p c::Program) -> Result<Self> {
+        c::check::check_program(st, program).map_err(|e| Error {
             kind: ErrorKind::Rejected,
             function: (!e.decl.is_empty()).then(|| e.decl.clone()),
             message: e.to_string(),
             path: e.path.clone(),
         })?;
-        Ok(Checked13 { program })
+        Ok(Checked13 { st, program })
     }
 
     /// Check a program whose holes elaboration's `search` fills, in one
     /// pass, and write what each resolved to in (`elab.hole`): the program
     /// left is the one that pass checked.
     pub fn filling(
+        st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
         search: &dyn c::check::Search,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = c::check::check_program_with(program, Some(search))?;
-        *program = std::mem::take(program).filled(&fills);
-        Ok(Checked13 { program })
+        let fills = c::check::check_program_with(st, program, Some(search))?;
+        *program = std::mem::take(program).filled(st, &fills);
+        Ok(Checked13 { st, program })
     }
 
     /// [`Checked13::filling`] on a program after a library checked
     /// already: the bodies of the functions `checked` names are not
-    /// checked again (`core.syntax.decls`).
+    /// checked again (`core.syntax.decls`), and the library's logical
+    /// declarations come from its admitted environment when given.
     pub fn filling_after(
+        st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
         checked: &dyn Fn(&str) -> bool,
         search: &dyn c::check::Search,
+        library: Option<&c::kernel::LibraryKernel>,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = c::check::check_program_after(program, checked, Some(search))?;
-        *program = std::mem::take(program).filled(&fills);
-        Ok(Checked13 { program })
+        let fills = match library {
+            Some(l) => c::check::check_program_over(st, program, checked, Some(search), l)?,
+            None => c::check::check_program_after(st, program, checked, Some(search))?,
+        };
+        *program = std::mem::take(program).filled(st, &fills);
+        Ok(Checked13 { st, program })
     }
 
     pub fn program(&self) -> &'p c::Program {
         self.program
+    }
+
+    /// The store the program's terms are in.
+    pub fn store(&self) -> &'p proverb_store::terms::Store {
+        self.st
     }
 }
 
@@ -98,6 +111,9 @@ impl<'p> Checked13<'p> {
 /// reads.
 pub(crate) struct Cx<'p> {
     pub(crate) p: &'p c::Program,
+    /// The store of the program's terms, read only: erasure makes no term
+    /// (indices are erased), and only prints types that mention one.
+    pub(crate) st: &'p proverb_store::terms::Store,
     pub(crate) structs: FxMap<&'p str, &'p c::StructDecl>,
     pub(crate) enums: FxMap<&'p str, &'p c::EnumDecl>,
     /// The runtime functions: those of `fns` not marked erased.
@@ -141,9 +157,14 @@ impl<'p> Cx<'p> {
         }
     }
 
-    fn new(p: &'p c::Program, target: proverb_target::Target) -> Result<Cx<'p>> {
+    fn new(
+        st: &'p proverb_store::terms::Store,
+        p: &'p c::Program,
+        target: proverb_target::Target,
+    ) -> Result<Cx<'p>> {
         let mut cx = Cx {
             p,
+            st,
             target,
             structs: p.structs.iter().map(|d| (d.name.as_str(), d)).collect(),
             enums: p.enums.iter().map(|d| (d.name.as_str(), d)).collect(),
@@ -268,7 +289,7 @@ pub(crate) fn bound_refs(cx: &Cx<'_>, p: &c::TyParam) -> Vec<c::Bound> {
     };
     let mut out: Vec<c::Bound> = vec![];
     for b in &p.bounds {
-        for j in impls.closure_at(&me, b) {
+        for j in impls.closure_types(&me, b) {
             if !out.iter().any(|o| o.r#trait == j.r#trait) {
                 out.push(j);
             }
@@ -283,6 +304,7 @@ pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
     c::Bound {
         r#trait: b.r#trait.clone(),
         args: b.args.iter().map(|t| cx.close(t, s)).collect(),
+        indices: b.indices.clone(),
     }
 }
 
@@ -358,7 +380,9 @@ pub fn statement_count(s: &c::Stmt) -> usize {
         | S::Hold { rest, .. }
         | S::HoldCall { rest, .. }
         | S::Release { rest, .. }
-        | S::Enter { rest, .. } => statement_count(rest),
+        | S::Enter { rest, .. }
+        | S::OpenAny { body: rest, .. }
+        | S::AnyHold { rest, .. } => statement_count(rest),
         S::Case { arms, .. } => arms.iter().map(|(_, (_, b))| statement_count(b)).sum(),
         S::CasePlace { arms, .. } => arms.iter().map(|(_, b)| statement_count(b)).sum(),
         S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {
@@ -395,7 +419,7 @@ pub fn erase_with(
     policy: Specialization,
     threads: usize,
 ) -> Result<Program> {
-    let cx = Cx::new(checked.program, target)?;
+    let cx = Cx::new(checked.st, checked.program, target)?;
     link::link(&cx, policy, threads)
 }
 

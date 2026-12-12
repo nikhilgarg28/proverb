@@ -6,6 +6,7 @@
 use super::check::{Chk, CoreError, Rule};
 use super::kernel::{Kernel, lookup};
 use super::{Arg, Callee, FnResult, FnSig, LArg, Mode, Operand, Place, RVal, Stmt};
+use proverb_store::terms::Store;
 
 macro_rules! need {
     ($cond:expr, $r:expr, $($msg:tt)*) => {
@@ -19,7 +20,7 @@ fn place_ok(p: &Place) -> bool {
     match p {
         Place::Loc { .. } => true,
         Place::Stat { .. } => false,
-        Place::Field { p, .. } | Place::Payload { p, .. } => place_ok(p),
+        Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => place_ok(p),
         Place::Elem { p, index, .. } => place_ok(p) && operand_ok(index),
         Place::Range { p, lo, hi, .. } => place_ok(p) && operand_ok(lo) && operand_ok(hi),
     }
@@ -103,11 +104,11 @@ pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
 }
 
 /// `ErasedRVal`.
-fn erased_rval(k: &Kernel<'_>, r: &RVal) -> Chk<()> {
+fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
     match r {
         RVal::Use { o } => no_static(operand_ok(o)),
         RVal::Call { f, args, largs, .. } => {
-            let Some(fs) = k.sig(&f.callee) else {
+            let Some(fs) = k.sig(st, &f.callee) else {
                 return Err(super::check::no_sig(&f.callee));
             };
             need!(
@@ -127,11 +128,15 @@ fn erased_rval(k: &Kernel<'_>, r: &RVal) -> Chk<()> {
         | RVal::Array { elems: os, .. } => no_static(os.iter().all(operand_ok)),
         RVal::Repeated { o, .. } => no_static(operand_ok(o)),
         RVal::Len { p } => no_static(place_ok(p)),
+        RVal::AnyMk { .. } => Err(CoreError::new(
+            Rule::FnEraseBody,
+            "a trait value is not built in an erased body yet",
+        )),
     }
 }
 
 /// `ErasedBody`.
-pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
+pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
     match s {
         Stmt::Var { x, ty, rest } => {
             need!(
@@ -139,19 +144,19 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
                 Rule::FnEraseBody,
                 "the local {x} has a runtime type"
             );
-            erased_body(k, rest)
+            erased_body(k, st, rest)
         }
         Stmt::Assign { p, r, rest } => {
             no_static(place_ok(p))?;
-            erased_rval(k, r)?;
-            erased_body(k, rest)
+            erased_rval(k, st, r)?;
+            erased_body(k, st, rest)
         }
         Stmt::LetE { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
-            erased_body(k, rest)
+            erased_body(k, st, rest)
         }
         Stmt::Clear { p, rest } => {
             no_static(place_ok(p))?;
-            erased_body(k, rest)
+            erased_body(k, st, rest)
         }
         Stmt::Take { p, rest, .. }
         | Stmt::Put { p, rest, .. }
@@ -161,19 +166,19 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
         | Stmt::Select { p, rest, .. }
         | Stmt::Hold { p, rest, .. } => {
             no_static(place_ok(p))?;
-            erased_body(k, rest)
+            erased_body(k, st, rest)
         }
         Stmt::Case { o, arms, .. } => {
             no_static(operand_ok(o))?;
-            arms.iter().try_for_each(|a| erased_body(k, &a.1.1))
+            arms.iter().try_for_each(|a| erased_body(k, st, &a.1.1))
         }
         Stmt::CasePlace { p, arms, .. } => {
             no_static(place_ok(p))?;
-            arms.iter().try_for_each(|a| erased_body(k, &a.1))
+            arms.iter().try_for_each(|a| erased_body(k, st, &a.1))
         }
         Stmt::Join { body, rest, .. } => {
-            erased_body(k, body)?;
-            erased_body(k, rest)
+            erased_body(k, st, body)?;
+            erased_body(k, st, rest)
         }
         Stmt::Jump { args, .. } => no_static(args.iter().all(larg_ok)),
         Stmt::Ret { o, gives } => no_static(operand_ok(o) && gives.iter().all(larg_ok)),
@@ -192,6 +197,10 @@ pub fn erased_body(k: &Kernel<'_>, s: &Stmt) -> Chk<()> {
             "an accessor call in an erased body",
         )),
         Stmt::Enter { .. } => Err(CoreError::new(Rule::FnEraseBody, "enter in an erased body")),
+        Stmt::OpenAny { .. } | Stmt::AnyHold { .. } => Err(CoreError::new(
+            Rule::FnEraseBody,
+            "a trait value is not opened or built in an erased body yet",
+        )),
     }
 }
 
@@ -220,6 +229,7 @@ fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
             out.push(&f.callee);
             callees(rest, out)
         }
+        Stmt::OpenAny { body: rest, .. } | Stmt::AnyHold { rest, .. } => callees(rest, out),
         Stmt::Case { arms, .. } => arms.iter().for_each(|a| callees(&a.1.1, out)),
         Stmt::CasePlace { arms, .. } => arms.iter().for_each(|a| callees(&a.1, out)),
         Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {

@@ -6,7 +6,7 @@
 //! top (`Types`). Two types are equal exactly when their numbers are, once
 //! inference variables are resolved.
 
-use proverb_resolve::ItemId;
+use proverb_resolve::{FileId, ItemId};
 
 #[derive(
     Clone,
@@ -224,7 +224,41 @@ pub enum Kind {
     Proof,
     /// `A -> B`, a logical function.
     Arrow(Ty, Ty),
+    /// `Any<|S: B, ..| -> Body>` (`gen.any.type`): its binders, each a
+    /// `Hidden` or a `HiddenValue`, in order, and its body, in which a
+    /// binder is a `BoundVar`. Bounds are sorted, so two equal trait value
+    /// types are one type.
+    Any(List, Ty),
+    /// A type binder of a trait value type: its bound's traits (`Trait`),
+    /// sorted by declaration, then its associated-type equalities
+    /// (`Equal`), and its classes (`HIDDEN_*`).
+    Hidden(List, u8),
+    /// A logical binder of a trait value type, with its type.
+    HiddenValue(Ty),
+    /// A trait of a binder's bound, with its arguments after the receiver,
+    /// which is the binder. Only in a `Hidden`'s list.
+    Trait(ItemId, List),
+    /// `<S as Tr>::N = U` in a binder's bound. Only in a `Hidden`'s list.
+    Equal(Ty, Ty),
+    /// A binder of a trait value type in its body or bounds: how many
+    /// trait value types out from the innermost one around it, and its
+    /// position there.
+    BoundVar(u32, u32),
+    /// `fn(P1, .., Pn) -> R` (`fn.pointer`), or `extern fn(..) -> R` when
+    /// the flag is set (`fn.pointer.extern`): its parameters, each a type
+    /// or a `Lent` one, and its result.
+    FnPtr(List, Ty, bool),
+    /// A parameter of a function pointer type passed by `&` or, when the
+    /// flag is set, by `&mut`. Only in a `FnPtr`'s parameter list.
+    Lent(Ty, bool),
 }
+
+/// A type binder's bound includes `?Discard`.
+pub const HIDDEN_LINEAR: u8 = 1;
+/// A type binder's bound includes `Copy`.
+pub const HIDDEN_COPY: u8 = 2;
+/// A type binder's bound includes `Logical`.
+pub const HIDDEN_LOGICAL: u8 = 4;
 
 impl Kind {
     /// A type with no runtime values: the logical numbers, propositions,
@@ -244,7 +278,7 @@ impl Kind {
 
 pub use proverb_syntax::hash::{FastHasher, FastMap};
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Interner {
     kinds: Vec<Kind>,
     #[serde(skip)]
@@ -252,6 +286,14 @@ pub struct Interner {
     lists: Vec<Ty>,
     #[serde(skip)]
     list_map: FastMap<Vec<Ty>, List>,
+    /// Where each trait value type made here is first written: its file
+    /// and the closure-type node that names its binders. The checks of the
+    /// whole type that need every declaration (`gen.any.layout`) report
+    /// there, with the binders' names.
+    pub(crate) written: Vec<(Ty, FileId, u32)>,
+    /// the types in `written`, rebuilt when it was read back
+    #[serde(skip)]
+    written_seen: FastMap<Ty, ()>,
 }
 
 impl Interner {
@@ -340,14 +382,47 @@ impl Interner {
                     .is_some_and(|list| list.iter().all(|ty| in_scope(*ty, i)))
             };
             match *kind {
-                Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
-                    list(l)
-                }
-                Kind::Array(ty, _) | Kind::Slice(ty) => in_scope(ty, i),
-                Kind::Arrow(a, b) => in_scope(a, i) && in_scope(b, i),
+                Kind::Tuple(l)
+                | Kind::Adt(_, l)
+                | Kind::Std(_, l)
+                | Kind::Associated(_, _, l)
+                | Kind::Hidden(l, _)
+                | Kind::Trait(_, l) => list(l),
+                Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && in_scope(ty, i),
+                Kind::Array(ty, _)
+                | Kind::Slice(ty)
+                | Kind::HiddenValue(ty)
+                | Kind::Lent(ty, _) => in_scope(ty, i),
+                Kind::Arrow(a, b) | Kind::Equal(a, b) => in_scope(a, i) && in_scope(b, i),
                 _ => true,
             }
         })
+    }
+
+    /// Rewrite every declaration a standalone arena names, and the member
+    /// token of each associated type with it; none if `f` fails for one.
+    /// Stored results name declarations by identity (RFC 0056), so the
+    /// arena is rewritten on the way out and on the way in. The arena's
+    /// lookup tables are dropped: it is only read after this.
+    pub(crate) fn map_items(
+        &mut self,
+        f: &mut impl FnMut(ItemId, Option<&mut u32>) -> Option<ItemId>,
+    ) -> Option<()> {
+        self.map.clear();
+        self.list_map.clear();
+        for kind in &mut self.kinds {
+            match kind {
+                Kind::Adt(id, _)
+                | Kind::ScopedIndex(_, id)
+                | Kind::LocalIndex(_, id)
+                | Kind::Trait(id, _) => {
+                    *id = f(*id, None)?;
+                }
+                Kind::Associated(id, token, _) => *id = f(*id, Some(token))?,
+                _ => {}
+            }
+        }
+        Some(())
     }
 }
 
@@ -358,6 +433,12 @@ pub struct Types<'g> {
 }
 
 impl<'g> Types<'g> {
+    /// The trait value types this body wrote that the declarations do not
+    /// hold, with where each is first written.
+    pub(crate) fn written_here(&self) -> &[(Ty, FileId, u32)] {
+        &self.local.written
+    }
+
     pub fn new(global: &'g Interner) -> Types<'g> {
         Types {
             global,
@@ -461,6 +542,23 @@ pub(crate) fn import_type(
         Kind::Adt(id, l) => Kind::Adt(id, list(into, from, l, memo)),
         Kind::Std(s, l) => Kind::Std(s, list(into, from, l, memo)),
         Kind::Associated(id, m, l) => Kind::Associated(id, m, list(into, from, l, memo)),
+        Kind::Any(l, body) => Kind::Any(
+            list(into, from, l, memo),
+            import_type(into, from, body, memo),
+        ),
+        Kind::Hidden(l, flags) => Kind::Hidden(list(into, from, l, memo), flags),
+        Kind::HiddenValue(t) => Kind::HiddenValue(import_type(into, from, t, memo)),
+        Kind::FnPtr(l, r, ext) => Kind::FnPtr(
+            list(into, from, l, memo),
+            import_type(into, from, r, memo),
+            ext,
+        ),
+        Kind::Lent(t, m) => Kind::Lent(import_type(into, from, t, memo), m),
+        Kind::Trait(id, l) => Kind::Trait(id, list(into, from, l, memo)),
+        Kind::Equal(a, b) => Kind::Equal(
+            import_type(into, from, a, memo),
+            import_type(into, from, b, memo),
+        ),
         k => k,
     };
     let moved = into.mk(kind);
@@ -479,6 +577,9 @@ pub trait Store {
 
     /// The `i`th type of a list.
     fn at(&self, l: List, i: usize) -> Ty;
+
+    /// Record where a trait value type is written, the first time.
+    fn written(&mut self, ty: Ty, file: FileId, node: u32);
 
     fn unit(&mut self) -> Ty {
         let l = self.mk_list(&[]);
@@ -530,6 +631,39 @@ pub trait Store {
                 let l = each(self, l);
                 self.mk(Kind::Associated(id, m, l))
             }
+            // a binder is not a parameter: only the parameters around the
+            // trait value type are replaced
+            Kind::Any(l, body) => {
+                let l = each(self, l);
+                let body = self.subst(body, args);
+                self.mk(Kind::Any(l, body))
+            }
+            Kind::Hidden(l, flags) => {
+                let l = each(self, l);
+                self.mk(Kind::Hidden(l, flags))
+            }
+            Kind::HiddenValue(t) => {
+                let t = self.subst(t, args);
+                self.mk(Kind::HiddenValue(t))
+            }
+            Kind::FnPtr(l, r, ext) => {
+                let l = each(self, l);
+                let r = self.subst(r, args);
+                self.mk(Kind::FnPtr(l, r, ext))
+            }
+            Kind::Lent(t, m) => {
+                let t = self.subst(t, args);
+                self.mk(Kind::Lent(t, m))
+            }
+            Kind::Trait(id, l) => {
+                let l = each(self, l);
+                self.mk(Kind::Trait(id, l))
+            }
+            Kind::Equal(a, b) => {
+                let a = self.subst(a, args);
+                let b = self.subst(b, args);
+                self.mk(Kind::Equal(a, b))
+            }
             _ => ty,
         }
     }
@@ -548,6 +682,14 @@ impl Store for Interner {
     fn at(&self, l: List, i: usize) -> Ty {
         self.global_list(l)[i]
     }
+    fn written(&mut self, ty: Ty, file: FileId, node: u32) {
+        if self.written_seen.len() != self.written.len() {
+            self.written_seen = self.written.iter().map(|&(t, _, _)| (t, ())).collect();
+        }
+        if self.written_seen.insert(ty, ()).is_none() {
+            self.written.push((ty, file, node));
+        }
+    }
 }
 
 impl Store for Types<'_> {
@@ -562,5 +704,11 @@ impl Store for Types<'_> {
     }
     fn at(&self, l: List, i: usize) -> Ty {
         Types::list(self, l)[i]
+    }
+    fn written(&mut self, ty: Ty, file: FileId, node: u32) {
+        // a type the declarations hold was recorded with them
+        if ty.0 & LOCAL != 0 {
+            Store::written(&mut self.local, ty, file, node);
+        }
     }
 }

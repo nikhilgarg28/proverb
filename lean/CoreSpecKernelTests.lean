@@ -12,7 +12,7 @@ open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitm
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}
-  let base := Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env })))
+  let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))))
   let P := withDecls base
   let mut bad := 0
   for t in cases ++ arithCases ++ elemCases do
@@ -29,7 +29,7 @@ def main : IO UInt32 := do
     let ok := rule == t.expect
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} trait members, {t.name}: {got}"
-  for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases do
+  for t in staticCases ++ primCases ++ joinCases ++ dropCases ++ clearCases ++ consumeCases ++ copyCases ++ dropDefCases ++ listCases do
     let (got, rule) := match (traitProgram P t).check with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)
@@ -134,7 +134,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + 9
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + 9
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
@@ -223,17 +223,23 @@ def main : IO UInt32 := do
   IO.println s!"\n{total - differ} of {total} deed litmus programs get the model's verdict in chapter 13 form"
   -- The JSON form: each program read back from its text is the same
   -- program and gets the same result, message included.
-  let shared := Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env })))
+  let shared := Lists.withLists (Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))))
   let all := DeedLitmus.programs shared ++ KernelLitmus.programs shared
+  let base := shared.exported
+  -- each program independently, in parallel; the results read in order
+  let survives (P : Program) : Bool :=
+    match P.reread base with
+    | .ok Q =>
+      let e := P.exported
+      (Lean.toJson Q.exported).compress == (Lean.toJson e).compress &&
+        verdict Q.check == verdict P.check
+    | .error _ => false
+  let tasks := all.map fun (name, P) => (name, Task.spawn fun _ => survives P)
   let mut lost := 0
-  for (name, P) in all do
-    let same := match P.reread shared.exported with
-      | .ok Q =>
-        (Lean.toJson Q.exported).compress == (Lean.toJson P.exported).compress &&
-          verdict Q.check == verdict P.check
-      | .error _ => false
+  for (name, t) in tasks do
+    let same := t.get
     unless same do
       lost := lost + 1
       IO.println s!"FAIL {name}: the program read back from JSON differs"
   IO.println s!"{all.length - lost} of {all.length} programs survive the JSON form"
-  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length then 0 else 1)
+  pure (if bad == 0 && differ == 0 && lost == 0 && all.length == total + filledCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length then 0 else 1)

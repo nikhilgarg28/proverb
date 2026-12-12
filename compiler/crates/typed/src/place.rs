@@ -240,6 +240,10 @@ impl<'f> Placer<'f, '_> {
                 }
             }
             Ty::Slice(elem) => Ty::Slice(self.ty(c, *elem)?),
+            Ty::Arrow { param, ret } => Ty::Arrow {
+                param: self.ty(c, *param)?,
+                ret: self.ty(c, *ret)?,
+            },
             Ty::Ptr(elem) => Ty::Ptr(self.ty(c, *elem)?),
             Ty::Snap(elem) => Ty::Snap(self.ty(c, *elem)?),
             Ty::Adt {
@@ -339,6 +343,7 @@ impl<'f> Placer<'f, '_> {
         Ok(TraitRef {
             r#trait: self.path(c, r.r#trait),
             args: self.tys(c, &r.args)?,
+            indices: self.terms(c, &r.indices)?,
             bindings: r
                 .bindings
                 .iter()
@@ -349,9 +354,15 @@ impl<'f> Placer<'f, '_> {
 
     fn impl_ref(&mut self, c: &mut Copy<'_>, r: &ImplRef) -> R<ImplRef> {
         Ok(match r {
-            ImplRef::Impl { path, args, impls } => ImplRef::Impl {
+            ImplRef::Impl {
+                path,
+                args,
+                indices,
+                impls,
+            } => ImplRef::Impl {
                 path: self.path(c, *path),
                 args: self.tys(c, args)?,
+                indices: self.terms(c, indices)?,
                 impls: self.impl_refs(c, impls)?,
             },
             ImplRef::Bound(bound, ty) => {
@@ -530,6 +541,11 @@ impl<'f> Placer<'f, '_> {
                     }
                 }
                 Stmt::Expr(e) => Stmt::Expr(self.expr(c, e)?),
+                Stmt::Rewrite { from, to, proof } => Stmt::Rewrite {
+                    from: self.boxed(c, from)?,
+                    to: self.boxed(c, to)?,
+                    proof: self.boxed_opt(c, proof)?,
+                },
             });
         }
         Ok(Block {
@@ -844,8 +860,31 @@ impl<'f> Placer<'f, '_> {
             K::Unfold { call } => K::Unfold {
                 call: self.boxed(c, call)?,
             },
+            K::IndexRange { base, start, end } => K::IndexRange {
+                base: self.boxed(c, base)?,
+                start: self.boxed_opt(c, start)?,
+                end: self.boxed_opt(c, end)?,
+            },
+            K::Len { base } => K::Len {
+                base: self.boxed(c, base)?,
+            },
+            K::Lambda { params, body } => K::Lambda {
+                params: params
+                    .iter()
+                    .map(|(l, t)| Ok((self.bind(c, *l)?, self.ty(c, *t)?)))
+                    .collect::<R<_>>()?,
+                body: self.boxed(c, body)?,
+            },
+            K::Apply { fun, args } => K::Apply {
+                fun: self.boxed(c, fun)?,
+                args: self.exprs(c, args)?,
+            },
             K::ApplyProof { proof, args } => K::ApplyProof {
                 proof: self.boxed(c, proof)?,
+                args: self.exprs(c, args)?,
+            },
+            K::PropApp { prop, args } => K::PropApp {
+                prop: self.path(c, *prop),
                 args: self.exprs(c, args)?,
             },
             K::Assume(p) => K::Assume(self.boxed(c, p)?),

@@ -131,6 +131,38 @@ pub(crate) fn thunk_abi(cx: &Cx<'_>, sig: &c::FnSig) -> Result<RTy> {
     Ok(RTy::FnPtr(ps, Box::new(ret)))
 }
 
+/// The run-time result of a shared body that yields places declared
+/// `components`: per place, a byte pointer where its declared type is
+/// generic, a typed pointer where it is concrete and has bytes; one bare,
+/// several in a tuple.
+pub(crate) fn shared_places_rty(cx: &Cx<'_>, components: &[(bool, Ty)]) -> Result<RTy> {
+    let mut ptrs = vec![];
+    for (_, t) in components {
+        if mentions_param(t) {
+            ptrs.push(byte_ptr());
+            continue;
+        }
+        let rt = cx.rty(t)?;
+        if rt.is_runtime() {
+            ptrs.push(RTy::Ptr(Box::new(rt)));
+        }
+    }
+    Ok(match ptrs.len() {
+        1 => ptrs.pop().unwrap(),
+        _ => RTy::Tuple(ptrs),
+    })
+}
+
+/// One place yielded through the shared ABI, as its caller sees it.
+enum Yielded {
+    /// A typed pointer to it.
+    Typed(LocalId),
+    /// A byte pointer to it: its type is dynamic for the caller.
+    Dyn(LocalId),
+    /// It has no bytes.
+    Erased,
+}
+
 impl Fx<'_, '_> {
     fn sh(&mut self) -> &mut Shared {
         self.shared.as_mut().expect("a shared body")
@@ -402,6 +434,28 @@ impl Fx<'_, '_> {
             return Ok(PlaceL::Erased(ft));
         };
         self.dyn_part(l, at, ft)
+    }
+
+    /// The place of field `j` of variant `v`'s payload of the dynamic enum
+    /// of type `t` whose address is in `l`.
+    pub(super) fn dyn_payload_field(
+        &mut self,
+        l: LocalId,
+        t: &Ty,
+        v: usize,
+        j: usize,
+    ) -> Result<PlaceL> {
+        let variants = self.cx.enum_variants(t)?;
+        let ft = variants[v]
+            .1
+            .get(j)
+            .cloned()
+            .ok_or_else(|| unsupported("a payload field out of range"))?;
+        let layout = self.layout(t)?;
+        match layout.variants[v][j].clone() {
+            None => Ok(PlaceL::Erased(ft)),
+            Some(at) => self.dyn_part(l, at, ft),
+        }
     }
 
     /// The place of type `t` at `at` bytes past the address in `l`.
@@ -679,6 +733,7 @@ impl Fx<'_, '_> {
                 r#trait,
                 args: targs,
                 m,
+                ..
             } => {
                 let targs: Vec<Ty> = targs.iter().map(|t| self.close(t)).collect();
                 let Some(Ty::Param { name }) = targs.first() else {
@@ -743,36 +798,188 @@ impl Fx<'_, '_> {
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));
                 }
-                let s = bind(&sig.type_params, &types)?;
-                let closed = close_sig(self.cx, sig, &s);
-                let mut out = vec![];
-                for t in &types {
-                    let r = self.record(t)?;
-                    out.push(Arg::Value(r));
-                }
-                for (p, t) in sig.type_params.iter().zip(&types) {
-                    for b in &bound_refs(self.cx, p) {
-                        let table = self.table_of(&bound_at(self.cx, b, &s), t)?;
-                        out.push(Arg::Value(table));
-                    }
-                }
-                if closed.params.len() != args.len() {
-                    return Err(unsupported("a call with the wrong number of arguments"));
-                }
-                // The shared body's ABI follows the declared types: a
-                // parameter of generic type comes by address, even where
-                // this call's argument is of a concrete type.
-                for (((_, (_, decl)), (_, (mode, t))), a) in
-                    sig.params.iter().zip(&closed.params).zip(args)
-                {
-                    self.declared_arg(*mode, decl, t, a, &mut out)?;
-                }
+                let (closed, out) = self.shared_fn_args(sig, &types, args)?;
                 let id = self.shared_callee(g);
                 self.shared_result(&sig.ret, &closed.ret, dest, out, |args| {
                     Value::Call(id, args)
                 })
                 .map(Some)
             }
+        }
+    }
+
+    /// The arguments of a call of `sig`'s shared body at `types`: their
+    /// records, their bounds' member tables, then the arguments by the
+    /// declared types. Also `sig` closed at `types`.
+    fn shared_fn_args(
+        &mut self,
+        sig: &c::FnSig,
+        types: &[Ty],
+        args: &[CArg],
+    ) -> Result<(c::FnSig, Vec<Arg>)> {
+        let s = bind(&sig.type_params, types)?;
+        let closed = close_sig(self.cx, sig, &s);
+        let mut out = vec![];
+        for t in types {
+            let r = self.record(t)?;
+            out.push(Arg::Value(r));
+        }
+        for (p, t) in sig.type_params.iter().zip(types) {
+            for b in &bound_refs(self.cx, p) {
+                let table = self.table_of(&bound_at(self.cx, b, &s), t)?;
+                out.push(Arg::Value(table));
+            }
+        }
+        if closed.params.len() != args.len() {
+            return Err(unsupported("a call with the wrong number of arguments"));
+        }
+        // The shared body's ABI follows the declared types: a parameter of
+        // generic type comes by address, even where this call's argument is
+        // of a concrete type.
+        for (((_, (_, decl)), (_, (mode, t))), a) in sig.params.iter().zip(&closed.params).zip(args)
+        {
+            self.declared_arg(*mode, decl, t, a, &mut out)?;
+        }
+        Ok((closed, out))
+    }
+
+    /// `hold x = f(..)` in a shared body, where `f` is called at dynamic
+    /// type arguments: a call of its shared body, each yielded place bound
+    /// by the pointer it comes back as. False for any other hold.
+    pub(super) fn hold_shared(
+        &mut self,
+        x: &str,
+        f: &c::Target,
+        args: &[CArg],
+        out: &mut Vec<StmtId>,
+    ) -> Result<bool> {
+        if self.shared.is_none() {
+            return Ok(false);
+        }
+        let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
+        let g = match &f.callee {
+            Callee::Member { args: targs, .. } => {
+                if targs.iter().any(|t| mentions_param(&self.close(t))) {
+                    return Err(unsupported(
+                        "a trait member that returns places, through a bound",
+                    ));
+                }
+                return Ok(false);
+            }
+            Callee::Fn { g } if types.iter().any(mentions_param) => g,
+            Callee::Fn { .. } => return Ok(false),
+        };
+        let start = self.stmts.len();
+        let sig = self
+            .cx
+            .fns
+            .get(g.as_str())
+            .copied()
+            .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+        let FnResult::Places { components: decl } = &sig.ret else {
+            return Err(unsupported("a hold of a call that yields no place"));
+        };
+        let (closed, call_args) = self.shared_fn_args(sig, &types, args)?;
+        let FnResult::Places { components } = &closed.ret else {
+            unreachable!("closing keeps a result's form")
+        };
+        let rt = shared_places_rty(self.cx, decl)?;
+        let r = self.temp(rt);
+        let id = self.shared_callee(g);
+        self.emit(Stmt::Assign(Place::local(r), Value::Call(id, call_args)));
+        let yielded = self.yielded(r, decl, components)?;
+        self.flush(start, out);
+        let bind = match (yielded.as_slice(), components.as_slice()) {
+            ([y], [(_, t)]) => match y {
+                Yielded::Typed(p) => Bind::Place(Place::local(*p).deref(), t.clone()),
+                Yielded::Dyn(l) => Bind::Dyn(*l, t.clone()),
+                Yielded::Erased => Bind::Erased(t.clone()),
+            },
+            _ => {
+                let mut parts = vec![];
+                for y in &yielded {
+                    parts.push(match y {
+                        Yielded::Typed(p) => Some(Place::local(*p).deref()),
+                        Yielded::Erased => None,
+                        Yielded::Dyn(_) => {
+                            return Err(unsupported(
+                                "a hold of several places of a generic type, shared",
+                            ));
+                        }
+                    });
+                }
+                Bind::Split(
+                    parts,
+                    Ty::Tuple {
+                        elems: components.iter().map(|c| c.1.clone()).collect(),
+                    },
+                )
+            }
+        };
+        self.names.insert(x.to_string(), bind);
+        Ok(true)
+    }
+
+    /// The places a shared body yielded into `r` (of `shared_places_rty` at
+    /// `decl`), each as seen at its type `closed` in the caller.
+    fn yielded(
+        &mut self,
+        r: LocalId,
+        decl: &[(bool, Ty)],
+        closed: &[(bool, Ty)],
+    ) -> Result<Vec<Yielded>> {
+        let mut runtime = vec![];
+        for (_, d) in decl {
+            runtime.push(mentions_param(d) || self.cx.rty(d)?.is_runtime());
+        }
+        let several = runtime.iter().filter(|b| **b).count() != 1;
+        let mut out = vec![];
+        let mut i = 0;
+        for (((_, d), (_, t)), present) in decl.iter().zip(closed).zip(runtime) {
+            if !present {
+                out.push(Yielded::Erased);
+                continue;
+            }
+            let field = if several {
+                Place::local(r).then(Proj::Field(i))
+            } else {
+                Place::local(r)
+            };
+            i += 1;
+            if !mentions_param(d) {
+                let rt = self.rty(t)?;
+                let l = self.temp(RTy::Ptr(Box::new(rt)));
+                self.emit(Stmt::Assign(
+                    Place::local(l),
+                    Value::Use(Operand::Read(field)),
+                ));
+                out.push(Yielded::Typed(l));
+                continue;
+            }
+            let b = self.temp(byte_ptr());
+            self.emit(Stmt::Assign(
+                Place::local(b),
+                Value::Use(Operand::Read(field)),
+            ));
+            if self.is_dyn(t) {
+                out.push(Yielded::Dyn(b));
+                continue;
+            }
+            let rt = self.rty(t)?;
+            out.push(if rt.is_runtime() {
+                Yielded::Typed(self.typed_pointer(b, rt))
+            } else {
+                Yielded::Erased
+            });
+        }
+        Ok(out)
+    }
+
+    /// Frees the slots a shared body made on entry; nothing elsewhere.
+    pub(super) fn release_slots(&mut self) {
+        if let Some(sh) = &self.shared {
+            let mark = sh.mark;
+            self.emit(Stmt::SlotRelease(Operand::Read(Place::local(mark))));
         }
     }
 
@@ -842,22 +1049,7 @@ impl Fx<'_, '_> {
     ) -> Result<StmtId> {
         let variants = self.cx.enum_variants(t)?;
         let layout = self.layout(t)?;
-        let tag_ptr = self.offset(
-            l,
-            self.cx.usize_const(0),
-            RTy::Int {
-                bits: 32,
-                signed: false,
-            },
-        );
-        let tag = self.temp(RTy::Int {
-            bits: 32,
-            signed: false,
-        });
-        self.emit(Stmt::Assign(
-            Place::local(tag),
-            Value::Use(Operand::Read(Place::local(tag_ptr).deref())),
-        ));
+        let tag = self.dyn_tag(l);
         self.flush(start, out);
         let saved = self.names.clone();
         let mut lowered = vec![];
@@ -886,8 +1078,56 @@ impl Fx<'_, '_> {
             self.names = saved.clone();
             lowered.push((vi, arm));
         }
-        // The arms are exhaustive (`core.check.case`): the last is the
-        // `else` of a test of each other's tag.
+        self.tag_chain(tag, lowered)
+    }
+
+    /// The tag of the dynamic enum whose address is in `l`, read into a
+    /// temporary.
+    fn dyn_tag(&mut self, l: LocalId) -> LocalId {
+        let u32t = RTy::Int {
+            bits: 32,
+            signed: false,
+        };
+        let tag_ptr = self.offset(l, self.cx.usize_const(0), u32t.clone());
+        let tag = self.temp(u32t);
+        self.emit(Stmt::Assign(
+            Place::local(tag),
+            Value::Use(Operand::Read(Place::local(tag_ptr).deref())),
+        ));
+        tag
+    }
+
+    /// `case p of ..` on a dynamic place whose address is in `l`, its arms
+    /// reaching the payload through `p` (`core.syntax.case-place`).
+    pub(super) fn case_place_dyn(
+        &mut self,
+        l: LocalId,
+        t: &Ty,
+        arms: &[(String, c::Stmt)],
+        start: usize,
+        out: &mut Vec<StmtId>,
+    ) -> Result<StmtId> {
+        let variants = self.cx.enum_variants(t)?;
+        let tag = self.dyn_tag(l);
+        self.flush(start, out);
+        let saved = self.names.clone();
+        let mut lowered = vec![];
+        for (i, (v, body)) in arms.iter().enumerate() {
+            let vi = variants
+                .iter()
+                .position(|(n, _)| n == v)
+                .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+            let body = self.nested(i, body)?;
+            self.names = saved.clone();
+            lowered.push((vi, body));
+        }
+        self.tag_chain(tag, lowered)
+    }
+
+    /// The arms of a case on `tag`, which are exhaustive
+    /// (`core.check.case`): the last is the `else` of a test of each
+    /// other's tag.
+    fn tag_chain(&mut self, tag: LocalId, mut lowered: Vec<(usize, StmtId)>) -> Result<StmtId> {
         let (_, mut chain) = lowered
             .pop()
             .ok_or_else(|| unsupported("a case with no arms"))?;
@@ -956,20 +1196,18 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             fx.param(x, *mode, t, &mut params)?;
         }
     }
-    let FnResult::Owned { ty: ret } = &sig.ret else {
-        return Err(unsupported(
-            "a generic function that returns places, shared",
-        ));
-    };
-    let (out, result) = if mentions_param(ret) {
-        let l = fx.new_local("out", byte_ptr());
-        params.push(Param {
-            local: l,
-            mode: Mode::Value,
-        });
-        (Some((l, ret.clone())), RTy::unit())
-    } else {
-        (None, result_rty(cx, &sig.ret)?)
+    let (out, result) = match &sig.ret {
+        FnResult::Owned { ty: ret } if mentions_param(ret) => {
+            let l = fx.new_local("out", byte_ptr());
+            params.push(Param {
+                local: l,
+                mode: Mode::Value,
+            });
+            (Some((l, ret.clone())), RTy::unit())
+        }
+        FnResult::Owned { .. } => (None, result_rty(cx, &sig.ret)?),
+        // An accessor: a pointer per place, a byte pointer where generic.
+        FnResult::Places { components } => (None, shared_places_rty(cx, components)?),
     };
     let mark = fx.new_local("mark", u64t);
     fx.shared = Some(Shared {
@@ -1498,30 +1736,59 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         };
         args.push(Arg::Value(a));
     }
-    let FnResult::Owned { ty: ret } = &sig.ret else {
-        return Err(unsupported(
-            "a generic function that returns places, shared",
-        ));
-    };
     let result_rt = result_rty(cx, &closed.ret)?;
     let callee = fx.shared_callee(&inst.name);
-    let ret_value = if mentions_param(ret) && !fx.rty(ret_closed(&closed))?.is_runtime() {
-        args.push(Arg::Value(fx.no_bytes()));
-        let unit = fx.temp(RTy::unit());
-        fx.emit(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
-        Operand::Unit
-    } else if mentions_param(ret) {
-        let r = fx.temp(result_rt.clone());
-        let ptr = fx.address_of(Place::local(r), result_rt.clone());
-        let a = fx.byte_address(ptr);
-        args.push(Arg::Value(a));
-        let unit = fx.temp(RTy::unit());
-        fx.emit(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
-        Operand::Read(Place::local(r))
-    } else {
-        let r = fx.temp(result_rt.clone());
-        fx.emit(Stmt::Assign(Place::local(r), Value::Call(callee, args)));
-        Operand::Read(Place::local(r))
+    let ret_value = match (&sig.ret, &closed.ret) {
+        (FnResult::Places { components: decl }, FnResult::Places { components }) => {
+            // An accessor: the shared body's pointers, typed at this
+            // instance's types.
+            let r = fx.temp(shared_places_rty(cx, decl)?);
+            fx.emit(Stmt::Assign(Place::local(r), Value::Call(callee, args)));
+            let mut ptrs = vec![];
+            for y in fx.yielded(r, decl, components)? {
+                match y {
+                    Yielded::Typed(p) => ptrs.push(p),
+                    Yielded::Erased => {}
+                    Yielded::Dyn(_) => unreachable!("an adapter's types are concrete"),
+                }
+            }
+            match ptrs.as_slice() {
+                [one] => Operand::Read(Place::local(*one)),
+                _ => {
+                    let sid = fx.type_id(result_rt.clone()).0;
+                    let tmp = fx.temp(result_rt.clone());
+                    let ops = ptrs
+                        .iter()
+                        .map(|p| Operand::Read(Place::local(*p)))
+                        .collect();
+                    fx.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
+                    Operand::Read(Place::local(tmp))
+                }
+            }
+        }
+        (FnResult::Places { .. }, FnResult::Owned { .. }) => {
+            unreachable!("closing keeps a result's form")
+        }
+        (FnResult::Owned { ty: ret }, _) => {
+            if mentions_param(ret) && !fx.rty(ret_closed(&closed))?.is_runtime() {
+                args.push(Arg::Value(fx.no_bytes()));
+                let unit = fx.temp(RTy::unit());
+                fx.emit(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
+                Operand::Unit
+            } else if mentions_param(ret) {
+                let r = fx.temp(result_rt.clone());
+                let ptr = fx.address_of(Place::local(r), result_rt.clone());
+                let a = fx.byte_address(ptr);
+                args.push(Arg::Value(a));
+                let unit = fx.temp(RTy::unit());
+                fx.emit(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
+                Operand::Read(Place::local(r))
+            } else {
+                let r = fx.temp(result_rt.clone());
+                fx.emit(Stmt::Assign(Place::local(r), Value::Call(callee, args)));
+                Operand::Read(Place::local(r))
+            }
+        }
     };
     fx.emit(Stmt::Return(ret_value));
     let all = (0..fx.stmts.len()).map(StmtId).collect();
@@ -1578,6 +1845,7 @@ pub(crate) fn lower_thunk(
             r#trait: r#trait.to_string(),
             args: inst.types.clone(),
             m: m.clone(),
+            indices: vec![],
         },
         types: vec![],
         indices: vec![],
@@ -1775,6 +2043,7 @@ fn lower_generic_thunk(
             r#trait: r#trait.to_string(),
             args: inst.types.clone(),
             m: m.to_string(),
+            indices: vec![],
         },
         types: own,
         indices: vec![],

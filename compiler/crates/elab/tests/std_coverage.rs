@@ -58,7 +58,7 @@ fn the_list_is_well_formed() {
     for line in LIST.lines() {
         let (path, why) = line.split_once('\t').expect("a path, a tab and why");
         assert!(
-            ["type ", "trait ", "impl ", "fn "]
+            ["type ", "trait ", "impl ", "prop ", "fn "]
                 .iter()
                 .any(|k| path.strip_prefix(k).is_some_and(|p| p.starts_with("std::"))),
             "{line}"

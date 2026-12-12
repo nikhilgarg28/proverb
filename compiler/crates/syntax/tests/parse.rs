@@ -3,7 +3,7 @@
 
 use proverb_syntax::configuration::{Atom, Configuration, select};
 use proverb_syntax::kind::Kind;
-use proverb_syntax::{Parsed, Source, codes, lex, parse, render_json, render_text};
+use proverb_syntax::{Parsed, Source, codes, lex, parse, parse_module, render_json, render_text};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -780,4 +780,36 @@ fn templates_nest_through_splices_and_report_when_open() {
     let parsed = parse(stray);
     check(stray, &parsed);
     assert!(!parsed.diags.is_empty());
+}
+
+/// `spec mod m` and `impl mod m` are items of a manifest package's source
+/// (`mod.spec.syntax`); `spec` is a word only before `mod` at the start of
+/// an item, and `impl mod` with a name is not an implementation for a type.
+#[test]
+fn module_specs_and_implementations_are_items() {
+    let text = "pub spec mod ring { pub struct R { pub a: u32, .. } pub fn f(x: u32) -> u32; }\n\
+                #[path = \"ring_impl.prvb\"] impl mod ring;\n\
+                impl mod { }\n\
+                fn spec(spec: u32) -> u32 { spec }\n";
+    let parsed = parse_module(text);
+    check(text, &parsed);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let items: Vec<Kind> = parsed.tree.root().children().map(|n| n.kind()).collect();
+    assert_eq!(
+        items,
+        [
+            Kind::SpecModItem,
+            Kind::ImplModItem,
+            Kind::ImplItem,
+            Kind::FnItem
+        ]
+    );
+
+    let parsed = parse_module("pub impl mod ring;");
+    let messages: Vec<&str> = parsed.diags.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(messages, ["an implementation block takes no visibility"]);
+    assert_eq!(
+        parsed.tree.root().children().next().map(|n| n.kind()),
+        Some(Kind::ImplModItem)
+    );
 }

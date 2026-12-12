@@ -136,18 +136,18 @@ impl P<'_> {
             }
             Pipe => {
                 // the type of a closure: `|x: A, B| -> C`
+                // an entry takes no attribute (`syntax.any.type`)
                 self.list_here(
                     Pipe,
                     "the closure's parameter types",
-                    P::at_type_element,
+                    P::at_type_start,
                     |p| {
                         let m = p.open();
-                        p.attributes();
                         if p.at(Ident) && p.nth(1) == Colon {
                             p.bump();
                             p.bump();
                         }
-                        p.ty();
+                        p.closure_entry();
                         p.close(m, Param);
                     },
                 );
@@ -174,6 +174,43 @@ impl P<'_> {
             }
         };
         self.close(m, kind)
+    }
+
+    /// What stands between a closure type's bars after an entry's name:
+    /// a type, or bounds (`syntax.any.type`). The parser does not know
+    /// whether the bars are the hidden types of a trait value, which take
+    /// bounds, or a closure's parameters, which take one type each; name
+    /// resolution does. One type alone keeps the tree it always had.
+    fn closure_entry(&mut self) {
+        // `?A` and `!A` begin bounds; any other `!` is the type `!`
+        if self.at(Question)
+            || (self.at(Bang) && matches!(self.nth(1), Ident | SelfUpper | ColonColon))
+        {
+            self.bounds();
+            return;
+        }
+        let start = self.pos;
+        // a hidden type's bound may fix associated types
+        self.bound_args = self.at_any(&[Ident, SelfUpper, ColonColon]);
+        let first = self.ty_no_arrow();
+        self.bound_args = false;
+        if self.pos == start {
+            return;
+        }
+        if self.at(Arrow) {
+            let m = self.open_before(first);
+            self.bump();
+            self.ty();
+            self.close(m, ArrowType);
+        } else if self.at(Plus) {
+            let b = self.open_before(first);
+            let b = self.close(b, Bound);
+            let m = self.open_before(b);
+            while self.eat(Plus) {
+                self.bound();
+            }
+            self.close(m, Bounds);
+        }
     }
 
     fn path_type(&mut self) {

@@ -5,6 +5,7 @@
 
 use proverb_core::chapter13 as c;
 use proverb_resolve::Resolved;
+use proverb_store::terms::Store;
 use proverb_typed as t;
 use proverb_types::typed_out;
 
@@ -26,6 +27,8 @@ pub struct Stop {
     /// Each use of a macro whose code ended without a result: user
     /// errors too (`macro.fn.code`).
     pub stopped: Vec<MacroStopped>,
+    /// A compiler bug, not a form left for later (P0907).
+    pub internal: bool,
 }
 
 /// A use of a macro whose code ended without a result.
@@ -49,8 +52,11 @@ pub struct MacroStopped {
 /// [`std_declarations`]: each of its declarations has a tree, elaborates
 /// and passes the chapter 13 checker, or is listed by
 /// [`std_coverage`](crate::std_coverage) with why. A build leaves the
-/// listed ones out; a listed declaration's users are listed too.
+/// listed ones out; a listed declaration's users are listed too. The
+/// program's terms are in `st`, a store over the prelude's
+/// ([`c::new_store`]).
 pub fn chapter13_program(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     pointer_width: u32,
@@ -65,6 +71,7 @@ pub fn chapter13_program(
                     why: why.what,
                     unproved: None,
                     stopped: Vec::new(),
+                    internal: false,
                 });
             }
         }
@@ -84,16 +91,18 @@ pub fn chapter13_program(
                     why: format!("the standard library's `{path}`: {}", why.what),
                     unproved: None,
                     stopped: Vec::new(),
+                    internal: false,
                 });
             }
         }
     }
-    let env = Env::of(pointer_width, &decls);
-    elaborate_program_with_origins(&env, &decls).map_err(|e| Stop {
+    let env = Env::of(st, pointer_width, &decls);
+    elaborate_program_with_origins(st, &env, &decls).map_err(|e| Stop {
         stage: "elaboration",
         why: e.to_string(),
         unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
         stopped: Vec::new(),
+        internal: e.internal,
     })
 }
 
@@ -101,8 +110,9 @@ pub fn chapter13_program(
 /// and running it is past elaboration, so the build supplies it.
 pub trait MacroCode {
     /// Take the program to run: the macros' own code and what it calls,
-    /// after the library. Called once, before the first `run`.
-    fn load(&mut self, program: c::Program) -> Result<(), Rejected>;
+    /// after the library, its terms in `st`. Called once, before the
+    /// first `run`.
+    fn load(&mut self, st: &mut Store, program: c::Program) -> Result<(), Rejected>;
     /// Call a function of that program by name, and give its result. A
     /// call in it of a function with no body yields
     /// [`Value::Template`] of that function's name and its arguments.
@@ -150,7 +160,7 @@ pub enum Value {
 pub struct NoMacroCode;
 
 impl MacroCode for NoMacroCode {
-    fn load(&mut self, _: c::Program) -> Result<(), Rejected> {
+    fn load(&mut self, _: &mut Store, _: c::Program) -> Result<(), Rejected> {
         Err(Rejected {
             why: "a macro that runs code of its own, where nothing can run it".into(),
             at: None,
@@ -270,6 +280,7 @@ fn made(m: &t::Macro, v: Value) -> Result<t::Made, String> {
 /// and hand it to `code`, which checks and compiles it. A proof the code
 /// lacks is the user's to give: where it is needed goes to `unproved`.
 fn load_macro_code(
+    st: &mut Store,
     macros: &typed_out::Macros,
     before: &[t::TypedDecl],
     std_env: &Env,
@@ -304,10 +315,10 @@ fn load_macro_code(
         .into_iter()
         .map(|(_, _, d)| d.map_err(|why| why.what))
         .collect::<Result<_, _>>()?;
-    let env = std_env.clone().with(&program);
-    let (program, origins) = elaborate_program_after(&env, &program, library)
+    let env = std_env.clone().with(st, &program);
+    let (program, origins) = elaborate_program_after(st, &env, &program, library)
         .map_err(|e| format!("the code of a macro: {e}"))?;
-    code.load(program).map_err(|rejected| {
+    code.load(st, program).map_err(|rejected| {
         if rejected.unproved
             && let Some((name, path)) = &rejected.at
             && let Some(f) = origins.iter().find(|o| o.name == *name)
@@ -341,6 +352,7 @@ fn std_trees(
             why: format!("the standard library's `{path}`: {}", why.what),
             unproved: None,
             stopped: Vec::new(),
+            internal: false,
         })?);
     }
     Ok(std)
@@ -349,13 +361,15 @@ fn std_trees(
 /// What elaboration knows of the standard library's covered declarations,
 /// built once with the library ([`std_library`]): a build extends it
 /// with its own declarations ([`Env::with`]) instead of building it again.
+/// Its terms are in `st`, the store a build's program shares.
 pub fn std_env(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<Env, String> {
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
-    Ok(Env::of(pointer_width, &std))
+    Ok(Env::of(st, pointer_width, &std))
 }
 
 /// The typed trees of a program's own declarations, each use of a macro
@@ -369,6 +383,7 @@ pub fn std_env(
 /// library, the first time a use needs a run; a program whose macros are
 /// each one template runs nothing.
 fn own_trees(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     std_env: Option<&Env>,
@@ -408,7 +423,7 @@ fn own_trees(
         let Some(std_env) = std_env else {
             return Err("a macro that runs code of its own, where nothing can run it".into());
         };
-        let result = load_macro_code(&macros, &before, std_env, library, code, unproved);
+        let result = load_macro_code(st, &macros, &before, std_env, library, code, unproved);
         tried = Some(result.clone());
         result
     };
@@ -477,6 +492,7 @@ fn own_trees(
             stopped: stopped_uses.clone(),
             unproved: unproved.clone(),
             why: why.what,
+            internal: false,
         })?);
     }
     // the code of macros no use ran is checked too
@@ -489,6 +505,7 @@ fn own_trees(
             why,
             unproved,
             stopped: Vec::new(),
+            internal: false,
         });
     }
     Ok(own)
@@ -500,6 +517,7 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
         why: e.to_string(),
         unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
         stopped: Vec::new(),
+        internal: e.internal,
     }
 }
 
@@ -509,18 +527,19 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
 /// (`core.syntax.decls`). An error is a rejection that no one declaration
 /// owns, as for [`std_declarations`].
 pub fn std_library(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<c::Program, String> {
     let std = std_trees(resolved, checked).map_err(|s| s.why)?;
-    let env = Env::of(pointer_width, &std);
-    let (program, _) = elaborate_program_with_origins(&env, &std)
+    let env = Env::of(st, pointer_width, &std);
+    let (program, _) = elaborate_program_with_origins(st, &env, &std)
         .map_err(|e| format!("the standard library does not elaborate: {e}"))?;
     let program = program.after(c::prelude());
-    let fills = c::check::check_program_with(&program, Some(&crate::from_typed::FactSearch))
+    let fills = c::check::check_program_with(st, &program, Some(&crate::from_typed::FactSearch))
         .map_err(|e| format!("the standard library does not check: {e}"))?;
-    Ok(program.filled(&fills))
+    Ok(program.filled(st, &fills))
 }
 
 /// [`chapter13_program`] against `library`, the standard library as
@@ -529,26 +548,28 @@ pub fn std_library(
 /// follow the library. Check the result with
 /// [`c::check::check_program_after`], naming the library's functions.
 pub fn chapter13_program_after(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     std_env: &Env,
     library: &c::Program,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    chapter13_program_running(resolved, checked, std_env, library, &mut NoMacroCode)
+    chapter13_program_running(st, resolved, checked, std_env, library, &mut NoMacroCode)
 }
 
 /// [`chapter13_program_after`], with what runs the code of the program's
 /// macros (`macro.fn.code`).
 pub fn chapter13_program_running(
+    st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     std_env: &Env,
     library: &c::Program,
     code: &mut dyn MacroCode,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let own = own_trees(resolved, checked, Some(std_env), Some(library), code)?;
-    let env = std_env.clone().with(&own);
-    elaborate_program_after(&env, &own, library).map_err(elaboration_stop)
+    let own = own_trees(st, resolved, checked, Some(std_env), Some(library), code)?;
+    let env = std_env.clone().with(st, &own);
+    elaborate_program_after(st, &env, &own, library).map_err(elaboration_stop)
 }
 
 /// Each declaration of the standard library by its kind and canonical
@@ -569,14 +590,15 @@ pub fn std_declarations(
         .filter_map(|(_, _, t)| t.as_ref().ok())
         .cloned()
         .collect();
-    let env = Env::of(pointer_width, &trees);
+    let st = &mut c::new_store();
+    let env = Env::of(st, pointer_width, &trees);
     let mut items = vec![];
     let mut out: Vec<_> = named
         .into_iter()
         .map(|(_, path, tree)| {
             let outcome = match tree {
                 Err(why) => Err(("typed trees", why.what)),
-                Ok(d) => match elaborate(&env, &d) {
+                Ok(d) => match elaborate(st, &env, &d) {
                     Ok(e) => {
                         items.push(e);
                         Ok(d)
@@ -588,7 +610,7 @@ pub fn std_declarations(
         })
         .collect();
     // A logic fn whose proofs the search does not find is not covered.
-    for (name, why) in crate::from_typed::unfilled(&env, items) {
+    for (name, why) in crate::from_typed::unfilled(st, &env, items) {
         if let Some((_, o)) = out.iter_mut().find(|(k, _)| *k == format!("fn {name}")) {
             *o = Err(("elaboration", why));
         }
@@ -616,14 +638,15 @@ fn core_checks_covered(
             .filter_map(|(_, o)| o.as_ref().ok())
             .cloned()
             .collect();
-        let env = Env::of(pointer_width, &trees);
-        let (program, origins) = elaborate_program_with_origins(&env, &trees)
+        let st = &mut c::new_store();
+        let env = Env::of(st, pointer_width, &trees);
+        let (program, origins) = elaborate_program_with_origins(st, &env, &trees)
             .map_err(|e| format!("the covered declarations do not elaborate together: {e}"))?;
         let joined = program.after(c::prelude());
         // Every rejected body in one pass; a rejection outside a body ends
         // the pass at that declaration.
         let rejected =
-            match c::check::check_program_each(&joined, Some(&crate::from_typed::FactSearch)) {
+            match c::check::check_program_each(st, &joined, Some(&crate::from_typed::FactSearch)) {
                 Ok((_, failed)) if failed.is_empty() => return Ok(()),
                 Ok((_, failed)) => failed,
                 Err(e) => vec![e],
@@ -638,7 +661,7 @@ fn core_checks_covered(
             let by_path = || {
                 decls.iter().position(|(k, d)| {
                     d.is_ok()
-                        && ["fn ", "type ", "trait "]
+                        && ["fn ", "type ", "trait ", "prop "]
                             .iter()
                             .any(|p| k.strip_prefix(p) == Some(e.decl.as_str()))
                 })
@@ -719,7 +742,7 @@ fn uses_only_covered(
     // inherent one is keyed by its type, which other uses name, so not
     // that.
     let target = |key: &str| {
-        ["fn ", "type ", "trait "]
+        ["fn ", "type ", "trait ", "prop "]
             .iter()
             .find_map(|k| key.strip_prefix(k))
             .or_else(|| {
@@ -799,12 +822,14 @@ mod tests {
             let resolved =
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
             let checked = proverb_types::check_with_locals(&resolved, 1);
-            let own =
-                own_trees(&resolved, &checked, None, None, &mut NoMacroCode).expect("typed trees");
+            let st = &mut c::new_store();
+            let own = own_trees(st, &resolved, &checked, None, None, &mut NoMacroCode)
+                .expect("typed trees");
             let std = std_trees(&resolved, &checked).expect("typed trees");
             let all: Vec<_> = std.iter().chain(&own).cloned().collect();
+            let extended = Env::of(st, 64, &std).with(st, &own);
             assert!(
-                Env::of(64, &std).with(&own) == Env::of(64, &all),
+                extended == Env::of(st, 64, &all),
                 "{name}: the extended view differs"
             );
         }

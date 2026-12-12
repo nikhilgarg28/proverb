@@ -15,6 +15,12 @@ macro_rules! kinds {
         }
 
         impl Kind {
+    /// `mod m`, `spec mod m` or `impl mod m`: a declaration the loader
+    /// handles before name resolution.
+    pub fn is_module_declaration(self) -> bool {
+        matches!(self, Self::ModItem | Self::SpecModItem | Self::ImplModItem)
+    }
+
             pub(crate) fn from_tag(tag: u8) -> Option<Self> {
                 const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
                 ALL.get(usize::from(tag)).copied()
@@ -190,6 +196,8 @@ kinds! {
         FormatLit,
         FormatHole,
         ModItem,
+        SpecModItem,
+        ImplModItem,
         Vis,
         UseItem,
         UseTree,
@@ -260,6 +268,8 @@ kinds! {
         TuplePat,
         PathPat,
         TupleStructPat,
+        // `<S, _>` after `::` in a pattern (`syntax.any.pattern`)
+        AnyNames,
         StructPat,
         FieldPat,
         RestPat,

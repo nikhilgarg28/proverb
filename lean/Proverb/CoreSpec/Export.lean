@@ -47,21 +47,38 @@ instance : FromJson Const where
 
 deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
 
-/-- A bound with no arguments is written as its trait's name. -/
+/-- A bound with no arguments or indices is written as its trait's name;
+an empty list of either is left out. -/
 instance {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Bound Tm L) where
-  toJson b := if b.args.isEmpty then Lean.toJson b.trait
-    else Lean.Json.mkObj [("trait", Lean.toJson b.trait), ("args", Lean.toJson b.args)]
+  toJson b := if b.args.isEmpty && b.indices.isEmpty then Lean.toJson b.trait
+    else Lean.Json.mkObj ([("trait", Lean.toJson b.trait)] ++
+      (if b.args.isEmpty then [] else [("args", Lean.toJson b.args)]) ++
+      (if b.indices.isEmpty then [] else [("indices", Lean.toJson b.indices)]))
 
 instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
   fromJson? j := match j.getStr? with
     | .ok trait => pure { trait }
     | .error _ => do
       let trait ← j.getObjValAs? String "trait"
-      let args ← j.getObjValAs? (List (CTy Tm L)) "args"
-      pure { trait, args }
+      let args := (j.getObjValAs? (List (CTy Tm L)) "args").toOption.getD []
+      let indices := (j.getObjValAs? (List Tm) "indices").toOption.getD []
+      pure { trait, args, indices }
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
+
+/-- A signature with no `Closed` parameter is written without the field,
+so programs that do not use trait values keep their form. -/
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig Tm L) where
+  toJson s := match instToJsonFnSig.toJson s, s.closed with
+    | .obj kvs, [] => .obj (kvs.erase "closed")
+    | j, _ => j
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (FnSig Tm L) where
+  fromJson? j := match j with
+    | .obj kvs => if kvs.contains "closed" then instFromJsonFnSig.fromJson? j
+      else instFromJsonFnSig.fromJson? (.obj (kvs.insert "closed" (.arr #[])))
+    | _ => instFromJsonFnSig.fromJson? j
 
 namespace Kernel
 

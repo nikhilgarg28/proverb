@@ -40,6 +40,12 @@ pub struct SourceFile {
     pub text: String,
     tree: proverb_syntax::Tree,
 }
+impl SourceFile {
+    /// Where the node `node` of the file is.
+    pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
+        self.tree.node(node).span()
+    }
+}
 pub struct Location {
     pub name: String,
     pub file: usize,
@@ -54,11 +60,16 @@ pub enum Core {
     Chapter13(Chapter13),
 }
 pub struct Chapter13 {
+    /// The store of the program's terms, sealed: a layer over the
+    /// library's, which checking extends with a layer of its own.
+    pub store: std::sync::Arc<proverb_store::terms::Store>,
     /// The program after the toolchain's checked standard library (and
     /// the prelude), whose functions `checked` names.
     pub program: proverb_core::chapter13::Program,
     /// The functions whose bodies are checked already (`core.syntax.decls`).
     pub checked: std::collections::HashSet<String>,
+    /// The library's logical declarations, admitted once.
+    pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
@@ -170,7 +181,7 @@ fn root_main<'r>(
     resolved: &'r proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
 ) -> Option<(proverb_types::FnId, &'r proverb_resolve::Item)> {
-    let root = resolved.world.packages[0].root;
+    let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
     let (id, item) = resolved.world.items.iter().enumerate().find(|(_, i)| {
         i.module == root && i.name == "main" && i.kind == proverb_resolve::ItemKind::Fn
     })?;
@@ -334,8 +345,9 @@ fn read_manifest_sources(
     })
 }
 
-/// Add the standard library: the compiler's own, or the source directory
-/// that `--std` names.
+/// Add the standard library before the packages: the compiler's own, or
+/// the source directory that `--std` names. Loaded first, its ids are the
+/// same in every program (`proverb_resolve::with_std_for_target`).
 fn add_manifest_std(
     options: &Options,
     sources: &mut Vec<proverb_resolve::PackageSource>,
@@ -347,10 +359,55 @@ fn add_manifest_std(
             .map_err(|e| Failure::io(directory, e))?,
         None => proverb_resolve::organized_standard(options.target),
     };
-    organization.extend(standard.modules.into_iter().map(Some));
-    parsed.extend(standard.parsed);
-    sources.push(standard.source);
+    organization.splice(0..0, standard.modules.into_iter().map(Some));
+    parsed.splice(0..0, standard.parsed);
+    sources.insert(0, standard.source);
     Ok(())
+}
+
+/// The shipped library's prefix for packages with manifests, unless
+/// `--std` names another library.
+fn manifest_prefix(
+    options: &Options,
+    timings: &mut Timings,
+) -> Option<std::sync::Arc<proverb_sysroot::Prefix>> {
+    options.standard.is_none().then(|| {
+        timings.measure("std-prefix", || {
+            proverb_sysroot::organized_prefix(options.target)
+        })
+    })
+}
+
+/// Resolve packages with manifests: after the library's `prefix`, or with
+/// the library that `--std` names loaded first.
+fn resolve_manifest_sources(
+    options: &Options,
+    prefix: Option<&proverb_sysroot::Prefix>,
+    mut sources: Vec<proverb_resolve::PackageSource>,
+    mut parsed: Vec<proverb_syntax::Parsed>,
+    mut organization: Vec<Option<proverb_resolve::organization::ModuleInput>>,
+    edges: Vec<proverb_resolve::CrateEdges>,
+) -> Result<proverb_resolve::Resolved> {
+    Ok(match prefix {
+        Some(prefix) => proverb_resolve::resolve_organized_beside(
+            &prefix.resolved,
+            sources,
+            parsed,
+            organization,
+            edges,
+            options.threads,
+        ),
+        None => {
+            add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
+            proverb_resolve::resolve_organized(
+                sources,
+                parsed,
+                organization,
+                edges,
+                options.threads,
+            )
+        }
+    })
 }
 
 pub fn resolve_manifest(
@@ -358,26 +415,22 @@ pub fn resolve_manifest(
     package: PackageInput<'_>,
 ) -> Result<proverb_resolve::Resolved> {
     let graph = package.graph.reachable(package.root);
+    let mut timings = Timings::new();
     let ManifestSources {
-        mut sources,
-        mut parsed,
-        mut organization,
+        sources,
+        parsed,
+        organization,
         ..
-    } = read_manifest_sources(
+    } = read_manifest_sources(options, &package, &graph, &mut timings, &mut Vec::new())?;
+    let prefix = manifest_prefix(options, &mut timings);
+    resolve_manifest_sources(
         options,
-        &package,
-        &graph,
-        &mut Timings::new(),
-        &mut Vec::new(),
-    )?;
-    add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
-    Ok(proverb_resolve::resolve_organized(
+        prefix.as_deref(),
         sources,
         parsed,
         organization,
         graph.edges,
-        options.threads,
-    ))
+    )
 }
 
 pub fn load(
@@ -420,6 +473,10 @@ pub fn load(
     let mut report_wrappers = Vec::new();
     let mut cache = None;
     let mut frontend_key = None;
+    // the shipped library resolved and its signatures, once per process,
+    // that a program loaded beside it starts from; not for a library that
+    // `--std` names
+    let mut prefix = None;
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         // The cache keys on the compiler, whose standard library `--std`
@@ -451,12 +508,16 @@ pub fn load(
                 selected_source_key(&sources, &parsed, &organization)
             }));
         }
-        add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
         if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
             let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)
             });
-            if let Some((program, locations, tests, warnings)) = remembered
+            // the stored locations are of the library's files too
+            let added = (sources.len(), parsed.len(), organization.len());
+            if remembered.is_some() {
+                add_manifest_std(options, &mut sources, &mut parsed, &mut organization)?;
+            }
+            if let Some((program, locations, tests, warnings, incomplete)) = remembered
                 && let Some(locations) = source_locations(&sources, &parsed, locations)
             {
                 let files: Vec<SourceFile> = sources
@@ -478,6 +539,11 @@ pub fn load(
                 // a warning is stored with the result it is about, and
                 // reported again whenever the result is reused (RFC 0050 W1)
                 replay_warnings(&files, &warnings, options)?;
+                refuse_incomplete(&incomplete, options, |file, d| {
+                    if let Some(f) = files.get(file) {
+                        diagnostic(f, d, options.json);
+                    }
+                })?;
                 return Ok(Loaded {
                     core: Core::Legacy(program),
                     files,
@@ -489,16 +555,27 @@ pub fn load(
                 });
             }
             timings.reuse("frontend", 0, 1);
+            // not reused: the library is the prefix again, or added below
+            let std_parts = (
+                sources.len() - added.0,
+                parsed.len() - added.1,
+                organization.len() - added.2,
+            );
+            sources.drain(..std_parts.0);
+            parsed.drain(..std_parts.1);
+            organization.drain(..std_parts.2);
         }
+        prefix = manifest_prefix(options, timings);
         let resolved = timings.measure("resolve", || {
-            proverb_resolve::resolve_organized(
+            resolve_manifest_sources(
+                options,
+                prefix.as_deref(),
                 sources,
                 parsed,
                 organization,
                 graph.edges,
-                options.threads,
             )
-        });
+        })?;
         (resolved, inputs)
     } else {
         let sources = timings.measure("read-input", || -> Result<_> {
@@ -521,12 +598,17 @@ pub fn load(
                 standard.name = "std".into();
                 standard.standard = true;
                 sources.push(standard);
+                return Ok(proverb_resolve::with_std_for_target(
+                    sources,
+                    options.target,
+                ));
             }
-            Ok(proverb_resolve::with_std_for_target(
-                sources,
-                options.target,
-            ))
+            Ok(sources)
         })?;
+        if options.standard.is_none() {
+            prefix =
+                Some(timings.measure("std-prefix", || proverb_sysroot::prefix(options.target)));
+        }
         let inputs = sources
             .iter()
             .filter(|p| !p.standard || options.standard.is_some())
@@ -539,8 +621,11 @@ pub fn load(
         let parsed = timings.measure("parse", || {
             proverb_resolve::parse_all(&sources, options.threads)
         });
-        let resolved = timings.measure("resolve", || {
-            proverb_resolve::resolve_parsed(sources, parsed, options.threads)
+        let resolved = timings.measure("resolve", || match &prefix {
+            Some(prefix) => {
+                proverb_resolve::resolve_beside(&prefix.resolved, sources, parsed, options.threads)
+            }
+            None => proverb_resolve::resolve_parsed(sources, parsed, options.threads),
         });
         (resolved, inputs)
     };
@@ -560,8 +645,43 @@ pub fn load(
     }
     let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
-            proverb_types::check_with_cache(&resolved, options.threads, options.target, cache)
+            proverb_types::check_with_cache(
+                &resolved,
+                options.threads,
+                options.target,
+                cache,
+                options.verify_incremental,
+                prefix.as_ref().map(|p| &p.types),
+            )
         });
+        if std::env::var_os("PROVERB_WIDE_READS").is_some() {
+            eprintln!(
+                "bodies whose check read the whole program: {}",
+                proverb_types::whole_reads()
+            );
+        }
+        if let Some(&file) = reuse.signatures_differ.first() {
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored signatures of {} differ from those collected afresh",
+                    resolved.world.file(file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
+        if let Some(&id) = reuse.differs.first() {
+            let f = &checked.sigs.fns[id.0 as usize];
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored check of `{}` in {} differs from a fresh check",
+                    f.name,
+                    resolved.world.file(f.file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         timings.reuse(
             "module-signatures",
             reuse.signatures.reused,
@@ -570,8 +690,19 @@ pub fn load(
         timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
         checked
     } else {
-        timings.measure("typecheck", || {
-            proverb_types::check_for_target(&resolved, options.threads, true, options.target)
+        timings.measure("typecheck", || match &prefix {
+            // the library's bodies are checked too: the stages after this
+            // lower some of them from source
+            Some(prefix) => proverb_types::check_with_prefix(
+                &prefix.types,
+                &resolved,
+                options.threads,
+                true,
+                options.target,
+            ),
+            None => {
+                proverb_types::check_for_target(&resolved, options.threads, true, options.target)
+            }
         })
     };
     if options.types {
@@ -609,6 +740,13 @@ pub fn load(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
+    // a crate with a module that has no implementation is checked, and
+    // produces no artifact (`mod.spec.complete`); a reused front end
+    // carries the refusal with it
+    let incomplete = incomplete_modules(&resolved);
+    refuse_incomplete(&incomplete, options, |file, d| {
+        report_source(&resolved, file, d, options.json)
+    })?;
     source_entry(&resolved, &checked, options)?;
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
@@ -616,14 +754,21 @@ pub fn load(
         let width = options.target.pointer_width.bits();
         let library = timings.measure("std-load", || crate::sysroot::load(width))?;
         let library_fns = library.checked_fns();
+        let mut st = library.new_store();
         let (program, origins) = timings
             .measure("chapter13-frontend", || {
                 proverb_elab::from_source::chapter13_program_running(
+                    &mut st,
                     &resolved,
                     &checked,
                     &library.env,
                     &library.program,
-                    &mut crate::macro_code::MacroRun::new(&library_fns, options.target, options.threads),
+                    &mut crate::macro_code::MacroRun::new(
+                        &library_fns,
+                        library.kernel.as_deref(),
+                        options.target,
+                        options.threads,
+                    ),
                 )
             })
             .map_err(|stop| {
@@ -639,7 +784,7 @@ pub fn load(
                         };
                         let name = stopped.name.rsplit("::").next().unwrap_or(&stopped.name);
                         let d = Diagnostic::new(
-                            Code(907),
+                            Code(908),
                             format!(
                                 "the macro `{name}` gives no code here: its code {}",
                                 stopped.how
@@ -674,6 +819,13 @@ pub fn load(
                     diagnostic(file, &d, options.json);
                     return Failure::reported();
                 }
+                if stop.internal {
+                    return Failure::new(
+                        907,
+                        format!("the compiler broke one of its own rules: {}", stop.why),
+                        "This is a compiler bug; please report it with the program.",
+                    );
+                }
                 Failure::new(
                     900,
                     format!(
@@ -685,8 +837,10 @@ pub fn load(
             })?;
         return Ok(Loaded {
             core: Core::Chapter13(Chapter13 {
+                store: std::sync::Arc::new(st),
                 program,
                 checked: library_fns,
+                library_kernel: library.kernel.clone(),
                 origins,
                 main,
             }),
@@ -711,8 +865,26 @@ pub fn load(
     };
     let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (elaborated, reuse) = timings.measure("elaborate", || {
-            proverb_elab::elaborate_with_cache(&resolved, &checked, options.threads, cache)
+            proverb_elab::elaborate_with_cache(
+                &resolved,
+                &checked,
+                options.threads,
+                cache,
+                options.verify_incremental,
+            )
         });
+        if let Some(&id) = reuse.differs.first() {
+            let f = &checked.sigs.fns[id.0 as usize];
+            return Err(Failure::new(
+                906,
+                format!(
+                    "the stored lowering of `{}` in {} differs from a fresh one",
+                    f.name,
+                    resolved.world.file(f.file).path
+                ),
+                "This is a compiler bug: please report it. Removing target/proverb-cache works around it.",
+            ));
+        }
         timings.reuse("lowered-body", reuse.bodies.reused, reuse.bodies.recomputed);
         timings.reuse(
             "source-proofs",
@@ -774,7 +946,7 @@ pub fn load(
             cache.write_keyed(
                 "frontend.json",
                 key,
-                &(&elaborated.program, origins, &tests, &warnings),
+                &(&elaborated.program, origins, &tests, &warnings, &incomplete),
             );
         });
     }
@@ -834,7 +1006,46 @@ type Frontend = (
     Vec<(String, usize, u32)>,
     Vec<crate::testing::Test>,
     Vec<(usize, Diagnostic)>,
+    Vec<(usize, Diagnostic)>,
 );
+
+/// The refusal for each module with no implementation, by the index of its
+/// file (`mod.spec.complete`).
+fn incomplete_modules(resolved: &proverb_resolve::Resolved) -> Vec<(usize, Diagnostic)> {
+    resolved
+        .incomplete_modules()
+        .into_iter()
+        .map(|(file, at, name)| {
+            let d = Diagnostic::new(
+                proverb_resolve::codes::INCOMPLETE_CRATE,
+                format!("the module `{name}` has no implementation"),
+                at,
+                "a spec with open items",
+            )
+            .note("a crate with a module that has no implementation is checked, and is not built, tested, run or used as a dependency")
+            .help(format!("write `impl mod {name}`, or check the crate with `proverb check`"));
+            (file.0 as usize, d)
+        })
+        .collect()
+}
+
+/// Refuse to build, test or run a crate with a module that has no
+/// implementation; checking it succeeds.
+fn refuse_incomplete(
+    incomplete: &[(usize, Diagnostic)],
+    options: &Options,
+    mut report: impl FnMut(usize, &Diagnostic),
+) -> Result<()> {
+    if incomplete.is_empty()
+        || options.mode == crate::build_options::Mode::Check && !options.test_build
+    {
+        return Ok(());
+    }
+    for (file, d) in incomplete {
+        report(*file, d);
+    }
+    Err(Failure::reported())
+}
 
 /// Report the warnings of a reused front end, by the index of their file,
 /// as the run that computed it did.

@@ -5,6 +5,71 @@ only the current rules; the history lives here.
 
 ## 2026-12-10
 
+### How trait values are written ([RFC 0057](design/rfcs/0057-trait-value-syntax.md))
+
+- The type is written with an arrow, `Any<|S: B| -> Body>`. Its argument
+  has the form of a closure's type with a result; the closure type's
+  production takes bounds between the bars, and name resolution reads
+  the entries as hidden types under `Any` (`syntax.any.type`).
+- A pattern introduces names for hidden types with `::<..>`, after `Any`
+  and after an alias: `Any::<S>(b)`, `Node<a>::<S>(b)`
+  (`syntax.any.pattern`). In an expression `::<` stays an error.
+- `gen.any.construct`: `Any<|S: Show| -> Box<S>>(e)` is the constructor
+  with its type written.
+- The 96 decided trait value examples are respelled with the arrow; no
+  verdict changes.
+- The owner accepted the RFC on PR #176.
+
+### Trait values in the core (RFC 0022)
+
+- New chapter 25: `core.any.type` (binders by position, one bound per trait,
+  bounds in trait declaration order, equality is plain equality),
+  `core.any.construct`, `core.any.witness` (open names and `Closed` checked
+  wherever a bound is), `core.any.open` (one block-scoped open of a place),
+  `core.any.close` (`pack`), `core.any.exit` (including a borrow into the
+  payload returned through an accessor), `core.any.held` (logical trait
+  values always held in `L`), `core.any.kernel` (one opaque kernel type) and
+  `core.any.dyn` (the core's run time carries witnesses; tables are
+  erasure's).
+- Chapter 13: trait value forms in `core.syntax.*`; `core.check.take` and
+  `core.check.put` treat a logical trait value type as a permission type;
+  `core.dyn.state` gains witness cells and type bindings in frames;
+  `core.dyn.erasure` and `core.dyn.steps` gain the new forms.
+- `gen.any.type`: a binder's bound names each trait at most once. Before:
+  repeats with different arguments were allowed.
+- `core.any.held` and `core.any.kernel`, after acceptance and by the
+  owner's decision: the snapshot of a logical trait value has the unit
+  type, as a permission's does. Before: the opaque kernel type of its trait
+  value type. Found while building the Lean model: the opaque constant
+  would have to abstract terms, which needs their types.
+- `core.any.open`, after acceptance and by the owner's decision: the
+  statement writes the type of the place it opens, `open p: U as <S..> { s }`,
+  and is rejected when `U` is not the place's type. Before: `open p as
+  <S..> { s }`. Found while building the Lean model: with the type written,
+  the opened names and their bounds are known before the body is checked.
+
+### Trait values amended (RFC 0053)
+
+- `gen.any.compile`: a trait value carries the addresses of its witnesses'
+  member tables and each destructure is compiled once. Before: one copy of
+  each destructure per witness list, which needed the whole program.
+- `gen.any.layout`: the body holds no bound type name inline, by the
+  finite-types relation. `gen.any.layout.marker` and the derive
+  `LayoutIndependent` are removed. Before: a holder declared the marker.
+- The class `Prebuilt` is renamed `Closed` and `gen.any.prebuilt` becomes
+  `gen.any.closed`. Open names are defined by exclusion: every type, const
+  and logical variable except a `Closed` parameter and a logical result
+  declared `Closed`. `Closed` may bound const and logical parameters and
+  logical results, and not a trait method's own parameters.
+- `gen.any.keys`: a trait value type mentions every open logical name its
+  witnesses mention. Before: only `using` keys counted, so a generic
+  function's lifetime parameter, a closure's parameter or a trait's `Self`
+  could hide a key.
+- `gen.any.construct`: a destructured type is hidden again only under
+  traits of the bound it was destructured with and their supertraits.
+- `gen.any.held`: a logical trait value hides what a trait value may hide.
+- The owner accepted the RFC on PR #166.
+
 ### Language changes for compile time (RFC 0050)
 
 - Remove glob imports. `mod.use.glob` now rejects every `*` in a use tree,
@@ -27,6 +92,18 @@ only the current rules; the history lives here.
   code and add no rule.
 - The owner accepted the RFC on PR #163. Nothing is implemented yet.
 
+### `unfold!` names a body ([RFC 0046](design/rfcs/0046-unfold-term.md))
+
+- `unfold!(f(args))` is a logical term for one layer of `f`'s body, under
+  RFC 0008's unchanged access rules (`logic.unfold.application`); it no
+  longer is a proof of an equation.
+- The equation `f(args) === unfold!(f(args))` is proved by a hole
+  (`logic.unfold.scope`); a fact opens or folds where the expected type
+  writes `unfold!` (`logic.unfold.open`).
+- A signature may write `unfold!`, expanded at its declaration, so callers
+  see the body; restated contracts use it instead of copied bodies
+  (`logic.unfold.signature`, `gen.trait.contract.restate`).
+
 ## 2026-12-09
 
 ### `std::class` is `std::marker`
@@ -45,6 +122,17 @@ only the current rules; the history lives here.
   for `||`) in the later operands of its chain and nowhere else. A
   guarded branch gets the whole condition's proof through `if g: c`,
   and names a part with `prove!` (`logic.facts.flow.named`).
+
+### Range loops through `Range<T>` ([RFC 0041](design/rfcs/0041-range-loops.md))
+
+- The built-in `for i in a..b` (`ops.for`) is retired: `a..b` builds
+  std's `Range<T>` (`ops.range`), and `for` steps it like any iterator.
+- `Iterator` gains `within(origin, now)` and two laws; a loop knows
+  `within(start, it)` at every step, so a range loop's body knows
+  `a <= i && i < b` (`gen.std.iter.within`).
+- An implementation may restate a member's signature with its own logic
+  members written out; a call that selects it sees the restatement
+  (`gen.trait.contract.restate`). RFC 0008's opening rules are unchanged.
 
 ### What a loop's exits prove ([RFC 0040](design/rfcs/0040-loop-exits.md))
 
@@ -214,6 +302,20 @@ only the current rules; the history lives here.
   `Vec<T>` bound to `System`, and no container implements `Drop`.
 - The decided examples change as the F23 audit in
   `issues/assurance-arithmetic.md` lists, when the build lands.
+
+## 2026-12-07
+
+### Trait values (RFC 0012)
+
+- Add trait value types `Any<|S: B| Body>`, built by the type itself as a
+  tuple struct's constructor and taken apart by an irrefutable pattern.
+  Hidden types are fresh and scoped; bodies are `LayoutIndependent` in them;
+  witnesses are exact destructured types or `Prebuilt`; keys a hidden value
+  may depend on stay in the type; a trait value's `Held` is a logical trait
+  value so arenas can release them.
+- Revise `gen.no-dyn` and `core.syntax.none` accordingly.
+- The owner accepted the RFC on PR #104. `Some`, tuple structs, type-equality
+  tests and frame-local dictionaries remain separate work.
 
 ## 2026-12-05
 

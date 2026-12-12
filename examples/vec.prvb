@@ -44,11 +44,11 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
     fn at_mut(&mut self, i: usize) -> (e: &mut T)
         needs(@(i < self.len()))
         gives(@(e === self[i]),
-              @(final(self) === self.update(i, final(e))))
+              @(final!(self) === self.update(i, final!(e))))
     { range_at_mut(self.buf, i) # (&mut self.init) }
 
     fn push<A: Allocator<a>>(&mut self, alloc: &mut A, x: T) -> (r: Result<(), T>)
-        gives(@(match r { Ok(_) => final(self) === self.push(x), Err(_) => final(self) === self }))
+        gives(@(match r { Ok(_) => final!(self) === self.push(x), Err(_) => final!(self) === self }))
     {
         if self.len == self.cap {
             if !self.grow(alloc) { return Err(x); }
@@ -64,8 +64,8 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
     }
 
     fn pop(&mut self) -> (r: Option<T>)                   // needs no allocator
-        gives(@(if self.len() == 0 { r === None && final(self) === self }
-                else { r === Some(self.last()) && final(self) === self.drop_last() }))
+        gives(@(if self.len() == 0 { r === None && final!(self) === self }
+                else { r === Some(self.last()) && final!(self) === self.drop_last() }))
     {
         if self.len == 0 { return None; }
         let n = self.len - 1;
@@ -80,8 +80,8 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
 
     // Returns false, with self unchanged, if the allocator has no room.
     fn grow<A: Allocator<a>>(&mut self, alloc: &mut A) -> (ok: bool)
-        gives(@(final(self) === self),
-              @(ok ==> snap(final(self)).len < snap(final(self)).cap))
+        gives(@(final!(self) === self),
+              @(ok ==> snap!(final!(self)).len < snap!(final!(self)).cap))
     {
         let new_cap = if self.cap == 0 { 4 } else { self.cap * 2 };
         let Raw { ptr, block, bytes, aligned, .. } =
@@ -130,7 +130,7 @@ impl<a: AllocId, T: ?Discard> VecIn<a, T> {
 // For plain elements, emptying is free: nothing is read and nothing runs.
 impl<a: AllocId, T: Copy> VecIn<a, T> {
     fn reset(&mut self)
-        gives(@(final(self).len == 0))
+        gives(@(final!(self).len == 0))
     {
         let n = self.len;
         let cells = vacate(self.buf, 0, n) # (self.init);
@@ -143,7 +143,7 @@ impl<a: AllocId, T: Copy> VecIn<a, T> {
 // Available only when elements may be let go.
 impl<a: AllocId, T> VecIn<a, T> {
     fn clear(&mut self)
-        gives(@(final(self).len == 0))
+        gives(@(final!(self).len == 0))
     {
         while self.len > 0 { self.pop(); }                // each popped value is dropped here
     }

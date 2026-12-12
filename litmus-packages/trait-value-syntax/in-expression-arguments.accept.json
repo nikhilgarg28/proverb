@@ -1,0 +1,11 @@
+{
+  "question": "Is a trait value type with several bounds read among the type arguments of a call?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nfn make<a: AllocId + Closed>(al: &Alloc<a>) -> usize {\n    let v = Vec<a, Any<|S: Show + ?Discard| -> BoxIn<a, S>>>::new(al);\n    v.len()\n}\n"
+  }
+}

@@ -93,9 +93,12 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                         for (m, (name, _)) in runtime_members(cx, r#trait)?.into_iter().enumerate()
                         {
                             let inst = Instance {
-                                name: format!("{bound}.{name}"),
+                                name: format!("{}.{name}", c::print::bound(cx.st, bound)),
                                 types: types.clone(),
-                                key: (format!("{bound}.{name}<thunk>"), vec![key.1.clone()]),
+                                key: (
+                                    format!("{}.{name}<thunk>", c::print::bound(cx.st, bound)),
+                                    vec![key.1.clone()],
+                                ),
                                 kind: Kind::Thunk {
                                     r#trait: r#trait.clone(),
                                     member: m,
@@ -188,7 +191,7 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
             init.push(Operand::Function(drop));
         }
         types.program.statics.push(Static {
-            name: format!("{bound} table for {rt}"),
+            name: format!("{} table for {rt}", c::print::bound(cx.st, bound)),
             ty,
             init,
         });

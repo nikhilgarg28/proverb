@@ -30,8 +30,10 @@
 use std::cell::Cell;
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::kernel::{Kernel, app, apps, embed, lower_under};
+use proverb_core::chapter13::kernel::{Kernel, lower_under};
+use proverb_core::chapter13::tree::{app, apps, embed};
 use proverb_core::proof_kernel::Inductive;
+use proverb_store::terms::Store;
 
 use super::holes::map_free;
 use super::search::abstract_var;
@@ -41,11 +43,11 @@ use super::search::abstract_var;
 pub struct Fuel {
     /// Each binder's type (logical parameters, parameters, `needs`
     /// proofs), over those before it.
-    pub domains: Vec<c::Tm>,
+    pub domains: Vec<c::TmTree>,
     /// The result's type, over all the binders.
-    pub ret: c::Tm,
+    pub ret: c::TmTree,
     /// The measure, a `Nat` over all the binders.
-    pub measure: c::Tm,
+    pub measure: c::TmTree,
     /// The universe of the result's type: 0 for a proof, else 1.
     pub level: u32,
 }
@@ -65,75 +67,75 @@ pub fn unfold_name(f: &str) -> String {
     format!("{f}.unfold")
 }
 
-fn v(x: &str) -> c::Tm {
-    c::Tm::Var { x: x.to_string() }
+fn v(x: &str) -> c::TmTree {
+    c::TmTree::Var { x: x.to_string() }
 }
 
-fn k(name: &str, levels: &[u32]) -> c::Tm {
-    c::kernel::c(name, levels)
+fn k(name: &str, levels: &[u32]) -> c::TmTree {
+    c::tree::c(name, levels)
 }
 
-fn nat() -> c::Tm {
+fn nat() -> c::TmTree {
     k("Nat", &[])
 }
 
-fn succ(t: c::Tm) -> c::Tm {
+fn succ(t: c::TmTree) -> c::TmTree {
     app(k("Nat.succ", &[]), t)
 }
 
-fn le(a: c::Tm, b: c::Tm) -> c::Tm {
-    c::kernel::nat_le(a, b)
+fn le(a: c::TmTree, b: c::TmTree) -> c::TmTree {
+    c::tree::nat_le(a, b)
 }
 
-fn eq1(ty: c::Tm, a: c::Tm, b: c::Tm) -> c::Tm {
-    c::kernel::eq(ty, a, b)
+fn eq1(ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
+    c::tree::eq(ty, a, b)
 }
 
-fn close(x: &str, t: &c::Tm) -> c::Tm {
+fn close(x: &str, t: &c::TmTree) -> c::TmTree {
     abstract_var(t, x, 0).expect("a term over named variables abstracts")
 }
 
-fn lam(x: &str, domain: c::Tm, body: c::Tm) -> c::Tm {
-    c::Tm::Lam {
+fn lam(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
+    c::TmTree::Lam {
         domain: Box::new(domain),
         body: Box::new(close(x, &body)),
     }
 }
 
-fn pi(x: &str, domain: c::Tm, body: c::Tm) -> c::Tm {
-    c::Tm::Pi {
+fn pi(x: &str, domain: c::TmTree, body: c::TmTree) -> c::TmTree {
+    c::TmTree::Pi {
         domain: Box::new(domain),
         body: Box::new(close(x, &body)),
     }
 }
 
-fn lams(binders: &[(String, c::Tm)], body: c::Tm) -> c::Tm {
+fn lams(binders: &[(String, c::TmTree)], body: c::TmTree) -> c::TmTree {
     binders
         .iter()
         .rev()
         .fold(body, |b, (x, d)| lam(x, d.clone(), b))
 }
 
-fn pis(binders: &[(String, c::Tm)], body: c::Tm) -> c::Tm {
+fn pis(binders: &[(String, c::TmTree)], body: c::TmTree) -> c::TmTree {
     binders
         .iter()
         .rev()
         .fold(body, |b, (x, d)| pi(x, d.clone(), b))
 }
 
-fn vars(xs: &[String]) -> Vec<c::Tm> {
+fn vars(xs: &[String]) -> Vec<c::TmTree> {
     xs.iter().map(|x| v(x)).collect()
 }
 
 /// `t`, a term over the binders `xs` (outermost first), with each of them
 /// written as its name.
-fn named(t: &c::Tm, xs: &[String]) -> c::Tm {
+fn named(t: &c::TmTree, xs: &[String]) -> c::TmTree {
     let n = xs.len() as u32;
     map_free(t, 0, &|j, d| {
         if j < n {
             v(&xs[(n - 1 - j) as usize])
         } else {
-            c::Tm::Bound { i: j - n + d }
+            c::TmTree::Bound { i: j - n + d }
         }
     })
 }
@@ -154,24 +156,24 @@ impl Names {
 }
 
 impl Fuel {
-    fn tele(&self, xs: &[String]) -> Vec<(String, c::Tm)> {
+    fn tele(&self, xs: &[String]) -> Vec<(String, c::TmTree)> {
         xs.iter()
             .enumerate()
             .map(|(i, x)| (x.clone(), named(&self.domains[i], &xs[..i])))
             .collect()
     }
 
-    fn ret_at(&self, xs: &[String]) -> c::Tm {
+    fn ret_at(&self, xs: &[String]) -> c::TmTree {
         named(&self.ret, xs)
     }
 
-    fn m(&self, xs: &[String]) -> c::Tm {
+    fn m(&self, xs: &[String]) -> c::TmTree {
         named(&self.measure, xs)
     }
 
     /// The recursion's type at the fn's binders `xs`:
     /// `(ys) -> m(ys) < m(xs) -> R(ys)`.
-    fn rec_ty(&self, names: &Names, xs: &[String]) -> c::Tm {
+    fn rec_ty(&self, names: &Names, xs: &[String]) -> c::TmTree {
         let ys = names.many("y", xs.len());
         let hy = names.fresh("hy");
         pis(
@@ -181,7 +183,14 @@ impl Fuel {
     }
 
     /// `m(ys) < k` from `hy: m(ys) < m(xs)` and `h: m(xs) < k + 1`.
-    fn below(&self, ys: &[String], xs: &[String], k: c::Tm, hy: c::Tm, h: c::Tm) -> c::Tm {
+    fn below(
+        &self,
+        ys: &[String],
+        xs: &[String],
+        k: c::TmTree,
+        hy: c::TmTree,
+        h: c::TmTree,
+    ) -> c::TmTree {
         apps(
             self::k("Nat.le_trans", &[]),
             [
@@ -197,7 +206,7 @@ impl Fuel {
 
 /// The recursion's type over the fn's binders (as de Bruijn indices):
 /// the domain of the functional's last binder.
-pub fn rec_domain(shape: &Fuel) -> c::Tm {
+pub fn rec_domain(shape: &Fuel) -> c::TmTree {
     let names = Names(Cell::new(0));
     let xs = names.many("x", shape.domains.len());
     let t = shape.rec_ty(&names, &xs);
@@ -208,7 +217,7 @@ pub fn rec_domain(shape: &Fuel) -> c::Tm {
 
 /// `fun ys (_: m(ys) < m(args)) => f ys`: the fn as its own recursion at
 /// a call's arguments `args` (terms where the call stands).
-pub fn rec_value(shape: &Fuel, f: &str, args: &[c::Tm]) -> c::Tm {
+pub fn rec_value(shape: &Fuel, f: &str, args: &[c::TmTree]) -> c::TmTree {
     let names = Names(Cell::new(0));
     let n = shape.domains.len();
     let ys = names.many("y", n);
@@ -218,7 +227,7 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::Tm]) -> c::Tm {
         if j < n {
             super::holes::shift(&args[n - 1 - j], d)
         } else {
-            c::Tm::Bound {
+            c::TmTree::Bound {
                 i: (j - n) as u32 + d,
             }
         }
@@ -238,12 +247,12 @@ pub fn rec_value(shape: &Fuel, f: &str, args: &[c::Tm]) -> c::Tm {
 /// A definition this module builds, before lowering.
 pub struct Def {
     pub name: String,
-    pub ty: c::Tm,
-    pub value: c::Tm,
+    pub ty: c::TmTree,
+    pub value: c::TmTree,
 }
 
 /// The type of `f.body`, the functional: `(xs) -> rec(xs) -> R(xs)`.
-pub fn body_type(shape: &Fuel) -> c::Tm {
+pub fn body_type(shape: &Fuel) -> c::TmTree {
     let names = Names(Cell::new(0));
     let xs = names.many("x", shape.domains.len());
     let r = names.fresh("r");
@@ -261,7 +270,7 @@ pub fn definitions(f: &str, shape: &Fuel) -> [Def; 2] {
     let body = k(&body_name(f), &[]);
     let fuel = k(&fuel_name(f), &[]);
     // the motive: `k => (xs) -> m(xs) < k -> R(xs)`
-    let motive = |kv: c::Tm| {
+    let motive = |kv: c::TmTree| {
         let xs = names.many("x", n);
         let h = names.fresh("h");
         pis(
@@ -278,7 +287,7 @@ pub fn definitions(f: &str, shape: &Fuel) -> [Def; 2] {
             &shape.tele(&xs),
             lam(
                 &h,
-                le(succ(shape.m(&xs)), c::kernel::nat(0)),
+                le(succ(shape.m(&xs)), c::tree::nat(0)),
                 apps(
                     k("False.elim", &[level]),
                     [
@@ -358,10 +367,11 @@ pub type Refused = &'static str;
 /// `k`.
 pub fn equation(
     kernel: &Kernel,
+    st: &mut Store,
     inductives: &[Inductive],
     f: &str,
     shape: &Fuel,
-    functional: &c::Tm,
+    functional: &c::TmTree,
 ) -> Result<[Def; 3], Refused> {
     let names = Names(Cell::new(0));
     let n = shape.domains.len();
@@ -372,7 +382,7 @@ pub fn equation(
     let irrel_name = format!("{}.irrel", unfold_name(f));
     let ext_c = k(&ext_name, &[]);
     let irrel_c = k(&irrel_name, &[]);
-    let fuel_at = |kv: c::Tm, xs: &[String], h: c::Tm| {
+    let fuel_at = |kv: c::TmTree, xs: &[String], h: c::TmTree| {
         apps(fuel.clone(), [kv].into_iter().chain(vars(xs)).chain([h]))
     };
     // `ext`: `(xs) (r1 r2: rec(xs)) (H: (ys) (hy) -> r1 ys hy = r2 ys hy)
@@ -406,13 +416,14 @@ pub fn equation(
         // the functional's body over named binders, the recursion `REC`
         let mut b = functional.clone();
         for x in xs.iter().chain([&REC.to_string()]) {
-            let c::Tm::Lam { body, .. } = b else {
+            let c::TmTree::Lam { body, .. } = b else {
                 return Err("a functional of another shape");
             };
             b = super::holes::instantiate(&body, &v(x));
         }
         let mut cx = Cong {
             kernel,
+            st,
             inductives,
             names: &names,
             ctx: binders.clone(),
@@ -440,7 +451,7 @@ pub fn equation(
     // `irrel`: `(k k') (xs) (h: m(xs) < k) (h': m(xs) < k')
     //   -> f.fuel k xs h = f.fuel k' xs h'`
     let irrel = {
-        let stmt = |kv: c::Tm, kv2: c::Tm, xs: &[String], h: &str, h2: &str| {
+        let stmt = |kv: c::TmTree, kv2: c::TmTree, xs: &[String], h: &str, h2: &str| {
             let mut bs = shape.tele(xs);
             bs.push((h.to_string(), le(succ(shape.m(xs)), kv.clone())));
             bs.push((h2.to_string(), le(succ(shape.m(xs)), kv2.clone())));
@@ -464,7 +475,7 @@ pub fn equation(
             let t = names.fresh("t");
             pi(&t, nat(), app(q.clone(), v(&t)))
         };
-        let absurd = |xs: &[String], h: &str, goal: c::Tm| {
+        let absurd = |xs: &[String], h: &str, goal: c::TmTree| {
             apps(
                 k("False.elim", &[0]),
                 [
@@ -477,7 +488,7 @@ pub fn equation(
             let k2 = names.fresh("k");
             let xs = names.many("x", n);
             let (h, h2) = (names.fresh("h"), names.fresh("h"));
-            let (bs, e) = stmt(c::kernel::nat(0), v(&k2), &xs, &h, &h2);
+            let (bs, e) = stmt(c::tree::nat(0), v(&k2), &xs, &h, &h2);
             lam(&k2, nat(), lams(&bs, absurd(&xs, &h, e)))
         };
         let step = {
@@ -494,7 +505,7 @@ pub fn equation(
             let zero2 = {
                 let xs = names.many("x", n);
                 let (h, h2) = (names.fresh("h"), names.fresh("h"));
-                let (bs, e) = stmt(succ(v(&kk)), c::kernel::nat(0), &xs, &h, &h2);
+                let (bs, e) = stmt(succ(v(&kk)), c::tree::nat(0), &xs, &h, &h2);
                 lams(&bs, absurd(&xs, &h2, e))
             };
             let step2 = {
@@ -506,7 +517,7 @@ pub fn equation(
                 let hy = names.fresh("hy");
                 let p1 = shape.below(&ys, &xs, v(&kk), v(&hy), v(&h));
                 let p2 = shape.below(&ys, &xs, v(&k3), v(&hy), v(&h2));
-                let rec = |kv: &str, p: &c::Tm| {
+                let rec = |kv: &str, p: &c::TmTree| {
                     lams(
                         &shape.tele(&ys),
                         lam(
@@ -576,7 +587,7 @@ pub fn equation(
         let start = succ(shape.m(&xs));
         let refl = app(k("Nat.le.refl", &[]), start.clone());
         let p1 = shape.below(&ys, &xs, shape.m(&xs), v(&hy), refl);
-        let under = |t: c::Tm| {
+        let under = |t: c::TmTree| {
             lams(
                 &shape.tele(&ys),
                 lam(&hy, le(succ(shape.m(&ys)), shape.m(&xs)), t),
@@ -616,44 +627,45 @@ pub fn equation(
 /// `REC` as `r1` equals it with `REC` as `r2`, under `ctx`.
 struct Cong<'a> {
     kernel: &'a Kernel<'a>,
+    st: &'a mut Store,
     inductives: &'a [Inductive],
     names: &'a Names,
     /// The binders in scope, outermost first, each named.
-    ctx: Vec<(String, c::Tm)>,
+    ctx: Vec<(String, c::TmTree)>,
     r1: String,
     r2: String,
     /// `H: (ys) (hy) -> r1 ys hy = r2 ys hy`.
     h: String,
     /// The eliminations being split on, so that a recursor met again
     /// inside its own arm is refused rather than split forever.
-    splitting: Vec<c::Tm>,
+    splitting: Vec<c::TmTree>,
 }
 
-fn has_rec(t: &c::Tm) -> bool {
+fn has_rec(t: &c::TmTree) -> bool {
     match t {
-        c::Tm::Var { x } => x == REC,
-        c::Tm::App { f, a } => has_rec(f) || has_rec(a),
-        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+        c::TmTree::Var { x } => x == REC,
+        c::TmTree::App { f, a } => has_rec(f) || has_rec(a),
+        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
             has_rec(domain) || has_rec(body)
         }
-        c::Tm::LetE { ty, value, body } => has_rec(ty) || has_rec(value) || has_rec(body),
+        c::TmTree::LetE { ty, value, body } => has_rec(ty) || has_rec(value) || has_rec(body),
         _ => false,
     }
 }
 
-fn with_rec(t: &c::Tm, r: &str) -> c::Tm {
+fn with_rec(t: &c::TmTree, r: &str) -> c::TmTree {
     match t {
-        c::Tm::Var { x } if x == REC => v(r),
-        c::Tm::App { f, a } => app(with_rec(f, r), with_rec(a, r)),
-        c::Tm::Lam { domain, body } => c::Tm::Lam {
+        c::TmTree::Var { x } if x == REC => v(r),
+        c::TmTree::App { f, a } => app(with_rec(f, r), with_rec(a, r)),
+        c::TmTree::Lam { domain, body } => c::TmTree::Lam {
             domain: Box::new(with_rec(domain, r)),
             body: Box::new(with_rec(body, r)),
         },
-        c::Tm::Pi { domain, body } => c::Tm::Pi {
+        c::TmTree::Pi { domain, body } => c::TmTree::Pi {
             domain: Box::new(with_rec(domain, r)),
             body: Box::new(with_rec(body, r)),
         },
-        c::Tm::LetE { ty, value, body } => c::Tm::LetE {
+        c::TmTree::LetE { ty, value, body } => c::TmTree::LetE {
             ty: Box::new(with_rec(ty, r)),
             value: Box::new(with_rec(value, r)),
             body: Box::new(with_rec(body, r)),
@@ -662,10 +674,10 @@ fn with_rec(t: &c::Tm, r: &str) -> c::Tm {
     }
 }
 
-fn spine(t: &c::Tm) -> (&c::Tm, Vec<c::Tm>) {
+fn spine(t: &c::TmTree) -> (&c::TmTree, Vec<c::TmTree>) {
     let mut args = vec![];
     let mut head = t;
-    while let c::Tm::App { f, a } = head {
+    while let c::TmTree::App { f, a } = head {
         args.push((**a).clone());
         head = f;
     }
@@ -674,14 +686,14 @@ fn spine(t: &c::Tm) -> (&c::Tm, Vec<c::Tm>) {
 }
 
 /// `t` with beta and let reduced at its head.
-fn head_reduce(mut t: c::Tm) -> c::Tm {
+fn head_reduce(mut t: c::TmTree) -> c::TmTree {
     loop {
-        if let c::Tm::LetE { value, body, .. } = &t {
+        if let c::TmTree::LetE { value, body, .. } = &t {
             t = super::holes::instantiate(body, value);
             continue;
         }
         let (head, args) = spine(&t);
-        if let (c::Tm::Lam { body, .. }, Some(first)) = (head, args.first()) {
+        if let (c::TmTree::Lam { body, .. }, Some(first)) = (head, args.first()) {
             let reduced = super::holes::instantiate(body, first);
             t = apps(reduced, args[1..].iter().cloned());
             continue;
@@ -690,70 +702,79 @@ fn head_reduce(mut t: c::Tm) -> c::Tm {
     }
 }
 
-fn mentions_bound0(t: &c::Tm) -> bool {
+fn mentions_bound0(t: &c::TmTree) -> bool {
     let found = Cell::new(false);
     map_free(t, 0, &|j, d| {
         if j == 0 {
             found.set(true);
         }
-        c::Tm::Bound { i: j + d }
+        c::TmTree::Bound { i: j + d }
     });
     found.get()
 }
 
 impl Cong<'_> {
-    fn lowered(&self, t: &c::Tm) -> Result<proverb_core::proof_kernel::Term, Refused> {
+    fn lowered(&mut self, t: &c::TmTree) -> Result<proverb_core::proof_kernel::Term, Refused> {
         let names: Vec<String> = self.ctx.iter().map(|(x, _)| x.clone()).collect();
-        lower_under(&names, t).map_err(|_| "a term the kernel does not represent")
+        let t = c::tree::id(self.st, t);
+        lower_under(self.st, &names, t).map_err(|_| "a term the kernel does not represent")
     }
 
-    fn domains(&self) -> Result<Vec<proverb_core::proof_kernel::Term>, Refused> {
+    fn domains(&mut self) -> Result<Vec<proverb_core::proof_kernel::Term>, Refused> {
         let names: Vec<String> = self.ctx.iter().map(|(x, _)| x.clone()).collect();
-        self.ctx
-            .iter()
-            .enumerate()
-            .map(|(i, (_, d))| {
-                lower_under(&names[..i], d).map_err(|_| "a binder the kernel does not represent")
-            })
-            .collect()
+        let mut out = vec![];
+        for (i, (_, d)) in self.ctx.iter().enumerate() {
+            let d = c::tree::id(self.st, d);
+            out.push(
+                lower_under(self.st, &names[..i], d)
+                    .map_err(|_| "a binder the kernel does not represent")?,
+            );
+        }
+        Ok(out)
     }
 
-    fn back(&self, t: &proverb_core::proof_kernel::Term) -> c::Tm {
+    fn back(&self, t: &proverb_core::proof_kernel::Term) -> c::TmTree {
         let names: Vec<String> = self.ctx.iter().map(|(x, _)| x.clone()).collect();
         named(&embed(t), &names)
     }
 
     /// The type of `t`, `REC` taken as `r1`.
-    fn infer(&self, t: &c::Tm) -> Result<c::Tm, Refused> {
+    /// The head normal form of the type of `t`.
+    fn infer_whnf(&mut self, t: &c::TmTree) -> Result<c::TmTree, Refused> {
+        let ty = self.infer(t)?;
+        self.whnf(&ty)
+    }
+
+    fn infer(&mut self, t: &c::TmTree) -> Result<c::TmTree, Refused> {
         let doms = self.domains()?;
         let t = self.lowered(&with_rec(t, &self.r1))?;
         let ty = self
             .kernel
-            .with_env(|env| env.infer_in_context(&doms, &t))
+            .with_env(self.st, |env| env.infer_in_context(&doms, &t))
             .map_err(|_| "a term whose type is not inferred")?;
         Ok(self.back(&ty))
     }
 
-    fn whnf(&self, t: &c::Tm) -> Result<c::Tm, Refused> {
+    fn whnf(&mut self, t: &c::TmTree) -> Result<c::TmTree, Refused> {
         let doms = self.domains()?;
         let t = self.lowered(t)?;
         let w = self
             .kernel
-            .with_env(|env| env.whnf_in_context(&doms, &t))
+            .with_env(self.st, |env| env.whnf_in_context(&doms, &t))
             .map_err(|_| "a type not reduced")?;
         Ok(self.back(&w))
     }
 
-    fn sort(&self, ty: &c::Tm) -> Result<u32, Refused> {
+    fn sort(&mut self, ty: &c::TmTree) -> Result<u32, Refused> {
         let doms = self.domains()?;
         let t = self.lowered(ty)?;
         self.kernel
-            .with_env(|env| env.sort_in_context(&doms, &t))
+            .with_env(self.st, |env| env.sort_in_context(&doms, &t))
             .map_err(|_| "a type whose universe is not inferred")
     }
 
     /// Under a fresh binder of type `ty`, named.
-    fn bind(&mut self, base: &str, ty: c::Tm) -> String {
+    fn bind(&mut self, base: &str, ty: c::TmTree) -> String {
         let x = self.names.fresh(base);
         self.ctx.push((x.clone(), ty));
         x
@@ -761,26 +782,26 @@ impl Cong<'_> {
 
     /// A proof of `t[r1] = t[r2]`, or `None` when the two are the same
     /// term (no recursive call in `t`).
-    fn cong(&mut self, t: &c::Tm) -> Result<Option<c::Tm>, Refused> {
+    fn cong(&mut self, t: &c::TmTree) -> Result<Option<c::TmTree>, Refused> {
         if !has_rec(t) {
             return Ok(None);
         }
         let t = head_reduce(t.clone());
         // An implication between propositions is `imp a b`, with
         // `imp = fun a b => a -> b`, so it is an application too.
-        if let c::Tm::Pi { domain, body } = &t
+        if let c::TmTree::Pi { domain, body } = &t
             && !mentions_bound0(body)
-            && self.whnf(&self.infer(domain)?)? == (c::Tm::Sort { u: 0 })
+            && self.infer_whnf(domain)? == (c::TmTree::Sort { u: 0 })
         {
             let b = super::holes::unshift(body, 1).expect("checked above");
-            let prop = c::Tm::Sort { u: 0 };
-            let imp = c::Tm::Lam {
+            let prop = c::TmTree::Sort { u: 0 };
+            let imp = c::TmTree::Lam {
                 domain: Box::new(prop.clone()),
-                body: Box::new(c::Tm::Lam {
+                body: Box::new(c::TmTree::Lam {
                     domain: Box::new(prop),
-                    body: Box::new(c::Tm::Pi {
-                        domain: Box::new(c::Tm::Bound { i: 1 }),
-                        body: Box::new(c::Tm::Bound { i: 1 }),
+                    body: Box::new(c::TmTree::Pi {
+                        domain: Box::new(c::TmTree::Bound { i: 1 }),
+                        body: Box::new(c::TmTree::Bound { i: 1 }),
                     }),
                 }),
             };
@@ -788,20 +809,20 @@ impl Cong<'_> {
         }
         let (head, args) = spine(&t);
         match head {
-            c::Tm::Var { x } if x == REC => {
+            c::TmTree::Var { x } if x == REC => {
                 if args.iter().any(has_rec) {
                     return Err("a recursive call whose arguments make recursive calls");
                 }
                 Ok(Some(apps(v(&self.h), args)))
             }
-            c::Tm::Const { name, levels } if name.ends_with(".rec") => {
+            c::TmTree::Const { name, levels } if name.ends_with(".rec") => {
                 let head = head.clone();
                 match self.split(&head, name, levels, &args)? {
                     Some(p) => Ok(Some(p)),
                     None => self.applied(&head, &args),
                 }
             }
-            c::Tm::Const { .. } | c::Tm::Var { .. } => {
+            c::TmTree::Const { .. } | c::TmTree::Var { .. } => {
                 let head = head.clone();
                 self.applied(&head, &args)
             }
@@ -811,12 +832,16 @@ impl Cong<'_> {
 
     /// Congruence through an application `head args`, `head` with no
     /// recursive call, argument by argument.
-    fn applied(&mut self, head: &c::Tm, args: &[c::Tm]) -> Result<Option<c::Tm>, Refused> {
+    fn applied(
+        &mut self,
+        head: &c::TmTree,
+        args: &[c::TmTree],
+    ) -> Result<Option<c::TmTree>, Refused> {
         let (mut g1, mut g2) = (head.clone(), head.clone());
-        let mut pf: Option<c::Tm> = None;
+        let mut pf: Option<c::TmTree> = None;
         for a in args {
-            let gty = self.whnf(&self.infer(&with_rec(&g1, REC))?)?;
-            let c::Tm::Pi { domain, body } = gty else {
+            let gty = self.infer_whnf(&with_rec(&g1, REC))?;
+            let c::TmTree::Pi { domain, body } = gty else {
                 return Err("an application of a value that is not a function");
             };
             let alpha = *domain;
@@ -873,11 +898,11 @@ impl Cong<'_> {
     /// elsewhere than in the arms.
     fn split(
         &mut self,
-        head: &c::Tm,
+        head: &c::TmTree,
         name: &str,
         levels: &[u32],
-        args: &[c::Tm],
-    ) -> Result<Option<c::Tm>, Refused> {
+        args: &[c::TmTree],
+    ) -> Result<Option<c::TmTree>, Refused> {
         let ind = &name[..name.len() - ".rec".len()];
         let params = match ind {
             "Bool" | "Nat" | "Int" => 0,
@@ -887,9 +912,9 @@ impl Cong<'_> {
             },
         };
         // The recursor's telescope: parameters, motive, minors, major.
-        let mut rty = self.whnf(&self.infer(head)?)?;
+        let mut rty = self.infer_whnf(head)?;
         let mut count: usize = 0;
-        while let c::Tm::Pi { body, .. } = &rty {
+        while let c::TmTree::Pi { body, .. } = &rty {
             count += 1;
             rty = (**body).clone();
         }
@@ -909,8 +934,8 @@ impl Cong<'_> {
             return Err("a recursive call under structural recursion");
         }
         let extras = args.len() - major_at - 1;
-        let pre: Vec<c::Tm> = args[..=params].to_vec();
-        let ms: Vec<c::Tm> = args[params + 1..major_at].to_vec();
+        let pre: Vec<c::TmTree> = args[..=params].to_vec();
+        let ms: Vec<c::TmTree> = args[params + 1..major_at].to_vec();
         // motive': `z => (es) -> rec1 z es = rec2 z es`
         let major = &args[major_at];
         let major_ty = self.infer(major)?;
@@ -938,11 +963,11 @@ impl Cong<'_> {
         let mut elim = k(name, &[0]);
         let _ = levels;
         elim = apps(elim, args[..params].iter().cloned().chain([motive.clone()]));
-        let mut ety = self.whnf(&self.infer(&elim)?)?;
+        let mut ety = self.infer_whnf(&elim)?;
         self.splitting.push(key);
         let mut arms = vec![];
         for m in &ms {
-            let c::Tm::Pi { domain, body } = ety else {
+            let c::TmTree::Pi { domain, body } = ety else {
                 return Err("an elimination of another shape");
             };
             let arm = self.arm(&domain, m, head, &pre, &ms, extras)?;
@@ -960,12 +985,12 @@ impl Cong<'_> {
 
     /// The binders of the type of `t` (applied to nothing yet) for its
     /// first `n` arguments, named and pushed to the context.
-    fn extras(&mut self, t: &c::Tm, n: usize) -> Result<Vec<(String, c::Tm)>, Refused> {
+    fn extras(&mut self, t: &c::TmTree, n: usize) -> Result<Vec<(String, c::TmTree)>, Refused> {
         let mut out = vec![];
         let mut cur = with_rec(t, REC);
         for _ in 0..n {
-            let ty = self.whnf(&self.infer(&cur)?)?;
-            let c::Tm::Pi { domain, .. } = ty else {
+            let ty = self.infer_whnf(&cur)?;
+            let c::TmTree::Pi { domain, .. } = ty else {
                 return Err("an elimination of another shape");
             };
             let e = self.bind("e", *domain.clone());
@@ -980,27 +1005,27 @@ impl Cong<'_> {
     /// `expected` (`(fields) -> motive' (ctor fields)`).
     fn arm(
         &mut self,
-        expected: &c::Tm,
-        m: &c::Tm,
-        head: &c::Tm,
-        pre: &[c::Tm],
-        ms: &[c::Tm],
+        expected: &c::TmTree,
+        m: &c::TmTree,
+        head: &c::TmTree,
+        pre: &[c::TmTree],
+        ms: &[c::TmTree],
         extras: usize,
-    ) -> Result<c::Tm, Refused> {
+    ) -> Result<c::TmTree, Refused> {
         let saved = self.ctx.len();
         let motive = &pre[pre.len() - 1];
         let _ = motive;
         let mut fields: Vec<String> = vec![];
-        let mut args: Vec<c::Tm> = vec![];
+        let mut args: Vec<c::TmTree> = vec![];
         let mut ty = expected.clone();
         // fields and recursive results: binders until the motive' redex
-        while let c::Tm::Pi { domain, body } = ty {
+        while let c::TmTree::Pi { domain, body } = ty {
             let x = self.bind("f", *domain.clone());
             // A recursive result's binder has the motive' at a field as
             // its type; the arm receives the recursor at that field.
             let (dh, dargs) = spine(&domain);
             let arg = match (dh, dargs.last()) {
-                (c::Tm::Lam { .. }, Some(field)) => apps(
+                (c::TmTree::Lam { .. }, Some(field)) => apps(
                     head.clone(),
                     pre.iter()
                         .cloned()
@@ -1018,7 +1043,7 @@ impl Cong<'_> {
         let mut es = vec![];
         let mut cur = opened;
         for _ in 0..extras {
-            let c::Tm::Pi { domain, body } = cur else {
+            let c::TmTree::Pi { domain, body } = cur else {
                 return Err("an elimination of another shape");
             };
             let e = self.bind("e", *domain.clone());
@@ -1033,7 +1058,7 @@ impl Cong<'_> {
                 apps(k("Eq.refl", &[1]), [ty, with_rec(&t, &self.r1)])
             }
         };
-        let binders: Vec<(String, c::Tm)> = self.ctx[saved..].to_vec();
+        let binders: Vec<(String, c::TmTree)> = self.ctx[saved..].to_vec();
         self.ctx.truncate(saved);
         Ok(lams(&binders, proof))
     }

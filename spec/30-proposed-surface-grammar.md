@@ -61,6 +61,9 @@ r[syntax.lex.contextual]
 `take` at the start of an operand, `derive` before `impl`, `perm` and
 `mod` where a declaration starts, and `crate` and `super` at the start of
 a path or in a visibility. Elsewhere each is an ordinary name.
+*(change, RFC 0051)* `spec` is a word only where a declaration starts and
+`mod` and a name follow it, and `mod` is a word after `spec` and after
+`impl` when a name follows it.
 
 r[syntax.lex.numbers]
 A number is decimal, or hexadecimal, octal or binary after `0x`, `0o` or
@@ -97,7 +100,8 @@ module, a trait or an `impl`:
 
 ```
 file        = item*
-item        = attr* vis? ( use | mod | function | struct | enum | union
+item        = attr* vis? ( use | mod | spec-mod | impl-mod
+                         | function | struct | enum | union
                          | trait | impl | type | const | static
                          | prop | perm )
 vis         = `pub` ( `(` ( `crate` | `self` | `super`
@@ -108,12 +112,20 @@ use-tree    = `::`? (part `::`)* ( part (`as` (name | `_`))?
                                  | `*` | `{` list(use-tree) `}` )
 part        = name | `self` | `crate` | `super`
 mod         = `mod` name ( `;` | `{` item* `}` )        -- mod.module, mod.path
+spec-mod    = `spec` `mod` name ( `;` | `{` item* `}` )  -- mod.spec.syntax
+impl-mod    = `impl` `mod` name ( `;` | `{` item* `}` )  -- mod.spec.syntax
 type        = `type` name generics? (`:` bounds)? (`=` type)? `;`
 const       = `const` name `:` type `=` expr `;`
 static      = `static` `mut`? name `:` type `=` expr `;`
 ```
 
 A declaration that is cut short, or lacks its name, is an error.
+
+*(change, RFC 0051)* `impl` followed by `mod` and a name starts an
+`impl-mod`, not an `impl`. An `impl-mod` takes no visibility: one written
+on it is an error ("an implementation block takes no visibility"). Where
+each module form may stand is `mod.spec.syntax`'s, checked with the
+module's names.
 
 *(change)* The `*` alternative of `use-tree` is parsed but is always
 rejected, by `mod.use.glob` (RFC 0050): there is no glob import. Resolution
@@ -229,7 +241,10 @@ r[syntax.body-to-come]
 `..` in a list of declarations, fields or contract clauses, and `{ .. }`
 as a function's body, stand for parts still to be written. They are part
 of the language, and are allowed only in the standard library
-(`P0111`); in a program each is an error.
+(`P0111`); in a program each is an error. *(change, RFC 0051)* A
+function ending in `;` and a field list ending in `..` are also allowed
+directly in a `spec mod`, in any package, with the meanings of
+`mod.spec.items`.
 
 ## Types
 
@@ -244,7 +259,7 @@ type1       = path-type | `!`
             | `[` type `]` | `[` type `;` expr `]`
             | `(` list(type) `)`
             | `extern`? `fn` `(` list(type) `)` (`->` type)?
-            | `|` list((name `:`)? type) `|` (`->` type)?   -- a closure's type
+            | `|` list((name `:`)? bounds) `|` (`->` type)?  -- a closure's type; syntax.any.type
             | `<` type `as` type `>` (`::` name generic-args?)*
 path-type   = `::`? segment (`::` segment)* (`(` list(expr) `)`)?
 segment     = (name | `Self` | `self` | `crate` | `super`) generic-args?

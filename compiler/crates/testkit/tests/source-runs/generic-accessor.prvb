@@ -1,0 +1,13 @@
+//~ exit 7
+// A generic accessor (`Option::get`) at a concrete type: dev builds call
+// its shared body, which yields the address of the payload.
+fn first(o: &Option<u32>) -> u32
+    needs(@(matches!(o, Some(_))))
+{
+    o.get()
+}
+
+fn main() -> u32 {
+    let o = Some(7);
+    first(&o)
+}

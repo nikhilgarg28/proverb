@@ -1,5 +1,17 @@
+use super::terms;
 use super::{Fixture, Program};
+use proverb_store::terms::Store;
 use std::path::PathBuf;
+
+/// `json` read with its terms interned in `st`.
+fn from_json<T: serde::de::DeserializeOwned>(st: &mut Store, json: serde_json::Value) -> T {
+    terms::with_store(st, || serde_json::from_value(json)).unwrap()
+}
+
+/// `t` written back as JSON, its terms as trees.
+fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
+    terms::with_store(st, || serde_json::to_value(t)).unwrap()
+}
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -20,9 +32,10 @@ fn read(path: &std::path::Path) -> serde_json::Value {
 /// to the same JSON, so no field of the form is lost or renamed.
 #[test]
 fn the_exported_corpus_reads_and_writes_back_unchanged() {
+    let mut st = super::new_store();
     let prelude_json = read(&corpus().join("prelude.json"));
-    let prelude: Program = serde_json::from_value(prelude_json.clone()).expect("the prelude reads");
-    assert_eq!(serde_json::to_value(&prelude).unwrap(), prelude_json);
+    let prelude: Program = from_json(&mut st, prelude_json.clone());
+    assert_eq!(to_json(&mut st, &prelude), prelude_json);
     assert!(
         prelude
             .trusted
@@ -38,14 +51,10 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
     paths.sort();
     for path in paths {
         let json = read(&path);
-        let fixture: Fixture = serde_json::from_value(json.clone())
+        let mut st = super::new_store();
+        let fixture: Fixture = terms::with_store(&mut st, || serde_json::from_value(json.clone()))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert_eq!(
-            serde_json::to_value(&fixture).unwrap(),
-            json,
-            "{}",
-            path.display()
-        );
+        assert_eq!(to_json(&mut st, &fixture), json, "{}", path.display());
         let kind = if fixture.accept { "accept" } else { "reject" };
         assert!(path.to_string_lossy().ends_with(&format!(".{kind}.json")));
         assert_eq!(
@@ -62,7 +71,8 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         );
         count += 1;
     }
-    assert_eq!(count, 599);
+
+    assert_eq!(count, 665);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -76,19 +86,21 @@ impl super::check::Search for NewestFact {
     fn solve(
         &self,
         k: &super::kernel::Kernel<'_>,
+        st: &mut Store,
         l: &[(String, super::LogicalTy)],
         a: &super::LogicalTy,
     ) -> Option<super::Tm> {
-        l.iter()
+        let (x, _) = l
+            .iter()
             .rev()
-            .find(|(_, b)| matches!(b, super::LogicalTy::Ty { .. }) && k.conv(l, b, a))
-            .map(|(x, _)| super::Tm::Var { x: x.clone() })
+            .find(|(_, b)| matches!(b, super::LogicalTy::Ty { .. }) && k.conv(st, l, b, a))?;
+        Some(terms::mk::var(st, x))
     }
 }
 
 #[test]
 fn the_checker_agrees_with_the_model_on_every_program() {
-    let prelude: Program = serde_json::from_value(read(&corpus().join("prelude.json"))).unwrap();
+    let prelude = super::prelude();
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
         .map(|e| e.unwrap().path())
@@ -97,11 +109,12 @@ fn the_checker_agrees_with_the_model_on_every_program() {
     paths.sort();
     let mut disagreements = vec![];
     for path in &paths {
-        let fixture: Fixture = serde_json::from_value(read(path)).unwrap();
-        let whole = fixture.program.after(&prelude);
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(&mut st, read(path));
+        let whole = fixture.program.after(prelude);
         if let Some(want) = &fixture.fills {
             // A program to fill in: the fill's verdict, and what it resolves to.
-            let got = super::check::check_program_with(&whole, Some(&NewestFact));
+            let got = super::check::check_program_with(&mut st, &whole, Some(&NewestFact));
             let same = match &got {
                 Ok(fs) => fixture.error.is_none() && fs == want,
                 Err(e) => fixture.error.as_ref() == Some(e) && want.is_empty(),
@@ -114,7 +127,7 @@ fn the_checker_agrees_with_the_model_on_every_program() {
             }
             continue;
         }
-        let verdict = super::check::check_program(&whole);
+        let verdict = super::check::check_program(&mut st, &whole);
         if verdict.as_ref().err() != fixture.error.as_ref() {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
@@ -173,11 +186,12 @@ fn the_printer_agrees_with_the_model_on_every_program() {
     paths.sort();
     let mut differ = Vec::new();
     for path in &paths {
-        let fixture: Fixture = serde_json::from_value(read(path)).unwrap();
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(&mut st, read(path));
         let text = path.with_extension("core");
         let expected =
             std::fs::read_to_string(&text).unwrap_or_else(|e| panic!("{}: {e}", text.display()));
-        let printed = super::print::program(&fixture.program);
+        let printed = super::print::program(&st, &fixture.program);
         if printed != expected {
             let at = printed
                 .lines()
@@ -193,7 +207,8 @@ fn the_printer_agrees_with_the_model_on_every_program() {
             ));
         }
     }
-    assert_eq!(paths.len(), 599);
+
+    assert_eq!(paths.len(), 665);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
@@ -208,9 +223,11 @@ fn the_printer_agrees_with_the_model_on_every_program() {
 #[test]
 fn an_exact_result_snapshot_checks() {
     use super::check::prim_value;
-    use super::kernel::{Kernel, apps, c, int_model, nat_lt, pow2};
+    use super::kernel::Kernel;
+    use super::tree::{apps, c, id, int_model, nat_lt, pow2};
     use super::{ArithOp, Intrinsic, LogicalTy, OpMode, Ty};
-    let k = Kernel::new(super::prelude());
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
     for w in [8, 16, 32, 64, 128] {
         let t = Ty::Int {
             width: w,
@@ -227,13 +244,14 @@ fn an_exact_result_snapshot_checks() {
                 c(name, &[]),
                 [int_model(w, false, "x"), int_model(w, false, "y")],
             );
+            let snap = k.snap(&mut st, &t);
             let l = vec![
-                ("x".to_string(), k.snap(&t)),
-                ("y".to_string(), k.snap(&t)),
+                ("x".to_string(), snap.clone()),
+                ("y".to_string(), snap.clone()),
                 (
                     "pf".to_string(),
                     LogicalTy::Ty {
-                        r#type: nat_lt(exact, pow2(w)),
+                        r#type: id(&mut st, &nat_lt(exact, pow2(w))),
                     },
                 ),
             ];
@@ -241,8 +259,9 @@ fn an_exact_result_snapshot_checks() {
                 op,
                 mode: OpMode::Proved,
             };
-            let v = prim_value(None, i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
-            assert_eq!(k.check(&l, &v, &k.snap(&t)), Ok(()), "width {w}");
+            let v =
+                prim_value(&mut st, None, i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
+            assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "width {w}");
         }
     }
 }
@@ -256,21 +275,26 @@ fn a_wrapping_result_snapshot_checks() {
     use super::check::prim_value;
     use super::kernel::Kernel;
     use super::{ArithOp, Intrinsic, OpMode, Ty};
-    let k = Kernel::new(super::prelude());
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
     for w in [8, 16, 32, 64, 128] {
         let t = Ty::Int {
             width: w,
             signed: false,
             size: false,
         };
-        let l = vec![("x".to_string(), k.snap(&t)), ("y".to_string(), k.snap(&t))];
+        let snap = k.snap(&mut st, &t);
+        let l = vec![
+            ("x".to_string(), snap.clone()),
+            ("y".to_string(), snap.clone()),
+        ];
         for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul] {
             let i = Intrinsic::Arith {
                 op,
                 mode: OpMode::Wrapping,
             };
-            let v = prim_value(None, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
-            assert_eq!(k.check(&l, &v, &k.snap(&t)), Ok(()), "{op:?} width {w}");
+            let v = prim_value(&mut st, None, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+            assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "{op:?} width {w}");
             let i = Intrinsic::Arith {
                 op,
                 mode: OpMode::Overflowing,
@@ -278,9 +302,10 @@ fn a_wrapping_result_snapshot_checks() {
             let pair = Ty::Tuple {
                 elems: vec![t.clone(), Ty::Bool],
             };
-            let v = prim_value(None, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+            let v = prim_value(&mut st, None, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+            let pair = k.snap(&mut st, &pair);
             assert_eq!(
-                k.check(&l, &v, &k.snap(&pair)),
+                k.check(&mut st, &l, &v, &pair),
                 Ok(()),
                 "overflowing {op:?} width {w}"
             );
@@ -303,7 +328,7 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
         value: k("Bool.true"),
         opaque_body: false,
     });
-    let e = super::check::check_program(&p).expect_err("not admitted");
+    let e = super::check::check_program(&mut super::new_store(), &p).expect_err("not admitted");
     assert_eq!(e.rule, super::error::Rule::SyntaxDecls);
     assert!(e.detail.contains("`ok`"), "{}", e.detail);
 }
@@ -313,8 +338,9 @@ fn a_definition_the_kernel_does_not_admit_is_named() {
 #[test]
 fn enum_cases_reduce_on_a_variant() {
     use super::kernel::Kernel;
-    use super::{LogicalTy, Shape, Tm};
-    let k = Kernel::new(super::prelude());
+    use super::{ShapeTree as Shape, TmTree as Tm};
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
     let con = |n: &str, ls: &[u32]| Tm::Const {
         name: n.into(),
         levels: ls.to_vec(),
@@ -366,22 +392,23 @@ fn enum_cases_reduce_on_a_variant() {
         v: v.into(),
         values,
     };
-    let eq = |a: Tm, b: Tm| LogicalTy::Ty {
-        r#type: app(app(app(con("Eq", &[1]), nat.clone()), a), b),
-    };
+    let eq = |a: Tm, b: Tm| app(app(app(con("Eq", &[1]), nat.clone()), a), b);
     let refl = |a: Tm| app(app(con("Eq.refl", &[1]), nat.clone()), a);
     let some = cases(variant("Some", vec![num("5")]));
-    assert_eq!(k.check(&[], &refl(num("6")), &eq(some, num("6"))), Ok(()));
+    assert_eq!(
+        check(&k, &mut st, &[], &refl(num("6")), &eq(some, num("6"))),
+        Ok(())
+    );
     let none = cases(variant("None", vec![]));
-    assert_eq!(k.check(&[], &refl(num("0")), &eq(none, num("0"))), Ok(()));
+    assert_eq!(
+        check(&k, &mut st, &[], &refl(num("0")), &eq(none, num("0"))),
+        Ok(())
+    );
     let wrong = cases(variant("Some", vec![num("5")]));
-    assert!(k.check(&[], &refl(num("5")), &eq(wrong, num("5"))).is_err());
-    let l = vec![("o".to_string(), LogicalTy::Snap { s: shape.clone() })];
-    let nat_ty = LogicalTy::Ty {
-        r#type: nat.clone(),
-    };
+    assert!(check(&k, &mut st, &[], &refl(num("5")), &eq(wrong, num("5"))).is_err());
+    let l = vec![("o".to_string(), snap(&mut st, &shape))];
     let on_var = cases(Tm::Var { x: "o".into() });
-    assert_eq!(k.check(&l, &on_var, &nat_ty), Ok(()));
+    assert_eq!(check(&k, &mut st, &l, &on_var, &nat), Ok(()));
 }
 
 /// `model t : r` of a struct or enum value reduces to the constructor of
@@ -389,7 +416,7 @@ fn enum_cases_reduce_on_a_variant() {
 #[test]
 fn models_of_struct_and_enum_values_reduce() {
     use super::kernel::Kernel;
-    use super::{LogicalTy, Shape, Tm};
+    use super::{ShapeTree as Shape, TmTree as Tm};
     use crate::proof_kernel::{Ctor, Inductive, Term};
     let kc = |n: &str| Term::Constant {
         name: n.into(),
@@ -434,7 +461,8 @@ fn models_of_struct_and_enum_values_reduce() {
             r#type: pi(kc("Nat"), pi(opt_t(kc("Nat")), kc("Pair.model"))),
         }],
     });
-    let k = Kernel::new(&p);
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, &p);
     let con = |n: &str, ls: &[u32]| Tm::Const {
         name: n.into(),
         levels: ls.to_vec(),
@@ -468,9 +496,7 @@ fn models_of_struct_and_enum_values_reduce() {
         t: Box::new(t),
         r: Box::new(r),
     };
-    let eq = |ty: Tm, a: Tm, b: Tm| LogicalTy::Ty {
-        r#type: app(app(app(con("Eq", &[1]), ty), a), b),
-    };
+    let eq = |ty: Tm, a: Tm, b: Tm| app(app(app(con("Eq", &[1]), ty), a), b);
     let refl = |ty: Tm, a: Tm| app(app(con("Eq.refl", &[1]), ty), a);
     let some = |v: Tm| app(app(con("Opt.model.Some", &[]), nat.clone()), v);
     let some5 = Tm::Variant {
@@ -481,7 +507,9 @@ fn models_of_struct_and_enum_values_reduce() {
     // model Some(5) === Opt.model.Some Nat 5
     let lhs = model(some5.clone(), opt_nat.clone());
     assert_eq!(
-        k.check(
+        check(
+            &k,
+            &mut st,
             &[],
             &refl(opt_nat.clone(), some(num("5"))),
             &eq(opt_nat.clone(), lhs, some(num("5")))
@@ -496,7 +524,9 @@ fn models_of_struct_and_enum_values_reduce() {
     };
     let want = app(app(con("Pair.model.mk", &[]), num("1")), some(num("5")));
     assert_eq!(
-        k.check(
+        check(
+            &k,
+            &mut st,
             &[],
             &refl(pair_nat.clone(), want.clone()),
             &eq(pair_nat.clone(), model(v, pair_nat.clone()), want)
@@ -504,18 +534,9 @@ fn models_of_struct_and_enum_values_reduce() {
         Ok(())
     );
     // On a variable, a term of the model type; at the wrong type, refused.
-    let l = vec![("o".to_string(), LogicalTy::Snap { s: pair.clone() })];
+    let l = vec![("o".to_string(), snap(&mut st, &pair))];
     let on_var = model(Tm::Var { x: "o".into() }, pair_nat.clone());
-    assert_eq!(
-        k.check(
-            &l,
-            &on_var,
-            &LogicalTy::Ty {
-                r#type: pair_nat.clone()
-            }
-        ),
-        Ok(())
-    );
+    assert_eq!(check(&k, &mut st, &l, &on_var, &pair_nat), Ok(()));
     // Under a binder whose domain is the snapshot type.
     let shape_ty = Tm::ShapeTy { s: pair.clone() };
     let under = Tm::Lam {
@@ -526,13 +547,29 @@ fn models_of_struct_and_enum_values_reduce() {
         domain: Box::new(shape_ty),
         body: Box::new(pair_nat.clone()),
     };
-    assert_eq!(
-        k.check(&[], &under, &LogicalTy::Ty { r#type: fun_ty }),
-        Ok(())
-    );
+    assert_eq!(check(&k, &mut st, &[], &under, &fun_ty), Ok(()));
     let wrong = model(Tm::Var { x: "o".into() }, opt_nat.clone());
-    assert!(
-        k.check(&l, &wrong, &LogicalTy::Ty { r#type: opt_nat })
-            .is_err()
-    );
+    assert!(check(&k, &mut st, &l, &wrong, &opt_nat).is_err());
+}
+
+/// `L |- t : a`, the two trees interned first.
+fn check(
+    k: &super::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, super::LogicalTy)],
+    t: &super::TmTree,
+    a: &super::TmTree,
+) -> Result<(), String> {
+    let t = terms::intern(st, t).unwrap();
+    let a = super::LogicalTy::Ty {
+        r#type: terms::intern(st, a).unwrap(),
+    };
+    k.check(st, l, &t, &a)
+}
+
+/// The snapshot type of a shape tree, interned.
+fn snap(st: &mut Store, s: &super::ShapeTree) -> super::LogicalTy {
+    super::LogicalTy::Snap {
+        s: terms::intern_shape(st, s).unwrap(),
+    }
 }

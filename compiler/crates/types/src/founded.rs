@@ -74,9 +74,15 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
             m.size = 1;
             list(&mut m, l);
         }
-        Kind::Array(e, _) | Kind::Slice(e) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
             m.size = 1;
             m.add(&measure(store, generics, e));
+        }
+        // a function pointer counts as a name (RFC 0044)
+        Kind::FnPtr(l, r, _) => {
+            m.size = 1;
+            list(&mut m, l);
+            m.add(&measure(store, generics, r));
         }
         Kind::Arrow(a, b) => {
             m.size = 1;
@@ -102,8 +108,9 @@ fn names_associated(store: &impl Store, t: Ty) -> bool {
     match store.kind(t) {
         Kind::Associated(..) => true,
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
-        Kind::Array(e, _) | Kind::Slice(e) => names_associated(store, e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => names_associated(store, e),
         Kind::Arrow(a, b) => names_associated(store, a) || names_associated(store, b),
+        Kind::FnPtr(l, r, _) => list(l) || names_associated(store, r),
         _ => false,
     }
 }
@@ -144,7 +151,7 @@ fn below(
 
 /// The span of an implementation's header, from `impl` to its body.
 fn header(reader: &Reader<'_>, file: FileId, node: u32) -> Span {
-    let decl = reader.tree(file).node(node);
+    let decl = reader.node(file, node);
     let span = decl.span();
     match decl.child(K::ItemList) {
         Some(body) => Span::new(span.start, body.span().start.max(span.start)),
@@ -172,7 +179,7 @@ fn show_goal_in(
     b: &TraitApplication,
 ) -> String {
     let show = |t| crate::show_in(reader, store, generics, t);
-    let name = &reader.resolved.world.item(b.interface).name;
+    let name = &reader.resolved().world.item(b.interface).name;
     let args: Vec<String> = b.arguments.iter().map(|t| show(*t)).collect();
     let bound = if args.is_empty() {
         name.clone()
@@ -202,7 +209,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
     let mut out = Vec::new();
     let mut rejected = HashSet::new();
     let store = &sigs.interner;
-    for imp in &sigs.impls {
+    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -237,7 +244,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         // a binding `N = U` of a bound names no associated type, and only
         // parameters the implemented type and trait name
         for e in &imp.equalities {
-            let binding = reader.tree(e.file).node(e.node);
+            let binding = reader.node(e.file, e.node);
             let written = binding.text(reader.text(e.file));
             if names_associated(store, e.value) {
                 out.push((
@@ -261,7 +268,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
                 let implemented = if head.len() > 1 {
                     format!(
                         "the implementation of `{}` for `{shown_head}`",
-                        reader.resolved.world.item(*interface).name
+                        reader.resolved().world.item(*interface).name
                     )
                 } else {
                     format!("`{shown_head}`")
@@ -307,7 +314,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
             let at = if default {
                 at
             } else {
-                let decl = reader.tree(imp.file).node(node);
+                let decl = reader.node(imp.file, node);
                 decl.children()
                     .find(|n| crate::items::is_type_node(n.kind()))
                     .map_or(decl.span(), |n| n.span())
@@ -323,7 +330,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         }
     }
     let (cycles, self_requiring) = acyclic(reader, sigs);
-    out.extend(cycles);
+    // a cycle through a done file's trait is only of done files' traits
+    out.extend(cycles.into_iter().filter(|(file, _)| !sigs.done(*file)));
     Founded {
         diags: out,
         rejected,
@@ -452,9 +460,15 @@ fn definition(
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(store, l)
             .into_iter()
             .find_map(|t| definition(reader, imp, store, t, head, shown_head)),
-        Kind::Array(e, _) | Kind::Slice(e) => definition(reader, imp, store, e, head, shown_head),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+            definition(reader, imp, store, e, head, shown_head)
+        }
         Kind::Arrow(a, b) => definition(reader, imp, store, a, head, shown_head)
             .or_else(|| definition(reader, imp, store, b, head, shown_head)),
+        Kind::FnPtr(l, r, _) => list(store, l)
+            .into_iter()
+            .chain([r])
+            .find_map(|t| definition(reader, imp, store, t, head, shown_head)),
         _ => None,
     }
 }
@@ -489,8 +503,8 @@ fn acyclic(reader: &Reader<'_>, sigs: &Sigs) -> (Vec<(FileId, Diagnostic)>, Hash
         };
         cyclic.insert(*id);
         let tr = &sigs.traits[id];
-        let name = |k: usize| reader.resolved.world.item(ids[k]).name.clone();
-        let decl = reader.tree(tr.file).node(tr.node);
+        let name = |k: usize| reader.resolved().world.item(ids[k]).name.clone();
+        let decl = reader.node(tr.file, tr.node);
         let at = decl.child(K::Ident).map_or(decl.span(), |n| n.span());
         let chain = path
             .iter()
@@ -619,6 +633,9 @@ pub(crate) fn path_back(edges: &[Vec<usize>], start: usize) -> Option<Vec<usize>
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     for (i, imp) in sigs.impls.iter().enumerate() {
+        if sigs.done(imp.file) {
+            continue;
+        }
         let Some(app) = imp.application() else {
             continue;
         };
@@ -649,7 +666,7 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if solver.holds(&mut store, &goal, 0) {
                 continue;
             }
-            let trait_name = &reader.resolved.world.item(app.interface).name;
+            let trait_name = &reader.resolved().world.item(app.interface).name;
             let goal = solver.normal(&mut store, &goal);
             let shown = show_goal_in(reader, &store, &imp.generics, &goal);
             let written = show_goal(reader, sigs, &tr_scope(tr), r);
@@ -682,9 +699,9 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             if is == wanted {
                 continue;
             }
-            let trait_name = &reader.resolved.world.item(app.interface).name;
+            let trait_name = &reader.resolved().world.item(app.interface).name;
             let show = |t| crate::show_in(reader, &store, &imp.generics, t);
-            let binding = reader.tree(e.file).node(e.node);
+            let binding = reader.node(e.file, e.node);
             let written = binding.text(reader.text(e.file));
             let message = if matches!(store.kind(is), Kind::Associated(..)) {
                 format!(
@@ -939,6 +956,10 @@ fn matches(
         (Kind::Std(x, p), Kind::Std(y, a)) if x == y => lists(p, a, subst),
         (Kind::Array(p, n), Kind::Array(a, m)) if n == m => matches(store, p, a, subst),
         (Kind::Slice(p), Kind::Slice(a)) => matches(store, p, a, subst),
+        (Kind::Lent(p, x), Kind::Lent(a, y)) if x == y => matches(store, p, a, subst),
+        (Kind::FnPtr(p, r, x), Kind::FnPtr(a, s, y)) if x == y => {
+            lists(p, a, subst) && matches(store, r, s, subst)
+        }
         _ => pattern == actual,
     }
 }

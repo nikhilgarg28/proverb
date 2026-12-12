@@ -47,7 +47,7 @@ pub logic fn shl(a: Nat, n: Nat) -> Nat { a * pow2(n) }
 // floor division: `/` on `Nat` rounds down
 pub logic fn shr(a: Nat, n: Nat) -> Nat { a / pow2(n) }
 // bit `i` of `n`
-pub logic fn bit(n: Nat, i: Nat) -> bool { .. }
+pub logic fn bit(n: Nat, i: Nat) -> bool { if (n / pow2(i)) % 2 === 1 { true } else { false } }
 
 // Finite-bit population count used by public method contracts. The odd
 // branch removes its low bit before division, so negative inputs sign-extend.
@@ -185,9 +185,11 @@ impl ShiftRight<Nat> for Int { type Output = Int; logic fn shift_right(a: Int, n
 // `-a - 1`
 impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { !a } }
 
-// The logical model of array and slice contents (RFC 0031): an ordinary
-// inductive list. The core snapshots an array or a slice to it, so it and
-// its two functions are language items.
+// The logical model of array and slice contents (RFC 0031): Core's
+// prelude list, the logical twin of arrays and slices. This declaration is
+// its readable source: the compiler checks it is exactly Core's, then uses
+// Core's. `len` and `get` are ordinary logic fns; proof search knows that
+// `len` agrees with Core's own length.
 #[attr(Lang { item: "list" })]
 #[derive(Logical)]
 pub enum List<T> {

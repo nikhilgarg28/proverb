@@ -57,6 +57,10 @@ pub struct TypedDecl {
     pub tys: Vec<Ty>,
     pub terms: Vec<Expr>,
     pub kind: DeclKind,
+    /// The language item the declaration is (`#[attr(Lang { item: .. })]`,
+    /// std only; RFC 0018).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
     /// The uses of macros whose templates were placed in this declaration
     /// (`macro.use.expansion`), for a report about placed code.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -135,6 +139,12 @@ pub enum DeclKind {
     Struct(StructDecl),
     Enum(EnumDecl),
     Perm(PermDecl),
+    /// A declared proposition with no ways to prove it written,
+    /// `prop Dead(k: Lifetime);` (`logic.prop.decl`): its parameters, in
+    /// order. It holds where a rule that gives it says so.
+    Prop {
+        params: Vec<LogicalParam>,
+    },
     Trait(TraitDecl),
     Impl(ImplDecl),
 }
@@ -146,6 +156,16 @@ pub enum Mode {
     Val,
     Shr,
     Mut,
+}
+
+impl Mode {
+    pub fn val() -> Self {
+        Mode::Val
+    }
+
+    pub fn is_val(&self) -> bool {
+        *self == Mode::Val
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -166,6 +186,10 @@ pub struct TyParam {
 pub struct TraitRef {
     pub r#trait: PathId,
     pub args: Vec<TyId>,
+    /// Its logical arguments, at the trait's opaque index parameters
+    /// (`Tagged<a>`, `types.logical.opaque`): terms, outside selection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<TermId>,
     /// `Trait<.., N = U>`: each associated type the bound fixes, by name,
     /// in the order written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -187,6 +211,11 @@ pub struct LogicalParam {
     pub name: String,
     pub ty: TyId,
     pub default: Option<Expr>,
+    /// Typed by an opaque index type (`k: Lifetime`), a type whose
+    /// representation is private (`types.logical.opaque`): elaboration
+    /// chooses how such an index is represented.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opaque: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -242,6 +271,10 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub needs: Vec<Need>,
     pub ret: TyId,
+    /// An accessor's result mode, `-> &T` or `-> &mut T` (`fn.accessor`):
+    /// its body yields a place. `val` for every other function.
+    #[serde(default = "Mode::val", skip_serializing_if = "Mode::is_val")]
+    pub ret_mode: Mode,
     /// The name of the result in `gives`, `-> (r: T)`.
     pub result: Option<LocalId>,
     /// The names of the result's parts, `-> (q: u32, rem: u32)`: the
@@ -279,8 +312,9 @@ pub struct StructDecl {
     pub fields: Vec<FieldDecl>,
     /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
     pub tuple: bool,
-    /// Where a field's type names fields, `small: @(n < 100)`: one local
-    /// per field, in order, which the terms of the field types read.
+    /// One local per index, in order, then, where a field's type names
+    /// fields (`small: @(n < 100)`), one local per field, in order: the
+    /// terms of the field types read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locals: Vec<LocalDecl>,
     pub logical: bool,
@@ -328,6 +362,12 @@ pub struct PermDecl {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
     pub type_params: Vec<TyParam>,
+    /// Its opaque index parameters (`trait Tagged<by: AllocId>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<LogicalParam>,
+    /// One local per index, in order, which the terms of its types read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
     /// Its `where` predicates on types other than its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wheres: Vec<WhereBound>,
@@ -368,6 +408,12 @@ pub struct AssocValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImplDecl {
     pub type_params: Vec<TyParam>,
+    /// Its logical index parameters, `impl<k: Lifetime, T> Ref<k, T>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<LogicalParam>,
+    /// One local per index, in order, which the terms of its types read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locals: Vec<LocalDecl>,
     /// Its `where` predicates on types other than its parameters.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wheres: Vec<WhereBound>,
@@ -478,6 +524,10 @@ pub enum ImplRef {
     Impl {
         path: PathId,
         args: Vec<TyId>,
+        /// Its arguments at its opaque index parameters
+        /// (`types.logical.opaque`), which `args` leaves out.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        indices: Vec<TermId>,
         impls: Vec<ImplRef>,
     },
     /// A bound in scope, or one it implies: the requirement as met, in the
@@ -560,6 +610,19 @@ pub enum ExprKind {
         base: Box<Expr>,
         index: Box<Expr>,
         via: Option<Callee>,
+    },
+    /// `base[start..end]` on a built-in array or slice (`elab.element`):
+    /// the range place, a slice. A missing start is 0 and a missing end
+    /// the length.
+    IndexRange {
+        base: Box<Expr>,
+        start: Option<Box<Expr>>,
+        end: Option<Box<Expr>>,
+    },
+    /// `base.len()` on a built-in array, slice or `str`: its length, a
+    /// `usize`.
+    Len {
+        base: Box<Expr>,
     },
     /// `*base`, written or automatic; `via` is the `Deref` member when not
     /// built in.
@@ -769,6 +832,20 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     Prove(Box<Expr>),
+    /// `|x: A, ..| e` in logic: a function of the logic, typed the curried
+    /// `Arrow` over its parameters' types; each parameter is a local, with
+    /// its type here.
+    Lambda {
+        params: Vec<(LocalId, TyId)>,
+        body: Box<Expr>,
+    },
+    /// A term of `Arrow` type applied to terms, `p(a, ..)`: its type is
+    /// what is left after one parameter per argument. A logic function's
+    /// call is a `Call`.
+    Apply {
+        fun: Box<Expr>,
+        args: Vec<Expr>,
+    },
     /// `unfold!(f(args))` (RFC 0046): a term of the call's type, one
     /// layer of the callee's body at the arguments (its role the call's).
     /// `call` is the logic call term. Written in a declaration's body or
@@ -782,6 +859,12 @@ pub enum ExprKind {
     /// `Prop`, which elaboration reads from `h`'s proposition.
     ApplyProof {
         proof: Box<Expr>,
+        args: Vec<Expr>,
+    },
+    /// `Dead(k)` in `@Dead(k)`: a declared proposition at its arguments,
+    /// each a term of its parameter's type; the role is `Prop`.
+    PropApp {
+        prop: PathId,
         args: Vec<Expr>,
     },
     Assume(Box<Expr>),
@@ -914,6 +997,15 @@ pub enum Stmt {
         name: Option<LocalId>,
     },
     Expr(Expr),
+    /// `rewrite from => to using proof;` (`logic.rewrite`): `from` and `to`
+    /// are terms of one type, or two propositions; `proof` proves
+    /// `from === to`, or `from <==> to` for propositions, and `None` is a
+    /// hole. It holds from here to the end of the enclosing block.
+    Rewrite {
+        from: Box<Expr>,
+        to: Box<Expr>,
+        proof: Option<Box<Expr>>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -970,6 +1062,12 @@ pub enum Ty {
     },
     Closure(PathId),
     // Logical types.
+    /// `A -> B`, a function of the logic; `A -> B -> C` is
+    /// `Arrow(A, Arrow(B, C))`.
+    Arrow {
+        param: TyId,
+        ret: TyId,
+    },
     Nat,
     IntLogic,
     Prop,
@@ -1029,6 +1127,7 @@ mod tests {
         let unit = TyId(1);
         let decl = TypedDecl {
             placed: Vec::new(),
+            lang: None,
             path: PathId(0),
             paths: vec!["app::main".into()],
             file: 0,
@@ -1042,6 +1141,7 @@ mod tests {
                 params: vec![],
                 needs: vec![],
                 ret: unit,
+                ret_mode: Mode::Val,
                 result: None,
                 result_parts: Vec::new(),
                 gives: vec![],

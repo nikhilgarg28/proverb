@@ -151,6 +151,7 @@ fn at_params(name: &str, params: u32, depth: u32) -> Term {
 impl Kernel {
     fn name_taken(&self, n: &str) -> bool {
         self.definitions.contains_key(n)
+            || self.checked_defs.contains_key(n)
             || self.inductive_of(n).is_some()
             || super::prelude::arity(n).is_some()
     }
@@ -420,10 +421,10 @@ impl Kernel {
         }
         let major = self.whnf(context, args[major_at])?;
         let (ctor, fields) = self.spine(major);
-        let Node::Constant(c, _) = self.node(ctor).clone() else {
+        let Node::Constant(c, _) = self.node(ctor) else {
             return Ok(None);
         };
-        let Some(j) = a.ctors.iter().position(|x| x.name == c) else {
+        let Some(j) = a.ctors.iter().position(|x| c == x.name.as_str()) else {
             return Ok(None);
         };
         let ci = &a.ctors[j];
@@ -448,18 +449,18 @@ impl Kernel {
             } else {
                 let mut ty = ctor_ty;
                 for x in &fields[..n + r] {
-                    let Node::Pi(_, body) = self.node(ty).clone() else {
+                    let Node::Pi(_, body) = self.node(ty) else {
                         return Ok(None);
                     };
                     ty = self.subst(body, *x, 0)?;
                 }
-                let Node::Pi(field_ty, _) = self.node(ty).clone() else {
+                let Node::Pi(field_ty, _) = self.node(ty) else {
                     return Ok(None);
                 };
                 let mut domains = vec![];
                 let mut f = field_ty;
                 for _ in 0..ar {
-                    let Node::Pi(d, b) = self.node(f).clone() else {
+                    let Node::Pi(d, b) = self.node(f) else {
                         return Ok(None);
                     };
                     domains.push(d);

@@ -6,6 +6,7 @@ use proverb_core::chapter13 as c;
 use proverb_elab::from_source::{Failed, MacroCode, Rejected, Value};
 use proverb_erase::chapter13::{Checked13, Specialization, erase_with};
 use proverb_eval::{Bound, Budget, Host, Stop, Val, run_with};
+use proverb_store::terms::Store;
 use proverb_target::Target;
 use std::collections::HashSet;
 
@@ -13,6 +14,9 @@ use std::collections::HashSet;
 pub struct MacroRun<'a> {
     /// the library's functions, whose bodies are checked already
     library: &'a HashSet<String>,
+    /// the library's logical declarations, admitted once for every check
+    /// after it
+    kernel: Option<&'a c::kernel::LibraryKernel>,
     /// the package's target: macro code sees its sizes and `usize`
     target: Target,
     threads: usize,
@@ -20,9 +24,15 @@ pub struct MacroRun<'a> {
 }
 
 impl<'a> MacroRun<'a> {
-    pub fn new(library: &'a HashSet<String>, target: Target, threads: usize) -> Self {
+    pub fn new(
+        library: &'a HashSet<String>,
+        kernel: Option<&'a c::kernel::LibraryKernel>,
+        target: Target,
+        threads: usize,
+    ) -> Self {
         MacroRun {
             library,
+            kernel,
             target,
             threads,
             program: None,
@@ -50,11 +60,13 @@ impl Host for Templates {
 }
 
 impl MacroCode for MacroRun<'_> {
-    fn load(&mut self, mut program: c::Program) -> Result<(), Rejected> {
+    fn load(&mut self, st: &mut Store, mut program: c::Program) -> Result<(), Rejected> {
         let checked = Checked13::filling_after(
+            st,
             &mut program,
             &|n| self.library.contains(n),
             &proverb_elab::from_typed::FactSearch,
+            self.kernel,
         )
         .map_err(|e| Rejected {
             why: format!("the code of a macro is rejected: {e}"),
@@ -63,19 +75,17 @@ impl MacroCode for MacroRun<'_> {
         })?;
         // code for exact types only: the evaluator's values are trees, and
         // shared code reads bytes
-        let erased =
-            erase_with(
-                &checked,
-                self.target,
-                Specialization::AlwaysSpecialize,
-                self.threads,
-            ).map_err(|e| {
-                Rejected {
-                    why: format!("the code of a macro cannot be compiled yet: {}", e.message),
-                    at: None,
-                    unproved: false,
-                }
-            })?;
+        let erased = erase_with(
+            &checked,
+            self.target,
+            Specialization::AlwaysSpecialize,
+            self.threads,
+        )
+        .map_err(|e| Rejected {
+            why: format!("the code of a macro cannot be compiled yet: {}", e.message),
+            at: None,
+            unproved: false,
+        })?;
         self.program = Some(erased);
         Ok(())
     }

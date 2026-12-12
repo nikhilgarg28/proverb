@@ -1,0 +1,11 @@
+{
+  "question": "May a user holder that keeps its parameter behind a pointer be a body with no declaration on the holder?",
+  "spec": [
+    "gen.any.layout"
+  ],
+  "rfc": "0053",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nstruct Holder<T> { b: Box<T>, tag: u32 }\n\nfn g(d: Any<|S: Show| -> Holder<S>>) {}\n"
+  }
+}

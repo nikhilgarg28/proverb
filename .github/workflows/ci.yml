@@ -69,7 +69,14 @@ jobs:
       - name: Test
         if: steps.validation.outputs.skip_implementation != 'true'
         working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo nextest run --workspace --profile ci
+        # Test programs that abort must not be core-dumped: the runner pipes
+        # dumps to a crash reporter, and dumping a sanitized program (its
+        # shadow memory) can outlast a run's 10 s deadline.
+        run: |
+          echo "core dumps were: $(cat /proc/sys/kernel/core_pattern), limit $(ulimit -c)"
+          sudo sysctl -q -w kernel.core_pattern=core
+          ulimit -c 0
+          cargo nextest run --workspace --profile ci
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check
@@ -161,10 +168,11 @@ jobs:
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
           (cd lean && lake build Proverb.ProofLoopSource Proverb.ProofLoopExit)
-          (cd lean && lake build proof-kernel proof-plan proof-control proof-loop source-fact-scope)
+          (cd lean && lake build proof-kernel term-store proof-plan proof-control proof-loop source-fact-scope)
           cd compiler
           cargo xtask diff-proof-loop --fuzz 1200
           cargo xtask diff-proof --fuzz 2000
+          cargo xtask diff-store --fuzz 2000
           cargo xtask diff-proof-plan --fuzz 2000
           cargo xtask diff-proof-control --fuzz 2000
           cargo xtask diff-source-fact-scope --fuzz 2000

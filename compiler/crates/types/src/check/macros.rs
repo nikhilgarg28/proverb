@@ -41,7 +41,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return self.error_ty();
         }
-        let Some(expr) = self.cx.reader.resolved.world.lang_item("macros.expr") else {
+        let Some(expr) = self.cx.reader.resolved().world.lang_item("macros.expr") else {
             return self.error_ty();
         };
         // the type of the code: the `U` of the `Expr<U>` expected
@@ -142,7 +142,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.template = Some(cx);
         let loops = std::mem::take(&mut self.loops);
         // what is expected of the placed code is expected of an `Expr` of it
-        let expr = self.cx.reader.resolved.world.lang_item("macros.expr");
+        let expr = self.cx.reader.resolved().world.lang_item("macros.expr");
         let ty = self.check(code, None);
         self.loops = loops;
         if let Some(cx) = &mut self.template {
@@ -225,7 +225,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             None | Some(Def::Unresolved) => return self.unchecked_args(args),
             Some(_) => None,
         };
-        let world = &self.cx.reader.resolved.world;
+        let world = &self.cx.reader.resolved().world;
         let fid = item
             .filter(|id| world.item(*id).kind == ItemKind::Macro)
             .and_then(|id| self.cx.sigs.fn_of_item.get(&id).copied());

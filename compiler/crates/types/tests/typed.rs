@@ -1,7 +1,7 @@
 //! The typed trees handed to elaboration (`proverb-typed`).
 
 use proverb_resolve::{PackageSource, resolve};
-use proverb_types::{check_with_locals, typed_out};
+use proverb_types::{check_beside_checked_std, check_with_locals, typed_out};
 use std::fs;
 use std::path::PathBuf;
 
@@ -26,7 +26,8 @@ fn typed_trees_are_as_recorded() {
         // A file is a package of one module, as a script is (RFC 0026).
         let resolved = resolve(vec![PackageSource::read(&case).unwrap()]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let checked = check_with_locals(&resolved, 1);
+        // the library's own trees are `std_coverage_is_as_recorded`'s
+        let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         let mut out = String::new();
         for (_, tree) in typed_out::emit_all(&resolved, &checked) {
@@ -76,7 +77,7 @@ fn litmus_coverage_is_as_recorded() {
         if resolved.errors() > 0 {
             continue;
         }
-        let checked = check_with_locals(&resolved, 1);
+        let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
         if checked.errors() > 0 {
             continue;
         }
@@ -149,6 +150,22 @@ fn std_coverage_is_as_recorded() {
 /// numbered: each type, path and term is written out where it is named,
 /// each local is numbered by where it is first met, and syntax nodes are
 /// left out.
+/// `text` with the mark of each implementation (`impl#1a2b3c4d`) left out.
+fn unmarked(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("impl#") {
+        out.push_str(&rest[..at + 5]);
+        rest = &rest[at + 5..];
+        let n = rest
+            .find(|c: char| !c.is_ascii_hexdigit())
+            .unwrap_or(rest.len());
+        rest = &rest[n..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn written_out(decl: &proverb_typed::TypedDecl, text: &str, locals: &mut Vec<u32>) -> String {
     let proverb_typed::DeclKind::Fn(f) = &decl.kind else {
         panic!("not a function");
@@ -223,7 +240,9 @@ fn placed_templates_are_the_code_written_by_hand() {
                 .split_once("::")
                 .map_or(String::new(), |(package, _)| format!("\"{package}::"));
             let text = written_out(&decl, &text, &mut Vec::new()).replace(&package, "\"");
-            out.insert(name, text);
+            // an implementation's mark is its identity in its module, which
+            // differs between the two programs
+            out.insert(unmarked(&name), unmarked(&text));
         }
         out
     };

@@ -415,7 +415,7 @@ impl Selector<'_> {
                     "path" if !string_value(payload) => {
                         return Err("path expects one string value".into());
                     }
-                    "path" if active && position != Kind::ModItem => {
+                    "path" if active && !position.is_module_declaration() => {
                         return Err("path applies to a module".into());
                     }
                     _ => {}
@@ -682,7 +682,8 @@ impl Selector<'_> {
             && let Some(marker) = test_marker
             && (node.kind() != Kind::FnItem
                 || !(parent == Some(Kind::File)
-                    || parent == Some(Kind::ItemList) && grandparent == Some(Kind::ModItem)))
+                    || parent == Some(Kind::ItemList)
+                        && grandparent.is_some_and(Kind::is_module_declaration)))
         {
             self.error(
                 marker,
@@ -723,6 +724,9 @@ impl Selector<'_> {
 /// Produce a selected CST with source spans referring to the original text.
 /// Parser diagnostics remain visible even for forms that selection removes.
 pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Parsed {
+    let ordinals = parsed
+        .ordinals
+        .unwrap_or_else(|| crate::identity::ordinals(&parsed.tree, text));
     let mut selector = Selector {
         text,
         configuration,
@@ -739,6 +743,7 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
         },
         diags: selector.diags,
         comments: parsed.comments,
+        ordinals: Some(ordinals),
     }
 }
 

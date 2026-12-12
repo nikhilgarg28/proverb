@@ -49,8 +49,12 @@ import Proverb.CoreSpec.Deeds
 import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
+import Proverb.CoreSpec.Lists
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.GenericRunLitmus
+import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
+import Proverb.TermStore
+import Proverb.CoreSpec.TermStore

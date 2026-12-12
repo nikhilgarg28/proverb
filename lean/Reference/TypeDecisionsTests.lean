@@ -184,8 +184,9 @@ def run : IO Unit := do
     let w := build #[f]
     let nodes := f.src.nodes 0
     let sig := collectFn w 0 nodes[1]! #[] none
-    let expected := if hidden then Ty.adt (keyOf f nodes[0]!) [] else .unknown
-    assertThat "named results retain the type of an opaque logical value" (sig.ret == expected)
+    -- a permission step's named result parts are typed as written,
+    -- whether or not the logical value's fields are visible
+    assertThat "named results retain the type of a logical value" (sig.ret == Ty.adt (keyOf f nodes[0]!) [])
   checkExpr "32-bit usize maximum" "usize" (lit "4294967295") [] 32
   checkExpr "32-bit usize overflow" "usize" (lit "4294967296") ["P0207"] 32
   checkExpr "64-bit usize same literal" "usize" (lit "4294967296") [] 64

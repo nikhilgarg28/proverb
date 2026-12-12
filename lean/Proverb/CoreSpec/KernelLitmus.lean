@@ -87,9 +87,7 @@ open Proverb.CoreSpec.Kernel.Deeds
 /-- The charter of `bool` from the model's litmus programs: `join` is
 "or", every stake is valid, and `valid(a)` is `a = a`. -/
 def boolWitness : KTm :=
-  match Proverb.GenericLitmus.boolCharterWitness with
-  | .ok t => embed t
-  | .error e => .unrepresented e
+  embed (charterWitness (.constant "Bool" []) Proverb.GenericLitmus.boolCharterFields)
 
 def U : KTm := boolTy
 def star : KTm := c "Bool.true"
@@ -431,6 +429,8 @@ structure TraitCase where
   /-- Logical definitions after the base program's. -/
   definitions : List ProofKernel.Definition := []
   lang : Lang := {}
+  /-- Logical inductive types after the base program's. -/
+  inductives : List ProofKernel.Inductive := []
 
 /-- `struct Wrap<T> { v: T }`. -/
 def wrapDecl : StructDecl :=
@@ -465,6 +465,95 @@ def genericImplCases : List TraitCase :=
       "core.check.trait" (getSig := { wrapGetSig with typeParams := [{ name := "T" }] }),
     case_ "a generic implementation with a parameter not in its type" pair "core.check.trait"
       (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
+
+/-- `struct Owned<; a: Nat> { b: bool }`: an index outside type identity. -/
+def ownedDecl : StructDecl :=
+  { name := "Owned", indices := ["a"], fields := [("b", .bool)], plain := true }
+def ownedOf (a : KTm) : Ty := .named "Owned" [] [a]
+
+/-- `trait Tagged<; by: Nat> { fn tag(x: &Self) -> bool; }`. -/
+def taggedTrait : TraitDecl :=
+  { name := "Tagged", interface := .lam (.sort 1) boolTy, indices := [("by", .ty (c "Nat"))]
+    members := [("tag", { params := [("x", .shr, .param "Self")], ret := .owned .bool })] }
+
+/-- `impl<; a: Nat> Tagged<; a> for Owned<; a> { tag = owned_tag; }`. -/
+def taggedImpl (traitIndices : List KTm := [v "a"]) (ty : Ty := ownedOf (v "a")) : Impl :=
+  { indices := [("a", .ty (c "Nat"))], ty, trait := "Tagged", witness := star, traitIndices,
+    members := [("tag", "owned_tag")] }
+
+/-- `fn owned_tag<; a: Nat>(x: &Owned<; a>) -> bool { x.b }`. -/
+def ownedTagSig (generic : List (String × KTy) := [("a", .ty (c "Nat"))]) : Sig :=
+  { generic, params := [("x", .shr, ownedOf (v "a"))], ret := .owned .bool }
+
+/-- `fn tagged_at<T: Tagged<; n>; n: Nat>(x: &T) -> bool { Tagged<T; n>::tag(x) }`:
+a bound that names the function's own index. -/
+def taggedAtSig : Sig :=
+  { typeParams := [{ name := "T", bounds := [{ trait := "Tagged", indices := [v "n"] }] }]
+    generic := [("n", .ty (c "Nat"))], params := [("x", .shr, .param "T")], ret := .owned .bool }
+
+/-- `fn tagged_any<T: Tagged>(x: &T) -> bool { true }`: a bound on an
+indexed trait that gives none of its indices. -/
+def taggedAnySig : Sig :=
+  { typeParams := [{ name := "T", bounds := ["Tagged"] }], params := [("x", .shr, .param "T")],
+    ret := .owned .bool }
+
+/-- `Tagged<T; i>::tag(&x)`. -/
+def tagOf (T : Ty) (i : KTm) (x : String) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .member "Tagged" [T] "tag" [i] } [.shr (loc x)] [] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- Logical indices of traits and implementations (`core.check.trait`,
+`gen.impl.coherence`): an implementation is selected by types, its indices
+take the terms its head stands at, and every other index position must
+agree; its functions take its indices first. -/
+def indexCases : List TraitCase :=
+  let case_ (name : String) (sig : Sig) (body : S) (expect : String) (impls := [taggedImpl])
+      (tagSig := ownedTagSig) : TraitCase :=
+    { name, impls, traits := [taggedTrait], structs := [ownedDecl],
+      fns := [("pair_get", pairGetSig), ("owned_tag", tagSig), ("tagged_at", taggedAtSig),
+        ("tagged_any", taggedAnySig)],
+      bodies := [("pair_get", pairGetBody), ("owned_tag", .ret (.copy (.field (loc "x") "b")) []),
+        ("tagged_at", tagOf (.param "T") (v "n") "x"), ("tagged_any", retBool true)],
+      sig, body, expect }
+  -- `tagged_at::<Owned<; 3>; i>(&p)`
+  let taggedAt (i : KTm) : S :=
+    .var "r" .bool
+      (.assign (loc "r") (.call { callee := .fn "tagged_at", types := [ownedOf (.nat 3)], indices := [i] }
+          [.shr (loc "p")] [] [] [])
+        (.ret (.copy (loc "r")) []))
+  let concrete : Sig := { params := [("p", .val, ownedOf (.nat 3))], ret := .owned .bool }
+  let generic (bound : List KTm) : Sig :=
+    { typeParams := [{ name := "T", bounds := [{ trait := "Tagged", indices := bound }] }]
+      generic := [("b", .ty (c "Nat"))], params := [("x", .shr, .param "T")], ret := .owned .bool }
+  [ case_ "a member called at the indices its implementation's head fixes" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "ok",
+    case_ "a member called at a trait index its implementation's head does not agree with" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 4) "p") "core.check.trait",
+    case_ "a member called through a bound at its indices" (generic [v "b"])
+      (tagOf (.param "T") (v "b") "x") "ok",
+    case_ "a member called through a bound at other indices" (generic [v "b"])
+      (tagOf (.param "T") (.nat 0) "x") "core.check.trait",
+    case_ "a generic function whose bound names its index, called at the implementation's index"
+      concrete (taggedAt (.nat 3)) "ok",
+    case_ "a generic function whose bound names its index, called at another index"
+      concrete (taggedAt (.nat 4)) "core.check.trait",
+    case_ "a bound that gives none of its trait's indices" concrete
+      (.var "r" .bool
+        (.assign (loc "r") (.call { callee := .fn "tagged_any", types := [ownedOf (.nat 3)] }
+            [.shr (loc "p")] [] [] [])
+          (.ret (.copy (loc "r")) []))) "core.check.trait",
+    case_ "two implementations whose heads differ only in indices" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
+      (impls := [taggedImpl, { taggedImpl [.nat 1] (ownedOf (.nat 1)) with indices := [] }]),
+    case_ "an implementation's function that does not take its indices first" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait" (tagSig := ownedTagSig []),
+    case_ "an implementation index that its head does not fix" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
+      (impls := [taggedImpl [.nat 0] (ownedOf (.nat 0))]),
+    case_ "an implementation whose witness uses one of its indices" concrete
+      (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "core.check.trait"
+      (impls := [{ taggedImpl with witness := apps (c "Nat.succ" []) [v "a"] }]) ]
 
 /-- `trait Strict: Flag {}`: no members of its own. -/
 def strictTrait (supers : List Bound := ["Flag"]) : TraitDecl :=
@@ -552,7 +641,26 @@ def pickValued (w8 w16 : KTm) (expect : String) (name : String) : TraitCase :=
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
     impls := [flagImpl, { pickImpl u8 with witness := w8 }, { pickImpl (.int 16 false false) with witness := w16 }] }
 
+/-- `Pick` at a tuple argument whose interface is its model: the tuple of
+its components' models, a component without a model of its own (`bool`)
+by its snapshot type (`types.logical.model.structural`). -/
+def pickTuple (w : KTm) (expect : String) (name : String) : TraitCase :=
+  let tup : Ty := .tuple [u8, .bool]
+  { pickCase name [] pair tup "p" expect (sig := concreteSig) with
+    traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
+    impls := [flagImpl, { pickImpl tup with witness := w }] }
+
+def tupleModel (a : KTm) : KTm :=
+  .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
+
+def tupleSnapshot (a : KTm) : KTm :=
+  .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
+
 def traitCases : List TraitCase := [
+  pickTuple (tupleModel (.nat 0)) "ok"
+    "an implementation's witness at a tuple argument is a tuple of its components' models",
+  pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"
+    "an implementation's witness at a tuple argument is not its snapshot",
   { name := "a member called at a concrete receiver", sig := concreteSig, body := getOf pair "p", expect := "ok" },
   pickValued (.nat 0) (.nat 0) "ok"
     "an implementation's witness has the interface at its argument",
@@ -614,7 +722,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ defaultCases
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -624,6 +732,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
     definitions := P.definitions ++ t.definitions, lang := t.lang
+    inductives := P.inductives ++ t.inductives
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -656,9 +765,49 @@ def spendBody (other : S) : S :=
   .var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
     (.case (.copy (loc "c")) "h" [("true", none, sink), ("false", none, other)]))
 
+/-- `var r: bool; join j = return r in case c { true => r := sink(move o.0);
+jump j | false => <other>; jump j }`, after `unpack o`: `o` is left partly
+moved on the first path. -/
+def partBody (other : S) : S :=
+  let sink : S := .assign (loc "r")
+    (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "0"))] [] [] []) (.jump "j" [])
+  .unpack (loc "o") (.var "r" .bool (.join "j" [("r", "rv")] [] (.ret (.copy (loc "r")) [])
+    (.case (.copy (loc "c")) "h" [("true", none, sink), ("false", none, other)])))
+
+/-- The same path moving `o.1` out instead. -/
+def moveSecond : S :=
+  .assign (loc "r") (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "1"))] [] [] [])
+    (.jump "j" [])
+
 /-- A place that is not plain may differ at a join only by being moved-out
-on every path (`values.open.join`). -/
+on every path, or partly moved in one shape on every path
+(`values.open.join`, `core.check.join`). -/
 def joinCases : List TraitCase := [
+  { name := "a local partly moved the same way on every path into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [opt, .bool]),
+    body := partBody (.assign (loc "r")
+      (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "0"))] [] [] []) (.jump "j" [])),
+    expect := "ok" },
+  { name := "a local partly moved on one path and whole on another into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [opt, .bool]),
+    body := partBody (.assign (loc "r") (.use (.const (.bool true))) (.jump "j" [])),
+    expect := "core.check.join" },
+  { name := "a local partly moved two ways into a join",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [opt, opt]),
+    body := partBody moveSecond,
+    expect := "core.check.join" },
+  { name := "a local partly moved at a loop's continue",
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
+    sig := spendSig (.tuple [opt, .bool]),
+    body := .unpack (loc "o") (.var "r" .bool
+      (.loop "l" [] [] [] [] []
+        (.assign (loc "r") (.call { callee := .fn "sink" } [.val (.move (.field (loc "o") "0"))] [] [] [])
+          (.continue "l" []))
+        (.ret (.const (.bool true)) []))),
+    expect := "core.check.join" },
   { name := "a local moved on every path into a join", fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig,
     body := spendBody (.assign (loc "r")
@@ -931,6 +1080,26 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [c "Int", claim (m "x") (m "y")])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
+  -- `fn main() -> T { r := not(a); s := is(copy r; Eq.refl v); return copy s }`:
+  -- `!` on a constant computes its complement (`core.check.prim`).
+  let complement (name : String) (t : Ty) (a value : Int) (expect : String) : TraitCase :=
+    let (w, sg) : Nat × Bool := match t with
+      | .int w s _ => (w, s)
+      | _ => (8, true)
+    let (mt, lit) : KTm × KTm := if sg then (c "Int", intLit value) else (c "Nat", .nat value.toNat)
+    let isSig : Sig :=
+      { params := [("a0", .val, t)], ret := .owned t,
+        needs := [{ name := "pf", ty := .ty (eq mt (intModel w sg "a0") lit) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig .not [t] t), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned t },
+      body := .var "r" t (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.int a w sg false))] [] [] [])
+        (.var "s" t (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [mt, lit])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
   [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
     signed "a signed wrapping addition past the maximum is not the exact sum" .add 127 1 i8 128 "core.check.call",
     signed "a signed wrapping addition of negative values" .add (-3) (-5) i8 (-8) "ok",
@@ -939,6 +1108,16 @@ def primCases : List TraitCase :=
     signed "a signed wrapping multiplication of negative values" .mul (-7) 6 i8 (-42) "ok",
     withPow (signed "a signed wrapping shift into the sign bit is negative" .shl 1 7 u8 (-128) "ok"),
     withPow (signed "a signed wrapping shift of a negative value" .shl (-1) 3 u8 (-8) "ok"),
+    signed "a signed and of two negatives" .and (-6) (-11) i8 (-16) "ok",
+    signed "a signed or of mixed signs" .or (-6) 5 i8 (-1) "ok",
+    signed "a signed xor of mixed signs" .xor 5 (-8) i8 (-3) "ok",
+    signed "a signed xor is not the or" .xor (-6) (-11) i8 (-1) "core.check.call",
+    withPow (signed "a signed right shift of a negative value rounds down" .shr (-7) 1 u8 (-4) "ok"),
+    withPow (signed "a signed right shift does not truncate toward zero" .shr (-7) 1 u8 (-3) "core.check.call"),
+    complement "a signed complement is minus the value minus one" i8 5 (-6) "ok",
+    complement "a signed complement of the minimum is the maximum" i8 (-128) 127 "ok",
+    complement "an unsigned complement flips every bit" u8 5 250 "ok",
+    complement "an unsigned complement is not the operand" u8 5 5 "core.check.call",
     signedOver "an overflowing signed addition past the maximum" .add 100 100 (-56) true "ok",
     signedOver "an overflowing signed addition that fits" .add 100 (-100) 0 false "ok",
     signedOver "an overflowing signed addition past the maximum does not fit" .add 100 100 (-56) false
@@ -1206,7 +1385,24 @@ def dropCases : List TraitCase :=
     drop "a value of a ?Discard type parameter dropped" (ignoreSig true) (ignoreBody) "core.ctx.drop",
     drop "a value of a plain type dropped" (ignoreSig false u8) (ignoreBody u8) "core.ctx.drop",
     drop "a drop with a bound on its parameter" (ignoreSig false) (ignoreBody) "core.check.prim"
-      (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }) ]
+      (prim := { dropPrimSig with typeParams := [{ name := "T", bounds := ["Flag"] }] }),
+    wrapper "a type with a Drop implementation holding a !Discard field dropped" true "ok",
+    wrapper "a type with no Drop implementation holding a !Discard field dropped" false "core.ctx.drop" ]
+where
+  /-- `#[derive(!Discard)] struct Ticket { id: u8 }` inside `struct Auto { t:
+  Ticket }`, with or without `impl Drop for Auto`: a type with a `Drop`
+  implementation is `Discard` whatever its fields are
+  (`values.drop.discharges`), so `drop<Auto>` exists. -/
+  wrapper (name : String) (hasDrop : Bool) (expect : String) : TraitCase :=
+    let auto : Ty := .named "Auto" [] []
+    let ticket : StructDecl := { name := "Ticket", fields := [("id", u8)], linear := true }
+    let autoDecl : StructDecl :=
+      { name := "Auto", fields := [("t", .named "Ticket" [] [])], drop := if hasDrop then some "auto_drop" else none }
+    let autoDrop : Sig := { params := [("self", .mut, auto)], ret := .owned (.tuple []), dropDef := true }
+    { name, structs := [ticket, autoDecl]
+      fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)] ++ (if hasDrop then [("auto_drop", autoDrop)] else [])
+      bodies := [("pair_get", pairGetBody)] ++ (if hasDrop then [("auto_drop", .ret (.const .unit) [])] else [])
+      sig := { params := [("x", .val, auto)], ret := .owned (.tuple []) }, body := ignoreBody auto, expect }
 
 /-- Consuming arms (RFC 0034, `core.check.case`): `enum GOpt<T> { None,
 Some(T) }` dropped by a `case` whose every arm has a binder list, and
@@ -1642,6 +1838,28 @@ def arithCases : List Case := [
     factBody (.pi (apps (c "Int.lt") [intNum (-1), intNum 0]) (c "False"))
       (apps (c "Int.blt.refute") [intNum (-1), intNum 0, refl boolTy (c "Bool.false")]), "core.syntax.terms"⟩]
 
+
+/-! ## Array and slice contents (RFC 0031) -/
+
+/-- `List.length (fst b) = n` for `b : [u8; 2]`. -/
+def arrayLenIs (n : Nat) : KTm :=
+  let E := intTy 8 false
+  apps (c "Eq" [1]) [c "Nat", listLen E (arrayList E (.nat 2) (v "b")), .nat n]
+
+/-- `fn main(b: [u8; 2]) -> bool gives(@(len(b) = n)) { true # (snd b) }`:
+the length of an array's list is its type's, a fact its snapshot carries.
+The list is the prelude's (`Lists.withLists`). -/
+def listCases : List TraitCase :=
+  let arr : Ty := .array u8 (.lit 2)
+  let E := intTy 8 false
+  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, arrayRange E (.nat 2), v "b"]
+  let main (n : Nat) : Sig :=
+    { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs n))] }
+  let case (name : String) (n : Nat) (expect : String) : TraitCase :=
+    { name, sig := main n, body := .ret (.const (.bool true)) [.term snd], expect }
+  [case "an array's list has the array's length" 2 "ok",
+   case "an array's list said to have another length" 3 "core.check.join"]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -1657,7 +1875,8 @@ def programs (base : Program) : List (String × Program) :=
   clearCases.map (fun t => (s!"clears, {t.name}", traitProgram P t)) ++
   consumeCases.map (fun t => (s!"consuming arms, {t.name}", traitProgram P t)) ++
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
-  dropDefCases.map fun t => (s!"drop definitions, {t.name}", traitProgram P t)
+  dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
+  listCases.map fun t => (s!"array contents, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

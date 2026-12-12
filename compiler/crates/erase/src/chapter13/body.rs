@@ -51,6 +51,9 @@ enum PlaceL {
     /// In a shared body, a place of a type that mentions a type parameter:
     /// the local holding its address.
     Dyn(LocalId, Ty),
+    /// The payload of a variant of a dynamic enum: the local holding the
+    /// enum's address, its type, the variant.
+    DynPayload(LocalId, Ty, usize),
 }
 
 struct Fx<'a, 'p> {
@@ -149,6 +152,7 @@ impl Fx<'_, '_> {
 
     fn place(&mut self, p: &c::Place) -> Result<PlaceL> {
         Ok(match p {
+            c::Place::AnyPayload { .. } => return Err(unsupported("a trait value")),
             c::Place::Loc { x } => match self.names.get(x) {
                 Some(Bind::Place(path, t)) => PlaceL::Whole(path.clone(), t.clone()),
                 Some(Bind::Split(parts, t)) => PlaceL::Split(parts.clone(), t.clone()),
@@ -223,6 +227,10 @@ impl Fx<'_, '_> {
                         PlaceL::Erased(ti)
                     }
                 }
+                PlaceL::DynPayload(l, t, v) => {
+                    let j = tuple_index(f)?;
+                    self.dyn_payload_field(l, &t, v, j)?
+                }
                 PlaceL::Erased(_) => PlaceL::Erased(Ty::Logical {
                     ty: c::LogicalTy::None,
                 }),
@@ -263,8 +271,18 @@ impl Fx<'_, '_> {
                 PlaceL::Whole(Place::local(tmp), slice)
             }
             c::Place::Payload { p, variant } => {
-                let PlaceL::Whole(path, t) = self.place(p)? else {
-                    return Err(unsupported("a payload of a place that is not whole"));
+                let (path, t) = match self.place(p)? {
+                    PlaceL::Whole(path, t) => (path, t),
+                    PlaceL::Dyn(l, t) => {
+                        let v = self
+                            .cx
+                            .enum_variants(&t)?
+                            .iter()
+                            .position(|(n, _)| n == variant)
+                            .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
+                        return Ok(PlaceL::DynPayload(l, t, v));
+                    }
+                    _ => return Err(unsupported("a payload of a place that is not whole")),
                 };
                 let variants = self.cx.enum_variants(&t)?;
                 let v = variants
@@ -379,7 +397,9 @@ impl Fx<'_, '_> {
                     self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
                     Some(Operand::Read(Place::local(tmp)))
                 }
-                PlaceL::Payload(..) => return Err(unsupported("a whole payload as a value")),
+                PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
+                    return Err(unsupported("a whole payload as a value"));
+                }
                 PlaceL::Erased(_) => None,
                 PlaceL::Dyn(..) => {
                     return Err(unsupported(
@@ -421,7 +441,9 @@ impl Fx<'_, '_> {
         let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
         let (g, types) = match &f.callee {
             Callee::Fn { g } => (g.clone(), types),
-            Callee::Member { r#trait, args, m } => {
+            Callee::Member {
+                r#trait, args, m, ..
+            } => {
                 let args: Vec<Ty> = args.iter().map(|t| self.close(t)).collect();
                 member_fn(self.cx, r#trait, &args, m, types)?
             }
@@ -505,7 +527,7 @@ impl Fx<'_, '_> {
                             out.push(lend(path.clone()));
                         }
                     }
-                    (_, PlaceL::Split(..) | PlaceL::Payload(..)) => {
+                    (_, PlaceL::Split(..) | PlaceL::Payload(..) | PlaceL::DynPayload(..)) => {
                         return Err(unsupported("lending a split place or a payload"));
                     }
                     (_, PlaceL::Dyn(..)) => {
@@ -1048,6 +1070,7 @@ impl Fx<'_, '_> {
 
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
+            c::RVal::AnyMk { .. } => return Err(unsupported("a trait value")),
             c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {
                 Some(v) => Some(v),
@@ -1136,7 +1159,9 @@ impl Fx<'_, '_> {
         let (t, write) = match &dest {
             PlaceL::Whole(path, t) => (t.clone(), Some(path.clone())),
             PlaceL::Split(_, t) | PlaceL::Erased(t) => (t.clone(), None),
-            PlaceL::Payload(..) => return Err(unsupported("writing a whole payload")),
+            PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
+                return Err(unsupported("writing a whole payload"));
+            }
             PlaceL::Dyn(..) => unreachable!("handled above"),
         };
         let value = self.value(r, &t)?;
@@ -1247,7 +1272,10 @@ impl Fx<'_, '_> {
                     self.assign(p, r, out)?;
                     rest
                 }
-                c::Stmt::LetE { rest, .. }
+                c::Stmt::OpenAny { .. } => return Err(unsupported("a trait value")),
+                // a step: nothing at run time
+                c::Stmt::AnyHold { rest, .. }
+                | c::Stmt::LetE { rest, .. }
                 | c::Stmt::Take { rest, .. }
                 | c::Stmt::Put { rest, .. }
                 | c::Stmt::Unpack { rest, .. }
@@ -1420,7 +1448,9 @@ impl Fx<'_, '_> {
             }
             PlaceL::Split(parts, t) => Bind::Split(parts, t),
             PlaceL::Erased(t) => Bind::Erased(t),
-            PlaceL::Payload(..) => return Err(unsupported("holding a whole payload")),
+            PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
+                return Err(unsupported("holding a whole payload"));
+            }
             PlaceL::Dyn(l, t) => Bind::Dyn(l, t),
         };
         self.names.insert(x.to_string(), bind);
@@ -1435,6 +1465,9 @@ impl Fx<'_, '_> {
         args: &[CArg],
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
+        if self.hold_shared(x, f, args, out)? {
+            return Ok(());
+        }
         let start = self.stmts.len();
         let Some((id, sig)) = self.resolve(f)? else {
             return Err(unsupported("an erased accessor"));
@@ -1490,6 +1523,8 @@ impl Fx<'_, '_> {
                     addrs.push((tmp, self.locals[tmp.0].ty));
                 }
                 PlaceL::Erased(_) => {}
+                // A dynamic place in a shared body: its address, as bytes.
+                PlaceL::Dyn(l, _) => addrs.push((l, self.locals[l.0].ty)),
                 _ => return Err(unsupported("yielding a split place or a payload")),
             }
         }
@@ -1512,6 +1547,9 @@ impl Fx<'_, '_> {
                 Operand::Read(Place::local(tmp))
             }
         };
+        // Yielded places are rooted in the arguments, never in the slots
+        // a shared body makes on entry.
+        self.release_slots();
         self.flush(start, out);
         let id = self.emit(Stmt::Return(o));
         out.push(id);
@@ -1528,7 +1566,9 @@ impl Fx<'_, '_> {
         let t = match o {
             c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
                 PlaceL::Whole(_, t) | PlaceL::Erased(t) | PlaceL::Split(_, t) => t,
-                PlaceL::Payload(..) => return Err(unsupported("a case on a whole payload")),
+                PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
+                    return Err(unsupported("a case on a whole payload"));
+                }
                 PlaceL::Dyn(l, t) => return self.case_dyn(l, &t, arms, start, out),
             },
             c::Operand::Const {
@@ -1586,8 +1626,10 @@ impl Fx<'_, '_> {
         start: usize,
         out: &mut Vec<StmtId>,
     ) -> Result<StmtId> {
-        let PlaceL::Whole(path, t) = self.place(p)? else {
-            return Err(unsupported("a case on a place that is not whole"));
+        let (path, t) = match self.place(p)? {
+            PlaceL::Whole(path, t) => (path, t),
+            PlaceL::Dyn(l, t) => return self.case_place_dyn(l, &t, arms, start, out),
+            _ => return Err(unsupported("a case on a place that is not whole")),
         };
         let place = path.clone();
         self.flush(start, out);

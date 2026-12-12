@@ -1,0 +1,12 @@
+{
+  "question": "Is an open struct whose implementation writes the spec's const default accepted?",
+  "spec": [
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m { pub struct S<const N: usize = 4> { .. } }\nimpl mod m { struct S<const N: usize = 4> { value: [u8; N] } }\n"
+  }
+}

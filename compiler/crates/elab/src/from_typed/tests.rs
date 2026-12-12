@@ -3,7 +3,6 @@
 //! well formed; the statement shapes are asserted where they are the point.
 
 use super::*;
-use proverb_core::chapter13::check::check_program;
 use proverb_core::chapter13::error::Rule;
 use t::{Expr, ExprKind as K, LocalId, NodeId, PathId, Role, TyId};
 
@@ -240,6 +239,7 @@ impl B {
             .collect();
         t::TypedDecl {
             placed: Vec::new(),
+            lang: None,
             path: me,
             paths: b.paths,
             file: 0,
@@ -253,6 +253,7 @@ impl B {
                 params,
                 needs: vec![],
                 ret,
+                ret_mode: t::Mode::Val,
                 result: None,
                 result_parts: Vec::new(),
                 gives: vec![],
@@ -266,23 +267,76 @@ impl B {
     }
 }
 
+thread_local! {
+    /// The store of a test's terms: each test runs on a thread of its own.
+    static STORE: std::cell::RefCell<Store> = std::cell::RefCell::new(c::new_store());
+}
+
+/// `f` with the test's store.
+fn st<R>(f: impl FnOnce(&mut Store) -> R) -> R {
+    STORE.with(|s| f(&mut s.borrow_mut()))
+}
+
+/// `t` interned in the test's store.
+fn id(t: &c::TmTree) -> c::Tm {
+    st(|st| c::tree::id(st, t))
+}
+
+/// The term `t` as a tree.
+fn tree(t: c::Tm) -> c::TmTree {
+    st(|st| c::tree::tree(st, t))
+}
+
+/// The proposition or type `t`, interned.
+fn lt(t: c::TmTree) -> c::LogicalTy {
+    c::LogicalTy::Ty { r#type: id(&t) }
+}
+
+fn show(s: &c::Stmt) -> String {
+    st(|st| c::print::body_text(st, s))
+}
+
+fn show_p(p: &c::Program) -> String {
+    st(|st| c::print::program(st, p))
+}
+
+fn elab_one(env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
+    st(|st| elaborate(st, env, d))
+}
+
+fn elab_program(env: &Env, decls: &[t::TypedDecl]) -> R<c::Program> {
+    st(|st| elaborate_program(st, env, decls))
+}
+
+fn elab_with_origins(env: &Env, decls: &[t::TypedDecl]) -> R<(c::Program, Vec<FnOrigins>)> {
+    st(|st| elaborate_program_with_origins(st, env, decls))
+}
+
+fn check(p: &c::Program) -> Result<(), c::error::CoreError> {
+    st(|st| c::check::check_program(st, p))
+}
+
+fn fill(p: &mut c::Program) -> Result<(), c::error::CoreError> {
+    st(|st| fill_holes(st, p))
+}
+
 fn env(decls: &[t::TypedDecl]) -> Env {
-    Env::of(64, decls)
+    st(|st| Env::of(st, 64, decls))
 }
 
 fn elaborated(decls: &[t::TypedDecl]) -> c::Program {
-    elaborate_program(&env(decls), decls).expect("the declarations elaborate")
+    elab_program(&env(decls), decls).expect("the declarations elaborate")
 }
 
 /// The program elaborated from `decls`, after the prelude,
 /// filled and checked.
 fn checks(decls: &[t::TypedDecl]) -> c::Program {
     let mut p = elaborated(decls).after(c::prelude());
-    if let Err(e) = fill_holes(&mut p) {
-        panic!("{e}\n{p}");
+    if let Err(e) = fill(&mut p) {
+        panic!("{e}\n{}", show_p(&p));
     }
-    if let Err(e) = check_program(&p) {
-        panic!("{e}\n{p}");
+    if let Err(e) = check(&p) {
+        panic!("{e}\n{}", show_p(&p));
     }
     p
 }
@@ -575,6 +629,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     };
     let p = t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: point,
         paths: b.paths.clone(),
         file: 0,
@@ -599,6 +654,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
     let shape = b.path("app::Shape");
     let e = t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: shape,
         paths: b.paths,
         file: 0,
@@ -758,11 +814,11 @@ fn elaboration_depends_only_on_the_declaration_and_the_env() {
     let mut decls = point_and_shape();
     decls.push(id_fn());
     let env = env(&decls);
-    let alone: Vec<_> = decls.iter().map(|d| elaborate(&env, d).unwrap()).collect();
+    let alone: Vec<_> = decls.iter().map(|d| elab_one(&env, d).unwrap()).collect();
     let again: Vec<_> = decls
         .iter()
         .rev()
-        .map(|d| elaborate(&env, d).unwrap())
+        .map(|d| elab_one(&env, d).unwrap())
         .collect();
     assert!(alone.iter().eq(again.iter().rev()));
 }
@@ -787,14 +843,14 @@ fn a_core_error_maps_back_to_its_source_node() {
     let f = b.func("app::again", vec![(cond, t::Mode::Val)], i32, body);
     let decls = [f];
     let p = elaborated(&decls);
-    let e = check_program(&p).expect_err("rejected");
+    let e = check(&p).expect_err("rejected");
     assert_eq!(e.rule, Rule::CheckCall);
     assert!(e.path.len() > 1, "inside an arm: {:?}", e.path);
-    let Elaborated::Fn(f) = elaborate(&env(&decls), &decls[0]).unwrap() else {
+    let Elaborated::Fn(f) = elab_one(&env(&decls), &decls[0]).unwrap() else {
         panic!("a function")
     };
     assert_eq!(f.origins.node_at(&e.path), Some(at));
-    let (_, all) = elaborate_program_with_origins(&env(&decls), &decls).unwrap();
+    let (_, all) = elab_with_origins(&env(&decls), &decls).unwrap();
     let o = all
         .iter()
         .find(|o| o.name == e.decl)
@@ -894,7 +950,7 @@ fn a_match_by_value_moves_the_scrutinee_where_it_binds() {
     assert!(arms[1].1.0.is_none(), "Empty binds nothing");
     // `s` is moved in the `Dot` arm only; its enum is plain, so the join
     // after the match takes it as unavailable (`values.open.join`).
-    check_program(&p).expect("a plain scrutinee merges at the join");
+    check(&p).expect("a plain scrutinee merges at the join");
 }
 
 /// The same match on a place: `case` on the place, the payload copied.
@@ -1056,6 +1112,7 @@ fn generic_opt() -> t::TypedDecl {
     let opt = b.path("app::Opt");
     t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: opt,
         paths: b.paths.clone(),
         file: 0,
@@ -1119,7 +1176,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         copy: false,
     }];
     let p = checks(&[e, d]);
-    let text = body_of(&p, "app::ignore").to_string();
+    let text = show(body_of(&p, "app::ignore"));
     assert!(text.contains("case move o as"), "{text}");
     assert!(text.contains("None() =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
@@ -1150,6 +1207,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     };
     let st = t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: slot,
         paths: b.paths.clone(),
         file: 0,
@@ -1198,7 +1256,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     };
     f.type_params = vec![param];
     let p = checks(&[e, st, d]);
-    let text = body_of(&p, "app::id").to_string();
+    let text = show(body_of(&p, "app::id"));
     assert!(text.contains(":= move s.item;"), "{text}");
     assert!(text.contains("None() =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
@@ -1255,7 +1313,7 @@ fn moving_a_field_out_drops_the_others_at_the_return() {
     let body = b.block(tp, vec![], Some(tail));
     let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
     let p = checks(&[d]);
-    let text = body_of(&p, "app::second").to_string();
+    let text = show(body_of(&p, "app::second"));
     assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
     assert!(text.contains("move t.0"), "{text}");
     assert!(text.contains("move t.1"), "{text}");
@@ -1275,7 +1333,7 @@ fn moving_a_nested_field_out_opens_each_level() {
     let body = b.block(tp, vec![], Some(tail));
     let d = generic(b.func("app::inner", vec![(x, t::Mode::Val)], tp, body));
     let p = checks(&[d]);
-    let text = body_of(&p, "app::inner").to_string();
+    let text = show(body_of(&p, "app::inner"));
     assert!(text.contains("unpack t;"), "{text}");
     assert!(text.contains("unpack t.0;"), "{text}");
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
@@ -1301,7 +1359,7 @@ fn a_place_with_every_field_moved_out_drops_nothing() {
     let body = b.block(pair, vec![let_a, let_b], Some(tail));
     let d = generic(b.func("app::both", vec![(x, t::Mode::Val)], pair, body));
     let p = checks(&[d]);
-    let text = body_of(&p, "app::both").to_string();
+    let text = show(body_of(&p, "app::both"));
     assert_eq!(text.matches("unpack t;").count(), 1, "{text}");
     assert!(!text.contains(DROP), "{text}");
 }
@@ -1331,8 +1389,8 @@ fn fields_moved_out_differently_on_two_paths_do_not_join() {
         body,
     ));
     let p = elaborated(&[d]);
-    let e = check_program(&p).expect_err("rejected");
-    assert_eq!(e.rule, Rule::CheckJoin, "{e}\n{p}");
+    let e = check(&p).expect_err("rejected");
+    assert_eq!(e.rule, Rule::CheckJoin, "{e}\n{}", show_p(&p));
 }
 
 /// `struct Two<T> { first: T, second: T }` and
@@ -1351,6 +1409,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     };
     let st = t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: two,
         paths: b.paths.clone(),
         file: 0,
@@ -1389,7 +1448,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let body = b.block(tp, vec![], Some(tail));
     let d = generic(b.func("app::second", vec![(x, t::Mode::Val)], tp, body));
     let p = checks(&[st, d]);
-    let text = body_of(&p, "app::second").to_string();
+    let text = show(body_of(&p, "app::second"));
     assert!(text.contains("move t.first"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
 }
@@ -1414,6 +1473,7 @@ fn generic_choice() -> t::TypedDecl {
     ];
     t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -1490,7 +1550,7 @@ fn a_match_that_moves_in_one_arm_moves_in_every_arm() {
     let body = b.block(u32_, vec![], Some(mt));
     let f = generic(b.func("app::tag", vec![(m, t::Mode::Val)], u32_, body));
     let p = checks(&[e, f]);
-    let text = body_of(&p, "app::tag").to_string();
+    let text = show(body_of(&p, "app::tag"));
     assert!(text.contains("Neither() =>"), "{text}");
     assert!(!text.contains("Skip =>"), "{text}");
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
@@ -1542,7 +1602,7 @@ fn a_local_moved_in_one_arm_is_dropped_at_the_end_of_the_others() {
         body,
     ));
     let p = checks(&[e, f]);
-    let text = body_of(&p, "app::or_else").to_string();
+    let text = show(body_of(&p, "app::or_else"));
     assert!(text.contains("None() =>"), "{text}");
     assert!(text.contains(":= move d;"), "{text}");
     assert_eq!(text.matches(DROP).count(), 1, "{text}");
@@ -1572,7 +1632,7 @@ fn a_local_moved_in_one_branch_of_an_if_is_dropped_in_the_other() {
         body,
     ));
     let p = checks(&[f]);
-    let text = body_of(&p, "app::keep").to_string();
+    let text = show(body_of(&p, "app::keep"));
     assert_eq!(text.matches(DROP).count(), 2, "{text}");
 }
 
@@ -1619,7 +1679,7 @@ fn an_operator_on_primitives_is_a_primitive_operation() {
             "app::area"
         ]
     );
-    let text = body_of(&p, "app::area").to_string();
+    let text = show(body_of(&p, "app::area"));
     assert!(text.contains("$and.u32.u32(copy w, copy h)"), "{text}");
 }
 
@@ -1662,7 +1722,7 @@ fn a_proved_operator_takes_its_proof_from_scope() {
         after: None,
     }];
     let p = checks(&[f]);
-    let text = body_of(&p, "app::half").to_string();
+    let text = show(body_of(&p, "app::half"));
     assert!(
         text.contains("$div.proved.u32.u32(copy w, copy d; h)"),
         "{text}"
@@ -1682,6 +1742,7 @@ fn a_trait_and_its_implementation_reach_core() {
     let member = b.path("app::Size::size");
     decls.push(t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: me,
         paths: b.paths,
         file: 0,
@@ -1689,6 +1750,8 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            indices: vec![],
+            locals: vec![],
             type_params: vec![],
             wheres: vec![],
             supertraits: vec![],
@@ -1706,6 +1769,7 @@ fn a_trait_and_its_implementation_reach_core() {
     let s = b.local("self", self_ty);
     decls.push(t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: me,
         paths: b.paths,
         file: 0,
@@ -1717,6 +1781,7 @@ fn a_trait_and_its_implementation_reach_core() {
             type_params: vec![t::TyParam {
                 name: "Self".into(),
                 bounds: vec![t::TraitRef {
+                    indices: vec![],
                     r#trait: size_trait,
                     args: vec![],
                     bindings: vec![],
@@ -1733,6 +1798,7 @@ fn a_trait_and_its_implementation_reach_core() {
             }],
             needs: vec![],
             ret: i32,
+            ret_mode: t::Mode::Val,
             result: None,
             result_parts: Vec::new(),
             gives: vec![],
@@ -1751,6 +1817,7 @@ fn a_trait_and_its_implementation_reach_core() {
     let f = b.path("app::impl#1::size");
     decls.push(t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: me,
         paths: b.paths,
         file: 0,
@@ -1758,10 +1825,13 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
+            indices: vec![],
+            locals: vec![],
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
             r#trait: Some(t::TraitRef {
+                indices: vec![],
                 r#trait: size_trait,
                 args: vec![],
                 bindings: vec![],
@@ -1911,33 +1981,25 @@ fn below() -> t::TypedDecl {
 
 #[test]
 fn a_needs_proposition_is_a_core_term_over_the_parameters() {
-    use c::kernel as k;
+    use c::tree as k;
     let p = checks(&[below()]);
     let sig = &p.fns.iter().find(|f| f.0 == "app::below").unwrap().1;
-    assert_eq!(
-        sig.generic,
-        vec![(
-            "n".to_string(),
-            c::LogicalTy::Ty {
-                r#type: k::c("Nat", &[])
-            }
-        )]
-    );
+    assert_eq!(sig.generic, vec![("n".to_string(), lt(k::c("Nat", &[])))]);
     let x = k::int_model(32, false, "x");
     let expected = k::and_prop(
-        k::nat_le(c::Tm::Var { x: "n".into() }, x.clone()),
+        k::nat_le(c::TmTree::Var { x: "n".into() }, x.clone()),
         k::nat_lt(x, k::nat(100)),
     );
     assert_eq!(sig.needs.len(), 1);
     assert_eq!(sig.needs[0].name, "h");
     assert!(!sig.needs[0].perm);
-    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+    assert_eq!(sig.needs[0].ty, lt(expected));
 }
 
 /// `fn f(x: u32) -> u32 needs h: @(forall k: Nat. k < x ==> k < 100) { x }`
 #[test]
 fn a_quantifier_binds_by_position_across_an_implication() {
-    use c::kernel as k;
+    use c::tree as k;
     let mut b = B::default();
     let u32 = b.u32();
     let nat = b.nat();
@@ -1973,7 +2035,7 @@ fn a_quantifier_binds_by_position_across_an_implication() {
     }];
     let p = checks(&[d]);
     let sig = &p.fns.iter().find(|f| f.0 == "app::f").unwrap().1;
-    let pi = |d: c::Tm, b: c::Tm| c::Tm::Pi {
+    let pi = |d: c::TmTree, b: c::TmTree| c::TmTree::Pi {
         domain: Box::new(d),
         body: Box::new(b),
     };
@@ -1981,11 +2043,11 @@ fn a_quantifier_binds_by_position_across_an_implication() {
     let expected = pi(
         k::c("Nat", &[]),
         pi(
-            k::nat_lt(c::Tm::Bound { i: 0 }, k::int_model(32, false, "x")),
-            k::nat_lt(c::Tm::Bound { i: 1 }, k::nat(100)),
+            k::nat_lt(c::TmTree::Bound { i: 0 }, k::int_model(32, false, "x")),
+            k::nat_lt(c::TmTree::Bound { i: 1 }, k::nat(100)),
         ),
     );
-    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+    assert_eq!(sig.needs[0].ty, lt(expected));
 }
 
 /// `fn g(a: u32, b: i32, c: bool) -> u32 needs h: @((a - a <= b) <==> c) { a }`:
@@ -1993,7 +2055,7 @@ fn a_quantifier_binds_by_position_across_an_implication() {
 /// a `bool` in a proposition is `c === true`.
 #[test]
 fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
-    use c::kernel as k;
+    use c::tree as k;
     let mut b = B::default();
     let u32 = b.u32();
     let i32 = b.i32();
@@ -2038,16 +2100,16 @@ fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
     );
     let is = k::eq(
         k::c("Bool", &[]),
-        c::Tm::Var { x: "c".into() },
+        c::TmTree::Var { x: "c".into() },
         k::c("Bool.true", &[]),
     );
-    let pi = |d: c::Tm, b: c::Tm| c::Tm::Pi {
+    let pi = |d: c::TmTree, b: c::TmTree| c::TmTree::Pi {
         domain: Box::new(d),
         body: Box::new(b),
     };
     let expected = k::and_prop(pi(le.clone(), is.clone()), pi(is, le));
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
-    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+    assert_eq!(sig.needs[0].ty, lt(expected));
 }
 
 /// `fn g(a: u32, b: i32) -> u32 needs h: @(a / a === a % a && b / b === b % b) { a }`:
@@ -2055,7 +2117,7 @@ fn mixed_operands_meet_at_int_and_a_bool_is_compared_to_true() {
 /// the prelude's truncating `Int.tdiv` and `Int.tmod` (`ops.int.div`).
 #[test]
 fn logic_division_is_the_kernels_on_nat_and_truncating_on_int() {
-    use c::kernel as k;
+    use c::tree as k;
     let mut b = B::default();
     let u32 = b.u32();
     let i32 = b.i32();
@@ -2097,7 +2159,7 @@ fn logic_division_is_the_kernels_on_nat_and_truncating_on_int() {
     let p = checks(&[d]);
     let ma = k::int_model(32, false, "a");
     let mb = k::int_model(32, true, "b");
-    let eq_of = |ty: &str, x: &c::Tm, div: &str, rem: &str| {
+    let eq_of = |ty: &str, x: &c::TmTree, div: &str, rem: &str| {
         k::eq(
             k::c(ty, &[]),
             k::nat_op(div, x.clone(), x.clone()),
@@ -2109,7 +2171,7 @@ fn logic_division_is_the_kernels_on_nat_and_truncating_on_int() {
         eq_of("Int", &mb, "Int.tdiv", "Int.tmod"),
     );
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
-    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+    assert_eq!(sig.needs[0].ty, lt(expected));
 }
 
 /// `fn pass<n: Nat>(x: u32) -> u32 { x }` called as `pass::<3>(y)`.
@@ -2146,7 +2208,7 @@ fn a_generic_logical_argument_is_the_calls_index() {
     else {
         panic!("the call")
     };
-    assert_eq!(f.indices, vec![c::kernel::nat(3)]);
+    assert_eq!(f.indices, vec![id(&c::tree::nat(3))]);
 }
 
 /// `fn stop(x: u32) -> u32 needs ab: &Abort { x }`: a root permission
@@ -2274,7 +2336,7 @@ fn a_written_proof_and_a_root_pass_to_the_callee() {
         largs(body_of(&p, "app::outer")),
         vec![
             vec![c::LArg::Term {
-                t: c::Tm::Var { x: "h".into() }
+                t: id(&c::TmTree::Var { x: "h".into() }),
             }],
             vec![c::LArg::Perm {
                 k: "ab".into(),
@@ -2295,6 +2357,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let model = b.path(MODEL);
     decls.push(t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: me,
         paths: b.paths,
         file: 0,
@@ -2302,9 +2365,12 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Trait(t::TraitDecl {
+            indices: vec![],
+            locals: vec![],
             type_params: vec![],
             wheres: vec![],
             supertraits: vec![t::TraitRef {
+                indices: vec![],
                 r#trait: model,
                 args: vec![],
                 bindings: vec![],
@@ -2320,6 +2386,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
     let point = b.adt("app::Point");
     decls.push(t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path: me,
         paths: b.paths,
         file: 0,
@@ -2327,10 +2394,13 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
+            indices: vec![],
+            locals: vec![],
             type_params: vec![],
             wheres: vec![],
             where_impls: vec![],
             r#trait: Some(t::TraitRef {
+                indices: vec![],
                 r#trait: eqish,
                 args: vec![],
                 bindings: vec![],
@@ -2383,12 +2453,13 @@ fn a_prove_in_a_body_is_a_fact_found_in_scope() {
     let c::Stmt::LetE { ty, value, .. } = body_of(&p, "app::g") else {
         panic!("a fact")
     };
-    assert_eq!(value, &c::Tm::Var { x: "h".into() });
+    assert_eq!(value, &id(&c::TmTree::Var { x: "h".into() }));
     assert_eq!(
         ty,
-        &c::LogicalTy::Ty {
-            r#type: c::kernel::nat_lt(c::kernel::int_model(32, false, "x"), c::kernel::nat(100))
-        }
+        &lt(c::tree::nat_lt(
+            c::tree::int_model(32, false, "x"),
+            c::tree::nat(100)
+        ))
     );
 }
 
@@ -2439,7 +2510,7 @@ fn a_hole_at_a_call_is_the_callers_fact() {
     assert_eq!(
         largs,
         &vec![c::LArg::Term {
-            t: c::Tm::Var { x: "h".into() }
+            t: id(&c::TmTree::Var { x: "h".into() }),
         }]
     );
 }
@@ -2451,7 +2522,7 @@ fn a_hole_with_no_fact_is_reported() {
     fn_decl(&mut d).needs.clear();
     let decls = [d];
     let mut p = elaborated(&decls);
-    let e = fill_holes(&mut p).expect_err("no fact");
+    let e = fill(&mut p).expect_err("no fact");
     assert_eq!(e.rule, c::error::Rule::ElabHole);
 }
 
@@ -2495,7 +2566,7 @@ fn a_gives_proof_at_return_is_found_in_scope() {
     assert_eq!(
         gives,
         &vec![c::LArg::Term {
-            t: c::Tm::Var { x: "h".into() }
+            t: id(&c::TmTree::Var { x: "h".into() }),
         }]
     );
 }
@@ -2540,7 +2611,15 @@ fn a_named_part_of_the_result_is_its_component() {
     f.gives = vec![t::Give { local: r, ty: r_ty }];
     let p = checks(&[d]);
     let sig = &p.fns.iter().find(|f| f.0 == "app::split").unwrap().1;
-    let text = format!("{:?}", sig.gives);
+    let gives: Vec<_> = sig
+        .gives
+        .iter()
+        .map(|(x, a)| match a {
+            c::LogicalTy::Ty { r#type } => (x, Some(tree(*r#type))),
+            _ => (x, None),
+        })
+        .collect();
+    let text = format!("{gives:?}");
     assert!(text.contains("Field") && text.contains("\"0\""), "{text}");
 }
 
@@ -2570,7 +2649,7 @@ fn logic_fn(path: &str, lang: Option<&str>) -> t::TypedDecl {
 /// `Nat.beq n 0`, which `Bool.rec` takes (`logic.if`).
 #[test]
 fn a_logic_if_on_a_proposition_tests_its_decider() {
-    use c::kernel as k;
+    use c::tree as k;
     let mut b = B::default();
     let nat = b.nat();
     let prop = b.prop();
@@ -2604,24 +2683,24 @@ fn a_logic_if_on_a_proposition_tests_its_decider() {
         .find(|d| d.name == "app::double")
         .expect("defined");
     // Each branch under the fact of what the decider returned.
-    let x = |i| c::Tm::Bound { i };
+    let x = |i| c::TmTree::Bound { i };
     let decided = |i| k::nat_op("Nat.beq", x(i), k::nat(0));
     let bool_ty = || k::c("Bool", &[]);
-    let motive = c::Tm::Lam {
+    let motive = c::TmTree::Lam {
         domain: Box::new(bool_ty()),
-        body: Box::new(c::Tm::Pi {
+        body: Box::new(c::TmTree::Pi {
             domain: Box::new(k::eq(bool_ty(), decided(1), x(0))),
             body: Box::new(k::c("Nat", &[])),
         }),
     };
-    let arm = |value, body| c::Tm::Lam {
-        domain: Box::new(c::Tm::IsBool {
+    let arm = |value, body| c::TmTree::Lam {
+        domain: Box::new(c::TmTree::IsBool {
             t: Box::new(decided(0)),
             value,
         }),
         body: Box::new(body),
     };
-    let value = c::Tm::Lam {
+    let value = c::TmTree::Lam {
         domain: Box::new(k::c("Nat", &[])),
         body: Box::new(k::apps(
             k::c("Bool.rec", &[1]),
@@ -2681,7 +2760,7 @@ fn calls_in_contract(f: &str) -> t::TypedDecl {
 /// contract is its application (`logic.fn`).
 #[test]
 fn a_logic_fn_is_a_definition_and_a_call_its_application() {
-    use c::kernel as k;
+    use c::tree as k;
     let decls = [
         calls_in_contract("app::double"),
         logic_fn("app::double", None),
@@ -2694,12 +2773,12 @@ fn a_logic_fn_is_a_definition_and_a_call_its_application() {
         .expect("defined");
     assert_eq!(
         d.value,
-        k::lower_closed(&c::Tm::Lam {
+        k::lower_closed(&c::TmTree::Lam {
             domain: Box::new(k::c("Nat", &[])),
             body: Box::new(k::nat_op(
                 "Nat.add",
-                c::Tm::Bound { i: 0 },
-                c::Tm::Bound { i: 0 }
+                c::TmTree::Bound { i: 0 },
+                c::TmTree::Bound { i: 0 }
             )),
         })
         .unwrap()
@@ -2710,7 +2789,7 @@ fn a_logic_fn_is_a_definition_and_a_call_its_application() {
         k::app(k::c("app::double", &[]), k::nat(4)),
         k::nat(8),
     );
-    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: want });
+    assert_eq!(sig.needs[0].ty, lt(want));
 }
 
 /// A logic fn with its body elided is the prelude's definition of the
@@ -2729,10 +2808,10 @@ fn an_elided_logic_fn_is_its_language_items_definition() {
         .expect("defined");
     assert_eq!(
         d.value,
-        c::kernel::lower_closed(&c::kernel::c("pow2", &[])).unwrap()
+        c::tree::lower_closed(&c::tree::c("pow2", &[])).unwrap()
     );
     let unknown = [logic_fn("app::mystery", Some("mystery"))];
-    let e = elaborate_program(&env(&unknown), &unknown).unwrap_err();
+    let e = elab_program(&env(&unknown), &unknown).unwrap_err();
     assert!(e.to_string().contains("language item"), "{e}");
 }
 
@@ -2794,7 +2873,7 @@ fn an_array_element_is_bounded_by_the_fact_in_scope() {
     checks(&[get_elem(4)]);
     let decls = [get_elem(5)];
     let mut p = elaborated(&decls);
-    let e = fill_holes(&mut p).unwrap_err();
+    let e = fill(&mut p).unwrap_err();
     assert_eq!(e.rule, c::error::Rule::ElabHole, "{e}");
 }
 
@@ -2834,15 +2913,20 @@ fn cast_fn(from: t::IntTy, to: t::IntTy, bound: Option<u64>) -> t::TypedDecl {
 #[test]
 fn a_narrowing_cast_is_proved_and_a_widening_one_exact() {
     let p = checks(&[cast_fn(t::IntTy::U8, t::IntTy::U32, None)]);
-    assert!(p.fns.iter().any(|f| f.0 == "$convert.u8.to.u32"), "{p}");
+    assert!(
+        p.fns.iter().any(|f| f.0 == "$convert.u8.to.u32"),
+        "{}",
+        show_p(&p)
+    );
     let p = checks(&[cast_fn(t::IntTy::U32, t::IntTy::U8, Some(256))]);
     assert!(
         p.fns.iter().any(|f| f.0 == "$convert.proved.u32.to.u8"),
-        "{p}"
+        "{}",
+        show_p(&p)
     );
     let decls = [cast_fn(t::IntTy::U32, t::IntTy::U8, None)];
     let mut p = elaborated(&decls).after(c::prelude());
-    let e = fill_holes(&mut p).unwrap_err();
+    let e = fill(&mut p).unwrap_err();
     assert_eq!(e.rule, c::error::Rule::ElabHole, "{e}");
 }
 
@@ -2882,7 +2966,7 @@ fn an_unsupported_form_is_reported_at_its_node() {
         body,
     );
     let decls = [f];
-    let err = elaborate_program(&env(&decls), &decls).expect_err("unsupported");
+    let err = elab_program(&env(&decls), &decls).expect_err("unsupported");
     assert_eq!(err.node, node);
     assert_eq!(
         err.to_string(),
@@ -2918,7 +3002,7 @@ fn abort_borrows_the_root_held() {
     let p = checks(&[stop_fn(true)]);
     assert_eq!(body_of(&p, "app::stop"), &c::Stmt::Abort { k: "ab".into() });
     let decls = [stop_fn(false)];
-    assert!(elaborate_program(&env(&decls), &decls).is_err());
+    assert!(elab_program(&env(&decls), &decls).is_err());
 }
 
 /// `#[derive(Logical)] struct Credits { n: Nat }`, or as `enum Opt<A> {
@@ -2981,6 +3065,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
     };
     t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path,
         paths: b.paths,
         file: 0,
@@ -3011,7 +3096,8 @@ fn logical_types_are_inductive_types() {
         arg: Box::new(Term::Bound { index: i }),
     };
     assert_eq!(
-        p.inductives,
+        // after the prelude's own
+        p.inductives[c::prelude().inductives.len()..],
         vec![
             Inductive {
                 name: "app::Credits".into(),
@@ -3047,7 +3133,7 @@ fn logical_types_are_inductive_types() {
 /// constructor applied to its fields.
 #[test]
 fn a_logical_field_is_its_recursors_projection() {
-    use c::kernel as k;
+    use c::tree as k;
     let mut b = B::default();
     let nat = b.nat();
     let credits = b.adt("app::Credits");
@@ -3118,20 +3204,20 @@ fn a_logical_field_is_its_recursors_projection() {
         .find(|d| d.name == "app::get")
         .expect("defined");
     let credits = || k::c("app::Credits", &[]);
-    let value = c::Tm::Lam {
+    let value = c::TmTree::Lam {
         domain: Box::new(credits()),
         body: Box::new(k::apps(
             k::c("app::Credits.rec", &[1]),
             [
-                c::Tm::Lam {
+                c::TmTree::Lam {
                     domain: Box::new(credits()),
                     body: Box::new(k::c("Nat", &[])),
                 },
-                c::Tm::Lam {
+                c::TmTree::Lam {
                     domain: Box::new(k::c("Nat", &[])),
-                    body: Box::new(c::Tm::Bound { i: 0 }),
+                    body: Box::new(c::TmTree::Bound { i: 0 }),
                 },
-                c::Tm::Bound { i: 0 },
+                c::TmTree::Bound { i: 0 },
             ],
         )),
     };
@@ -3143,7 +3229,7 @@ fn a_logical_field_is_its_recursors_projection() {
         k::app(k::c("app::get", &[]), made),
         k::nat(8),
     );
-    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: want });
+    assert_eq!(sig.needs[0].ty, lt(want));
 }
 
 /// `logic fn get(o: Opt<Nat>) -> Nat { match o { Opt::Some(x) => x,
@@ -3153,7 +3239,7 @@ fn a_logical_field_is_its_recursors_projection() {
 /// fields.
 #[test]
 fn a_logic_match_is_the_recursor() {
-    use c::kernel as k;
+    use c::tree as k;
     let mut b = B::default();
     let nat = b.nat();
     let opt_path = b.path("app::Opt");
@@ -3195,28 +3281,28 @@ fn a_logic_match_is_the_recursor() {
     let nat = || k::c("Nat", &[]);
     let opt = || k::app(k::c("app::Opt", &[]), nat());
     // None: `other` is `Opt.None Nat`, and the body is 0.
-    let none = c::Tm::LetE {
+    let none = c::TmTree::LetE {
         ty: Box::new(opt()),
         value: Box::new(k::app(k::c("app::Opt.None", &[]), nat())),
         body: Box::new(k::nat(0)),
     };
-    let some = c::Tm::Lam {
+    let some = c::TmTree::Lam {
         domain: Box::new(nat()),
-        body: Box::new(c::Tm::Bound { i: 0 }),
+        body: Box::new(c::TmTree::Bound { i: 0 }),
     };
-    let value = c::Tm::Lam {
+    let value = c::TmTree::Lam {
         domain: Box::new(opt()),
         body: Box::new(k::apps(
             k::c("app::Opt.rec", &[1]),
             [
                 nat(),
-                c::Tm::Lam {
+                c::TmTree::Lam {
                     domain: Box::new(opt()),
                     body: Box::new(nat()),
                 },
                 none,
                 some,
-                c::Tm::Bound { i: 0 },
+                c::TmTree::Bound { i: 0 },
             ],
         )),
     };
@@ -3229,7 +3315,7 @@ fn a_logic_match_is_the_recursor() {
 /// induction hypothesis after its fields.
 #[test]
 fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
-    use c::kernel as k;
+    use c::tree as k;
     let mut b = B::default();
     let nat = b.nat();
     let nats = b.adt("app::Nats");
@@ -3241,6 +3327,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
     };
     let decl = t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3291,17 +3378,22 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         .find(|d| d.name == "app::head")
         .expect("defined");
     let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
-    let lam = |d: c::Tm, b: c::Tm| c::Tm::Lam {
+    let lam = |d: c::TmTree, b: c::TmTree| c::TmTree::Lam {
         domain: Box::new(d),
         body: Box::new(b),
     };
     // Cons: fun (h: Nat) (t: Nats) (ih: Nat) => h
-    let cons = lam(nat(), lam(nats(), lam(nat(), c::Tm::Bound { i: 2 })));
+    let cons = lam(nat(), lam(nats(), lam(nat(), c::TmTree::Bound { i: 2 })));
     let value = lam(
         nats(),
         k::apps(
             k::c("app::Nats.rec", &[1]),
-            [lam(nats(), nat()), k::nat(0), cons, c::Tm::Bound { i: 0 }],
+            [
+                lam(nats(), nat()),
+                k::nat(0),
+                cons,
+                c::TmTree::Bound { i: 0 },
+            ],
         ),
     );
     assert_eq!(d.value, k::lower_closed(&value).unwrap());
@@ -3312,13 +3404,14 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
 /// n: 3 } } }`: the logical field is a term of the struct value.
 #[test]
 fn a_logical_field_of_a_runtime_struct_is_a_term() {
-    use c::kernel as k;
+    use c::tree as k;
     let mut b = B::default();
     let u32 = b.u32();
     let credits = b.adt("app::Credits");
     let path = b.path("app::Account");
     let account_decl = t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path,
         paths: b.paths.clone(),
         file: 0,
@@ -3378,12 +3471,10 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
     assert_eq!(
         s.fields[1].1,
         c::Ty::Logical {
-            ty: c::LogicalTy::Ty {
-                r#type: k::c("app::Credits", &[])
-            }
+            ty: lt(k::c("app::Credits", &[]))
         }
     );
-    let text = format!("{:?}", body_of(&p, "app::open"));
+    let text = show(body_of(&p, "app::open"));
     assert!(text.contains("app::Credits.mk"), "{text}");
 }
 
@@ -3400,6 +3491,7 @@ fn nats_decl() -> t::TypedDecl {
     };
     t::TypedDecl {
         placed: Vec::new(),
+        lang: None,
         path,
         paths: b.paths,
         file: 0,
@@ -3426,7 +3518,7 @@ fn nats_decl() -> t::TypedDecl {
 /// hypothesis for the field (`logic.fn.total.nested`).
 #[test]
 fn a_structural_recursive_call_is_the_induction_hypothesis() {
-    use c::kernel as k;
+    use c::tree as k;
     let mut b = B::default();
     let nat = b.nat();
     let nats = b.adt("app::Nats");
@@ -3478,7 +3570,7 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
         .find(|d| d.name == "app::len")
         .expect("defined");
     let (nat, nats) = (|| k::c("Nat", &[]), || k::c("app::Nats", &[]));
-    let lam = |d: c::Tm, b: c::Tm| c::Tm::Lam {
+    let lam = |d: c::TmTree, b: c::TmTree| c::TmTree::Lam {
         domain: Box::new(d),
         body: Box::new(b),
     };
@@ -3489,7 +3581,7 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
             nats(),
             lam(
                 nat(),
-                k::nat_op("Nat.add", c::Tm::Bound { i: 0 }, k::nat(1)),
+                k::nat_op("Nat.add", c::TmTree::Bound { i: 0 }, k::nat(1)),
             ),
         ),
     );
@@ -3497,7 +3589,12 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
         nats(),
         k::apps(
             k::c("app::Nats.rec", &[1]),
-            [lam(nats(), nat()), k::nat(0), cons, c::Tm::Bound { i: 0 }],
+            [
+                lam(nats(), nat()),
+                k::nat(0),
+                cons,
+                c::TmTree::Bound { i: 0 },
+            ],
         ),
     );
     assert_eq!(d.value, k::lower_closed(&value).unwrap());
@@ -3531,14 +3628,15 @@ fn a_closed_condition_is_proved_by_computation() {
     let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
         panic!("a fact")
     };
-    let c::Tm::App { a, .. } = value else {
+    let value = tree(*value);
+    let c::TmTree::App { a, .. } = &value else {
         panic!("And.intro of two lemmas")
     };
     let mut f = &**a;
-    while let c::Tm::App { f: g, .. } = f {
+    while let c::TmTree::App { f: g, .. } = f {
         f = g;
     }
-    assert_eq!(f, &c::kernel::c("Nat.beq.sound", &[]));
+    assert_eq!(f, &c::tree::c("Nat.beq.sound", &[]));
 }
 
 /// A closed condition that is false is computed too, and the checker
@@ -3551,7 +3649,7 @@ fn a_false_closed_condition_is_reported() {
         b.op(prop, t::LogicOp::Lt, vec![three, two])
     });
     let mut p = elaborated(&[d]).after(c::prelude());
-    let e = fill_holes(&mut p).expect_err("false");
+    let e = fill(&mut p).expect_err("false");
     assert_eq!(e.rule, c::error::Rule::ElabHole);
 }
 
@@ -3567,11 +3665,12 @@ fn a_closed_inequality_is_proved_by_computation() {
     let c::Stmt::LetE { value, .. } = body_of(&p, "app::k") else {
         panic!("a fact")
     };
-    let mut f = value;
-    while let c::Tm::App { f: g, .. } = f {
+    let value = tree(*value);
+    let mut f = &value;
+    while let c::TmTree::App { f: g, .. } = f {
         f = g;
     }
-    assert_eq!(f, &c::kernel::c("Nat.beq.refute", &[]));
+    assert_eq!(f, &c::tree::c("Nat.beq.refute", &[]));
 }
 
 /// `prove!(12 & 10 == 8 && (5 ^ 3) | 1 == 7)`: bit operations on `Nat` are
@@ -3602,7 +3701,7 @@ fn nat_bit_operations_compute() {
 /// `Int` the bit operations are the prelude's two's complement ones.
 #[test]
 fn int_bit_operations_are_the_preludes() {
-    use c::kernel as k;
+    use c::tree as k;
     use t::LogicOp as O;
     let mut b = B::default();
     let (i32, prop) = (b.i32(), b.prop());
@@ -3635,7 +3734,7 @@ fn int_bit_operations_are_the_preludes() {
     );
     let expected = k::eq(k::c("Int", &[]), k::app(k::c("Int.lnot", &[]), mb), rhs);
     let sig = &p.fns.iter().find(|f| f.0 == "app::g").unwrap().1;
-    assert_eq!(sig.needs[0].ty, c::LogicalTy::Ty { r#type: expected });
+    assert_eq!(sig.needs[0].ty, lt(expected));
 }
 
 /// `#[attr(Lang { item: "intrinsic.add.wrapping.u32" })] fn wrapping_add(a: u32, b: u32) -> u32;`
@@ -3678,6 +3777,6 @@ fn a_language_item_binds_a_primitive() {
     ] {
         let d = make(item);
         let ds = std::slice::from_ref(&d);
-        assert!(elaborate_program(&env(ds), ds).is_err(), "{item}");
+        assert!(elab_program(&env(ds), ds).is_err(), "{item}");
     }
 }

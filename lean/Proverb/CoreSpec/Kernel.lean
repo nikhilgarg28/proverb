@@ -114,6 +114,57 @@ inductive KTy where
   | defined (type : KTy) (value : KTm)
   deriving DecidableEq, Inhabited
 
+/-- A name in a key, its length in bytes before it, so that a key reads in
+one way whatever the name holds. -/
+def keyName (s : String) : String := s!"{s.utf8ByteSize}:{s}"
+
+mutual
+/-- A text that two terms share exactly when they are one term. The name of
+the permission type of a logical trait value is built from such keys
+(`core.any.held`), and the compiler builds the same name. -/
+def KTm.key : KTm → String
+  | .var x => s!"(var {keyName x})"
+  | .bound i => s!"(bound {i})"
+  | .sort u => s!"(sort {u})"
+  | .const n ls => s!"(const {keyName n}{String.join (ls.map fun l => s!" {l}")})"
+  | .app f a => s!"(app {f.key} {a.key})"
+  | .lam A b => s!"(lam {A.key} {b.key})"
+  | .pi A b => s!"(pi {A.key} {b.key})"
+  | .letE A v b => s!"(let {A.key} {v.key} {b.key})"
+  | .nat n => s!"(nat {n})"
+  | .field t f => s!"(field {t.key} {keyName f})"
+  | .setField t f v => s!"(set {t.key} {keyName f} {v.key})"
+  | .record s vs => s!"(record {s.key}{vs.key})"
+  | .isBool t b => s!"(is {t.key} {b})"
+  | .variant s v vs => s!"(variant {s.key} {keyName v}{vs.key})"
+  | .shapeTy s => s!"(shape {s.key})"
+  | .cases s t R arms => s!"(cases {s.key} {t.key} {R.key}{arms.key})"
+  | .model t R => s!"(model {t.key} {R.key})"
+  | .unrepresented w => s!"(unrepresented {keyName w})"
+  | .hole i => s!"(hole {i})"
+  | .now i x => s!"(now {i} {keyName x})"
+def KTms.key : KTms → String
+  | .nil => ""
+  | .cons t rest => " " ++ t.key ++ rest.key
+def Shape.key : Shape → String
+  | .scalar A => s!"(scalar {A.key})"
+  | .record n fs => s!"(record {keyName n}{fs.key})"
+  | .enum n fs => s!"(enum {keyName n}{fs.key})"
+def Fields.key : Fields → String
+  | .nil => ""
+  | .cons f s rest => s!" {keyName f} {s.key}" ++ rest.key
+end
+
+def KTy.key : KTy → String
+  | .ty A => s!"(ty {A.key})"
+  | .snap s => s!"(snap {s.key})"
+  | .perm n is => s!"(perm {keyName n}{is.key})"
+  | .root .abort => "(root abort)"
+  | .root .heap => "(root heap)"
+  | .root .globals => "(root globals)"
+  | .none => "(none)"
+  | .defined A v => s!"(defined {A.key} {v.key})"
+
 def KTms.toList : KTms → List KTm
   | .nil => []
   | .cons t rest => t :: rest.toList
@@ -183,6 +234,68 @@ def Shape.anyVar (p : String → Bool) : Shape → Bool
 def Fields.anyVar (p : String → Bool) : Fields → Bool
   | .nil => false
   | .cons _ s rest => s.anyVar p || rest.anyVar p
+end
+
+mutual
+/-- A bound variable of the term points outside it, from `d` binders in. -/
+def KTm.loose (d : Nat) : KTm → Bool
+  | .bound i => i ≥ d
+  | .app f a => f.loose d || a.loose d
+  | .lam A b | .pi A b => A.loose d || b.loose (d + 1)
+  | .letE A v b => A.loose d || v.loose d || b.loose (d + 1)
+  | .field t _ | .isBool t _ => t.loose d
+  | .setField t _ v => t.loose d || v.loose d
+  | .record s vs | .variant s _ vs => s.loose d || vs.loose d
+  | .shapeTy s => s.loose d
+  | .cases s t R arms => s.loose d || t.loose d || R.loose d || arms.loose d
+  | .model t R => t.loose d || R.loose d
+  | _ => false
+def KTms.loose (d : Nat) : KTms → Bool
+  | .nil => false
+  | .cons t rest => t.loose d || rest.loose d
+def Shape.loose (d : Nat) : Shape → Bool
+  | .scalar A => A.loose d
+  | .record _ fs | .enum _ fs => fs.loose d
+def Fields.loose (d : Nat) : Fields → Bool
+  | .nil => false
+  | .cons _ s rest => s.loose d || rest.loose d
+end
+
+mutual
+/-- The term with every largest part that mentions no variable satisfying
+`p` (and is closed under its binders) replaced by a hole `_i`, the parts
+collected in order (`core.any.kernel`'s abstraction, for terms). The
+result does not change when a term is substituted for a variable that does
+not satisfy `p`. -/
+partial def KTm.abstr (p : String → Bool) (t : KTm) : StateM (List KTm) KTm := do
+  if !t.anyVar p && !t.loose 0 then
+    let hs ← get
+    set (hs ++ [t])
+    return .var s!"_{hs.length}"
+  match t with
+  | .app f a => return .app (← f.abstr p) (← a.abstr p)
+  | .lam A b => return .lam (← A.abstr p) (← b.abstr p)
+  | .pi A b => return .pi (← A.abstr p) (← b.abstr p)
+  | .letE A v b => return .letE (← A.abstr p) (← v.abstr p) (← b.abstr p)
+  | .field t f => return .field (← t.abstr p) f
+  | .isBool t b => return .isBool (← t.abstr p) b
+  | .setField t f v => return .setField (← t.abstr p) f (← v.abstr p)
+  | .record s vs => return .record (← s.abstr p) (← vs.abstr p)
+  | .variant s v vs => return .variant (← s.abstr p) v (← vs.abstr p)
+  | .shapeTy s => return .shapeTy (← s.abstr p)
+  | .cases s t R arms => return .cases (← s.abstr p) (← t.abstr p) (← R.abstr p) (← arms.abstr p)
+  | .model t R => return .model (← t.abstr p) (← R.abstr p)
+  | t => pure t
+partial def KTms.abstr (p : String → Bool) : KTms → StateM (List KTm) KTms
+  | .nil => pure .nil
+  | .cons t rest => return .cons (← t.abstr p) (← rest.abstr p)
+partial def Shape.abstr (p : String → Bool) : Shape → StateM (List KTm) Shape
+  | .scalar A => return .scalar (← A.abstr p)
+  | .record n fs => return .record n (← fs.abstr p)
+  | .enum n fs => return .enum n (← fs.abstr p)
+partial def Fields.abstr (p : String → Bool) : Fields → StateM (List KTm) Fields
+  | .nil => pure .nil
+  | .cons f s rest => return .cons f (← s.abstr p) (← rest.abstr p)
 end
 
 mutual
@@ -264,6 +377,12 @@ def KTy.holes : KTy → List (Nat × Option String)
   | .perm _ is => is.holes
   | .defined A v => A.holes ++ v.holes
   | _ => []
+
+def KTy.abstr (p : String → Bool) : KTy → StateM (List KTm) KTy
+  | .ty A => return .ty (← A.abstr p)
+  | .snap s => return .snap (← s.abstr p)
+  | .perm n is => return .perm n (← is.abstr p)
+  | A => pure A
 
 def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .ty A => A.anyVar p
@@ -516,6 +635,29 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
   -- when `e` is outside the type.
   | .arith op mode, [(a, .int w true _), (b, .int w' sb _)], _ =>
     if mode == .proved || w == 0 then none else
+    -- `x & y`, `x | y` and `x ^ y` are the prelude's `Int.land`, `Int.lor`
+    -- and `Int.xor` of the operands, and `x >> n` is the floor
+    -- `Int.fdivNat x (pow 2 n)`; each keeps the magnitude within the bound
+    -- the operands meet (`Int.land_fits` and the rest).
+    let (domain, range) := intParts w true
+    let snd (v : String) := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var v]
+    let x := intModel w true a
+    let bits (f lemma : String) : Option KTm :=
+      if w != w' || !sb || mode != .wrapping then none else
+      let y := intModel w true b
+      some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, apps (c f) [x, y],
+        apps (c lemma) [.nat (w - 1), x, y, snd a, snd b]])
+    match op with
+    | .and => bits "Int.land" "Int.land_fits"
+    | .or => bits "Int.lor" "Int.lor_fits"
+    | .xor => bits "Int.xor" "Int.xor_fits"
+    | .shr =>
+      if sb || mode != .wrapping then none else
+      pow.map fun p =>
+        let q := two p (intModel w' false b)
+        apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, apps (c "Int.fdivNat") [x, q],
+          apps (c "Int.fdivNat_fits") [.nat (2 ^ (w - 1) - 1), q, x, snd a]]
+    | _ =>
     let lim : KTm := .nat (2 ^ w)
     let half : KTm := .nat (2 ^ (w - 1))
     let (x, y) := (intModel w true a, intModel w' sb b)
@@ -556,6 +698,29 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
       | .gt => blt y x
       | .ge => ble y x
   | .not, [(a, .bool)] => some (.app (c "Bool.not") (.var a))
+  -- `!x` is `Int.lnot x` signed, which keeps the magnitude
+  -- (`Int.lnot_fits`), and `x ^ (2^W - 1)` unsigned, below `2^W` as both
+  -- operands are (`Nat.xor_lt`).
+  | .not, [(a, .int w s _)] =>
+    if w == 0 then none else
+    let (domain, range) := intParts w s
+    let snd := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var a]
+    let x := intModel w s a
+    if s then
+      some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, apps (c "Int.lnot") [x],
+        apps (c "Int.lnot_fits") [.nat (2 ^ (w - 1) - 1), x, snd]])
+    else
+      let lim := 2 ^ w
+      let ones : KTm := .nat (lim - 1)
+      let yes := apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]
+      let below := apps (c "Nat.ble.sound") [.app (c "Nat.succ") x, .nat lim,
+        apps (c "Nat.ble.complete") [x, .nat (lim - 1), snd]]
+      let e := apps (c "Nat.xor") [x, ones]
+      let pf := apps (c "Nat.xor_lt") [.nat w, x, ones, below,
+        apps (c "Nat.ble.sound") [.app (c "Nat.succ") ones, .nat lim, yes]]
+      let fits := apps (c "Nat.ble.sound") [e, .nat (lim - 1),
+        apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, pf]]
+      some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits])
   | _, _ => none
 
 /-- The proposition a proved primitive owes (`core.check.prim`), over its
@@ -677,6 +842,10 @@ structure TraitDecl where
   interface : KTm
   /-- The trait's type parameters after the receiver. -/
   params : List String := []
+  /-- The trait's logical indices, with their types, which may mention
+  `Self` and `params` (`gen.trait.logical`). A member's signature, the
+  interface and the supertraits may mention them by name. -/
+  indices : List (String × KTy) := []
   /-- Its associated types (`core.ty.assoc`). -/
   assocs : List String := []
   /-- `trait I: I' + ..`: its supertraits, which every implementer also
@@ -697,7 +866,8 @@ structure TraitDecl where
 `Self` may be linear: any type may implement a trait, so a default body
 never drops a `Self` value. -/
 def TraitDecl.lead (t : TraitDecl) : List TyParam :=
-  { name := "Self", bounds := [{ trait := t.name, args := t.params.map .param }],
+  { name := "Self",
+    bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
     maybeLinear := true } ::
     t.params.map ({ name := · })
 
@@ -708,11 +878,19 @@ structure Impl where
   in (`core.syntax.decls`). Each occurs in the receiver or an argument, and
   each of its functions takes them first, by these names. -/
   typeParams : List TyParam := []
+  /-- `impl<..; i..>`: its logical indices, with their types, after its
+  type parameters. Each occurs as an index of the receiver, of an argument
+  or of the trait (`core.check.impl`); each of its functions takes them
+  first among its logical parameters, and its witness is a function of
+  them. -/
+  indices : List (String × KTy) := []
   ty : Ty
   trait : String
   witness : KTm
   /-- The trait's arguments after the receiver. -/
   args : List Ty := []
+  /-- The trait's logical indices. -/
+  traitIndices : List KTm := []
   /-- The associated types it gives. -/
   assocTys : List (String × Ty) := []
   /-- The function it names for each runtime member. -/
@@ -721,7 +899,14 @@ structure Impl where
 /-- The type of a witness of the trait `t` (`core.check.trait`): its
 interface applied to the receiver's model type `self`, then the model
 types of the trait's arguments `args` and of its associated types
-`assocs`, in declaration order. -/
+`assocs`, in declaration order. The trait's indices are not among them: a
+logical member whose type mentions them takes them as its first arguments,
+so a witness is closed over the indices of every use.
+
+Known limit: an implementation's index fixed only by an index of its
+receiver or arguments, not by a trait index, is not available to its
+logical members, since a model type carries no indices; the checker
+rejects a witness that mentions one (`core.check.trait`). -/
 def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm) : KTm :=
   apps t.interface (self :: args ++ assocs)
 
@@ -813,7 +998,9 @@ partial def matchTy (vars : List String) (σ : List (String × Ty)) : Ty → Ty 
   | .ptr p, .ptr T | .slice p, .slice T => matchTy vars σ p T
   | .array p n, .array T m => if n == m then matchTy vars σ p T else none
   | .tuple ps, .tuple Ts => matchTys vars σ ps Ts
-  | .named n ps is, .named m Ts js => if n == m && is == js then matchTys vars σ ps Ts else none
+  -- indices are disregarded: an implementation is selected by types alone
+  -- (`gen.impl.coherence`), its index constraints checked after
+  | .named n ps _, .named m Ts _ => if n == m then matchTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R =>
     if ms == ns then matchTys vars σ (r :: ps) (R :: Ts) else none
   | .externFn ps r, .externFn Ts R => matchTys vars σ (r :: ps) (R :: Ts)
@@ -838,7 +1025,12 @@ def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
       if seen.contains b then go fuel rest seen
       else
         let supers := match P.traits.find? (·.name == b.trait) with
-          | some t => t.supers.map (·.subst (("Self", T) :: t.params.zip b.args))
+          | some t =>
+            -- the trait's indices are the bound's
+            let ι := (t.indices.map (·.1)).zip b.indices
+            t.supers.map fun S =>
+              let S := S.subst (("Self", T) :: t.params.zip b.args)
+              { S with indices := S.indices.map (KTm.subst ι) }
           | none => []
         go fuel (rest ++ supers) (seen ++ [b])
   go (P.traits.length + 1) [b] []
@@ -847,35 +1039,84 @@ def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
 def Program.boundClosure (P : Program) (I : String) : List String :=
   (P.closureAt (.param "Self") { trait := I }).map (·.trait)
 
+/-- The index positions of a pattern type against a type of the same
+structure, pairwise: each index of a struct, enum or union in `p` with the
+one at the same place in `T`. -/
+partial def indexPairs : Ty → Ty → List (KTm × KTm)
+  | .ptr p, .ptr T | .slice p, .slice T | .array p _, .array T _ => indexPairs p T
+  | .tuple ps, .tuple Ts => (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
+  | .named _ ps is, .named _ Ts js =>
+    is.zip js ++ (ps.zip Ts).flatMap fun (p, T) => indexPairs p T
+  | .fnPtr _ ps r, .fnPtr _ Ts R | .externFn ps r, .externFn Ts R =>
+    ((r :: ps).zip (R :: Ts)).flatMap fun (p, T) => indexPairs p T
+  | _, _ => []
+
+/-- The terms an implementation's indices take where its head stands at the
+types `ts` and, when known, the trait's indices `idx` (`core.check.trait`):
+an index standing alone at a position takes the term there; every index must
+take one, and every other position must then be the same term
+(`gen.impl.coherence`: indices take no part in selecting it). Without `idx`
+only the positions in `ts` are read and none is required to agree.
+
+Agreement is syntactic equality, as for the indices of a named type
+everywhere else in Core (type equality, `matchTy` before indices were
+disregarded there); if type-index equality ever becomes conversion, this
+changes with it. -/
+def implIndices (i : Impl) (ts : List Ty) (idx : Option (List KTm)) :
+    Option (List (String × KTm)) := do
+  let vars := i.indices.map (·.1)
+  let pairs := ((i.ty :: i.args).zip ts).flatMap (fun (p, T) => indexPairs p T) ++
+    (match idx with | some js => i.traitIndices.zip js | none => [])
+  let σ := pairs.foldl (fun σ (p, t) => match p with
+    | .var v => if vars.contains v && (σ.lookup v).isNone then σ ++ [(v, t)] else σ
+    | _ => σ) []
+  match idx with
+  | none => pure σ
+  | some _ =>
+    guard (vars.all fun v => (σ.lookup v).isSome)
+    guard (pairs.all fun (p, t) => p.subst σ == t)
+    pure σ
+
 mutual
-/-- `T` implements `I<args..>` (`core.check.trait`): a type parameter by a
-declared bound or one it brings, any other type by an implementation whose
-head matches and whose bounds hold. -/
-partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := []) : Bool :=
+/-- `T` implements `I<args..; idx..>` (`core.check.trait`): a type parameter
+by a declared bound or one it brings, at the same indices, any other type by
+an implementation whose head matches and whose bounds and index constraints
+hold. Without `idx` the indices are not asked about. -/
+partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := [])
+    (idx : Option (List KTm) := none) : Bool :=
+  -- a use gives every index of the trait
+  idx.all (fun js => (P.traits.find? (·.name == I)).all (·.indices.length == js.length)) &&
   match T with
   | .param a => P.scope.any fun q => q.name == a && q.bounds.any fun b =>
-      (P.closureAt T b).any fun c => c.trait == I && c.args == args
-  | _ => P.impls.any fun i => i.trait == I && (implMatch P i (T :: args)).isSome
+      (P.closureAt T b).any fun c => c.trait == I && c.args == args &&
+        idx.all (c.indices == ·)
+  | _ => P.impls.any fun i => i.trait == I && (implMatch P i (T :: args) idx).isSome
 
 /-- The types an implementation's parameters take for the receiver and
-arguments `ts`, when its head matches them and its bounds hold there. -/
-partial def implMatch (P : Program) (i : Impl) (ts : List Ty) :
-    Option (List (String × Ty)) := do
+arguments `ts`, and the terms its indices take, when its head matches them
+and its bounds and index constraints hold there (`implIndices`). -/
+partial def implMatch (P : Program) (i : Impl) (ts : List Ty) (idx : Option (List KTm) := none) :
+    Option (List (String × Ty) × List (String × KTm)) := do
   let vars := i.typeParams.map (·.name)
   let σ ← matchTys vars [] (i.ty :: i.args) ts
+  let ι ← implIndices i ts idx
   guard (i.typeParams.all fun q => q.bounds.all fun J =>
     match σ.lookup q.name with
-    | some U => implementsTy P U J.trait (J.args.map (·.subst σ id id))
+    | some U => implementsTy P U J.trait (J.args.map (·.subst σ (KTm.subst ι) (KTy.subst ι)))
+        (idx.map fun _ => J.indices.map (KTm.subst ι))
     | none => false)
-  pure σ
+  pure (σ, ι)
 end
 
-/-- The implementation of `I<args>` for a concrete receiver: the unique one
-(`core.check.trait`), with the types its parameters take. -/
-def implAt (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option (Impl × List (String × Ty)) :=
+/-- The implementation of `I<args; idx>` for a concrete receiver: the
+unique one whose head matches by types (`core.check.trait`), with the types
+its parameters take and the terms its indices take; with `idx`, its index
+constraints hold. -/
+def implAt (P : Program) (recv : Ty) (I : String) (args : List Ty)
+    (idx : Option (List KTm) := none) : Option (Impl × List (String × Ty) × List (String × KTm)) :=
   match P.impls.filterMap fun i =>
       if i.trait == I then (implMatch P i (recv :: args)).map (i, ·) else none with
-  | [m] => some m
+  | [(i, _)] => (implMatch P i (recv :: args) idx).map fun (σ, ι) => (i, σ, ι)
   | _ => none
 
 def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
@@ -892,6 +1133,7 @@ partial def normTy (P : Program) : Ty → Ty
   | .named n ts is => .named n (ts.map (normTy P)) is
   | .fnPtr ms ps r => .fnPtr ms (ps.map (normTy P)) (normTy P r)
   | .externFn ps r => .externFn (ps.map (normTy P)) (normTy P r)
+  | .any bs ls body => .any bs ls (normTy P body)
   | .assoc I N ts is =>
     let ts := ts.map (normTy P)
     match ts with
@@ -899,8 +1141,8 @@ partial def normTy (P : Program) : Ty → Ty
       match recv with
       | .param _ => .assoc I N ts is
       | _ =>
-        match (implAt P recv I args).bind (fun (i, σ) =>
-            (i.assocTys.lookup N).map (·.subst σ id id)) with
+        match (implAt P recv I args).bind (fun (i, σ, ι) =>
+            (i.assocTys.lookup N).map (·.subst σ (KTm.subst ι) (KTy.subst ι))) with
         | some T => normTy P T
         | none => .assoc I N ts is
     | [] => .assoc I N ts is
@@ -910,7 +1152,7 @@ partial def normTy (P : Program) : Ty → Ty
 def witnessOf (P : Program) (T : Ty) (I : String) (args : List Ty) : Option KTm :=
   match T with
   | .param a => if implementsTy P T I args then some (.var (dictName a I)) else none
-  | _ => (P.impls.find? fun i => i.trait == I && (implMatch P i (T :: args)).isSome).map (·.witness)
+  | _ => (implAt P T I args).map (·.1.witness)
 
 /-- The bounds a type parameter brings at the type arguments `types`: its
 declared bounds and their supertraits, with the arguments instantiated,
@@ -976,6 +1218,137 @@ position. -/
 def positional (name : String) (shapes : List Shape) : Shape :=
   .record name (.ofList (shapes.mapIdx fun i s => (toString i, s)))
 
+/-! ### The kernel type of a trait value type (`core.any.kernel`) -/
+
+/-- The type mentions a type binder of one of the `k` trait value types it
+stands in (`lvl` more were entered inside it). -/
+partial def mentionsAnyBinder (k : Nat) (lvl : Nat) : Ty → Bool
+  | .param n => (anyBinderDepth? n).any fun d => d ≥ lvl && d < lvl + k
+  | .ptr t | .slice t | .array t _ => mentionsAnyBinder k lvl t
+  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any (mentionsAnyBinder k lvl)
+  | .fnPtr _ ps r | .externFn ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
+  | .any bs _ body =>
+    (bs.any fun b => b.1.any fun e => e.2.any (mentionsAnyBinder k (lvl + 1)))
+      || mentionsAnyBinder k (lvl + 1) body
+  | _ => false
+
+/-- The skeleton of a part of a trait value type, `k` trait value types
+in: every largest part that mentions no binder is a hole, collected in
+order; the rest is written out. None where a part that mentions a binder
+has a form not given a kernel type yet: a logical binder, an index term, a
+logical type, or an array length that is a parameter. -/
+partial def anySkeletonAt (k : Nat) (T : Ty) : StateT (List Ty) Option String := do
+  if !mentionsAnyBinder k 0 T then
+    let holes ← get
+    set (holes ++ [T])
+    return s!"_{holes.length}"
+  let list (ts : List Ty) : StateT (List Ty) Option String :=
+    return ", ".intercalate (← ts.mapM (anySkeletonAt k))
+  match T with
+  | .param n => pure n
+  | .ptr t => return s!"Ptr<{← anySkeletonAt k t}>"
+  | .slice t => return s!"[{← anySkeletonAt k t}]"
+  | .array t (.lit n) => return s!"[{← anySkeletonAt k t}; {n}]"
+  | .tuple ts => return s!"({← list ts})"
+  | .named n ts [] => return s!"{n}<{← list ts}>"
+  | .assoc I N ts [] => return s!"{I}::{N}<{← list ts}>"
+  | .fnPtr ms ps r =>
+    let m (x : Mode) : String := match x with
+      | .val => ""
+      | .shr => "&"
+      | .mut => "&mut "
+    return s!"fn({", ".intercalate ((ms.zip (← ps.mapM (anySkeletonAt k))).map fun e => m e.1 ++ e.2)}) -> {← anySkeletonAt k r}"
+  | .externFn ps r => return s!"extern fn({← list ps}) -> {← anySkeletonAt k r}"
+  | .any bs [] body => anySkeletonAny k bs body
+  | _ => failure
+where
+  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty) × Bool)) (body : Ty) :
+      StateT (List Ty) Option String := do
+    let binders ← bs.mapM fun (bounds, maybeLinear) => do
+      let bounds ← bounds.mapM fun (I, args) =>
+        return s!"{I}<{", ".intercalate (← args.mapM (anySkeletonAt (k + 1)))}>"
+      return (if maybeLinear then "?Discard + " else "") ++ " + ".intercalate bounds
+    return s!"Any<|{", ".intercalate binders}| {← anySkeletonAt (k + 1) body}>"
+
+/-- The skeleton of a trait value type and the parts it abstracts, in
+order (`core.any.kernel`). -/
+def anySkeleton : Ty → Option (String × List Ty)
+  | .any bs [] body => (anySkeletonAt.anySkeletonAny 0 bs body).run []
+  | _ => none
+
+/-- The name of the kernel's constant for a skeleton. -/
+def anyConst (skeleton : String) : String := "Any#" ++ skeleton
+
+/-- The kernel's opaque type for a skeleton that abstracts `n` types
+(`core.any.kernel`): a definition whose body the kernel does not unfold,
+so nothing is known of its values but equality. It is a definition, not an
+axiom: its body is `PUnit`. -/
+def anyDefinition (skeleton : String) (n : Nat) : ProofKernel.Definition :=
+  let rec tele (mk : KTerm → KTerm → KTerm) (body : KTerm) : Nat → KTerm
+    | 0 => body
+    | n + 1 => mk (.sort 1) (tele mk body n)
+  { name := anyConst skeleton
+    type := tele .pi (.sort 1) n
+    value := tele .lam (.constant "PUnit" [1]) n
+    opaqueBody := true }
+
+/-- The type a logical trait value has as a variable of `L`
+(`core.any.held`): a permission type named by the skeleton of its trait
+value type, indexed by what the skeleton abstracts: the snapshot types of
+the abstracted types, then the abstracted terms. The skeleton does not
+change under substitution, so the type of an instance is the instance of
+the type. -/
+def anyLT (image : Ty → KTm) : Ty → Option KTy
+  | .any bs ls (.logical B) => do
+    let bound (b : String × List Ty) : StateT (List Ty) Option String :=
+      return s!"{b.1}<{", ".intercalate (← b.2.mapM (anySkeletonAt 1))}>"
+    let binderKey (b : List (String × List Ty) × Bool) : StateT (List Ty) Option String :=
+      return (if b.2 then "?Discard + " else "") ++ " + ".intercalate (← b.1.mapM bound)
+    let (binders, tys) ← (bs.mapM binderKey).run []
+    let binder (x : String) : Bool := x.startsWith "%any"
+    let ((ls, B), tms) := (do
+      let ls ← ls.mapM (KTy.abstr binder)
+      return (ls, ← B.abstr binder) : StateM (List KTm) (List KTy × KTy)).run []
+    some (.perm s!"Any#|{", ".intercalate binders}; {", ".intercalate (ls.map KTy.key)}| {B.key}"
+      (.ofList (tys.map image ++ tms)))
+  | _ => none
+
+/-! ## Array and slice contents (RFC 0031) -/
+
+/-- `List E`, the prelude's list (`Lists.listInductive`), the logical
+twin of array and slice contents. -/
+def listTy (E : KTm) : KTm := .app (c "List") E
+
+/-- `List.length E l`. -/
+def listLen (E l : KTm) : KTm := apps (c "List.length") [E, l]
+
+/-- An array's length as a term. -/
+def lenTm : Len → KTm
+  | .lit n => .nat n
+  | .param x => .var x
+
+/-- What an array's snapshot proves of its list: `fun l => len E l = n`. -/
+def arrayRange (E n : KTm) : KTm :=
+  .lam (listTy E) (apps (c "Eq" [1]) [c "Nat", listLen E (.bound 0), n])
+
+/-- The snapshot type of an array of `n` elements of snapshot type `E`: its
+list with the proof of its length, as an integer's snapshot is its value
+with the proof of its range. -/
+def arrayTy (E n : KTm) : KTm :=
+  apps (c "PSigma" [1, 0]) [listTy E, arrayRange E n]
+
+/-- The list of an array's snapshot `x`. -/
+def arrayList (E n x : KTm) : KTm :=
+  apps (c "PSigma.fst" [1, 0]) [listTy E, arrayRange E n, x]
+
+/-- `f` applied to each element of `l : List E`, a `List M`, by the list's
+recursor. `E`, `M` and `f` are closed under the binders it adds. -/
+def listMap (E M f l : KTm) : KTm :=
+  apps (c "List.rec" [1])
+    [E, .lam (listTy E) (listTy M), .app (c "List.Nil") M,
+     .lam E (.lam (listTy E) (.lam (listTy M) (apps (c "List.Cons") [M, .app f (.bound 2), .bound 0]))),
+     l]
+
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
@@ -1008,6 +1381,21 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
       if implementsTy P (.param a) I args then some (.scalar (.var (assocName a I N))) else none
     | .assoc .. => none
     | T => shapeOfTy P fuel T
+  -- RFC 0031: a slice's contents are a list of its elements' snapshots, an
+  -- array's that list with the proof of its length
+  | fuel + 1, .slice T => do
+    let s ← shapeOfTy P fuel T
+    some (.scalar (listTy (Shape.asType (some s))))
+  | fuel + 1, .array T n => do
+    let s ← shapeOfTy P fuel T
+    some (.scalar (arrayTy (Shape.asType (some s)) (lenTm n)))
+  -- `core.any.held`: a logical trait value is seen as a permission is.
+  | _, .any _ _ (.logical _) => some (.scalar unitTy)
+  -- `core.any.kernel`: the opaque constant of the skeleton, applied to the
+  -- snapshot types of the parts it abstracts.
+  | fuel + 1, T@(.any ..) => do
+    let (skeleton, holes) ← anySkeleton (normTy P T)
+    some (.scalar (apps (c (anyConst skeleton)) (holes.map fun H => Shape.asType (shapeOfTy P fuel H))))
   | _, _ => none
 
 def fuel : Nat := 64
@@ -1037,6 +1425,19 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
       if implementsTy P (.param a) I args then some (.var (modelName (assocName a I N))) else none
     | .assoc .. => none
     | T => modelOfTy P fuel T
+  -- a tuple's is the tuple of its components' models, each a component's
+  -- snapshot type where it has no model of its own; none where no
+  -- component has one, the tuple then being seen by its snapshot type
+  | fuel + 1, .tuple Us => do
+    let ms := Us.map (modelOfTy P fuel)
+    if ms.all Option.isNone then none
+    else some (.shapeTy (positional "()"
+      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (image P U)))))
+  -- an array's or a slice's is the list of its elements' models
+  -- (`types.logical.model.structural`)
+  | fuel + 1, .array T _ | fuel + 1, .slice T => do
+    let M ← (modelOfTy P fuel T) <|> ((shapeOfTy P fuel T).map fun s => Shape.asType (some s))
+    some (listTy M)
   | _, _ => none
 
 /-- The model type of a type argument, as a term; a type whose
@@ -1048,10 +1449,19 @@ def modelImage (P : Program) (T : Ty) : KTm :=
 /-- The function from a type argument's snapshots to its models, as a
 term: a type variable's is its model function variable, a type with a
 model `fun x => model x : M`, and any other the identity. -/
-def modelFn (P : Program) (T : Ty) : KTm :=
+def modelFnF (P : Program) : Nat → Ty → KTm
+  | k, T =>
+  -- an array's or a slice's: its list, each element mapped to its model,
+  -- or the list itself where an element is its own model (RFC 0031)
+  let seq (U : Ty) (xs : KTm) : KTm :=
+    match k, modelOfTy P fuel U with
+    | k + 1, some M => .lam (image P T) (listMap (image P U) M (modelFnF P k U) xs)
+    | _, _ => .lam (image P T) xs
   match normTy P T with
   | .param a => .var (modelFnName a)
   | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
+  | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
+  | .slice U => seq U (.bound 0)
   | _ =>
     -- the binder's domain is the snapshot type as a shape, so that the
     -- model reads it (`KTm.shape?`)
@@ -1061,6 +1471,8 @@ def modelFn (P : Program) (T : Ty) : KTm :=
     match modelOfTy P fuel T with
     | some R => .lam dom (.model (.bound 0) R)
     | none => .lam dom (.bound 0)
+
+def modelFn (P : Program) (T : Ty) : KTm := modelFnF P fuel T
 
 /-- A type variable's snapshot type, model type and model function, each a
 type in `Type` but the function. -/
@@ -1212,6 +1624,18 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
     let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
     let arms ← arms.toList.mapM (lower inds L names bound)
     EnumModel.cases payloads (← lower inds L names bound R) arms (← lower inds L names bound t)
+  -- a tuple's model (`modelOfTy`): the tuple of its components' models,
+  -- a component whose model type is its snapshot type kept as it is
+  | .model t (.shapeTy s@(.record "()" fs)) => do
+    let .record _ sfs ← shapeOf L bound t | throw "the model of a tuple of a value that is not a tuple"
+    unless sfs.toList.length == fs.toList.length do throw "the model of a tuple with another number of components"
+    let mut values := []
+    for (f, r) in fs.toList.zip sfs.toList do
+      let .scalar R := f.2 | throw "a tuple model component that is not a type"
+      let field := KTm.field t f.1
+      values := values ++ [if (← lowerShape inds L names bound r.2) == (← lower inds L names bound R)
+        then field else .model field R]
+    lower inds L names bound (.record s (.ofList values))
   | .model t R => do
     let x ← lowered inds L names bound (← shapeOf L bound t)
     EnumModel.modelTerm inds x (← lower inds L names bound t) (← lower inds L names bound R)
@@ -1393,6 +1817,7 @@ def logic (P : Program) : Logic KTm KTy where
       | some r => r.linear
       | none => (P.perms.lookup n).getD true
     | _ => false
+  anyLT T := anyLT (image P) (normTy P T)
   permSnap
     | .perm n is =>
       match P.records.find? (·.name == n) with
@@ -1403,6 +1828,9 @@ def logic (P : Program) : Logic KTm KTy where
   subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   mentionsFinal A := A.anyVar isFinal
+  occurs x A := A.anyVar (· == x)
+  occursTm x t := t.anyVar (· == x)
+  typeVarContext v bounds := scopeContext { P with scope := [{ name := v, bounds }] }
   conv L _ A B := accepted (convertible P L A B) = true
   convTy _ _ T U := normTy P T == normTy P U
   const
@@ -1424,6 +1852,7 @@ def logic (P : Program) : Logic KTm KTy where
       | some ps => if v == w then .record ps ys else .unrepresented "the payload of another variant"
       | none => .unrepresented "the payload of a variant"
     | _, .payload _ => .unrepresented "the payload of a value whose variant no case has bound"
+    | _, .any => .unrepresented "the payload of a trait value"
   withPart
     | t, .field f, v => .setField t f v
     | _, _, _ => .unrepresented "a sequence or a variant with a part replaced"
@@ -1468,6 +1897,14 @@ def logic (P : Program) : Logic KTm KTy where
   outside i lo hi := .ty (apps (c "Or") [natLt i lo, natLe hi i])
   rangesApart lo1 hi1 lo2 hi2 := .ty (apps (c "Or") [natLe hi1 lo2, natLe hi2 lo1])
 
+/-- The program inside the body of a trait value type with these binders:
+each binder a type parameter so bounded (`gen.any.class`), the names of
+enclosing binders one level further out. -/
+def Program.inAny (P : Program) (bs : List (List (String × List Ty) × Bool)) : Program :=
+  { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
+      bs.mapIdx fun i (bounds, maybeLinear) =>
+        { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }, maybeLinear } }
+
 /-- A value of the type may be copied (`core.check.copy`): a primitive, a
 pointer or a function pointer; a tuple or array of Copy types; a type
 parameter bounded `Copy` (`core.check.generic`); or a struct or enum
@@ -1481,6 +1918,7 @@ def isCopyF (P : Program) : Nat → Ty → Bool
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => true
     | .tuple ts => ts.all (isCopyF P n)
     | .array e _ => isCopyF P n e
+    | .any bs _ body => isCopyF (P.inAny bs) n body
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
     | .named nm args _ =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
@@ -1509,6 +1947,7 @@ def isPlainF (P : Program) : Nat → Ty → Bool
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. | .never => true
     | .tuple ts => ts.all (isPlainF P n)
     | .array e _ => isPlainF P n e
+    | .any bs _ body => isPlainF (P.inAny bs) n body
     | .logical (.perm ..) => false
     | .logical _ => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
@@ -1527,13 +1966,16 @@ def isPlain (P : Program) (t : Ty) : Bool := isPlainF P 64 t
 
 /-- A value of the type may be discarded (`types.class.discard`): nothing
 in it is declared `!Discard`, is a linear permission, or is a type
-parameter marked `?Discard`. -/
+parameter marked `?Discard`. A type with a `Drop` implementation is
+`Discard` whatever its fields are (`values.drop.discharges`): its `drop`
+consumes them. -/
 def isDiscardF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
   | n + 1, t =>
     match normTy P t with
     | .tuple ts => ts.all (isDiscardF P n)
     | .array e _ => isDiscardF P n e
+    | .any bs _ body => isDiscardF (P.inAny bs) n body
     | .logical (.perm k _) =>
       !(match P.records.find? (·.name == k) with
         | some r => r.linear
@@ -1543,10 +1985,10 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
         let σ := (d.typeParams.map (·.name)).zip args
-        !d.linear && d.fields.all fun f => isDiscardF P n (f.2.subst σ id id)
+        !d.linear && (d.drop.isSome || d.fields.all fun f => isDiscardF P n (f.2.subst σ id id))
       | none, some d =>
         let σ := (d.typeParams.map (·.name)).zip args
-        d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
+        d.drop.isSome || d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
       | none, none => false
     | _ => true
 
@@ -1585,8 +2027,8 @@ def isRoot (_ : Program) : KTy → Bool
 variables of those parameters (their snapshot types and dictionaries) by
 terms, as in `StructDecl.fieldsAt`. -/
 def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
-    (sig : FnSig KTm KTy) : FnSig KTm KTy :=
-  let σ := typeModelTerms P (image P) types params
+    (sig : FnSig KTm KTy) (indices : List (String × KTm) := []) : FnSig KTm KTy :=
+  let σ := typeModelTerms P (image P) types params ++ indices
   let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
   let lt (A : KTy) : KTy := A.subst σ
   { sig with
@@ -1598,30 +2040,102 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
       | .places cs => .places (cs.map fun c => (c.1, ty c.2))
     gives := sig.gives.map fun e => (e.1, lt e.2) }
 
-/-- The signature of `I::m` for a full trait application, receiver first:
-the member's declaration with `Self` and the trait's parameters replaced.
-The receiver implements `I`: a type parameter by its bound, a concrete type
-by its unique implementation, which names a function for `m`
-(`core.check.trait`). -/
-def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) : Option (FnSig KTm KTy) := do
+/-- The signature of `I::m` for a full trait application, receiver first,
+at the trait's indices `idx`: the member's declaration with `Self`, the
+trait's parameters and its indices replaced. The receiver implements `I` at
+those indices: a type parameter by its bound, a concrete type by its unique
+implementation, whose index constraints hold and which names a function for
+`m` (`core.check.trait`). -/
+def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) (idx : List KTm := []) :
+    Option (FnSig KTm KTy) := do
   let t ← P.traits.find? (·.name == I)
   let recv :: args := ts.map (normTy P) | none
-  guard (args.length == t.params.length)
+  guard (args.length == t.params.length && idx.length == t.indices.length)
   let sig ← t.members.lookup m
   match recv with
-  | .param _ => guard (implementsTy P recv I args)
+  | .param _ => guard (implementsTy P recv I args (some idx))
   | _ =>
-    let i ← implOf P recv I args
+    let (i, _) ← implAt P recv I args (some idx)
     guard ((i.members.lookup m).isSome || (t.defaults.lookup m).isSome)
-  some (substSig P (("Self", recv) :: t.params.zip args) (t.lead) sig)
+  some (substSig P (("Self", recv) :: t.params.zip args) (t.lead) sig
+    ((t.indices.map (·.1)).zip idx))
+
+/-- What a type holds inline (`types.decl.finite`): declarations by name,
+associated types as `I|N`, and type parameters; a declaration holds the
+arguments for the parameters it holds inline (`held`), an associated type
+every part of its receiver and arguments. -/
+partial def holdsInline (held : List (String × List Bool)) : Ty → List String × List String
+  | .param a => ([], [a])
+  | .tuple Ts => all held Ts
+  | .array T _ | .slice T => holdsInline held T
+  | .named n Ts _ =>
+    match held.lookup n with
+    | none => ([], [])
+    | some hs =>
+      let (ns, ps) := all held ((Ts.zip hs).filterMap fun (T, h) => if h then some T else none)
+      (n :: ns, ps)
+  | .assoc I N Ts _ =>
+    let (ns, ps) := all held Ts
+    ((I ++ "|" ++ N) :: ns, ps)
+  -- A trait value holds its body inline after the witness cell; the
+  -- body's own binders are not names here.
+  | .any _ _ body =>
+    let (ns, ps) := holdsInline held body
+    (ns, ps.filterMap anyBinderOut)
+  | _ => ([], [])
+where
+  all (held : List (String × List Bool)) (Ts : List Ty) : List String × List String :=
+    Ts.foldl (fun (ns, ps) T => let (n, p) := holdsInline held T; (ns ++ n, ps ++ p)) ([], [])
+
+def Program.inlineDecls (P : Program) : List (String × List String × List Ty) :=
+  P.structs.map (fun d => (d.name, d.typeParams.map (·.name), d.fields.map (·.2)))
+    ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name), d.variants.flatMap (·.2)))
+
+/-- For each struct and enum, which of its parameters it holds inline
+(`types.decl.finite`), to a fixed point. -/
+def Program.heldParams (P : Program) : List (String × List Bool) := Id.run do
+  let decls := P.inlineDecls
+  let mut held : List (String × List Bool) := decls.map fun (n, ps, _) => (n, ps.map fun _ => false)
+  -- each round adds a parameter or ends
+  for _ in [:(decls.map (·.2.1.length)).sum + 1] do
+    let next := decls.map fun (n, ps, Ts) =>
+      let inline := Ts.flatMap fun T => (holdsInline held T).2
+      (n, ps.map inline.contains)
+    if next == held then break
+    held := next
+  held
+
+/-- `core.any.type`: each binder of the trait value type names a declared
+trait at most once, its bounds in the order of the traits' declarations,
+and a run-time body holds none of the type binders inline, so its layout
+does not depend on the witnesses (`gen.any.layout`, by the relation of
+`types.decl.finite`). -/
+def anyTypeOk (P : Program) : Ty → Bool
+  | .any binders _ body =>
+    let index (I : String) : Option Nat := P.traits.findIdx? (·.name == I)
+    let ordered := binders.all fun (bounds, _) =>
+      let is := bounds.map fun b => index b.1
+      is.all Option.isSome && sorted (is.filterMap id)
+    let layout := match body with
+      | .logical _ => true
+      | _ => (holdsInline P.heldParams body).2.all fun x =>
+          (List.range binders.length).all fun i => x != anyBinder 0 i
+    ordered && layout
+  | _ => false
+where
+  /-- Strictly increasing: in order, and no trait twice. -/
+  sorted : List Nat → Bool
+    | a :: b :: rest => a < b && sorted (b :: rest)
+    | _ => true
 
 def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
-    | .member I ts m => memberSig P I ts m
-  implements T b := implementsTy P T b.trait b.args = true
+    | .member I ts m idx => memberSig P I ts m idx
+  implements T b := implementsTy P T b.trait b.args (some b.indices) = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
+  anyType T := anyTypeOk P T = true
   droppable T := isDroppable P T = true
   fields := fieldsOf P
   dependedOn _ _ := False
@@ -1646,9 +2160,10 @@ def oracle (P : Program) : Oracle KTm KTy where
   hasType L t A := accepted (check P L t A)
   conv L _ A B := accepted (convertible P L A B)
   convTy _ _ T U := normTy P T == normTy P U
-  implements T b := implementsTy P T b.trait b.args
+  implements T b := implementsTy P T b.trait b.args (some b.indices)
   copy := isCopy P
   plain := isPlain P
+  anyType := anyTypeOk P
   droppable := isDroppable P
   dependedOn _ _ := false
   destructible _ := true
@@ -1668,7 +2183,7 @@ def oracle (P : Program) : Oracle KTm KTy where
 
 /-- `FnChecks` for a function of the program, decided. -/
 def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit :=
-  let P := { P with scope := sig.typeParams }
+  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- The erased functions with bodies call each other with no cycle
@@ -1679,7 +2194,7 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
     (e.1, e.2.callees.flatMap fun
       | .fn g => if fns.any (·.1 == g) then [g] else []
       /- a member call stands for every implementation's function -/
-      | .member I _ m =>
+      | .member I _ m _ =>
         let dflt := ((P.traits.find? (·.name == I)).bind (·.defaults.lookup m)).toList
         (P.impls.filterMap fun i => if i.trait == I then i.members.lookup m else none) ++ dflt
           |>.filter (fun g => fns.any (·.1 == g)))
@@ -1723,7 +2238,7 @@ partial def unifyTy (vars : List String) (σ : List (String × Ty)) (a b : Ty) :
   | .ptr p, .ptr T | .slice p, .slice T => unifyTy vars σ p T
   | .array p n, .array T m => if n == m then unifyTy vars σ p T else none
   | .tuple ps, .tuple Ts => unifyTys vars σ ps Ts
-  | .named n ps is, .named m Ts js => if n == m && is == js then unifyTys vars σ ps Ts else none
+  | .named n ps _, .named m Ts _ => if n == m then unifyTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
   | .externFn ps r, .externFn Ts R => unifyTys vars σ (r :: ps) (R :: Ts)
   | p, T => if p == T then some σ else none
@@ -1751,14 +2266,16 @@ the earlier entries; a `gives` entry also sees the result's snapshot, the
 final contents of the `&mut` parameters and the earlier `gives` entries.
 So an implementation may write its contract with logic fns unfolded
 (`gen.trait.contract.restate`). -/
-def entriesConvert (P : Program) (sig other : FnSig KTm KTy) : Bool := Id.run do
+def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
+    (lead : List (String × KTy) := []) : Bool := Id.run do
   let K := logic P
   let entry (x : String) (A : KTy) := (x, if K.isPerm A then K.permSnap A else A)
   let conv (L : List (String × KTy)) (A B : KTy) := accepted (convertible P L A B)
   unless sig.generic.length == other.generic.length && sig.needs.length == other.needs.length
       && sig.gives.length == other.gives.length do
     return false
-  let mut L : List (String × KTy) := []
+  -- `lead`: an implementation's indices, in scope
+  let mut L : List (String × KTy) := lead
   for (g, h) in sig.generic.zip other.generic do
     unless conv L g.2 h.2 do return false
     L := L ++ [g]
@@ -1850,45 +2367,13 @@ def Program.foundedOk (P : Program) : Chk Unit := do
         unless goalBelow g head do
           bad "core.check.impl.founded.assoc" s!"{N} names an associated type of a type not below the implemented type"
 
-/-- What a type holds inline (`types.decl.finite`): declarations by name,
-associated types as `I|N`, and type parameters; a declaration holds the
-arguments for the parameters it holds inline (`held`), an associated type
-every part of its receiver and arguments. -/
-partial def holdsInline (held : List (String × List Bool)) : Ty → List String × List String
-  | .param a => ([], [a])
-  | .tuple Ts => all held Ts
-  | .array T _ | .slice T => holdsInline held T
-  | .named n Ts _ =>
-    match held.lookup n with
-    | none => ([], [])
-    | some hs =>
-      let (ns, ps) := all held ((Ts.zip hs).filterMap fun (T, h) => if h then some T else none)
-      (n :: ns, ps)
-  | .assoc I N Ts _ =>
-    let (ns, ps) := all held Ts
-    ((I ++ "|" ++ N) :: ns, ps)
-  | _ => ([], [])
-where
-  all (held : List (String × List Bool)) (Ts : List Ty) : List String × List String :=
-    Ts.foldl (fun (ns, ps) T => let (n, p) := holdsInline held T; (ns ++ n, ps ++ p)) ([], [])
-
 /-- No struct or enum holds a value of its own type inline
 (`types.decl.finite`): followed from a declaration, what it holds inline
 never leads back to it. An associated type holds what each
 implementation gives for it. -/
 def Program.finiteOk (P : Program) : Chk Unit := do
-  let decls : List (String × List String × List Ty) :=
-    P.structs.map (fun d => (d.name, d.typeParams.map (·.name), d.fields.map (·.2)))
-      ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name), d.variants.flatMap (·.2)))
-  -- which parameters each holds inline, to a fixed point
-  let mut held : List (String × List Bool) := decls.map fun (n, ps, _) => (n, ps.map fun _ => false)
-  -- each round adds a parameter or ends
-  for _ in [:(decls.map (·.2.1.length)).sum + 1] do
-    let next := decls.map fun (n, ps, Ts) =>
-      let inline := Ts.flatMap fun T => (holdsInline held T).2
-      (n, ps.map inline.contains)
-    if next == held then break
-    held := next
+  let decls := P.inlineDecls
+  let held := P.heldParams
   let assocEdges (node : String) : List String :=
     match node.splitOn "|" with
     | [I, N] => P.impls.filter (·.trait == I) |>.flatMap fun i =>
@@ -1932,6 +2417,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
         unless (fs.typeParams.take lead.length).map key == lead.map key
             && fs.typeParams.length == lead.length + msig.typeParams.length
+            && fs.generic.take t.indices.length == t.indices
+            && fs.generic.length == t.indices.length + msig.generic.length
             && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
             && (match fs.ret, msig.ret with
                 | .owned a, .owned b => normTy P a == normTy P b
@@ -1956,15 +2443,26 @@ def Program.implsOk (P : Program) : Chk Unit := do
       let head := (i.ty :: i.args).flatMap tyParamsOf
       unless vars.all head.contains do
         throw (err "core.check.trait" s!"a parameter of an implementation of {i.trait} is not in its type or arguments")
+      if i.traitIndices.length != t.indices.length then
+        throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of indices")
+      -- each index is fixed where the head stands (`implIndices`)
+      let positions : List KTm := i.traitIndices ++
+        (i.ty :: i.args).flatMap fun (p : Ty) => (indexPairs p p).map Prod.fst
+      unless i.indices.all fun (e : String × KTy) => positions.contains (.var e.1) do
+        throw (err "core.check.trait" s!"an index of an implementation of {i.trait} is not an index of its type, arguments or trait")
       if !vars.isEmpty && i.witness.anyVar (fun _ => true) then
         throw (err "core.check.trait" s!"a generic implementation of {i.trait} gives a witness that mentions a variable")
+      if i.witness.anyVar (fun v => i.indices.any (·.1 == v)) then
+        throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} mentions one of its indices; a logical member takes the trait's indices as its own first arguments")
       if (P.impls.filter fun j => j.overlaps i).length != 1 then
         throw (err "core.check.trait" s!"two implementations of {i.trait} for one type")
       -- Every supertrait is implemented for the type, under the
       -- implementation's own parameters and bounds.
       for S in t.supers do
         let S := S.subst (("Self", i.ty) :: t.params.zip i.args)
-        unless implementsTy { P with scope := i.typeParams } i.ty S.trait S.args do
+        let ι : List (String × KTm) := (t.indices.map Prod.fst).zip i.traitIndices
+        let S : Bound := { S with indices := S.indices.map (KTm.subst ι) }
+        unless implementsTy { P with scope := i.typeParams } i.ty S.trait S.args (some S.indices) do
           throw (err "core.check.trait" s!"the implementation of {i.trait} has no implementation of its supertrait {S.trait}")
       if i.args.length != t.params.length then
         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
@@ -1987,17 +2485,20 @@ def Program.implsOk (P : Program) : Chk Unit := do
           -- The function takes the implementation's parameters first, as it
           -- declares them.
           let key (q : TyParam) := (q.name, q.bounds, q.maybeLinear, q.copy)
-          unless (fs.typeParams.take vars.length).map key == i.typeParams.map key do
+          unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
+              && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
-          let fs := { fs with typeParams := fs.typeParams.drop vars.length }
+          let fs := { fs with typeParams := fs.typeParams.drop vars.length
+                              generic := fs.generic.drop i.indices.length }
           let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) t.lead msig
+            ((t.indices.map (·.1)).zip i.traitIndices)
           let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy P q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
             | .owned T => [(false, normTy P T)]
             | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy P c.2)
           unless tys fs == tys exp && ret fs == ret exp &&
               fs.typeParams.length == exp.typeParams.length &&
-              entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp do
+              entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp i.indices do
             throw (err "core.check.trait" s!"{f} does not have the signature of {i.trait}::{m}")
           if fs.erased != msig.erased then
             throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
@@ -2006,7 +2507,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
 
 /-- Fill in the holes and current values of a body (`elab.hole`). -/
 def fillFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk (List (Nat × KTm)) :=
-  let P := { P with scope := sig.typeParams }
+  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
   CoreSpec.fillFn (logic P) (decls P) (oracle P) sig body
 
 /-- What each hole and current value of each body resolves to, by function
@@ -2016,6 +2517,80 @@ def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
     let some sig := P.fns.lookup name | pure none
     let fs ← (fillFn P sig body).mapError (·.inDecl name)
     pure (if fs.isEmpty then none else some (name, fs))
+
+/-! ### The kernel's constants for the trait value types of a program -/
+
+/-- Every trait value type inside a type, itself included. -/
+partial def anyNodes : Ty → List Ty
+  | .ptr t | .slice t | .array t _ => anyNodes t
+  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap anyNodes
+  | .fnPtr _ ps r | .externFn ps r => ps.flatMap anyNodes ++ anyNodes r
+  | T@(.any bs _ body) =>
+    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap anyNodes) ++ anyNodes body
+  | _ => []
+
+def targetTys (f : Target KTm KTy) : List Ty :=
+  f.types ++ match f.callee with
+    | .member _ args _ _ => args
+    | .fn _ => []
+
+def rvalTys : RVal KTm KTy → List Ty
+  | .use (.fnAddr _ ts _) => ts
+  | .call f .. => targetTys f
+  | .struct T .. | .variant T .. | .array T _ => [T]
+  | .anyMk T Cs .. => T :: Cs
+  | _ => []
+
+/-- The types a body writes. -/
+partial def stmtTys : Stmt KTm KTy → List Ty
+  | .var _ T s => T :: stmtTys s
+  | .assign _ r s => rvalTys r ++ stmtTys s
+  | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
+  | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s => stmtTys s
+  | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
+  | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
+  | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTys b ++ stmtTys s
+  | .openAny _ T _ _ b => T :: stmtTys b
+  | .anyHold _ T Cs _ _ s => T :: Cs ++ stmtTys s
+  | _ => []
+
+def sigTys (sig : FnSig KTm KTy) : List Ty :=
+  sig.params.map (·.2.2) ++ match sig.ret with
+    | .owned R => [R]
+    | .places cs => cs.map (·.2)
+
+/-- The program with the kernel's constant for each trait value type it
+writes (`core.any.kernel`), one per skeleton. A skeleton does not change
+under substitution, so the types a program writes give every constant its
+checking needs. -/
+def Program.withAnyTypes (P : Program) : Program :=
+  let tys := P.sigs.flatMap (fun f => sigTys f.2)
+    ++ P.structs.flatMap (fun d => d.fields.map (·.2))
+    ++ P.enums.flatMap (fun d => d.variants.flatMap (·.2))
+    ++ P.traits.flatMap (fun t => t.members.flatMap fun m => sigTys m.2)
+    ++ P.impls.map (·.ty) ++ P.statics.map (·.ty)
+    ++ P.bodies.flatMap (fun b => stmtTys b.2)
+    ++ P.erasedFns.flatMap (fun e => (e.2.2.map stmtTys).getD [])
+  let defs := (tys.flatMap anyNodes).foldl (init := ([] : List ProofKernel.Definition)) fun acc T =>
+    match anySkeleton (normTy P T) with
+    | some (skeleton, holes) =>
+      if acc.any (·.name == anyConst skeleton) || P.definitions.any (·.name == anyConst skeleton) then acc
+      else acc ++ [anyDefinition skeleton holes.length]
+    | none => acc
+  -- a logical trait value type is a permission type of `L` (`core.any.held`),
+  -- linear exactly when its body is
+  let held := (tys.flatMap anyNodes).foldl (init := ([] : List (String × Bool))) fun acc T =>
+    match normTy P T, anyLT (image P) (normTy P T) with
+    | .any _ _ (.logical B), some (.perm n _) =>
+      if acc.any (·.1 == n) || P.perms.any (·.1 == n) then acc
+      else acc ++ [(n, match B with
+        | .perm k _ => match P.records.find? (·.name == k) with
+          | some r => r.linear
+          | none => (P.perms.lookup k).getD true
+        | _ => false)]
+    | _, _ => acc
+  { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
 
 /-- The power the program names has type `Nat -> Nat -> Nat`, and its two
 theorems are its recursion equations (`core.check.prim`). -/
@@ -2038,6 +2613,7 @@ def Program.langOk (P : Program) : Chk Unit := do
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
+  let P := P.withAnyTypes
   -- Every logical declaration is admitted before anything uses it.
   if let .error e := ProofKernel.admits P.env P.inductives P.definitions then
     throw { decl := "", rule := "core.syntax.decls", detail := e }

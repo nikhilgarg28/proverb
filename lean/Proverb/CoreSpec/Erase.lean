@@ -129,6 +129,8 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .never => pure .never
   | .param _ => throw (unsupported "an unsubstituted type parameter")
   | .logical _ => pure .erased
+  -- Erasure with member tables (`core.any.dyn`, `gen.any.compile`) is a later slice.
+  | .any .. => throw (unsupported "a trait value")
 
 /-- The core type of a runtime type: what is needed to lay it out. -/
 partial def RTy.toTy : RTy → Kernel.Ty
@@ -325,6 +327,9 @@ inductive PlaceL where
   | payload (p : Path) (v : Nat) (ts : List Kernel.Ty)
   | erased (t : Kernel.Ty)
   | dyn (l : Nat) (t : Kernel.Ty)
+  /-- The payload of a variant of a dynamic enum: the local holding the
+  enum's address, its type, the variant. -/
+  | dynPayload (l : Nat) (t : Kernel.Ty) (v : Nat)
 
 /-- What an instance is (the compiler's `Kind`). -/
 inductive Kind where
@@ -392,7 +397,7 @@ def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
-  | .enter _ _ _ _ _ s => 1 + statementCount s
+  | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
   | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest =>
@@ -704,6 +709,10 @@ partial def tyKey : Kernel.Ty → String
   | .never => "never"
   | .param n => s!"param {n}"
   | .logical _ => "logical"
+  | .any bs ls body =>
+    let b := bs.map fun (bounds, m) => s!"{m} (" ++ ", ".intercalate (bounds.map fun (I, as) =>
+      I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
+    s!"any ({", ".intercalate b}) {ls.length} ({tyKey body})"
 
 
 def bytePtr : RTy := .ptr (.int 8 false)
@@ -749,7 +758,7 @@ default, which takes the receiver and the trait's arguments first. -/
 def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Kernel.Ty) :
     Except String (String × List Kernel.Ty) := do
   let recv :: rest := args | throw (unsupported "a member call with no receiver")
-  let some (i, σ) := implAt P recv I rest | throw (unsupported "a member call with no implementation")
+  let some (i, σ, _) := implAt P recv I rest | throw (unsupported "a member call with no implementation")
   match i.members.lookup m with
   | some g =>
     let some ps := i.typeParams.mapM (fun q => σ.lookup q.name)
@@ -1266,6 +1275,35 @@ def dynField (l : Nat) (t : Kernel.Ty) (f : String) : LM PlaceL := do
   | none => pure (.erased ft)
   | some off => dynPart P l off ft
 
+/-- The place of field `j` of variant `v`'s payload of the dynamic enum of
+type `t` whose address is in `l`. -/
+def dynPayloadField (l : Nat) (t : Kernel.Ty) (v j : Nat) : LM PlaceL := do
+  let vs ← liftE (enumVariants P t)
+  let some ft := vs[v]!.2[j]? | throwE (unsupported "a payload field out of range")
+  let ly ← liftM (layout P t)
+  match ly.variants[v]![j]! with
+  | none => pure (.erased ft)
+  | some off => dynPart P l off ft
+
+/-- The tag of the dynamic enum whose address is in `l`, read into a
+temporary. -/
+def dynTag (l : Nat) : LM Nat := do
+  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int 32 false)
+  let tag ← liftM (temp (.int 32 false))
+  emit (.assign ⟨tag, []⟩ (.use (.read ⟨tagPtr, [.deref]⟩)))
+  pure tag
+
+/-- The arms of a case on `tag`, which are exhaustive (`core.check.case`):
+the last is the `else` of a test of each other's tag. -/
+def tagChain (tag : Nat) (lowered : List (Nat × IStmt)) : LM Unit := do
+  let some (_, last) := lowered.getLast? | throwE (unsupported "a case with no arms")
+  let mut chain := last
+  for (vi, arm) in lowered.dropLast.reverse do
+    let is ← liftM (temp .bool)
+    chain := .block [.assign ⟨is, []⟩ (.prim .eq .checked (.read ⟨tag, []⟩) (.u32 vi)),
+      .ite (.read ⟨is, []⟩) arm chain]
+  emit chain
+
 mutual
 
 partial def place : Place KTm KTy → LM PlaceL
@@ -1308,6 +1346,7 @@ partial def place : Place KTm KTy → LM PlaceL
       if rts[i]!.isRuntime then
         pure (.whole (path.then (.payload v (runtimePosition rts i))) ti)
       else pure (.erased ti)
+    | .dynPayload l t v => do dynPayloadField P l t v (← liftE (tupleIndex f))
     | .erased _ => pure (.erased (.logical .none))
   | .elem p index _ => do
     let .whole path t ← place p | throwE (unsupported "an element of a place that is not whole")
@@ -1329,11 +1368,18 @@ partial def place : Place KTm KTy → LM PlaceL
     emit (.assign ⟨tmp, []⟩ (.range path.ir lo hi))
     pure (.whole ⟨tmp, []⟩ slice)
   | .payload p variant => do
-    let .whole path t ← place p | throwE (unsupported "a payload of a place that is not whole")
+    let (path, t) ← match ← place p with
+      | .whole path t => pure (path, t)
+      | .dyn l t => do
+        let some v := (← liftE (enumVariants P t)).findIdx? (·.1 == variant)
+          | throwE (unsupported "a variant its enum does not declare")
+        return .dynPayload l t v
+      | _ => throwE (unsupported "a payload of a place that is not whole")
     let vs ← liftE (enumVariants P t)
     let some v := vs.findIdx? (·.1 == variant)
       | throwE (unsupported "a variant its enum does not declare")
     pure (.payload path v vs[v]!.2)
+  | .anyPayload _ => throwE (unsupported "a trait value")
 
 partial def field (path : Path) (t : Kernel.Ty) (f : String) : LM PlaceL := do
   let (tys, i) ← match t with
@@ -1375,7 +1421,7 @@ partial def operand : Operand KTm KTy → LM (Option IOperand)
       let tmp ← liftM (temp rt)
       emit (.assign ⟨tmp, []⟩ (.struct rt.show ops))
       pure (some (.read ⟨tmp, []⟩))
-    | .payload .. => throwE (unsupported "a whole payload as a value")
+    | .payload .. | .dynPayload .. => throwE (unsupported "a whole payload as a value")
     | .erased _ => pure none
     | .dyn .. => throwE (unsupported "a value of a type parameter where a scalar is needed")
   | .const c => do pure (some (← liftE (constant c)))
@@ -1421,6 +1467,21 @@ def resultRty : Result KTm KTy → Except String RTy
     | [one] => pure one
     | _ => pure (.tuple ptrs)
 
+/-- The run-time result of a shared body that yields places declared `cs`:
+per place, a byte pointer where its declared type is generic, a typed
+pointer where it is concrete and has bytes; one bare, several in a tuple. -/
+def sharedPlacesRty (cs : List (Bool × Kernel.Ty)) : Except String RTy := do
+  let mut ptrs := []
+  for (_, t) in cs do
+    if mentionsParam t then
+      ptrs := ptrs ++ [bytePtr]
+      continue
+    let r ← rty P t
+    if r.isRuntime then ptrs := ptrs ++ [RTy.ptr r]
+  match ptrs with
+  | [one] => pure one
+  | _ => pure (.tuple ptrs)
+
 /-- The function a call target names, its type arguments, and its
 parameters, result and primitive operation at them; none for an erased
 function. -/
@@ -1429,7 +1490,7 @@ def target (f : Target KTm KTy) :
   let types ← f.types.mapM fun t => liftM (closeTy P t)
   let (g, types) ← match f.callee with
     | .fn g => pure (g, types)
-    | .member I args m => do
+    | .member I args m _ => do
       let args ← args.mapM fun t => liftM (closeTy P t)
       liftE (memberFn P I args m types)
   let some sig := runtimeSig P g | pure none
@@ -1649,6 +1710,13 @@ def noBytes : LM IOperand := do
   let p ← addressOf ⟨b, []⟩ (.int 8 false)
   byteAddress P p
 
+/-- A pointer of type `*rt` made from the byte pointer in `l`. -/
+def typedPointer (l : Nat) (rt : RTy) : LM Nat := do
+  let it ← liftM (typeOf P (.ptr rt))
+  let tmp ← liftM (temp (.ptr rt))
+  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read ⟨l, []⟩) it))
+  pure tmp
+
 /-- An argument for a parameter of the shared ABI. -/
 def sharedArg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := do
   if !mentionsParam t then return ← arg P mode t a
@@ -1807,6 +1875,69 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
     return .block (pre.toList ++ [chain])
   | _ => throwE (unsupported "the drop of a value of this generic type")
 
+/-- The arguments of a call of `sig`'s shared body at `types`: their
+records, their bounds' member tables, then the arguments by the declared
+types. Also `sig`'s result closed at `types`. -/
+def sharedFnArgs (sig : FnSig KTm KTy) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) :
+    LM (Result KTm KTy × List IArg) := do
+  let s ← liftE (bindTypes sig.typeParams types)
+  let (params, ret) := closeSig P sig s
+  let mut out := []
+  for t in types do
+    out := out ++ [.value (← liftM (record P t))]
+  for (p, t) in sig.typeParams.zip types do
+    for b in boundRefs P p do
+      out := out ++ [.value (← tableOf P (boundAt P b s) t)]
+  if params.length != as.length then
+    throwE (unsupported "a call with the wrong number of arguments")
+  -- The shared body's ABI follows the declared types: a parameter of
+  -- generic type comes by address, even where this call's argument is of a
+  -- concrete type.
+  for (((_, _, decl), (_, mode, t)), a) in (sig.params.zip params).zip as do
+    out := out ++ (← declaredArg P mode decl t a)
+  pure (ret, out)
+
+/-- One place yielded through the shared ABI, as its caller sees it: a
+typed pointer to it, a byte pointer where its type is dynamic for the
+caller, or nothing where it has no bytes. -/
+inductive Yielded where
+  | typed (l : Nat)
+  | dyn (l : Nat)
+  | erased
+
+/-- The places a shared body yielded into `r` (of `sharedPlacesRty` at
+`decl`), each as seen at its type `closed` in the caller. -/
+def yielded (r : Nat) (decl closed : List (Bool × Kernel.Ty)) : LM (List Yielded) := do
+  let mut runtime := []
+  for (_, d) in decl do
+    -- `rty` only at a concrete type: a generic one is always present.
+    let present ← if mentionsParam d then pure true else do pure (← liftE (rty P d)).isRuntime
+    runtime := runtime ++ [present]
+  let several := (runtime.filter id).length != 1
+  let mut out := []
+  let mut i := 0
+  for (((_, d), (_, t)), present) in (decl.zip closed).zip runtime do
+    if !present then
+      out := out ++ [Yielded.erased]
+      continue
+    let field : IPlace := if several then ⟨r, [.field i]⟩ else ⟨r, []⟩
+    i := i + 1
+    if !mentionsParam d then
+      let rt ← liftE (rty P t)
+      let l ← liftM (temp (.ptr rt))
+      emit (.assign ⟨l, []⟩ (.use (.read field)))
+      out := out ++ [Yielded.typed l]
+      continue
+    let b ← liftM (temp bytePtr)
+    emit (.assign ⟨b, []⟩ (.use (.read field)))
+    if ← liftM (isDyn t) then
+      out := out ++ [Yielded.dyn b]
+      continue
+    let rt ← liftE (rty P t)
+    if rt.isRuntime then out := out ++ [Yielded.typed (← typedPointer P b rt)]
+    else out := out ++ [Yielded.erased]
+  pure out
+
 /-- A call that the shared ABI carries: at dynamic type arguments, or of a
 member through a bound. Nothing for any other call. `dest` is where a
 dynamic result goes. -/
@@ -1815,7 +1946,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
   if (← getThe Fx).shared.isNone then return none
   let types ← f.types.mapM fun t => liftM (closeTy P t)
   match f.callee with
-  | .member I targs m => do
+  | .member I targs m _ => do
     let targs ← targs.mapM fun t => liftM (closeTy P t)
     let some (.param name) := targs.head? | return none
     let some table := (← liftM (sh)).tables.lookup (name, I)
@@ -1851,21 +1982,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let l ← dynSource P o
       return some (← dropDyn P l t)
     if sig.intrinsic.isSome then throwE (unsupported "a primitive operation at a type parameter")
-    let s ← liftE (bindTypes sig.typeParams types)
-    let (params, ret) := closeSig P sig s
-    let mut out := []
-    for t in types do
-      out := out ++ [.value (← liftM (record P t))]
-    for (p, t) in sig.typeParams.zip types do
-      for b in boundRefs P p do
-        out := out ++ [.value (← tableOf P (boundAt P b s) t)]
-    if params.length != as.length then
-      throwE (unsupported "a call with the wrong number of arguments")
-    -- The shared body's ABI follows the declared types: a parameter of
-    -- generic type comes by address, even where this call's argument is of
-    -- a concrete type.
-    for (((_, _, decl), (_, mode, t)), a) in (sig.params.zip params).zip as do
-      out := out ++ (← declaredArg P mode decl t a)
+    let (ret, out) ← sharedFnArgs P sig types as
     let id ← liftM (sharedCallee g)
     pure (some (← sharedResult P sig.ret ret dest out (.call id)))
 
@@ -1952,6 +2069,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
       | throwE (unsupported "the length of a place that is not whole")
     let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
     pure (some (.len path.ir w))
+  | .anyMk .. => throwE (unsupported "a trait value")
 
 /-- Write operand `o` of type `t` at `off` bytes past the address in `l`. -/
 def writePart (l : Nat) (off : IOperand) (t : Kernel.Ty) (o : Operand KTm KTy) : LM Unit := do
@@ -2005,7 +2123,7 @@ def assign (p : Place KTm KTy) (r : RVal KTm KTy) : LM Unit := do
   if let .dyn l t := dest then return ← assignDyn P l t r
   let t ← match dest with
     | .whole _ t | .split _ t | .erased t => pure t
-    | .payload .. => throwE (unsupported "writing a whole payload")
+    | .payload .. | .dynPayload .. => throwE (unsupported "writing a whole payload")
     | .dyn .. => throwE "erasure: handled above"
   let some v ← value P r t | pure ()
   match dest with
@@ -2076,11 +2194,48 @@ def hold (x : String) (p : Place KTm KTy) : LM Unit := do
       | _ => pure (.place path t)
     | .split parts t => pure (.split parts t)
     | .erased t => pure (.erased t)
-    | .payload .. => throwE (unsupported "holding a whole payload")
+    | .payload .. | .dynPayload .. => throwE (unsupported "holding a whole payload")
     | .dyn l t => pure (.dyn l t)
   setName x b
 
+/-- `hold x = f(..)` in a shared body, where `f` is called at dynamic type
+arguments: a call of its shared body, each yielded place bound by the
+pointer it comes back as. False for any other hold. -/
+def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Bool := do
+  if (← getThe Fx).shared.isNone then return false
+  let types ← f.types.mapM fun t => liftM (closeTy P t)
+  let g ← match f.callee with
+    | .member _ targs _ _ => do
+      let targs ← targs.mapM fun t => liftM (closeTy P t)
+      if targs.any mentionsParam then
+        throwE (unsupported "a trait member that returns places, through a bound")
+      return false
+    | .fn g => if types.any mentionsParam then pure g else return false
+  let some sig := runtimeSig P g
+    | throwE (unsupported "a call of a function the program does not declare")
+  let .places decl := sig.ret | throwE (unsupported "a hold of a call that yields no place")
+  let (ret, callArgs) ← sharedFnArgs P sig types as
+  let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
+  let r ← liftM (temp (← liftE (sharedPlacesRty P decl)))
+  let id ← liftM (sharedCallee g)
+  emit (.assign ⟨r, []⟩ (.call id callArgs))
+  let ys ← yielded P r decl comps
+  match ys, comps with
+  | [.typed p], [(_, t)] => setName x (.place ⟨p, [.deref]⟩ t)
+  | [.dyn l], [(_, t)] => setName x (.dyn l t)
+  | [.erased], [(_, t)] => setName x (.erased t)
+  | _, _ => do
+    let mut parts := []
+    for y in ys do
+      match y with
+      | .typed p => parts := parts ++ [some (Path.mk p [.deref])]
+      | .erased => parts := parts ++ [none]
+      | .dyn _ => throwE (unsupported "a hold of several places of a generic type, shared")
+    setName x (.split parts (.tuple (comps.map (·.2))))
+  pure true
+
 def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Unit := do
+  if ← holdShared P x f as then return
   let some (g, params, ret) ← resolve P f | throwE (unsupported "an erased accessor")
   let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
   let as ← args P params as
@@ -2110,6 +2265,8 @@ def returnPlaces (ps : List (Place KTm KTy)) : LM Unit := do
       emit (.assign ⟨tmp, []⟩ (.address path.ir))
       addrs := addrs ++ [(tmp, .ptr rt)]
     | .erased _ => pure ()
+    -- A dynamic place in a shared body: its address, as bytes.
+    | .dyn l _ => addrs := addrs ++ [(l, bytePtr)]
     | _ => throwE (unsupported "yielding a split place or a payload")
   let o ← match addrs with
     | [(one, _)] => pure (IOperand.read ⟨one, []⟩)
@@ -2119,6 +2276,9 @@ def returnPlaces (ps : List (Place KTm KTy)) : LM Unit := do
       let tmp ← liftM (temp rt)
       emit (.assign ⟨tmp, []⟩ (.struct rt.show (addrs.map fun a => .read ⟨a.1, []⟩)))
       pure (.read ⟨tmp, []⟩)
+  -- Yielded places are rooted in the arguments, never in the slots a
+  -- shared body makes on entry.
+  if let some s := (← getThe Fx).shared then emit (.slotRelease (.read ⟨s.mark, []⟩))
   emit (.ret o)
 
 /-- `return o` in a shared body: a dynamic result is copied out; the slots
@@ -2192,7 +2352,7 @@ partial def step : Stmt KTm KTy → LM Unit
         match ← place P p with
         | .whole _ t | .erased t | .split _ t => pure (Sum.inr t)
         | .dyn l t => pure (Sum.inl (l, t))
-        | .payload .. => throwE (unsupported "a case on a whole payload")
+        | .payload .. | .dynPayload .. => throwE (unsupported "a case on a whole payload")
       | .const (.bool _) => pure (Sum.inr .bool)
       | _ => throwE (unsupported "a case on a constant")
     let t ← match scrut with
@@ -2228,7 +2388,10 @@ partial def step : Stmt KTm KTy → LM Unit
         out := out ++ [(vi, locals, body)]
       emit (.case scrutinee out)
   | .casePlace _ p _ arms => do
-    let .whole path t ← place P p | throwE (unsupported "a case on a place that is not whole")
+    let (path, t) ← match ← place P p with
+      | .whole path t => pure (path, t)
+      | .dyn l t => do casePlaceDyn l t arms; return
+      | _ => throwE (unsupported "a case on a place that is not whole")
     let saved ← names
     match t with
     | .bool => do
@@ -2282,6 +2445,9 @@ partial def step : Stmt KTm KTy → LM Unit
   -- Unreachable (its proof of `False`): it runs as an abort would, which
   -- no run reaches.
   | .absurd _ => emit .abort
+  | .openAny .. => throwE (unsupported "a trait value")
+  -- a step: nothing at run time
+  | .anyHold _ _ _ _ _ rest => chain rest
 
 /-- `case o of ..` where `o` is dynamic, its address in `l`: an `if` on its
 tag per arm, each arm's names bound to its payload's places. The arms are
@@ -2291,9 +2457,7 @@ partial def caseDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Option (Li
     LM Unit := do
   let vs ← liftE (enumVariants P t)
   let ly ← liftM (layout P t)
-  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int 32 false)
-  let tag ← liftM (temp (.int 32 false))
-  emit (.assign ⟨tag, []⟩ (.use (.read ⟨tagPtr, [.deref]⟩)))
+  let tag ← dynTag l
   let saved ← names
   let mut lowered := []
   for ((v, xs, body), i) in arms.zipIdx do
@@ -2313,13 +2477,23 @@ partial def caseDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Option (Li
     let body ← nested i body
     lowered := lowered ++ [(vi, IStmt.block (pre.toList ++ [body]))]
     setNames saved
-  let some (_, last) := lowered.getLast? | throwE (unsupported "a case with no arms")
-  let mut chain := last
-  for (vi, arm) in lowered.dropLast.reverse do
-    let is ← liftM (temp .bool)
-    chain := .block [.assign ⟨is, []⟩ (.prim .eq .checked (.read ⟨tag, []⟩) (.u32 vi)),
-      .ite (.read ⟨is, []⟩) arm chain]
-  emit chain
+  tagChain tag lowered
+
+/-- `case p of ..` on a dynamic place whose address is in `l`, its arms
+reaching the payload through `p` (`core.syntax.case-place`). -/
+partial def casePlaceDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Stmt KTm KTy)) :
+    LM Unit := do
+  let vs ← liftE (enumVariants P t)
+  let tag ← dynTag l
+  let saved ← names
+  let mut lowered := []
+  for ((v, body), i) in arms.zipIdx do
+    let some vi := vs.findIdx? (·.1 == v)
+      | throwE (unsupported "a variant its enum does not declare")
+    let body ← nested i body
+    setNames saved
+    lowered := lowered ++ [(vi, body)]
+  tagChain tag lowered
 
 end
 
@@ -2426,12 +2600,15 @@ def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
         dynParams := dynParams ++ [(x, l, t)]
       else
         params := params ++ (← bindParam P x m t)
-    let .owned ret := sig.ret | throw (EraseError.of (unsupported "a generic function that returns places, shared"))
-    let (out, result) ← if mentionsParam ret then do
-        let l ← newLocal "out" bytePtr
-        params := params ++ [(l, IMode.value)]
-        pure (some (l, ret), RTy.tuple [])
-      else do pure (none, ← liftM (resultRty P sig.ret))
+    let (out, result) ← match sig.ret with
+      | .owned ret =>
+        if mentionsParam ret then do
+          let l ← newLocal "out" bytePtr
+          params := params ++ [(l, IMode.value)]
+          pure (some (l, ret), RTy.tuple [])
+        else do pure (none, ← liftM (resultRty P sig.ret))
+      -- An accessor: a pointer per place, a byte pointer where generic.
+      | .places cs => do pure (none, ← liftM (sharedPlacesRty P cs))
     let mark ← newLocal "mark" (← wordR)
     modify fun fx => { fx with shared := some { params := [], records, tables, out, mark, result } }
     entry (.assign ⟨mark, []⟩ .slotMark)
@@ -2488,13 +2665,6 @@ def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered :
 section
 variable (inst : Instance)
 
-/-- A pointer of type `*rt` made from the byte pointer in `l`. -/
-def typedPointer (l : Nat) (rt : RTy) : LM Nat := do
-  let it ← liftM (typeOf P (.ptr rt))
-  let tmp ← liftM (temp (.ptr rt))
-  emit (.assign ⟨tmp, []⟩ (.pointerCast (.read ⟨l, []⟩) it))
-  pure tmp
-
 /-- The record of the concrete type `t` (a static), as a byte pointer. -/
 def staticRecord (t : Kernel.Ty) : LM IOperand := do
   let a ← staticTable P .record t (.record 0)
@@ -2535,10 +2705,29 @@ def lowerAdapter (word : Nat) (inst : Instance) : Except EraseError Lowered := d
         | some (.erased _) => noBytes P
         | _ => throwE (unsupported "a lent tuple of a generic type, shared")
       args := args ++ [.value a]
-    let .owned ret := sig.ret | throwE (unsupported "a generic function that returns places, shared")
-    let .owned retClosed := closedRet | throwE (unsupported "a generic function that returns places, shared")
     let resultRt ← liftE (resultRty P closedRet)
     let callee ← liftM (sharedCallee inst.name)
+    if let (.places decl, .places comps) := (sig.ret, closedRet) then
+      -- An accessor: the shared body's pointers, typed at this instance's
+      -- types.
+      let r ← liftM (temp (← liftE (sharedPlacesRty P decl)))
+      emit (.assign ⟨r, []⟩ (.call callee args))
+      let mut ptrs : List Nat := []
+      for y in ← yielded P r decl comps do
+        match y with
+        | .typed p => ptrs := ptrs ++ [p]
+        | .erased => pure ()
+        | .dyn _ => throwE "erasure: an adapter's types are concrete"
+      let value ← match ptrs with
+        | [one] => pure (IOperand.read ⟨one, []⟩)
+        | _ => do
+          let tmp ← liftM (temp resultRt)
+          emit (.assign ⟨tmp, []⟩ (.struct resultRt.show (ptrs.map fun p => .read ⟨.local p, []⟩)))
+          pure (.read ⟨tmp, []⟩)
+      emit (.ret value)
+      return (params, resultRt)
+    let .owned ret := sig.ret | throwE "erasure: closing keeps a result's form"
+    let .owned retClosed := closedRet | throwE "erasure: closing keeps a result's form"
     let logicalResult ← if mentionsParam ret then do pure !(← liftE (rty P retClosed)).isRuntime
       else pure false
     let retValue ← if logicalResult then do

@@ -1,0 +1,16 @@
+{
+  "question": "Is a pair rejected when the implementation omits an open function no caller uses?",
+  "spec": [
+    "mod.spec.complete"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn used() -> u32;\n    pub fn unused() -> u32;\n}\nimpl mod m {\n    fn used() -> u32 { 1 }\n}\npub fn go() -> u32 { m::used() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`unused` is not completed by the implementation"
+  }
+}

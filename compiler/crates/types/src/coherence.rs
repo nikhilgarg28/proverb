@@ -32,6 +32,11 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Prop => ("Prop".into(), vec![]),
         Kind::Proof => ("@".into(), vec![]),
         Kind::Arrow(a, b) => ("arrow".into(), vec![a, b]),
+        Kind::FnPtr(l, r, ext) => (
+            format!("fn:{ext}"),
+            (0..i.len(l)).map(|n| i.at(l, n)).chain([r]).collect(),
+        ),
+        Kind::Lent(t, m) => (format!("lent:{m}"), vec![t]),
         Kind::Std(s, l) => (
             format!("std:{s:?}"),
             (0..i.len(l)).map(|n| i.at(l, n)).collect(),
@@ -147,7 +152,7 @@ pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actu
 /// Manifest crates use normalized type heads so an alias cannot give an
 /// implementation ownership of a foreign declaration.
 fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> Option<Diagnostic> {
-    let world = &reader.resolved.world;
+    let world = &reader.resolved().world;
     let module = world.file(imp.file).module;
     let owning_crate = world.module(module).package;
     let trait_item = world.item(trait_id);
@@ -184,7 +189,7 @@ fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> 
             trait_item.name
         ),
     };
-    let node = reader.tree(imp.file).node(imp.node);
+    let node = reader.node(imp.file, imp.node);
     let span = node
         .child(proverb_syntax::Kind::Impl)
         .unwrap_or(node)
@@ -212,7 +217,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let Some((Def::Item(trait_id), name)) = &imp.interface else {
             continue;
         };
-        let node = reader.tree(imp.file).node(imp.node);
+        let node = reader.node(imp.file, imp.node);
         if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_))
             && !node.children().any(|c| {
                 c.kind() == proverb_syntax::Kind::Ident && c.text(reader.text(imp.file)) == "derive"
@@ -249,7 +254,9 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             continue;
         };
         let group = groups.entry(*trait_id).or_default();
+        // a done implementation's overlaps are with done ones, found then
         let candidates: Vec<usize> = match &parts[0] {
+            _ if sigs.done(imp.file) => Vec::new(),
             Pattern::Node(root, _) => group
                 .roots
                 .get(root)
@@ -266,8 +273,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .find(|(_, ps)| overlap(ps, &parts))
         {
             let old = &sigs.impls[*old];
-            let node = reader.tree(imp.file).node(imp.node);
-            let old_node = reader.tree(old.file).node(old.node);
+            let node = reader.node(imp.file, imp.node);
+            let old_node = reader.node(old.file, old.node);
             // The impl token alone keeps labels short, even with large bodies.
             let span = node
                 .children()
@@ -288,7 +295,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             d = if old.file == imp.file {
                 d.also(old_span, "the earlier implementation")
             } else {
-                let file = reader.resolved.world.file(old.file);
+                let file = reader.resolved().world.file(old.file);
                 d.related(
                     &Source::new(&file.path, &file.text),
                     old_span,

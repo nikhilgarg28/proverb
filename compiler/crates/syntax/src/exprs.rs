@@ -1248,10 +1248,17 @@ impl P<'_> {
     /// `generic_args` takes without error passes, so the scan only spares
     /// tries that would fail.
     ///
-    /// The scan from a `<` inside the one scanned decides that `<` too,
-    /// since it sees the same tokens from the same state; each is recorded,
-    /// so no token outside a group is scanned twice and the parse stays
-    /// linear however the `<` are arranged.
+    /// The scan from a `<` inside the one scanned is recorded for that
+    /// `<` too, so no token outside a group is scanned twice and the parse
+    /// stays linear however the `<` are arranged. The record is not always
+    /// what a scan from that `<` would find, because the outer scan may be
+    /// between a closure type's bars: in `|y: b<c + d>(e)` it accepts the
+    /// inner `<`, which a fresh scan rejects at `+`. A recorded success
+    /// costs one failed try. A recorded failure is still right: the outer
+    /// scan fails inside the inner list only at a bar after a token that
+    /// ends a type, outside the bars it counts, and such a bar makes the
+    /// inner list invalid too. So the recorded successes cover every list
+    /// `generic_args` takes.
     fn scan_generic_args(
         toks: &[Tok],
         tables: &mut crate::parser::GenericTables,
@@ -1263,6 +1270,8 @@ impl P<'_> {
         // follow a type can come next; after `|`, which opens or closes the
         // parameters of a closure type, either may come
         let mut ended = Some(false);
+        // how many closure-type bars are open
+        let mut bars = 0usize;
         let mut i = start;
         while let Some(t) = toks.get(i) {
             let ok = match t.kind {
@@ -1301,9 +1310,43 @@ impl P<'_> {
                     ended = Some(false);
                     ok
                 }
+                // a bar right after a type, with no bars open, begins no
+                // type: `a < b | c`
+                Pipe if bars == 0 && ended == Some(true) => false,
                 Pipe => {
+                    // a bar after something that ended, or right after
+                    // another bar, closes; otherwise it opens
+                    if ended != Some(false) && bars > 0 {
+                        bars -= 1;
+                    } else {
+                        bars += 1;
+                    }
                     ended = None;
                     true
+                }
+                // between a closure type's bars an entry may be bounds,
+                // `S: A + ?B`, and a bound's trait may fix an associated
+                // type, `A<N = U>` (`syntax.any.type`)
+                Plus | Eq if bars > 0 => {
+                    let ok = ended != Some(false);
+                    ended = Some(false);
+                    ok
+                }
+                // `!A` is a bound there; any other `!` is the type `!`
+                Bang if bars > 0
+                    && matches!(
+                        toks.get(i + 1).map(|t| t.kind),
+                        Some(Ident | SelfUpper | ColonColon)
+                    ) =>
+                {
+                    let ok = ended != Some(true);
+                    ended = Some(false);
+                    ok
+                }
+                Question if bars > 0 => {
+                    let ok = ended != Some(true);
+                    ended = Some(false);
+                    ok
                 }
                 Ident | SelfUpper | SelfLower | Int | Float | Str | Char | True | False | Bang => {
                     let ok = ended != Some(true);

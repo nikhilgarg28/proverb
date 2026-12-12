@@ -26,9 +26,11 @@ struct Declaration<'s> {
     self_ty: Option<Ty>,
 }
 
+/// The parameters of each declaration in a file the passes over every
+/// declaration have not been through (`Sigs::done`).
 fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<Declaration<'s>> {
     let mut declarations = Vec::new();
-    for adt in sigs.adts.values() {
+    for adt in sigs.adts.values().filter(|a| !sigs.done(a.file)) {
         declarations.push(Declaration {
             file: adt.file,
             generics: adt.generics.clone(),
@@ -38,7 +40,7 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
             self_ty: None,
         });
     }
-    for tr in sigs.traits.values() {
+    for tr in sigs.traits.values().filter(|t| !sigs.done(t.file)) {
         let mut generics = vec![self_generic()];
         generics.extend(tr.generics.iter().cloned());
         declarations.push(Declaration {
@@ -50,10 +52,9 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
             self_ty: Some(self_param),
         });
     }
-    for f in &sigs.fns {
+    for f in sigs.fns.iter().filter(|f| !sigs.done(f.file)) {
         let declared = reader
-            .tree(f.file)
-            .node(f.node)
+            .node(f.file, f.node)
             .child(K::Generics)
             .map_or(0, |g| {
                 g.children().filter(|p| p.child(K::Ident).is_some()).count()
@@ -104,12 +105,14 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             diags: &mut scratch,
             aliases,
             expanding: Vec::new(),
+            binders: Vec::new(),
+            extra_bounds: &[],
             trait_context: None,
             short_queries: vec![],
             filled: None,
             equalities: Vec::new(),
         }
-        .ty(reader.tree(file).node(node));
+        .ty(reader.node(file, node));
         defaults.insert((file, decl), ty);
     }
 }
@@ -191,7 +194,7 @@ fn default_error(
                 RequirementFailure::Copy(_) => "Copy".to_string(),
                 RequirementFailure::Discard(_) => "Discard".to_string(),
                 RequirementFailure::Bound(i) => {
-                    let name = &reader.resolved.world.item(goals[i].interface).name;
+                    let name = &reader.resolved().world.item(goals[i].interface).name;
                     bound_text(reader, d.file, p, goals[i].interface).unwrap_or(name.clone())
                 }
                 RequirementFailure::TypeArgument(_) => {
@@ -229,8 +232,11 @@ fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
             types.list(l).iter().any(|&t| mentions(types, t, i))
         }
-        Kind::Array(e, _) | Kind::Slice(e) => mentions(types, e, i),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => mentions(types, e, i),
         Kind::Arrow(a, b) => mentions(types, a, i) || mentions(types, b, i),
+        Kind::FnPtr(l, r, _) => {
+            types.list(l).iter().any(|&t| mentions(types, t, i)) || mentions(types, r, i)
+        }
         _ => false,
     }
 }

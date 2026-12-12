@@ -10,6 +10,7 @@ pub mod configuration;
 pub mod diag;
 mod exprs;
 pub mod hash;
+pub mod identity;
 mod items;
 pub mod kind;
 pub mod lex;
@@ -30,6 +31,10 @@ pub struct Parsed {
     pub diags: Vec<Diagnostic>,
     /// where each comment is
     pub comments: Vec<Span>,
+    /// The identity ordinals of the declarations, counted before `cfg`
+    /// selection (`identity::ordinals`), once a selection has been made.
+    /// Without one, the tree is as parsed and is counted itself.
+    pub ordinals: Option<Vec<(u32, u32)>>,
 }
 
 impl Parsed {
@@ -110,6 +115,7 @@ impl Parsed {
             tree: Tree { elems },
             diags: vec![],
             comments,
+            ordinals: None,
         })
     }
 }
@@ -135,6 +141,7 @@ fn parse_file(text: &str, explicit_modules: bool) -> Parsed {
         tree,
         diags,
         comments: lexed.comments,
+        ordinals: None,
     }
 }
 

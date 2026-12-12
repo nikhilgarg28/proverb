@@ -461,6 +461,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -572,6 +581,7 @@ dependencies = [
  "blake3",
  "num-bigint",
  "num-traits",
+ "proverb-store",
  "proverb-target",
  "serde",
  "serde_json",
@@ -600,6 +610,7 @@ dependencies = [
  "proverb-eval",
  "proverb-package",
  "proverb-resolve",
+ "proverb-store",
  "proverb-syntax",
  "proverb-sysroot",
  "proverb-target",
@@ -622,10 +633,12 @@ dependencies = [
  "num-traits",
  "proverb-core",
  "proverb-resolve",
+ "proverb-store",
  "proverb-syntax",
  "proverb-target",
  "proverb-typed",
  "proverb-types",
+ "rmp-serde",
  "serde",
  "serde_json",
 ]
@@ -636,6 +649,7 @@ version = "0.0.0"
 dependencies = [
  "proverb-codegen",
  "proverb-core",
+ "proverb-store",
  "proverb-target",
  "serde",
  "serde_json",
@@ -677,6 +691,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-store"
+version = "0.0.0"
+dependencies = [
+ "memmap2",
+]
+
+[[package]]
 name = "proverb-syntax"
 version = "0.0.0"
 dependencies = [
@@ -689,12 +710,15 @@ name = "proverb-sysroot"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "postcard",
  "proverb-core",
  "proverb-elab",
  "proverb-resolve",
+ "proverb-store",
+ "proverb-target",
  "proverb-types",
- "rmp-serde",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1035,6 +1059,7 @@ dependencies = [
  "proverb-eval",
  "proverb-resolve",
  "proverb-std",
+ "proverb-store",
  "proverb-syntax",
  "proverb-target",
  "proverb-testkit",

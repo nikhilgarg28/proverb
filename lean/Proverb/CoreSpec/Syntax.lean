@@ -61,7 +61,56 @@ inductive CTy (Tm LT : Type) where
   | never
   | param (name : String)
   | logical (ty : LT)
+  /-- `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`). One
+  type binder per entry of `binders`: its bound set, each bound a trait and
+  its arguments after the receiver, in trait declaration order, and whether
+  it is `?Discard`. One logical binder per entry of `logicals`. Binders have
+  no names: `body` writes type binder `i` of the trait value type `d` levels
+  out as `.param (anyBinder d i)`, and logical binder `j` as the logical
+  variable `anyLogical d j` (`d = 0` for the innermost). -/
+  | any (binders : List (List (String × List (CTy Tm LT)) × Bool)) (logicals : List LT)
+      (body : CTy Tm LT)
   deriving Inhabited
+
+/-- The name by which a trait value type's body writes its type binder `i`,
+`d` trait value types out (`core.any.type`). No source name has this form. -/
+def anyBinder (d i : Nat) : String := s!"%any{d}.{i}"
+
+/-- The name of a trait value type's logical binder `j`, `d` trait value
+types out. -/
+def anyLogical (d j : Nat) : String := s!"%anyl{d}.{j}"
+
+/-- How many trait value types out the type binder a name writes is bound;
+none for any other name. -/
+def anyBinderDepth? (x : String) : Option Nat :=
+  if x.startsWith "%anyl" || !x.startsWith "%any" then none
+  else match ((x.drop 4).toString.splitOn ".") with
+    | [d, i] => if i.toNat?.isSome then d.toNat? else none
+    | _ => none
+
+/-- The name of type binder `i` of the trait value type `d` levels out, as
+seen from one level further in: `anyBinder (d + 1) i`; any other name
+unchanged. -/
+def anyBinderIn (x : String) : String :=
+  if x.startsWith "%anyl" || !x.startsWith "%any" then x
+  else match ((x.drop 4).toString.splitOn ".") with
+    | [d, i] => match d.toNat?, i.toNat? with
+      | some d, some i => anyBinder (d + 1) i
+      | _, _ => x
+    | _ => x
+
+/-- The name of type binder `i` of the trait value type `d` levels out, as
+seen from one level further out: `anyBinder d i` for `anyBinder (d + 1) i`,
+none for a binder of the innermost level (`d = 0`), and any other name
+unchanged. -/
+def anyBinderOut (x : String) : Option String :=
+  if x.startsWith "%anyl" || !x.startsWith "%any" then some x
+  else match ((x.drop 4).toString.splitOn ".") with
+    | [d, i] => match d.toNat?, i.toNat? with
+      | some (d + 1), some i => some (anyBinder d i)
+      | some 0, some _ => none
+      | _, _ => some x
+    | _ => some x
 
 /-- A constant operand (`core.syntax.places`, `core.check.literal`). An
 integer constant carries its mathematical value and its resolved type. -/
@@ -91,6 +140,8 @@ inductive Place (Tm LT : Type) where
   | range (p : Place Tm LT) (lo hi : Operand Tm LT) (proof : Tm)
   /-- `p@V`, the payload of variant `V`. -/
   | payload (p : Place Tm LT) (variant : String)
+  /-- `p@any`, the payload of an open trait value place (`core.any.open`). -/
+  | anyPayload (p : Place Tm LT)
 /-- `o ::= copy p | move p | c | fn g<T..; t..>`. -/
 inductive Operand (Tm LT : Type) where
   | copy (p : Place Tm LT)
@@ -121,10 +172,11 @@ inductive LArg (Tm LT : Type) where
 /-- What a call names before its own generic arguments: a declared
 function, a primitive operation (which has a signature in `D` like a
 function, `core.check.prim`), or a member of a trait for a full trait
-application, receiver first (`core.check.trait`). -/
+application, receiver first, with the trait's logical indices
+(`core.check.trait`). -/
 inductive Callee (Tm LT : Type) where
   | fn (g : String)
-  | member (trait : String) (args : List (CTy Tm LT)) (m : String)
+  | member (trait : String) (args : List (CTy Tm LT)) (m : String) (indices : List Tm := [])
 
 /-- `f ::= g<T..; t..> | I::m<T..; t..>`. -/
 structure Target (Tm LT : Type) where
@@ -152,6 +204,9 @@ inductive RVal (Tm LT : Type) where
   | repeated (o : Operand Tm LT) (n : Nat)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
+  /-- `Any<|..| T>[C..; t..](o)`: a trait value of type `ty` with its type
+  witnesses `C..` and logical witnesses `t..` (`core.any.construct`). -/
+  | anyMk (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm) (o : Operand Tm LT)
 
 /-- `s` of `core.syntax.statements`. -/
 inductive Stmt (Tm LT : Type) where
@@ -169,8 +224,21 @@ inductive Stmt (Tm LT : Type) where
   | unpack (p : Place Tm LT) (rest : Stmt Tm LT)
   /-- `destruct p; s` -/
   | destruct (p : Place Tm LT) (rest : Stmt Tm LT)
-  /-- `pack p using (t..); s` -/
+  /-- `pack p using (t..); s`; with no proofs it also closes an open trait
+  value place (`core.any.close`). -/
   | pack (p : Place Tm LT) (proofs : List Tm) (rest : Stmt Tm LT)
+  /-- `x := Any<|..| T>[C..; t..](k); s`, the step that constructs a logical
+  trait value from the permission or logical trait value `k` of `L`
+  (`core.any.construct`, `core.any.held`). -/
+  | anyHold (x : String) (ty : CTy Tm LT) (witnesses : List (CTy Tm LT)) (logical : List Tm)
+      (k : String) (rest : Stmt Tm LT)
+  /-- `open p as <S.., a..> { s }` (`core.any.open`): `types` names the type
+  binders and `logicals` the logical binders, in order. Like an arm of
+  `case`, the body has no continuation. `ty` is the type of `p`, written
+  out as `var` writes a local's: the checker compares it with the place's
+  type, and a function's declarations are built with the bounds of every
+  name its opens bind before its body is checked (`Decls`). -/
+  | openAny (p : Place Tm LT) (ty : CTy Tm LT) (types logicals : List String) (body : Stmt Tm LT)
   /-- `case o of { V(x..) => s | V => s | .. }`, by value on an enum tag or
   a bool. The fact that the scrutinee is `V` is bound to `h` in each arm. An
   arm with a binder list (`some xs`, even `V()`) moves `o`; `V =>` (`none`)
@@ -227,11 +295,13 @@ structure NeedsParam (LT : Type) where
   perm : Bool := false
   after : Option LT := none
 
-/-- A bound `I<U..>`: a trait and its arguments after the receiver, which
-may name the bounded parameter and the others in scope (`core.check.trait`). -/
+/-- A bound `I<U..; t..>`: a trait, its arguments after the receiver and
+its logical indices, which may name the bounded parameter and the others in
+scope (`core.check.trait`). -/
 structure Bound (Tm LT : Type) where
   trait : String
   args : List (CTy Tm LT) := []
+  indices : List Tm := []
   deriving Inhabited
 
 instance {Tm LT : Type} : Coe String (Bound Tm LT) := ⟨fun trait => { trait }⟩
@@ -339,6 +409,9 @@ structure FnSig (Tm LT : Type) where
   /-- The primitive operation the function is, which has no body
   (`core.check.prim`). -/
   intrinsic : Option Intrinsic := none
+  /-- The type, const and logical parameters bounded `Closed`, and the
+  logical results declared `Closed` (`core.any.witness`). -/
+  closed : List String := []
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x

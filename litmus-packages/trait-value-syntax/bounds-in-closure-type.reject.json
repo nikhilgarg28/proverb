@@ -1,0 +1,16 @@
+{
+  "question": "Is a closure's type rejected when an entry has two bounds?",
+  "spec": [
+    "syntax.any.type",
+    "syntax.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntrait Send {}\nstruct Wrap<T> { t: T }\n\nfn f(w: &Wrap<|x: Show + Send| -> u32>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a closure's parameter has one type"
+  }
+}
