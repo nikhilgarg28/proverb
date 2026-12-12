@@ -1,0 +1,16 @@
+{
+  "question": "Must a borrowing value be dropped while its lifetime is alive?",
+  "spec": [
+    "values.drop.call"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\nstruct Cursor<k: Lifetime> { at: Ref<k, u32> }\nimpl<k: Lifetime> Drop for Cursor<k> {\n    type Needs = Alive(k);\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\nfn end<k: Lifetime>() needs(Alive(k)) { .. }\npub fn late<k: Lifetime>(c: Cursor<k>) needs(Alive(k)) { end<k>(); }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is dropped here and its `drop` needs `&Alive(k)`"
+  }
+}

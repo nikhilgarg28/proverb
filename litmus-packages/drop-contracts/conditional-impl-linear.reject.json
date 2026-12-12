@@ -1,0 +1,19 @@
+{
+  "question": "Is an instance of a generic type linear where its conditional Drop does not apply?",
+  "spec": [
+    "values.drop.param"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\nstruct Ticket { id: u32 }\nstruct Shelf<T: ?Discard> { item: T }\nimpl<T: ?Discard + Drop<Gives = ()>> Drop for Shelf<T> {\n    type Needs = T::Needs;\n    type NeedsMut = T::NeedsMut;\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\npub fn lose(s: Shelf<Ticket>) {}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The parser does not yet accept an associated-type equality in a bound; this source does not parse yet."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cannot be discarded"
+  }
+}

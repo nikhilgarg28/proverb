@@ -1,0 +1,19 @@
+{
+  "question": "May a Drop implementation constrain a parameter's Needs to a permission?",
+  "spec": [
+    "values.drop.param"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "struct Logged<T: ?Discard> { item: T }\nimpl<T: ?Discard + Drop<Needs = Globals, NeedsMut = (), Gives = ()>> Drop for Logged<T> {\n    type Needs = Globals;\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The parser does not yet accept an associated-type equality in a bound; this source does not parse yet."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "may constrain `Needs` only to `()`"
+  }
+}

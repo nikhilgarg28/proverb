@@ -1,0 +1,15 @@
+{
+  "question": "Does a Discard type with no implementation satisfy the bound Drop?",
+  "spec": [
+    "values.drop.discard"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn discard<T: ?Discard + Drop<Gives = ()>>(x: T) needs(&T::Needs, &mut T::NeedsMut) {}\npub fn client() { discard(5u32); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The parser does not yet accept an associated-type equality in a bound; this source does not parse yet."
+  }
+}

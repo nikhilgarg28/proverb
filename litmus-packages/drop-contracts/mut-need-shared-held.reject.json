@@ -1,0 +1,16 @@
+{
+  "question": "Is a shared borrow enough where a drop borrows mutably?",
+  "spec": [
+    "values.drop.call"
+  ],
+  "rfc": "0049",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::perm::Fungible;\n#[derive(Logical)]\nstruct Journal;\nimpl Fungible for Journal { logic fn same(a: &Self, b: &Self) -> @(snap(a) === snap(b)) { _ } }\nstruct Entry { n: u32 }\nimpl Drop for Entry {\n    type Needs = ();\n    type NeedsMut = Journal;\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\npub fn note(e: Entry) needs(&Journal) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is dropped here and its `drop` needs `&mut Journal`"
+  }
+}
