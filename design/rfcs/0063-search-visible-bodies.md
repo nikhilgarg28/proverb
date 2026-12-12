@@ -270,11 +270,12 @@ examples are the ones above and the changed ones below.
 
 One. `litmus-packages/logical-unfolding/equation-no-effect.reject.json`
 (RFC 0008) asked whether obtaining an unused equation leaves the call
-opaque, and expected yes. Its body is exactly a stated opening before a
-hole, `let h = prove!(p(n) === unfold!(p(n))); _`, which this RFC makes
-open `p(n)`. It becomes
-`litmus-packages/logical-unfolding/equation-opens-application.accept.json`,
-with the same source.
+opaque, and expected yes. Its body was exactly a stated opening before
+a hole, `let h = prove!(p(n) === unfold!(p(n))); _`, which this RFC
+makes open `p(n)`. Its source now obtains the equation in an inner
+block, so the equation is out of scope at the hole and the call stays
+closed, which is the point it still tests. The original source is now
+`litmus-packages/logical-unfolding/equation-opens-application.accept.json`.
 
 The other decided examples that leave a helper closed in its own module
 (`litmus/unfold-term/no-silent-open.reject.prvb`,

@@ -1,0 +1,16 @@
+{
+  "question": "Does an equation obtained in an inner block, and so out of scope at the hole, leave the call opaque?",
+  "spec": [
+    "logic.unfold.scope"
+  ],
+  "rfc": "0008",
+  "entry": "app",
+  "files": {
+    "app/proverb.toml": "[package]\nname = \"app\"\n",
+    "app/main.prvb": "logic fn p(n: Nat) -> Prop { n === n }\nlogic fn law(n: Nat) -> @(p(n)) { { let h = prove!(p(n) === unfold!(p(n))); } _ }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "opaque call"
+  }
+}

@@ -46,4 +46,5 @@ scope opens that one application for the hole's search, one layer
 should be fixed by the trait, as `async` is in Rust; the answer given:
 no, an impl member's `open` adds facts only where that impl is known,
 and changes no signature. RFC 0063 revised; the decided example
-`equation-no-effect.reject` becomes `equation-opens-application.accept`.
+`equation-no-effect.reject` gets its equation in an inner block; its old
+source is `equation-opens-application.accept`.
