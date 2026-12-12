@@ -186,6 +186,18 @@ struct Admitted {
 
 /// Hash-consed terms and normalization caches live for one checked logical
 /// environment. A changed body does not mutate a previously admitted name.
+/// Which named definitions reduction unfolds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+enum Delta {
+    /// Every transparent one: the kernel's own checking.
+    #[default]
+    All,
+    /// Every transparent one but the sealed: proof search.
+    Unsealed,
+    /// None: source comparison.
+    None,
+}
+
 #[derive(Default)]
 struct Kernel {
     store: Store,
@@ -215,13 +227,19 @@ struct Kernel {
     // Successful inference only, under the full binder telescope and reduction
     // mode. Definition environments extend immutably; admitted names never change.
     contexts: HashMap<(ContextId, Id, Option<Id>), ContextId>,
-    inferred: HashMap<(ContextId, Id, bool), Id>,
+    inferred: HashMap<(ContextId, Id, Delta), Id>,
     normalized: HashMap<(ContextId, Id), Id>,
     // Source comparison computes primitives/beta/let while preserving the
     // compact names of sealed declarations. It must not reuse delta-reduction
     // entries from ordinary kernel checking (or populate that cache).
     comparison_normalized: HashMap<(ContextId, Id), Id>,
-    preserve_definitions: bool,
+    /// Proof search's comparisons, which unfold no sealed definition
+    /// ([`CheckedLogicEnv::seal`]).
+    sealed_normalized: HashMap<(ContextId, Id), Id>,
+    delta: Delta,
+    /// The definitions proof search does not unfold: a source logic fn's
+    /// body is opened only by `unfold!` (`logic.unfold`).
+    sealed: std::collections::HashSet<String>,
     /// `Nat.div` and `Nat.mod` of numerals are unfolded rather than
     /// computed natively: only in tests that compare the two.
     unfold_quotients: bool,
@@ -271,6 +289,7 @@ impl Kernel {
         self.normalized.retain(|(_, t), u| ok(t) && ok(u));
         self.comparison_normalized
             .retain(|(_, t), u| ok(t) && ok(u));
+        self.sealed_normalized.retain(|(_, t), u| ok(t) && ok(u));
         self.shifted.retain(|(t, ..), u| ok(t) && ok(u));
         self.substituted
             .retain(|(t, v, _), u| ok(t) && ok(v) && ok(u));
@@ -756,10 +775,10 @@ impl Kernel {
             ContextId::default()
         };
         let key = (scope, e);
-        let cache = if self.preserve_definitions {
-            &self.comparison_normalized
-        } else {
-            &self.normalized
+        let cache = match self.delta {
+            Delta::All => &self.normalized,
+            Delta::Unsealed => &self.sealed_normalized,
+            Delta::None => &self.comparison_normalized,
         };
         if let Some(&v) = cache.get(&key) {
             return Ok(v);
@@ -777,7 +796,14 @@ impl Kernel {
                     self.read_in(&n)?;
                     self.definitions
                         .get(n.as_str())
-                        .filter(|d| !d.opaque && !self.preserve_definitions)
+                        .filter(|d| {
+                            !d.opaque
+                                && match self.delta {
+                                    Delta::All => true,
+                                    Delta::Unsealed => !self.sealed.contains(n.as_str()),
+                                    Delta::None => false,
+                                }
+                        })
                         .map(|d| d.value)
                 }
                 Node::App(..) if !self.unfold_quotients => {
@@ -794,10 +820,10 @@ impl Kernel {
                 _ => break,
             }
         }
-        let cache = if self.preserve_definitions {
-            &mut self.comparison_normalized
-        } else {
-            &mut self.normalized
+        let cache = match self.delta {
+            Delta::All => &mut self.normalized,
+            Delta::Unsealed => &mut self.sealed_normalized,
+            Delta::None => &mut self.comparison_normalized,
         };
         cache.insert(key, value);
         Ok(value)
@@ -1182,7 +1208,7 @@ impl Kernel {
         Ok(ty)
     }
     fn infer(&mut self, context: &mut Context, e: Id) -> Result<Id> {
-        let key = (context.id(), e, self.preserve_definitions);
+        let key = (context.id(), e, self.delta);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
         }
@@ -1572,6 +1598,18 @@ impl CheckedProof {
     }
 }
 impl CheckedLogicEnv {
+    /// Mark definitions as sealed: while [`Self::sealing`] is on,
+    /// reduction does not unfold them (proof search, `logic.unfold`).
+    /// Admission and checking are unchanged.
+    pub fn seal(&mut self, names: impl IntoIterator<Item = String>) {
+        self.kernel.sealed.extend(names);
+    }
+    /// Turn sealing on or off; the previous setting.
+    pub fn sealing(&mut self, on: bool) -> bool {
+        let old = self.kernel.delta == Delta::Unsealed;
+        self.kernel.delta = if on { Delta::Unsealed } else { Delta::All };
+        old
+    }
     /// Before working in the store now in place: what the kernel's
     /// tables, caches and the kept telescope hold that it does not share
     /// with the store they were filled under is forgotten
@@ -1705,7 +1743,9 @@ impl CheckedLogicEnv {
                 inferred: k.inferred.clone(),
                 normalized: k.normalized.clone(),
                 comparison_normalized: k.comparison_normalized.clone(),
-                preserve_definitions: k.preserve_definitions,
+                sealed_normalized: k.sealed_normalized.clone(),
+                delta: k.delta,
+                sealed: k.sealed.clone(),
                 unfold_quotients: k.unfold_quotients,
                 shifted: k.shifted.clone(),
                 substituted: k.substituted.clone(),
@@ -1824,9 +1864,9 @@ impl CheckedLogicEnv {
         let mut context = self.checked_context(domains)?;
         let term = self.kernel.input(term)?;
         self.kernel.infer(&mut context, term)?;
-        let old = std::mem::replace(&mut self.kernel.preserve_definitions, true);
+        let old = std::mem::replace(&mut self.kernel.delta, Delta::None);
         let result = go(&mut self.kernel, &mut context, term);
-        self.kernel.preserve_definitions = old;
+        self.kernel.delta = old;
         result.map(|result| self.kernel.output(result))
     }
     /// The type of an open term under a checked telescope, as the kernel
@@ -2058,9 +2098,10 @@ impl CheckedLogicEnv {
         self.in_telescope(&[], |k, c| whnf_opaque(k, c, term))
     }
 
-    /// `term`, an application of the definition `name`, with `name`
-    /// unfolded once and the head then reduced as
-    /// [`Self::whnf_opaque_here`] does.
+    /// `term`, the definition `name` applied, with `name` unfolded once
+    /// and the head then reduced by beta, let, iota and primitive steps,
+    /// unfolding no other definition, under the kept telescope: how proof
+    /// search reads a logic fn's opened form (`logic.unfold`).
     pub fn whnf_unfolding_here(&mut self, term: &Term, name: &str) -> Result<Term> {
         self.own();
         self.in_telescope(&[], |k, c| {
@@ -2234,9 +2275,9 @@ fn with_head(term: &Term, name: &str, value: Term) -> Result<Term> {
 fn whnf_opaque(k: &mut Kernel, context: &mut Context, term: &Term) -> Result<Term> {
     let term = k.input(term)?;
     k.infer(context, term)?;
-    let old = std::mem::replace(&mut k.preserve_definitions, true);
+    let old = std::mem::replace(&mut k.delta, Delta::None);
     let result = k.whnf(context, term);
-    k.preserve_definitions = old;
+    k.delta = old;
     result.map(|term| k.output(term))
 }
 

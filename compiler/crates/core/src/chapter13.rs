@@ -1229,6 +1229,11 @@ pub struct Program {
     pub bodies: LayeredVec<(String, Stmt)>,
     #[serde(default)]
     pub statics: LayeredVec<StaticDecl>,
+    /// The definitions that are source logic fns' bodies closed to proof
+    /// search (`logic.search.bodies`): elaboration's search does not unfold
+    /// them. The checker does not read it.
+    #[serde(default, skip_serializing_if = "LayeredVec::is_empty")]
+    pub sealed: LayeredVec<String>,
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
@@ -1326,6 +1331,7 @@ impl Program {
         self.erased_fns.freeze();
         self.bodies.freeze();
         self.statics.freeze();
+        self.sealed.freeze();
     }
 
     pub fn linked_after(mut self, library: &Program) -> Program {
@@ -1357,6 +1363,7 @@ impl Program {
             erased_fns: self.erased_fns.after(&prelude.erased_fns),
             bodies: self.bodies.after(&prelude.bodies),
             statics: self.statics.after(&prelude.statics),
+            sealed: self.sealed.after(&prelude.sealed),
         }
     }
 }

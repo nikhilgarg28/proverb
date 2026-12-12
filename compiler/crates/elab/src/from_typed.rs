@@ -816,6 +816,17 @@ pub struct LogicDef {
     /// Declared with its body elided: a language item, `value` the
     /// prelude definition it names (`logic_lang_item`). Nothing to open.
     pub elided: bool,
+    /// A lemma: its value is a proof, never opened.
+    pub lemma: bool,
+}
+
+impl LogicDef {
+    /// Whether the fn has the opened form `f.open` and its equation
+    /// `f.unfold` (`logic.unfold`): a fn with a body that is not a proof
+    /// and has no measure (one with a measure opens to `f.body`).
+    pub fn opens(&self) -> bool {
+        self.fuel.is_none() && !self.elided && !self.lemma
+    }
 }
 
 /// A form of the source this stage does not elaborate yet.
@@ -1669,8 +1680,9 @@ fn elaborate_program_over(
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     if !pending.is_empty() || !sigs.is_empty() {
-        fill_definitions(st, &mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
+        fill_definitions(st, &mut p, pending, sigs, true, base, env)?;
     }
+    seal_and_open(&mut p, env)?;
     p.definitions = in_dependency_order(mem::take(p.definitions.make_mut())).into();
     // In the order the trait declares them.
     for d in decls {
@@ -1770,8 +1782,9 @@ pub(crate) fn fill_definitions(
     sigs: Vec<PendingSig>,
     strict: bool,
     base: &c::Program,
-    pow: Option<&str>,
+    env: &Env,
 ) -> R<Vec<(String, Unsupported)>> {
+    let pow = env.pow_fn.as_deref();
     let mut failed: Vec<(String, Unsupported)> = vec![];
     let mut search = c::Program {
         definitions: vec![].into(),
@@ -1790,6 +1803,10 @@ pub(crate) fn fill_definitions(
         .iter()
         .map(|d| d.name.clone())
         .chain(pending.iter().map(|d| d.name.clone()))
+        .flat_map(|n| {
+            let open = opens(env, &n).then(|| opening::open_name(&n));
+            std::iter::once(n).chain(open)
+        })
         .collect();
     let mut ready: Vec<proverb_core::proof_kernel::Definition> =
         mem::take(p.definitions.make_mut());
@@ -1822,10 +1839,15 @@ pub(crate) fn fill_definitions(
                 ));
                 continue;
             }
+            seal(&k, env, &d.name);
             if k.admit_definition(st, d.clone()).is_err() {
                 failed.push((d.name.clone(), not_admitted()));
+                p.definitions.push(d);
+                continue;
             }
+            let opened = opening_of(env, &d)?;
             p.definitions.push(d);
+            admit_opening(st, &k, p, &mut failed, opened);
             continue;
         }
         let i = pending
@@ -1897,6 +1919,10 @@ pub(crate) fn fill_definitions(
             }
             let mut admitted = true;
             for d in defs {
+                // `f` and its fuel recursion; `f.body` is the opened form
+                if d.name != fuel::body_name(&name) {
+                    seal(&k, env, &d.name);
+                }
                 if admitted && k.admit_definition(st, d.clone()).is_err() {
                     failed.push((name.clone(), not_admitted()));
                     admitted = false;
@@ -1970,10 +1996,15 @@ pub(crate) fn fill_definitions(
             name,
             opaque_body: false,
         };
+        seal(&k, env, &d.name);
         if k.admit_definition(st, d.clone()).is_err() {
             failed.push((d.name.clone(), not_admitted()));
+            p.definitions.push(d);
+            continue;
         }
+        let opened = opening_of(env, &d)?;
         p.definitions.push(d);
+        admit_opening(st, &k, p, &mut failed, opened);
     }
     // Then the contracts, with every definition admitted.
     for PendingSig { name, file, holes } in sigs {
@@ -2250,21 +2281,98 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
-    match fill_definitions(
-        st,
-        &mut p,
-        pending,
-        sigs,
-        false,
-        c::prelude(),
-        env.pow_fn.as_deref(),
-    ) {
+    match fill_definitions(st, &mut p, pending, sigs, false, c::prelude(), env) {
         Ok(failed) => failed
             .into_iter()
             .map(|(n, e)| (n, e.to_string()))
             .collect(),
         Err(_) => vec![],
     }
+}
+
+/// Whether `name` is a logic fn with an opened form (`LogicDef::opens`).
+fn opens(env: &Env, name: &str) -> bool {
+    env.logic_fns.get(name).is_some_and(LogicDef::opens)
+}
+
+/// Whether proof search leaves the definition `name` folded: a logic fn
+/// or a fuel recursion of one (`logic.unfold`). The power Core states
+/// facts with (`Lang.pow`) is the core's own vocabulary, which the search
+/// computes at numerals as the checker does.
+fn sealed(env: &Env, name: &str) -> bool {
+    let f = name.strip_suffix(".fuel").unwrap_or(name);
+    env.logic_fns.contains_key(f) && env.pow_fn.as_deref() != Some(f)
+}
+
+fn seal(k: &c::kernel::Kernel<'_>, env: &Env, name: &str) {
+    if sealed(env, name) {
+        k.seal(name);
+    }
+}
+
+/// `f.open` and `f.unfold` for the definition of a logic fn that opens.
+fn opening_of(
+    env: &Env,
+    d: &proverb_core::proof_kernel::Definition,
+) -> R<Vec<proverb_core::proof_kernel::Definition>> {
+    if !opens(env, &d.name) {
+        return Ok(vec![]);
+    }
+    let ty = c::tree::embed(&d.r#type);
+    let value = c::tree::embed(&d.value);
+    opening::open_definitions(env, &d.name, &ty, &value)
+        .into_iter()
+        .map(|o| {
+            let lower = |t: &c::TmTree| {
+                c::tree::lower_closed(t).or_else(|_| {
+                    unsupported(t::NodeId(0), "a logic fn the kernel does not represent")
+                })
+            };
+            Ok(proverb_core::proof_kernel::Definition {
+                r#type: lower(&o.ty)?,
+                value: lower(&o.value)?,
+                name: o.name,
+                opaque_body: false,
+            })
+        })
+        .collect()
+}
+
+/// Admit an opened form and its equation for the search after them.
+fn admit_opening(
+    st: &mut Store,
+    k: &c::kernel::Kernel<'_>,
+    p: &mut c::Program,
+    failed: &mut Vec<(String, Unsupported)>,
+    opened: Vec<proverb_core::proof_kernel::Definition>,
+) {
+    for d in opened {
+        if k.admit_definition(st, d.clone()).is_err() {
+            failed.push((d.name.clone(), not_admitted()));
+        }
+        p.definitions.push(d);
+    }
+}
+
+/// The program's sealed logic fns, and the opened form of each that has
+/// one and has none yet (a program whose logic fns leave no proofs to
+/// find is not filled).
+fn seal_and_open(p: &mut c::Program, env: &Env) -> R<()> {
+    let names: BTreeSet<String> = p.definitions.iter().map(|d| d.name.clone()).collect();
+    let mut opened = vec![];
+    for d in &p.definitions {
+        if !names.contains(&opening::open_name(&d.name)) {
+            opened.extend(opening_of(env, d)?);
+        }
+    }
+    p.definitions.extend(opened);
+    p.sealed = p
+        .definitions
+        .iter()
+        .filter(|d| sealed(env, &d.name))
+        .map(|d| d.name.clone())
+        .collect();
+    Ok(())
 }
 
 fn done_name(p: &c::Program, n: &str) -> bool {

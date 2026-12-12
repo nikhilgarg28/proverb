@@ -104,6 +104,35 @@ proof: in a type, inside a function value, or under structural recursion.
 A measure is a `Nat`; an `Int` measure and a generic fn with a measure are
 not supported yet.
 
+### Opening a logic fn
+
+Proof search does not unfold a logic fn's definition: in its comparisons
+and reductions each logic fn of the program, and the fuel recursion of one
+with a measure, stays a constant ([logic.unfold.scope](22-logical-unfolding.md)).
+The kernel's own checking is unchanged and unfolds definitions as before.
+The power Core states shifts with (`Lang.pow`) is Core's vocabulary and is
+not sealed.
+
+A logic fn `f` with a body that is not a proof and has no measure
+elaborates, besides its definition, to two more:
+
+* `f.open`, of `f`'s type: `f`'s body, with each recursive call written as a
+  call of `f`. Where the body is a recursion on a parameter `x` (the
+  recursor of `x`'s type applied to `x` and the parameters after it), each
+  case's induction hypothesis is replaced by `f` at the case's field, so
+  `f.open` splits on `x` and calls `f` on the parts. Otherwise `f.open` is
+  `f`'s body itself. Proof search unfolds `f.open`.
+* `f.unfold: (xs) -> f(xs) === f.open(xs)`: by the same split, each case by
+  reflexivity, or by reflexivity.
+
+`unfold!(f(xs))` is `f.open(xs)`, and the equation `f(xs) === unfold!(f(xs))`
+is `f.unfold(xs)`, which proof search applies only to a goal whose right
+side names `f.open`. Proof search reads an application of `f.open` in a goal
+or a fact as one layer of `f`'s body at the arguments, with the head
+reduced by beta, let, iota and primitive steps, so a case of a known
+constructor shows its arm. A fn with a measure opens to `f.body` instead
+(above).
+
 ## Rules that need more than a table row
 
 r[elab.hole]

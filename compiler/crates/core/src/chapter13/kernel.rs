@@ -877,6 +877,7 @@ fn admit_after(
         }
         Ok::<(), Unadmitted>(())
     })?;
+    env.seal(program.sealed.iter().cloned());
     Ok(env)
 }
 
@@ -1783,6 +1784,30 @@ impl<'p> Kernel<'p> {
             held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
+        }
+    }
+
+    /// `f` with the program's sealed definitions not unfolded by any
+    /// comparison or reduction it asks for: proof search runs so, since a
+    /// source logic fn's body is opened only by `unfold!`
+    /// (`logic.unfold`). Checking a judgement is unchanged.
+    pub fn sealing<R>(&self, f: impl FnOnce() -> R) -> R {
+        let old = match &mut *self.env.borrow_mut() {
+            Ok(e) => Some(e.sealing(true)),
+            Err(_) => None,
+        };
+        let r = f();
+        if let (Some(old), Ok(e)) = (old, &mut *self.env.borrow_mut()) {
+            e.sealing(old);
+        }
+        r
+    }
+
+    /// Seal a definition admitted later ([`Self::admit_definition`]), as
+    /// the program's `sealed` are.
+    pub fn seal(&self, name: &str) {
+        if let Ok(e) = &mut *self.env.borrow_mut() {
+            e.seal([name.to_string()]);
         }
     }
 
@@ -2796,7 +2821,8 @@ impl<'p> Kernel<'p> {
 
     /// `t`, the definition `name` applied, with `name` unfolded once and
     /// its head then reduced as [`Self::reduce_head`] does: proof search
-    /// reads a library definition through its body so. `None` when the
+    /// reads a library definition, or a logic fn's opened form (`f.open`),
+    /// through its body so. `None` when the
     /// kernel does not represent it or `name` is not a definition.
     pub fn unfold_head(
         &self,
