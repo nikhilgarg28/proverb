@@ -1,8 +1,7 @@
 {
   "question": "Does code learn the hidden type from the body that produced it?",
   "spec": [
-    "gen.some.opaque",
-    "gen.some.core"
+    "gen.some.opaque"
   ],
   "rfc": "0066",
   "entry": "app",
@@ -11,6 +10,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "a hidden type is not `Num`"
+    "contains": "the type `one` returns is not known to be `Num`"
   }
 }

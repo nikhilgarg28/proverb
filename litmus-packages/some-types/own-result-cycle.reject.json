@@ -1,15 +1,16 @@
 {
-  "question": "May a function's hidden type depend on its own Some result?",
+  "question": "May a function hide a type that holds its own Some result?",
   "spec": [
-    "gen.some.result"
+    "gen.some.result",
+    "gen.some.core"
   ],
   "rfc": "0066",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn again(n: u32) -> Some<|S: Show| -> S> {\n    again(n)\n}\n"
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nstruct Wrap<T> { inner: T }\nimpl<T: Show> Show for Wrap<T> { fn show(&self) -> u32 { self.inner.show() } }\n\nfn again(n: u32) -> Some<|S: Show| -> S> {\n    Wrap { inner: again(n) }\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "depends on its own result"
+    "contains": "`again` hides a type that holds its own result"
   }
 }

@@ -10,6 +10,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "a `Some` type may be written only as a parameter, a result or a let type"
+    "contains": "a trait method's signature may not mention `Some`"
   }
 }

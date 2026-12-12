@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "two different hidden types"
+    "contains": "each call of `pick` hides a type of its own"
   }
 }

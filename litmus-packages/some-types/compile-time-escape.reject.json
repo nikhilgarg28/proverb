@@ -1,0 +1,16 @@
+{
+  "question": "May a let's opaque type leave its block in a compile-time-only function?",
+  "spec": [
+    "gen.some.let",
+    "gen.some.compile-time"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nstruct Big { b: u32 }\nimpl Show for Big { fn show(&self) -> u32 { self.b } }\nuse std::macros::Expr;\n\nfn pick(e: Expr<u32>, big: bool) -> Some<|S: Show| -> S> {\n    if big { return Big { b: 2 }; }\n    Num { n: 1 }\n}\n\nfn keep(e: Expr<u32>) -> u32 {\n    let mut kept = None;\n    for big in [true, false] {\n        let g: Some<|S: Show| -> S> = pick(e, big);\n        kept = Some(g);\n    }\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the type of `g` does not outlive its block"
+  }
+}

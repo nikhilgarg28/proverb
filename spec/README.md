@@ -50,7 +50,7 @@ predate numbered RFCs without changing their status.
 | [30-proposed-surface-grammar](30-proposed-surface-grammar.md) | The surface grammar, words to declarations (RFC 0028, accepted, partly built) |
 | [31-proposed-patterns-and-matching](31-proposed-patterns-and-matching.md) | Patterns, exhaustiveness, facts per arm, `if let`, `let .. else`, `while let`, named branches (RFC 0029, accepted, not built) |
 | [57-proposed-trait-value-syntax](57-proposed-trait-value-syntax.md) | How trait values are written: the binder form as a type argument, names in the `Any` pattern (RFC 0057, accepted, not built) |
-| [66-proposed-some](66-proposed-some.md) | `Some` types: a hidden type fixed per function and arguments, written as a parameter, result or let type (RFC 0066, draft) |
+| [66-proposed-some](66-proposed-some.md) | `Some` types: a hidden type fixed per function and arguments, written as a parameter, result or let type (RFC 0066, proposed) |
 
 ## Conventions
 

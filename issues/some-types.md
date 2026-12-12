@@ -44,25 +44,33 @@ item 9; the name was chosen in decision 3g). The macros RFC needs a
 
 ### S4. What the core sees
 
-- **(a) An abstract type per function, arguments and binder, checked as a
-  type parameter; erasure substitutes the hidden type** (recommended).
-  Checking stays signature-only.
+- **(a) An opaque type definition per function and binder,
+  `opaque f#i<P..>: B = H`, checked once by the core; abstract with bound
+  `B` outside `f`; erasure substitutes `H`** (recommended). Checking stays
+  signature-only, and nothing new is trusted. Costs one new core
+  declaration form, Lean first.
 - **(b) The hidden type itself.** Simpler elaboration, but checking a
   caller depends on the callee's body.
 
 ### S5. What the hidden type may mention
 
-- **(a) The function's type and const parameters freely; an open logical
-  name (a key) only if the signature mentions it** (recommended), as
-  `gen.any.keys` requires of `Any`.
+- **(a) The function's generic parameters, type, const and logical, and
+  nothing else open: no named logical result, no `using` key; no logical
+  binder in a `Some`** (recommended). Identity counts every generic
+  argument, so a caller sees every key a value carries. Hiding over a
+  named logical result would let two calls share one opaque type over two
+  keys, and a reference outlive its key.
 - **(b) Everything in scope, captured implicitly** (Rust 2024). Shorter,
   but a caller cannot see which keys a value carries.
 
 ### S6. Compile-time values
 
 - **(a) A value of a `Some` type during compile-time evaluation carries
-  its hidden types, each value its own; code is typed once** (recommended,
-  and what RFC 0016 requires).
+  its hidden types, each value its own; code is typed once; in a
+  compile-time-only function an opaque type of a `let` or a call does not
+  leave its block** (recommended, and what RFC 0016 requires). The block
+  limit, as `gen.any.scope` for destructured types, keeps two values of
+  different hidden types from meeting under one type.
 - **(b) One hidden type per declaration at compile time too.** Rejects the
   per-field loop the macros need.
 
@@ -81,3 +89,11 @@ item 9; the name was chosen in decision 3g). The macros RFC needs a
   hidden types for compile-time-only functions (by signature), `Some` in
   results, parameters and `let` types only, `Copy` through the body, a
   written `Some` parameter as a `require` target.
+- 2026-12-12: fresh adversarial review: 4 high (logical names in hidden
+  types and identity; what an opaque type mentions; compile-time opaque
+  types leaving their block; the core check of hidden types), 9 medium.
+  Fixed in the RFC: no logical binders or logical results in hidden types,
+  identity over every generic argument, mentions of opaque types defined,
+  block scope at compile time, a core opaque type definition, revised
+  `syntax.any.type`/`mod.prelude`, positions in expressions, the cycle
+  rule, bodiless functions, RFC 0058 and spec interactions, more examples.
