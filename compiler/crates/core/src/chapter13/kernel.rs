@@ -2622,6 +2622,28 @@ impl<'p> Kernel<'p> {
         Some(embed_named(st, &w?, &names))
     }
 
+    /// `t`, the definition `name` applied, with `name` unfolded once and
+    /// its head then reduced as [`Self::reduce_head`] does: proof search
+    /// reads a library definition through its body so. `None` when the
+    /// kernel does not represent it or `name` is not a definition.
+    pub fn unfold_head(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        t: &Tm,
+        name: &str,
+    ) -> Option<Tm> {
+        let inds = &self.program.inductives;
+        let (w, names) = self
+            .under(st, l, |l, names, env| {
+                let lowered = lower(env.store(), inds, l, names, &[], *t)?;
+                let w = env.whnf_unfolding_here(&lowered, name)?;
+                Ok((w, names.to_vec()))
+            })
+            .ok()?;
+        Some(embed_named(st, &w, &names))
+    }
+
     pub fn snap(&self, st: &mut Store, t: &Ty) -> LogicalTy {
         match self.shape_of_ty(st, t) {
             Some(s) => LogicalTy::Snap { s },
