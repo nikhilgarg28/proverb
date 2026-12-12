@@ -12,7 +12,7 @@
 
 pub mod bytes;
 pub mod container;
-mod fx;
+pub mod fx;
 pub mod terms;
 
 pub use bytes::Bytes;

@@ -564,6 +564,86 @@ pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
     }
 }
 
+/// `t` with each variable `x` that `s` names replaced by its term
+/// (`Tm::subst`). Binders are indices, so nothing is captured. A subterm
+/// with no variable is kept as it is.
+pub fn subst(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
+    if s.is_empty() {
+        return t;
+    }
+    let mut memo = Default::default();
+    TmId(st.rewrite(
+        t.0,
+        &|i| !i.has_var(),
+        &mut |_, n| {
+            (n.tag == tag::VAR)
+                .then(|| s.iter().find(|(x, _)| x.0 == n.ops[0]).map(|(_, v)| v.0.0))
+                .flatten()
+                .map(Id)
+        },
+        &mut memo,
+    ))
+}
+
+/// `t` with each `hole i` and `now i x` whose `i` has an entry in `fs`
+/// replaced by its term (`Tm::fill`, `elab.hole`).
+pub fn fill(st: &mut Store, t: TmId, fs: &[(u32, TmId)]) -> TmId {
+    if fs.is_empty() {
+        return t;
+    }
+    let mut memo = Default::default();
+    TmId(st.rewrite(
+        t.0,
+        &|i| !i.has_hole() && !i.has_now(),
+        &mut |_, n| {
+            (n.tag == tag::HOLE || n.tag == tag::NOW)
+                .then(|| fs.iter().find(|(i, _)| *i == n.ops[0]).map(|(_, v)| v.0))
+                .flatten()
+        },
+        &mut memo,
+    ))
+}
+
+/// The holes (`None`) and captures (`Some(x)`) of `t`, by id, in order,
+/// as often as each occurs in the term unfolded to a tree (`Tm::holes`).
+pub fn holes(st: &Store, t: TmId) -> Vec<(u32, Option<Sym>)> {
+    let mut out = vec![];
+    st.visit(
+        t.0,
+        &|i| !i.has_hole() && !i.has_now(),
+        &mut |_, n| match n.tag {
+            tag::HOLE => out.push((n.ops[0], None)),
+            tag::NOW => out.push((n.ops[0], Some(Sym(n.ops[1])))),
+            _ => {}
+        },
+    );
+    out
+}
+
+/// Whether a variable whose name `p` accepts occurs in `t` (`Tm::any_var`).
+pub fn any_var(st: &Store, t: TmId, p: &dyn Fn(&str) -> bool) -> bool {
+    let mut seen = proverb_store::fx::FxMap::<Id, ()>::default();
+    any_var_in(st, t.0, p, &mut seen)
+}
+
+fn any_var_in(
+    st: &Store,
+    id: Id,
+    p: &dyn Fn(&str) -> bool,
+    seen: &mut proverb_store::fx::FxMap<Id, ()>,
+) -> bool {
+    if !st.info(id).has_var() || seen.insert(id, ()).is_some() {
+        return false;
+    }
+    let n = st.node(id);
+    if n.tag == tag::VAR {
+        return p(st.name(Sym(n.ops[0])));
+    }
+    let mut found = false;
+    st.children(id, &mut |c| found = found || any_var_in(st, c, p, seen));
+    found
+}
+
 /// Whether `id` is a term's node (not a shape's).
 pub fn is_tm(s: &Store, id: Id) -> bool {
     proverb_store::terms::sort(s.node(id).tag) == Some(proverb_store::terms::Sort::Term)
@@ -613,6 +693,80 @@ mod tests {
             }
         }
         out
+    }
+
+    /// `t` with each variable made a hole or a capture, by its name's
+    /// length: what filling then replaces.
+    fn holed(t: &Tm) -> Tm {
+        let mut vars = vec![];
+        collect_vars(t, &mut vars);
+        let s: Vec<(String, Tm)> = vars
+            .iter()
+            .map(|x| {
+                let id = x.len() as u32 % 4;
+                let h = if x.len() % 2 == 0 {
+                    Tm::Hole { id }
+                } else {
+                    Tm::Now { id, x: x.clone() }
+                };
+                (x.clone(), h)
+            })
+            .collect();
+        t.subst(&s)
+    }
+
+    fn collect_vars(t: &Tm, out: &mut Vec<String>) {
+        let found = std::cell::RefCell::new(vec![]);
+        let _ = t.any_var(&|x| {
+            found.borrow_mut().push(x.to_string());
+            false
+        });
+        out.extend(found.into_inner());
+    }
+
+    /// The store's substitution, filling, holes and variables agree with
+    /// the tree's on every corpus term.
+    #[test]
+    fn store_walks_agree_with_tree_walks() {
+        let terms = corpus_terms();
+        let mut st = Store::new();
+        let seven = Tm::Nat { n: "7".into() };
+        let seven_id = intern(&mut st, &seven).unwrap();
+        let mut checked = 0;
+        for t in &terms {
+            let id = intern(&mut st, t).unwrap();
+            let mut vars = vec![];
+            collect_vars(t, &mut vars);
+            // substitution of every other variable
+            let s: Vec<(String, Tm)> = vars
+                .iter()
+                .step_by(2)
+                .map(|x| (x.clone(), seven.clone()))
+                .collect();
+            let ss: Vec<(Sym, TmId)> = s.iter().map(|(x, _)| (st.sym(x), seven_id)).collect();
+            let got = subst(&mut st, id, &ss);
+            assert_eq!(unfold(&st, got), t.subst(&s));
+            // variables
+            for x in &vars {
+                assert!(any_var(&st, id, &|y| y == x));
+            }
+            assert_eq!(any_var(&st, id, &|_| true), !vars.is_empty());
+            // holes, then filling some of them
+            let h = holed(t);
+            let hid = intern(&mut st, &h).unwrap();
+            let want: Vec<(u32, Option<String>)> = h.holes();
+            let have: Vec<(u32, Option<String>)> = holes(&st, hid)
+                .into_iter()
+                .map(|(i, x)| (i, x.map(|x| st.name(x).to_string())))
+                .collect();
+            assert_eq!(have, want);
+            let fs = vec![(1, seven.clone()), (2, seven.clone())];
+            let fids = vec![(1, seven_id), (2, seven_id)];
+            let got = fill(&mut st, hid, &fids);
+            assert_eq!(unfold(&st, got), h.fill(&fs));
+            checked += 1;
+        }
+        assert!(checked > 1000);
     }
 
     #[test]
