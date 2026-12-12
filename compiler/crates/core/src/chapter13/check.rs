@@ -5351,18 +5351,74 @@ fn prim_bound_ok(k: &Kernel, st: &mut Store, i: super::Intrinsic, sig: &FnSig) -
     Ok(())
 }
 
-/// A Copy type has no cleanup: no `Drop`, not `!Discard`
-/// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
-/// Each library declaration bound to a prelude inductive is that inductive
-/// exactly: its parameters, type, and constructors with their names and
-/// types (`Program.boundOk`, `core.check.bound`). The prelude's is the one
-/// the program uses; the library's is its readable source.
-fn bound_ok(p: &Program) -> Chk<()> {
+/// A signature's binders in order: its logical arguments, its `needs`, its
+/// `gives` (`sigBinders`).
+fn sig_binders(s: &FnSig) -> Vec<String> {
+    s.generic
+        .iter()
+        .map(|(x, _)| x.clone())
+        .chain(s.needs.iter().map(|n| n.name.clone()))
+        .chain(s.gives.iter().map(|(x, _)| x.clone()))
+        .collect()
+}
+
+/// `s` with its binders renamed, in order, to `names`, and every mention of
+/// one renamed with it (`sigRenamed`).
+fn sig_renamed(st: &mut Store, s: &FnSig, names: &[String]) -> FnSig {
+    let sigma: Vec<(String, Tm)> = sig_binders(s)
+        .into_iter()
+        .zip(names)
+        .map(|(x, y)| (x, var(st, y)))
+        .collect();
+    let (g, n) = (s.generic.len(), s.needs.len());
+    let mut out = s.clone();
+    out.generic = s
+        .generic
+        .iter()
+        .zip(names)
+        .map(|((_, t), y)| (y.clone(), t.subst(st, &sigma)))
+        .collect();
+    out.needs = s
+        .needs
+        .iter()
+        .zip(names.iter().skip(g))
+        .map(|(p, y)| NeedsParam {
+            name: y.clone(),
+            ty: p.ty.subst(st, &sigma),
+            after: p.after.as_ref().map(|a| a.subst(st, &sigma)),
+            ..p.clone()
+        })
+        .collect();
+    out.gives = s
+        .gives
+        .iter()
+        .zip(names.iter().skip(g + n))
+        .map(|((_, t), y)| (y.clone(), t.subst(st, &sigma)))
+        .collect();
+    out
+}
+
+/// Each library declaration bound to a prelude declaration is that
+/// declaration exactly (`Program.boundOk`, `core.check.bound`): an inductive
+/// type with the same parameters, type, and constructors with their names
+/// and types; a trusted rule with the same signature up to the names of its
+/// binders; a trait with the same interface, parameters, indices,
+/// associated types, supertraits and members. The prelude's is the one the
+/// program uses; the library's is its readable source.
+fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
     for (name, b) in &p.bound {
         let same = match b {
             super::BoundDecl::Inductive { d } => {
                 p.inductives.iter().find(|i| i.name == *name) == Some(d)
             }
+            super::BoundDecl::Trusted { sig } => match p.trusted.iter().find(|(n, _)| n == name) {
+                Some((_, t)) => {
+                    let names = sig_binders(t);
+                    sig_binders(sig).len() == names.len() && sig_renamed(st, sig, &names) == *t
+                }
+                None => false,
+            },
+            super::BoundDecl::Trait { d } => p.traits.iter().find(|t| t.name == *name) == Some(d),
         };
         if !same {
             return Err(CoreError::new(
@@ -5412,6 +5468,8 @@ fn lang_ok(k: &Kernel, st: &mut Store) -> Chk<()> {
     Ok(())
 }
 
+/// A Copy type has no cleanup: no `Drop`, not `!Discard`
+/// (`types.class.copy`); a type parameter bounded `Copy` is not `?Discard`.
 fn copy_decls_ok(p: &Program) -> Chk<()> {
     let cleanup = |name: &str| {
         Err(CoreError::new(Rule::CheckCopy, "a type declared Copy has cleanup").in_decl(name))
@@ -5573,7 +5631,7 @@ fn check_program_bodies(
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
     lang_ok(&k, st)?;
-    bound_ok(p)?;
+    bound_ok(p, st)?;
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {
         if let Some(i) = sig.intrinsic {

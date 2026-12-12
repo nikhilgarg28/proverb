@@ -180,6 +180,11 @@ def rules : List (String × FnSig KTm KTy) :=
   [("Deed::create", create), ("Deed::split", split), ("Deed::join", joinRule),
    ("Deed::validate", validate), ("Deed::update", update), ("Deed::validate_two", validateTwo)]
 
+/-- The `Charter` trait: its interface is `Charter.interface` at the
+receiver. -/
+def charterTrait : TraitDecl :=
+  { name := "Charter", interface := .lam (.sort 1) (charter (.bound 0)) }
+
 /-- A program with the deed rules. `Deed` is not declared `!Discard`, so a
 deed is move-only and may be dropped (`perm.value`); `valid_part` is the
 law that keeps `perm.invariant` when one is. -/
@@ -188,7 +193,7 @@ def withDeeds (P : Program) : Program :=
     inductives := assetInductive :: charterInductive :: P.inductives
     -- nothing but the deed rules supplies an asset or reads its key
     reserved := "Asset" :: P.reserved
-    traits := { name := "Charter", interface := .lam (.sort 1) (charter (.bound 0)) } :: P.traits
+    traits := charterTrait :: P.traits
     perms := ("Deed", false) :: P.perms
     trusted := rules ++ [("Deed::cast", cast)] ++ P.trusted }
 

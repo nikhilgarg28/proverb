@@ -1213,6 +1213,8 @@ pub struct Program {
 #[serde(rename_all = "camelCase")]
 pub enum BoundDecl {
     Inductive { d: crate::proof_kernel::Inductive },
+    Trusted { sig: FnSig },
+    Trait { d: TraitDecl },
 }
 
 /// The definitions the core states facts with, which the program names
