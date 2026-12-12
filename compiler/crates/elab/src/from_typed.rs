@@ -3313,6 +3313,9 @@ enum Frame {
         /// `[(z, @False)]` for a loop no `break` leaves, so the code after
         /// it ends with `absurd z` (`core.check.absurd`); otherwise empty.
         exit_params: Vec<(String, c::LogicalTy)>,
+        /// What the loop carries round (`Carried`), and what it enters with.
+        params: Vec<(String, c::LogicalTy)>,
+        inits: Vec<c::LArg>,
         body: Closed,
     },
 }
@@ -3454,13 +3457,15 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     listed,
                     exit_listed,
                     exit_params,
+                    params,
+                    inits,
                     body: (b, bchain),
                 } => (
                     c::Stmt::Loop {
                         l,
                         listed,
-                        params: vec![],
-                        inits: vec![],
+                        params,
+                        inits,
                         exit_listed,
                         exit_params,
                         body: Box::new(b),
@@ -3543,6 +3548,59 @@ struct LoopCx {
     /// (`ops.loop.gives`), lowered at each exit so that each reads the
     /// current values there.
     gives: Vec<t::TermId>,
+    /// What each `continue` passes as the loop's carried terms
+    /// (`Carried`): the origin and the pass's `within` proof, once the
+    /// pass has made it.
+    carry: Vec<String>,
+}
+
+/// A `for` loop's parts (`t::ExprKind::For`).
+struct ForLoop<'e> {
+    label: &'e Option<String>,
+    head: &'e t::Expr,
+    iter: Option<t::LocalId>,
+    item: t::LocalId,
+    next: &'e t::Expr,
+    step: &'e t::Link,
+    gives: &'e [t::LoopGive],
+    body: &'e t::Block,
+    els: Option<&'e t::Block>,
+    else_entries: &'e [t::Entry],
+    within: Option<&'e t::ForWithin>,
+}
+
+/// What each pass of a `for` loop needs to make its `within` proof: the
+/// iterator's local, the loop's origin parameter it₁, `within`,
+/// `within_step`, the name of the iterator's value at the head, the
+/// carried proof's name and the user's name for the step.
+struct PassFacts {
+    it: String,
+    origin: String,
+    within: c::TmTree,
+    step: c::TmTree,
+    head: String,
+    param: String,
+    st: Option<t::LocalId>,
+}
+
+/// What a `for` loop carries from one pass to the next
+/// (`gen.std.iter.within`): its origin it₁, a parameter `origin` of the
+/// model type `model_ty` that every pass passes on unchanged, and a proof
+/// `param` of `within(it₁, it)`, `it` the model of the local `local`'s
+/// value at the head, which the head names `head`. The loop enters with
+/// `origin_init` and `init`; each `continue` passes the origin and its
+/// pass's proof (`LoopCx::carry`).
+struct Carried {
+    origin: String,
+    model_ty: c::TmTree,
+    origin_init: c::TmTree,
+    param: String,
+    within: c::TmTree,
+    local: String,
+    head: String,
+    node: t::NodeId,
+    ty: t::TyId,
+    init: c::TmTree,
 }
 
 /// How an arm ends when its code does not.
@@ -4942,6 +5000,34 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             }
+            K::For {
+                label,
+                head,
+                iter,
+                item,
+                next,
+                step,
+                gives,
+                body,
+                els,
+                else_entries,
+                within,
+            } => self.for_loop(
+                ForLoop {
+                    label,
+                    head,
+                    iter: *iter,
+                    item: *item,
+                    next,
+                    step,
+                    gives,
+                    body,
+                    els: els.as_ref(),
+                    else_entries,
+                    within: within.as_deref(),
+                },
+                dest,
+            ),
             K::Loop { label, body, gives } => self.loop_(label, dest, gives, |fx, i| {
                 fx.block(body, Dest::Discard)?;
                 fx.continue_(i)
@@ -5138,7 +5224,15 @@ impl<'a> Body<'a> {
         self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
-        self.end_with(c::Stmt::Continue { l, args: vec![] }, vec![]);
+        let args = self.loops[i]
+            .carry
+            .clone()
+            .into_iter()
+            .map(|x| c::LArg::Term {
+                t: self.id(&c::TmTree::Var { x }),
+            })
+            .collect();
+        self.end_with(c::Stmt::Continue { l, args }, vec![]);
         Ok(())
     }
 
@@ -5327,11 +5421,211 @@ impl<'a> Body<'a> {
     /// A loop whose body `body` builds, on the path of the loop's own:
     /// the locals whole at its head are found by running it again until
     /// the arrivals agree with what it assumed.
+    /// `for x in e { b }` is `let mut it = e;` then a loop whose every pass
+    /// calls `it.next()` and runs `b` when it gives `Some(x)` (`ops.for.iter`);
+    /// the place form `&mut it` steps `it` itself (`ops.for.place`). The loop
+    /// knows where `it` has been from where it started: `within(it₁, it)`,
+    /// made by `within_start(it₁)` before the loop and carried round, each
+    /// pass making the next by `within_step` after its call of `next`
+    /// (`gen.std.iter.within`).
+    fn for_loop(&mut self, f: ForLoop<'_>, dest: Dest) -> R<()> {
+        let depth = self.seg.flow.scope.len();
+        let (node, ty) = (f.head.node, f.head.ty);
+        let it = match f.iter {
+            Some(it) => {
+                let x = self.local(it);
+                let core_ty = self.tys.ty(self.st, node, ty)?;
+                self.declare(x.clone(), core_ty);
+                self.expr_into(f.head, Dest::Place(c::Place::Loc { x: x.clone() }, node))?;
+                if self.ended() {
+                    return Ok(());
+                }
+                Some(x)
+            }
+            None => match self.place(f.head)? {
+                c::Place::Loc { x } => Some(x),
+                _ => None,
+            },
+        };
+        // it₁, `within(it₁, it₁)` and the functions the passes apply
+        let mut facts = None;
+        let mut carried = None;
+        if let Some(wi) = f.within {
+            let Some(it) = &it else {
+                return unsupported(node, "a `for` loop stepping a place that is not a local");
+            };
+            // a run-time body is in no trait member's signature
+            let within = self.tys.member_fn(node, &wi.within, None)?;
+            let start = self.tys.member_fn(node, &wi.start, None)?;
+            let step = self.tys.member_fn(node, &wi.step, None)?;
+            let model_ty = self.tys.model_type(node, ty)?;
+            // it₁: the model of the iterator's value before the loop, which
+            // the loop takes as a parameter that each pass passes on, so
+            // that every pass's `within` speaks of the same origin
+            let now = self.now(it);
+            let entry = self.tys.model_at(node, ty, now)?;
+            let now = self.now(it);
+            let entry_again = self.tys.model_at(node, ty, now)?;
+            let w0 = self.fresh("within");
+            self.let_fact(
+                w0.clone(),
+                &c::tree::apps(within.clone(), vec![entry.clone(), entry]),
+                &c::tree::apps(start, vec![entry_again]),
+            );
+            let now = self.now(it);
+            let origin_init = self.tys.model_at(node, ty, now)?;
+            let origin = self.fresh("origin");
+            // the iterator's value at the loop's head, which each pass
+            // steps from
+            let head = self.fresh("v");
+            let param = match wi.w {
+                Some(w) => {
+                    if !self.contract.contains(&w) {
+                        self.contract.push(w);
+                    }
+                    self.local(w)
+                }
+                None => self.fresh("within"),
+            };
+            if let Some(st) = wi.st
+                && !self.contract.contains(&st)
+            {
+                self.contract.push(st);
+            }
+            carried = Some(Carried {
+                origin: origin.clone(),
+                model_ty,
+                origin_init,
+                param: param.clone(),
+                within: within.clone(),
+                local: it.clone(),
+                head: head.clone(),
+                node,
+                ty,
+                init: c::TmTree::Var { x: w0 },
+            });
+            facts = Some(PassFacts {
+                it: it.clone(),
+                origin,
+                within,
+                step,
+                head,
+                param,
+                st: wi.st,
+            });
+        }
+        let into = if f.els.is_some() {
+            dest.clone()
+        } else {
+            Dest::Discard
+        };
+        self.loop_carrying(f.label, into, f.gives, carried, |fx, i| {
+            fx.for_pass(&f, facts.as_ref(), i)
+        })?;
+        if f.els.is_none() {
+            self.unit_into(dest);
+        }
+        if !self.ended() {
+            self.end_to(depth)?;
+        }
+        Ok(())
+    }
+
+    /// One pass of a `for` loop: it₀, `item = it.next()` with the step its
+    /// `gives` proves, `within(it₁, it)` by `within_step`, then the body on
+    /// `Some(x)` and the `else` block on `None`.
+    fn for_pass(&mut self, f: &ForLoop<'_>, facts: Option<&PassFacts>, i: usize) -> R<()> {
+        let (node, ty) = (f.head.node, f.head.ty);
+        // it₀: the iterator's value at the head, which the head names
+        let before = match facts {
+            Some(p) => {
+                let at = c::TmTree::Var { x: p.head.clone() };
+                Some(self.tys.model_at(node, ty, at)?)
+            }
+            None => None,
+        };
+        let x = self.local(f.item);
+        let item_ty = self.tys.ty(self.st, f.next.node, f.next.ty)?;
+        self.declare(x.clone(), item_ty);
+        let mut rv = self.rval(f.next)?;
+        let mut step_proof = None;
+        if let c::RVal::Call { binds, .. } = &mut rv {
+            if let (Some(st), Some(b)) = (facts.and_then(|p| p.st), binds.first_mut()) {
+                *b = self.names[st.0 as usize].clone();
+            }
+            step_proof = binds.first().cloned();
+        }
+        self.write_at(f.next.node, c::Place::Loc { x: x.clone() }, rv);
+        if self.ended() {
+            return Ok(());
+        }
+        if let (Some(p), Some(before)) = (facts, before) {
+            let Some(st) = step_proof else {
+                return unsupported(f.next.node, "an iterator whose `next` gives no step");
+            };
+            let now = self.now(&p.it);
+            let after = self.tys.model_at(node, ty, now)?;
+            let now = self.now(&p.it);
+            let after_again = self.tys.model_at(node, ty, now)?;
+            let now = self.now(&x);
+            let item = self.tys.model_at(f.next.node, f.next.ty, now)?;
+            let w = self.fresh("within");
+            let origin = c::TmTree::Var {
+                x: p.origin.clone(),
+            };
+            self.let_fact(
+                w.clone(),
+                &c::tree::apps(p.within.clone(), vec![origin.clone(), after]),
+                &c::tree::apps(
+                    p.step.clone(),
+                    vec![
+                        origin,
+                        before,
+                        item,
+                        after_again,
+                        c::TmTree::Var { x: p.param.clone() },
+                        c::TmTree::Var { x: st },
+                    ],
+                ),
+            );
+            self.loops[i].carry = vec![p.origin.clone(), w];
+        }
+        let ce = ChainEnd::While {
+            body: f.body,
+            i,
+            name: None,
+            els: f.els,
+            else_entries: f.else_entries,
+        };
+        self.chain(std::slice::from_ref(f.step), &ce, &mut vec![])
+    }
+
+    /// A term for the value `x` holds here, which the checker reads.
+    fn now(&mut self, x: &str) -> c::TmTree {
+        let id = self.next_id;
+        self.next_id += 1;
+        c::TmTree::Now {
+            id,
+            x: x.to_string(),
+        }
+    }
+
     fn loop_(
         &mut self,
         label: &Option<String>,
         dest: Dest,
         gives: &[t::LoopGive],
+        body: impl Fn(&mut Self, usize) -> R<()>,
+    ) -> R<()> {
+        self.loop_carrying(label, dest, gives, None, body)
+    }
+
+    fn loop_carrying(
+        &mut self,
+        label: &Option<String>,
+        dest: Dest,
+        gives: &[t::LoopGive],
+        carried: Option<Carried>,
         body: impl Fn(&mut Self, usize) -> R<()>,
     ) -> R<()> {
         // what the loop gives: its exit's parameters, which the code after
@@ -5370,6 +5664,7 @@ impl<'a> Body<'a> {
                 conts: vec![],
                 breaks: vec![],
                 gives: gives_terms.clone(),
+                carry: vec![],
             });
             let i = self.loops.len() - 1;
             let child = Seg::new(head.clone());
@@ -5388,11 +5683,16 @@ impl<'a> Body<'a> {
             head = next;
         };
         self.seg.written.extend(written.iter().cloned());
+        // the carried iterator's value at the head has the name its
+        // passes already use
         let listed: Vec<(String, String)> = base
             .scope
             .iter()
             .filter(|x| head.whole.contains(*x) && written.contains(*x))
-            .map(|x| (x.clone(), self.fresh("v")))
+            .map(|x| match &carried {
+                Some(cr) if *x == cr.local => (x.clone(), cr.head.clone()),
+                _ => (x.clone(), self.fresh("v")),
+            })
             .collect();
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written);
         // No `break` leaves the loop, so its exit takes a proof of `False`
@@ -5412,11 +5712,41 @@ impl<'a> Body<'a> {
                 (x, c::LogicalTy::Ty { r#type })
             })
             .collect();
+        // the carried proof's proposition, at the head's value of its local
+        // the origin, then `within(origin, it)` at the head's value of the
+        // iterator
+        let (params, inits) = match carried {
+            Some(cr) => {
+                if !listed.iter().any(|(x, _)| *x == cr.local) {
+                    return unsupported(cr.node, "a loop that does not step its iterator");
+                }
+                let m = self
+                    .tys
+                    .model_at(cr.node, cr.ty, c::TmTree::Var { x: cr.head })?;
+                let origin = c::TmTree::Var {
+                    x: cr.origin.clone(),
+                };
+                let within = self.id(&c::tree::apps(cr.within, vec![origin, m]));
+                let model_ty = self.id(&cr.model_ty);
+                let origin_init = self.id(&cr.origin_init);
+                let init = self.id(&cr.init);
+                (
+                    vec![
+                        (cr.origin, c::LogicalTy::Ty { r#type: model_ty }),
+                        (cr.param, c::LogicalTy::Ty { r#type: within }),
+                    ],
+                    vec![c::LArg::Term { t: origin_init }, c::LArg::Term { t: init }],
+                )
+            }
+            None => (vec![], vec![]),
+        };
         self.push(Frame::Loop {
             l,
             listed,
             exit_listed,
             exit_params,
+            params,
+            inits,
             body: stmt,
         });
         self.seg.flow = flow;
@@ -5972,6 +6302,14 @@ impl<'a> Body<'a> {
                         }
                     }
                 }
+                // the unit permission holds nothing: its value
+                t::Entry::Perm { ty, .. }
+                    if matches!(self.tys.d.ty(*ty), t::Ty::Tuple(parts) if parts.is_empty()) =>
+                {
+                    c::LArg::Term {
+                        t: c::kernel::c(self.st, "PUnit.unit", &[1]),
+                    }
+                }
                 t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
                     Some((x, _)) => c::LArg::Perm {
                         k: self.names[x.0 as usize].clone(),
@@ -6264,7 +6602,6 @@ impl<'a> Body<'a> {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
-            K::For { .. } => return unsupported(e.node, "a `for` loop"),
             K::Using { .. } => return unsupported(e.node, "a `using` block"),
             K::Try { .. } => return unsupported(e.node, "the `?` operator"),
             K::Index { .. } | K::IndexRange { .. } => {
