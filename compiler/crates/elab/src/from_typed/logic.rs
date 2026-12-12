@@ -573,9 +573,7 @@ impl Types<'_> {
                         x: self.model_var(a),
                     })
                 }
-                Some(t::Ty::Param(a)) => Ok(c::TmTree::Var {
-                    x: self.assoc_var(a, self.d.path_of(*r#trait), name),
-                }),
+                Some(t::Ty::Param(a)) => self.assoc_term(node, a, self.d.path_of(*r#trait), name),
                 Some(_) => self.bound_assoc(node, self.d.path_of(*r#trait), args, name),
                 None => unsupported(node, "an associated type of a concrete type in logic"),
             },
@@ -1439,9 +1437,13 @@ impl Types<'_> {
                 x: self.model_var(&a),
             })
             .chain(bargs)
-            .chain(iface.assocs.iter().map(|n| c::TmTree::Var {
-                x: self.assoc_var(&a, &i, n),
-            }))
+            .chain(
+                iface
+                    .assocs
+                    .iter()
+                    .map(|n| self.assoc_term(node, &a, &i, n))
+                    .collect::<R<Vec<_>>>()?,
+            )
             .collect();
             let inst: Vec<(String, c::TmTree)> = iface
                 .params
@@ -1549,9 +1551,7 @@ impl Types<'_> {
         }
         for n in &iface.assocs {
             // `Self::I::N` in the interface is `a::I::N` here.
-            args.push(c::TmTree::Var {
-                x: self.assoc_var(a, tr, n),
-            });
+            args.push(self.assoc_term(node, a, tr, n)?);
         }
         Ok((
             args,
@@ -1559,6 +1559,30 @@ impl Types<'_> {
                 x: k::dict_name(a, &self.core_name(tr)),
             },
         ))
+    }
+
+    /// `<a as tr<..>>::N` for a type parameter `a`: the image of `U` when a
+    /// bound `a: tr<.., N = U>` in scope fixes it (`core.ty.assoc`), else
+    /// the variable Core gives the bound `a: tr` for it.
+    fn assoc_term(&self, node: t::NodeId, a: &str, tr: &str, n: &str) -> R<c::TmTree> {
+        let params: &[t::TyParam] = match &self.d.kind {
+            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
+            t::DeclKind::Impl(i) => &i.type_params,
+            _ => &[],
+        };
+        let fixed = params
+            .iter()
+            .filter(|q| q.name == a)
+            .flat_map(|q| &q.bounds)
+            .filter(|b| self.d.path_of(b.r#trait) == tr)
+            .flat_map(|b| &b.bindings)
+            .find(|(m, _)| m == n);
+        match fixed {
+            Some((_, u)) => self.image(node, *u),
+            None => Ok(c::TmTree::Var {
+                x: self.assoc_var(a, tr, n),
+            }),
+        }
     }
 
     /// `<X as tr<..>>::N` where `X` is not a type parameter: through the
@@ -1577,9 +1601,7 @@ impl Types<'_> {
             });
         }
         match self.bound_param(at) {
-            Some(a) => Ok(c::TmTree::Var {
-                x: self.assoc_var(a, tr, n),
-            }),
+            Some(a) => self.assoc_term(node, a, tr, n),
             None => unsupported(node, "an associated type of a concrete type in logic"),
         }
     }
@@ -2997,7 +3019,7 @@ impl Types<'_> {
                 .all(|((name, _), u)| matches!(self.d.ty(*u), t::Ty::Param(n) if n == name));
         let mut impls = callee.impls.iter();
         let bounds = generics.iter().zip(&callee.types).all(|((_, bounds), u)| {
-            bounds.iter().all(|tr| {
+            bounds.iter().all(|(tr, _)| {
                 matches!(impls.next(), Some(t::ImplRef::Bound(r, at))
                     if at == u && self.d.path_of(r.r#trait) == tr)
             })
@@ -3028,13 +3050,24 @@ impl Types<'_> {
             .collect::<R<Vec<_>>>()?;
         let mut impls = callee.impls.iter();
         for (_, bounds) in generics {
-            for tr in bounds {
+            for (tr, fixed) in bounds {
                 let Some(r) = impls.next() else {
                     return unsupported(node, "a call of a generic logic fn");
                 };
-                if !self.env.interfaces.contains_key(tr) {
+                let Some(iface) = self.env.interfaces.get(tr) else {
                     continue;
-                }
+                };
+                // An associated type the callee's bound fixes is no binder
+                // of the callee (`generic_binders`): the call passes none.
+                let free = |assocs: Vec<c::TmTree>| {
+                    iface
+                        .assocs
+                        .iter()
+                        .zip(assocs)
+                        .filter(|(n, _)| !fixed.contains(n))
+                        .map(|(_, u)| u)
+                        .collect::<Vec<_>>()
+                };
                 match r {
                     t::ImplRef::Impl { path, args, .. } if args.is_empty() => {
                         let Some((w, assocs)) = self.env.witnesses.get(self.d.path_of(*path))
@@ -3044,12 +3077,12 @@ impl Types<'_> {
                                 "an implementation whose logical members do not lower",
                             );
                         };
-                        out.extend(assocs.iter().cloned());
+                        out.extend(free(assocs.clone()));
                         out.push(w.clone());
                     }
                     t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
                         let (mut args, dict) = self.bound_witness(node, by, *ty, interface)?;
-                        out.extend(args.split_off(1 + by.args.len()));
+                        out.extend(free(args.split_off(1 + by.args.len())));
                         out.push(dict);
                     }
                     t::ImplRef::Impl { .. } => {
@@ -3094,6 +3127,12 @@ impl Types<'_> {
                     args.push(self.image(node, *a)?);
                 }
                 for n in &iface.assocs {
+                    // `q: tr<.., N = U>`: the interface's `N` is `U`'s
+                    // image, and the fn takes no binder for it.
+                    if let Some((_, u)) = b.bindings.iter().find(|(m, _)| m == n) {
+                        args.push(self.image(node, *u)?);
+                        continue;
+                    }
                     let x = k::assoc_name(&q.name, tr, n);
                     args.push(c::TmTree::Var { x: x.clone() });
                     out.push((x, c::TmTree::Sort { u: 1 }));

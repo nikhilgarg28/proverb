@@ -771,7 +771,7 @@ impl Fx<'_, '_> {
                 let decl = members[k].1.clone();
                 let mut s = trait_subst(self.cx, r#trait, &targs)?;
                 s.extend(bind(&decl.type_params, &types)?);
-                let closed = close_sig(self.cx, &decl, &s);
+                let closed = close_sig_in(self.cx, &decl, &s, &self.scope);
                 // The member's own type arguments: records, then tables.
                 let mut out = vec![];
                 for u in &types {
@@ -837,7 +837,7 @@ impl Fx<'_, '_> {
         args: &[CArg],
     ) -> Result<(c::FnSig, Vec<Arg>)> {
         let s = bind(&sig.type_params, types)?;
-        let closed = close_sig(self.cx, sig, &s);
+        let closed = close_sig_in(self.cx, sig, &s, &self.scope);
         let mut out = vec![];
         for t in types {
             let r = self.record(t)?;
@@ -1177,6 +1177,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         .copied()
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let mut fx = Fx::new(cx, vec![]);
+    fx.scope = sig.type_params.clone();
     let u64t = cx.usize_rty();
     let mut params = vec![];
     let mut tables = FxMap::default();

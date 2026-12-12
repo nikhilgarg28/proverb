@@ -132,9 +132,10 @@ pub struct Env {
     /// parameters' propositions over them, from which a call finds the
     /// arguments it leaves out.
     pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
-    /// Each logic fn's type parameters with their bounds' traits, in
-    /// order, by its path: what a call passes before its arguments.
-    pub logic_generics: LayeredMap<String, Vec<(String, Vec<String>)>>,
+    /// Each logic fn's type parameters with their bounds' traits and the
+    /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
+    /// path: what a call passes before its arguments.
+    pub logic_generics: LayeredMap<String, Vec<LogicGeneric>>,
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: LayeredMap<String, Vec<String>>,
@@ -210,6 +211,10 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
     };
     Some(name.to_string())
 }
+
+/// A logic fn's type parameter: its name and each bound's trait with the
+/// associated types that bound fixes.
+pub type LogicGeneric = (String, Vec<(String, Vec<String>)>);
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
 /// logical structure `name` over the receiver `Self`, the trait's
@@ -420,7 +425,10 @@ impl Env {
                     .type_params
                     .iter()
                     .map(|q| {
-                        let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                        let bounds = q.bounds.iter().map(|b| {
+                            let fixed = b.bindings.iter().map(|(n, _)| n.clone());
+                            (d.path_of(b.r#trait).to_string(), fixed.collect())
+                        });
                         (q.name.clone(), bounds.collect())
                     })
                     .collect();
@@ -438,7 +446,10 @@ impl Env {
                         .type_params
                         .iter()
                         .map(|q| {
-                            let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                            let bounds = q.bounds.iter().map(|b| {
+                                let fixed = b.bindings.iter().map(|(n, _)| n.clone());
+                                (d.path_of(b.r#trait).to_string(), fixed.collect())
+                            });
                             (q.name.clone(), bounds.collect())
                         })
                         .collect();
@@ -1218,17 +1229,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .supertraits
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
-                .map(|b| {
-                    Ok(c::Bound {
-                        r#trait: tys.path(b.r#trait),
-                        args: b
-                            .args
-                            .iter()
-                            .map(|a| tys.ty(st, d.node, *a))
-                            .collect::<R<_>>()?,
-                        indices: tys.index_ids(st, d.node, &b.indices)?,
-                    })
-                })
+                .map(|b| tys.bound(st, d.node, b))
                 .collect::<R<Vec<_>>>()?;
             let iface = env.interfaces.get(&name);
             let inductive = match iface {
@@ -2638,6 +2639,21 @@ impl Types<'_> {
         }
     }
 
+    /// A bound with its indices and the associated types it fixes
+    /// (`core.ty.assoc`).
+    fn bound(&self, st: &mut Store, node: t::NodeId, b: &t::TraitRef) -> R<c::Bound> {
+        Ok(c::Bound {
+            r#trait: self.path(b.r#trait),
+            args: self.tys(st, node, &b.args)?,
+            indices: self.index_ids(st, node, &b.indices)?,
+            bindings: b
+                .bindings
+                .iter()
+                .map(|(n, u)| Ok((n.clone(), self.ty(st, node, *u)?)))
+                .collect::<R<_>>()?,
+        })
+    }
+
     fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
@@ -2645,13 +2661,7 @@ impl Types<'_> {
                     .bounds
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
-                    .map(|b| {
-                        Ok(c::Bound {
-                            r#trait: self.path(b.r#trait),
-                            args: self.tys(st, node, &b.args)?,
-                            indices: self.index_ids(st, node, &b.indices)?,
-                        })
-                    })
+                    .map(|b| self.bound(st, node, b))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     name: p.name.clone(),
@@ -7217,13 +7227,23 @@ impl<'a> Body<'a> {
             };
         };
         match link {
-            t::Link::Named { test, .. } => unsupported(test.node, "a named link of a condition"),
-            t::Link::Test(cond) => {
+            // `(h: c)` (`logic.facts.flow.named`): a test whose passing
+            // path knows `h`, for the links after it
+            t::Link::Test(cond) | t::Link::Named { test: cond, .. } => {
+                let name = match link {
+                    t::Link::Named { local, .. } => Some(*local),
+                    _ => None,
+                };
                 let o = self.operand(cond)?;
                 if self.ended() {
                     return Ok(());
                 }
-                let pass = self.path(|fx| fx.chain(rest, ce, arrivals))?;
+                let pass = self.path(|fx| {
+                    if let Some(h) = name {
+                        fx.named_fact(h, cond.node, true)?;
+                    }
+                    fx.chain(rest, ce, arrivals)
+                })?;
                 let fail = self.path(|fx| fx.chain_fail(ce, arrivals))?;
                 let h = self.fresh("h");
                 let at = mem::replace(&mut self.at, cond.node);

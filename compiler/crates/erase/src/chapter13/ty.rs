@@ -134,23 +134,35 @@ impl Cx<'_> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
-        self.norm(&t.subst_types(s))
+        self.close_in(t, s, &[])
+    }
+
+    /// [`Cx::close`] under the type parameters `scope`, whose bounds may
+    /// fix their associated types.
+    pub(crate) fn close_in(&self, t: &Ty, s: &Subst, scope: &[c::TyParam]) -> Ty {
+        self.norm(&t.subst_types(s), scope, &[])
     }
 
     /// The implementation-given type for each associated type of a concrete
-    /// receiver (`Kernel::norm_ty`, without the logic the kernel carries).
-    fn norm(&self, t: &Ty) -> Ty {
-        let all = |ts: &[Ty]| ts.iter().map(|t| self.norm(t)).collect::<Vec<_>>();
+    /// receiver, and for one of a type parameter the type a bound in
+    /// `scope` fixes, `seen` the projections being replaced now
+    /// (`Kernel::norm_ty`, without the logic the kernel carries).
+    fn norm(&self, t: &Ty, scope: &[c::TyParam], seen: &[Ty]) -> Ty {
+        let all = |ts: &[Ty]| {
+            ts.iter()
+                .map(|t| self.norm(t, scope, seen))
+                .collect::<Vec<_>>()
+        };
         match t {
             Ty::Ptr { target } => Ty::Ptr {
-                target: Box::new(self.norm(target)),
+                target: Box::new(self.norm(target, scope, seen)),
             },
             Ty::Array { elem, len } => Ty::Array {
-                elem: Box::new(self.norm(elem)),
+                elem: Box::new(self.norm(elem, scope, seen)),
                 len: len.clone(),
             },
             Ty::Slice { elem } => Ty::Slice {
-                elem: Box::new(self.norm(elem)),
+                elem: Box::new(self.norm(elem, scope, seen)),
             },
             Ty::Tuple { elems } => Ty::Tuple { elems: all(elems) },
             Ty::Named {
@@ -165,11 +177,11 @@ impl Cx<'_> {
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
                 params: all(params),
-                ret: Box::new(self.norm(ret)),
+                ret: Box::new(self.norm(ret, scope, seen)),
             },
             Ty::ExternFn { params, ret } => Ty::ExternFn {
                 params: all(params),
-                ret: Box::new(self.norm(ret)),
+                ret: Box::new(self.norm(ret, scope, seen)),
             },
             Ty::Assoc {
                 r#trait,
@@ -178,18 +190,58 @@ impl Cx<'_> {
                 indices,
             } => {
                 let ts = all(args);
-                let given = ts.split_first().and_then(|(recv, rest)| {
-                    let (i, s) = self.impl_at(recv, r#trait, rest)?;
-                    c::kernel::lookup(&i.assoc_tys, name.as_str()).map(|u| u.subst_types(&s))
-                });
-                match given {
-                    Some(u) => self.norm(&u),
-                    None => Ty::Assoc {
-                        r#trait: r#trait.clone(),
-                        name: name.clone(),
-                        args: ts,
-                        indices: indices.clone(),
-                    },
+                let kept = Ty::Assoc {
+                    r#trait: r#trait.clone(),
+                    name: name.clone(),
+                    args: ts.clone(),
+                    indices: indices.clone(),
+                };
+                match ts.split_first() {
+                    None => kept,
+                    Some((recv @ Ty::Param { name: a }, rest)) => {
+                        // a binding that leads back to a projection being
+                        // replaced leaves it as written, so normalizing ends
+                        if seen.contains(&kept) {
+                            return kept;
+                        }
+                        let seen: Vec<Ty> = seen.iter().cloned().chain([kept.clone()]).collect();
+                        let impls = c::kernel::Impls {
+                            program: self.p,
+                            scope,
+                        };
+                        let fixed = scope
+                            .iter()
+                            .filter(|q| &q.name == a)
+                            .flat_map(|q| q.bounds.iter())
+                            .flat_map(|b| impls.closure_types(recv, b))
+                            .find_map(|c| {
+                                let same = c.r#trait == *r#trait
+                                    && c.args.len() == rest.len()
+                                    && c.args
+                                        .iter()
+                                        .zip(rest)
+                                        .all(|(x, y)| &self.norm(x, scope, &seen) == y);
+                                if same {
+                                    c::kernel::lookup(&c.bindings, name.as_str()).cloned()
+                                } else {
+                                    None
+                                }
+                            });
+                        match fixed {
+                            Some(u) => self.norm(&u, scope, &seen),
+                            None => kept,
+                        }
+                    }
+                    Some((recv, rest)) => {
+                        let given = self.impl_at(recv, r#trait, rest).and_then(|(i, s)| {
+                            c::kernel::lookup(&i.assoc_tys, name.as_str())
+                                .map(|u| u.subst_types(&s))
+                        });
+                        match given {
+                            Some(u) => self.norm(&u, scope, seen),
+                            None => kept,
+                        }
+                    }
                 }
             }
             _ => t.clone(),

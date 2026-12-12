@@ -47,13 +47,14 @@ instance : FromJson Const where
 
 deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
 
-/-- A bound with no arguments or indices is written as its trait's name;
-an empty list of either is left out. -/
+/-- A bound with no arguments, indices or bindings is written as its trait's
+name; an empty list of any of them is left out. -/
 instance {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Bound Tm L) where
-  toJson b := if b.args.isEmpty && b.indices.isEmpty then Lean.toJson b.trait
+  toJson b := if b.args.isEmpty && b.indices.isEmpty && b.bindings.isEmpty then Lean.toJson b.trait
     else Lean.Json.mkObj ([("trait", Lean.toJson b.trait)] ++
       (if b.args.isEmpty then [] else [("args", Lean.toJson b.args)]) ++
-      (if b.indices.isEmpty then [] else [("indices", Lean.toJson b.indices)]))
+      (if b.indices.isEmpty then [] else [("indices", Lean.toJson b.indices)]) ++
+      (if b.bindings.isEmpty then [] else [("bindings", Lean.toJson b.bindings)]))
 
 instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
   fromJson? j := match j.getStr? with
@@ -62,7 +63,8 @@ instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
       let trait ← j.getObjValAs? String "trait"
       let args := (j.getObjValAs? (List (CTy Tm L)) "args").toOption.getD []
       let indices := (j.getObjValAs? (List Tm) "indices").toOption.getD []
-      pure { trait, args, indices }
+      let bindings := (j.getObjValAs? (List (String × CTy Tm L)) "bindings").toOption.getD []
+      pure { trait, args, indices, bindings }
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
