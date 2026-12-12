@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** the owner's C16a decision in the core-semantics review on 2026-12-01
 - **Blocks:** completing C16's zero-sized layout semantics and the core-semantics section's pull request
-- **Rules:** `mem.model`, `mem.layout`, `mem.tokens`, `mem.frac`, `mem.empty`, `mem.retype`, `mem.lend`
+- **Rules:** `mem.model`, `mem.layout`, `mem.deeds`, `mem.frac`, `mem.empty`, `mem.retype`, `mem.lend`
 
 ## Question
 

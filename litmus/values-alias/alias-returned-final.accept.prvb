@@ -3,14 +3,14 @@
 
 fn first_mut(v: &mut Vec<u32>) -> (e: &mut u32)
     needs(@(v.len() > 0))
-    gives(@(final(v) === v.update(0, final(e))))
+    gives(@(final!(v) === v.update(0, final!(e))))
 {
     let e = &mut v[0];
     e                               // the access passes to the caller
 }
 
 fn user(v: &mut Vec<u32>) needs(@(v.len() > 0)) {
-    let before = model(v);
+    let before = model!(v);
     first_mut(&mut v) = 7;
-    prove(model(v) === before.update(0, 7));
+    prove!(model!(v) === before.update(0, 7));
 }

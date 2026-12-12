@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "use std::logical::sym;\nlogic fn next(n: Nat) -> Nat { n + 1 }\nlogic fn law(n: Nat) -> @(n + 1 === next(n)) { sym(unfold!(next(n))) }\n"
+    "app/main.prvb": "use std::logical::sym;\nlogic fn next(n: Nat) -> Nat { n + 1 }\nlogic fn law(n: Nat) -> @(n + 1 === next(n)) { sym(prove!(next(n) === unfold!(next(n)))) }\n"
   }
 }

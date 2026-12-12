@@ -7,6 +7,7 @@ use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K, Node};
 use proverb_types::{Checked, FnId};
 use std::collections::{BTreeMap, BTreeSet};
+pub(crate) mod charter;
 mod conditional;
 mod constructors;
 mod control_sequence;
@@ -19,14 +20,13 @@ mod opening;
 mod proof_exports;
 mod propositions;
 mod quantification;
-pub(crate) mod resource;
 pub(crate) mod runtime;
 mod search;
 mod sequence;
 mod snapshots;
 mod totality;
 mod traits;
-pub(crate) use opaque::{LocationRepresentation, OpaqueType, opaque_definitions};
+pub(crate) use opaque::{AssetRepresentation, OpaqueType, opaque_definitions};
 use traits::{Receiver, Traits};
 
 type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -49,17 +49,17 @@ pub(crate) fn opaque_type(
         return None;
     };
     let field_type = field.ty;
-    let location_family = resolved.world.is_std_item(adt.item, "perm", "Loc")
+    let asset_family = resolved.world.is_std_item(adt.item, "perm", "Asset")
         && adt.generics.len() == 1
         && adt.generics[0].kind == proverb_types::GenericKind::Type
         && matches!(adt.bounds.as_slice(), [bound]
-            if resolved.world.is_std_item(bound.interface, "perm", "Resource")
+            if resolved.world.is_std_item(bound.interface, "perm", "Charter")
                 && sigs.interner.global_kind(bound.receiver) == proverb_types::Kind::Param(0)
                 && bound.arguments.is_empty());
     if !adt.logical
         || !adt.copy
         || adt.not_discard
-        || !adt.generics.is_empty() && !location_family
+        || !adt.generics.is_empty() && !asset_family
         || adt.foreign
         || adt.kind != proverb_types::AdtKind::Struct
         || field.vis != proverb_resolve::Vis::File
@@ -72,7 +72,7 @@ pub(crate) fn opaque_type(
     if decl.child(K::WhereClause).is_some() || decl.child(K::Params).is_some() {
         return None;
     }
-    let builtin = |path: Node<'_>| {
+    let builtin = |file, path: Node<'_>| {
         if path.child(K::ValueArgs).is_some()
             || path.children().any(|n| n.child(K::GenericArgs).is_some())
         {
@@ -83,18 +83,27 @@ pub(crate) fn opaque_type(
             .filter(|n| n.kind() == K::PathSeg)
             .last()?
             .child(K::Ident)?;
-        let Def::Builtin(i) = resolved_at(resolved, item.file, token.index())? else {
+        let Def::Builtin(i) = resolved_at(resolved, file, token.index())? else {
             return None;
         };
         Some(proverb_resolve::names::BUILTIN[i as usize].0)
     };
-    for bound in decl
+    // an open struct's classes are written in its spec
+    let (class_file, class_node) = resolved.world.attributed(adt.item);
+    for bound in resolved
+        .world
+        .file(class_file)
+        .parsed
+        .tree
+        .node(class_node)
         .child(K::Bounds)?
         .children()
         .filter(|n| n.kind() == K::Bound)
     {
-        if !matches!(builtin(bound.child(K::PathType)?)?, "Logical" | "Copy")
-            || bound.child(K::Bang).is_some()
+        if !matches!(
+            builtin(class_file, bound.child(K::PathType)?)?,
+            "Logical" | "Copy"
+        ) || bound.child(K::Bang).is_some()
             || bound.child(K::Question).is_some()
         {
             return None;
@@ -106,25 +115,24 @@ pub(crate) fn opaque_type(
     };
     let source_type = field.child(K::PathType)?;
     let name = format!("$source opaque type {}", adt.item.0);
-    let representation = match builtin(source_type) {
+    let representation = match builtin(item.file, source_type) {
         Some("Nat") => c("Nat"),
         Some("Int") => c("Int"),
-        _ if !location_family => {
-            let proverb_types::Kind::Adt(location, arguments) =
-                sigs.interner.global_kind(field_type)
+        _ if !asset_family => {
+            let proverb_types::Kind::Adt(asset, arguments) = sigs.interner.global_kind(field_type)
             else {
                 return None;
             };
-            if !resolved.world.is_std_item(location, "perm", "Loc") {
+            if !resolved.world.is_std_item(asset, "perm", "Asset") {
                 return None;
             }
             let [carrier] = sigs.interner.global_list(arguments) else {
                 return None;
             };
-            return Some(OpaqueType::Location(LocationRepresentation {
+            return Some(OpaqueType::Asset(AssetRepresentation {
                 name,
                 declaration: adt.item,
-                location,
+                asset,
                 carrier: *carrier,
                 source_type: source_type.index(),
             }));
@@ -132,9 +140,9 @@ pub(crate) fn opaque_type(
         _ => return None,
     };
     let universe = Term::Sort { level: 1 };
-    let (r#type, value) = if location_family {
-        // The erased carrier remains opaque. Resource arguments distinguish
-        // location types even though their private representation is shared.
+    let (r#type, value) = if asset_family {
+        // The erased carrier remains opaque. Charter arguments distinguish
+        // asset types even though their private representation is shared.
         (
             pi(universe.clone(), universe.clone()),
             lam(universe, representation),
@@ -498,7 +506,7 @@ fn logical_call_statement(
         }
         if let Some(call) = body.and_then(|b| b.calls.get(&n.index())) {
             let target = &checked.sigs.fns[call.function.0 as usize];
-            return target.logic && !target.resource_step;
+            return target.logic && !target.permission_step;
         }
         let Some(target) = children(n).into_iter().find(|n| n.kind() != K::Args) else {
             return false;
@@ -519,7 +527,7 @@ fn logical_call_statement(
         };
         id.is_some_and(|id| {
             let target = &checked.sigs.fns[id.0 as usize];
-            target.logic && !target.resource_step
+            target.logic && !target.permission_step
         }) || equality::helper_name(def).is_some()
     }
     children(n)
@@ -571,7 +579,7 @@ struct SharedRecordValues {
     item: proverb_resolve::ItemId,
     depth: usize,
     fields: Vec<(String, Term)>,
-    schema: std::rc::Rc<resource::RecordSchema>,
+    schema: std::rc::Rc<charter::RecordSchema>,
 }
 
 struct Context<'a> {
@@ -607,9 +615,9 @@ struct Context<'a> {
     /// Snapshot projections use the declaration's snapshot field types.
     snapshot_values: BTreeMap<u32, Receiver>,
     snapshot_bindings: std::collections::BTreeSet<u32>,
-    resource_snapshots: Vec<(u32, usize)>,
-    resource_proof_sources: BTreeMap<String, u32>,
-    resource_index_sources: BTreeMap<u32, String>,
+    charter_snapshots: Vec<(u32, usize)>,
+    charter_proof_sources: BTreeMap<String, u32>,
+    charter_index_sources: BTreeMap<u32, String>,
     runtime_values: BTreeMap<u32, sequence::RuntimeValue>,
     /// Mutable formals' result-model binders, present only while checking gives.
     final_parameters: Vec<(u32, usize)>,
@@ -665,9 +673,9 @@ impl<'a> Context<'a> {
             shared_record_values: BTreeMap::new(),
             snapshot_values: BTreeMap::new(),
             snapshot_bindings: std::collections::BTreeSet::new(),
-            resource_snapshots: vec![],
-            resource_proof_sources: BTreeMap::new(),
-            resource_index_sources: BTreeMap::new(),
+            charter_snapshots: vec![],
+            charter_proof_sources: BTreeMap::new(),
+            charter_index_sources: BTreeMap::new(),
             runtime_values: BTreeMap::new(),
             final_parameters: vec![],
             visible_facts: None,
@@ -903,15 +911,15 @@ impl<'a> Context<'a> {
         if let Some(value) = self.logical_variant(n, &[])? {
             return Ok(value);
         }
-        if resource::primitive_path(self, &segments) {
+        if charter::primitive_path(self, &segments) {
             return Err(Box::new(
                 Diagnostic::new(
-                    codes::RESOURCE_STEP_TERM,
-                    format!("`{}` is a resource step", n.text(self.text)),
+                    codes::CHARTER_STEP_TERM,
+                    format!("`{}` is a permission step", n.text(self.text)),
                     n.span(),
                     "a proposition requires a pure logical term",
                 )
-                .help("call the resource step as an action outside this proposition"),
+                .help("call the permission step as an action outside this proposition"),
             ));
         }
         if let Some(term) = self.traits.method(self, n)? {
@@ -1004,15 +1012,15 @@ impl<'a> Context<'a> {
                     .get(&item)
                     .ok_or_else(|| unsupported(n, "this logical declaration"))?;
                 let f = &self.checked.sigs.fns[id.0 as usize];
-                if f.resource_step {
+                if f.permission_step {
                     return Err(Box::new(
                         Diagnostic::new(
-                            codes::RESOURCE_STEP_TERM,
-                            format!("`{}` is a resource step", f.name),
+                            codes::CHARTER_STEP_TERM,
+                            format!("`{}` is a permission step", f.name),
                             n.span(),
                             "a proposition requires a pure logical term",
                         )
-                        .help("call the resource step as an action outside this proposition"),
+                        .help("call the permission step as an action outside this proposition"),
                     ));
                 }
                 if !f.logic {
@@ -1166,7 +1174,7 @@ impl<'a> Context<'a> {
                 if let Some(Def::Item(id)) = definition
                     && let Some(name) = self.names.logical_types.get(&id)
                 {
-                    if self.resolved.world.is_std_item(id, "perm", "Loc") {
+                    if self.resolved.world.is_std_item(id, "perm", "Asset") {
                         if n.child(K::ValueArgs).is_some() {
                             return Err(unsupported(n, "value arguments to a resource location"));
                         }
@@ -1174,26 +1182,26 @@ impl<'a> Context<'a> {
                             .and_then(|s| s.child(K::GenericArgs))
                             .map(children)
                             .unwrap_or_default();
-                        let [resource] = arguments.as_slice() else {
+                        let [charter] = arguments.as_slice() else {
                             return Err(unsupported(
                                 n,
                                 "a resource location without one resource type",
                             ));
                         };
-                        let resource = *resource;
-                        let receiver = self.traits.receiver(self, resource)?;
-                        let resource_trait = self
+                        let charter = *charter;
+                        let receiver = self.traits.receiver(self, charter)?;
+                        let charter_trait = self
                             .traits
                             .interfaces
                             .keys()
                             .copied()
-                            .find(|id| self.resolved.world.is_std_item(*id, "perm", "Resource"))
+                            .find(|id| self.resolved.world.is_std_item(*id, "perm", "Charter"))
                             .ok_or_else(|| {
-                                unsupported(resource, "a location with no checked Resource bound")
+                                unsupported(charter, "an asset with no checked Charter bound")
                             })?;
                         self.traits
-                            .witness(self, &receiver, resource_trait, resource)?;
-                        return Ok(app(c(name), self.ty(resource)?));
+                            .witness(self, &receiver, charter_trait, charter)?;
+                        return Ok(app(c(name), self.ty(charter)?));
                     }
                     if n.child(K::ValueArgs).is_some()
                         || n.children().any(|s| s.child(K::GenericArgs).is_some())
@@ -1222,7 +1230,7 @@ impl<'a> Context<'a> {
                         .get(&interface)
                         .is_some_and(|i| i.logical_carrier)
                 {
-                    let receiver = self.traits.receiver_token(self, token)?;
+                    let receiver = self.traits.receiver_deed(self, token)?;
                     return self
                         .model(&receiver)
                         .ok_or_else(|| unsupported(n, "this logical Self carrier type"));
@@ -1230,7 +1238,7 @@ impl<'a> Context<'a> {
                 if let Some(Def::Item(id)) = definition
                     && self.checked.sigs.adts.get(&id).is_some_and(|a| a.logical)
                 {
-                    if self.names.token_records.contains(&id) {
+                    if self.names.deed_records.contains(&id) {
                         return Err(unsupported(n, "a token record as a pure logical value"));
                     }
                     let receiver = self.traits.receiver(self, n)?;
@@ -1254,7 +1262,7 @@ impl<'a> Context<'a> {
                 {
                     return self
                         .model(&Receiver::Local(local.decl))
-                        .ok_or_else(|| unsupported(n, "this logical resource type parameter"));
+                        .ok_or_else(|| unsupported(n, "this logical charter type parameter"));
                 }
                 self.path(n)
             }
@@ -1961,18 +1969,18 @@ pub(crate) fn typed_postcondition(
     {
         return true;
     }
-    if !f.resource_step
-        && names.token_steps.contains(&id.0)
+    if !f.permission_step
+        && names.deed_steps.contains(&id.0)
         && [K::Needs, K::Gives]
             .into_iter()
             .any(|clause| decl.child(clause).is_some_and(has_proof_item))
     {
         return true;
     }
-    // Mixed token calls check explicit logical parameters in the token telescope.
+    // Mixed deed calls check explicit logical parameters in the deed telescope.
     if crate::has_proof_inputs(f)
         && decl.child(K::Block).is_some()
-        && !resource::has_token_signature(resolved, checked, names, f)
+        && !charter::has_deed_signature(resolved, checked, names, f)
     {
         return true;
     }
@@ -2008,7 +2016,7 @@ pub(crate) fn typed_postcondition(
             .or_else(|| f.params.iter().find(|p| p.decl == local.decl).map(|p| p.ty))
             .or_else(|| {
                 f.receiver
-                    .filter(|(_, token)| *token == local.decl)
+                    .filter(|(_, deed)| *deed == local.decl)
                     .and(f.self_ty)
             })
     };
@@ -2202,7 +2210,7 @@ pub(crate) fn typed_postcondition(
         if n.kind() == K::CallExpr
             && let Some(target) = children(n).into_iter().find(|c| c.kind() != K::Args)
         {
-            let token = match target.kind() {
+            let deed = match target.kind() {
                 K::QualifiedExpr => target.child(K::Ident),
                 K::PathExpr => target
                     .children()
@@ -2211,7 +2219,7 @@ pub(crate) fn typed_postcondition(
                     .and_then(|s| s.child(K::Ident)),
                 _ => None,
             };
-            if token.is_some_and(|t| resolved_at(resolved, file, t.index()) == Some(Def::Member)) {
+            if deed.is_some_and(|t| resolved_at(resolved, file, t.index()) == Some(Def::Member)) {
                 return true;
             }
         }
@@ -2245,12 +2253,12 @@ pub(crate) fn typed_postcondition(
 pub(crate) struct BodyInputs<'a> {
     pub proofs: &'a crate::HashMap<FnId, crate::lower::ProofSites>,
     pub typed_contracts: &'a [Option<bool>],
-    pub resource_sites: &'a [(FnId, Vec<crate::lower::ResourceSite>)],
-    pub location_representations: &'a [LocationRepresentation],
+    pub charter_sites: &'a [(FnId, Vec<crate::lower::CharterSite>)],
+    pub asset_representations: &'a [AssetRepresentation],
 }
 
 /// Returns exactly the function declarations handled here, including failures
-/// already diagnosed. Unsupported generic/resource forms retain the existing
+/// already diagnosed. Unsupported generic/charter forms retain the existing
 /// explicit gap diagnostic; they are never erased as though checked.
 pub(crate) fn elaborate(
     resolved: &Resolved,
@@ -2264,8 +2272,8 @@ pub(crate) fn elaborate(
     let BodyInputs {
         proofs: proof_sites,
         typed_contracts,
-        resource_sites,
-        location_representations,
+        charter_sites,
+        asset_representations,
     } = inputs;
     let previous_errors = diags.len();
     let previous_definitions = program.logical_definitions.len();
@@ -2378,11 +2386,11 @@ pub(crate) fn elaborate(
         }
     }
     let mut environment = CheckedLogicEnv::new(program.logical_definitions.clone());
-    for location in location_representations {
+    for asset in asset_representations {
         environment = environment.map(|admitted| {
-            let file = checked.sigs.adts[&location.declaration].file;
+            let file = checked.sigs.adts[&asset.declaration].file;
             let mut cx = Context::at_file(resolved, checked, names, &traits, file, admitted);
-            if let Err(diagnostic) = location.check_source(&mut cx) {
+            if let Err(diagnostic) = asset.check_source(&mut cx) {
                 diags.push((file, *diagnostic));
             }
             cx.environment
@@ -2471,11 +2479,7 @@ pub(crate) fn elaborate(
         }
         let cached = task.function.and_then(|function| {
             let cache = cache.as_deref()?;
-            let revision = checked
-                .revisions
-                .get(function.0 as usize)
-                .copied()
-                .flatten()?;
+            let revision = cache.source(checked, function)?;
             let stage = match part {
                 Body(_) => "logical-body",
                 Predicate(_) => "logical-predicate",
@@ -2495,12 +2499,14 @@ pub(crate) fn elaborate(
                 )
             });
             let key = cache.key(revision, &(&task.name, runtime, source_predicates.get(&id)));
-            Some((stage, key))
+            let identities = checked.identities.as_ref()?;
+            let signature = &checked.sigs.fns[function.0 as usize];
+            let archive = identities.file(signature.file);
+            let slot = identities.of(signature.file, signature.node)?;
+            Some((stage, key, archive, slot))
         });
-        let previous = cached.and_then(|(stage, key)| {
-            cache
-                .as_deref_mut()?
-                .read(stage, task.file.0 as usize, id as usize, key)
+        let previous = cached.and_then(|(stage, key, archive, slot)| {
+            cache.as_deref_mut()?.read(stage, archive, slot, key)
         });
         let hit = previous.is_some();
         let mut prepared_body = None;
@@ -2512,7 +2518,7 @@ pub(crate) fn elaborate(
                     source_predicates.insert(id, predicate);
                 }
                 target.set_postcondition(program, previous.postcondition);
-                if let Some(body) = previous.resource_body {
+                if let Some(body) = previous.charter_body {
                     target.definition_mut(program).body = Some(body);
                     prepared_exports.insert(id);
                 }
@@ -2549,26 +2555,26 @@ pub(crate) fn elaborate(
                 let (mut core, scope) = target.data(program);
                 let mut preparation = Ok(());
                 let mut exports = false;
-                let mut resource_proof_sites = None;
+                let mut charter_proof_sites = None;
                 if matches!(part, Certificate(_)) {
                     core.typed_postcondition = source_predicates.get(&id).cloned();
-                    if let Ok(i) = resource_sites.binary_search_by_key(&fid.0, |(id, _)| id.0)
+                    if let Ok(i) = charter_sites.binary_search_by_key(&fid.0, |(id, _)| id.0)
                         && let Some(body) = &mut core.body
                     {
-                        let sites = &resource_sites[i].1;
+                        let sites = &charter_sites[i].1;
                         let requested =
-                            resource::requested_proofs(&cx, sites, proof_sites.get(&fid));
-                        // Even without exported resource facts, certificate
+                            charter::requested_proofs(&cx, sites, proof_sites.get(&fid));
+                        // Even without exported charter facts, certificate
                         // replay needs the runtime effects of mixed calls.
-                        if !names.token_steps.contains(&id)
+                        if !names.deed_steps.contains(&id)
                             && requested.is_empty()
                             && sites.iter().all(|site| site.runtime.is_none())
                         {
-                            resource::mask_resource_markers(body, sites);
+                            charter::mask_charter_markers(body, sites);
                         } else {
                             exports = true;
                             let prepared;
-                            (cx, prepared) = resource::lower_for_certificate(
+                            (cx, prepared) = charter::lower_for_certificate(
                                 cx,
                                 program,
                                 scope.clone(),
@@ -2577,14 +2583,14 @@ pub(crate) fn elaborate(
                                 &requested,
                             );
                             preparation = prepared.map(|prepared| {
-                                core.token_contract = prepared.token_contract;
-                                resource_proof_sites = requested.attach_input_sites(
+                                core.deed_contract = prepared.deed_contract;
+                                charter_proof_sites = requested.attach_input_sites(
                                     body,
                                     proof_sites.get(&fid),
                                     prepared.parameter_prefix,
                                 );
                             });
-                            let sources = std::mem::take(&mut cx.resource_proof_sources);
+                            let sources = std::mem::take(&mut cx.charter_proof_sources);
                             cx = Context::new(
                                 resolved,
                                 checked,
@@ -2594,7 +2600,7 @@ pub(crate) fn elaborate(
                                 task.default_for,
                                 cx.environment,
                             );
-                            cx.resource_proof_sources = sources;
+                            cx.charter_proof_sources = sources;
                         }
                     }
                 }
@@ -2607,7 +2613,7 @@ pub(crate) fn elaborate(
                             &mut core,
                             program,
                             &scope,
-                            resource_proof_sites
+                            charter_proof_sites
                                 .as_ref()
                                 .or_else(|| proof_sites.get(&fid)),
                             matches!(part, Predicate(_)),
@@ -2655,10 +2661,12 @@ pub(crate) fn elaborate(
         });
         match lowered {
             Ok(d) => {
-                let snapshot = cached.filter(|_| !hit).map(|(stage, key)| {
+                let snapshot = cached.filter(|_| !hit).map(|(stage, key, archive, slot)| {
                     (
                         stage,
                         key,
+                        archive,
+                        slot,
                         crate::replay::ProofSnapshot {
                             definition: d.0.clone(),
                             level: d.1,
@@ -2669,7 +2677,7 @@ pub(crate) fn elaborate(
                             postcondition: runtime_targets
                                 .get(&id)
                                 .and_then(|target| target.postcondition(program)),
-                            resource_body: prepared_body,
+                            charter_body: prepared_body,
                         },
                     )
                 });
@@ -2694,10 +2702,10 @@ pub(crate) fn elaborate(
                     Ok(next)
                 });
                 if environment.is_ok()
-                    && let Some((stage, key, snapshot)) = snapshot
+                    && let Some((stage, key, archive, slot, snapshot)) = snapshot
                     && let Some(cache) = cache.as_deref()
                 {
-                    cache.write(stage, task.file.0 as usize, id as usize, key, &snapshot);
+                    cache.write(stage, archive, slot, key, &snapshot);
                 }
             }
             Err(d) => {
@@ -2741,16 +2749,16 @@ pub(crate) fn elaborate(
         }
         return handled;
     }
-    if !names.token_steps.is_empty()
+    if !names.deed_steps.is_empty()
         && let Ok(environment) = environment
     {
-        resource::elaborate(
+        charter::elaborate(
             resolved,
             checked,
             names,
             &traits,
             environment,
-            resource_sites,
+            charter_sites,
             &prepared_exports,
             program,
             diags,
@@ -2920,9 +2928,9 @@ fn signature<'s>(
                 "a logical carrier with trait evidence",
             ));
         }
-        // A kernel type contains pure logical values, never linear resource
-        // permissions. Do not erase the distinction for a possibly-resource
-        // type parameter; that requires the resource-step integration.
+        // A kernel type contains pure logical values, never linear charter
+        // permissions. Do not erase the distinction for a possibly-charter
+        // type parameter; that requires the permission-step integration.
         if generic.kind() != K::GenericParam || !logical || !copy {
             return Err(unsupported(
                 generic,
@@ -3019,8 +3027,8 @@ fn contract_proposition(
                 clause.kind(),
                 item,
             )
-            || cx.names.token_steps.contains(&function.0)
-                && resource::token_need(cx.resolved, cx.file, item)
+            || cx.names.deed_steps.contains(&function.0)
+                && charter::deed_need(cx.resolved, cx.file, item)
         {
             continue;
         }
@@ -3128,7 +3136,7 @@ fn postcondition(
         )
         .ok()
     };
-    let token_function = cx.names.token_steps.contains(&cx.function_id().0);
+    let deed_function = cx.names.deed_steps.contains(&cx.function_id().0);
     let tree = &cx.resolved.world.file(f.file).parsed.tree;
     let unit_needs = f.unit_needs.iter().map(|need| {
         tree.node(need.node)
@@ -3144,8 +3152,8 @@ fn postcondition(
                 .iter()
                 .filter(|p| {
                     p.proof_type.is_none()
-                        && (!token_function
-                            || resource::runtime_parameter(cx.resolved, cx.checked, f, p.ty))
+                        && (!deed_function
+                            || charter::runtime_parameter(cx.resolved, cx.checked, f, p.ty))
                 })
                 .map(|p| p.decl),
         )
@@ -3160,9 +3168,9 @@ fn postcondition(
     }
     let gives = decl.child(K::Gives).unwrap_or(decl);
     let mut post = if declaration_only {
-        let ledger_proofs = resource::ledger_proof_requirements(cx.resolved, f, decl);
+        let ledger_proofs = charter::ledger_proof_requirements(cx.resolved, f, decl);
         let mut requirements = Vec::new();
-        if !token_function {
+        if !deed_function {
             for proof in f.params.iter().filter_map(|p| p.proof_type) {
                 let proof = cx.resolved.world.file(f.file).parsed.tree.node(proof);
                 requirements.push(cx.ty(proof)?);
@@ -3194,8 +3202,8 @@ fn postcondition(
             .and_then(|n| n.child(K::NamedRet))
             .map(children)
             .unwrap_or_default();
-        let result = if token_function && !result.is_empty() {
-            let shape = resource::runtime_result(cx.resolved, cx.checked, f)?;
+        let result = if deed_function && !result.is_empty() {
+            let shape = charter::runtime_result(cx.resolved, cx.checked, f)?;
             shape
                 .data
                 .and_then(|(position, _)| result[position].child(K::Ident))

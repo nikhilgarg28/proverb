@@ -1,0 +1,1316 @@
+//! A program of the chapter 13 core as text, in the notation of
+//! `core.syntax`, for reading: a debug form, not an input.
+//!
+//! The model's printer (`CoreSpec.Print`) writes the same text for the same
+//! program. `export chapter13` writes its text beside each fixture as
+//! `<name>.core`, and the corpus test compares it with this printer's. The
+//! notation chapter 13 does not give is chosen in `CoreSpec.Print`, and this
+//! file follows it line for line, including the hashing of long closed
+//! terms (`@h`, listed after the text).
+
+use super::terms::{unfold, unfold_shape};
+use super::*;
+use crate::proof_kernel::Term;
+use proverb_store::terms::Store;
+type TTm = super::TmTree;
+type TShape = super::ShapeTree;
+
+fn commas(xs: impl IntoIterator<Item = String>) -> String {
+    xs.into_iter().collect::<Vec<_>>().join(", ")
+}
+
+/// `<T..; t..>`, nothing when both are empty.
+fn generics(tys: Vec<String>, tms: Vec<String>) -> String {
+    match (tys.is_empty(), tms.is_empty()) {
+        (true, true) => String::new(),
+        (_, true) => format!("<{}>", commas(tys)),
+        _ => format!("<{}; {}>", commas(tys), commas(tms)),
+    }
+}
+
+/// `(a..; b..)`, without the semicolon when `b` is empty.
+fn groups(a: Vec<String>, b: Vec<String>) -> String {
+    if b.is_empty() {
+        format!("({})", commas(a))
+    } else {
+        format!("({}; {})", commas(a), commas(b))
+    }
+}
+
+/// A string literal: `\\`, `\"`, `\n`, `\r`, `\t`, other control
+/// characters as `\u{hex}`, the rest as written.
+fn quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f || c == '⟦' || c == '⟧' => {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32))
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn levels(name: &str, ls: &[u32]) -> String {
+    if ls.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}.{{{}}}", commas(ls.iter().map(u32::to_string)))
+    }
+}
+
+/// A term with no free variable longer than this is printed by hash.
+const HASH_FROM: usize = 60;
+
+/// The term, marked `⟦..⟧` for hashing when it is closed and long.
+fn t_term(t: &TTm) -> String {
+    let s = t_raw(t);
+    if t_closed(t) && s.chars().count() > HASH_FROM {
+        format!("⟦{s}⟧")
+    } else {
+        s
+    }
+}
+
+/// No variable of `L` occurs in the term (`KTm.anyVar`).
+fn t_closed(t: &TTm) -> bool {
+    match t {
+        TTm::Var { .. } => false,
+        TTm::App { f, a } => t_closed(f) && t_closed(a),
+        TTm::Lam { domain, body } | TTm::Pi { domain, body } => t_closed(domain) && t_closed(body),
+        TTm::LetE { ty, value, body } => t_closed(ty) && t_closed(value) && t_closed(body),
+        TTm::Field { t, .. } | TTm::IsBool { t, .. } => t_closed(t),
+        TTm::SetField { t, v, .. } => t_closed(t) && t_closed(v),
+        TTm::Record { s, values } | TTm::Variant { s, values, .. } => {
+            shape_closed(s) && values.iter().all(t_closed)
+        }
+        TTm::ShapeTy { s } => shape_closed(s),
+        TTm::Cases { s, t, r, arms } => {
+            shape_closed(s) && t_closed(t) && t_closed(r) && arms.iter().all(t_closed)
+        }
+        TTm::Model { t, r } => t_closed(t) && t_closed(r),
+        _ => true,
+    }
+}
+
+fn shape_closed(s: &TShape) -> bool {
+    match s {
+        TShape::Scalar { r#type } => t_closed(r#type),
+        TShape::Record { fields, .. }
+        | TShape::Enum {
+            variants: fields, ..
+        } => fields.iter().all(|(_, s)| shape_closed(s)),
+    }
+}
+
+fn t_raw(t: &TTm) -> String {
+    match t {
+        TTm::Var { x } => x.clone(),
+        TTm::Bound { i } => format!("#{i}"),
+        TTm::Sort { u } => format!("Sort {u}"),
+        TTm::Const { name, levels: ls } => levels(name, ls),
+        TTm::App { .. } => {
+            let mut args = Vec::new();
+            let mut head = t;
+            while let TTm::App { f, a } = head {
+                args.push(t_atom(a));
+                head = f;
+            }
+            args.push(t_atom(head));
+            args.reverse();
+            args.join(" ")
+        }
+        TTm::Lam { domain, body } => format!("fun _: {} => {}", t_term(domain), t_term(body)),
+        TTm::Pi { domain, body } => format!("(_: {}) -> {}", t_term(domain), t_term(body)),
+        TTm::LetE { ty, value, body } => {
+            format!(
+                "let _: {} := {}; {}",
+                t_term(ty),
+                t_term(value),
+                t_term(body)
+            )
+        }
+        TTm::Nat { n } => n.clone(),
+        TTm::Field { t, f } => format!("{}.{f}", t_atom(t)),
+        TTm::SetField { t, f, v } => format!("{}{{{f} := {}}}", t_atom(t), t_term(v)),
+        TTm::Record { s, values } => {
+            format!("{}{{{}}}", t_shape(s), commas(values.iter().map(t_term)))
+        }
+        TTm::Variant { s, v, values } => {
+            format!("{}::{v}({})", t_shape(s), commas(values.iter().map(t_term)))
+        }
+        TTm::IsBool { t, value } => format!("@({} === {value})", t_term(t)),
+        TTm::ShapeTy { s } => format!("Snap({})", t_shape(s)),
+        TTm::Cases { t, r, arms, .. } => format!(
+            "cases {} : {} {{{}}}",
+            t_atom(t),
+            t_atom(r),
+            commas(arms.iter().map(t_term))
+        ),
+        TTm::Model { t, r } => format!("model {} : {}", t_atom(t), t_atom(r)),
+        TTm::Unrepresented { what } => format!("unrepresented({what})"),
+        TTm::Hole { id } => format!("?{id}"),
+        TTm::Now { id, x } => format!("now{id}({x})"),
+    }
+}
+
+/// A term in an argument position.
+fn t_atom(t: &TTm) -> String {
+    let s = t_term(t);
+    if s.starts_with('⟦') {
+        return s;
+    }
+    match t {
+        TTm::Sort { .. }
+        | TTm::App { .. }
+        | TTm::Lam { .. }
+        | TTm::Pi { .. }
+        | TTm::LetE { .. } => {
+            format!("({s})")
+        }
+        _ => s,
+    }
+}
+
+/// A snapshot type: the term of a scalar's type, or a declaration's name.
+fn t_shape(s: &TShape) -> String {
+    match s {
+        TShape::Scalar { r#type } => t_atom(r#type),
+        TShape::Record { name, .. } | TShape::Enum { name, .. } => name.clone(),
+    }
+}
+
+/// The term in the store, printed.
+pub fn term(st: &Store, t: &Tm) -> String {
+    t_term(&unfold(st, *t))
+}
+
+fn shape(st: &Store, s: &Shape) -> String {
+    t_shape(&unfold_shape(st, *s))
+}
+
+pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
+    match a {
+        LogicalTy::Ty { r#type } => term(st, r#type),
+        LogicalTy::Snap { s } => format!("Snap({})", shape(st, s)),
+        LogicalTy::Perm { name, indices } if indices.is_empty() => name.clone(),
+        LogicalTy::Perm { name, indices } => {
+            format!("{name}({})", commas(indices.iter().map(|x| term(st, x))))
+        }
+        LogicalTy::Root { r } => match r {
+            crate::chapter13::RootPerm::Abort => "Abort",
+            crate::chapter13::RootPerm::Heap => "Heap",
+            crate::chapter13::RootPerm::Globals => "Globals",
+        }
+        .into(),
+        LogicalTy::None => "none".into(),
+        LogicalTy::Defined { r#type, value } => {
+            format!("{} := {}", logical_ty(st, r#type), term(st, value))
+        }
+    }
+}
+
+/// A kernel term, as a term of the logic (`Kernel.embed`).
+fn embed(t: &Term) -> TTm {
+    let b = |t: &Term| Box::new(embed(t));
+    match t {
+        Term::Sort { level } => TTm::Sort { u: *level },
+        Term::Bound { index } => TTm::Bound { i: *index },
+        Term::Constant { name, levels } => TTm::Const {
+            name: name.clone(),
+            levels: levels.clone(),
+        },
+        Term::App { r#fn, arg } => TTm::App {
+            f: b(r#fn),
+            a: b(arg),
+        },
+        Term::Lam { domain, body } => TTm::Lam {
+            domain: b(domain),
+            body: b(body),
+        },
+        Term::Pi { domain, body } => TTm::Pi {
+            domain: b(domain),
+            body: b(body),
+        },
+        Term::LetE {
+            r#type,
+            value,
+            body,
+        } => TTm::LetE {
+            ty: b(r#type),
+            value: b(value),
+            body: b(body),
+        },
+        // The model reads the numeral as a number.
+        Term::Nat { value } => {
+            let digits = value.trim_start_matches('0');
+            TTm::Nat {
+                n: if digits.is_empty() {
+                    "0".into()
+                } else {
+                    digits.into()
+                },
+            }
+        }
+    }
+}
+
+fn mode(m: Mode) -> &'static str {
+    match m {
+        Mode::Val => "",
+        Mode::Shr => "&",
+        Mode::Mut => "&mut ",
+    }
+}
+
+fn sign(signed: bool) -> &'static str {
+    if signed { "i" } else { "u" }
+}
+
+/// The width part of an integer type's name: `size` for `usize`/`isize`.
+fn int_width(width: u32, size: bool) -> String {
+    if size {
+        "size".into()
+    } else {
+        width.to_string()
+    }
+}
+
+pub fn ty(st: &Store, t: &Ty) -> String {
+    match t {
+        Ty::Int {
+            width,
+            signed,
+            size,
+        } => format!("{}{}", sign(*signed), int_width(*width, *size)),
+        Ty::Bool => "bool".into(),
+        Ty::Char => "char".into(),
+        Ty::Float { width } => format!("f{width}"),
+        Ty::Ptr { target } => format!("Ptr<{}>", ty(st, target)),
+        Ty::Array {
+            elem,
+            len: Len::Lit { n },
+        } => format!("[{}; {n}]", ty(st, elem)),
+        Ty::Array {
+            elem,
+            len: Len::Param { name },
+        } => format!("[{}; {name}]", ty(st, elem)),
+        Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
+        Ty::Str => "str".into(),
+        Ty::Tuple { elems } if elems.len() == 1 => format!("({},)", ty(st, &elems[0])),
+        Ty::Tuple { elems } => format!("({})", commas(elems.iter().map(|x| ty(st, x)))),
+        Ty::Named {
+            name,
+            args,
+            indices,
+        } => {
+            format!(
+                "{name}{}",
+                generics(
+                    args.iter().map(|x| ty(st, x)).collect(),
+                    indices.iter().map(|x| term(st, x)).collect()
+                )
+            )
+        }
+        Ty::FnPtr { modes, params, ret } => format!(
+            "fn({}) -> {}",
+            commas(
+                modes
+                    .iter()
+                    .zip(params)
+                    .map(|(m, p)| format!("{}{}", mode(*m), ty(st, p)))
+            ),
+            ty(st, ret)
+        ),
+        Ty::ExternFn { params, ret } => {
+            format!(
+                "extern fn({}) -> {}",
+                commas(params.iter().map(|x| ty(st, x))),
+                ty(st, ret)
+            )
+        }
+        // binders are printed by their position names (`core.any.type`)
+        Ty::Any {
+            binders,
+            logicals,
+            body,
+        } => {
+            let tys = binders
+                .iter()
+                .enumerate()
+                .map(|(i, (bounds, maybe_linear))| {
+                    let bs: Vec<String> = maybe_linear
+                        .then(|| "?Discard".to_string())
+                        .into_iter()
+                        .chain(bounds.iter().map(|(i, args)| {
+                            if args.is_empty() {
+                                i.clone()
+                            } else {
+                                format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
+                            }
+                        }))
+                        .collect();
+                    let name = super::any_binder(0, i);
+                    if bs.is_empty() {
+                        name
+                    } else {
+                        format!("{name}: {}", bs.join(" + "))
+                    }
+                });
+            let ls = logicals
+                .iter()
+                .enumerate()
+                .map(|(j, a)| format!("{}: {}", super::any_logical(0, j), logical_ty(st, a)));
+            let binders = if logicals.is_empty() {
+                commas(tys)
+            } else {
+                format!("{}; {}", commas(tys), commas(ls))
+            };
+            format!("Any<|{binders}| {}>", ty(st, body))
+        }
+        Ty::Assoc {
+            r#trait,
+            name,
+            args,
+            indices,
+        } => format!(
+            "{}::{name}{}",
+            r#trait,
+            generics(
+                args.iter().map(|x| ty(st, x)).collect(),
+                indices.iter().map(|x| term(st, x)).collect()
+            )
+        ),
+        Ty::Never => "!".into(),
+        Ty::Param { name } => name.clone(),
+        Ty::Logical { ty: a } => logical_ty(st, a),
+    }
+}
+
+pub fn constant(c: &Const) -> String {
+    match c {
+        Const::Int {
+            value,
+            width,
+            signed,
+            size,
+        } => format!("{value}{}{}", sign(*signed), int_width(*width, *size)),
+        Const::Bool { value } => value.to_string(),
+        Const::Char { scalar } => format!("char({scalar})"),
+        Const::Unit => "()".into(),
+        Const::Str { value } => quote(value),
+    }
+}
+
+pub fn place(st: &Store, p: &Place) -> String {
+    match p {
+        Place::Loc { x } => x.clone(),
+        Place::Stat { x } => format!("static {x}"),
+        Place::Field { p, f } => format!("{}.{f}", place(st, p)),
+        Place::Elem { p, index, proof } => {
+            format!(
+                "{}[{}; {}]",
+                place(st, p),
+                operand(st, index),
+                term(st, proof)
+            )
+        }
+        Place::Range { p, lo, hi, proof } => {
+            format!(
+                "{}[{}..{}; {}]",
+                place(st, p),
+                operand(st, lo),
+                operand(st, hi),
+                term(st, proof)
+            )
+        }
+        Place::Payload { p, variant } => format!("{}@{variant}", place(st, p)),
+        Place::AnyPayload { p } => format!("{}@any", place(st, p)),
+    }
+}
+
+pub fn operand(st: &Store, o: &Operand) -> String {
+    match o {
+        Operand::Copy { p } => format!("copy {}", place(st, p)),
+        Operand::Move { p } => format!("move {}", place(st, p)),
+        Operand::Const { c } => constant(c),
+        Operand::FnAddr { g, types, indices } => format!(
+            "fn {g}{}",
+            generics(
+                types.iter().map(|x| ty(st, x)).collect(),
+                indices.iter().map(|x| term(st, x)).collect()
+            )
+        ),
+    }
+}
+
+fn places(st: &Store, ps: &[Place]) -> String {
+    format!("({})", commas(ps.iter().map(|x| place(st, x))))
+}
+
+fn arg(st: &Store, a: &Arg) -> String {
+    match a {
+        Arg::Val { o } => operand(st, o),
+        Arg::Shr { p } => format!("&{}", place(st, p)),
+        Arg::Mut { p } => format!("&mut {}", place(st, p)),
+        Arg::Shrs { ps } => format!("&{}", places(st, ps)),
+        Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
+    }
+}
+
+fn larg(st: &Store, a: &LArg) -> String {
+    match a {
+        LArg::Term { t } => term(st, t),
+        LArg::Perm { k, mode: Mode::Val } => format!("perm {k}"),
+        LArg::Perm { k, mode: m } => format!("{}{k}", mode(*m)),
+        LArg::Place { p, exclusive } => {
+            format!("{}{}", if *exclusive { "&mut " } else { "&" }, place(st, p))
+        }
+    }
+}
+
+fn target(st: &Store, f: &Target) -> String {
+    let head = match &f.callee {
+        Callee::Fn { g } => g.clone(),
+        Callee::Member {
+            r#trait,
+            args,
+            m,
+            indices,
+        } => {
+            format!(
+                "{}{}::{m}",
+                r#trait,
+                generics(
+                    args.iter().map(|x| ty(st, x)).collect(),
+                    indices.iter().map(|x| term(st, x)).collect()
+                )
+            )
+        }
+    };
+    head + &generics(
+        f.types.iter().map(|x| ty(st, x)).collect(),
+        f.indices.iter().map(|x| term(st, x)).collect(),
+    )
+}
+
+/// ` -> (x..)`, nothing when there is none.
+fn binds(xs: &[String]) -> String {
+    if xs.is_empty() {
+        String::new()
+    } else {
+        format!(" -> ({})", xs.join(", "))
+    }
+}
+
+/// ` apart (t..)`, nothing when there is none.
+fn apart(st: &Store, ts: &[Tm]) -> String {
+    if ts.is_empty() {
+        String::new()
+    } else {
+        format!(" apart ({})", commas(ts.iter().map(|x| term(st, x))))
+    }
+}
+
+fn call(st: &Store, f: &Target, args: &[Arg], largs: &[LArg], bs: &[String], ap: &[Tm]) -> String {
+    format!(
+        "{}{}{}{}",
+        target(st, f),
+        groups(
+            args.iter().map(|x| arg(st, x)).collect(),
+            largs.iter().map(|x| larg(st, x)).collect()
+        ),
+        binds(bs),
+        apart(st, ap)
+    )
+}
+
+pub fn rval(st: &Store, r: &RVal) -> String {
+    match r {
+        RVal::Use { o } => operand(st, o),
+        RVal::Call {
+            f,
+            args,
+            largs,
+            binds: bs,
+            apart: ap,
+        } => call(st, f, args, largs, bs, ap),
+        RVal::CallPtr { o, args } => {
+            format!(
+                "call {}({})",
+                operand(st, o),
+                commas(args.iter().map(|x| arg(st, x)))
+            )
+        }
+        RVal::Struct {
+            ty: t,
+            fields,
+            logical,
+        } => {
+            let rt = commas(
+                fields
+                    .iter()
+                    .map(|(f, o)| format!("{f} = {}", operand(st, o))),
+            );
+            let lt = commas(
+                logical
+                    .iter()
+                    .map(|(f, t)| format!("{f} = {}", term(st, t))),
+            );
+            if logical.is_empty() {
+                format!("{} {{ {rt} }}", ty(st, t))
+            } else {
+                format!("{} {{ {rt}; {lt} }}", ty(st, t))
+            }
+        }
+        RVal::Variant {
+            ty: t,
+            v,
+            fields,
+            logical,
+        } => format!(
+            "{}::{v}{}",
+            ty(st, t),
+            groups(
+                fields.iter().map(|x| operand(st, x)).collect(),
+                logical.iter().map(|x| term(st, x)).collect()
+            )
+        ),
+        RVal::Tuple { elems } if elems.len() == 1 => format!("({},)", operand(st, &elems[0])),
+        RVal::Tuple { elems } => format!("({})", commas(elems.iter().map(|x| operand(st, x)))),
+        RVal::Array { elem, elems } => {
+            format!(
+                "array<{}>[{}]",
+                ty(st, elem),
+                commas(elems.iter().map(|x| operand(st, x)))
+            )
+        }
+        RVal::Repeated { o, n } => format!("[{}; {n}]", operand(st, o)),
+        RVal::Len { p } => format!("len(&{})", place(st, p)),
+        RVal::AnyMk {
+            ty: t,
+            witnesses,
+            logical,
+            o,
+        } => format!(
+            "{}({})",
+            any_built(st, t, witnesses, logical),
+            operand(st, o)
+        ),
+    }
+}
+
+/// `Any<..>[C..; t..]`, a trait value type with the witnesses it is built
+/// with.
+fn any_built(st: &Store, t: &Ty, witnesses: &[Ty], logical: &[Tm]) -> String {
+    format!(
+        "{}[{}; {}]",
+        ty(st, t),
+        commas(witnesses.iter().map(|x| ty(st, x))),
+        commas(logical.iter().map(|x| term(st, x)))
+    )
+}
+
+/// `[x -> v, ..]`, nothing when nothing is listed.
+fn listed(xs: &[(String, String)]) -> String {
+    if xs.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "[{}]",
+            commas(xs.iter().map(|(x, v)| format!("{x} -> {v}")))
+        )
+    }
+}
+
+fn params(st: &Store, ps: &[(String, LogicalTy)]) -> String {
+    format!(
+        "({})",
+        commas(
+            ps.iter()
+                .map(|(y, a)| format!("{y}: {}", logical_ty(st, a)))
+        )
+    )
+}
+
+fn indent(out: &mut String, d: usize) {
+    for _ in 0..d {
+        out.push_str("    ");
+    }
+}
+
+fn line(out: &mut String, d: usize, text: &str) {
+    indent(out, d);
+    out.push_str(text);
+    out.push('\n');
+}
+
+/// The statement as lines at depth `d`, each ending in a newline. The rest
+/// of a block is written by the loop, so a long body does not recurse.
+pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
+    loop {
+        let (text, rest): (String, &Stmt) = match s {
+            Stmt::Var { x, ty: t, rest } => (format!("var {x}: {};", ty(st, t)), rest),
+            Stmt::Assign { p, r, rest } => (format!("{} := {};", place(st, p), rval(st, r)), rest),
+            Stmt::LetE {
+                x,
+                ty: a,
+                value,
+                rest,
+            } => (
+                format!("let {x}: {} := {};", logical_ty(st, a), term(st, value)),
+                rest,
+            ),
+            Stmt::Take { k, p, rest } => (format!("take {k} := {};", place(st, p)), rest),
+            Stmt::Put { p, k, rest } => (format!("put {} := {k};", place(st, p)), rest),
+            Stmt::Unpack { p, rest } => (format!("unpack {};", place(st, p)), rest),
+            Stmt::Destruct { p, rest } => (format!("destruct {};", place(st, p)), rest),
+            Stmt::Pack { p, proofs, rest } if proofs.is_empty() => {
+                (format!("pack {};", place(st, p)), rest)
+            }
+            Stmt::Pack { p, proofs, rest } => (
+                format!(
+                    "pack {} using ({});",
+                    place(st, p),
+                    commas(proofs.iter().map(|x| term(st, x)))
+                ),
+                rest,
+            ),
+            Stmt::Case { o, h, arms } => {
+                line(out, d, &format!("case {} as {h} of {{", operand(st, o)));
+                for (v, (xs, body)) in arms {
+                    let head = match xs {
+                        None => v.clone(),
+                        Some(xs) => format!("{v}({})", xs.join(", ")),
+                    };
+                    arm(st, out, d, &head, body);
+                }
+                line(out, d, "}");
+                return;
+            }
+            Stmt::CasePlace {
+                exclusive,
+                p,
+                h,
+                arms,
+            } => {
+                let m = if *exclusive { "&mut " } else { "&" };
+                line(out, d, &format!("case {m}{} as {h} of {{", place(st, p)));
+                for (v, body) in arms {
+                    arm(st, out, d, v, body);
+                }
+                line(out, d, "}");
+                return;
+            }
+            Stmt::Select { p, v, proof, rest } => (
+                format!("select {} as {v} using {};", place(st, p), term(st, proof)),
+                rest,
+            ),
+            Stmt::Join {
+                j,
+                listed: ls,
+                params: ps,
+                body,
+                rest,
+            } => {
+                line(
+                    out,
+                    d,
+                    &format!("join {j}{}{} = {{", listed(ls), params(st, ps)),
+                );
+                stmt(st, out, d + 1, body);
+                line(out, d, "} in");
+                s = rest;
+                continue;
+            }
+            Stmt::Jump { j, args } => {
+                line(
+                    out,
+                    d,
+                    &format!("jump {j}({})", commas(args.iter().map(|x| larg(st, x)))),
+                );
+                return;
+            }
+            Stmt::Loop {
+                l,
+                listed: ls,
+                params: ps,
+                inits,
+                exit_listed,
+                exit_params,
+                body,
+                rest,
+            } => {
+                let ps =
+                    commas(ps.iter().zip(inits).map(|((y, a), i)| {
+                        format!("{y}: {} := {}", logical_ty(st, a), larg(st, i))
+                    }));
+                line(
+                    out,
+                    d,
+                    &format!(
+                        "loop {l}{}({ps}) exit {}{} {{",
+                        listed(ls),
+                        listed(exit_listed),
+                        params(st, exit_params)
+                    ),
+                );
+                stmt(st, out, d + 1, body);
+                line(out, d, "};");
+                s = rest;
+                continue;
+            }
+            Stmt::Continue { l, args } => {
+                line(
+                    out,
+                    d,
+                    &format!("continue {l}({})", commas(args.iter().map(|x| larg(st, x)))),
+                );
+                return;
+            }
+            Stmt::Break { l, args } => {
+                line(
+                    out,
+                    d,
+                    &format!("break {l}({})", commas(args.iter().map(|x| larg(st, x)))),
+                );
+                return;
+            }
+            Stmt::Ret { o, gives } => {
+                line(
+                    out,
+                    d,
+                    &format!(
+                        "return {}",
+                        groups(
+                            vec![operand(st, o)],
+                            gives.iter().map(|x| larg(st, x)).collect()
+                        )
+                    ),
+                );
+                return;
+            }
+            Stmt::RetPlaces { ps, gives } => {
+                let text = groups(
+                    ps.iter().map(|x| place(st, x)).collect(),
+                    gives.iter().map(|x| larg(st, x)).collect(),
+                );
+                line(out, d, &format!("return places {text}"));
+                return;
+            }
+            Stmt::Abort { k } => {
+                line(out, d, &format!("abort &{k}"));
+                return;
+            }
+            Stmt::Absurd { t } => {
+                line(out, d, &format!("absurd {}", term(st, t)));
+                return;
+            }
+            Stmt::EndE { x, rest } => (format!("end {x};"), rest),
+            Stmt::Clear { p, rest } => (format!("clear {};", place(st, p)), rest),
+            Stmt::Hold {
+                x,
+                exclusive,
+                p,
+                apart: ap,
+                rest,
+            } => {
+                let m = if *exclusive { "&mut " } else { "&" };
+                (
+                    format!("hold {x} = {m}{}{};", place(st, p), apart(st, ap)),
+                    rest,
+                )
+            }
+            Stmt::HoldCall {
+                x,
+                f,
+                args,
+                largs,
+                binds: bs,
+                apart: ap,
+                rest,
+            } => (
+                format!("hold {x} = {};", call(st, f, args, largs, bs, ap)),
+                rest,
+            ),
+            Stmt::Release { x, binds: bs, rest } => (format!("release {x}{};", binds(bs)), rest),
+            Stmt::Enter {
+                v,
+                f,
+                x,
+                key,
+                pin,
+                rest,
+            } => (
+                format!("enter {v} := {}(&{x}) -> ({key}, {pin});", target(st, f)),
+                rest,
+            ),
+            Stmt::AnyHold {
+                x,
+                ty: t,
+                witnesses,
+                logical,
+                k,
+                rest,
+            } => (
+                format!("{x} := {}({k});", any_built(st, t, witnesses, logical)),
+                rest,
+            ),
+            Stmt::OpenAny {
+                p,
+                ty: t,
+                types,
+                logicals,
+                body,
+            } => {
+                let names = commas(types.iter().chain(logicals).cloned());
+                line(
+                    out,
+                    d,
+                    &format!("open {}: {} as <{names}> {{", place(st, p), ty(st, t)),
+                );
+                stmt(st, out, d + 1, body);
+                line(out, d, "}");
+                return;
+            }
+        };
+        line(out, d, &text);
+        s = rest;
+    }
+}
+
+fn arm(st: &Store, out: &mut String, d: usize, head: &str, body: &Stmt) {
+    line(out, d + 1, &format!("{head} => {{"));
+    stmt(st, out, d + 2, body);
+    line(out, d + 1, "}");
+}
+
+/// `I`, or `I<T, ..>` with its arguments.
+pub fn bound(st: &Store, b: &Bound) -> String {
+    if b.args.is_empty() {
+        b.r#trait.clone()
+    } else {
+        format!(
+            "{}<{}>",
+            b.r#trait,
+            commas(b.args.iter().map(|x| ty(st, x)).collect::<Vec<_>>())
+        )
+    }
+}
+
+fn ty_param(st: &Store, p: &TyParam) -> String {
+    let mut bounds: Vec<&str> = Vec::new();
+    if p.maybe_linear {
+        bounds.push("?Discard");
+    }
+    if p.copy {
+        bounds.push("Copy");
+    }
+    let named: Vec<String> = p.bounds.iter().map(|x| bound(st, x)).collect();
+    bounds.extend(named.iter().map(String::as_str));
+    if bounds.is_empty() {
+        p.name.clone()
+    } else {
+        format!("{}: {}", p.name, bounds.join(" + "))
+    }
+}
+
+fn needs(st: &Store, n: &NeedsParam) -> String {
+    if n.perm {
+        let after = n
+            .after
+            .as_ref()
+            .map(|a| format!(" -> {}", logical_ty(st, a)))
+            .unwrap_or_default();
+        format!(
+            "perm {}: {}{}{after}",
+            n.name,
+            mode(n.mode),
+            logical_ty(st, &n.ty)
+        )
+    } else {
+        format!("{}: {}", n.name, logical_ty(st, &n.ty))
+    }
+}
+
+fn result(st: &Store, r: &FnResult) -> String {
+    let component =
+        |(x, t): &(bool, Ty)| format!("{}{}", if *x { "&mut " } else { "&" }, ty(st, t));
+    match r {
+        FnResult::Owned { ty: t } => format!("val {}", ty(st, t)),
+        FnResult::Places { components } if components.len() == 1 => component(&components[0]),
+        FnResult::Places { components } => {
+            format!("({})", commas(components.iter().map(component)))
+        }
+    }
+}
+
+fn op_mode(m: OpMode) -> &'static str {
+    match m {
+        OpMode::Proved => "proved",
+        OpMode::Wrapping => "wrapping",
+        OpMode::Overflowing => "overflowing",
+    }
+}
+
+fn intrinsic(i: Intrinsic) -> String {
+    match i {
+        Intrinsic::Arith { op, mode: m } => {
+            let op = match op {
+                ArithOp::Add => "add",
+                ArithOp::Sub => "sub",
+                ArithOp::Mul => "mul",
+                ArithOp::Div => "div",
+                ArithOp::Rem => "rem",
+                ArithOp::Shl => "shl",
+                ArithOp::Shr => "shr",
+                ArithOp::And => "and",
+                ArithOp::Or => "or",
+                ArithOp::Xor => "xor",
+            };
+            format!("{op} {}", op_mode(m))
+        }
+        Intrinsic::Cmp { op } => match op {
+            CmpOp::Eq => "eq",
+            CmpOp::Ne => "ne",
+            CmpOp::Lt => "lt",
+            CmpOp::Le => "le",
+            CmpOp::Gt => "gt",
+            CmpOp::Ge => "ge",
+        }
+        .into(),
+        Intrinsic::Not => "not".into(),
+        Intrinsic::Neg { mode: m } => format!("neg {}", op_mode(m)),
+        Intrinsic::Convert { mode: m } => format!("convert {}", op_mode(m)),
+        Intrinsic::Drop => "drop".into(),
+        Intrinsic::Bits { op } => match op {
+            BitsOp::CountOnes => "count_ones",
+            BitsOp::CountZeros => "count_zeros",
+            BitsOp::LeadingZeros => "leading_zeros",
+            BitsOp::TrailingZeros => "trailing_zeros",
+            BitsOp::RotateLeft => "rotate_left",
+            BitsOp::RotateRight => "rotate_right",
+            BitsOp::SwapBytes => "swap_bytes",
+        }
+        .into(),
+        Intrinsic::Bytes { op } => match op {
+            BytesOp::ToLe => "to_le_bytes",
+            BytesOp::ToBe => "to_be_bytes",
+            BytesOp::FromLe => "from_le_bytes",
+            BytesOp::FromBe => "from_be_bytes",
+        }
+        .into(),
+    }
+}
+
+/// The attribute lines of a signature's flags.
+fn flags(s: &FnSig) -> String {
+    let mut out = String::new();
+    let intrinsic = s
+        .intrinsic
+        .map(|i| format!("#[intrinsic({})]", intrinsic(i)));
+    for (on, attr) in [
+        (s.erased, "#[erased]".to_string()),
+        (intrinsic.is_some(), intrinsic.unwrap_or_default()),
+        (s.scope_enter, "#[scope_enter]".into()),
+        (s.scope_exit, "#[scope_exit]".into()),
+        (s.c_abi, "#[c_abi]".into()),
+        (s.drop_def, "#[drop_def]".into()),
+    ] {
+        if on {
+            out.push_str(&attr);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// `fn name<a: I, ..; y: A, ..>(x: M T, ..; z: A, ..) -> (r: R; w: A, ..)`.
+fn signature(st: &Store, kw: &str, name: &str, s: &FnSig) -> String {
+    let generic = generics(
+        s.type_params.iter().map(|x| ty_param(st, x)).collect(),
+        s.generic
+            .iter()
+            .map(|(y, a)| format!("{y}: {}", logical_ty(st, a)))
+            .collect(),
+    );
+    let ps = s
+        .params
+        .iter()
+        .map(|(x, (m, t))| format!("{x}: {}{}", mode(*m), ty(st, t)))
+        .collect();
+    let gs = s
+        .gives
+        .iter()
+        .map(|(w, a)| format!("{w}: {}", logical_ty(st, a)))
+        .collect();
+    format!(
+        "{}{kw} {name}{generic}{} -> {}",
+        flags(s),
+        groups(ps, s.needs.iter().map(|x| needs(st, x)).collect()),
+        groups(vec![format!("{}: {}", s.result, result(st, &s.ret))], gs)
+    )
+}
+
+fn body(st: &Store, b: Option<&Stmt>) -> String {
+    match b {
+        None => ";\n".into(),
+        Some(s) => {
+            let mut out = String::from(" {\n");
+            stmt(st, &mut out, 1, s);
+            out.push_str("}\n");
+            out
+        }
+    }
+}
+
+fn definition(x: &Definition) -> String {
+    format!(
+        "{}{}: {} := {}\n",
+        if x.opaque_body { "opaque def " } else { "def " },
+        x.name,
+        t_term(&embed(&x.r#type)),
+        t_term(&embed(&x.value))
+    )
+}
+
+/// `#[drop(f)]`: the type's `Drop` implementation's `drop` is `f`.
+fn drop_attr(drop: &Option<String>) -> String {
+    drop.as_ref()
+        .map_or(String::new(), |f| format!("#[drop({f})]\n"))
+}
+
+fn struct_decl(st: &Store, s: &StructDecl) -> String {
+    format!(
+        "{}{}{}{}struct {}{} {{ {} }}\n",
+        if s.plain { "#[plain]\n" } else { "" },
+        if s.linear { "#[linear]\n" } else { "" },
+        if s.copy { "#[copy]\n" } else { "" },
+        drop_attr(&s.drop),
+        s.name,
+        generics(
+            s.type_params.iter().map(|x| ty_param(st, x)).collect(),
+            s.indices.clone()
+        ),
+        commas(s.fields.iter().map(|(f, t)| format!("{f}: {}", ty(st, t))))
+    )
+}
+
+fn enum_decl(st: &Store, e: &EnumDecl) -> String {
+    let variants = e.variants.iter().map(|(v, ts)| {
+        if ts.is_empty() {
+            v.clone()
+        } else {
+            format!("{v}({})", commas(ts.iter().map(|x| ty(st, x))))
+        }
+    });
+    format!(
+        "{}{}{}enum {}{} {{ {} }}\n",
+        if e.plain { "#[plain]\n" } else { "" },
+        if e.copy { "#[copy]\n" } else { "" },
+        drop_attr(&e.drop),
+        e.name,
+        generics(
+            e.type_params.iter().map(|x| ty_param(st, x)).collect(),
+            vec![]
+        ),
+        commas(variants)
+    )
+}
+
+fn trait_decl(st: &Store, t: &TraitDecl) -> String {
+    let supers = if t.supers.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ": {}",
+            t.supers
+                .iter()
+                .map(|x| bound(st, x))
+                .collect::<Vec<_>>()
+                .join(" + ")
+        )
+    };
+    let mut out = format!(
+        "trait {}{}{supers} {{\n",
+        t.name,
+        generics(t.params.clone(), vec![])
+    );
+    line(
+        &mut out,
+        1,
+        &format!("interface := {};", term(st, &t.interface)),
+    );
+    for n in &t.assocs {
+        line(&mut out, 1, &format!("type {n};"));
+    }
+    for (m, s) in &t.members {
+        for l in format!("{};", signature(st, "fn", m, s)).split('\n') {
+            line(&mut out, 1, l);
+        }
+    }
+    for (m, f) in &t.defaults {
+        line(&mut out, 1, &format!("default {m} = {f};"));
+    }
+    out.push_str("}\n");
+    out
+}
+
+fn impl_decl(st: &Store, i: &Impl) -> String {
+    let mut out = format!(
+        "impl{} {}{} for {} {{\n",
+        generics(
+            i.type_params.iter().map(|x| ty_param(st, x)).collect(),
+            vec![]
+        ),
+        i.r#trait,
+        generics(i.args.iter().map(|x| ty(st, x)).collect(), vec![]),
+        ty(st, &i.ty)
+    );
+    line(
+        &mut out,
+        1,
+        &format!("witness := {};", term(st, &i.witness)),
+    );
+    for (n, t) in &i.assoc_tys {
+        line(&mut out, 1, &format!("type {n} = {};", ty(st, t)));
+    }
+    for (m, f) in &i.members {
+        line(&mut out, 1, &format!("{m} = {f};"));
+    }
+    out.push_str("}\n");
+    out
+}
+
+fn record(st: &Store, r: &PermRecord) -> String {
+    format!(
+        "{}perm record {}({}) {{ {}; {} }}\n",
+        if r.linear { "linear " } else { "" },
+        r.name,
+        commas(
+            r.indices
+                .iter()
+                .map(|(i, t)| format!("{i}: {}", term(st, t)))
+        ),
+        commas(
+            r.values
+                .iter()
+                .map(|(v, t)| format!("{v}: {}", term(st, t)))
+        ),
+        commas(
+            r.fields
+                .iter()
+                .map(|(f, a)| format!("{f}: {}", logical_ty(st, a)))
+        )
+    )
+}
+
+fn static_decl(st: &Store, s: &StaticDecl) -> String {
+    format!(
+        "static {}{}: {} = {};\n",
+        if s.mutable { "mut " } else { "" },
+        s.name,
+        ty(st, &s.ty),
+        constant(&s.init)
+    )
+}
+
+/// The program's declarations, one after another with a blank line
+/// between: definitions, permission types, records, roots, structs, enums,
+/// traits, implementations, statics, trusted declarations, erased
+/// functions, then functions, each with its body when it has one and the
+/// bodies with no signature after them.
+pub fn program(st: &Store, p: &Program) -> String {
+    let lookup = |n: &str| p.bodies.iter().find(|(m, _)| m == n).map(|(_, b)| b);
+    let mut decls: Vec<String> = Vec::new();
+    decls.extend(p.definitions.iter().map(definition));
+    decls.extend(
+        p.perms
+            .iter()
+            .map(|(n, l)| format!("{}perm {n};\n", if *l { "linear " } else { "" })),
+    );
+    decls.extend(p.records.iter().map(|x| record(st, x)));
+    decls.extend(p.structs.iter().map(|x| struct_decl(st, x)));
+    decls.extend(p.enums.iter().map(|x| enum_decl(st, x)));
+    decls.extend(p.traits.iter().map(|x| trait_decl(st, x)));
+    decls.extend(p.impls.iter().map(|x| impl_decl(st, x)));
+    decls.extend(p.statics.iter().map(|x| static_decl(st, x)));
+    decls.extend(
+        p.trusted
+            .iter()
+            .map(|(n, s)| format!("{};\n", signature(st, "trusted fn", n, s))),
+    );
+    decls.extend(
+        p.erased_fns
+            .iter()
+            .map(|(n, (s, b))| signature(st, "erased fn", n, s) + &body(st, b.as_ref())),
+    );
+    decls.extend(
+        p.fns
+            .iter()
+            .map(|(n, s)| signature(st, "fn", n, s) + &body(st, lookup(n))),
+    );
+    decls.extend(
+        p.bodies
+            .iter()
+            .filter(|(n, _)| !p.fns.iter().any(|(m, _)| m == n))
+            .map(|(n, b)| format!("body {n}{}", body(st, Some(b)))),
+    );
+    hashed(&decls.join("\n"))
+}
+
+/// FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8 hex
+/// digits.
+fn hash(s: &str) -> String {
+    let h = s.bytes().fold(14695981039346656037u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(1099511628211)
+    });
+    format!("{:08x}", h & 0xffff_ffff)
+}
+
+/// Replace each innermost `⟦t⟧` by `@h`, then list each `@h := t` once, in
+/// the order first met, after the text.
+fn hashed(s: &str) -> String {
+    let mut stack = vec![String::new()];
+    let mut seen = Vec::new();
+    let mut table = String::new();
+    for c in s.chars() {
+        match c {
+            '⟦' => stack.push(String::new()),
+            '⟧' if stack.len() >= 2 => {
+                let inner = stack.pop().expect("an open term");
+                let h = hash(&inner);
+                if !seen.contains(&h) {
+                    table.push_str(&format!("@{h} := {inner}\n"));
+                    seen.push(h.clone());
+                }
+                stack
+                    .last_mut()
+                    .expect("the text")
+                    .push_str(&format!("@{h}"));
+            }
+            '⟧' => {}
+            c => stack.last_mut().expect("the text").push(c),
+        }
+    }
+    let text = stack.swap_remove(0);
+    if table.is_empty() {
+        text
+    } else {
+        format!("{text}\n{table}")
+    }
+}
+
+/// A body as text, its long closed terms hashed.
+pub fn body_text(st: &Store, s: &Stmt) -> String {
+    let mut out = String::new();
+    stmt(st, &mut out, 0, s);
+    hashed(&out)
+}

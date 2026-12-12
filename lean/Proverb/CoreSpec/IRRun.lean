@@ -1,0 +1,545 @@
+import Proverb.CoreSpec.Erase
+import Proverb.CoreSpec.Layout
+import Proverb.CoreSpec.Run
+
+/-!
+# The runtime IR, run
+
+An interpreter of the IR that erasure produces (`CoreSpec.Erase`). Running
+a program's Core (`CoreSpec.Run`) and running its erased IR must end the
+same way; `core-run` prints both and `cargo xtask diff-run --core` compares
+them with each other and with the compiled program.
+
+Memory is byte-addressed, laid out by the backends' rule
+(`CoreSpec.Layout`), so the model checks the offsets the backends use
+(issues/witness-table-dictionaries.md, W4). A block is an array of bytes.
+A scalar (an integer, a boolean, a character, a tag, a pointer, a function
+address) is not encoded into bytes: its first byte holds the scalar and
+its size, and the rest of its bytes are marked as part of it. A read of a
+scalar must start at such a byte with the expected size and at an offset
+that is a multiple of the scalar's alignment, or the run is stuck. A write
+that lands inside a scalar destroys it, so a read through a wrong offset
+is stuck rather than reading stale data. Copying bytes copies these marks;
+a copy that cuts a scalar leaves its pieces unreadable. Padding and
+memory never written are empty.
+
+A local is a block of its own, except a parameter passed by reference: its
+local names the caller's place. Statics are blocks stored before the run.
+A pointer is a block and a byte offset in it.
+-/
+namespace Proverb.CoreSpec.IRRun
+open Proverb.CoreSpec Proverb.CoreSpec.Erase Proverb.CoreSpec.Layout
+open Proverb.CoreSpec.Run (Cell Loc Stop Outcome)
+
+/-- One byte of memory. -/
+inductive Byte where
+  | empty
+  /-- The first byte of a scalar of `size` bytes. -/
+  | start (c : Cell) (size : Nat)
+  /-- A later byte of the scalar that starts before it. -/
+  | part
+  deriving Inhabited
+
+/-- A value of an IR type: as many bytes as the type's size. -/
+abbrev Image := Array Byte
+
+structure Mem where
+  blocks : Array (Option (Array Byte)) := #[]
+  /-- Where each static is stored. -/
+  statics : List (String × Loc) := []
+  /-- The slot stack's block, once a slot is made, and its top. The block
+  grows as slots need it, up to `SLOT_STACK_BYTES`. -/
+  slotBlock : Option Nat := none
+  slotTop : Nat := 0
+  fuel : Nat
+
+abbrev M := StateT Mem (Except Stop)
+
+def stuck {α : Type} (why : String) : M α := throw (.stuck why)
+
+def tick : M Unit := do
+  let h ← get
+  match h.fuel with
+  | 0 => throw .outOfFuel
+  | n + 1 => set { h with fuel := n }
+
+def lay (P : IProgram) (t : IType) : M Layout :=
+  match layout P t with
+  | .ok l => pure l
+  | .error e => stuck e
+
+def size (P : IProgram) (t : IType) : M Nat := return (← lay P t).size
+
+/-- The image of one scalar of `n` bytes. -/
+def scalar (c : Cell) (n : Nat) : Image :=
+  if n == 0 then #[] else #[.start c n] ++ Array.replicate (n - 1) .part
+
+def empty (n : Nat) : Image := Array.replicate n .empty
+
+/-- `img` with `part` written at `off`, its scalars that do not fit cut. -/
+def place (img part : Image) (off : Nat) : Image := Id.run do
+  let mut out := img
+  for i in [0:part.size] do
+    out := out.set! (off + i) part[i]!
+  out
+
+/-- The bytes of a block from `off`, a scalar cut by either end made
+unreadable. -/
+def cut (b : Array Byte) (off n : Nat) : Image := Id.run do
+  let mut out : Image := (b.extract off (off + n))
+  for i in [0:out.size] do
+    match out[i]! with
+    | .start _ k => if i + k > n then out := out.set! i .empty
+    | _ => pure ()
+  out
+
+def block (l : Loc) : M (Array Byte) := do
+  let some (some b) := (← get).blocks[l.block]? | stuck "a freed or unallocated block"
+  pure b
+
+def readImage (l : Loc) (n : Nat) : M Image := do
+  let b ← block l
+  if l.off + n > b.size then stuck "a read outside its block"
+  pure (cut b l.off n)
+
+def writeImage (l : Loc) (img : Image) : M Unit := do
+  let mut b ← block l
+  if l.off + img.size > b.size then stuck "a write outside its block"
+  if img.size == 0 then return
+  -- A scalar that starts before the write and reaches into it is destroyed.
+  let mut j := l.off
+  while j > 0 do
+    j := j - 1
+    match b[j]! with
+    | .part => continue
+    | .start _ k => if j + k > l.off then b := b.set! j .empty
+    | .empty => pure ()
+    break
+  -- So is a scalar that the write cuts at its end.
+  let mut k := l.off + img.size
+  while k < b.size do
+    match b[k]! with
+    | .part => b := b.set! k .empty; k := k + 1
+    | _ => break
+  b := place b img l.off
+  modify fun h => { h with blocks := h.blocks.set! l.block (some b) }
+
+def alloc (n : Nat) : M Loc := do
+  let h ← get
+  set { h with blocks := h.blocks.push (some (empty n)) }
+  pure ⟨h.blocks.size, 0⟩
+
+/-- The bytes of the slot stack and the largest alignment a slot may ask
+for: `proverb_erase::SLOT_STACK_BYTES` and `SLOT_ALIGN`. -/
+def slotStackBytes : Nat := 8 * 2 ^ 20
+def slotAlign : Nat := 16
+
+/-- A slot of `size` bytes at a multiple of `align` above the top. -/
+def slot (size align : Nat) : M Loc := do
+  let h ← get
+  let at_ := (h.slotTop + align - 1) / align * align
+  if align == 0 || align > slotAlign || at_ + size > slotStackBytes then throw .abort
+  let b ← match h.slotBlock with
+    | some b => pure b
+    | none => do
+      let l ← alloc 0
+      modify fun h => { h with slotBlock := some l.block }
+      pure l.block
+  let h ← get
+  let some (some bytes) := h.blocks[b]? | stuck "the slot stack is gone"
+  let bytes := if bytes.size < at_ + size then bytes ++ empty (at_ + size - bytes.size) else bytes
+  set { h with blocks := h.blocks.set! b (some bytes), slotTop := at_ + size }
+  pure ⟨b, at_⟩
+
+def free (l : Loc) : M Unit :=
+  modify fun h => { h with blocks := h.blocks.set! l.block none }
+
+/-- The scalar an image holds. -/
+def scalarOf (img : Image) : M Cell :=
+  match (img[0]? : Option Byte) with
+  | some (.start c k) => if k == img.size then pure c else stuck "a read of part of a scalar"
+  | some .part => stuck "a read of part of a scalar"
+  | some .empty => stuck "a read of an empty value"
+  | none => stuck "a read of a scalar of no size"
+
+/-- The scalar at a location, of type `t`. -/
+def readScalar (P : IProgram) (l : Loc) (t : IType) : M Cell := do
+  let ly ← lay P t
+  if l.off % ly.align != 0 then stuck "a misaligned read"
+  scalarOf (← readImage l ly.size)
+
+def asNat : Cell → M Nat
+  | .int v => if v < 0 then stuck "a negative index" else pure v.toNat
+  | _ => stuck "an index that is not an integer"
+
+def asLoc : Cell → M Loc
+  | .ptr b o => pure ⟨b, o⟩
+  | _ => stuck "a dereference of a value that is not a pointer"
+
+def offsetBy (l : Loc) (k : Nat) : Loc := ⟨l.block, l.off + k⟩
+
+/-- `usize` of the program's target. -/
+def usize (P : IProgram) : IType := Erase.wordIType P.word
+
+/-- The bytes of a pointer, a function address or a `usize`. -/
+def ptrBytes (P : IProgram) : Nat := P.word / 8
+
+structure Frame where
+  /-- Where each local is stored, by index. -/
+  locals : Array Loc
+  types : Array IType
+
+/-- How a statement ended. -/
+inductive Flow where
+  | normal
+  | ret (img : Image)
+  | brk (l : Nat)
+  | cont (l : Nat)
+  deriving Inhabited
+
+/-- The value of an index. -/
+def index (P : IProgram) (fr : Frame) : Index → M Nat
+  | .literal n => pure n
+  | .local l => do asNat (← readScalar P fr.locals[l]! fr.types[l]!)
+  | .deref l => do
+    let .ptr t := fr.types[l]! | stuck "an index through a value that is not a pointer"
+    asNat (← readScalar P (← asLoc (← readScalar P fr.locals[l]! (.ptr t))) t)
+
+/-- The data, length and element type of an array or slice at a location. -/
+def sequence (P : IProgram) (l : Loc) : IType → M (Loc × Nat × IType)
+  | .array t n => pure (l, n, t)
+  | .slice t => do
+    let p ← readScalar P l (.ptr t)
+    let n ← readScalar P (offsetBy l (ptrBytes P)) (usize P)
+    pure (← asLoc p, ← asNat n, t)
+  | _ => stuck "an element of a value that is neither an array nor a slice"
+
+/-- The location and type of a place. -/
+def placeOf (P : IProgram) (fr : Frame) (p : IPlace) : M (Loc × IType) := do
+  let mut (l, t) ← match p.root with
+    | .local x => pure (fr.locals[x]!, fr.types[x]!)
+    | .static x => do
+      match (← get).statics.lookup x, (P.statics.find? (·.1 == x)) with
+      | some l, some (_, t, _) => pure (l, t)
+      | _, _ => stuck s!"{x} is not a static"
+  for proj in p.path do
+    match proj, t with
+    | .deref, .ptr u => l ← asLoc (← readScalar P l t); t := u
+    | .field i, .struct n => do
+      let some fs := P.structs.lookup n | stuck s!"no struct {n}"
+      let some (_, u) := fs[i]? | stuck "no such field"
+      let some off := (← lay P t).fields[i]? | stuck "no such field"
+      l := offsetBy l off; t := u
+    | .element ix, _ => do
+      let (data, n, u) ← sequence P l t
+      let i ← index P fr ix
+      if i ≥ n then stuck "an element past the end"
+      l := offsetBy data (i * (← size P u)); t := u
+    | .payload v f, .enum n => do
+      let some vs := P.enums.lookup n | stuck s!"no enum {n}"
+      let some (_, ts) := vs[v]? | stuck "no such variant"
+      let some u := ts[f]? | stuck "no such payload field"
+      let some offs := (← lay P t).variants[v]? | stuck "no such variant"
+      let some off := offs[f]? | stuck "no such payload field"
+      l := offsetBy l off; t := u
+    | _, _ => stuck "a projection the place's type does not have"
+  pure (l, t)
+
+/-- The type of a constant operand. -/
+def constType (P : IProgram) : IOperand → Option IType
+  | .u32 _ => some .u32
+  | .integer w s _ => some (.int w s)
+  | .bool _ => some .bool
+  | .char _ => some .char
+  | .unit => some .unit
+  | .function _ => some (.ptr .unit)
+  | .sizeOf _ | .alignOf _ => some (usize P)
+  | .read _ => none
+
+/-- An operand's image, and its type. -/
+def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
+  | .read p => do
+    let (l, t) ← placeOf P fr p
+    let ly ← lay P t
+    if l.off % ly.align != 0 then stuck "a misaligned read"
+    pure (← readImage l ly.size, t)
+  | .function g => pure (scalar (.fn g []) (ptrBytes P), .ptr .unit)
+  | .u32 n => pure (scalar (.int n) 4, .u32)
+  | .integer w s v => pure (scalar (.int v) (w / 8), .int w s)
+  | .bool b => pure (scalar (.bool b) 1, .bool)
+  | .char c => pure (scalar (.char c) 4, .char)
+  | .unit => pure (#[], .unit)
+  | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P), usize P)
+  | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P), usize P)
+
+def cell (P : IProgram) (fr : Frame) (o : IOperand) : M Cell := do
+  scalarOf (← operand P fr o).1
+
+/-- The width and signedness of an integer type. -/
+def intType : IType → Option (Nat × Bool)
+  | .u32 => some (32, false)
+  | .int w s => some (w, s)
+  | _ => none
+
+/-- The image of a primitive operation's result of type `dest`. -/
+def ofPrim (P : IProgram) (dest : IType) (r : Prim.Result) : M Image := do
+  match r with
+  | .int v => pure (scalar (.int v) (← size P dest))
+  | .bool b => pure (scalar (.bool b) 1)
+  | .abort => throw .abort
+  | .undefined why => stuck why
+
+def lookupFn (P : IProgram) (g : String) : M IFunction :=
+  match P.functions.find? (·.name == g) with
+  | some f => pure f
+  | none => stuck s!"no function {g}"
+
+/-- Fields of the given types at the given offsets, in an image of `n`
+bytes. -/
+def assemble (n : Nat) (parts : List (Image × Nat)) : Image :=
+  parts.foldl (fun img (p, off) => place img p off) (empty n)
+
+mutual
+
+partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : M Image := do
+  tick
+  let f ← lookupFn P g
+  let some body := f.body | stuck s!"a call of {g}, which has no body"
+  if f.params.length != args.length then stuck "a call with the wrong number of arguments"
+  let types := f.locals.toArray.map (·.2)
+  -- Every local gets a block; a by-reference parameter's is replaced by
+  -- the caller's place.
+  let mut locals : Array Loc := #[]
+  let mut owned : List Loc := []
+  for t in types do
+    let l ← alloc (← size P t)
+    locals := locals.push l
+    owned := l :: owned
+  for ((x, _), (a, caller)) in f.params.zip args do
+    match a with
+    | .value o => writeImage locals[x]! (← operand P caller o).1
+    | .shared p | .mutable p => do
+      let (l, _) ← placeOf P caller p
+      locals := locals.set! x l
+  let fr : Frame := { locals, types }
+  let flow ← exec P fr body
+  for l in owned do free l
+  match flow with
+  | .ret img => pure img
+  | _ => stuck s!"{g} ended without returning"
+
+partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Image
+  | .use o => return (← operand P fr o).1
+  | .prim op mode a b => do
+    -- An operation's width is its operands'; a flag's result is a `bool`.
+    let width ← if mode == .flag then pure (← operand P fr a).2 else pure dest
+    let a ← cell P fr a
+    let b ← cell P fr b
+    let compare (c : CmpOp) : M Image :=
+      match a, b with
+      | .int x, .int y | .char x, .char y => pure (scalar (.bool (Prim.cmp c x y)) 1)
+      | .bool x, .bool y => pure (scalar (.bool (Prim.cmp c x.toNat y.toNat)) 1)
+      | _, _ => stuck "a comparison of operands of another type"
+    let arith (o : ArithOp) : M Image :=
+      match intType width, a, b with
+      | some (w, s), .int x, .int y => ofPrim P dest (Prim.arith o mode w s x y)
+      | _, .bool x, .bool y =>
+        match o with
+        | .and => pure (scalar (.bool (x && y)) 1)
+        | .or => pure (scalar (.bool (x || y)) 1)
+        | .xor => pure (scalar (.bool (x != y)) 1)
+        | _ => stuck "arithmetic on booleans"
+      | _, _, _ => stuck "arithmetic on operands of another type"
+    match op with
+    | .add => arith .add | .sub => arith .sub | .mul => arith .mul
+    | .div => arith .div | .mod => arith .rem
+    | .shl => arith .shl | .shr => arith .shr
+    | .and => arith .and | .or => arith .or | .xor => arith .xor
+    | .eq => compare .eq | .ne => compare .ne | .lt => compare .lt
+    | .le => compare .le | .gt => compare .gt | .ge => compare .ge
+  | .count op o => do
+    match intType (← operand P fr o).2, ← cell P fr o with
+    | some (w, _), .int x =>
+      let u := Prim.bits w x
+      let n := match op with
+        | .ones => Prim.popcount w u
+        | .leadingZeros => Prim.leadingZeros w u
+        | .trailingZeros => Prim.trailingZeros w u
+      pure (scalar (.int n) 4)
+    | _, _ => stuck "a bit count of an operand of another type"
+  | .not o => do
+    match intType dest, ← cell P fr o with
+    | some (w, s), .int x => pure (scalar (.int (Prim.not w s x)) (w / 8))
+    | _, .bool x => pure (scalar (.bool !x) 1)
+    | _, _ => stuck "a complement of an operand of another type"
+  | .neg mode o => do
+    let width ← if mode == .flag then pure (← operand P fr o).2 else pure dest
+    match intType width, ← cell P fr o with
+    | some (w, s), .int x => ofPrim P dest (Prim.neg mode w s x)
+    | _, _ => stuck "a negation of an operand of another type"
+  | .convert mode o t => do
+    match intType t, ← cell P fr o with
+    | some (w, s), .int x => ofPrim P dest (Prim.convert mode w s x)
+    | _, _ => stuck "a conversion of an operand of another type"
+  | .call g as => callFn P g (as.map (·, fr))
+  | .callPtr o as => do
+    match ← cell P fr o with
+    | .fn g _ => callFn P g (as.map (·, fr))
+    | _ => stuck "a call through a value that is not a function address"
+  | .struct n os => do
+    let ly ← lay P (.struct n)
+    let parts ← os.mapM fun o => return (← operand P fr o).1
+    pure (assemble ly.size (parts.zip ly.fields))
+  | .enum n v os => do
+    let ly ← lay P (.enum n)
+    let some offs := ly.variants[v]? | stuck "no such variant"
+    let parts ← os.mapM fun o => return (← operand P fr o).1
+    -- The tag is a `u32` at offset 0 (`CoreSpec.Layout`): a shared generic
+    -- body reads and writes it as one.
+    pure (assemble ly.size ((scalar (.int v) 4, 0) :: parts.zip offs))
+  | .address p => do let (l, _) ← placeOf P fr p; pure (scalar (.ptr l.block l.off) (ptrBytes P))
+  | .array os => do
+    let parts ← os.mapM fun o => return (← operand P fr o).1
+    pure (parts.foldl (· ++ ·) #[])
+  | .arrayRepeat o => do
+    let .array _ n := dest | stuck "a repeated array assigned to a non-array"
+    let img := (← operand P fr o).1
+    pure ((List.replicate n img).foldl (· ++ ·) #[])
+  | .range p lo hi => do
+    let (l, t) ← placeOf P fr p
+    let (data, n, u) ← sequence P l t
+    let lo ← index P fr lo
+    let hi ← index P fr hi
+    if lo > hi || hi > n then stuck "a range outside its sequence"
+    let start := offsetBy data (lo * (← size P u))
+    let w := ptrBytes P
+    pure (assemble (2 * w) [(scalar (.ptr start.block start.off) w, 0), (scalar (.int (hi - lo : Nat)) w, w)])
+  | .len p _ => do
+    let (l, t) ← placeOf P fr p
+    let (_, n, _) ← sequence P l t
+    pure (scalar (.int n) (← size P dest))
+  | .slot size align => do
+    let size ← asNat (← cell P fr size)
+    let align ← asNat (← cell P fr align)
+    let l ← slot size align
+    pure (scalar (.ptr l.block l.off) (ptrBytes P))
+  | .slotMark => do pure (scalar (.int (← get).slotTop) (ptrBytes P))
+  | .offset base bytes => do
+    let l ← asLoc (← cell P fr base)
+    let n ← asNat (← cell P fr bytes)
+    pure (scalar (.ptr l.block (l.off + n)) (ptrBytes P))
+  -- Memory is untyped bytes: a cast keeps the address.
+  | .pointerCast o _ => do pure (← operand P fr o).1
+
+partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
+  | .block ss => do
+    for s in ss do
+      match ← exec P fr s with
+      | .normal => pure ()
+      | flow => return flow
+    pure .normal
+  | .assign p v => do
+    let (l, t) ← placeOf P fr p
+    writeImage l (← value P fr t v)
+    pure .normal
+  | .ite o a b => do
+    match ← cell P fr o with
+    | .bool true => exec P fr a
+    | .bool false => exec P fr b
+    | _ => stuck "a branch on a value that is not a boolean"
+  | .case o arms => do
+    let (img, t) ← operand P fr o
+    let .int tag ← scalarOf (img.extract 0 4) | stuck "a case on a value with no tag"
+    let v := tag.toNat
+    let some (_, binds, body) := arms.find? (·.1 == v) | stuck "no arm for the variant"
+    let some offs := (← lay P t).variants[v]? | stuck "no such variant"
+    for (x, off) in binds.zip offs do
+      let n ← size P fr.types[x]!
+      writeImage fr.locals[x]! (cut img off n)
+    exec P fr body
+  | .casePlace p arms => do
+    let (l, _) ← placeOf P fr p
+    let .int tag ← readScalar P l .u32 | stuck "a case on a value with no tag"
+    let v := tag.toNat
+    let some (_, body) := arms.find? (·.1 == v) | stuck "no arm for the variant"
+    exec P fr body
+  | .loop l body => do
+    let mut out := Flow.normal
+    for _ in [0:100000] do
+      tick
+      match ← exec P fr body with
+      | .normal => continue
+      | .cont k => if k == l then continue else out := .cont k
+      | .brk k => out := if k == l then .normal else .brk k
+      | flow => out := flow
+      break
+    pure out
+  | .brk l => pure (.brk l)
+  | .cont l => pure (.cont l)
+  | .ret o => do pure (.ret (← operand P fr o).1)
+  | .abort => throw .abort
+  | .endE _ => pure .normal
+  | .slotRelease mark => do
+    let m ← asNat (← cell P fr mark)
+    modify fun h => { h with slotTop := m }
+    pure .normal
+  | .copyBytes dst src n => do
+    let d ← asLoc (← cell P fr dst)
+    let s ← asLoc (← cell P fr src)
+    let n ← asNat (← cell P fr n)
+    if d.block == s.block && d.off < s.off + n && s.off < d.off + n then
+      stuck "a byte copy between overlapping ranges"
+    writeImage d (← readImage s n)
+    pure .normal
+
+end
+
+/-- Store every static before the run starts: its initializer's operands
+one after another (one constant, or the bytes of a text). -/
+def allocStatics (P : IProgram) : M Unit :=
+  P.statics.forM fun (name, t, init) => do
+    let l ← alloc (← size P t)
+    let mut off := 0
+    for o in init do
+      let some ct := constType P o | stuck "a static initialized by a read"
+      let ly ← lay P ct
+      off := (off + ly.align - 1) / ly.align * ly.align
+      let img ← match o with
+        | .integer w _ v => pure (scalar (.int v) (w / 8))
+        | .u32 n => pure (scalar (.int n) 4)
+        | .bool b => pure (scalar (.bool b) 1)
+        | .char c => pure (scalar (.char c) 4)
+        | .function g => pure (scalar (.fn g []) (ptrBytes P))
+        -- A witness in a member table.
+        | .sizeOf t => do pure (scalar (.int (← size P t)) (ptrBytes P))
+        | .alignOf t => do pure (scalar (.int (← lay P t).align) (ptrBytes P))
+        | _ => pure #[]
+      writeImage (offsetBy l off) img
+      off := off + ly.size
+    modify fun h => { h with statics := h.statics ++ [(name, l)] }
+
+/-- The scalars of a value of type `t`, in order: what `core-run` prints. -/
+partial def cells (P : IProgram) (t : IType) (img : Image) : M (List Cell) := do
+  match t with
+  | .unit => pure []
+  | .struct n => do
+    let some fs := P.structs.lookup n | stuck s!"no struct {n}"
+    let ly ← lay P t
+    let parts ← (fs.zip ly.fields).mapM fun ((_, u), off) => do
+      cells P u (cut img off (← size P u))
+    pure parts.flatten
+  | _ => pure [← scalarOf img]
+
+/-- Run `main` with no arguments. -/
+def run (P : IProgram) (fuel : Nat := 100000) : Outcome :=
+  let go : M (List Cell) := do
+    allocStatics P
+    let main ← lookupFn P "main"
+    cells P main.result (← callFn P "main" [])
+  match go.run { fuel := fuel } with
+  | .ok (cs, _) => .returned cs
+  | .error .abort => .aborted
+  | .error (.stuck why) => .stuck why
+  | .error .outOfFuel => .outOfFuel
+
+end Proverb.CoreSpec.IRRun

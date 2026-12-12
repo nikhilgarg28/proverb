@@ -1,0 +1,23 @@
+#[erased]
+erased fn transfer<; x1: Asset Bool, x2: Asset Bool, e: Eq.{1} (Asset Bool) x1 x2, s1: Bool, s2: Bool, es: Eq.{1} Bool s1 s2>(; perm input: Deed(Bool, Charter.bool, x1, s1)) -> (result: val (); out: Deed(Bool, Charter.bool, x2, s2)) {
+    var unit: ();
+    unit := Deed::cast<; Bool, Charter.bool, x1, s1, x2, s2>(; perm input, Eq.refl.{1} (Asset Bool) x1, es) -> (moved);
+    end unit;
+    return ((); perm moved)
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, Bool.true>(; Eq.refl.{1} Bool Bool.true) -> (asset, deed);
+    end unit;
+    var unit: ();
+    unit := transfer<; asset, asset, Eq.refl.{1} (Asset Bool) asset, Bool.true, Bool.true, Eq.refl.{1} Bool Bool.true>(; perm deed) -> (output);
+    end unit;
+    var unit: ();
+    unit := Deed::cast<; Bool, Charter.bool, asset, Bool.true, asset, Bool.true>(; perm output, Eq.refl.{1} (Asset Bool) asset, Eq.refl.{1} Bool Bool.true) -> (renamed);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, asset, Bool.true>(; &renamed) -> (valid);
+    end unit;
+    return (42u32)
+}

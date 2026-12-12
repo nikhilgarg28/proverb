@@ -1,0 +1,26 @@
+use std::perm::{Asset, Deed};
+
+#[derive(!Discard)]
+perm Right<R: ?Discard + Charter>(asset: Asset<R>) {
+    owned: Deed<R>(asset, R::empty()),
+}
+
+logic fn verify_deed<R: ?Discard + Charter, key: Asset<R>>(
+    loan: &mut Deed<R>(key, R::empty())
+) -> @(R::valid(R::empty())) { Deed<R>::validate(&loan) }
+
+logic fn certify<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R>(key)) -> @(R::valid(R::empty())) {
+    verify_deed<R, key>(&mut right.owned)
+}
+
+logic fn relay<R: ?Discard + Charter, key: Asset<R>>(right: &mut Right<R>(key))
+    -> @(R::valid(R::empty())) { certify<R, key>(&mut right) }
+
+fn main() -> u32 {
+    let (asset, owned) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let mut right: Right<Piece>(asset) = Right { owned };
+    let checked = relay<Piece, asset>(&mut right);
+    let Right { owned } = right;
+    let verified = Deed<Piece>::validate(&owned);
+    42
+}

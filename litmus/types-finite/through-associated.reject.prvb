@@ -1,0 +1,9 @@
+//~ question: Is a struct rejected when an associated type it holds is defined to hold the struct?
+//~ spec: types.decl.finite
+//~ rfc: 0045
+
+trait Shape { type Out; }
+
+struct Holder<T: Shape> { out: T::Out } //~ error[P0248]: `Holder` holds a value of its own type
+
+impl Shape for u8 { type Out = Holder<u8>; }

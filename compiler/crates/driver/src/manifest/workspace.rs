@@ -213,6 +213,10 @@ impl Workspace {
         package: &Table,
         snapshot: Option<&Path>,
     ) -> Result<Option<Self>> {
+        if super::is_script(path) {
+            // A single-file package belongs to no workspace (`pkg.script`).
+            return Ok(None);
+        }
         let own = table(manifest, "workspace", path)?;
         let explicit = string(package, "workspace", path)?;
         if own.is_some() && explicit.is_some() {

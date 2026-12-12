@@ -1,0 +1,18 @@
+{
+ "question": "Is a public signature rejected when its `unfold!` would export a body naming a private field?",
+ "spec": [
+  "logic.unfold.signature",
+  "logic.unfold.privacy"
+ ],
+ "rfc": "0046",
+ "issue": "issues/unfold-term.md",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+  "app/src/lib.prvb": "use std::logical::ModelOf;\n\npub struct Pair { pub a: u32, b: u32 }\n\nimpl Pair {\n    pub logic fn ordered(p: ModelOf<Pair>) -> Prop { p.a <= p.b }\n    pub logic fn ordered_eq(p: ModelOf<Pair>) -> @(Self::ordered(p) === unfold!(Self::ordered(p))) { _ }\n}\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "private"
+ }
+}

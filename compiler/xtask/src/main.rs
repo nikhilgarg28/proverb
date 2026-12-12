@@ -3,6 +3,10 @@
 mod backend_bench;
 mod bench;
 mod configuration_reference;
+mod lean_erase;
+mod messages;
+mod parse_reference;
+mod pipeline;
 mod proof_control;
 mod proof_kernel;
 mod proof_loop;
@@ -14,6 +18,7 @@ mod rfc;
 mod runtime;
 mod source_fact_scope;
 mod stdgen;
+mod term_store;
 mod unfolding;
 
 use repo::{Example, Outcome};
@@ -33,6 +38,7 @@ fn main() -> ExitCode {
         },
         Some("coverage") => coverage(&root, args.iter().any(|a| a == "--all")),
         Some("questions") => questions::write(&root),
+        Some("messages") => messages::check(&root, args.iter().any(|a| a == "--record")),
         Some("rfcs") => rfc::list(&root),
         Some("std") => stdgen::write(&root),
         Some("pr-check") => {
@@ -44,6 +50,11 @@ fn main() -> ExitCode {
             )
         }
         Some("lean-compare") => match args.get(1) {
+            Some(stage) if stage == "erase" => lean_erase::compare(
+                &root,
+                flag(&args, "--only").as_deref(),
+                args.iter().any(|a| a == "--verbose"),
+            ),
             Some(stage) => reference::compare(
                 &root,
                 stage,
@@ -77,6 +88,15 @@ fn main() -> ExitCode {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(2000),
         ),
+        Some("diff-store") => term_store::compare(
+            &root,
+            flag(&args, "--fuzz")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(2000),
+            flag(&args, "--damage")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(4000),
+        ),
         Some("diff-proof") => proof_kernel::compare(
             &root,
             flag(&args, "--fuzz")
@@ -89,6 +109,15 @@ fn main() -> ExitCode {
                 .unwrap_or(20000);
             diff_core(&root, fuzz)
         }
+        Some("diff-run") if args.iter().any(|a| a == "--core") => {
+            let corpus = args
+                .iter()
+                .position(|a| a == "--corpus")
+                .and_then(|i| args.get(i + 1))
+                .map(|d| root.join(d));
+            runtime::compare_core(&root, corpus.as_deref())
+        }
+        Some("pipeline") => pipeline::pipeline(&root),
         Some("diff-run") => runtime::compare(
             &root,
             flag(&args, "--fuzz")
@@ -140,12 +169,14 @@ fn usage() -> bool {
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples; what happens to error marks\n\
+         \x20 messages [--record]       diagnostics use no word of diagnostics/banned-words.txt\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
+         \x20 diff-store [--fuzz <n>] [--damage <n>] stored kernel terms against Lean\n\
          \x20 diff-proof-plan [--fuzz <n>] runtime proof contexts against Lean\n\
          \x20 diff-proof-loop [--fuzz <n>] typed loop obligations against Lean\n\
          \x20 diff-proof-control [--fuzz <n>] scoped branch proof contexts against Lean\n\
@@ -211,7 +242,9 @@ fn fenced_examples<'a>(text: &'a str, prefix: &str) -> Vec<(&'a str, &'a str)> {
 }
 
 fn valid_code(code: &str) -> bool {
-    code.len() == 5 && code.starts_with('P') && code[1..].chars().all(|c| c.is_ascii_digit())
+    code.len() == 5
+        && (code.starts_with('P') || code.starts_with('W'))
+        && code[1..].chars().all(|c| c.is_ascii_digit())
 }
 
 fn check(root: &Path) -> bool {
@@ -460,10 +493,13 @@ fn check(root: &Path) -> bool {
             }
             continue;
         }
+        // An internal code reports a compiler bug (P0906, RFC 0056): no
+        // program can show it.
         if !text.contains(&format!("proverb reject {page}"))
             && !text.contains(&format!("core reject {page}"))
             && !text.contains(&format!("cli reject {page}"))
             && !text.contains("- **Status:** retired")
+            && !text.contains("- **Status:** internal")
         {
             r.error(
                 &at,
@@ -502,7 +538,16 @@ fn check(root: &Path) -> bool {
                 found.dedup();
                 found
             };
-            let syntax = codes_of(&proverb_syntax::parse(code).diags);
+            // configuration selection is part of reading a file: it reports
+            // the attributes that are not Proverb's (`syntax.attr`)
+            let syntax = {
+                use proverb_syntax::configuration::{Atom, Configuration, select};
+                let configuration = Configuration {
+                    declared: [Atom::Flag("test".into())].into(),
+                    enabled: Default::default(),
+                };
+                codes_of(&select(proverb_syntax::parse(code), code, &configuration).diags)
+            };
             let resolved =
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
             let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -511,6 +556,9 @@ fn check(root: &Path) -> bool {
                 .iter()
                 .flat_map(|f| f.diags.iter().cloned())
                 .chain(checked.files.iter().flat_map(|f| f.diags.iter().cloned()))
+                // a warning changes nothing an example shows: the warning
+                // pages give theirs as `cli` examples
+                .filter(|d| !d.code.is_warning())
                 .collect();
             // These examples go through checking and elaboration when all
             // earlier stages accepted the source.
@@ -556,6 +604,7 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
+        .chain([proverb_elab::from_typed::UNUSED_NEED].iter())
         .chain(
             [
                 proverb_syntax::Code(900),
@@ -577,7 +626,7 @@ fn check(root: &Path) -> bool {
     }
     for page in pages.iter().filter(|p| valid_code(p)) {
         let n: u16 = page[1..].parse().unwrap_or(u16::MAX);
-        let known = reported.iter().any(|c| c.0 == n);
+        let known = reported.iter().any(|c| c.to_string() == *page);
         let text =
             fs::read_to_string(root.join(format!("diagnostics/{page}.md"))).unwrap_or_default();
         let planned = text.contains("- **Status:** planned");
@@ -599,7 +648,7 @@ fn check(root: &Path) -> bool {
     for path in stdgen::stale(root) {
         r.error(
             &path,
-            "out of date with std/prim/int.template: run `cargo xtask std`",
+            "out of date with its template: run `cargo xtask std`",
         );
     }
 
@@ -663,7 +712,8 @@ fn check(root: &Path) -> bool {
         r.errors.len(),
         r.warnings.len()
     );
-    r.errors.is_empty()
+    let messages = messages::check(root, false);
+    r.errors.is_empty() && messages
 }
 
 fn context(root: &Path, id: &str) -> bool {

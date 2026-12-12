@@ -1,0 +1,23 @@
+[package]
+name = "proverb-sysroot"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+description = "The toolchain's checked standard library, built once per compiler source"
+build = "build.rs"
+
+[dependencies]
+proverb-core = { path = "../core" }
+proverb-store = { path = "../store" }
+proverb-target = { path = "../target_config" }
+proverb-resolve = { path = "../resolve" }
+proverb-types = { path = "../types" }
+proverb-elab = { path = "../elab" }
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
+
+[build-dependencies]
+blake3 = "1"
+
+[dev-dependencies]
+serde_json = "1"

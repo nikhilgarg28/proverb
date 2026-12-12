@@ -1,0 +1,44 @@
+#[erased]
+erased fn relay<; x: Asset Bool, s: Bool>(; perm input: Deed(Bool, Charter.bool, x, s)) -> (result: val (); out: Deed(Bool, Charter.bool, x, s)) {
+    return ((); perm input)
+}
+
+#[erased]
+erased fn worker<; x: Asset Bool, s: Bool>(; perm input: Deed(Bool, Charter.bool, x, s)) -> (result: val (); out: Deed(Bool, Charter.bool, x, s)) {
+    var unit: ();
+    unit := relay<; x, s>(; perm input) -> (output);
+    end unit;
+    return ((); perm output)
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, Bool.true>(; Eq.refl.{1} Bool Bool.true) -> (asset, all);
+    end unit;
+    var unit: ();
+    unit := Deed::split<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; perm all) -> (kept, whole);
+    end unit;
+    var unit: ();
+    unit := worker<; asset, let _: Bool := Bool.true; #0>(; perm whole) -> (out);
+    end unit;
+    var unit: ();
+    unit := Deed::join<; Bool, Charter.bool, asset, Bool.false, Bool.true>(; perm kept, perm out) -> (joined);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, asset, @fdcc7d93>(; &joined) -> (result validity);
+    end unit;
+    return (42u32)
+}
+
+@a28f1f38 := fun _: Charter.interface Bool => (_: Bool) -> (_: Bool) -> Bool
+@ce3899f3 := (_: Bool) -> Eq.{1} Bool (#6 (#6 #2 #1) #0) (#6 #2 (#6 #1 #0))
+@c02c4db2 := (_: Bool) -> @ce3899f3
+@298cafb4 := (_: Bool) -> @c02c4db2
+@3327b3c1 := fun _: (_: Bool) -> (_: Bool) -> (_: #6 (#7 #1 #0)) -> #7 #2 => fun _: #5 #4 => #7
+@96cab4f9 := fun _: (_: Bool) -> Eq.{1} Bool (#5 #0 #3) #0 => @3327b3c1
+@44e93de5 := fun _: @298cafb4 => @96cab4f9
+@67e8e170 := fun _: (_: Bool) -> (_: Bool) -> Eq.{1} Bool (#4 #1 #0) (#4 #0 #1) => @44e93de5
+@066c440b := fun _: Bool => @67e8e170
+@ffbd4f84 := fun _: (_: Bool) -> Sort 0 => @066c440b
+@d614ce12 := fun _: (_: Bool) -> (_: Bool) -> Bool => @ffbd4f84
+@fdcc7d93 := Charter.interface.rec.{1} Bool @a28f1f38 @d614ce12 Charter.bool Bool.false Bool.true

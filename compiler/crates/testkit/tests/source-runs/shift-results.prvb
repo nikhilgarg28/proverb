@@ -1,0 +1,16 @@
+// A shift's result is stated with the prelude's `pow2`: a proved `<<` gives
+// `a * pow2(n)` exactly and `>>` gives `a / pow2(n)`, as logic `<<` and `>>`
+// state them.
+//~ exit 5
+fn same(a: u32, b: u32) -> u32 needs(@(a === b)) { b }
+
+fn shifts(a: u32, n: u32) -> u32 needs(@(a << n < 4294967296)) {
+    let b = a << n;
+    let c = same(b, a << n);
+    let d = c >> n;
+    same(d, c >> n)
+}
+
+fn main() -> u32 {
+    shifts(5u32, 3u32)
+}

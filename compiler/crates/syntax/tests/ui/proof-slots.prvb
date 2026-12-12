@@ -1,0 +1,19 @@
+// RFC 0036: `e by p` ends the expression it proves.
+fn compared(a: u32, b: u32, c: u32) -> bool {
+    a + b by h > c
+}
+fn twice(a: u32, b: u32) -> u32 {
+    a + b by h by g
+}
+fn in_head(a: u32, b: u32) -> u32 {
+    if a + b by h > 0 { 1 } else { 0 }
+}
+fn not_a_proof(a: u32, b: u32) -> u32 {
+    a + b by -h
+}
+
+fn procedures(a: u32, b: u32) -> u32 {
+    let s = a + b by linear;
+    prove!(s >= a) by linear;
+    a * b by compute
+}

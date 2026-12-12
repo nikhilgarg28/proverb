@@ -1,0 +1,14 @@
+
+fn observe_right<key: Asset<Piece>>(number: u32) -> u32
+    needs(value: &CapturedRight<Piece>(key))
+{
+    let valid = Deed<Piece>::validate(&value.owned);
+    number
+}
+
+fn relay_right<R: ?Discard + Charter, key: Asset<R>>(number: u32) -> u32
+    needs(value: &CapturedRight<R>(key))
+{
+    let valid = Deed<R>::validate(&value.owned);
+    number
+}

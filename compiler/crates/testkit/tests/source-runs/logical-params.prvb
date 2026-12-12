@@ -1,0 +1,14 @@
+//~ exit 42
+// A logic fn may take logical parameters, here propositions. A call that
+// leaves them out has them found from the types of the proofs it passes,
+// and the search applies an implication in scope to a proof of its premise.
+logic fn chain<p: Prop, q: Prop>(a: @p, h: @(p ==> q)) -> @q { prove!(q) }
+
+logic fn widen() -> @(5 < 10 ==> 5 < 20) { prove!(5 < 10 ==> 5 < 20) }
+
+logic fn five() -> @(5 < 20) {
+    let a = prove!(5 < 10);
+    chain(a, widen())
+}
+
+fn main() -> u32 { 42 }

@@ -28,76 +28,128 @@ impl Emit<'_> {
         match i {
             Index::Literal(n) => format!("UINT64_C({n})"),
             Index::Local(id) => self.local(id),
-            Index::Deref(id) => self.place(Place::Deref(id)),
+            Index::Deref(id) => self.place(&Place::local(id).deref()),
         }
     }
-    fn place(&self, p: Place) -> String {
-        match p {
-            Place::Static(i) => format!("pv_static{i}"),
-            Place::StaticElement(i, ix) => format!("pv_static{i}.data[{}]", self.index(ix)),
-            Place::Local(id) => self.local(id),
-            Place::Deref(id) => format!("(*({}))", self.local(id)),
-            Place::Element(id, ix) => format!("{}.data[{}]", self.local(id), self.index(ix)),
-            Place::DerefElement(id, ix) => {
-                format!("{}.data[{}]", self.place(Place::Deref(id)), self.index(ix))
-            }
-            Place::Field(id, f) | Place::DerefField(id, f) => {
-                let root = if matches!(p, Place::DerefField(..)) {
-                    Place::Deref(id)
-                } else {
-                    Place::Local(id)
-                };
-                let Type::Struct(s) = self.p.types[self.operand_ty(Operand::Read(root)).0] else {
-                    unreachable!()
-                };
-                format!("{}.{}", self.place(root), field_name(self.p, s, f))
-            }
-        }
-    }
-    fn operand(&self, o: Operand) -> String {
-        match o {
-            Operand::Read(p) => self.place(p),
-            Operand::Function(id) => c_function(id),
-            Operand::Integer {
-                bits,
-                signed,
-                value,
-            } => {
-                if bits == 128 {
-                    let raw = value.bits();
-                    let high = (raw >> 64) as u64;
-                    let low = raw as u64;
-                    let tag = if signed { "i128" } else { "u128" };
-                    format!("pv_from_bits_{tag}(UINT64_C({high}), UINT64_C({low}))")
-                } else if let IntegerValue::Signed(n) = value
-                    && n < 0
-                {
-                    format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(n + 1))
-                } else {
-                    format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
+    fn place(&self, p: &Place) -> String {
+        let mut out = match p.root {
+            Root::Static(i) => format!("pv_static{i}"),
+            Root::Local(id) => self.local(id),
+        };
+        let mut ty = self.p.root_ty(self.f, p.root);
+        for &proj in &p.path {
+            out = match (proj, &self.p.types[ty.0]) {
+                (Proj::Deref, _) => format!("(*({out}))"),
+                (Proj::Field(f), Type::Struct(s)) => format!("{out}.{}", field_name(self.p, *s, f)),
+                (Proj::Element(ix), _) => format!("{out}.data[{}]", self.index(ix)),
+                (Proj::Payload { variant, field }, _) => {
+                    format!("({out}).payload.v{variant}.f{field}")
                 }
-            }
+                (Proj::Field(_), _) => unreachable!("verified place"),
+            };
+            ty = self.p.project(ty, proj).expect("verified place");
+        }
+        out
+    }
+    fn operand(&self, o: &Operand) -> String {
+        match *o {
+            Operand::Read(ref p) => self.place(p),
+            // A zero-sized type has no C declaration; by the layout rule it
+            // has size 0 and alignment 1. `layout_assertions` checks the
+            // others against the rule where the C compiler lays them out.
+            Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
+            Operand::Function(id) => c_function(id),
+            Operand::Integer { .. } => constant(o),
             Operand::U32(n) => format!("UINT32_C({n})"),
             Operand::Bool(b) => b.to_string(),
             Operand::Char(n) => format!("UINT32_C({n})"),
             Operand::Unit => "(void)0".into(),
         }
     }
+    /// A binary primitive operation; comparisons other than `==`, `!=`
+    /// and `<` have been rewritten to those.
+    fn prim(&self, op: Op, mode: Overflow, a: &Operand, b: &Operand) -> String {
+        let ty = &self.p.types[self.operand_ty(a).0];
+        let (x, mut y) = (self.operand(a), self.operand(b));
+        // A shift's count is clamped first; `>>` has one form in every mode.
+        if matches!(op, Op::Shl | Op::Shr) {
+            let (bits, signed) = integer_tag(&self.p.types[self.operand_ty(b).0])
+                .expect("the verifier checks a shift count is an integer");
+            y = format!("pv_count_{}{bits}({y})", if signed { "i" } else { "u" });
+        }
+        let mode = if op == Op::Shr {
+            Overflow::Checked
+        } else {
+            mode
+        };
+        let name = match op {
+            Op::Add => "add",
+            Op::Sub => "sub",
+            Op::Mul => "mul",
+            Op::Div => "div",
+            Op::Mod => "mod",
+            Op::Shl => "shl",
+            Op::Shr => "shr",
+            Op::BitAnd => "band",
+            Op::BitOr => "bor",
+            Op::BitXor => "bxor",
+            Op::Eq => "eq",
+            Op::Ne => "ne",
+            Op::Lt => "lt",
+            Op::Le | Op::Gt | Op::Ge => unreachable!("rewritten to <"),
+        };
+        match integer_tag(ty) {
+            // 128-bit integers have helpers for every operation; a proved one
+            // is its checked one, which cannot abort on the inputs it is given.
+            Some((128, signed)) => {
+                let suffix = match mode {
+                    Overflow::Wrapping => "_w",
+                    Overflow::Flag => "_o",
+                    Overflow::Checked | Overflow::Proved => "",
+                };
+                format!(
+                    "pv_{name}{suffix}_{}128({x}, {y})",
+                    if signed { "i" } else { "u" }
+                )
+            }
+            Some((bits, signed))
+                if !op.is_comparison() && !matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor) =>
+            {
+                format!(
+                    "pv_{name}{}_{}{bits}({x}, {y})",
+                    mode_suffix(mode),
+                    if signed { "i" } else { "u" }
+                )
+            }
+            _ => {
+                let c = match op {
+                    Op::BitAnd => "&",
+                    Op::BitOr => "|",
+                    Op::BitXor => "^",
+                    Op::Eq => "==",
+                    Op::Ne => "!=",
+                    Op::Lt => "<",
+                    _ => unreachable!("arithmetic on a non-integer"),
+                };
+                format!("({x} {c} {y})")
+            }
+        }
+    }
     fn value(&self, v: &Value) -> String {
         match v {
             Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o) => {
-                self.operand(*o)
+                self.operand(o)
             }
             Value::ArrayRepeat(_) => unreachable!("repetition is emitted at its assignment"),
             Value::Array(os) => format!(
                 "{{ .data = {{{}}} }}",
                 os.iter()
-                    .map(|o| self.operand(*o))
+                    .map(|o| self.operand(o))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
             Value::Range(place, lo, hi) => {
-                let root = self.operand_ty(Operand::Read(*place));
+                let root = self.p.place_ty(self.f, place);
                 let t = match self.p.types[root.0] {
                     Type::Array(t, _) | Type::Slice(t) => t,
                     _ => unreachable!(),
@@ -107,9 +159,9 @@ impl Emit<'_> {
                 let address = if self.p.zero_sized(t) || self.p.zero_sized(root) {
                     "((void *)0)".into()
                 } else {
-                    let data = format!("({}).data", self.place(*place));
+                    let data = format!("({}).data", self.place(place));
                     // Checked Core only lends immutable statics by shared reference.
-                    let data = if matches!(place, Place::Static(_)) {
+                    let data = if place.path.is_empty() && matches!(place.root, Root::Static(_)) {
                         format!("(({} *){data})", c_type(t))
                     } else {
                         data
@@ -119,13 +171,13 @@ impl Emit<'_> {
                 };
                 format!("{{ .data = {address}, .len = (uint32_t)({hi} - {lo}) }}")
             }
-            Value::Len(p, bits) => match self.p.types[self.operand_ty(Operand::Read(*p)).0] {
+            Value::Len(p, bits) => match self.p.types[self.p.place_ty(self.f, p).0] {
                 Type::Array(_, n) => format!("UINT{bits}_C({n})"),
-                Type::Slice(_) => format!("((uint{bits}_t)({}).len)", self.place(*p)),
+                Type::Slice(_) => format!("((uint{bits}_t)({}).len)", self.place(p)),
                 _ => unreachable!(),
             },
             Value::CallPtr(o, args) => {
-                let Type::FnPtr(params, _) = &self.p.types[self.operand_ty(*o).0] else {
+                let Type::FnPtr(params, _) = &self.p.types[self.operand_ty(o).0] else {
                     unreachable!()
                 };
                 let args = args
@@ -133,69 +185,57 @@ impl Emit<'_> {
                     .zip(params)
                     .filter(|(_, (_, t))| !self.p.zero_sized(*t))
                     .map(|(a, _)| match a {
-                        Arg::Value(o) => self.operand(*o),
-                        Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(*p)),
+                        Arg::Value(o) => self.operand(o),
+                        Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("({})({args})", self.operand(*o))
+                format!("({})({args})", self.operand(o))
             }
-            Value::Prim(op, a, b) => {
-                let ty = &self.p.types[self.operand_ty(*a).0];
-                let (a, b) = (self.operand(*a), self.operand(*b));
-                if let Type::Integer { bits, signed } = ty
-                    && (*bits == 128 || !matches!(op, Op::Eq | Op::Lt | Op::Ne))
-                {
-                    let op = match op {
-                        Op::Add => "add",
-                        Op::Sub => "sub",
-                        Op::Mul => "mul",
-                        Op::Div => "div",
-                        Op::Mod => "mod",
-                        Op::Shl => "shl",
-                        Op::Shr => "shr",
-                        Op::BitAnd => "band",
-                        Op::BitOr => "bor",
-                        Op::BitXor => "bxor",
-                        Op::Eq => "eq",
-                        Op::Ne => "ne",
-                        Op::Lt => "lt",
-                    };
-                    return format!(
-                        "pv_{op}_{}{bits}({a}, {b})",
-                        if *signed { "i" } else { "u" }
-                    );
-                }
-                match op {
-                    Op::Add => format!("pv_add({a}, {b})"),
-                    Op::Sub => format!("pv_sub({a}, {b})"),
-                    Op::Mul => format!("pv_mul({a}, {b})"),
-                    Op::Div
-                    | Op::Mod
-                    | Op::Shl
-                    | Op::Shr
-                    | Op::BitAnd
-                    | Op::BitOr
-                    | Op::BitXor
-                    | Op::Eq
-                    | Op::Lt
-                    | Op::Ne => {
-                        let op = match op {
-                            Op::Div => "/",
-                            Op::Mod => "%",
-                            Op::Shl => "<<",
-                            Op::Shr => ">>",
-                            Op::BitAnd => "&",
-                            Op::BitOr => "|",
-                            Op::BitXor => "^",
-                            Op::Eq => "==",
-                            Op::Lt => "<",
-                            Op::Ne => "!=",
-                            _ => unreachable!(),
-                        };
-                        format!("({a} {op} {b})")
-                    }
-                }
+            Value::Prim(op, mode, a, b) => {
+                // `a > b` is `b < a`, `a <= b` is `!(b < a)`, `a >= b` is `!(a < b)`.
+                let (op, a, b, negate) = match op {
+                    Op::Gt => (Op::Lt, b, a, false),
+                    Op::Le => (Op::Lt, b, a, true),
+                    Op::Ge => (Op::Lt, a, b, true),
+                    _ => (*op, a, b, false),
+                };
+                let e = self.prim(op, *mode, a, b);
+                if negate { format!("(!{e})") } else { e }
+            }
+            Value::Count(op, o) => {
+                let (bits, _) = integer_tag(&self.p.types[self.operand_ty(o).0]).unwrap();
+                let f = match op {
+                    CountOp::Ones => "ones",
+                    CountOp::LeadingZeros => "lz",
+                    CountOp::TrailingZeros => "tz",
+                };
+                format!("pv_{f}_u{bits}({})", self.operand(o))
+            }
+            Value::Not(o) => match integer_tag(&self.p.types[self.operand_ty(o).0]) {
+                Some((bits, signed)) => format!(
+                    "pv_not_{}{bits}({})",
+                    if signed { "i" } else { "u" },
+                    self.operand(o)
+                ),
+                None => format!("(!{})", self.operand(o)),
+            },
+            Value::Neg(mode, o) => {
+                let (bits, _) = integer_tag(&self.p.types[self.operand_ty(o).0]).unwrap();
+                format!("pv_neg{}_i{bits}({})", mode_suffix(*mode), self.operand(o))
+            }
+            Value::Convert(mode, o, to) => {
+                let tag = |t: TypeId| {
+                    let (bits, signed) = integer_tag(&self.p.types[t.0]).unwrap();
+                    format!("{}{bits}", if signed { "i" } else { "u" })
+                };
+                format!(
+                    "pv_conv{}_{}_{}({})",
+                    mode_suffix(*mode),
+                    tag(self.operand_ty(o)),
+                    tag(*to),
+                    self.operand(o)
+                )
             }
             Value::Call(id, args) => {
                 let args = args
@@ -207,8 +247,8 @@ impl Emit<'_> {
                             .zero_sized(self.p.functions[*id].locals[a.local.0].ty)
                     })
                     .map(|(a, _)| match a {
-                        Arg::Value(o) => self.operand(*o),
-                        Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(*p)),
+                        Arg::Value(o) => self.operand(o),
+                        Arg::Shared(p) | Arg::Mutable(p) => format!("&({})", self.place(p)),
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
@@ -219,7 +259,7 @@ impl Emit<'_> {
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| !self.p.zero_sized(self.p.structs[*id].fields[*i].ty))
-                    .map(|(i, o)| format!(".{} = {}", field_name(self.p, *id, i), self.operand(*o)))
+                    .map(|(i, o)| format!(".{} = {}", field_name(self.p, *id, i), self.operand(o)))
                     .collect::<Vec<_>>();
                 format!(
                     "(pv_s{id}){{{}}}",
@@ -244,66 +284,53 @@ impl Emit<'_> {
                         .filter(|(i, _)| {
                             !self.p.zero_sized(self.p.enums[*id].variants[*v].fields[*i])
                         })
-                        .map(|(i, o)| format!(".f{i} = {}", self.operand(*o)))
+                        .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
                         .collect::<Vec<_>>()
                         .join(", ");
                     format!("(pv_e{id}){{.tag = UINT32_C({v}), .payload.v{v} = {{{fs}}}}}")
                 }
             }
             Value::Address(p) => {
-                if self.p.zero_sized(self.operand_ty(Operand::Read(*p))) {
+                if self.p.zero_sized(self.p.place_ty(self.f, p)) {
                     "((void *)0)".into()
+                } else if matches!(p.root, Root::Static(_)) {
+                    // Checked Core only reads an immutable static through
+                    // its address (a member table, for one).
+                    let t = self.p.place_ty(self.f, p);
+                    format!("(({} *)&({}))", c_type(t), self.place(p))
                 } else {
-                    format!("&({})", self.place(*p))
+                    format!("&({})", self.place(p))
                 }
             }
             Value::Load(id) => format!("*({})", self.local(*id)),
-            Value::PointerCast(o, t) => format!("(({})({}))", c_type(*t), self.operand(*o)),
+            Value::PointerCast(o, t) => format!("(({})({}))", c_type(*t), self.operand(o)),
+            Value::Slot(size, align) => {
+                format!("pv_slot({}, {})", self.operand(size), self.operand(align))
+            }
+            Value::SlotMark => "pv_slot_top".into(),
+            // `void *` converts to the destination's pointer type.
+            Value::Offset(base, bytes) => format!(
+                "((void *)((unsigned char *)({}) + ({})))",
+                self.operand(base),
+                self.operand(bytes)
+            ),
         }
     }
-    fn operand_ty(&self, o: Operand) -> TypeId {
-        match o {
-            Operand::Read(Place::Static(i)) => self.p.statics[i].ty,
-            Operand::Read(Place::StaticElement(i, _)) => match self.p.types[self.p.statics[i].ty.0]
-            {
-                Type::Array(t, _) => t,
-                _ => unreachable!(),
-            },
-            Operand::Read(Place::Local(id)) => self.f.locals[id.0].ty,
-            Operand::Read(Place::Deref(id) | Place::Element(id, _)) => {
-                match self.p.types[self.f.locals[id.0].ty.0] {
-                    Type::Pointer(t) | Type::Array(t, _) | Type::Slice(t) => t,
-                    _ => unreachable!(),
-                }
-            }
+    fn operand_ty(&self, o: &Operand) -> TypeId {
+        match *o {
+            Operand::Read(ref p) => self.p.place_ty(self.f, p),
             Operand::Function(id) => {
                 let f = &self.p.functions[id];
                 TypeId(self.p.types.iter().position(|t| matches!(t, Type::FnPtr(ps,r) if *r == f.result && ps == &f.params.iter().map(|p| (p.mode,f.locals[p.local.0].ty)).collect::<Vec<_>>())).unwrap())
             }
-            Operand::Read(Place::DerefElement(id, _)) => {
-                match self.p.types[self.operand_ty(Operand::Read(Place::Deref(id))).0] {
-                    Type::Array(t, _) | Type::Slice(t) => t,
-                    _ => unreachable!(),
-                }
-            }
-            Operand::Read(Place::Field(id, field) | Place::DerefField(id, field)) => {
-                let root = if matches!(o, Operand::Read(Place::DerefField(..))) {
-                    Place::Deref(id)
-                } else {
-                    Place::Local(id)
-                };
-                let Type::Struct(s) = self.p.types[self.operand_ty(Operand::Read(root)).0] else {
-                    unreachable!()
-                };
-                self.p.structs[s].fields[field].ty
-            }
-            scalar => {
-                let ty = match scalar {
+            ref scalar => {
+                let ty = match *scalar {
                     Operand::U32(_) => Type::U32,
                     Operand::Integer { bits, signed, .. } => Type::Integer { bits, signed },
                     Operand::Bool(_) => Type::Bool,
                     Operand::Char(_) => Type::Char,
                     Operand::Unit => Type::Unit,
+                    Operand::SizeOf(_) | Operand::AlignOf(_) => self.p.usize_type(),
                     _ => unreachable!(),
                 };
                 TypeId(self.p.types.iter().position(|t| *t == ty).unwrap())
@@ -319,19 +346,18 @@ impl Emit<'_> {
                 }
             }
             Stmt::Assign(p, v) => {
-                if self.p.zero_sized(self.operand_ty(Operand::Read(*p))) {
+                if self.p.zero_sized(self.p.place_ty(self.f, p)) {
                     if matches!(v, Value::Call(..) | Value::CallPtr(..)) {
                         self.line(format!("{};", self.value(v)));
                     }
                 } else if let Value::ArrayRepeat(o) = v {
-                    let Type::Array(t, n) = self.p.types[self.operand_ty(Operand::Read(*p)).0]
-                    else {
+                    let Type::Array(t, n) = self.p.types[self.p.place_ty(self.f, p).0] else {
                         unreachable!()
                     };
-                    let dst = self.place(*p);
+                    let dst = self.place(p);
                     self.line("{");
                     self.depth += 1;
-                    self.line(format!("{} pv_elem = {};", c_type(t), self.operand(*o)));
+                    self.line(format!("{} pv_elem = {};", c_type(t), self.operand(o)));
                     self.line(format!(
                         "for (uint32_t pv_i = 0; pv_i < UINT32_C({n}); ++pv_i) {dst}.data[pv_i] = pv_elem;"
                     ));
@@ -339,19 +365,15 @@ impl Emit<'_> {
                     self.line("}");
                 } else {
                     let value = if matches!(v, Value::Array(_) | Value::Range(..)) {
-                        format!(
-                            "({}){}",
-                            c_type(self.operand_ty(Operand::Read(*p))),
-                            self.value(v)
-                        )
+                        format!("({}){}", c_type(self.p.place_ty(self.f, p)), self.value(v))
                     } else {
                         self.value(v)
                     };
-                    self.line(format!("{} = {value};", self.place(*p)));
+                    self.line(format!("{} = {value};", self.place(p)));
                 }
             }
             Stmt::If(o, a, b) => {
-                self.line(format!("if ({}) {{", self.operand(*o)));
+                self.line(format!("if ({}) {{", self.operand(o)));
                 self.depth += 1;
                 self.stmt(*a);
                 self.depth -= 1;
@@ -373,13 +395,13 @@ impl Emit<'_> {
                     Stmt::Case(o, _) => {
                         self.line(format!(
                             "{} pv_case{tmp} = {};",
-                            c_type(self.operand_ty(*o)),
-                            self.operand(*o)
+                            c_type(self.operand_ty(o)),
+                            self.operand(o)
                         ));
                         format!("pv_case{tmp}")
                     }
                     Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
-                        format!("({})", self.place(*p))
+                        format!("({})", self.place(p))
                     }
                     _ => unreachable!(),
                 };
@@ -433,7 +455,7 @@ impl Emit<'_> {
                 if self.p.zero_sized(self.f.result) {
                     self.line("return;")
                 } else {
-                    self.line(format!("return {};", self.operand(*o)))
+                    self.line(format!("return {};", self.operand(o)))
                 }
             }
             Stmt::Unreachable => self.line("PV_UNREACHABLE();"),
@@ -441,14 +463,21 @@ impl Emit<'_> {
             Stmt::End(_) => (),
             Stmt::Assert(o) => self.line(format!(
                 "if (!({})) pv_abort(\"assertion failed\");",
-                self.operand(*o)
+                self.operand(o)
             )),
             Stmt::Store(id, o) => {
                 if !matches!(self.p.types[self.f.locals[id.0].ty.0], Type::Pointer(t) if self.p.zero_sized(t))
                 {
-                    self.line(format!("*({}) = {};", self.local(*id), self.operand(*o)))
+                    self.line(format!("*({}) = {};", self.local(*id), self.operand(o)))
                 }
             }
+            Stmt::SlotRelease(mark) => self.line(format!("pv_slot_top = {};", self.operand(mark))),
+            Stmt::CopyBytes(dst, src, n) => self.line(format!(
+                "memcpy({}, {}, (size_t)({}));",
+                self.operand(dst),
+                self.operand(src),
+                self.operand(n)
+            )),
         }
     }
 }
@@ -494,4 +523,57 @@ pub(super) fn function(p: &Program, id: usize) -> String {
     e.depth = 0;
     e.line("}");
     e.out
+}
+
+fn mode_suffix(mode: Overflow) -> &'static str {
+    match mode {
+        Overflow::Checked => "",
+        Overflow::Wrapping => "_w",
+        Overflow::Proved => "_p",
+        Overflow::Flag => "_o",
+    }
+}
+
+/// An integer constant as a C expression; a constant expression below 128
+/// bits.
+pub(super) fn constant(o: &Operand) -> String {
+    let Operand::Integer {
+        bits,
+        signed,
+        value,
+    } = *o
+    else {
+        unreachable!("an integer constant")
+    };
+    {
+        if bits == 128 {
+            let raw = value.bits();
+            let high = (raw >> 64) as u64;
+            let low = raw as u64;
+            let tag = if signed { "i128" } else { "u128" };
+            format!("pv_from_bits_{tag}(UINT64_C({high}), UINT64_C({low}))")
+        } else if let IntegerValue::Signed(n) = value
+            && n < 0
+        {
+            format!("(-INT{bits}_C({}) - INT{bits}_C(1))", -(n + 1))
+        } else {
+            format!("{}INT{bits}_C({value})", if signed { "" } else { "U" })
+        }
+    }
+}
+
+/// `SizeOf(t)` or `AlignOf(t)` as a `usize` of the program's target. A
+/// zero-sized type has no C declaration; by the layout rule it has size 0
+/// and alignment 1. `layout_assertions` checks the others against the rule
+/// where the C compiler lays them out.
+pub(crate) fn layout_word(p: &proverb_erase::Program, o: &Operand, t: TypeId) -> String {
+    let bits = p.pointer_bits();
+    let size = matches!(o, Operand::SizeOf(_));
+    if p.zero_sized(t) {
+        format!("UINT{bits}_C({})", u8::from(!size))
+    } else if size {
+        format!("((uint{bits}_t)sizeof({}))", c_type(t))
+    } else {
+        format!("((uint{bits}_t)_Alignof({}))", c_type(t))
+    }
 }

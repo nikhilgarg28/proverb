@@ -1,6 +1,5 @@
 conservative-extern/explicit-guard.accept.prvb: core accepts
 conservative-extern/nested-extern.accept.prvb: core accepts
-conservative-extern/ordinary-callback.reject.prvb: 2 left out
 conservative-extern/plain-public.accept.prvb: core accepts
 conservative-extern/plain-struct.accept.prvb: core accepts
 conservative-extern/private-callback.accept.prvb: 2 left out
@@ -32,18 +31,15 @@ fn-closure/move-closure-captures-borrow.reject.prvb: 1 left out
 fn-closure/move-closure-stored.accept.prvb: 1 left out
 fn-contract/index-by-needs.accept.prvb: core accepts
 fn-contract/perm-ambiguous.reject.prvb: 2 left out
-fn-pointer/fn-pointer-compare.reject.prvb: 1 left out
-fn-pointer/fn-pointer-contract.reject.prvb: 2 left out
 fn-pointer/fn-pointer-result-fact.reject.prvb: 1 left out
 fn-pointer/fn-pointer-table.accept.prvb: 1 left out
 gen-assoc/known-at-the-instance.accept.prvb: core accepts
 gen-assoc/linear-item-declared.accept.prvb: core accepts
 gen-assoc/one-type-two-arguments.accept.prvb: core accepts
-gen-impl/identity-differs.reject.prvb: 7 left out
-gen-impl/identity-matches.accept.prvb: 7 left out
+gen-impl/identity-matches.accept.prvb: 5 left out
 gen-impl/two-types.accept.prvb: core accepts
 gen-instance/generic-struct.accept.prvb: core accepts
-gen-instance/index-tied-to-logical-parameter.accept.prvb: 7 left out
+gen-instance/index-tied-to-logical-parameter.accept.prvb: 5 left out
 gen-instance/same-key-meets-bound.accept.prvb: core accepts
 gen-instance/two-keys-one-instance.accept.prvb: 1 left out
 gen-param/checked-once.accept.prvb: core accepts
@@ -61,13 +57,28 @@ logic-facts/negated-condition-after-break.reject.prvb: 1 left out
 logic-facts/negated-condition-no-break.accept.prvb: core accepts
 logic-facts/short-circuit-fact.accept.prvb: core accepts
 logic-fn/create-is-not-a-term.reject.prvb: P0230
+logic-hole/constructor-facts.accept.prvb: 3 left out
 logic-hole/hole-does-not-instantiate.reject.prvb: 1 left out
+logic-hole/linear-combination.accept.prvb: P0312
+logic-hole/linear-implies-fact.reject.prvb: P0312
+logic-hole/linear-multi-hop.accept.prvb: P0312
+logic-hole/linear-nat-sub-split.accept.prvb: P0312 P0312
+logic-hole/linear-ne-split.accept.prvb: P0312
+logic-hole/linear-no-unfold.reject.prvb: P0312
+logic-hole/linear-nonlinear.reject.prvb: P0312
+logic-hole/linear-omega-shadow.reject.prvb: P0312
+logic-hole/linear-pow-numerals.accept.prvb: 1 left out
+logic-hole/linear-tightening.accept.prvb: P0312
+logic-hole/or-fact-cases.accept.prvb: P0200 P0312 P0200
 logic-kept/kept-fact-in-while.accept.prvb: 1 left out
 logic-kept/kept-fact-not-reassigned.reject.prvb: 1 left out
+logic-match-refine/arm-states-variable.accept.prvb: 1 left out
 logic-prop/forall-applied.accept.prvb: 1 left out
 logic-prop/witness-as-logical-result.accept.prvb: 2 left out
 logic-prop/witness-leaves-proof.reject.prvb: 1 left out
 logic-prop/witness-used-in-proof.accept.prvb: 1 left out
+logic-unreachable/empty-arm.accept.prvb: 2 left out
+logic-unreachable/reachable-arm.reject.prvb: 2 left out
 mem-alloc/free-interior.reject.prvb: 1 left out
 mem-alloc/free-with-empty-block.reject.prvb: 1 left out
 mem-alloc/free-with-wrong-allocator.reject.prvb: 1 left out
@@ -121,17 +132,29 @@ ops-int/shift-by-u32.accept.prvb: 1 left out
 ops-precedence/arithmetic-groups.accept.prvb: core accepts
 ops-precedence/comparisons-joined.accept.prvb: core accepts
 ops-precedence/subtraction-groups-left.reject.prvb: core rejects
+ops-proved/chained-adds.accept.prvb: core accepts
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
-ops-using/token-hidden-in-struct.reject.prvb: 3 left out
-ops-using/token-to-helper.reject.prvb: 1 left out
+ops-using/deed-hidden-in-struct.reject.prvb: 3 left out
+ops-using/deed-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out
 ops-using/using-early-return.accept.prvb: 1 left out
 ops-using/using-enter-called.reject.prvb: 1 left out
 ops-using/using-in-loop.accept.prvb: 1 left out
 ops-using/using-key-escapes.reject.prvb: 1 left out
 ops-using/using-place-held.reject.prvb: 1 left out
+perm-record/declared.accept.prvb: 6 left out
+range-loops/for-range-bound-past.reject.prvb: 1 left out
+range-loops/for-range-bound.accept.prvb: 1 left out
+range-loops/not-restated.reject.prvb: P0200
+range-loops/range-inclusive-value.reject.prvb: 1 left out
+range-loops/range-value.accept.prvb: 1 left out
+range-loops/restated-concrete.accept.prvb: 7 left out
+range-loops/restated-generic.reject.prvb: 3 left out
+range-loops/restated-stronger.reject.prvb: P0200
+range-loops/within-kept.accept.prvb: 6 left out
+range-loops/within-unproved.reject.prvb: 5 left out
 static-class/static-linear.reject.prvb: 1 left out
 static-mut/static-mut-acquire.accept.prvb: 2 left out
 static-mut/static-mut-initial-value.reject.prvb: 2 left out
@@ -139,7 +162,6 @@ static-mut/static-mut-no-permission.reject.prvb: 2 left out
 static-mut/static-mut-not-released.reject.prvb: 2 left out
 static-read/static-table.accept.prvb: 2 left out
 static-read/static-written.reject.prvb: 2 left out
-trust-abi/extern-fn-call-untrusted.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm-unmatched.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm.accept.prvb: 1 left out
 trust-import/import-without-trusted.reject.prvb: 1 left out
@@ -152,8 +174,8 @@ type-numeric/checked-shifts.accept.prvb: 4 left out
 type-numeric/explicit-proof-field.accept.prvb: 2 left out
 type-numeric/false-proof-hole.reject.prvb: 2 left out
 type-numeric/integer-bytes.accept.prvb: 3 left out
-type-numeric/lexicographic.accept.prvb: 1 left out
-type-numeric/lexicographic.reject.prvb: 1 left out
+type-numeric/lexicographic.accept.prvb: 8 left out
+type-numeric/lexicographic.reject.prvb: 8 left out
 type-numeric/logical-division.accept.prvb: 2 left out
 type-numeric/logical-division.reject.prvb: 1 left out
 type-numeric/logical-result.accept.prvb: 1 left out
@@ -162,7 +184,7 @@ type-numeric/match-replace.accept.prvb: core accepts
 type-numeric/match-replace.reject.prvb: P0307
 type-numeric/native-byte-roundtrip.accept.prvb: 1 left out
 type-numeric/no-saturating-shift.accept.prvb: 1 left out
-type-numeric/optional-bound.accept.prvb: 2 left out
+type-numeric/optional-bound.accept.prvb: 3 left out
 type-numeric/permission-field.accept.prvb: 2 left out
 type-numeric/permission-field.reject.prvb: 2 left out
 type-numeric/pointer-identity.accept.prvb: 1 left out
@@ -193,13 +215,16 @@ type-numeric/target-proof.reject.prvb: 1 left out
 type-numeric/target-type-identity.accept.prvb: 2 left out
 type-numeric/truncate.accept.prvb: 3 left out
 type-numeric/truncate.reject.prvb: 1 left out
-type-numeric/tuple-arity.accept.prvb: 1 left out
-type-numeric/unreached-unordered.accept.prvb: 1 left out
+type-numeric/tuple-arity.accept.prvb: 6 left out
+type-numeric/unreached-unordered.accept.prvb: 8 left out
 type-numeric/unsigned-negation.accept.prvb: 1 left out
-type-numeric/variant-order.accept.prvb: 6 left out
+type-numeric/variant-order.accept.prvb: 7 left out
 type-numeric/zero-counts.accept.prvb: 3 left out
 type-numeric/zero-counts.reject.prvb: 1 left out
 types-class/not-discard-dropped.reject.prvb: core rejects
+types-finite/associated-elsewhere.accept.prvb: 1 left out
+types-finite/behind-pointer.accept.prvb: 3 left out
+types-finite/pointer-argument.accept.prvb: 1 left out
 types-float/float-arithmetic-fact.reject.prvb: 1 left out
 types-logical/model-of-opaque-element.accept.prvb: 1 left out
 types-logical/snapshot-grants-nothing.reject.prvb: 1 left out
@@ -210,7 +235,20 @@ types-param/linear-in-unmarked-param.reject.prvb: 1 left out
 types-param/param-used-twice.reject.prvb: 1 left out
 types-primitive/number-fixed-by-use.accept.prvb: core accepts
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
-values-alias/alias-as-accessor-result.accept.prvb: 2 left out
+unfold-term/body-term.accept.prvb: P0200
+unfold-term/body-unfold.accept.prvb: P0200
+unfold-term/equation-by-hole.accept.prvb: P0200 P0312
+unfold-term/fold-fact.accept.prvb: P0200
+unfold-term/no-equation-without-unfold.reject.prvb: P0312
+unfold-term/no-silent-open.reject.prvb: 1 left out
+unfold-term/open-fact.accept.prvb: 1 left out
+unfold-term/open-through-callee.reject.prvb: P0200
+unfold-term/open-wrong-application.reject.prvb: P0200
+unfold-term/restate-wrong-application.reject.prvb: P0200
+unfold-term/signature-lemma.accept.prvb: P0200
+unfold-term/signature-one-layer.reject.prvb: P0200
+unfold-term/signature-restated.accept.prvb: 6 left out
+values-alias/alias-as-accessor-result.accept.prvb: 3 left out
 values-alias/alias-index-frozen.accept.prvb: core accepts
 values-alias/alias-left-moved-out.reject.prvb: P0309
 values-alias/alias-read-keeps-root-readable.accept.prvb: 1 left out
@@ -226,19 +264,19 @@ values-alias/alias-twice.reject.prvb: P0307
 values-drop/drop-wraps-linear.accept.prvb: 1 left out
 values-element/assign-element.accept.prvb: core accepts
 values-element/assign-linear-element.reject.prvb: 1 left out
-values-element/fact-about-old-version-kept.accept.prvb: 1 left out
-values-element/fact-about-old-version.reject.prvb: core rejects
+values-element/fact-about-old-version-kept.accept.prvb: 2 left out
+values-element/fact-about-old-version.reject.prvb: 2 left out
 values-element/move-out-of-element.reject.prvb: 1 left out
-values-element/part-updates-whole.accept.prvb: core accepts
-values-element/replace-element.accept.prvb: 1 left out
+values-element/part-updates-whole.accept.prvb: 2 left out
+values-element/replace-element.accept.prvb: core accepts
 values-exclusive/access-ends-with-expression.accept.prvb: 1 left out
 values-exclusive/alias-disjoint-fields.accept.prvb: core accepts
 values-exclusive/two-mut-one-place.reject.prvb: 2 left out
-values-exclusive/two-mut-slice-elements.accept.prvb: 1 left out
-values-exclusive/two-mut-slice-same-element.reject.prvb: 1 left out
+values-exclusive/two-mut-slice-elements.accept.prvb: core rejects
+values-exclusive/two-mut-slice-same-element.reject.prvb: core rejects
 values-exclusive/two-mut-vec-elements.reject.prvb: 1 left out
 values-hold/nested-alias-outer-used.reject.prvb: 1 left out
-values-hold/nested-alias-writes-through.accept.prvb: core accepts
+values-hold/nested-alias-writes-through.accept.prvb: 1 left out
 values-local/assigned-later.accept.prvb: core accepts
 values-local/assigned-twice.reject.prvb: P0302
 values-local/read-before-assigned.reject.prvb: P0303

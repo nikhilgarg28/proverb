@@ -15,9 +15,9 @@ places, in which every logical value is an explicit term.
   are sub-places. Mutation is assignment to a place.
 - **Logical values are immutable.** Proofs, permissions and snapshots are
   bound once and never assigned.
-- **Terms and resource steps are separate.** A pure logical value is a term
+- **Terms and permission steps are separate.** A pure logical value is a term
   of the logic, checked by the kernel. A permission is never produced by a
-  term: it changes hands only in a resource step, which the core checks as
+  term: it changes hands only in a permission step, which the core checks as
   a transition of the ownership context.
 - **The checker runs a symbolic store.** For each place it tracks a logical
   term describing the place's current content. A write replaces the term.
@@ -35,7 +35,7 @@ places, in which every logical value is an explicit term.
 r[core.syntax.types]
 
 ```
-T ::= int(w, sign) | bool | char | float(w)   primitive; w is a concrete supported bit width
+T ::= int(w, sign, size) | bool | char | float(w)   primitive; w is a concrete supported bit width
     | Ptr T                                   non-null pointer
     | [T; n]                                  array; n a literal or const parameter
     | [T] | str                               slice, text: unsized (core.ctx.unsized)
@@ -46,6 +46,7 @@ T ::= int(w, sign) | bool | char | float(w)   primitive; w is a concrete support
     | I::N<T, U..; u..; t..>                  full associated type application (core.ty.assoc)
     | !                                       empty
     | a                                       type parameter
+    | Any<|S: I + .., a: A, ..| T>           a trait value type (core.any.type)
     | A                                       a logical type (in a field or parameter position)
 
 A ::= Int | Prop | @P | Snap T | K<T..>(t..)  | ..     the logic's types; K ranges over permission types
@@ -57,8 +58,11 @@ M ::= val | & | &mut                          modes
 `usize` and `isize` reach the core with the selected target's concrete
 width. The core and its proofs do not defer a `size` width to a backend.
 Source declaration/instance identities are retained wherever needed
-independently of shared numeric representation. `char` is a Unicode scalar
-value whose snapshot is a `Nat`. `Lifetime`, `Loc` and `Addr` are logical types
+independently of shared numeric representation: `int(w, sign, size)` marks
+whether it is `usize`/`isize`, so `isize` and `i64` on a 64-bit target are
+distinct types (each may have its own implementation of a trait) with one
+layout and the same operations. An integer constant carries the same mark. `char` is a Unicode scalar
+value whose snapshot is a `Nat`. `Lifetime`, `Asset` and `Addr` are logical types
 declared in `D` like any other.
 
 r[core.syntax.terms]
@@ -68,9 +72,23 @@ kernel, `L |- t : A`, where `L` is a logical context. A term never has a
 permission type and never mentions a permission variable, except to read
 its snapshot.
 
+Two terms are the core's own, because they read the snapshot encoding.
+`cases t : R {a1, .., an}` eliminates `t`, a snapshot of an enum, into the
+type `R`: each arm `ai`, in variant order, is a function of the variant's
+payload components to `R`. `model t : R` is the structural model
+([types.logical.model.structural](02-types.md)) of `t`, a snapshot of a
+struct or enum, as a value of `R`, an inductive type whose constructors
+are the variants in order (one for a struct), each taking the models of
+the variant's fields: an integer's value, any other scalar itself, a
+nested struct or enum's model at the constructor's field type. Elaboration
+declares that inductive type for each struct and enum whose model it
+represents. The shape of `t` is read from `L`, or for a variable the term
+binds, from the binder's snapshot type.
+
 r[core.syntax.steps]
-A resource step `g` is one of: the token rules; the construction or
-taking apart of a logical struct or enum that contains a permission; `cast`
+A permission step `g` is one of: the deed rules; the construction or
+taking apart of a logical struct or enum that contains a permission; the
+construction of a logical trait value (core.any.construct); `cast`
 on a permission; or a logic fn whose signature mentions a permission. A
 step is checked by the rule `core.check.step`, not by the kernel.
 
@@ -84,6 +102,7 @@ p ::= x                                       a local, or a name bound by `hold`
     | p[o; t]                                 an element of an array or slice; t proves o is in bounds
     | p[o..o; t]                              a range of an array or slice, itself a slice; t proves it is in bounds
     | p@V                                     the payload of variant V (valid where the variant is known)
+    | p@any                                   the payload of an open trait value place (core.any.open)
 
 o ::= copy p | move p | c                     operands; c a constant
     | fn g<T..; t..>                          the address of a function
@@ -105,12 +124,14 @@ r[core.syntax.statements]
 s ::= var x: T; s                             declare a place, uninitialized
     | p := r; s                               initialize a moved-out place
     | let x.. := t; s                         bind pure logical values: a term of the logic
-    | step x.. := g<T..; t..>(a..); s         a resource step: takes and gives permissions, may bind fresh names
+    | step x.. := g<T..; t..>(a..); s         a permission step: takes and gives permissions, may bind fresh names
     | take k := p; s                          move the permission held in the place p into the logical context
     | put p := k; s                           move the permission k into the moved-out place p
     | unpack p; s                             open a struct place
     | destruct p; s                           open and consume the enclosing struct obligation
-    | pack p using (t..); s                   close it; t.. prove the dependent fields' index equalities
+    | pack p using (t..); s                   close it; t.. prove the dependent fields' index equalities;
+                                              or close an open trait value place (core.any.close)
+    | open p: T as <S.., a..> { s }           open a trait value place of type T for a block (core.any.open)
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
     | select p as V using t; s                fix the variant of a union place; t proves it
@@ -121,7 +142,8 @@ s ::= var x: T; s                             declare a place, uninitialized
     | continue L(t..) | break L(t..)
     | return (o..; t..)                       return an owned result
     | return places (p..; t..)                 yield accessor components without moving them
-    | abort
+    | abort &k                                end the process; k is a permission of type Abort
+    | absurd t                                t proves False; no run reaches this point
     | end x; s                                the local x leaves scope; it must be moved-out or plain
     | hold x = M p apart (t..); s             hold the place p by mode M; x names it until released
     | hold x = f(arg..; a..) -> (y..) apart (t..); s
@@ -136,6 +158,7 @@ r ::= o                                       a moved or copied value, or a cons
     | S { f = o, .. ; f = t, .. }             a struct value; runtime and logical fields
     | S::V(o..; t..)                          an enum or union value
     | (o, ..)                                 a tuple value
+    | Any<|..| T>[C..; t..](o)                a trait value with its witnesses (core.any.construct)
     | [o, ..] | [o; n]                        an array value: its elements, or n copies of one
     | |x: M T, ..; y: A, ..| s                a closure
 
@@ -161,7 +184,10 @@ mixed with borrowed components is not admitted. This result description is
 not a value type containing references.
 
 The first logical group `y: A` is generic (it may appear in types). A type
-parameter lists the traits that bound it. The
+parameter lists the traits that bound it, each as `I<U..>` with the
+trait's arguments after the receiver, which may name the parameter and the
+others in scope; a trait's supertraits are written the same way over `Self`
+and the trait's parameters. The
 group after the semicolon is the `needs` block; a permission there has a
 mode. The result's logical group is the `gives` block, whose types may
 mention the parameters, the result, and `final x` for each `&mut x`. A
@@ -176,7 +202,14 @@ r[core.syntax.decls]
 functions and trusted declarations; logic functions and logical types;
 traits, each with its members' declarations; implementations, each
 naming the trait, the type and the function or term for each member;
-and statics.
+and statics. The kernel admits the logical types and definitions in
+order before anything else is checked, so a program with one it does not
+admit is rejected at that declaration. Each function body is checked on its
+own against `D`, so the bodies of a library already checked with its own
+declarations (the standard library, checked when the compiler is built)
+are not checked again in a program that adds declarations to it; the
+program's own bodies, its implementations against every implementation in
+`D`, and the admission of every logical declaration still are.
 
 ```
 trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
@@ -186,12 +219,16 @@ static mut X: T = t;
 ```
 
 r[core.syntax.none]
-The core has no methods, no trait values, no operators with implicit
+The core has no methods, no operators with implicit
 obligations, no holes, no implicit drop, no `while` or `for`, no `?`, no
 implicit search for permissions, and no assignment to an initialized place.
 It knows no lifetime, reference or lending, and no `assert`: those are
 declarations of `std` ([life.rules](10-lifetimes.md), [ops.assert](06-operations.md)),
 checked against their contracts as any function is.
+
+The core has trait value types, constructed with their witnesses written
+out and opened by `open` ([core.any.open](25-core-trait-values.md)); it has
+no other trait values.
 
 ## Contexts
 
@@ -202,8 +239,17 @@ Checking uses four contexts.
 |---|---|---|
 | `D` | Names to global declarations | Types, functions with signatures, logic declarations, traits, implementations, statics |
 | `G` | Locals and held names to a type and a *content*; the holds in force | The symbolic store |
-| `L` | Logical variables to logical types | With usage: a permission variable is used at most once, a linear one exactly once |
+| `L` | Logical variables to logical types, some also to a value | With usage: a permission variable is used at most once, a linear one exactly once |
 | `J` | Join points and loops to their signatures | |
+
+A logical variable that `L` maps to a value as well, written `v : A := t`,
+is *defined*: the kernel checks every judgement under `L` with `v` standing
+for `t` (a `let`, which it unfolds by zeta reduction), so a term that
+mentions `v` is convertible to the same term with `t` in its place. The
+checker adds one for each primitive operation's result
+([core.check.prim](#checking-statements)), so that later terms and proofs
+name the result instead of restating its value, and the size of a term
+stays linear in the number of operations it depends on.
 
 r[core.ctx.content]
 The content of a place is one of:
@@ -247,7 +293,7 @@ accounts for.
 r[core.ctx.own.cell]
 The permission for a cell and what the cell's value holds are different
 things in different homes. `PointsTo<T>(a, f)` is the right to reach the
-cell at `a`; it is in `L` or in a place like any token. What the stored
+cell at `a`; it is in `L` or in a place like any deed. What the stored
 value holds is in the cell. `init` moves it there from the value passed in;
 `take` moves it out with the value returned; `abandon` moves it into the
 `Held` returned. Splitting and joining fractions of `PointsTo` move
@@ -260,7 +306,16 @@ A type is *plain* when a
 value of it may be discarded with no action: a primitive, a pointer, a
 function pointer, or a struct, enum, tuple or array of plain types that is not declared `!Discard`,
 does not implement `Drop`, and contains no permission. A union is plain
-only if every payload is. A type parameter is never plain.
+only if every payload is. A type parameter is plain only when it is bounded
+`Copy`.
+
+A type is *Copy* when a value of it may be copied: a primitive, a pointer,
+a function pointer, a tuple or array of Copy types, a type parameter
+bounded `Copy`, or a struct or enum declared `Copy` whose fields or
+payloads are Copy at its arguments. A Copy type has no cleanup: a program
+that declares a struct or enum `Copy` and `!Discard`, or `Copy` with a
+`Drop` implementation, or a type parameter both `Copy` and `?Discard`, is
+rejected (`core.check.copy`).
 
 r[core.ctx.drop]
 `drop<T>(move p)` is a primitive that ends a whole value. It exists for a
@@ -381,6 +436,8 @@ G(p) = _|_      L(k) = A        p is an open field, or its declared type equals 
 put p := k   leaves  G[p -> the snapshot of k]  and  L without k
 ```
 
+In `take` and `put`, and in the ban below, a logical trait value type
+counts as a permission type ([core.any.held](25-core-trait-values.md)).
 `take` and `put` are the only ways a permission moves between a place and
 `L`. A place whose type is a permission type is never the operand of `move`
 or the target of `:=`.
@@ -401,7 +458,7 @@ pack p using (t..)   leaves  G[p -> S { fi = ti }]
 ```
 
 `pack` gathers the fields' holdings back into the place. It is the inverse
-of `unpack`, so opening a struct, taking a token out, putting it back and
+of `unpack`, so opening a struct, taking a deed out, putting it back and
 packing leaves exactly the permissions there were at the start.
 
 `pack` is the only place where the index equalities of
@@ -435,7 +492,7 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
   fresh variable for that argument, and the result replaced by the new
   content of `p0`.
 - A function that implements `Scope::enter` or `Scope::exit` is not called
-  this way, except as [core.check.enter.token](#checking-statements) allows
+  this way, except as [core.check.enter.pinned](#checking-statements) allows
   for `exit`.
 
 r[core.check.call.part]
@@ -523,7 +580,7 @@ Only then are the `gives` entries mentioning `final` bound to `zs`, with
 those component contents and argument variables substituted. A single
 component cannot release the parent or establish its final facts. No
 permission pinned to `x` remains in `L`
-([core.check.enter.token](#checking-statements)).
+([core.check.enter.pinned](#checking-statements)).
 
 r[core.check.hold.exit]
 At a `return`, no hold is in force, except as
@@ -548,24 +605,26 @@ r[core.check.enter]
 implementation of the trait `Scope` ([ops.using](06-operations.md))
 names for `enter`, for the type of `x`. `x` must be a name bound by a hold
 of mode `&`, and the hold must not have been entered before. `v` is bound to
-the runtime result, and `ys` to the key and the token, as for a call. A
+the runtime result, and `ys` to the key and the deed, as for a call. A
 function that implements `Scope::enter` is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
 ([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
 
-r[core.check.enter.token]
-The token that `enter` gives is *pinned* to the hold `x`. It may be passed
+r[core.check.enter.pinned]
+The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
 by `&` or `&mut`. It is passed by value only to the function the same
 implementation names for `exit`, called with `&x`, and that is the only way
 a function implementing `Scope::exit` is called. It is never an argument of
 a `jump`, `continue`, `break`, `return` or `step`, and it is never put in a
 place. `release x` requires that it has been passed to `exit`.
 
-The rule is stricter than "the token is back before the scope ends". A
-helper that takes the token by value and gives it back is rejected; a
-helper that borrows it is accepted. That is deliberate: the checker never
-follows the token through calls, fields or other values, and `exit` is the
-only function that can consume it.
+The rule is stricter than "the permission is back before the scope ends".
+A helper that takes it by value and gives it back is rejected; a helper
+that borrows it is accepted. That is deliberate: the checker never follows
+the permission through calls, fields or other values, and `exit` is the
+only function that can consume it. The core does not know what the
+permission is; for a lifetime scope it is a deed
+([ops.using.deed](06-operations.md)).
 
 r[core.check.case]
 
@@ -601,7 +660,14 @@ The states of all places must agree across the jumps to one join point:
 this is [values.open.join](03-values-and-places.md), including its exception
 for an owned, unborrowed plain local that merges as unavailable. Such a
 local supplies no content variable or fact and cannot be one of the join's
-listed whole places until initialized on every path.
+listed whole places until initialized on every path. A local that every
+jump leaves partly moved in one shape (the same fields opened, moved-out in
+the same places and whole in the same places) enters `s1` in that shape,
+each whole component at a fresh logical variable of its snapshot type,
+about which nothing is known; a loop's exit takes no such shape
+(`core.check.loop`). The checker finds the shape from the jumps, as it
+finds the locals that merge as unavailable, so the statement does not
+write it.
 
 r[core.check.loop]
 A loop is a join point that its own body may jump to. On entry and at each
@@ -662,7 +728,8 @@ hold must be restored before its owner can resume access.
 
 r[core.check.drop-def]
 The `drop` method of a `Drop` implementation is written with `&mut self`
-and checked as a function that takes `self` by value. At each return the
+for the type at its own type parameters, each with the bounds the type
+declares and no others, and checked as a function that takes `self` by value. At each return the
 place `self` is open or whole; elaboration then drops every field that is
 still whole, in declaration order, and a field of a linear type must
 already be moved-out. The return rule for `&mut` parameters does not apply
@@ -671,6 +738,18 @@ moved-out only after any explicit enclosing `!Discard` obligation has been
 consumed. After that consumption, plain remaining fields may be ended
 without runtime cleanup; nonplain fields retain their obligations.
 
+r[core.check.abort]
+`abort &k` requires a permission `k` in `L` of the root type `Abort`
+(`perm.root`, `ops.abort.authority`), not held by `&mut`. It borrows `k`
+and does not consume it.
+
+r[core.check.absurd]
+`absurd t` requires `t : @False` by the kernel. It ends the path as a
+result of type `!` does; nothing is compiled for it. A loop that no
+`break` leaves declares an exit parameter `@False`, which no `break` can
+supply, so the statement after it is `absurd` of that parameter. Source
+`unreachable(p)` (`logic.unreachable`) lowers to `absurd p`.
+
 r[core.check.end]
 `end x` requires `G(x)` to be moved-out, or `x` to be plain, and no hold in
 force on `x` or a part of it. It also accepts an open place whose enclosing
@@ -678,10 +757,65 @@ obligation was explicitly consumed and whose remaining fields are plain
 or moved-out. An outstanding enclosing linear obligation always rejects.
 
 r[core.check.prim]
-Each primitive operation has a signature in `D` like a function. A proved
-operation has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`). A
-checked operation has none and may abort (`add(o1, o2)`); its result's
-content is the mathematical result.
+Each primitive operation has a signature in `D` like a function. No
+primitive tests at run time or aborts (`ops.no-test`). A proved operation
+has a proof parameter (`div(o1, o2; t)` with `t : @(o2 !== 0)`), and its
+result's value is the mathematical result. A wrapping operation has none
+and gives the result modulo `2^W`; an overflowing one has none and gives
+that result with a `bool` that says whether it differs from the
+mathematical one. `+`, `-`, `*`, `<<`, negation and a conversion take each
+mode; division and remainder are only proved, since a zero divisor has no
+wrapped result; `&`, `|`, `^` and `>>` are only wrapping, which for them is
+exact. A comparison's result's value is its decider applied to the
+operands' models, a `Bool` that is `true` exactly when the comparison
+holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
+on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
+`bool` is `Bool.not` of its operand, and `&`, `|` and `^` on `bool` are
+`Bool.and`, `Bool.or` and the prelude's `Bool.xor` of theirs, so each arm of a `case` on the result
+knows the comparison's outcome; the prelude's reflection lemmas turn such a
+fact into the comparison or its negation. The prelude's lemmas are checked
+definitions like any other: some are written as terms, and others are
+proved with Lean's tactics and exported with the library definitions they
+use, so both kernels check every term and no axiom enters. A proved `+`, `*` or `<<` on
+unsigned operands gives the snapshot of its exact result, whose fit in the
+type follows from the operation's proof parameter. A wrapping `+`, `-`, `*`
+or `<<` on unsigned operands gives the snapshot of the result modulo `2^W`
+(`x - y` as `(x + 2^W) - y`), whose fit follows from the prelude's
+`Nat.mod_lt`; an overflowing one gives that snapshot paired with whether it
+differs from the mathematical result (`2^W <= x + y`, or `x < y` for `-`).
+A primitive operation's declaration has no `gives`: what it gives is this
+value. Its result's content is a fresh variable `r`, defined in `L` as that
+value (`r : Snap T := t`, [core.ctx](#contexts)): the value mentions the
+operands' contents, and the next operation mentions `r`, never the value
+again. The results of other operations are fresh variables for now.
+
+The type of a proved operation's proof parameter is the obligation the
+core states for the operation from its operand types, the proposition of
+`ops.by.prop` over the operands' models, up to the kernel's conversion: a
+proof of anything else is rejected. A `<` on `Nat` is stated as
+`Nat.le (Nat.succ a) b` and `!p` as `p -> False`. Over a signed type,
+order and arithmetic are the kernel prelude's computing definitions
+`Int.le`, `Int.lt`, `Int.add`, `Int.sub` and `Int.mul`, and a result `r`
+fits width `W` as `Int.le MIN r && Int.lt r (Int.ofNat 2^(W-1))`, with
+`MIN` the numeral `Int.negSucc (2^(W-1) - 1)`. A shift's amount `n` is
+unsigned, and `2^n` is the prelude's `pow2 n`: an unsigned `a << n` owes
+`Nat.mul a (pow2 n) < 2^W` and a signed one owes that
+`Int.mul a (Int.ofNat (pow2 n))` fits. A conversion from a signed type
+owes `Int.le 0 x` to an unsigned type at least as wide, that and
+`Int.lt x (Int.ofNat 2^Wt)` to a narrower unsigned one, and that `x` fits
+`Wt` to a narrower signed one. A conversion that cannot fail owes nothing
+and is never proved.
+
+The bit and byte operations of [ops.int.bit-methods](06-operations.md),
+[ops.int.rotate](06-operations.md) and [ops.int.bytes](06-operations.md)
+are total, have no mode and no proof parameter, and act on the `W` bits
+of their integer operand, signed or not. `count_ones`, `count_zeros`,
+`leading_zeros` and `trailing_zeros` take one integer and give a `u32`;
+`rotate_left` and `rotate_right` take an integer and a `u32` count and give
+the integer's type; `swap_bytes` gives its operand's type. `to_le_bytes`
+and `to_be_bytes` take an integer of width `W` and give `[u8; W/8]`, and
+`from_le_bytes` and `from_be_bytes` take `[u8; W/8]` and give an integer
+of width `W`.
 
 r[core.check.foreign]
 The core checker validates every defined C-ABI function against the
@@ -725,9 +859,65 @@ An abstract receiver uses its declared bound (including supertraits);
 a concrete receiver uses the independently checked unique implementation
 and must satisfy its bounds and logical-index constraints. The member's
 own generic arguments are checked too. Runtime members, logical members,
-laws and defaults share this selection. The kernel checks logical calls
+laws and defaults share this selection. An implementation `impl<a..>`
+applies to a receiver and arguments its head matches, with each of `a..`
+taking the type it matches and each of their bounds holding there; every
+`a` occurs in the head. Two implementations of one trait whose heads unify,
+with their parameters renamed apart, are rejected, so at most one applies.
+Each function an implementation names takes `a..` first, as declared, and
+then the member's own parameters. A trait may take logical indices
+(`I<U..; t..>`), and so may an implementation (`impl<a..; i..>`); a call
+names the trait's indices with the trait (`I<T, U..; t..>::m`). An
+implementation is selected by types alone: its head's indices take no part
+in matching or in the overlap test. Each of `i..` occurs alone at an index
+position of its head, receiver, arguments or the trait's indices, and takes
+the term at the first such position where the head stands; every other index
+position of the head must then be that same term, or the implementation
+does not apply. A bound's indices are the trait's indices it brings; a
+receiver that is a type parameter implements `I` only at the indices of a
+bound it has. Each function an implementation names takes `i..` first among
+its logical parameters. A trait's supertraits are implemented for every type
+that implements it: an implementation of `I` for `T` is accepted only where
+each supertrait of `I` holds for `T` under the implementation's own
+parameters and bounds, and no trait is its own supertrait. A member with a
+default body names in the trait the function that is the body, over `Self: I`
+and the trait's parameters and then the member's own; `Self` there may be
+linear, since any type may implement the trait, so the body never drops a
+`Self` value; an implementation that
+names no function for the member uses it at its receiver and arguments.
+A trait's logical members are its interface, a family of types over the
+receiver's model type, the model types of the trait's arguments and of its
+associated types, in that order: in logic a run-time value is its model
+([types.logical.model.structural](02-types.md)), so an integer is seen as
+`Nat` or `Int`, any other scalar and a logical type as themselves, and a
+struct or enum as the inductive type its declaration names as its model
+(the one `model t : R` reads into, at its type arguments' models). A type
+parameter `a`, and an associated type of one, brings three logical
+variables: its snapshot type `a`, its model type `a::model`, and the model
+function `a::model_of : a -> a::model`; logic reads a value of `a` as
+`a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
+`T`'s snapshot type, model type and `fun x => model x : M` (the identity
+where the two types agree), so that at `u32` the model of a value is its
+`Nat`. A struct or enum whose declaration names no model, or a type that
+holds one, is seen by its snapshot type. An implementation's function has
+its member's signature with `Self` and the trait's parameters replaced:
+its parameter and result types are the same, and each of its generic
+parameters, `needs` and `gives` entries converts to the member's under the
+entries before it, so an implementation may state its contract with logic
+fns unfolded ([gen.trait.contract](07-generics.md)). A bound
+brings a variable of the interface at the bounded parameter, and an
+implementation gives a witness, which is checked to have the interface at
+its receiver, arguments and associated types. The trait's indices are not
+among the interface's arguments: a logical member whose type mentions them
+takes them as its first arguments, so a witness serves every index of its
+uses. An implementation's index that only its receiver's or arguments'
+indices fix, not the trait's, is therefore not available to its logical
+members, since a model type carries no indices: a witness that mentions
+one is rejected. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
+The interface and its witnesses exist only in the core: a program never
+names them, and no diagnostic mentions them.
 
 r[core.check.static]
 `static X` is a place of the static's type whose content is the term of its
@@ -756,15 +946,22 @@ annotation requires no runtime conversion or metadata.
 r[core.dyn.state]
 A machine state is a heap, a stack of frames, and a statement. The heap maps
 block identifiers to blocks; a block is a sequence of cells; a cell holds a
-primitive value, a pointer (a block identifier and an offset), or nothing.
-A local is a block, and so is a static. A frame maps locals and the names
-bound by holds to block identifiers and offsets.
+primitive value, a pointer (a block identifier and an offset), a list of
+types (the type witnesses of a trait value,
+[core.any.dyn](25-core-trait-values.md)), or nothing. A local is a block,
+and so is a static. A frame maps locals and the names bound by holds to
+block identifiers and offsets, and type parameters and opened type names to
+types. A call binds the callee's type parameters to its type arguments,
+with the caller's frame substituted; a trait member called at a type name
+runs the impl selected for the type the frame binds it to.
 
 r[core.dyn.erasure]
 Logical terms, logical fields, `let` of logical values, `unpack`, `pack`,
 `select`, `release`, the bounds of type parameters, the proofs in element
 and range places and in `apart`, and the logical parameters of join points,
-loops, calls and returns have no run-time effect. The erased program is the
+loops, calls and returns, the construction step and `open` of a logical
+trait value, and the logical witnesses of a trait value have no run-time
+effect. The erased program is the
 program run.
 
 `destruct` and ownership accounting also erase. A move reads storage
@@ -793,8 +990,10 @@ The remaining forms step as follows.
 | `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
 | `return` | Pop the frame; deliver the result |
 | `end x` | Free the block of `x` |
-| A checked primitive | Compute; on overflow, go to the abort state |
-| `abort` | Go to the abort state |
+| A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs |
+| `abort &k` | Go to the abort state |
+| `Any<..>[C..; t..](o)` | Evaluate `o`; store the witness cell holding `C..` (frame substituted), then its cells |
+| `open p: T as <..> { s }` | Bind the opened type names to the types in the witness cell at `p`; continue with `s` |
 
 r[core.dyn.stuck]
 A state is *stuck* when no step applies and it is neither a return from the
@@ -812,7 +1011,7 @@ ledger is valid and agrees with the heap, and the permission of each
 
 r[core.ghost]
 To state soundness the semantics is extended with a ledger that maps each
-location to the join of all token values that exist for it. The token rules
+asset to the join of all deed values that exist for it. The deed rules
 of [perm.rules](08-permissions.md) are its only transitions. The ledger is
 not part of the run-time state.
 
@@ -826,15 +1025,15 @@ ownership. This accounting belongs to checking and the soundness model
 and introduces no runtime ownership flags.
 
 r[core.ghost.homes]
-The tokens that exist are exactly those in the homes of
+The deeds that exist are exactly those in the homes of
 [core.ctx.own](#contexts), over all frames, all initialized cells and all
 `static mut`s, each counted once. The ledger's heap value records, for each initialized cell,
 what its stored value holds. Checking
-preserves this: `unpack`, `pack`, `take` and `put` move tokens between
+preserves this: `unpack`, `pack`, `take` and `put` move deeds between
 homes without creating or losing any.
 
 r[core.ghost.heap]
-One location holds the heap resource. Its ledger value determines, for each
+One asset holds the heap charter. Its ledger value determines, for each
 allocated cell, the cell's content and whether its block is live. The
 *heap agreement* invariant says the ledger's heap value and the machine's
 heap agree on every allocated cell.
@@ -864,20 +1063,20 @@ the heap:
 
 r[core.sound.trusted]
 The proof obligations for the trusted parts are separate and finite: each
-of the token rules preserves validity; each memory primitive of
+of the deed rules preserves validity; each memory primitive of
 [mem.trusted](09-memory.md) preserves heap agreement and satisfies its
 contract; `acquire` and `release` of each `static mut` give out its
 permission at most once at a time; and each trusted declaration of the
 lifetime library ([life.rules](10-lifetimes.md)) satisfies its contract in
 a model of lifetimes over the ledger, given that a hold lasts until its
-`release` and that the token a scope's `enter` gives is passed to its
-`exit` before then ([core.check.enter.token](#checking-statements)). Among
+`release` and that the deed a scope's `enter` gives is passed to its
+`exit` before then ([core.check.enter.pinned](#checking-statements)). Among
 those contracts, *New* and the lending scopes' `enter` must give a lifetime
 distinct from every existing one on each run of the call.
 
 r[core.sound.kernel]
 Soundness depends on the kernel only through `L |- t : A`. Holes,
 procedures and stored proofs produce terms that the kernel checks; none is
-trusted. Resource steps are checked by `core.check.step`, and the only
-steps whose effect is assumed are the token rules and the trusted
+trusted. Permission steps are checked by `core.check.step`, and the only
+steps whose effect is assumed are the deed rules and the trusted
 declarations.

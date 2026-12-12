@@ -1,8 +1,8 @@
 //~ question: Is this rejected: create is not a term?
 //~ spec: logic.fn.kinds
 
-// Create is a resource step. It cannot appear inside a proposition, so
-// "two calls give the same location" cannot even be stated.
-use std::perm::{Resource, Token};
+// Create is a permission step. It cannot appear inside a proposition, so
+// "two calls give the same asset" cannot even be stated.
+use std::perm::{Charter, Deed};
 
-logic fn same_loc<R: Resource>(v: R, ok: @(R::valid(v))) -> @(Token::create(v, ok) === Token::create(v, ok)) { _ } //~ error[P0230]: Token::create is a resource step, not a term
+logic fn same_asset<R: Charter>(v: R, ok: @(R::valid(v))) -> @(Deed::create(v, ok) === Deed::create(v, ok)) { _ } //~ error[P0230]: Deed::create is a permission step, not a term

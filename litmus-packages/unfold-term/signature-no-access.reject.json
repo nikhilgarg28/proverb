@@ -1,0 +1,20 @@
+{
+ "question": "Is an `unfold!` in a signature checked with RFC 0008's access rules in the declaration's own context?",
+ "spec": [
+  "logic.unfold.signature",
+  "logic.unfold.lookup"
+ ],
+ "rfc": "0046",
+ "issue": "issues/unfold-term.md",
+ "entry": "app",
+ "files": {
+  "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nshapes = { path = \"../shapes\" }\n",
+  "app/src/lib.prvb": "use shapes::Pair;\n\nlogic fn peek(p: ModelOf<Pair>) -> @(Pair::ordered(p) === unfold!(Pair::ordered(p))) { _ }\nuse std::logical::ModelOf;\n",
+  "shapes/Proverb.toml": "manifest-version = 1\n[package]\nname = \"shapes\"\nversion = \"0.1.0\"\n",
+  "shapes/src/lib.prvb": "use std::logical::ModelOf;\n\npub struct Pair { pub a: u32, pub b: u32 }\n\nimpl Pair {\n    pub logic fn ordered(p: ModelOf<Pair>) -> Prop { p.a <= p.b }\n}\n"
+ },
+ "error": {
+  "path": "app/src/lib.prvb",
+  "contains": "not in an implementation context"
+ }
+}

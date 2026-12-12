@@ -1,0 +1,27 @@
+use std::perm::{Asset, Deed};
+
+#[derive(!Discard)]
+perm Packet(key: Asset<Piece>) {
+    deed: Deed<Piece>(key, Piece::empty()),
+}
+
+impl<key: Asset<Piece>> Packet(key) {
+    logic fn inspect(record: &Packet(key), other: &Packet(key)) -> @(Piece::valid(Piece::empty())) {
+        Deed<Piece>::validate(&record.deed)
+    }
+
+    logic fn agree(a: &Packet(key), b: &Packet(key)) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let record: Packet(key) = Packet { deed };
+    let (different, fresh) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let peer: Packet(different) = Packet { deed: fresh };
+    let proof = Packet::inspect(&record, &record);
+    let same = Packet::agree(&record, &record);
+    let (other, checked) = Deed<Piece>::create(Piece::empty(), proof);
+    let Packet { deed } = record;
+    let Packet { deed } = peer;
+    42
+}

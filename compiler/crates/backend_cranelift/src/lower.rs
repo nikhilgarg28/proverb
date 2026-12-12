@@ -95,42 +95,46 @@ impl Lower<'_, '_> {
             self.copy(ptr, value.value, self.shared.layouts[value.ty.0].size);
         }
     }
-    fn place(&mut self, place: Place) -> (ir::Value, TypeId) {
-        match place {
-            Place::Static(id) => (self.static_address(id), self.shared.p.statics[id].ty),
-            Place::StaticElement(id, ix) => {
-                let base = self.static_address(id);
-                self.element(base, self.shared.p.statics[id].ty, ix)
-            }
-            Place::Deref(l) => {
-                let ty = self.f.locals[l.0].ty;
-                let Type::Pointer(t) = self.shared.p.types[ty.0] else {
-                    unreachable!()
-                };
-                (self.load(self.locals[l.0], ty).value, t)
-            }
-            Place::Element(l, ix) => self.element(self.locals[l.0], self.f.locals[l.0].ty, ix),
-            Place::Local(l) => (self.locals[l.0], self.f.locals[l.0].ty),
-            Place::DerefElement(l, ix) => {
-                let (base, ty) = self.place(Place::Deref(l));
-                self.element(base, ty, ix)
-            }
-            Place::Field(l, field) | Place::DerefField(l, field) => {
-                let (base, ty) = if matches!(place, Place::DerefField(..)) {
-                    self.place(Place::Deref(l))
-                } else {
-                    (self.locals[l.0], self.f.locals[l.0].ty)
-                };
-                let Type::Struct(s) = self.shared.p.types[ty.0] else {
-                    unreachable!()
-                };
-                let offset = self.shared.layouts[ty.0].fields[field];
-                (
-                    self.offset(base, offset),
-                    self.shared.p.structs[s].fields[field].ty,
-                )
-            }
+    /// The address of a place and its type.
+    fn place(&mut self, place: &Place) -> (ir::Value, TypeId) {
+        let (mut base, mut ty) = match place.root {
+            Root::Static(id) => (self.static_address(id), self.shared.p.statics[id].ty),
+            Root::Local(l) => (self.locals[l.0], self.f.locals[l.0].ty),
+        };
+        for &proj in &place.path {
+            (base, ty) = match proj {
+                Proj::Deref => {
+                    let Type::Pointer(t) = self.shared.p.types[ty.0] else {
+                        unreachable!()
+                    };
+                    (self.load(base, ty).value, t)
+                }
+                Proj::Element(ix) => self.element(base, ty, ix),
+                Proj::Field(field) => {
+                    let offset = self.shared.layouts[ty.0].fields[field];
+                    (
+                        self.offset(base, offset),
+                        self.shared.p.project(ty, proj).unwrap(),
+                    )
+                }
+                Proj::Payload { variant, field } => {
+                    let offset = self.shared.layouts[ty.0].variants[variant][field];
+                    (
+                        self.offset(base, offset),
+                        self.shared.p.project(ty, proj).unwrap(),
+                    )
+                }
+            };
         }
+        (base, ty)
+    }
+    /// The addresses of the slot stack's base and top.
+    fn slot_stack(&mut self) -> (ir::Value, ir::Value) {
+        let (base, top) = self
+            .shared
+            .slot_stack
+            .expect("verified program uses the slot stack");
+        (self.data_address(base, true), self.data_address(top, true))
     }
     fn static_address(&mut self, id: usize) -> ir::Value {
         match self.shared.statics[id] {
@@ -143,11 +147,11 @@ impl Lower<'_, '_> {
             Index::Literal(n) => self.b.ins().iconst(types::I64, n as i64),
             Index::Local(l) | Index::Deref(l) => {
                 let place = if matches!(ix, Index::Deref(_)) {
-                    Place::Deref(l)
+                    Place::local(l).deref()
                 } else {
-                    Place::Local(l)
+                    Place::local(l)
                 };
-                let (address, ty) = self.place(place);
+                let (address, ty) = self.place(&place);
                 let v = self.load(address, ty).value;
                 if self.b.func.dfg.value_type(v) == types::I64 {
                     v
@@ -175,44 +179,8 @@ impl Lower<'_, '_> {
         let offset = self.b.ins().imul(ix, stride);
         (self.b.ins().iadd(base, offset), t)
     }
-    fn place_type(&self, p: Place) -> TypeId {
-        match p {
-            Place::Static(i) => self.shared.p.statics[i].ty,
-            Place::Local(l) => self.f.locals[l.0].ty,
-            Place::Field(l, field) | Place::DerefField(l, field) => {
-                let root = if matches!(p, Place::DerefField(..)) {
-                    Place::Deref(l)
-                } else {
-                    Place::Local(l)
-                };
-                let Type::Struct(s) = self.shared.p.types[self.place_type(root).0] else {
-                    unreachable!()
-                };
-                self.shared.p.structs[s].fields[field].ty
-            }
-            Place::Deref(l) => {
-                let Type::Pointer(t) = self.shared.p.types[self.f.locals[l.0].ty.0] else {
-                    unreachable!()
-                };
-                t
-            }
-            Place::Element(l, _) => match self.shared.p.types[self.f.locals[l.0].ty.0] {
-                Type::Array(t, _) | Type::Slice(t) => t,
-                _ => unreachable!(),
-            },
-            Place::DerefElement(l, _) => {
-                match self.shared.p.types[self.place_type(Place::Deref(l)).0] {
-                    Type::Array(t, _) | Type::Slice(t) => t,
-                    _ => unreachable!(),
-                }
-            }
-            Place::StaticElement(i, _) => {
-                match self.shared.p.types[self.shared.p.statics[i].ty.0] {
-                    Type::Array(t, _) => t,
-                    _ => unreachable!(),
-                }
-            }
-        }
+    fn place_type(&self, p: &Place) -> TypeId {
+        self.shared.p.place_ty(self.f, p)
     }
     fn wide_constant(&mut self, bits: u128) -> ir::Value {
         let lo = self.b.ins().iconst(types::I64, bits as i64);
@@ -220,7 +188,14 @@ impl Lower<'_, '_> {
         self.b.ins().iconcat(lo, hi)
     }
 
-    fn wide_add_sub(&mut self, op: Op, signed: bool, a: ir::Value, b: ir::Value) -> ir::Value {
+    /// A 128-bit `+` or `-`, wrapped, and whether the exact result fits.
+    fn wide_add_sub(
+        &mut self,
+        op: Op,
+        signed: bool,
+        a: ir::Value,
+        b: ir::Value,
+    ) -> (ir::Value, ir::Value) {
         let add = op == Op::Add;
         let result = if add {
             self.b.ins().iadd(a, b)
@@ -243,11 +218,16 @@ impl Lower<'_, '_> {
         } else {
             self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, a, b)
         };
-        self.require(fits, if add { 0 } else { 1 });
-        result
+        (result, fits)
     }
 
-    fn wide_mul(&mut self, signed: bool, mut a: ir::Value, mut b: ir::Value) -> ir::Value {
+    /// A 128-bit `*`, wrapped, and whether the exact result fits.
+    fn wide_mul(
+        &mut self,
+        signed: bool,
+        mut a: ir::Value,
+        mut b: ir::Value,
+    ) -> (ir::Value, ir::Value) {
         let negative = if signed {
             let sa = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, a, 0);
             let sb = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, b, 0);
@@ -276,33 +256,25 @@ impl Lower<'_, '_> {
             overflow = self.b.ins().bor(overflow, flag);
         }
         let fits = self.b.ins().icmp_imm_s(IntCC::Equal, overflow, 0);
-        self.require(fits, 2);
         let magnitude = self.b.ins().iconcat(lo, hi);
         if let Some(negative) = negative {
             let max = self.wide_constant(i128::MAX as u128);
             let min_magnitude = self.wide_constant(1u128 << 127);
             let limit = self.b.ins().select(negative, min_magnitude, max);
-            let fits = self
+            let in_range = self
                 .b
                 .ins()
                 .icmp(IntCC::UnsignedLessThanOrEqual, magnitude, limit);
-            self.require(fits, 2);
+            let fits = self.b.ins().band(fits, in_range);
             let negated = self.b.ins().ineg(magnitude);
-            self.b.ins().select(negative, negated, magnitude)
+            (self.b.ins().select(negative, negated, magnitude), fits)
         } else {
-            magnitude
+            (magnitude, fits)
         }
     }
 
     fn wide_div_rem(&mut self, op: Op, signed: bool, a: ir::Value, b: ir::Value) -> ir::Value {
-        if signed && op == Op::Div {
-            let min = self.wide_constant(i128::MIN as u128);
-            let x = self.b.ins().icmp(IntCC::NotEqual, a, min);
-            let y = self.b.ins().icmp_imm_s(IntCC::NotEqual, b, -1);
-            let valid = self.b.ins().bor(x, y);
-            self.require(valid, 8);
-        }
-        // Core proves nonzero divisors and the signed remainder exclusion.
+        // `div_rem` has excluded a zero divisor and `MIN / -1`.
         let idx = 2 * usize::from(op == Op::Mod) + usize::from(signed);
         let decl = &self.shared.imports.wide_div_rem.as_ref().unwrap()[idx];
         let reference = self.reference(decl);
@@ -310,8 +282,265 @@ impl Lower<'_, '_> {
         self.b.inst_results(call)[0]
     }
 
-    fn operand(&mut self, o: Operand) -> Value {
-        match o {
+    /// Division and remainder in a mode (`issues/ir-primitive-modes.md`): a
+    /// zero divisor aborts unless proved absent; `MIN / -1` aborts when
+    /// checked and is `MIN` when wrapping; `MIN % -1` is 0. The machine
+    /// instruction is only ever given a divisor it cannot trap on.
+    /// A shift by a count of any integer type (issues/ir-primitive-modes.md):
+    /// `>>` is floor division by `2^n` and never aborts; wrapping and
+    /// proved `<<` give `a * 2^n` modulo `2^bits`; checked `<<` aborts
+    /// unless `a * 2^n` fits. A negative count aborts. The machine shift
+    /// masks its count, so a count of at least `bits` is replaced by 0 and
+    /// its result chosen apart.
+    #[allow(clippy::too_many_arguments)]
+    fn shift(
+        &mut self,
+        op: Op,
+        mode: Overflow,
+        signed: bool,
+        bits: u32,
+        a: ir::Value,
+        n: ir::Value,
+        count_signed: bool,
+    ) -> ir::Value {
+        if count_signed {
+            let nonnegative = self
+                .b
+                .ins()
+                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, n, 0);
+            self.require(nonnegative, 13);
+        }
+        let n = if self.b.func.dfg.value_type(n) == types::I64 {
+            n
+        } else {
+            self.b.ins().uextend(types::I64, n)
+        };
+        let big = self
+            .b
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedGreaterThanOrEqual, n, i64::from(bits));
+        let zero64 = self.b.ins().iconst(types::I64, 0);
+        let count = self.b.ins().select(big, zero64, n);
+        let ty = self.b.func.dfg.value_type(a);
+        let zero = if bits == 128 {
+            self.wide_constant(0)
+        } else {
+            self.b.ins().iconst(ty, 0)
+        };
+        let right = |this: &mut Self, v: ir::Value| {
+            if signed {
+                this.b.ins().sshr(v, count)
+            } else {
+                this.b.ins().ushr(v, count)
+            }
+        };
+        if op == Op::Shr {
+            let r = right(self, a);
+            let fill = if signed {
+                self.b.ins().sshr_imm_u(a, i64::from(bits - 1))
+            } else {
+                zero
+            };
+            return self.b.ins().select(big, fill, r);
+        }
+        let r = self.b.ins().ishl(a, count);
+        let value = self.b.ins().select(big, zero, r);
+        if matches!(mode, Overflow::Checked | Overflow::Flag) {
+            let back = right(self, r);
+            let exact = self.b.ins().icmp(IntCC::Equal, back, a);
+            let small = self.b.ins().bxor_imm_u(big, 1);
+            let kept = self.b.ins().band(small, exact);
+            let is_zero = self.b.ins().icmp(IntCC::Equal, a, zero);
+            let fits = self.b.ins().bor(is_zero, kept);
+            return self.overflow(mode, value, fits, 12);
+        }
+        value
+    }
+    fn div_rem(
+        &mut self,
+        op: Op,
+        mode: Overflow,
+        signed: bool,
+        bits: u32,
+        a: ir::Value,
+        mut b: ir::Value,
+    ) -> ir::Value {
+        if mode != Overflow::Proved {
+            let nonzero = if bits == 128 {
+                let zero = self.wide_constant(0);
+                self.b.ins().icmp(IntCC::NotEqual, b, zero)
+            } else {
+                self.b.ins().icmp_imm_s(IntCC::NotEqual, b, 0)
+            };
+            self.require(nonzero, 9);
+        }
+        let mut wrapped = None;
+        if signed {
+            let minus_one = if bits == 128 {
+                let m = self.wide_constant(u128::MAX);
+                self.b.ins().icmp(IntCC::Equal, b, m)
+            } else {
+                self.b.ins().icmp_imm_s(IntCC::Equal, b, -1)
+            };
+            let is_min = if bits == 128 {
+                let min = self.wide_constant(i128::MIN as u128);
+                self.b.ins().icmp(IntCC::Equal, a, min)
+            } else {
+                let min = -(1i128 << (bits - 1)) as i64;
+                self.b.ins().icmp_imm_s(IntCC::Equal, a, min)
+            };
+            let overflow = self.b.ins().band(is_min, minus_one);
+            if op == Op::Div && mode == Overflow::Checked {
+                let fits = self.b.ins().bxor_imm_u(overflow, 1);
+                self.require(fits, 8);
+            }
+            if op == Op::Mod || mode == Overflow::Wrapping {
+                // x / -1 is -x and x % -1 is 0: divide by 1 instead, so the
+                // instruction never sees MIN / -1, and fix the quotient up.
+                let ty = self.b.func.dfg.value_type(b);
+                let one = if bits == 128 {
+                    self.wide_constant(1)
+                } else {
+                    self.b.ins().iconst(ty, 1)
+                };
+                b = self.b.ins().select(minus_one, one, b);
+                wrapped = Some(minus_one);
+            }
+        }
+        let value = if bits == 128 {
+            self.wide_div_rem(op, signed, a, b)
+        } else {
+            match (op, signed) {
+                (Op::Div, true) => self.b.ins().sdiv(a, b),
+                (Op::Div, false) => self.b.ins().udiv(a, b),
+                (_, true) => self.b.ins().srem(a, b),
+                (_, false) => self.b.ins().urem(a, b),
+            }
+        };
+        match (op, wrapped) {
+            (Op::Div, Some(minus_one)) => {
+                let negated = self.b.ins().ineg(a);
+                self.b.ins().select(minus_one, negated, value)
+            }
+            _ => value,
+        }
+    }
+
+    /// An integer converted to another integer type of at most 64 bits.
+    fn convert(&mut self, mode: Overflow, v: Value, to: TypeId) -> ir::Value {
+        let shape = |t: &Type| match *t {
+            Type::U32 => (32, false),
+            Type::Integer { bits, signed } => (bits, signed),
+            _ => unreachable!("verified conversion"),
+        };
+        let (fb, fs) = shape(&self.shared.p.types[v.ty.0]);
+        let (tb, ts) = shape(&self.shared.p.types[to.0]);
+        let target = self.scalar(to).unwrap();
+        if fb == 128 || tb == 128 {
+            return self.wide_convert(mode, v.value, (fb, fs), (tb, ts), target);
+        }
+        let wide = if fb == 64 {
+            v.value
+        } else if fs {
+            self.b.ins().sextend(types::I64, v.value)
+        } else {
+            self.b.ins().uextend(types::I64, v.value)
+        };
+        let value = if tb == 64 {
+            wide
+        } else {
+            self.b.ins().ireduce(target, wide)
+        };
+        if matches!(mode, Overflow::Checked | Overflow::Flag) {
+            let max_t: u64 = if ts {
+                (1u64 << (tb - 1)) - 1
+            } else if tb == 64 {
+                u64::MAX
+            } else {
+                (1u64 << tb) - 1
+            };
+            let mut fits = vec![];
+            if fs {
+                let lo = if ts { -(1i128 << (tb - 1)) as i64 } else { 0 };
+                fits.push(
+                    self.b
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, wide, lo),
+                );
+                if max_t <= i64::MAX as u64 {
+                    fits.push(self.b.ins().icmp_imm_s(
+                        IntCC::SignedLessThanOrEqual,
+                        wide,
+                        max_t as i64,
+                    ));
+                }
+            } else if max_t != u64::MAX {
+                fits.push(self.b.ins().icmp_imm_u(
+                    IntCC::UnsignedLessThanOrEqual,
+                    wide,
+                    max_t as i64,
+                ));
+            }
+            let yes = self.b.ins().iconst(types::I8, 1);
+            let fits = fits
+                .into_iter()
+                .fold(yes, |all, f| self.b.ins().band(all, f));
+            return self.overflow(mode, value, fits, 11);
+        }
+        value
+    }
+
+    /// A conversion where one side is 128 bits wide. The exact value fits
+    /// when converting the result back gives the source again, and, between
+    /// signednesses, the value is not negative.
+    fn wide_convert(
+        &mut self,
+        mode: Overflow,
+        x: ir::Value,
+        (fb, fs): (u32, bool),
+        (tb, ts): (u32, bool),
+        target: ir::Type,
+    ) -> ir::Value {
+        let extend = |b: &mut FunctionBuilder<'_>, v: ir::Value, signed: bool| {
+            if signed {
+                b.ins().sextend(types::I128, v)
+            } else {
+                b.ins().uextend(types::I128, v)
+            }
+        };
+        let wide = if fb == 128 {
+            x
+        } else {
+            extend(&mut self.b, x, fs)
+        };
+        let value = if tb == 128 {
+            wide
+        } else {
+            self.b.ins().ireduce(target, wide)
+        };
+        if !matches!(mode, Overflow::Checked | Overflow::Flag) {
+            return value;
+        }
+        let back = if tb == 128 {
+            value
+        } else {
+            extend(&mut self.b, value, ts)
+        };
+        let mut fits = self.b.ins().icmp(IntCC::Equal, back, wide);
+        if fs != ts {
+            // The source's sign, or for an unsigned source the result's.
+            let signed = if fs { wide } else { back };
+            let nonnegative = self
+                .b
+                .ins()
+                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, signed, 0);
+            fits = self.b.ins().band(fits, nonnegative);
+        }
+        self.overflow(mode, value, fits, 11)
+    }
+
+    fn operand(&mut self, o: &Operand) -> Value {
+        match *o {
             Operand::Integer {
                 bits,
                 signed,
@@ -345,7 +574,7 @@ impl Lower<'_, '_> {
                     value: self.b.ins().func_addr(types::I64, r),
                 }
             }
-            Operand::Read(p) => {
+            Operand::Read(ref p) => {
                 let (ptr, ty) = self.place(p);
                 self.load(ptr, ty)
             }
@@ -365,6 +594,24 @@ impl Lower<'_, '_> {
                 ty: self.type_id(Type::Unit),
                 value: self.b.ins().iconst(types::I64, 0),
             },
+            Operand::SizeOf(t) | Operand::AlignOf(t) => {
+                let l = &self.shared.layouts[t.0];
+                let n = if matches!(o, Operand::SizeOf(_)) {
+                    l.size
+                } else {
+                    l.align
+                };
+                let ty = self.shared.p.usize_type();
+                let word = if self.shared.p.pointer_bits() == 32 {
+                    types::I32
+                } else {
+                    types::I64
+                };
+                Value {
+                    ty: self.type_id(ty),
+                    value: self.b.ins().iconst(word, i64::from(n)),
+                }
+            }
         }
     }
     fn reference(&mut self, decl: &Decl) -> ir::FuncRef {
@@ -430,6 +677,25 @@ impl Lower<'_, '_> {
         self.b.switch_to_block(no);
         self.abort(message);
         self.b.switch_to_block(yes);
+    }
+    /// An operation's value under its mode, given whether its exact result
+    /// `fits`: a checked one aborts with `message` unless it does, and a
+    /// flag is whether it does not.
+    fn overflow(
+        &mut self,
+        mode: Overflow,
+        value: ir::Value,
+        fits: ir::Value,
+        message: usize,
+    ) -> ir::Value {
+        match mode {
+            Overflow::Flag => self.b.ins().bxor_imm_u(fits, 1),
+            Overflow::Checked => {
+                self.require(fits, message);
+                value
+            }
+            Overflow::Proved | Overflow::Wrapping => value,
+        }
     }
     /// Marshal through padded temporary storage: loading an entire eightbyte
     /// directly from a small struct field could read beyond its allocation.
@@ -528,9 +794,9 @@ impl Lower<'_, '_> {
     fn call_args(&mut self, args: &[Arg]) -> Vec<Value> {
         args.iter()
             .map(|a| match a {
-                Arg::Value(o) => self.operand(*o),
+                Arg::Value(o) => self.operand(o),
                 Arg::Shared(p) | Arg::Mutable(p) => {
-                    let (value, ty) = self.place(*p);
+                    let (value, ty) = self.place(p);
                     Value { ty, value }
                 }
             })
@@ -545,7 +811,7 @@ impl Lower<'_, '_> {
                 let ptr = self.stack(expected)?;
                 let stride = self.shared.layouts[t.0].size;
                 for (i, o) in os.iter().enumerate() {
-                    let value = self.operand(*o);
+                    let value = self.operand(o);
                     let dest = self.offset(ptr, (i as u32) * stride);
                     self.store(dest, value);
                 }
@@ -561,7 +827,7 @@ impl Lower<'_, '_> {
                 let ptr = self.stack(expected)?;
                 let stride = self.shared.layouts[t.0].size;
                 if stride != 0 {
-                    let elem = self.operand(*o);
+                    let elem = self.operand(o);
                     self.store(ptr, elem);
                     let mut filled = 1;
                     while filled < count {
@@ -577,7 +843,7 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::Range(place, lo, hi) => {
-                let (ptr, ty) = self.place(*place);
+                let (ptr, ty) = self.place(place);
                 let (base, _) = self.element(ptr, ty, *lo);
                 let a = self.index(*lo);
                 let b = self.index(*hi);
@@ -592,7 +858,7 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::Len(p, bits) => {
-                let (ptr, ty) = self.place(*p);
+                let (ptr, ty) = self.place(p);
                 let value = match self.shared.p.types[ty.0] {
                     Type::Array(_, n) => self.b.ins().iconst(types::I32, n as i64),
                     Type::Slice(_) => self.b.ins().load(types::I32, MemFlagsData::new(), ptr, 8),
@@ -609,7 +875,7 @@ impl Lower<'_, '_> {
                 }
             }
             proverb_erase::Value::CallPtr(o, args) => {
-                let pointer = self.operand(*o);
+                let pointer = self.operand(o);
                 let Type::FnPtr(params, result) = &self.shared.p.types[pointer.ty.0] else {
                     unreachable!()
                 };
@@ -644,105 +910,166 @@ impl Lower<'_, '_> {
                     _ => unreachable!(),
                 }
             }
-            proverb_erase::Value::Use(o) => self.operand(*o),
+            proverb_erase::Value::Use(o) => self.operand(o),
             proverb_erase::Value::CharConversion(o)
             | proverb_erase::Value::FloatBitConversion(o) => Value {
                 ty: expected,
-                value: self.operand(*o).value,
+                value: self.operand(o).value,
             },
-            proverb_erase::Value::Prim(op, a, b) => {
-                let left = self.operand(*a);
+            proverb_erase::Value::Prim(op, mode, a, b) => {
+                let left = self.operand(a);
                 let operand_ty = self.shared.p.types[left.ty.0].clone();
                 let a = left.value;
-                let b = self.operand(*b).value;
+                let right = self.operand(b);
+                let count_signed = matches!(
+                    self.shared.p.types[right.ty.0],
+                    Type::Integer { signed: true, .. }
+                );
+                let b = right.value;
                 let signed = matches!(operand_ty, Type::Integer { signed: true, .. });
                 let bits = match operand_ty {
                     Type::Integer { bits, .. } => bits,
                     _ => 32,
                 };
-                let (value, ty) = match op {
-                    Op::Add | Op::Sub if bits == 128 => {
-                        (self.wide_add_sub(*op, signed, a, b), operand_ty)
-                    }
-                    Op::Mul if bits == 128 => (self.wide_mul(signed, a, b), operand_ty),
-                    Op::Div | Op::Mod if bits == 128 => {
-                        (self.wide_div_rem(*op, signed, a, b), operand_ty)
-                    }
-                    Op::Add | Op::Sub | Op::Mul => {
-                        let (value, overflow) = match (op, signed) {
-                            (Op::Add, true) => self.b.ins().sadd_overflow(a, b),
-                            (Op::Add, false) => self.b.ins().uadd_overflow(a, b),
-                            (Op::Sub, true) => self.b.ins().ssub_overflow(a, b),
-                            (Op::Sub, false) => self.b.ins().usub_overflow(a, b),
-                            (Op::Mul, true) => self.b.ins().smul_overflow(a, b),
-                            _ => self.b.ins().umul_overflow(a, b),
+                // A flag is a `bool`: whether the exact result does not fit.
+                let result_ty = if *mode == Overflow::Flag {
+                    Type::Bool
+                } else {
+                    operand_ty.clone()
+                };
+                let (value, ty) = match (op, mode) {
+                    (Op::Add | Op::Sub | Op::Mul, Overflow::Checked | Overflow::Flag) => {
+                        let (value, fits) = match (op, signed) {
+                            (Op::Add | Op::Sub, _) if bits == 128 => {
+                                self.wide_add_sub(*op, signed, a, b)
+                            }
+                            (_, _) if bits == 128 => self.wide_mul(signed, a, b),
+                            _ => {
+                                let (value, overflow) = match (op, signed) {
+                                    (Op::Add, true) => self.b.ins().sadd_overflow(a, b),
+                                    (Op::Add, false) => self.b.ins().uadd_overflow(a, b),
+                                    (Op::Sub, true) => self.b.ins().ssub_overflow(a, b),
+                                    (Op::Sub, false) => self.b.ins().usub_overflow(a, b),
+                                    (Op::Mul, true) => self.b.ins().smul_overflow(a, b),
+                                    _ => self.b.ins().umul_overflow(a, b),
+                                };
+                                (value, self.b.ins().icmp_imm_s(IntCC::Equal, overflow, 0))
+                            }
                         };
-                        let fits = self.b.ins().icmp_imm_s(IntCC::Equal, overflow, 0);
-                        self.require(
-                            fits,
-                            match op {
-                                Op::Add => 0,
-                                Op::Sub => 1,
-                                _ => 2,
-                            },
-                        );
-                        (value, operand_ty)
-                    }
-                    Op::Div | Op::Mod => {
-                        if signed {
-                            let min = -(1i128 << (bits - 1)) as i64;
-                            let x = self.b.ins().icmp_imm_s(IntCC::NotEqual, a, min);
-                            let y = self.b.ins().icmp_imm_s(IntCC::NotEqual, b, -1);
-                            let valid = self.b.ins().bor(x, y);
-                            self.require(valid, 8);
-                        }
-                        let value = match (op, signed) {
-                            (Op::Div, true) => self.b.ins().sdiv(a, b),
-                            (Op::Div, false) => self.b.ins().udiv(a, b),
-                            (_, true) => self.b.ins().srem(a, b),
-                            (_, false) => self.b.ins().urem(a, b),
+                        let message = match op {
+                            Op::Add => 0,
+                            Op::Sub => 1,
+                            _ => 2,
                         };
-                        (value, operand_ty)
+                        (self.overflow(*mode, value, fits, message), result_ty)
                     }
-                    Op::Shl => (self.b.ins().ishl(a, b), operand_ty),
-                    Op::Shr => (
-                        if signed {
-                            self.b.ins().sshr(a, b)
-                        } else {
-                            self.b.ins().ushr(a, b)
-                        },
-                        operand_ty,
+                    // Wrapping and proved arithmetic is the machine's.
+                    (Op::Add, _) => (self.b.ins().iadd(a, b), operand_ty),
+                    (Op::Sub, _) => (self.b.ins().isub(a, b), operand_ty),
+                    (Op::Mul, _) => (self.b.ins().imul(a, b), operand_ty),
+                    (Op::Div | Op::Mod, _) => {
+                        (self.div_rem(*op, *mode, signed, bits, a, b), operand_ty)
+                    }
+                    (Op::Shl | Op::Shr, _) => (
+                        self.shift(*op, *mode, signed, bits, a, b, count_signed),
+                        result_ty,
                     ),
-                    Op::BitAnd => (self.b.ins().band(a, b), operand_ty),
-                    Op::BitOr => (self.b.ins().bor(a, b), operand_ty),
-                    Op::BitXor => (self.b.ins().bxor(a, b), operand_ty),
-                    Op::Eq => (self.b.ins().icmp(IntCC::Equal, a, b), Type::Bool),
-                    Op::Lt => (
-                        self.b.ins().icmp(
-                            if signed {
-                                IntCC::SignedLessThan
-                            } else {
-                                IntCC::UnsignedLessThan
-                            },
-                            a,
-                            b,
-                        ),
-                        Type::Bool,
-                    ),
-                    Op::Ne => (self.b.ins().icmp(IntCC::NotEqual, a, b), Type::Bool),
+                    (Op::BitAnd, _) => (self.b.ins().band(a, b), operand_ty),
+                    (Op::BitOr, _) => (self.b.ins().bor(a, b), operand_ty),
+                    (Op::BitXor, _) => (self.b.ins().bxor(a, b), operand_ty),
+                    (Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge, _) => {
+                        let cc = match (op, signed) {
+                            (Op::Eq, _) => IntCC::Equal,
+                            (Op::Ne, _) => IntCC::NotEqual,
+                            (Op::Lt, true) => IntCC::SignedLessThan,
+                            (Op::Lt, false) => IntCC::UnsignedLessThan,
+                            (Op::Le, true) => IntCC::SignedLessThanOrEqual,
+                            (Op::Le, false) => IntCC::UnsignedLessThanOrEqual,
+                            (Op::Gt, true) => IntCC::SignedGreaterThan,
+                            (Op::Gt, false) => IntCC::UnsignedGreaterThan,
+                            (_, true) => IntCC::SignedGreaterThanOrEqual,
+                            (_, false) => IntCC::UnsignedGreaterThanOrEqual,
+                        };
+                        (self.b.ins().icmp(cc, a, b), Type::Bool)
+                    }
                 };
                 Value {
                     ty: self.type_id(ty),
                     value,
                 }
             }
+            proverb_erase::Value::Count(op, o) => {
+                let v = self.operand(o);
+                let bits = match self.shared.p.types[v.ty.0] {
+                    Type::U32 => 32,
+                    Type::Integer { bits, .. } => bits,
+                    _ => unreachable!("verified bit count"),
+                };
+                let n = match op {
+                    proverb_erase::CountOp::Ones => self.b.ins().popcnt(v.value),
+                    proverb_erase::CountOp::LeadingZeros => self.b.ins().clz(v.value),
+                    proverb_erase::CountOp::TrailingZeros => self.b.ins().ctz(v.value),
+                };
+                // The count, at most 128, as a `u32`.
+                let value = match bits {
+                    32 => n,
+                    b if b < 32 => self.b.ins().uextend(types::I32, n),
+                    _ => self.b.ins().ireduce(types::I32, n),
+                };
+                Value {
+                    ty: self.type_id(Type::U32),
+                    value,
+                }
+            }
+            proverb_erase::Value::Not(o) => {
+                let v = self.operand(o);
+                let value = if self.shared.p.types[v.ty.0] == Type::Bool {
+                    self.b.ins().bxor_imm_u(v.value, 1)
+                } else {
+                    self.b.ins().bnot(v.value)
+                };
+                Value { ty: v.ty, value }
+            }
+            proverb_erase::Value::Neg(mode, o) => {
+                let v = self.operand(o);
+                let Type::Integer { bits, .. } = self.shared.p.types[v.ty.0] else {
+                    unreachable!("verified negation")
+                };
+                let fits = if bits == 128 {
+                    let zero = self.b.ins().iconst(types::I64, 0);
+                    let top = self.b.ins().iconst(types::I64, i64::MIN);
+                    let min = self.b.ins().iconcat(zero, top);
+                    self.b.ins().icmp(IntCC::NotEqual, v.value, min)
+                } else {
+                    let min = -(1i128 << (bits - 1)) as i64;
+                    self.b.ins().icmp_imm_s(IntCC::NotEqual, v.value, min)
+                };
+                let negated = self.b.ins().ineg(v.value);
+                let value = self.overflow(*mode, negated, fits, 10);
+                let ty = if *mode == Overflow::Flag {
+                    self.type_id(Type::Bool)
+                } else {
+                    v.ty
+                };
+                Value { ty, value }
+            }
+            proverb_erase::Value::Convert(mode, o, to) => {
+                let v = self.operand(o);
+                let value = self.convert(*mode, v, *to);
+                let ty = if *mode == Overflow::Flag {
+                    self.type_id(Type::Bool)
+                } else {
+                    *to
+                };
+                Value { ty, value }
+            }
             proverb_erase::Value::Call(id, args) => {
                 let values = args
                     .iter()
                     .map(|a| match a {
-                        Arg::Value(o) => self.operand(*o),
+                        Arg::Value(o) => self.operand(o),
                         Arg::Shared(p) | Arg::Mutable(p) => {
-                            let (value, ty) = self.place(*p);
+                            let (value, ty) = self.place(p);
                             Value { ty, value }
                         }
                     })
@@ -758,7 +1085,7 @@ impl Lower<'_, '_> {
                 let ptr = self.stack(ty)?;
                 self.zero(ptr, self.shared.layouts[ty.0].size);
                 for (i, field) in fields.iter().enumerate() {
-                    let value = self.operand(*field);
+                    let value = self.operand(field);
                     let dest = self.offset(ptr, self.shared.layouts[ty.0].fields[i]);
                     self.store(dest, value);
                 }
@@ -771,14 +1098,14 @@ impl Lower<'_, '_> {
                 let tag = self.b.ins().iconst(types::I32, *variant as i64);
                 self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
                 for (i, field) in fields.iter().enumerate() {
-                    let value = self.operand(*field);
+                    let value = self.operand(field);
                     let dest = self.offset(ptr, self.shared.layouts[ty.0].variants[*variant][i]);
                     self.store(dest, value);
                 }
                 Value { ty, value: ptr }
             }
             proverb_erase::Value::Address(p) => {
-                let (value, t) = self.place(*p);
+                let (value, t) = self.place(p);
                 Value {
                     ty: self.type_id(Type::Pointer(t)),
                     value,
@@ -793,13 +1120,73 @@ impl Lower<'_, '_> {
             }
             proverb_erase::Value::PointerCast(o, ty) => Value {
                 ty: *ty,
-                value: self.operand(*o).value,
+                value: self.operand(o).value,
             },
+            proverb_erase::Value::Slot(size, align) => {
+                let size = self.operand(size).value;
+                let align = self.operand(align).value;
+                let (base, top) = self.slot_stack();
+                let mark = self.b.ins().load(types::I64, MemFlagsData::new(), top, 0);
+                let bump = self.b.ins().iadd(mark, align);
+                let bump = self.b.ins().iadd_imm_s(bump, -1);
+                let mask = self.b.ins().ineg(align);
+                let at = self.b.ins().band(bump, mask);
+                let bytes = proverb_erase::SLOT_STACK_BYTES as i64;
+                let big = self.b.ins().icmp_imm_u(
+                    IntCC::UnsignedGreaterThan,
+                    align,
+                    proverb_erase::SLOT_ALIGN as i64,
+                );
+                let past = self
+                    .b
+                    .ins()
+                    .icmp_imm_u(IntCC::UnsignedGreaterThan, at, bytes);
+                let limit = self.b.ins().iconst(types::I64, bytes);
+                let room = self.b.ins().isub(limit, at);
+                let over = self.b.ins().icmp(IntCC::UnsignedGreaterThan, size, room);
+                let bad = self.b.ins().bor(big, past);
+                let bad = self.b.ins().bor(bad, over);
+                let ok = self.b.ins().bxor_imm_u(bad, 1);
+                self.require(ok, 14);
+                let end = self.b.ins().iadd(at, size);
+                self.b.ins().store(MemFlagsData::new(), end, top, 0);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().iadd(base, at),
+                }
+            }
+            proverb_erase::Value::SlotMark => {
+                let (_, top) = self.slot_stack();
+                Value {
+                    // the host's `usize`: this backend builds for the host
+                    ty: self.type_id(self.shared.p.usize_type()),
+                    value: self.b.ins().load(types::I64, MemFlagsData::new(), top, 0),
+                }
+            }
+            proverb_erase::Value::Offset(base, bytes) => {
+                let base = self.operand(base).value;
+                let bytes = self.operand(bytes).value;
+                Value {
+                    ty: expected,
+                    value: self.b.ins().iadd(base, bytes),
+                }
+            }
         })
     }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
+            Stmt::SlotRelease(mark) => {
+                let mark = self.operand(mark).value;
+                let (_, top) = self.slot_stack();
+                self.b.ins().store(MemFlagsData::new(), mark, top, 0);
+            }
+            Stmt::CopyBytes(dst, src, n) => {
+                let dst = self.operand(dst).value;
+                let src = self.operand(src).value;
+                let n = self.operand(n).value;
+                self.b.call_memcpy(self.shared.target, dst, src, n);
+            }
             Stmt::Block(ss) => {
                 for &s in ss {
                     if !self.stmt(s)? {
@@ -808,12 +1195,12 @@ impl Lower<'_, '_> {
                 }
             }
             Stmt::Assign(p, v) => {
-                let value = self.value(v, self.place_type(*p))?;
-                let (ptr, _) = self.place(*p);
+                let value = self.value(v, self.place_type(p))?;
+                let (ptr, _) = self.place(p);
                 self.store(ptr, value);
             }
             Stmt::If(o, a, b) => {
-                let condition = self.operand(*o).value;
+                let condition = self.operand(o).value;
                 let yes = self.b.create_block();
                 let no = self.b.create_block();
                 let join = self.b.create_block();
@@ -839,13 +1226,13 @@ impl Lower<'_, '_> {
             | Stmt::CaseShared(_, arms) => {
                 let (saved, ty) = match &self.f.statements[id.0] {
                     Stmt::Case(o, _) => {
-                        let value = self.operand(*o);
+                        let value = self.operand(o);
                         let slot = self.stack(value.ty)?;
                         self.store(slot, value);
                         (slot, value.ty)
                     }
                     Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
-                        self.place(*p)
+                        self.place(p)
                     }
                     _ => unreachable!(),
                 };
@@ -923,7 +1310,7 @@ impl Lower<'_, '_> {
                 return Ok(false);
             }
             Stmt::Return(o) => {
-                let value = self.operand(*o);
+                let value = self.operand(o);
                 self.return_(value)?;
                 return Ok(false);
             }
@@ -937,12 +1324,12 @@ impl Lower<'_, '_> {
             }
             Stmt::End(_) => (),
             Stmt::Assert(o) => {
-                let value = self.operand(*o);
+                let value = self.operand(o);
                 self.require(value.value, 3);
             }
             Stmt::Store(l, o) => {
                 let ptr = self.load(self.locals[l.0], self.f.locals[l.0].ty).value;
-                let value = self.operand(*o);
+                let value = self.operand(o);
                 self.store(ptr, value);
             }
         }
@@ -963,12 +1350,12 @@ impl Lower<'_, '_> {
             }
             Binding::InitU32 => {
                 self.store(args[0].value, args[1]);
-                self.operand(Operand::Unit)
+                self.operand(&Operand::Unit)
             }
             Binding::ReadU32 | Binding::TakeU32 => self.load(args[0].value, self.f.result),
             Binding::FreeU32 => {
                 self.raw_call(&self.shared.imports.free, &[args[0].value]);
-                self.operand(Operand::Unit)
+                self.operand(&Operand::Unit)
             }
             Binding::External(_) => {
                 self.call(&self.shared.imports.external[&id], self.f.result, &args)?

@@ -1,0 +1,16 @@
+{
+  "question": "Is an extern type published in the C header rejected when a child module of an implementation declares it?",
+  "spec": [
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n}\nimpl mod m {\n    mod abi { pub extern struct Pkt { pub a: u32, pub b: u32 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a `pub extern` declaration is written in the spec"
+  }
+}

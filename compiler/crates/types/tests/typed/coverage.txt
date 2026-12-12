@@ -1,0 +1,23 @@
+trees: 400
+22: a type this stage does not check yet
+4: a declaration with a logical or const parameter
+4: an operator on a type that is not primitive
+3: a call this stage did not resolve to a function
+3: a permission field
+3: this expression (UsingExpr)
+2: `#` after something that is not a call
+2: a call whose implementations this stage did not find
+2: an `extern fn` pointer type
+2: this expression (ForExpr)
+1: a borrow of a value that is not a place
+1: a call of a runtime function in logical code
+1: a permission this stage did not type
+1: a proposition with its ways to prove it
+1: a value whose model is not computed yet
+1: an assignment to something that is not a local or field
+1: an index of a value that is not a place
+1: an index that is not a parameter in scope
+1: this expression (ClosureExpr)
+1: this expression (SnapExpr)
+1: this name as a value
+1: this statement

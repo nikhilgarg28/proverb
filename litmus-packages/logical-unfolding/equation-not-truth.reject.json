@@ -1,5 +1,5 @@
 {
-  "question": "Does unfolding a false proposition return its equation rather than a proof of that proposition?",
+  "question": "Is unfolding a proposition a proposition rather than a proof of it?",
   "spec": [
     "logic.unfold.application"
   ],

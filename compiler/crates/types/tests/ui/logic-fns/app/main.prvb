@@ -1,0 +1,27 @@
+logic fn double(n: Nat) -> Nat { n + n }
+
+#[decreases(w)]
+logic fn count(a: Int, w: Nat) -> Nat {
+    if w === 0 { 0 }
+    else if a % 2 === 0 { count(a / 2, w - 1) }
+    else { 1 + count((a - 1) / 2, w - 1) }
+}
+
+logic fn pick(b: bool, x: Nat, y: Nat) -> Nat { if b { x } else { y } }
+
+// `!` on a `bool` is a `bool`
+logic fn negate(flag: bool) -> bool { !flag }
+
+logic fn positive(n: Int) -> Prop { n > 0 }
+
+logic fn both(a: Nat, b: Nat) -> bool { a < 10 }
+
+fn caller(x: u32) -> u32 needs(@(double(x) < 100)) { x }
+
+logic fn not_number(n: Nat) -> Nat { if n { 1 } else { 2 } }
+
+logic fn apply_twice(f: Nat -> Nat, x: Nat) -> Nat { f(f(x)) }
+logic fn add_one(x: Nat) -> Nat { apply_twice(|y| y + 1, x) }
+logic fn written(x: Nat) -> Nat { apply_twice(|y: Nat| y, x) }
+logic fn too_many(f: Nat -> Nat, x: Nat) -> Nat { f(x, x) }
+logic fn wrong_param(x: Nat) -> Nat { apply_twice(|y: bool| x, x) }

@@ -1,0 +1,45 @@
+fn find(v: &[u32], k: u32) -> usize {
+    let mut i = 0;
+    while h: i < v.len() {
+        if v[i] == k { break i; }
+        i = i + 1;
+    } else {
+        v.len()
+    }
+}
+
+fn first(n: u32) -> u32 {
+    let mut i = 0u32;
+    let r # (e) = loop gives(g: @(i > 0)) {
+        i += 1;
+        if i > n { break i # (_); }
+    };
+    r
+}
+
+fn counts(n: u32) {
+    let mut i = 0u32;
+    let _ # (e) = for j in 0..n gives(@(n >= 0), @(i >= 0)) {
+        if j == 3 { break # (_); }
+        i += 1;
+    } else { () };
+    while i < n {
+        break # (_);
+    }
+}
+
+fn main(limit: u32) -> u32 {
+    first(limit)
+}
+
+fn named(n: u32) -> u32 {
+    let mut i = 0u32;
+    let _ # {zz: e} = loop gives(p: @(n > 0)) {
+        break # {q: _};
+    };
+    let r = while i < n gives(@(n > 0)) { i = n; } else { 3u32 # (_, _) };
+    let s = while i < n { i = n; } else { 3u32 # (_) };
+    let w = loop gives(p: @(n > 0), p2: @(n > 1)) { break 1u32 # {p: _, p: _}; };
+    let x # {p: d} = while i < n gives(p: @(n > 0)) { i = n; } else { (r) # {p: _} };
+    r + s + w + x
+}

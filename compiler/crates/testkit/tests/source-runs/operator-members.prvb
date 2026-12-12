@@ -1,0 +1,22 @@
+// Comparison operators on a type that compares through its own
+// implementation call the trait's member (`ops.trait.compare`): `==` calls
+// `PartialEq::eq`, `<` calls `PartialOrd::lt`, and `<=`, `>`, `>=` call
+// `le`, `gt`, `ge`. The old path does not compile it.
+//~ exit 7
+fn below<T: PartialOrd>(a: &T, b: &T) -> bool { a < b }
+fn at_most<T: PartialOrd>(a: &T, b: &T) -> bool { a <= b }
+fn above<T: PartialOrd>(a: &T, b: &T) -> bool { a > b }
+fn at_least<T: PartialOrd>(a: &T, b: &T) -> bool { a >= b }
+fn same<T: PartialEq>(a: &T, b: &T) -> bool { a == b }
+fn differ<T: PartialEq>(a: &T, b: &T) -> bool { a != b }
+
+fn main() -> u32 {
+    let x = 3u32;
+    let y = 4u32;
+    let ordered = below(&x, &y) && !below(&y, &x)
+        && at_most(&x, &x) && !at_most(&y, &x)
+        && above(&y, &x) && !above(&x, &x)
+        && at_least(&y, &y) && !at_least(&x, &y);
+    let equal = same(&x, &x) && !same(&x, &y) && differ(&x, &y) && !differ(&y, &y);
+    if ordered && equal { 7 } else { 1 }
+}

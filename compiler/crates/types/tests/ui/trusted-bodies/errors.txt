@@ -57,9 +57,12 @@ error[P0200]: expected `u32`, found a proof
 21 |     return prove(n === n);
    |            ^^^^^^^^^^^^^^ this expression yields a proof
 
-error[P0200]: expected `bool`, found a proof
+error[P0213]: `unfold!` is logical code, not run-time code
   --> app/main.prvb:26:5
    |
 26 |     unfold!(step(1))
-   |     ^^^^^^^^^^^^^^^^ this expression yields a proof
+   |     ^^^^^^^^^^^^^^^^ in run-time code
+   |
+   = `unfold!` names a logical body; it is written in contracts and proofs
+help: state what you need in a proof, as `prove!(f(x) === unfold!(f(x)))`
 

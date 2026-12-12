@@ -1,0 +1,12 @@
+{
+  "question": "May a contract state a range as one chain?",
+  "spec": [
+    "ops.compare.chain"
+  ],
+  "rfc": "0035",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn mid(lo: u32, hi: u32) -> (r: u32)\n    needs(@(lo < hi < 1000))\n    gives(@(lo <= r < hi))\n{ lo }\n"
+  }
+}

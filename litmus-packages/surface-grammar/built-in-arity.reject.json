@@ -1,0 +1,17 @@
+{
+  "question": "Is a built-in form given the wrong number of arguments rejected?",
+  "spec": [
+    "syntax.expr.builtin"
+  ],
+  "rfc": "0028",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn f(a: u32) {\n    assert_eq!(a);\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`assert_eq!` takes two values and an optional message",
+    "stage": "syntax"
+  }
+}

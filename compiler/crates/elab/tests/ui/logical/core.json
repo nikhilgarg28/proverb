@@ -3,16 +3,7 @@
     "pointer_width": "W64",
     "endian": "Little"
   },
-  "structs": [
-    {
-      "name": "Secret",
-      "fields": [],
-      "copy": false,
-      "plain": true,
-      "linear": false,
-      "invariants": []
-    }
-  ],
+  "structs": [],
   "enums": [],
   "perms": [],
   "fns": [

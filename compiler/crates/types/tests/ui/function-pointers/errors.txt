@@ -1,0 +1,104 @@
+error[P0226]: `checked` has a needs block, so it has no function pointer
+  --> app/main.prvb:27:30
+   |
+ 7 | fn checked(x: u32) -> u32 needs(@(x % 2 == 0)) { x / 2 }
+   |    ------- declared here
+...
+27 | fn contract() -> u32 { apply(checked, 2) }
+   |                              ^^^^^^^ its address is taken here
+   |
+   = a function pointer has no contract, so a call through it could not meet one
+help: pass a function with no contract, or call this one directly
+
+error[P0226]: `named` has a gives block, so it has no function pointer
+  --> app/main.prvb:28:27
+   |
+ 8 | fn named(x: u32) -> (r: u32) gives(@(r === x)) { x }
+   |    ----- declared here
+...
+28 | fn gives() -> u32 { apply(named, 2) }
+   |                           ^^^^^ its address is taken here
+   |
+   = a function pointer has no contract, so a call through it could not meet one
+help: pass a function with no contract, or call this one directly
+
+error[P0226]: `twice` is a logic function, so it has no function pointer
+  --> app/main.prvb:29:29
+   |
+ 9 | logic fn twice(n: Nat) -> Nat { n + n }
+   |          ----- declared here
+...
+29 | fn logical() -> u32 { apply(twice, 2) }
+   |                             ^^^^^ its address is taken here
+   |
+   = a function pointer has no contract, so a call through it could not meet one
+help: pass a function with no contract, or call this one directly
+
+error[P0200]: expected `fn(u32) -> u32`, found `fn(&mut u32)`
+  --> app/main.prvb:30:31
+   |
+12 | fn apply(f: fn(u32) -> u32, x: u32) -> u32 { f(x) }
+   |             -------------- the parameter `f` is `fn(u32) -> u32`
+...
+30 | fn signature() -> u32 { apply(shrink, 2) }
+   |                               ^^^^^^ this is `fn(&mut u32)`
+
+error[P0206]: `==` is not defined for `fn(u32) -> u32`
+  --> app/main.prvb:32:44
+   |
+32 | fn compared(f: fn(u32) -> u32) -> bool { f == half }
+   |                                            ^^ `==` on `fn(u32) -> u32`
+   |
+   = function pointers are not compared
+
+error[P0201]: `f` takes 1 argument, and 2 are given
+  --> app/main.prvb:33:38
+   |
+33 | fn count(f: fn(u32) -> u32) -> u32 { f(1, 2) }
+   |                                      ^ 2 given
+
+error[P0202]: `g` takes this argument by `&mut`, and it is passed by value
+  --> app/main.prvb:34:45
+   |
+34 | fn mode(g: fn(&mut u32)) { let mut y = 1; g(y); }
+   |                                           - taken by `&mut`
+   |                                             ^ passed by value
+   |
+   = an argument is written with the mode of its parameter
+help: borrow it exclusively
+   |
+34 | fn mode(g: fn(&mut u32)) { let mut y = 1; g(&mut y); }
+
+error[P0200]: `uses` is an ordinary function, and an ordinary function is not an extern function pointer
+  --> app/main.prvb:37:31
+   |
+24 | fn uses() -> i32 { invoke(callback) }
+   |    ---- declared here
+...
+37 | fn ordinary() -> i32 { invoke(uses) }
+   |                               ^^^^ an ordinary function
+   |
+   = C calls a callback with the C ABI, so a callback is an `extern fn`
+help: pass an `extern fn` that calls this function
+
+error[P0200]: `callback` is an extern function, and the pointer expected here is not
+  --> app/main.prvb:38:29
+   |
+10 | extern fn callback(x: i32) -> i32 { x }
+   |           -------- declared here
+...
+38 | fn foreign() -> u32 { apply(callback, 1) }
+   |                             ^^^^^^^^ an extern function
+   |
+   = `extern fn(..)` and `fn(..)` are different types, and nothing converts between them
+help: expect an `extern fn(..)` here
+
+error[P0231]: a C function is called through an `extern fn` pointer outside a trusted function
+  --> app/main.prvb:39:50
+   |
+39 | fn untrusted(cb: extern fn(i32) -> i32) -> i32 { cb(1) }
+   |                                                  ^^ called here
+   |
+   = Proverb cannot check what C code does; a trusted function says why the call keeps its contract
+help: call it inside a function declared `trusted ".."`
+

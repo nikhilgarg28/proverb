@@ -1,0 +1,15 @@
+{
+  "question": "Is `Any` rejected when nothing stands between the bars?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Box<T> { t: T }\ntype AnyThing = Any<|| -> Box<u8>>;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Any` names at least one hidden type"
+  }
+}

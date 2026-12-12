@@ -3,20 +3,20 @@ use proverb_resolve::ItemId;
 
 pub(crate) enum OpaqueType {
     Ready(Definition),
-    Location(LocationRepresentation),
+    Asset(AssetRepresentation),
 }
 
 /// Construct the representation only after the carrier's Core model is
-/// available. The source type must also supply a checked Resource witness.
-pub(crate) struct LocationRepresentation {
+/// available. The source type must also supply a checked Charter witness.
+pub(crate) struct AssetRepresentation {
     pub name: String,
     pub declaration: ItemId,
-    pub location: ItemId,
+    pub asset: ItemId,
     pub carrier: proverb_types::Ty,
     pub source_type: u32,
 }
 
-impl LocationRepresentation {
+impl AssetRepresentation {
     /// An imported API may name the opaque carrier without any representation
     /// operations. It only needs an abstract type in that compilation.
     pub(crate) fn abstract_type(&self) -> Definition {
@@ -42,9 +42,9 @@ impl LocationRepresentation {
             .parsed
             .tree
             .node(self.source_type);
-        let location = names
+        let asset = names
             .logical_types
-            .get(&self.location)
+            .get(&self.asset)
             .ok_or_else(|| unsupported(at, "this resource location's type family"))?;
         let types = crate::lower::Types {
             sigs: &checked.sigs,
@@ -64,7 +64,7 @@ impl LocationRepresentation {
         let representation = Definition {
             name: format!("{} field type", self.name),
             r#type: Term::Sort { level: 1 },
-            value: app(c(location), carrier),
+            value: app(c(asset), carrier),
             opaque_body: false,
         };
         let nominal = Definition {
@@ -108,8 +108,8 @@ fn round_trip(name: &str) -> String {
 /// the representation by definitional equality.
 pub(crate) fn opaque_definitions(declaration: Definition) -> Vec<Definition> {
     if declaration.r#type != (Term::Sort { level: 1 }) {
-        // Loc<R> has its own checked resource interface and no source
-        // operations for turning its private representation into a location.
+        // Asset<R> has its own checked charter interface and no source
+        // operations for turning its private representation into an asset.
         return vec![declaration];
     }
     let name = &declaration.name;

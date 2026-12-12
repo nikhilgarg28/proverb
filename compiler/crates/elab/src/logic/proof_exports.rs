@@ -7,12 +7,11 @@ impl Context<'_> {
         statement: Node<'_>,
         value: Node<'_>,
     ) -> Result<(Term, Term)> {
-        if let Some((token, annotation, _)) = kept::assignment(self.resolved, self.file, statement)
-        {
+        if let Some((deed, annotation, _)) = kept::assignment(self.resolved, self.file, statement) {
             let position = self
                 .local_values
                 .iter()
-                .rposition(|(name, _, _)| *name == token)
+                .rposition(|(name, _, _)| *name == deed)
                 .ok_or_else(|| {
                     unsupported(
                         statement,
@@ -21,7 +20,7 @@ impl Context<'_> {
                 })?;
             let ty = self.ty(annotation)?;
             let proof = self.logical_value(value, &ty, annotation)?;
-            self.local_values[position] = (token, proof.clone(), self.parameters.len());
+            self.local_values[position] = (deed, proof.clone(), self.parameters.len());
             return Ok((ty, proof));
         }
         if statement.kind() == K::ExprStmt {

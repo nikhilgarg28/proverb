@@ -1,0 +1,8 @@
+#[intrinsic(shl wrapping)]
+fn op(a0: u64, a1: u64) -> (result: val u64);
+
+fn main() -> (result: val u64) {
+    var r: u64;
+    r := op(12345u64, 9223372036854775808u64);
+    return (copy r)
+}

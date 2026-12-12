@@ -1,0 +1,20 @@
+{
+  "question": "Does a trait value built with an explicit witness open to a payload of the witness's body type, and run the witness's method?",
+  "spec": [
+    "core.any.construct",
+    "core.any.open",
+    "core.any.dyn",
+    "core.syntax.types",
+    "core.syntax.places",
+    "core.syntax.statements",
+    "core.syntax.none",
+    "core.dyn.erasure",
+    "core.dyn.steps",
+    "core.dyn.state"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; fn bump(&mut self); }\ntype AnyShow = Any<|S: Show| -> Box<S>>;\n\nstruct Point { x: u32 }\nimpl Show for Point { fn show(&self) -> u32 { self.x } fn bump(&mut self) { self.x = self.x + 1; } }\n\nfn main() -> u32 {\n    let d = AnyShow(Box::new(Point { x: 7 }));\n    let AnyShow(b) = &d;\n    b.show()\n}\n"
+  }
+}

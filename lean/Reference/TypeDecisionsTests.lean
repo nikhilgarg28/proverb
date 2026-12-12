@@ -163,7 +163,7 @@ def run : IO Unit := do
   for marker in ["Copy", "Logical"] do
     let declaration := node "StructItem" [deriveBounds marker, tok "Struct" "struct", tok "Ident" "Sample",
       node "FieldList" [field "value" (ty (if marker == "Logical" then "Nat" else "u32"))]]
-    let f := named (sourceFile [declaration]) marker (.builtin "class" marker)
+    let f := named (sourceFile [declaration]) marker (.builtin "marker" marker)
     let w := build #[f]
     let declarationNode := (f.src.nodes 0)[0]!
     assertThat s!"derived {marker} class from Bounds" (hasClass w 0 declarationNode marker)
@@ -180,12 +180,13 @@ def run : IO Unit := do
       node "FieldList" [node "Field" (vis ++ [tok "Ident" "value", ty "Nat"])]]
     let issue := node "FnItem" [tok "Logic" "logic", tok "Ident" "issue", node "Params" [],
       node "Ret" [node "NamedRet" [node "Param" [tok "Ident" "key", ty "Key"]]]]
-    let f := named (sourceFile [declaration, issue]) "Logical" (.builtin "class" "Logical")
+    let f := named (sourceFile [declaration, issue]) "Logical" (.builtin "marker" "Logical")
     let w := build #[f]
     let nodes := f.src.nodes 0
     let sig := collectFn w 0 nodes[1]! #[] none
-    let expected := if hidden then Ty.adt (keyOf f nodes[0]!) [] else .unknown
-    assertThat "named results retain the type of an opaque logical value" (sig.ret == expected)
+    -- a permission step's named result parts are typed as written,
+    -- whether or not the logical value's fields are visible
+    assertThat "named results retain the type of a logical value" (sig.ret == Ty.adt (keyOf f nodes[0]!) [])
   checkExpr "32-bit usize maximum" "usize" (lit "4294967295") [] 32
   checkExpr "32-bit usize overflow" "usize" (lit "4294967296") ["P0207"] 32
   checkExpr "64-bit usize same literal" "usize" (lit "4294967296") [] 64
@@ -225,13 +226,17 @@ def run : IO Unit := do
         assertThat "only matching standard equality evidence allows equality" (eq == allowed)
         assertThat "equality evidence does not establish ordering" (!ord)
   for t in [Ty.bool, .ptr (.adt "NoEq" []), .array .bool (some 0), .slice .bool,
-      .tuple (List.replicate 24 (.ptr (.adt "NoEq" [])))] do
+      .tuple (List.replicate 12 (.ptr (.adt "NoEq" [])))] do
     assertThat s!"equality on {t.text}" (evalBody (hasEq t))
     assertThat s!"ordering on {t.text}" (evalBody (hasOrd t))
   for t in [Ty.array (.adt "NoEq" []) (some 0), .slice (.adt "NoEq" []),
       .tuple [.bool, .adt "NoEq" []]] do
     assertThat s!"missing equality bound on {t.text}" (!(evalBody (hasEq t)))
     assertThat s!"missing ordering bound on {t.text}" (!(evalBody (hasOrd t)))
+  -- std ships tuple comparisons up to 12 components only (gen.std.tuple-impl).
+  let wide := Ty.tuple (List.replicate 13 .bool)
+  assertThat "no equality past 12 tuple components" (!(evalBody (hasEq wide)))
+  assertThat "no ordering past 12 tuple components" (!(evalBody (hasOrd wide)))
   for (actual, checkComparison) in [("Eq", hasEq), ("PartialEq", hasEq),
       ("Ord", hasOrd), ("PartialOrd", hasOrd)] do
     let (aliased, key) := comparisonWorld actual "Alias"
@@ -307,10 +312,11 @@ def run : IO Unit := do
       [fnTree (some (ty "u32")) [stmt site]] ["P0200"]
     check "wrong runtime result after an assumption expression"
       [fnTree (some (ty "bool")) [letTree "h" site, stmt (lit "42u32")]] ["P0200"]
-  for kind in ["ProveExpr", "UnfoldExpr"] do
-    let proof := node kind [path "P"]
-    check "a proof expression cannot supply runtime data"
-      [fnTree (some (ty "bool")) [stmt proof]] ["P0200"]
+  check "a proof expression cannot supply runtime data"
+    [fnTree (some (ty "bool")) [stmt (node "ProveExpr" [path "P"])]] ["P0200"]
+  -- `unfold!` is a logical term, never run-time code (RFC 0046)
+  check "unfold! in run-time code"
+    [fnTree (some (ty "bool")) [stmt (node "UnfoldExpr" [path "P"])]] ["P0213"]
   let unsupportedBody := checkAll #[sourceFile [fnTree none [stmt (node "UnknownExpr" [])]]] false
   assertThat "body-only skip retains signature coverage"
     (unsupportedBody.1[0]!.uses.size == 1 && unsupportedBody.1[0]!.skipped.any (fun (_, _, _, _, _, root) => !root))

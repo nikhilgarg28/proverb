@@ -1,3 +1,30 @@
+warning[W0002]: the parameter `value` is never used
+  --> app/main.prvb:10:31
+   |
+10 | fn requires_marker<T: Marker>(value: &T) {}
+   |                               ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+10 | fn requires_marker<T: Marker>(_value: &T) {}
+
+warning[W0002]: the parameter `value` is never used
+  --> app/main.prvb:11:27
+   |
+11 | fn requires_copy<T: Copy>(value: &T) {}
+   |                           ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+11 | fn requires_copy<T: Copy>(_value: &T) {}
+
+warning[W0002]: the parameter `value` is never used
+  --> app/main.prvb:12:24
+   |
+12 | fn requires_discard<T>(value: &T) {}
+   |                        ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+12 | fn requires_discard<T>(_value: &T) {}
+
 error[P0225]: `u64` does not satisfy `Marker` required by `requires_marker`
   --> app/main.prvb:14:34
    |
@@ -97,6 +124,15 @@ error[P0225]: `u32` does not satisfy `Marker` required by `requires_marker`
    |                                                               ^^^^^^^^^^^^^^^^^^^^^^^ missing `u32: Marker`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
+warning[W0002]: the parameter `value` is never used
+  --> app/main.prvb:36:28
+   |
+36 | fn takes_marker<T: Marker>(value: T) {}
+   |                            ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+36 | fn takes_marker<T: Marker>(_value: T) {}
+
 error[P0207]: `256` is not a value of `u8`
   --> app/main.prvb:37:41
    |
@@ -104,6 +140,15 @@ error[P0207]: `256` is not a value of `u8`
    |                                         ^^^ out of the range of `u8`
    |
    = the values of `u8` are 0 to 255
+
+warning[W0002]: the parameter `value` is never used
+  --> app/main.prvb:39:29
+   |
+39 | fn needs_read<T: Read<u32>>(value: &T) {}
+   |                             ^^^^^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+39 | fn needs_read<T: Read<u32>>(_value: &T) {}
 
 error[P0225]: `T` does not satisfy `Read<u32>` required by `needs_read`
   --> app/main.prvb:41:44

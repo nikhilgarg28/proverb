@@ -13,6 +13,8 @@ This is tooling. It is not part of what is proved, and its functions need
 not be total.
 -/
 import Reference.Resolve
+import Reference.Parse.Lex
+import Reference.Parse.Grammar
 import Reference.Check
 import Reference.ContractLookup
 import Reference.DependentRewrite
@@ -57,8 +59,7 @@ def resolve (input : Json) : Except String Json := do
     [("codes", Json.arr (Resolve.codes.toArray.map jstr)), ("cases", Json.arr cases)]
 
 /-- What the compiler's resolver made of each file of a case. -/
-def namesOf (c : Json) : Except String (Std.HashMap String (Std.HashMap Nat Types.RDef)) := do
-  let files ← (← c.getObjVal? "names").getArr?
+def namesIn (files : Array Json) : Except String (Std.HashMap String (Std.HashMap Nat Types.RDef)) := do
   let mut out := {}
   for f in files do
     let key := s!"{← f.getObjValAs? String "package"}/{← f.getObjValAs? String "path"}"
@@ -69,8 +70,12 @@ def namesOf (c : Json) : Except String (Std.HashMap String (Std.HashMap Nat Type
     out := out.insert key m
   return out
 
+def namesOf (c : Json) : Except String (Std.HashMap String (Std.HashMap Nat Types.RDef)) := do
+  namesIn (← (← c.getObjVal? "names").getArr?)
+
 def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c : Json)
-    (std32 : Option SPackage := none) :
+    (std32 : Option SPackage := none)
+    (stdNames : Std.HashMap String (Std.HashMap Nat Types.RDef) := {}) :
     Except String Json := do
   let name ← c.getObjValAs? String "name"
   -- A missing field is the legacy 64-bit target. An explicit malformed or
@@ -88,14 +93,21 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c :
     | .error _ => pure (pkgs.isEmpty || pkgs.all (·.standard))
     | .ok value => value.getBool?
   let names ← namesOf c
+  -- the shipped library's names are given once, beside the cases
+  let shared := !pkgs.any (·.standard)
+  let nameOf (key : String) :=
+    match names[key]? with
+    | some m => m
+    | none => if shared then stdNames[key]?.getD {} else {}
   let files := all.flatMap fun p => p.files.map fun f =>
     ({ pkg := p.name, path := f.path, standard := p.standard, src := f,
-       names := names[s!"{p.name}/{f.path}"]?.getD {} } : Types.TFile)
+       names := nameOf s!"{p.name}/{f.path}" } : Types.TFile)
   let (results, unsupported) := Types.checkAll files alone pointerBits
   let files := results.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
      ("uses", Json.arr (r.uses.map fun (t, d) => Json.arr #[toJson t, jstr d])),
-     ("errors", Json.arr (r.errors.map fun (code, line) => Json.arr #[jstr code, toJson line])),
+     -- the comparison reads warnings with the errors, by code
+     ("errors", Json.arr ((r.errors ++ r.warnings).map fun (code, line) => Json.arr #[jstr code, toJson line])),
      ("skipped", Json.arr (r.skipped.map fun (a, b, l1, l2, why, includeRoot) =>
         Json.arr (#[toJson a, toJson b, toJson l1, toJson l2, jstr why] ++
           if includeRoot then #[Json.bool true] else #[])))]
@@ -114,8 +126,13 @@ def types (input : Json) : Except String Json := do
   let std32 ← match input.getObjVal? "std32" with
     | .error _ => pure std
     | .ok value => packageOfJson kinds tokens value
+  let stdNames ← match input.getObjVal? "std_names" with
+    | .error _ => pure {}
+    | .ok value => namesIn (← value.getArr?)
   let cases ← (← input.getObjVal? "cases").getArr?
-  let cases ← cases.mapM (fun c => typesCase kinds tokens std c (some std32))
+  -- each case is checked on its own: in parallel
+  let tasks := cases.map fun c => Task.spawn fun _ => typesCase kinds tokens std c (some std32) stdNames
+  let cases ← tasks.mapM Task.get
   return Json.mkObj
     [("codes", Json.arr (Types.codes.toArray.map jstr)), ("cases", Json.arr cases)]
 
@@ -142,9 +159,32 @@ def main (args : List String) : IO UInt32 := do
           | .ok b => Json.mkObj [("selected", toJson b)]
           | .error e => Json.mkObj [("error", toJson e)])) inp out
   | ["organization", inp, out] => run Organization.compareCases inp out
+  | ["lex", inp, out] => run (fun input => do
+      let texts ← input.getArr?
+      return Json.arr (← texts.mapM fun t => do
+        let text ← t.getStr?
+        let (toks, errs, covered) := Parse.lex text.toUTF8
+        return Json.mkObj [
+          ("covered", toJson covered),
+          ("tokens", Json.arr (toks.map fun k => Json.arr #[jstr k.kind, toJson k.start, toJson k.stop])),
+          ("errors", Json.arr (errs.map fun e => Json.arr #[toJson e.code, toJson e.at_]))])) inp out
+  | ["parse", inp, out] => run (fun input => do
+      let texts ← input.getArr?
+      return Json.arr (← texts.mapM fun t => do
+        let text ← t.getStr?
+        let src := text.toUTF8
+        let (toks, errs, covered) := Parse.lex src
+        if !covered || !errs.isEmpty then
+          return Json.mkObj [("covered", toJson false)]
+        match Parse.Grammar.parse src toks with
+        | .ok elems => return Json.mkObj [("covered", toJson true),
+            ("tree", Json.arr (elems.map fun e =>
+              Json.arr #[jstr e.kind, toJson e.start, toJson e.stop, toJson e.next]))]
+        | .error e => return Json.mkObj [("covered", toJson true),
+            ("error", Json.arr #[toJson e.code, toJson e.at_])])) inp out
   | ["unfolding", inp, out] => run (fun input => do
       let requests ← fromJson? input (α := Array Unfolding.Request)
       return toJson (requests.map Unfolding.permits)) inp out
   | _ =>
-    IO.eprintln "usage: reference resolve|types|unfolding|configuration|organization <in> <out>"
+    IO.eprintln "usage: reference resolve|types|unfolding|configuration|organization|lex|parse <in> <out>"
     return 2

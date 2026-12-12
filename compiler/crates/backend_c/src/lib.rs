@@ -251,6 +251,12 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         out.push_str("#else\n");
         out.push_str(include_str!("int128_portable.c"));
         out.push_str("#endif\n");
+        out.push_str(WIDE_SHIFTS);
+        out.push_str(WIDE_UNARY);
+        wide_conversions(p, &mut out);
+    }
+    if p.uses_slot_stack() {
+        slot_stack(&mut out);
     }
     target_assertions(p, &mut out);
     for i in 0..p.structs.len() {
@@ -305,39 +311,59 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     for i in 0..p.types.len() {
         declaration(p, TypeId(i), &mut state, &mut out)?;
     }
-    for (i, s) in p.statics.iter().enumerate() {
-        if !prepared.emits_static(i) || p.zero_sized(s.ty) {
-            continue;
-        }
-        let init = s
-            .init
-            .iter()
-            .map(|o| match o {
-                Operand::U32(n) => format!("UINT32_C({n})"),
-                Operand::Integer {
-                    bits: 8,
-                    signed: false,
-                    value,
-                } => format!("UINT8_C({value})"),
-                Operand::Bool(b) => b.to_string(),
-                Operand::Char(n) => format!("UINT32_C({n})"),
-                _ => unreachable!(),
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let init = if matches!(p.types[s.ty.0], Type::Array(..)) {
-            format!("{{ .data = {{{init}}} }}")
-        } else {
-            init
-        };
-        writeln!(out, "static const {} pv_static{i} = {init};", c_type(s.ty)).unwrap();
-    }
+    layout_assertions(p, &mut out)?;
     foreign::type_aliases(p, &mut out);
     foreign::published_aliases(p, &mut out);
     for (id, f) in p.functions.iter().enumerate() {
         if prepared.emits(id) {
             writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
         }
+    }
+    // After the prototypes: a member table holds function addresses.
+    for (i, s) in p.statics.iter().enumerate() {
+        if !prepared.emits_static(i) || p.zero_sized(s.ty) {
+            continue;
+        }
+        let constant = |o: &Operand, ty: TypeId| -> Result<String> {
+            Ok(match *o {
+                Operand::U32(n) => format!("UINT32_C({n})"),
+                Operand::Integer { bits: 128, .. } => {
+                    return Err("a 128-bit static initializer is not supported".into());
+                }
+                Operand::Integer { .. } => emit::constant(o),
+                Operand::Bool(b) => b.to_string(),
+                Operand::Char(n) => format!("UINT32_C({n})"),
+                Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
+                // A witness in a member table.
+                Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
+                _ => unreachable!("verified static initializer"),
+            })
+        };
+        let init = match p.types[s.ty.0] {
+            Type::Array(t, _) => {
+                let parts = s
+                    .init
+                    .iter()
+                    .map(|o| constant(o, t))
+                    .collect::<Result<Vec<_>>>()?;
+                format!("{{ .data = {{{}}} }}", parts.join(", "))
+            }
+            Type::Struct(id) => {
+                let mut parts = vec![];
+                for (f, (o, field)) in s.init.iter().zip(&p.structs[id].fields).enumerate() {
+                    if !p.zero_sized(field.ty) {
+                        parts.push(format!(
+                            ".{} = {}",
+                            field_name(p, id, f),
+                            constant(o, field.ty)?
+                        ));
+                    }
+                }
+                format!("{{ {} }}", parts.join(", "))
+            }
+            _ => constant(&s.init[0], s.ty)?,
+        };
+        writeln!(out, "static const {} pv_static{i} = {init};", c_type(s.ty)).unwrap();
     }
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];
@@ -375,6 +401,7 @@ const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 re
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 typedef void pv_unit;
 #if defined(__clang__) || defined(__GNUC__)
 # define PV_UNREACHABLE() __builtin_unreachable()
@@ -403,83 +430,520 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
 }
 "#;
 
+/// Shifts of 128-bit integers by a count clamped to at most 255, on top of
+/// the raw shifts of `int128_*.c`, which need a count below 128; the same
+/// meaning as the narrow ones in `integer_helpers`.
+const WIDE_SHIFTS: &str = r#"static inline pv_u128 pv_shr_u128(pv_u128 a, uint32_t b) { return b >= 128 ? pv_from_bits_u128(0, 0) : pv_rawshr_u128(a, b); }
+static inline pv_i128 pv_shr_i128(pv_i128 a, uint32_t b) { return pv_rawshr_i128(a, b >= 128 ? 127 : b); }
+static inline pv_u128 pv_shl_w_u128(pv_u128 a, uint32_t b) { return b >= 128 ? pv_from_bits_u128(0, 0) : pv_rawshl_u128(a, b); }
+static inline pv_i128 pv_shl_w_i128(pv_i128 a, uint32_t b) { return b >= 128 ? pv_from_bits_i128(0, 0) : pv_rawshl_i128(a, b); }
+static inline pv_u128 pv_shl_p_u128(pv_u128 a, uint32_t b) { return pv_shl_w_u128(a, b); }
+static inline pv_i128 pv_shl_p_i128(pv_i128 a, uint32_t b) { return pv_shl_w_i128(a, b); }
+static inline bool pv_shl_o_u128(pv_u128 a, uint32_t b) {
+    if (pv_eq_u128(a, pv_from_bits_u128(0, 0))) return false;
+    return b >= 128 || !pv_eq_u128(pv_rawshr_u128(pv_rawshl_u128(a, b), b), a);
+}
+static inline bool pv_shl_o_i128(pv_i128 a, uint32_t b) {
+    if (pv_eq_i128(a, pv_from_bits_i128(0, 0))) return false;
+    return b >= 128 || !pv_eq_i128(pv_rawshr_i128(pv_rawshl_i128(a, b), b), a);
+}
+static inline pv_u128 pv_shl_u128(pv_u128 a, uint32_t b) {
+    if (pv_shl_o_u128(a, b)) pv_abort("integer shift overflow");
+    return pv_shl_w_u128(a, b);
+}
+static inline pv_i128 pv_shl_i128(pv_i128 a, uint32_t b) {
+    if (pv_shl_o_i128(a, b)) pv_abort("integer shift overflow");
+    return pv_shl_w_i128(a, b);
+}
+"#;
+
+/// Complement and negation of 128-bit integers, over the bits of
+/// `int128_*.c` so that both representations share them.
+const WIDE_UNARY: &str = r#"static inline pv_u128 pv_wide_not_bits(pv_u128 a) { return pv_from_bits_u128(~pv_u128_hi(a), ~pv_u128_lo(a)); }
+static inline pv_u128 pv_wide_negate_bits(pv_u128 a) {
+    uint64_t lo = pv_u128_lo(a);
+    return pv_from_bits_u128(~pv_u128_hi(a) + (lo == 0), UINT64_C(0) - lo);
+}
+static inline pv_u128 pv_not_u128(pv_u128 a) { return pv_wide_not_bits(a); }
+static inline pv_i128 pv_not_i128(pv_i128 a) {
+    pv_u128 r = pv_wide_not_bits(pv_i128_bits(a));
+    return pv_from_bits_i128(pv_u128_hi(r), pv_u128_lo(r));
+}
+static inline bool pv_neg_o_i128(pv_i128 a) {
+    pv_u128 b = pv_i128_bits(a);
+    return pv_u128_hi(b) == (UINT64_C(1) << 63) && pv_u128_lo(b) == 0;
+}
+static inline pv_i128 pv_neg_w_i128(pv_i128 a) {
+    pv_u128 r = pv_wide_negate_bits(pv_i128_bits(a));
+    return pv_from_bits_i128(pv_u128_hi(r), pv_u128_lo(r));
+}
+static inline pv_i128 pv_neg_p_i128(pv_i128 a) { return pv_neg_w_i128(a); }
+static inline pv_i128 pv_neg_i128(pv_i128 a) {
+    if (pv_neg_o_i128(a)) pv_abort("integer negation overflow");
+    return pv_neg_w_i128(a);
+}
+"#;
+
+/// Conversions between integer types of which at least one is 128 bits
+/// wide, over the source's two's complement words `hi` and `lo`: the
+/// wrapping result keeps the low bits, and the exact value fits a narrower
+/// type when `hi` is the extension of `lo` and `lo` is in its range.
+fn wide_conversions(p: &Program, out: &mut String) {
+    let mut pairs = std::collections::BTreeSet::new();
+    for f in &p.functions {
+        for st in &f.statements {
+            if let Stmt::Assign(_, Value::Convert(_, o, to)) = st {
+                let from = match *o {
+                    Operand::Read(ref place) => integer_tag(&p.types[p.place_ty(f, place).0]),
+                    Operand::U32(_) => integer_tag(&Type::U32),
+                    Operand::Integer { bits, signed, .. } => {
+                        integer_tag(&Type::Integer { bits, signed })
+                    }
+                    _ => None,
+                };
+                if let (Some(a), Some(b)) = (from, integer_tag(&p.types[to.0]))
+                    && (a.0 == 128 || b.0 == 128)
+                {
+                    pairs.insert((a, b));
+                }
+            }
+        }
+    }
+    let c_ty = |bits: u32, signed: bool| {
+        if bits == 128 {
+            format!("pv_{}128", if signed { "i" } else { "u" })
+        } else {
+            format!("{}int{bits}_t", if signed { "" } else { "u" })
+        }
+    };
+    for ((fb, fs), (tb, ts)) in pairs {
+        let (from, to) = (c_ty(fb, fs), c_ty(tb, ts));
+        let (ft, tt) = (
+            format!("{}{fb}", if fs { "i" } else { "u" }),
+            format!("{}{tb}", if ts { "i" } else { "u" }),
+        );
+        let words = if fb == 128 {
+            let bits = if fs { "pv_i128_bits(a)" } else { "a" };
+            format!("pv_u128 x = {bits}; uint64_t hi = pv_u128_hi(x), lo = pv_u128_lo(x);")
+        } else if fs {
+            "uint64_t lo = (uint64_t)a, hi = a < 0 ? UINT64_MAX : 0;".to_string()
+        } else {
+            "uint64_t lo = (uint64_t)a, hi = 0;".to_string()
+        };
+        let wrap = if tb == 128 {
+            format!("pv_from_bits_{tt}(hi, lo)")
+        } else if ts {
+            format!("pv_decode_i{tb}((uint{tb}_t)lo)")
+        } else {
+            format!("({to})lo")
+        };
+        // Whether the exact value of `a` does not fit `to`.
+        let negative = if fs { "(hi >> 63) != 0" } else { "false" };
+        let overflows = match (tb, ts) {
+            (128, false) => negative.to_string(),
+            (128, true) if !fs && fb == 128 => "(hi >> 63) != 0".to_string(),
+            (128, true) => "false".to_string(),
+            (_, true) => {
+                let big = if fs { "false" } else { "(hi >> 63) != 0" };
+                let range = if tb == 64 {
+                    String::new()
+                } else {
+                    format!(" || (int64_t)lo < INT{tb}_MIN || (int64_t)lo > INT{tb}_MAX")
+                };
+                format!("{big} || hi != ((int64_t)lo < 0 ? UINT64_MAX : 0){range}")
+            }
+            (_, false) => {
+                let range = if tb == 64 {
+                    String::new()
+                } else {
+                    format!(" || lo > UINT{tb}_MAX")
+                };
+                format!("hi != 0{range}")
+            }
+        };
+        writeln!(
+            out,
+            "static inline bool pv_conv_o_{ft}_{tt}({from} a) {{ {words} (void)hi; (void)lo; return {overflows}; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_w_{ft}_{tt}({from} a) {{ {words} (void)hi; (void)lo; return {wrap}; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_p_{ft}_{tt}({from} a) {{ return pv_conv_w_{ft}_{tt}(a); }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_{ft}_{tt}({from} a) {{ if (pv_conv_o_{ft}_{tt}(a)) pv_abort(\"integer conversion overflow\"); return pv_conv_w_{ft}_{tt}(a); }}"
+        )
+        .unwrap();
+    }
+}
+
+/// The C helper suffix of an integer type: `u32`, `i64`, ...; `U32` is
+/// `u32`.
+pub(crate) fn integer_tag(t: &Type) -> Option<(u32, bool)> {
+    match *t {
+        Type::U32 => Some((32, false)),
+        Type::Integer { bits, signed } => Some((bits, signed)),
+        _ => None,
+    }
+}
+
 /// C11 helpers avoid signed overflow, negative shifts and integer-promotion UB.
+///
+/// For each integer type of at most 64 bits: `pv_<op>_<tag>` is the checked
+/// operation, `pv_<op>_w_<tag>` the wrapping one and `pv_<op>_p_<tag>` the
+/// proved one (`issues/ir-primitive-modes.md`); `pv_conv[_w|_p]_<from>_<to>`
+/// converts between two of them.
 fn integer_helpers(p: &Program, out: &mut String) {
-    for bits in [8, 16, 32, 64] {
-        if !p
-            .types
-            .iter()
-            .any(|t| matches!(t, Type::Integer { bits: b, .. } if *b == bits))
+    let mut kinds = std::collections::BTreeSet::new();
+    for t in &p.types {
+        if let Some((bits, signed)) = integer_tag(t)
+            && bits <= 64
         {
+            kinds.insert((bits, signed));
+        }
+    }
+    for bits in [8, 16, 32, 64] {
+        if !kinds.iter().any(|k| k.0 == bits) {
             continue;
         }
         let u = format!("uint{bits}_t");
         let i = format!("int{bits}_t");
         writeln!(out, "static inline {i} pv_decode_i{bits}({u} x) {{ return x <= INT{bits}_MAX ? ({i})x : ({i})(-1 - ({i})(UINT{bits}_MAX - x)); }}").unwrap();
-        for signed in [false, true] {
-            if !p.types.contains(&Type::Integer { bits, signed }) {
-                continue;
+    }
+    for &(bits, signed) in &kinds {
+        let u = format!("uint{bits}_t");
+        let i = format!("int{bits}_t");
+        let prefix = if signed { "i" } else { "u" };
+        let ty = if signed { &i } else { &u };
+        let tag = format!("{prefix}{bits}");
+        let decode = |x: &str| {
+            if signed {
+                format!("pv_decode_i{bits}(({u})({x}))")
+            } else {
+                format!("({u})({x})")
             }
-            let prefix = if signed { "i" } else { "u" };
-            let ty = if signed { &i } else { &u };
-            let tag = format!("{prefix}{bits}");
-            for op in [
-                "add", "sub", "mul", "div", "mod", "shl", "shr", "band", "bor", "bxor",
-            ] {
-                let rhs = if matches!(op, "shl" | "shr") {
-                    "uint32_t"
+        };
+        let zero = "if (b == 0) pv_abort(\"integer division by zero\"); ";
+        let min_neg = format!("a == INT{bits}_MIN && b == -1");
+        // Overflow flags: whether the exact result does not fit. The checked
+        // operation aborts on its flag.
+        let mul_magnitudes = "uint64_t x = a < 0 ? (uint64_t)(-(a + 1)) + 1 : (uint64_t)a; uint64_t y = b < 0 ? (uint64_t)(-(b + 1)) + 1 : (uint64_t)b; bool neg = (a < 0) != (b < 0);";
+        for (op, body) in [
+            (
+                "add",
+                if signed {
+                    format!(
+                        "return (b > 0 && a > INT{bits}_MAX - b) || (b < 0 && a < INT{bits}_MIN - b);"
+                    )
                 } else {
-                    ty
-                };
-                write!(out, "static inline {ty} pv_{op}_{tag}({ty} a, {rhs} b) {{ ").unwrap();
-                let decode = |x: &str| {
-                    if signed {
-                        format!("pv_decode_i{bits}(({u})({x}))")
-                    } else {
-                        format!("({u})({x})")
+                    format!("return (uint64_t)b > (uint64_t)UINT{bits}_MAX - a;")
+                },
+            ),
+            (
+                "sub",
+                if signed {
+                    format!(
+                        "return (b < 0 && a > INT{bits}_MAX + b) || (b > 0 && a < INT{bits}_MIN + b);"
+                    )
+                } else {
+                    "return a < b;".to_string()
+                },
+            ),
+            (
+                "mul",
+                if signed {
+                    format!(
+                        "{mul_magnitudes} uint64_t limit = (uint64_t)INT{bits}_MAX + (uint64_t)neg; return y && x > limit / y;"
+                    )
+                } else {
+                    format!("return b && (uint64_t)a > (uint64_t)UINT{bits}_MAX / b;")
+                },
+            ),
+        ] {
+            writeln!(
+                out,
+                "static inline bool pv_{op}_o_{tag}({ty} a, {ty} b) {{ {body} }}"
+            )
+            .unwrap();
+        }
+        for op in ["add", "sub", "mul", "div", "mod", "band", "bor", "bxor"] {
+            let rhs = ty;
+            let body = match op {
+                "add" if signed => format!(
+                    "if (pv_add_o_{tag}(a, b)) pv_abort(\"integer addition overflow\"); return ({ty})(a + b);"
+                ),
+                "sub" if signed => format!(
+                    "if (pv_sub_o_{tag}(a, b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                ),
+                "add" => format!(
+                    "if (pv_add_o_{tag}(a, b)) pv_abort(\"integer addition overflow\"); return ({ty})((uint64_t)a + b);"
+                ),
+                "sub" => format!(
+                    "if (pv_sub_o_{tag}(a, b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
+                ),
+                "mul" if signed => format!(
+                    "if (pv_mul_o_{tag}(a, b)) pv_abort(\"integer multiplication overflow\"); {mul_magnitudes} return pv_decode_i{bits}(({u})(neg ? UINT64_C(0) - x*y : x*y));"
+                ),
+                "mul" => format!(
+                    "if (pv_mul_o_{tag}(a, b)) pv_abort(\"integer multiplication overflow\"); return ({ty})((uint64_t)a * b);"
+                ),
+                "div" if signed => format!(
+                    "{zero}if ({min_neg}) pv_abort(\"integer division overflow\"); return ({ty})(a / b);"
+                ),
+                "div" => format!("{zero}return ({ty})(a / b);"),
+                // `MIN % -1` is 0; C leaves it undefined.
+                "mod" if signed => format!("{zero}return b == -1 ? 0 : ({ty})(a % b);"),
+                "mod" => format!("{zero}return ({ty})(a % b);"),
+                _ => {
+                    let op = match op {
+                        "band" => "&",
+                        "bor" => "|",
+                        _ => "^",
+                    };
+                    format!("return {};", decode(&format!("({u})a {op} ({u})b")))
+                }
+            };
+            writeln!(
+                out,
+                "static inline {ty} pv_{op}_{tag}({ty} a, {rhs} b) {{ {body} }}"
+            )
+            .unwrap();
+        }
+        // Shifts by a count `b` already clamped to at most 255
+        // (`pv_count_*`): `>>` is floor division by `2^b` and never aborts;
+        // wrapping `<<` is `a * 2^b` modulo `2^bits`; checked `<<` aborts
+        // unless `a * 2^b` fits; proved `<<` is the wrapping one, which is
+        // exact on the inputs Core allows it.
+        let shr = if signed {
+            format!(
+                "if (b >= {bits}) return a < 0 ? -1 : 0; return a < 0 ? ({ty})(-1 - ({ty})((uint64_t)(-(a + 1)) >> b)) : ({ty})((uint64_t)a >> b);"
+            )
+        } else {
+            format!("if (b >= {bits}) return 0; return ({ty})(a >> b);")
+        };
+        writeln!(
+            out,
+            "static inline {ty} pv_shr_{tag}({ty} a, uint32_t b) {{ {shr} }}"
+        )
+        .unwrap();
+        let shl_w = decode(&format!("(uint64_t)({u})a << b"));
+        for suffix in ["_w", "_p"] {
+            writeln!(
+                out,
+                "static inline {ty} pv_shl{suffix}_{tag}({ty} a, uint32_t b) {{ if (b >= {bits}) return 0; return {shl_w}; }}"
+            )
+            .unwrap();
+        }
+        writeln!(
+            out,
+            "static inline bool pv_shl_o_{tag}({ty} a, uint32_t b) {{ return a != 0 && (b >= {bits} || pv_shr_{tag}(pv_shl_w_{tag}(a, b), b) != a); }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {ty} pv_shl_{tag}({ty} a, uint32_t b) {{ if (pv_shl_o_{tag}(a, b)) pv_abort(\"integer shift overflow\"); return pv_shl_w_{tag}(a, b); }}"
+        )
+        .unwrap();
+        // A shift count, clamped to 255: past the widest type, every count
+        // shifts the same. A negative count aborts.
+        let count = match (signed, bits) {
+            (false, 8) => "return b;".to_string(),
+            (false, _) => "return b > 255 ? 255 : (uint32_t)b;".to_string(),
+            (true, 8) => {
+                "if (b < 0) pv_abort(\"negative shift count\"); return (uint32_t)b;".to_string()
+            }
+            (true, _) => {
+                "if (b < 0) pv_abort(\"negative shift count\"); return b > 255 ? 255 : (uint32_t)b;"
+                    .to_string()
+            }
+        };
+        writeln!(
+            out,
+            "static inline uint32_t pv_count_{tag}({ty} b) {{ {count} }}"
+        )
+        .unwrap();
+        // Bit counts (`ops.int.bit-methods`), on unsigned values only.
+        if !signed {
+            writeln!(out, "static inline uint32_t pv_ones_{tag}({ty} x) {{ uint32_t n = 0; while (x) {{ n += (uint32_t)(x & 1u); x = ({ty})(x >> 1); }} return n; }}").unwrap();
+            writeln!(out, "static inline uint32_t pv_lz_{tag}({ty} x) {{ uint32_t n = {bits}; while (x) {{ n--; x = ({ty})(x >> 1); }} return n; }}").unwrap();
+            writeln!(out, "static inline uint32_t pv_tz_{tag}({ty} x) {{ if (!x) return {bits}; uint32_t n = 0; while (!(x & 1u)) {{ n++; x = ({ty})(x >> 1); }} return n; }}").unwrap();
+        }
+        // Wrapping: the result modulo 2^bits; a division by zero aborts.
+        for (op, c) in [("add", "+"), ("sub", "-"), ("mul", "*")] {
+            let body = decode(&format!("(uint64_t)({u})a {c} (uint64_t)({u})b"));
+            writeln!(
+                out,
+                "static inline {ty} pv_{op}_w_{tag}({ty} a, {ty} b) {{ return {body}; }}"
+            )
+            .unwrap();
+        }
+        let (div_w, mod_w) = if signed {
+            (
+                format!("{zero}return {min_neg} ? a : ({ty})(a / b);"),
+                format!("{zero}return b == -1 ? 0 : ({ty})(a % b);"),
+            )
+        } else {
+            (
+                format!("{zero}return ({ty})(a / b);"),
+                format!("{zero}return ({ty})(a % b);"),
+            )
+        };
+        writeln!(
+            out,
+            "static inline {ty} pv_div_w_{tag}({ty} a, {ty} b) {{ {div_w} }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {ty} pv_mod_w_{tag}({ty} a, {ty} b) {{ {mod_w} }}"
+        )
+        .unwrap();
+        // Proved: Core proved the checked operation does not abort. The
+        // arithmetic is done unsigned so that C's promotions add no UB.
+        for (op, c) in [("add", "+"), ("sub", "-"), ("mul", "*")] {
+            let body = decode(&format!("(uint64_t)({u})a {c} (uint64_t)({u})b"));
+            writeln!(
+                out,
+                "static inline {ty} pv_{op}_p_{tag}({ty} a, {ty} b) {{ return {body}; }}"
+            )
+            .unwrap();
+        }
+        writeln!(
+            out,
+            "static inline {ty} pv_div_p_{tag}({ty} a, {ty} b) {{ return ({ty})(a / b); }}"
+        )
+        .unwrap();
+        let mod_p = if signed {
+            format!("return b == -1 ? 0 : ({ty})(a % b);")
+        } else {
+            format!("return ({ty})(a % b);")
+        };
+        writeln!(
+            out,
+            "static inline {ty} pv_mod_p_{tag}({ty} a, {ty} b) {{ {mod_p} }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {ty} pv_not_{tag}({ty} a) {{ return {}; }}",
+            decode(&format!("~({u})a"))
+        )
+        .unwrap();
+        if signed {
+            writeln!(
+                out,
+                "static inline bool pv_neg_o_{tag}({ty} a) {{ return a == INT{bits}_MIN; }}"
+            )
+            .unwrap();
+            writeln!(out, "static inline {ty} pv_neg_{tag}({ty} a) {{ if (pv_neg_o_{tag}(a)) pv_abort(\"integer negation overflow\"); return ({ty})-a; }}").unwrap();
+            let wrap = decode(&format!("UINT64_C(0) - (uint64_t)({u})a"));
+            writeln!(
+                out,
+                "static inline {ty} pv_neg_w_{tag}({ty} a) {{ return {wrap}; }}"
+            )
+            .unwrap();
+            writeln!(
+                out,
+                "static inline {ty} pv_neg_p_{tag}({ty} a) {{ return {wrap}; }}"
+            )
+            .unwrap();
+        }
+    }
+    // Conversions, for each pair of integer types a conversion uses.
+    let mut pairs = std::collections::BTreeSet::new();
+    for f in &p.functions {
+        for st in &f.statements {
+            if let Stmt::Assign(_, Value::Convert(_, o, to)) = st {
+                let from = match *o {
+                    Operand::Read(ref place) => integer_tag(&p.types[p.place_ty(f, place).0]),
+                    Operand::U32(_) => integer_tag(&Type::U32),
+                    Operand::Integer { bits, signed, .. } => {
+                        integer_tag(&Type::Integer { bits, signed })
                     }
+                    _ => None,
                 };
-                let body = match op {
-                    "add" if signed => format!(
-                        "if ((b > 0 && a > INT{bits}_MAX - b) || (b < 0 && a < INT{bits}_MIN - b)) pv_abort(\"integer addition overflow\"); return ({ty})(a + b);"
-                    ),
-                    "sub" if signed => format!(
-                        "if ((b < 0 && a > INT{bits}_MAX + b) || (b > 0 && a < INT{bits}_MIN + b)) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
-                    ),
-                    "add" => format!(
-                        "if ((uint64_t)b > (uint64_t)UINT{bits}_MAX - a) pv_abort(\"integer addition overflow\"); return ({ty})((uint64_t)a + b);"
-                    ),
-                    "sub" => format!(
-                        "if (a < b) pv_abort(\"integer subtraction overflow\"); return ({ty})(a - b);"
-                    ),
-                    "mul" if signed => format!(
-                        "uint64_t x = a < 0 ? (uint64_t)(-(a + 1)) + 1 : (uint64_t)a; uint64_t y = b < 0 ? (uint64_t)(-(b + 1)) + 1 : (uint64_t)b; bool neg = (a < 0) != (b < 0); uint64_t limit = (uint64_t)INT{bits}_MAX + (uint64_t)neg; if (y && x > limit / y) pv_abort(\"integer multiplication overflow\"); return pv_decode_i{bits}(({u})(neg ? UINT64_C(0) - x*y : x*y));"
-                    ),
-                    "mul" => format!(
-                        "if (b && (uint64_t)a > (uint64_t)UINT{bits}_MAX / b) pv_abort(\"integer multiplication overflow\"); return ({ty})((uint64_t)a * b);"
-                    ),
-                    "div" if signed => format!(
-                        "if (a == INT{bits}_MIN && b == -1) pv_abort(\"integer division overflow\"); return ({ty})(a / b);"
-                    ),
-                    "div" => "return a / b;".into(),
-                    "mod" => "return a % b;".into(),
-                    "shl" => format!("return {};", decode(&format!("(uint64_t)({u})a << b"))),
-                    "shr" if signed => format!(
-                        "return a < 0 ? ({ty})(-1 - ({ty})((uint64_t)(-(a + 1)) >> b)) : ({ty})((uint64_t)a >> b);"
-                    ),
-                    "shr" => "return a >> b;".into(),
-                    _ => {
-                        let op = match op {
-                            "band" => "&",
-                            "bor" => "|",
-                            _ => "^",
-                        };
-                        format!("return {};", decode(&format!("({u})a {op} ({u})b")))
-                    }
-                };
-                writeln!(out, "{body} }}").unwrap();
+                if let (Some(a), Some(b)) = (from, integer_tag(&p.types[to.0]))
+                    && a.0 <= 64
+                    && b.0 <= 64
+                {
+                    pairs.insert((a, b));
+                }
             }
         }
+    }
+    for ((fb, fs), (tb, ts)) in pairs {
+        let from = format!("{}int{fb}_t", if fs { "" } else { "u" });
+        let to = format!("{}int{tb}_t", if ts { "" } else { "u" });
+        let (ft, tt) = (
+            format!("{}{fb}", if fs { "i" } else { "u" }),
+            format!("{}{tb}", if ts { "i" } else { "u" }),
+        );
+        let wrap = if ts {
+            format!("pv_decode_i{tb}((uint{tb}_t)(uint64_t)a)")
+        } else {
+            format!("({to})(uint64_t)a")
+        };
+        // Test only the bounds the source's range can cross; C rejects a
+        // comparison that is always true.
+        let max = |bits: u32, signed: bool| -> u128 {
+            if signed {
+                (1u128 << (bits - 1)) - 1
+            } else {
+                (1u128 << bits) - 1
+            }
+        };
+        let mut tests = vec![];
+        if fs && (!ts || tb < fb) {
+            tests.push(if ts {
+                format!("a < INT{tb}_MIN")
+            } else {
+                "a < 0".into()
+            });
+        }
+        if max(fb, fs) > max(tb, ts) {
+            let limit = if ts {
+                format!("INT{tb}_MAX")
+            } else {
+                format!("UINT{tb}_MAX")
+            };
+            tests.push(if fs {
+                format!("a > 0 && (uint64_t)a > (uint64_t){limit}")
+            } else {
+                format!("(uint64_t)a > (uint64_t){limit}")
+            });
+        }
+        let overflows = if tests.is_empty() {
+            "false".to_string()
+        } else {
+            format!("({})", tests.join(") || ("))
+        };
+        writeln!(
+            out,
+            "static inline bool pv_conv_o_{ft}_{tt}({from} a) {{ (void)a; return {overflows}; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_{ft}_{tt}({from} a) {{ if (pv_conv_o_{ft}_{tt}(a)) pv_abort(\"integer conversion overflow\"); return ({to})a; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_w_{ft}_{tt}({from} a) {{ return {wrap}; }}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "static inline {to} pv_conv_p_{ft}_{tt}({from} a) {{ return {wrap}; }}"
+        )
+        .unwrap();
     }
 }
 
@@ -519,4 +983,56 @@ pub(crate) fn target_assertions(p: &Program, out: &mut String) {
         };
         writeln!(out, "#if !defined(__BYTE_ORDER__) || !defined({endian})\n#error Proverb requires target byte order information\n#elif __BYTE_ORDER__ != {endian}\n#error Proverb target byte order mismatch\n#endif").unwrap();
     }
+}
+
+/// The C compiler lays out the program's types; a shared generic body
+/// computes offsets by the backends' layout rule
+/// (`proverb_codegen::native_layout`). Every type whose size or alignment
+/// the program names is checked to agree, where the C is compiled.
+fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
+    let mut named = vec![false; p.types.len()];
+    for f in &p.functions {
+        for s in &f.statements {
+            for o in s.operands() {
+                if let Operand::SizeOf(t) | Operand::AlignOf(t) = *o {
+                    named[t.0] = true;
+                }
+            }
+        }
+    }
+    if !named.contains(&true) {
+        return Ok(());
+    }
+    let layouts = proverb_codegen::native_layout::layouts(p)?;
+    for (i, l) in layouts.iter().enumerate() {
+        if named[i] && !p.zero_sized(TypeId(i)) {
+            let t = c_type(TypeId(i));
+            writeln!(
+                out,
+                "_Static_assert(sizeof({t}) == {} && _Alignof({t}) == {}, \"Proverb layout rule mismatch\");",
+                l.size, l.align
+            )
+            .unwrap();
+        }
+    }
+    Ok(())
+}
+
+/// The slot stack (W5 of issues/witness-table-dictionaries.md): one region
+/// for the program until the language has threads, its top an offset.
+fn slot_stack(out: &mut String) {
+    writeln!(
+        out,
+        "static _Alignas({align}) unsigned char pv_slot_base[{bytes}];
+static uint64_t pv_slot_top;
+static inline void *pv_slot(uint64_t size, uint64_t align) {{
+  uint64_t at = (pv_slot_top + align - 1) & ~(align - 1);
+  if (align > {align} || at > {bytes} || size > {bytes} - at) pv_abort(\"slot stack overflow\");
+  pv_slot_top = at + size;
+  return pv_slot_base + at;
+}}",
+        align = proverb_erase::SLOT_ALIGN,
+        bytes = proverb_erase::SLOT_STACK_BYTES,
+    )
+    .unwrap();
 }

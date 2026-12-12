@@ -10,8 +10,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "fn snap() -> u32 { 3u32 }\nfn assert() {}\nfn check() {\n    let x = snap();\n    let s = snap!(x);\n    assert();\n    assert!(x == 3u32);\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "Reserved bang built-in grammar awaits implementation; this is a paper semantic case."
   }
 }

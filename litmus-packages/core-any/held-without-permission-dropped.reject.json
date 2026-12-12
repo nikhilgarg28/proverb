@@ -1,0 +1,17 @@
+{
+  "question": "Is a logical trait value whose body holds no permission but whose class is linear (its body holds a linear value) still linear, so dropping it unused is rejected?",
+  "spec": [
+    "core.any.held",
+    "gen.any.class",
+    "core.check.put"
+  ],
+  "rfc": "0022",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\nlogic fn forget(h: Any<|S: Show| -> Held<(Ticket, Ptr<S>)>>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`h` is linear"
+  }
+}

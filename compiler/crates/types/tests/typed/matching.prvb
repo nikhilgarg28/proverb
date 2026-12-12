@@ -1,0 +1,40 @@
+enum Shape {
+    Dot,
+    Circle(u32),
+    Rect(u32, u32),
+}
+
+struct Named {
+    id: u32,
+    shape: Shape,
+}
+
+fn area(s: &Shape) -> u32 {
+    match s {
+        Shape::Dot => 0,
+        Shape::Circle(r) => 3 * r * r,
+        Shape::Rect(w, h) if w == h => w * w,
+        Shape::Rect(w, _) => w,
+    }
+}
+
+fn classify(n: i32, c: char) -> u32 {
+    match (n, c) {
+        (-1, _) => 1,
+        (0, 'a') => 2,
+        _ => 3,
+    }
+}
+
+fn take(n: Named) -> Shape {
+    let Named { id, shape } = n;
+    let again = Named { id, shape: Shape::Dot };
+    match shape {
+        Shape::Circle(r) => Shape::Rect(r, again.id),
+        other => other,
+    }
+}
+
+fn first(xs: [u32; 3]) -> u32 {
+    xs[0] + xs[2]
+}
