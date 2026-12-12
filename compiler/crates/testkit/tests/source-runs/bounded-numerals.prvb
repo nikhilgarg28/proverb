@@ -1,0 +1,22 @@
+// Numerals as values of bounded integer types (RFC 0068), and proof
+// search's fact that one equals a numeral exactly when its value does.
+logic fn top() -> Snap<u8> { 255 }
+
+logic fn low() -> Snap<i8> { (-128) }
+
+fn from_value(n: u32) needs(@(n === 1)) {
+    prove!(snap!(n) === 1);
+}
+
+fn to_value(n: u32) needs(@(snap!(n) === 7)) {
+    prove!(n === 7);
+}
+
+fn negative(n: i8) needs(@(n === -3)) {
+    prove!(-3 === snap!(n));
+}
+
+//~ exit 7
+fn main() -> u32 {
+    7
+}

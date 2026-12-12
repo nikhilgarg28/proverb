@@ -2568,6 +2568,14 @@ impl<'a> Emit<'a> {
                 self.logic = was;
                 return e;
             }
+            // `snap!(x)` in run-time code is logical: its value is a term
+            // (`logic.capture`)
+            K::SnapExpr => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
             K::CallExpr => self.call(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
