@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { #[decreases(k)]\nlogic fn q(n: Nat, k: Nat) -> Prop { if k === 0 { n === n } else { Self::q(n, k - 1) } } logic fn p(n: Nat) -> Prop { Self::q(n, 0) } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (Self::q(n, 0)) using prove!(Self::p(n) === unfold!(Self::p(n))); _ } }\n"
+    "app/main.prvb": "struct S {}\nimpl S { #[decreases(k)]\nlogic fn q(n: Nat, k: Nat) -> Prop { if k === 0 { n === n } else { Self::q(n, k - 1) } } #[decreases(k)]\nlogic fn p(n: Nat, k: Nat) -> Prop { if k === 0 { Self::q(n, 0) } else { Self::p(n, k - 1) } } logic fn law(n: Nat) -> @(Self::p(n, 0)) { let e = prove!(Self::p(n, 0) === unfold!(Self::p(n, 0))); _ } }\n"
   },
   "error": {
     "path": "app/main.prvb",

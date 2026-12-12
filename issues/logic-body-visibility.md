@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** RFC 0063; std coverage with sealed search (546 declarations on `claude/search-sealing-wip`); `std::logical`'s `open` marks
-- **Rules:** `logic.search.bodies`, `logic.fn.open`, `logic.fn.open.privacy`, `logic.fn.recursive`, `logic.prop.opaque`, `logic.fn.opaque`
+- **Rules:** `logic.search.bodies`, `logic.unfold.open`, `logic.fn.open`, `logic.fn.open.privacy`, `logic.fn.recursive`, `logic.prop.opaque`, `logic.fn.opaque`
 
 ## Scope
 
@@ -23,6 +23,7 @@ it. Two details are left.
 | D4 | What is `prop P(..);`? | opaque proposition; require arms; empty proposition | opaque proposition: decided 2026-12-12 |
 | S1 | Is "its module" exactly `unfold!`'s access (descendants included; an impl member seen only from an impl member with the same receiver)? | (a) yes; (b) the declaring module only, members included | (a): one boundary for both; a descendant can already write `unfold!` there |
 | S3 | May an `open` fn's body name a declaration less visible than the fn? | (a) no, as a signature; (b) yes, the call stays closed to the user | (a): the body is interface, and a user should be able to read what it states |
+| S4 | Do seen bodies count where a proof is passed to an expected type (`h: @(small(i))` where `@(i < 10)` is wanted), not only in a hole? | (a) yes; (b) holes only | (a): `_` and passing `h` should agree |
 
 ## Log
 
@@ -32,4 +33,4 @@ The owner rejected sealing only recursive fns (it hides nothing), asked
 how other verifiers do it, and chose module scope with a binary knob
 (06:01Z), spelled `open logic fn` as a qualifier (06:06Z), and opaque
 propositions for body-less `prop`s (06:09Z). RFC 0063 drafted with S1
-and S3 open.
+and S3 open. A fresh review (same day) raised S4.

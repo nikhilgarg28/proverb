@@ -1,6 +1,6 @@
 # RFC 0063: Which logic bodies proof search sees, `open logic fn`, and opaque propositions
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/logic-body-visibility.md
 - **Supersedes:** none
 - **Depends on:** RFC 0008 (explicit logical unfolding, proposed, built),
@@ -31,11 +31,17 @@ the kernel: it stays transparent, as decided on 2026-12-11 ("opaque only
 in proof search"). Only the elaborator's proof search, which fills holes
 (`logic.hole`), is affected.
 
-Two choices are left to the owner in the issue: whether "its own module"
-follows the access rules `unfold!` already has, with descendant modules
-and an impl member's receiver context included (S1, recommended), and
-whether the body of a `pub open` fn may name declarations less visible
-than the fn (S3, recommended no).
+Three choices are left to the owner in the issue, and the rules mark
+the sentences that follow each recommendation:
+
+- **S1.** Does "its own module" follow the access rules `unfold!`
+  already has, descendant modules and an impl member's receiver context
+  included? Recommended: yes.
+- **S3.** May the body of a `pub open` fn name declarations less visible
+  than the fn? Recommended: no.
+- **S4.** Do seen bodies also count where a proof is passed to an
+  expected type (`h: @(small(i))` where `@(i < 10)` is wanted), not only
+  in a hole? Recommended: yes.
 
 **What has run.** None of these rules is built. A scratch build of the
 compiler (not committed) sealed bodies in search under several scope
@@ -45,11 +51,17 @@ path prefix, without descendants or receiver contexts:
 
 | Rule tried | std declarations that stop being covered |
 |---|---|
-| every logic fn sealed (the build before this RFC) | 546 |
+| every logic fn sealed (the unmerged sealing branch, `claude/search-sealing-wip`) | 546 |
 | only recursive fns sealed | 0 |
 | sealed outside the declaring module | 546 |
 | sealed outside the declaring module, `std::logical` left open | 0 |
 | sealed outside the declaring impl, `std::logical` left open | 228 |
+
+S1's receiver rule was not modelled: the "declaring impl" row is not
+it, since S1 lets `AddAssign for i128` see `Add for i128`'s members (one
+receiver, one module), and those were the 228. The count under S1 is
+expected to be 0 but has not been measured. The merged compiler
+(`claude/project-thread-q5jiel`) still sees every body.
 
 All 546 come from `std::prim` contracts that reach into `std::logical`'s
 vocabulary: the `+ - * / %` impls on `Int` and `Nat`, `widen`, `pow2`,
@@ -144,7 +156,15 @@ rule: the declaring module and its descendants, and for an impl member,
 an impl member with the same receiver in that module tree.
 
 Where search sees a body, it may replace any application of the fn by
-one layer of its body, as `unfold!` would, as often as it likes. This
+one layer of its body, as `unfold!` would, until no application of a
+seen body is left. That ends: seen bodies are not recursive, and a call
+of a trait member through a type parameter's evidence names the trait's
+member, which stays closed (`logic.unfold.generic`), so no cycle through
+dispatch is unfolded. Terms past the search's size limit fail the hole
+with an error naming the limit, as `linear`'s caps do. Under S4, a proof
+passed where another proposition is expected is compared the same way.
+No search step, evaluation of facts included, unfolds a recursive fn,
+even at numerals: `sum_to(0)` stays closed until `unfold!` names it. This
 covers every step of the hole search: a known fact, `compute`, and
 `linear` (`logic.hole`). The proof that elaboration writes is checked by
 the kernel as before. The kernel unfolds every definition, so a seen
@@ -163,20 +183,20 @@ function    = (`trusted` string)? (`open`? `logic` | `extern`)? `fn` name generi
 
 `open` is a name everywhere except directly before `logic`
 (`syntax.lex.contextual`). It may be written on a pure logic fn with a
-body, free or an implementation member. It is an error:
+body, free or an implementation member. Before `fn` alone it is a name,
+so `open fn` is a syntax error. It is an error:
 
 - on a recursive fn (P0255): its body is never seen by search;
-- on a runtime fn, an `extern` fn, a permission step or a declaration
-  with no body (P0255);
+- on a permission step or a declaration with no body (P0255);
 - on a trait's member declaration: an implementation's member says for
   itself whether it is `open` (P0255).
 
 An `open` fn's body is seen by search, and may be opened by `unfold!`,
 wherever its name is visible and its implementation, for a member, can
 be selected (`logic.unfold.generic`). Since its body is now part of what
-other modules rely on, under S3 the body must name only declarations at
-least as visible as the fn, as a signature must (P0257,
-`logic.fn.open.privacy`). Removing `open`, or changing an `open` fn's
+other modules rely on, under S3 the body must name only declarations
+whose effective visibility reaches as far as the fn's, as a signature
+must (P0257, `logic.fn.open.privacy`). On a private fn `open` is allowed. Removing `open`, or changing an `open` fn's
 body, is a breaking change for its users, like removing `pub`.
 
 Why a qualifier and not an attribute: a qualifier changes what other
@@ -190,28 +210,30 @@ modules.
 ```
 prop Done(n: Nat);
 
-trusted "finishing gives Done"
-fn finish(n: u32) gives(@Done(n));
-
-fn after(n: u32, d: @Done(n)) {}
-
-fn main() { finish(3); after(3, _); }                          // accepted
+fn after(n: u32, d: @Done(n)) -> u32 { n }
+fn again(n: u32, d: @Done(n)) -> u32 { after(n, d) }           // accepted
 
 logic fn bad(n: Nat, d: @Done(n)) -> @(false) { match d {} }   // rejected: P0256
 logic fn forge(n: Nat) -> @Done(n) { _ }                       // rejected: P0312
+logic fn peek(n: Nat) -> @Done(n) { prove!(unfold!(Done(n))) } // rejected: P0250
 ```
 
 A `prop` declared with `;` in place of arms is *opaque*
 (`logic.prop.opaque`). It has no arms: it cannot be built with
-`Name::Arm @ ..`, and a `match` on its proof is an error (P0256). Its
-proofs come from a trusted declaration's results or `gives`, or from a
-parameter. Search never sees through it.
+`Name::Arm @ ..`, a `match` on its proof is an error (P0256), and
+`unfold!` of it is an error (P0250). Its proofs come only from the trust
+base (`trust.base`): std's trusted rules, such as `end_shared`, an
+imported trusted C declaration, or under RFC 0011 an `assume!` in a
+trusted body. Code also receives them as parameters and facts. Search
+never sees through it. `prop P {}`, with braces and no arms, stays what
+it is today: a proposition with no proofs.
 
 In the core it is a definition of type `Π params. Prop` whose value is
 `True`, marked opaque, so neither the kernel nor search unfolds it. The
 value is there only to show that assuming the proposition can never
-prove `False`: the kernel already admits opaque definitions this way,
-so nothing is added to it.
+prove `False`. Both kernels already admit opaque definitions this way:
+Lean's model has `opaqueBody`, and the Rust proof kernel's `Definition`
+has an `opaque` flag. Nothing is added to them.
 
 ## Rules
 
@@ -219,16 +241,19 @@ Proposed rules are in `spec/63-proposed-search-visible-bodies.md`.
 
 | Rule | Examples |
 |---|---|
-| `logic.fn.recursive` | `litmus/search-visible/recursive-sealed-at-home.reject.prvb`, `litmus/search-visible/recursive-by-unfold.accept.prvb` |
-| `logic.search.bodies` | `litmus/search-visible/module-helper.accept.prvb`, `litmus-packages/search-visible/other-module-sealed.reject.json`, `litmus-packages/search-visible/descendant-module.accept.json`, `litmus/search-visible/impl-member-from-free-fn.reject.prvb`, `litmus/search-visible/linear-sees-module-body.accept.prvb` |
-| `logic.fn.open` | `litmus-packages/search-visible/open-other-module.accept.json`, `litmus-packages/search-visible/open-recursive.reject.json`, `litmus-packages/search-visible/open-runtime-fn.reject.json` |
+| `logic.fn.recursive` | `litmus/search-visible/recursive-sealed-at-home.reject.prvb`, `litmus/search-visible/recursive-by-unfold.accept.prvb`, `litmus/search-visible/calls-recursive.accept.prvb` |
+| `logic.search.bodies` | `litmus/search-visible/module-helper.accept.prvb`, `litmus-packages/search-visible/other-module-sealed.reject.json`, `litmus-packages/search-visible/descendant-module.accept.json`, `litmus/search-visible/impl-member-from-free-fn.reject.prvb`, `litmus/search-visible/linear-sees-module-body.accept.prvb`, `litmus/search-visible/calls-recursive.accept.prvb` |
+| `logic.fn.open` | `litmus-packages/search-visible/open-other-module.accept.json`, `litmus-packages/search-visible/open-member-other-module.accept.json`, `litmus-packages/search-visible/open-other-package.accept.json`, `litmus-packages/search-visible/open-recursive.reject.json`, `litmus-packages/search-visible/open-trait-member.reject.json`, `litmus-packages/search-visible/open-no-body.reject.json` |
 | `logic.fn.open.privacy` | `litmus-packages/search-visible/open-body-private.reject.json`, `litmus-packages/search-visible/open-body-public.accept.json` |
-| `logic.prop.opaque` | `litmus/search-visible/prop-opaque-trusted.accept.prvb`, `litmus/search-visible/prop-opaque-match.reject.prvb`, `litmus/search-visible/prop-opaque-search.reject.prvb` |
+| `logic.prop.opaque` | `litmus/search-visible/prop-opaque-passed.accept.prvb`, `litmus/search-visible/prop-opaque-match.reject.prvb`, `litmus/search-visible/prop-opaque-search.reject.prvb`, `litmus/search-visible/prop-opaque-unfold.reject.prvb` |
 
 Revised, in chapter 63's revisions section: `logic.fn.opaque`,
-`logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.helpers`,
-`logic.unfold.lookup`, `logic.unfold.dependencies`,
-`logic.hole.linear.never`, `syntax.fn`, `syntax.lex.contextual`. Their
+`logic.hole`, `logic.hole.fact`, `logic.hole.linear`,
+`logic.hole.linear.never`, `logic.unfold.helpers`, `logic.unfold.lookup`,
+`logic.unfold.scope`, `logic.unfold.open`, `logic.unfold.checked`,
+`logic.unfold.dependencies`, `logic.unfold.diagnostic`,
+`mod.vis.signature`, `mod.dependency.exposure`, `mod.spec.items`,
+`mod.spec.final`, `syntax.fn`, `syntax.lex.contextual`. Their
 examples are the ones above and the changed ones below.
 
 ### Expectation changes
@@ -270,11 +295,11 @@ Unchanged and still rejected: `litmus/unfold-term/open-through-callee.reject.prv
 | Contracts, logic and proofs | Holes prove more goals: non-recursive bodies in reach are seen. Recursive fns and bodies out of reach are unchanged. The kernel is unchanged. |
 | Ownership and permissions | None. A permission step cannot be `open`. |
 | Erasure and runtime behavior | None: `open` and opaque propositions erase. |
-| Modules, compilation and caching | A body seen by search is a recorded body dependency, as an explicit `unfold!` is (`logic.unfold.dependencies`). Fewer bodies in reach means fewer proofs re-checked after an edit. In a `spec mod` (RFC 0051), an `open` fn is written with its body, since its body is part of the interface; `mod.spec.items` is read so. |
+| Modules, compilation and caching | A body seen by search is a recorded body dependency, as an explicit `unfold!` is (`logic.unfold.dependencies`). Fewer bodies in reach means fewer proofs re-checked after an edit. In a `spec mod` (RFC 0051), an `open` fn is a complete item written with its body, and that body resolves no name to the implementation (revised `mod.spec.items`, `mod.spec.final`). Chapter 51 already calls an item without its body an "open item", the reverse of `open logic fn`; chapter 51's prose term should be renamed (for example "body-less item") when this is accepted. |
 | C interoperability | None. |
-| Diagnostics | P0255 (misplaced `open`), P0256 (match on an opaque proposition), P0257 (an `open` body naming a less visible declaration). A failed hole whose goal mentions a closed body says where it would be seen: in its module, or by `unfold!`. |
+| Diagnostics | P0255 (misplaced `open`), P0256 (match on an opaque proposition), P0257 (an `open` body naming a less visible declaration), P0250 (`unfold!` of an opaque proposition). A failed hole whose goal mentions a closed body names the fn and why: recursive, or closed outside its module (revised `logic.unfold.diagnostic`). |
 | Trust model and Lean model | No new trust. The opaque proposition's `True` value is an existing kernel form. Lean's reference model of holes is untouched: it checks the proof elaboration writes. |
-| Compile time | Search tries one more step (unfolding a seen body), bounded by the bodies in reach. Compared with the built compiler, which sees every body, the set shrinks. |
+| Compile time | Search tries one more step (unfolding a seen body), bounded by the bodies in reach. The merged compiler sees every body, so the set shrinks. |
 
 ## Alternatives
 
@@ -335,6 +360,15 @@ In `issues/logic-body-visibility.md`:
 - **S3.** Must an `open` body name only declarations at least as visible
   as the fn? Recommended: yes, as a signature must. Blocks
   `logic.fn.open.privacy`.
+- **S4.** Do seen bodies count where a proof is passed to an expected
+  type, as in a hole? Recommended: yes, so `_` and passing `h` agree.
+  Blocks the (S4) sentences of `logic.search.bodies` and
+  `logic.unfold.open`.
+
+Examples that depend on S1 or S3 follow the recommendation:
+`descendant-module.accept`, `impl-member-from-free-fn.reject` and
+`open-through-callee.reject` (S1), `open-body-private.reject` (S3). If
+the owner picks another option, they flip with it.
 
 **Build sequence**, after acceptance: parser and resolution of `open`
 (agent 1); `logic.fn.recursive` and the seen-body test in elaboration's

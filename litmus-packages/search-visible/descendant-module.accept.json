@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub logic fn next(n: Nat) -> Nat { n + 1 }\n",
-    "app/src/child/child.prvb": "logic fn law(n: Nat) -> @(crate::next(n) === n + 1) { _ }\n"
+    "app/src/lib.prvb": "mod child;\npub logic fn next(n: Nat) -> Nat { n + 1 }\n",
+    "app/src/child.prvb": "logic fn law(n: Nat) -> @(crate::next(n) === n + 1) { _ }\n"
   }
 }

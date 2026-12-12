@@ -1,0 +1,10 @@
+//~ question: Is a logic fn that calls a recursive fn seen by search, with the recursive call left closed?
+//~ spec: logic.fn.recursive, logic.search.bodies
+//~ rfc: 0063
+
+#[decreases(n)]
+logic fn sum_to(n: Nat) -> Nat { if n === 0 { 0 } else { n + sum_to(n - 1) } }
+
+logic fn plus_one(n: Nat) -> Nat { sum_to(n) + 1 }
+
+logic fn law(n: Nat) -> @(plus_one(n) > sum_to(n)) { _ }   // plus_one is seen; sum_to(n) is an atom
