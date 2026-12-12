@@ -596,24 +596,37 @@ impl<'a> Emit<'a> {
     }
 
     /// `prove!(P)` and `assume!(P)`: a proof of `P`, its type `@(P)`.
-    /// The proof `prove!` stands for is found later, as for `_`.
+    /// The proof `prove!` stands for is found later, as for `_`, unless
+    /// `by e` gives it.
     pub(super) fn prove(&mut self, n: Node<'a>) -> R<t::Expr> {
         let mut parts = n.children().filter(|c| !c.is_token());
         let Some(p) = parts.next() else {
             return unsupported(n, "a proof form with no proposition");
         };
-        if let Some(by) = parts.next()
-            && by.kind() != K::Hole
+        let by = parts.next().filter(|by| by.kind() != K::Hole);
+        if let Some(by) = by
+            && by.kind() == K::ComputeProof
         {
-            return unsupported(by, "a proof given to `prove!`");
+            return unsupported(by, "a named proof procedure");
         }
         let was = std::mem::replace(&mut self.logic, true);
         let prop = self.prop(p);
+        let proof = by.map(|by| self.term(by));
         self.logic = was;
         let prop = prop?;
         let id = t::TermId(self.terms.len() as u32);
         self.terms.push(prop.clone());
         let ty = self.intern(t::Ty::Proof(id));
+        // `prove!(P) by e`: `e` is the proof, at `P`; nothing is searched
+        // (`logic.prove`), and Core checks that `e` proves `P`.
+        if let Some(proof) = proof {
+            let mut proof = proof?;
+            if proof.role != t::Role::Proof {
+                return unsupported(n, "a proof after `by` that is not a proof");
+            }
+            proof.ty = ty;
+            return Ok(proof);
+        }
         let kind = match n.kind() {
             K::ProveExpr => t::ExprKind::Prove(Box::new(prop)),
             _ => t::ExprKind::Assume(Box::new(prop)),
