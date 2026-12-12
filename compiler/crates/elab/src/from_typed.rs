@@ -141,11 +141,6 @@ pub struct Env {
     /// (`core.check.bound`).
     #[serde(default)]
     pub bound: BTreeMap<String, String>,
-    /// The bound types that a declaration with a body in their own module
-    /// names: there it may build one, so the type is not Core's opaque one
-    /// (`perm.asset`).
-    #[serde(default)]
-    pub opened: BTreeSet<String>,
     /// Each permission step, by its path: what a call of it passes
     /// (`fn.erase`).
     #[serde(default)]
@@ -325,7 +320,6 @@ impl Env {
             pow_fn: None,
             interfaces: BTreeMap::new(),
             bound: BTreeMap::from([(DEED.to_string(), "Deed".to_string())]),
-            opened: BTreeSet::new(),
             steps: BTreeMap::new(),
             logic_decls: BTreeSet::new(),
             impl_members: BTreeMap::new(),
@@ -453,28 +447,6 @@ impl Env {
         for (path, cs) in ctors {
             if let Some(a) = env.logical_adts.get_mut(&path) {
                 a.ctors = cs;
-            }
-        }
-        // Core's `Asset<C>` is opaque: nothing but the deed rules supplies
-        // one. Its fields are private, so only a declaration with a body in
-        // its own module could build one.
-        for d in decls {
-            let body = match &d.kind {
-                t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => f.body.is_some(),
-                t::DeclKind::Static { .. } => true,
-                _ => false,
-            };
-            let own = d.path_of(d.path);
-            for (path, core) in &env.bound {
-                let module = path.rsplit_once("::").map_or("", |(m, _)| m);
-                if body
-                    && core == "Asset"
-                    && own != path
-                    && own.starts_with(&format!("{module}::"))
-                    && d.paths.iter().any(|p| p == path)
-                {
-                    env.opened.insert(path.clone());
-                }
             }
         }
         env.declare_models(decls);
@@ -1052,22 +1024,25 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 },
             ))
         }
-        // `perm.asset`: std's `Asset<C>` is bound to Core's where it is
-        // Core's inductive, keeps its key private, and nothing in its module
-        // builds one, so that only the deed rules supply an asset
-        t::DeclKind::Struct(s) if env.bound.get(&name).is_some_and(|c| c == "Asset") => {
-            let ours = match (tys.logical_ctors(), env.logical_adts.get(&name)) {
-                (Some(Ok(ctors)), Some(adt)) if s.logical && s.indices.is_empty() => {
-                    tys.inductive_from("Asset", &adt.params, ctors).ok()
-                }
-                _ => None,
-            };
-            let private = s.fields.iter().all(|f| !f.public);
-            let Some(d) = ours.filter(|_| private && !env.opened.contains(&name)) else {
+        // a logical type bound to a prelude inductive by language item
+        // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
+        // its declaration as written, for Core to check
+        // (`core.check.bound`)
+        t::DeclKind::Struct(t::StructDecl { logical: true, .. })
+        | t::DeclKind::Enum(t::EnumDecl { logical: true, .. })
+            if env.bound.contains_key(&name) =>
+        {
+            if matches!(&d.kind, t::DeclKind::Struct(s) if !s.indices.is_empty()) {
+                return unsupported(d.node, "a logical struct with indices");
+            }
+            let core = env.bound[&name].clone();
+            let (Some(ctors), Some(adt)) = (tys.logical_ctors(), env.logical_adts.get(&name))
+            else {
                 return unsupported(d.node, "a bound type that is not Core's");
             };
+            let d = tys.inductive_from(&core, &adt.params, ctors?)?;
             Ok(Elaborated::Bound(vec![(
-                "Asset".to_string(),
+                core,
                 c::BoundDecl::Inductive { d },
             )]))
         }
@@ -1076,20 +1051,6 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 return unsupported(d.node, "a logical struct with indices");
             }
             Ok(Elaborated::Inductive(tys.inductive(&name)?))
-        }
-        // RFC 0031: std's `List` is Core's prelude list, the logical twin
-        // of array and slice contents; Core checks the declaration is
-        // exactly the prelude's (`core.check.bound`)
-        t::DeclKind::Enum(e) if e.logical && env.bound.get(&name).is_some_and(|c| c == "List") => {
-            let ctors = match (tys.logical_ctors(), env.logical_adts.get(&name)) {
-                (Some(ctors), Some(adt)) => (ctors?, adt),
-                _ => return unsupported(d.node, "a bound type that is not Core's"),
-            };
-            let d = tys.inductive_from("List", &ctors.1.params, ctors.0)?;
-            Ok(Elaborated::Bound(vec![(
-                "List".to_string(),
-                c::BoundDecl::Inductive { d },
-            )]))
         }
         t::DeclKind::Enum(e) if e.logical => Ok(Elaborated::Inductive(tys.inductive(&name)?)),
         t::DeclKind::Struct(s) => {
