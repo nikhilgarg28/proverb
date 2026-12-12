@@ -21,7 +21,7 @@ impl Mark for u32 {
 impl<A, B: Mark> Relation for Pair<A, B> {
     logic fn same(a: ModelOf<Self>, b: ModelOf<Self>) -> Prop { a.second === b.second }
     logic fn reflexive(a: ModelOf<Self>) -> @(Self::same(a, a)) {
-        rewrite Self::same(a, a) => a.second === a.second using unfold!(Self::same(a, a));
+        rewrite Self::same(a, a) => a.second === a.second using prove!(Self::same(a, a) === unfold!(Self::same(a, a)));
         _
     }
 }

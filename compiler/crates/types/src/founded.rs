@@ -74,9 +74,15 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
             m.size = 1;
             list(&mut m, l);
         }
-        Kind::Array(e, _) | Kind::Slice(e) => {
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
             m.size = 1;
             m.add(&measure(store, generics, e));
+        }
+        // a function pointer counts as a name (RFC 0044)
+        Kind::FnPtr(l, r, _) => {
+            m.size = 1;
+            list(&mut m, l);
+            m.add(&measure(store, generics, r));
         }
         Kind::Arrow(a, b) => {
             m.size = 1;
@@ -102,8 +108,9 @@ fn names_associated(store: &impl Store, t: Ty) -> bool {
     match store.kind(t) {
         Kind::Associated(..) => true,
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l),
-        Kind::Array(e, _) | Kind::Slice(e) => names_associated(store, e),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => names_associated(store, e),
         Kind::Arrow(a, b) => names_associated(store, a) || names_associated(store, b),
+        Kind::FnPtr(l, r, _) => list(l) || names_associated(store, r),
         _ => false,
     }
 }
@@ -202,7 +209,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
     let mut out = Vec::new();
     let mut rejected = HashSet::new();
     let store = &sigs.interner;
-    for imp in &sigs.impls {
+    for imp in sigs.impls.iter().filter(|imp| !sigs.done(imp.file)) {
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
@@ -323,7 +330,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         }
     }
     let (cycles, self_requiring) = acyclic(reader, sigs);
-    out.extend(cycles);
+    // a cycle through a done file's trait is only of done files' traits
+    out.extend(cycles.into_iter().filter(|(file, _)| !sigs.done(*file)));
     Founded {
         diags: out,
         rejected,
@@ -452,9 +460,15 @@ fn definition(
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(store, l)
             .into_iter()
             .find_map(|t| definition(reader, imp, store, t, head, shown_head)),
-        Kind::Array(e, _) | Kind::Slice(e) => definition(reader, imp, store, e, head, shown_head),
+        Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => {
+            definition(reader, imp, store, e, head, shown_head)
+        }
         Kind::Arrow(a, b) => definition(reader, imp, store, a, head, shown_head)
             .or_else(|| definition(reader, imp, store, b, head, shown_head)),
+        Kind::FnPtr(l, r, _) => list(store, l)
+            .into_iter()
+            .chain([r])
+            .find_map(|t| definition(reader, imp, store, t, head, shown_head)),
         _ => None,
     }
 }
@@ -619,6 +633,9 @@ pub(crate) fn path_back(edges: &[Vec<usize>], start: usize) -> Option<Vec<usize>
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     for (i, imp) in sigs.impls.iter().enumerate() {
+        if sigs.done(imp.file) {
+            continue;
+        }
         let Some(app) = imp.application() else {
             continue;
         };
@@ -939,6 +956,10 @@ fn matches(
         (Kind::Std(x, p), Kind::Std(y, a)) if x == y => lists(p, a, subst),
         (Kind::Array(p, n), Kind::Array(a, m)) if n == m => matches(store, p, a, subst),
         (Kind::Slice(p), Kind::Slice(a)) => matches(store, p, a, subst),
+        (Kind::Lent(p, x), Kind::Lent(a, y)) if x == y => matches(store, p, a, subst),
+        (Kind::FnPtr(p, r, x), Kind::FnPtr(a, s, y)) if x == y => {
+            lists(p, a, subst) && matches(store, r, s, subst)
+        }
         _ => pattern == actual,
     }
 }

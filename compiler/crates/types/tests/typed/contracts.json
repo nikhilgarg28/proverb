@@ -4,7 +4,7 @@
     "contracts::f",
     "std::perm::Abort"
   ],
-  "file": 0,
+  "file": 32,
   "node": 12,
   "tys": [
     {
@@ -236,7 +236,7 @@
                   "ty": 0,
                   "role": "runtime",
                   "kind": {
-                    "local": 5
+                    "local": 2
                   }
                 }
               }
@@ -361,7 +361,7 @@
                                 "ty": 0,
                                 "role": "runtime",
                                 "kind": {
-                                  "local": 5
+                                  "local": 2
                                 }
                               }
                             }
@@ -396,26 +396,26 @@
       ],
       "needs": [
         {
-          "local": 2,
+          "local": 3,
           "mode": "val",
           "ty": 4,
           "after": null
         },
         {
-          "local": 3,
+          "local": 4,
           "mode": "val",
           "ty": 5,
           "after": null
         },
         {
-          "local": 4,
+          "local": 5,
           "mode": "shr",
           "ty": 6,
           "after": null
         }
       ],
       "ret": 0,
-      "result": 5,
+      "result": 2,
       "gives": [
         {
           "local": 6,
@@ -446,6 +446,12 @@
           "node": 25
         },
         {
+          "name": "r",
+          "ty": 0,
+          "mutable": false,
+          "node": 45
+        },
+        {
           "name": "_",
           "ty": 4,
           "mutable": false,
@@ -462,12 +468,6 @@
           "ty": 6,
           "mutable": false,
           "node": 99
-        },
-        {
-          "name": "r",
-          "ty": 0,
-          "mutable": false,
-          "node": 45
         },
         {
           "name": "_",
@@ -490,7 +490,7 @@
       ],
       "unwritten": [
         1,
-        3
+        4
       ],
       "body": {
         "node": 165,
@@ -545,7 +545,7 @@
   "paths": [
     "contracts::neg"
   ],
-  "file": 0,
+  "file": 32,
   "node": 176,
   "tys": [
     {
@@ -734,7 +734,7 @@
     "contracts::bump",
     "std::perm::Abort"
   ],
-  "file": 0,
+  "file": 32,
   "node": 236,
   "tys": [
     {
@@ -879,7 +879,7 @@
     "std::perm::Abort",
     "contracts::bump"
   ],
-  "file": 0,
+  "file": 32,
   "node": 284,
   "tys": [
     {

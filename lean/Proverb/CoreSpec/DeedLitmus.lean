@@ -29,11 +29,14 @@ abbrev S := Stmt KTm KTy
 kernel definitions. The programs here name them, so `withWitnesses` must
 have been applied to the base program. -/
 def withWitnesses (P : Program) : Program :=
-  let charterAt (carrier : String) : KTerm := .app (.constant "Charter" []) (.constant carrier [1])
+  let charterAt (carrier : KTerm) : KTerm := .app (.constant "Charter.interface" []) carrier
+  let bool : KTerm := .constant "Bool" []
+  let unit : KTerm := .constant "PUnit" [1]
   { P with definitions := P.definitions ++
-      [Deeds.named P.env "Charter.bool" GenericLitmus.boolCharterWitness
-         (some (.app (.constant "Charter" []) (.constant "Bool" []))),
-       Deeds.named P.env "Charter.unit" GenericLitmus.unitCharterWitness (some (charterAt "PUnit"))] }
+      [Deeds.named P.env "Charter.bool" (.ok (Deeds.charterWitness bool GenericLitmus.boolCharterFields))
+         (some (charterAt bool)),
+       Deeds.named P.env "Charter.unit" (.ok (Deeds.charterWitness unit GenericLitmus.unitCharterFields))
+         (some (charterAt unit))] }
 
 private def boolCharter : KTm := Kernel.c "Charter.bool"
 private def unitCharter : KTm := Kernel.c "Charter.unit"

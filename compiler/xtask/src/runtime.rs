@@ -135,9 +135,11 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
         let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     };
-    let prelude: Program = match read(&corpus.join("prelude.json"))
-        .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
-    {
+    let mut st = proverb_core::chapter13::new_store();
+    let prelude: Program = match read(&corpus.join("prelude.json")).and_then(|v| {
+        proverb_core::chapter13::terms::with_store(&mut st, || serde_json::from_value(v))
+            .map_err(|e| e.to_string())
+    }) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {e}");
@@ -151,16 +153,19 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
         if !path.to_string_lossy().ends_with(".accept.json") {
             continue;
         }
-        match read(&path)
-            .and_then(|v| serde_json::from_value::<Fixture>(v).map_err(|e| e.to_string()))
-        {
+        match read(&path).and_then(|v| {
+            proverb_core::chapter13::terms::with_store(&mut st, || {
+                serde_json::from_value::<Fixture>(v)
+            })
+            .map_err(|e| e.to_string())
+        }) {
             Ok(f) => {
                 // The outcome a program must have, beside it, if any
                 // (`cargo xtask pipeline` writes one for each `run` line).
                 if let Ok(want) = fs::read_to_string(path.with_extension("expect")) {
                     expected.insert(f.name.clone(), want.trim().to_string());
                 }
-                programs.insert(f.name.clone(), f.whole(&prelude));
+                programs.insert(f.name.clone(), f.whole(&mut st, &prelude));
             }
             Err(e) => {
                 eprintln!("error: {e}");
@@ -209,9 +214,9 @@ pub fn compare_core(root: &Path, corpus: Option<&Path>) -> bool {
             return false;
         };
         use proverb_erase::chapter13 as ch13;
-        let erase = |policy| {
-            ch13::Checked13::new(program)
-                .and_then(|c| ch13::erase_with(&c, policy, 1))
+        let mut erase = |policy| {
+            ch13::Checked13::new(&mut st, program)
+                .and_then(|c| ch13::erase_with(&c, proverb_target::Target::LITTLE_64, policy, 1))
                 .map_err(|e| e.to_string())
         };
         // Each policy whose program differs from those before it.

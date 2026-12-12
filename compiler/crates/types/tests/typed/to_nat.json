@@ -4,7 +4,7 @@
     "to_nat::back",
     "std::logical::to_nat"
   ],
-  "file": 0,
+  "file": 32,
   "node": 1,
   "tys": [
     "nat",
@@ -133,7 +133,7 @@
     "to_nat::literal",
     "std::logical::to_nat"
   ],
-  "file": 0,
+  "file": 32,
   "node": 43,
   "tys": [
     "nat",
@@ -254,7 +254,7 @@
   "paths": [
     "to_nat::widen"
   ],
-  "file": 0,
+  "file": 32,
   "node": 76,
   "tys": [
     "nat",

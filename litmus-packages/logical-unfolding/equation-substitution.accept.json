@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "use std::logical::{sym, subst};\nlogic fn p(n: Nat) -> Prop { n === n }\nlogic fn law(n: Nat) -> @(p(n)) { subst(sym(unfold!(p(n))), |q: Prop| q, prove(n === n)) }\n"
+    "app/main.prvb": "use std::logical::{sym, subst};\nlogic fn p(n: Nat) -> Prop { n === n }\nlogic fn law(n: Nat) -> @(p(n)) { subst(sym(prove!(p(n) === unfold!(p(n)))), |q: Prop| q, prove(n === n)) }\n"
   }
 }

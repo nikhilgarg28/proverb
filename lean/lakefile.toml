@@ -32,6 +32,10 @@ name = "proof-kernel"
 root = "ProofKernelMain"
 
 [[lean_exe]]
+name = "term-store"
+root = "TermStoreMain"
+
+[[lean_exe]]
 name = "proof-plan"
 root = "ProofPlanMain"
 
@@ -66,6 +70,10 @@ roots = ["ProofPlanAdapterTests", "ProofControlAdapterTests", "SourceFactScopeTe
 [[lean_exe]]
 name = "test-core-spec-kernel"
 root = "CoreSpecKernelTests"
+
+[[lean_exe]]
+name = "test-trait-values"
+root = "TraitValueTests"
 
 [[lean_exe]]
 name = "test-typed-postcondition-plan"
@@ -222,7 +230,3 @@ root = "ExplicitModelTests"
 [[lean_exe]]
 name = "test-prop-cases"
 root = "PropCasesTests"
-
-[[lean_exe]]
-name = "test-trait-values"
-root = "TraitValueTests"

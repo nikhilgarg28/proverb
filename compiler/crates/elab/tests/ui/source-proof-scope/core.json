@@ -75,7 +75,7 @@
     ],
     "impls": [
       {
-        "name": "impl 0:45",
+        "name": "impl 32:45",
         "parameters": [],
         "indices": [],
         "application": {
@@ -139,7 +139,7 @@
         ]
       },
       {
-        "name": "impl 0:94",
+        "name": "impl 32:94",
         "parameters": [],
         "indices": [],
         "application": {

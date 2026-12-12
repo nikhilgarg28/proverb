@@ -50,6 +50,16 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .array t (some n) => return .array (← encode traitScope t) n
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
+  | .fnPtr ps r false =>
+    let params ← ps.mapM fun p => match p with
+      | .lent t true => return (Proverb.Mode.mut, ← encode traitScope t)
+      | .lent t false => return (Proverb.Mode.shr, ← encode traitScope t)
+      | t => return (Proverb.Mode.val, ← encode traitScope t)
+    return .fnPtr params (← encode traitScope r)
+  | .fnPtr ps r true =>
+    if ps.any (fun p => match p with | .lent .. => true | _ => false) then
+      throw "source query contains a lent extern parameter"
+    return .externFn (← ps.mapM (encode traitScope)) (← encode traitScope r)
   | .param i => return .param (parameter traitScope i)
   | .adt key [] =>
     if ["Abort", "Heap", "Globals"].contains key then
@@ -85,7 +95,7 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
       | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
         if f.has b "Question" then discard := false
       | _ => pure ()
-    return {name := parameter false i,copy,discard}
+    return {name := parameter false i,copy := copy || g.copyClass,discard := discard && !g.maybeLinear}
 
 /-- Every written requirement is represented or stops the affected component.
 An unsupported candidate is never dropped so that another candidate can win. -/
@@ -343,6 +353,15 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     let some i := (n.drop 1).toString.toNat? | throw "unknown source parameter"
     return .param (if traitScope then i+1 else i)
   | .ptr u => return .ptr (← decode traitScope u)
+  | .fnPtr ps r =>
+    let params ← ps.mapM fun (m, u) => do
+      let t ← decode traitScope u
+      return match m with
+        | .val => t
+        | .shr => Ty.lent t false
+        | .mut => Ty.lent t true
+    return .fnPtr params (← decode traitScope r) false
+  | .externFn ps r => return .fnPtr (← ps.mapM (decode traitScope)) (← decode traitScope r) true
   | .slice u => return .slice (← decode traitScope u)
   | .array u n => return .array (← decode traitScope u) (some n)
   | .apply n args [] =>

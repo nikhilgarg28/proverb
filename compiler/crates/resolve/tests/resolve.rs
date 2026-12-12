@@ -369,3 +369,86 @@ fn a_checked_body_requires_a_nonempty_trust_reason() {
         }
     }
 }
+
+/// Everything resolution finds, written out: what `resolve_beside` must
+/// give exactly as resolving with the library does.
+fn written(r: &proverb_resolve::Resolved) -> String {
+    let w = &r.world;
+    let mut out = format!(
+        "{} packages, {} modules, {} files, {} items\n",
+        w.packages.len(),
+        w.modules.len(),
+        w.files.len(),
+        w.items.len()
+    );
+    for (i, it) in w.items.iter().enumerate() {
+        out += &format!(
+            "item {i}: {} {:?} {:?} {}\n",
+            it.name, it.module, it.file, it.node
+        );
+    }
+    for (i, f) in r.files.iter().enumerate() {
+        out += &format!(
+            "file {i}: {:?}\n",
+            f.uses.iter().map(|u| (u.at, u.def)).collect::<Vec<_>>()
+        );
+        for d in &f.diags {
+            out += &format!("  {} {:?} {}\n", d.code, d.primary.span, d.message);
+        }
+    }
+    for t in &r.trait_imports {
+        out += &format!(
+            "trait import {:?} {:?} {:?}\n",
+            t.file, t.within, t.trait_id
+        );
+    }
+    out += &r.render();
+    out
+}
+
+/// A program resolved after the standard library resolved alone is
+/// resolved as it is with the library: every litmus program and test
+/// package.
+#[test]
+fn resolving_beside_the_prefix_is_resolving_with_the_library() {
+    let prefix = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 1);
+    let mut cases: Vec<(String, Vec<PackageSource>)> = sorted(&here().join("tests/ui"))
+        .into_iter()
+        .map(|case| {
+            let sources = sorted(&case)
+                .into_iter()
+                .filter(|p| p.is_dir())
+                .map(|dir| PackageSource::read(&dir).unwrap())
+                .collect();
+            (case.display().to_string(), sources)
+        })
+        .collect();
+    for path in litmus() {
+        let text = fs::read_to_string(&path).unwrap();
+        cases.push((
+            path.display().to_string(),
+            PackageSource::from_example(&text),
+        ));
+    }
+    for (name, sources) in cases {
+        if sources.iter().any(|s| s.standard) {
+            continue;
+        }
+        let whole = resolve(sources.clone());
+        let parsed = proverb_resolve::parse_all(&sources, 1);
+        let beside = proverb_resolve::resolve_beside(&prefix, sources, parsed, 1);
+        let (a, b) = (written(&whole), written(&beside));
+        if a != b {
+            let at = a
+                .lines()
+                .zip(b.lines())
+                .position(|(x, y)| x != y)
+                .unwrap_or(0);
+            panic!(
+                "{name}: differs at line {at}:\nwith the library: {:?}\nbeside the prefix: {:?}",
+                a.lines().nth(at),
+                b.lines().nth(at)
+            );
+        }
+    }
+}

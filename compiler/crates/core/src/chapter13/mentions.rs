@@ -5,29 +5,45 @@
 //! counts as a use: a warning is then left out, never given wrongly.
 
 use super::{Arg, LArg, LogicalTy, Operand, Place, RVal, Stmt, Tm};
+use proverb_store::terms::Store;
 
-type Is<'a> = &'a dyn Fn(&str) -> bool;
+/// The test for a variable's name, and the store the body's terms are in.
+#[derive(Clone, Copy)]
+struct Is<'a> {
+    st: &'a Store,
+    p: &'a dyn Fn(&str) -> bool,
+}
+
+impl Is<'_> {
+    fn var(self, x: &str) -> bool {
+        (self.p)(x)
+    }
+    fn tm(self, t: &Tm) -> bool {
+        t.any_var(self.st, self.p)
+    }
+    fn lt(self, a: &LogicalTy) -> bool {
+        a.any_var(self.st, self.p)
+    }
+}
 
 fn terms(ts: &[Tm], p: Is<'_>) -> bool {
-    ts.iter().any(|t| t.any_var(p))
+    ts.iter().any(|t| p.tm(t))
 }
 
 impl Place {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
-            Place::Loc { x } | Place::Stat { x } => p(x),
+            Place::Loc { x } | Place::Stat { x } => p.var(x),
             Place::Field { p: q, .. }
             | Place::Payload { p: q, .. }
             | Place::AnyPayload { p: q } => q.mentions(p),
-            Place::Elem { p: q, index, proof } => {
-                q.mentions(p) || index.mentions(p) || proof.any_var(p)
-            }
+            Place::Elem { p: q, index, proof } => q.mentions(p) || index.mentions(p) || p.tm(proof),
             Place::Range {
                 p: q,
                 lo,
                 hi,
                 proof,
-            } => q.mentions(p) || lo.mentions(p) || hi.mentions(p) || proof.any_var(p),
+            } => q.mentions(p) || lo.mentions(p) || hi.mentions(p) || p.tm(proof),
         }
     }
 }
@@ -52,14 +68,14 @@ fn args(args: &[Arg], p: Is<'_>) -> bool {
 
 fn largs(args: &[LArg], p: Is<'_>) -> bool {
     args.iter().any(|a| match a {
-        LArg::Term { t } => t.any_var(p),
-        LArg::Perm { k, .. } => p(k),
+        LArg::Term { t } => p.tm(t),
+        LArg::Perm { k, .. } => p.var(k),
         LArg::Place { p: q, .. } => q.mentions(p),
     })
 }
 
 fn params(ps: &[(String, LogicalTy)], p: Is<'_>) -> bool {
-    ps.iter().any(|(_, a)| a.any_var(p))
+    ps.iter().any(|(_, a)| p.lt(a))
 }
 
 impl RVal {
@@ -76,10 +92,7 @@ impl RVal {
             RVal::CallPtr { o, args: a } => o.mentions(p) || args(a, p),
             RVal::Struct {
                 fields, logical, ..
-            } => {
-                fields.iter().any(|(_, o)| o.mentions(p))
-                    || logical.iter().any(|(_, t)| t.any_var(p))
-            }
+            } => fields.iter().any(|(_, o)| o.mentions(p)) || logical.iter().any(|(_, t)| p.tm(t)),
             RVal::Variant {
                 fields, logical, ..
             } => fields.iter().any(|o| o.mentions(p)) || terms(logical, p),
@@ -94,7 +107,11 @@ impl RVal {
 
 impl Stmt {
     /// Whether the body names a variable `p` holds of anywhere.
-    pub fn mentions(&self, p: Is<'_>) -> bool {
+    pub fn mentions(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
+        self.mentions_in(Is { st, p })
+    }
+
+    fn mentions_in(&self, p: Is<'_>) -> bool {
         let mut s = self;
         loop {
             s = match s {
@@ -107,7 +124,7 @@ impl Stmt {
                 Stmt::LetE {
                     ty, value, rest, ..
                 } => {
-                    if ty.any_var(p) || value.any_var(p) {
+                    if p.lt(ty) || p.tm(value) {
                         return true;
                     }
                     rest
@@ -142,13 +159,13 @@ impl Stmt {
                 Stmt::Select {
                     p: q, proof, rest, ..
                 } => {
-                    if q.mentions(p) || proof.any_var(p) {
+                    if q.mentions(p) || p.tm(proof) {
                         return true;
                     }
                     rest
                 }
                 Stmt::Take { k, p: q, rest } | Stmt::Put { p: q, k, rest } => {
-                    if p(k) || q.mentions(p) {
+                    if p.var(k) || q.mentions(p) {
                         return true;
                     }
                     rest
@@ -162,21 +179,7 @@ impl Stmt {
                     rest
                 }
                 Stmt::Enter { f, key, rest, .. } => {
-                    if terms(&f.indices, p) || p(key) {
-                        return true;
-                    }
-                    rest
-                }
-                Stmt::OpenAny { p: q, body, .. } => {
-                    if q.mentions(p) {
-                        return true;
-                    }
-                    body
-                }
-                Stmt::AnyHold {
-                    logical, k, rest, ..
-                } => {
-                    if p(k) || terms(logical, p) {
+                    if terms(&f.indices, p) || p.var(key) {
                         return true;
                     }
                     rest
@@ -187,7 +190,7 @@ impl Stmt {
                     rest,
                     ..
                 } => {
-                    if params(ps, p) || body.mentions(p) {
+                    if params(ps, p) || body.mentions_in(p) {
                         return true;
                     }
                     rest
@@ -203,17 +206,17 @@ impl Stmt {
                     if params(ps, p)
                         || params(exit_params, p)
                         || largs(inits, p)
-                        || body.mentions(p)
+                        || body.mentions_in(p)
                     {
                         return true;
                     }
                     rest
                 }
                 Stmt::Case { o, arms, .. } => {
-                    return o.mentions(p) || arms.iter().any(|(_, (_, a))| a.mentions(p));
+                    return o.mentions(p) || arms.iter().any(|(_, (_, a))| a.mentions_in(p));
                 }
                 Stmt::CasePlace { p: q, arms, .. } => {
-                    return q.mentions(p) || arms.iter().any(|(_, a)| a.mentions(p));
+                    return q.mentions(p) || arms.iter().any(|(_, a)| a.mentions_in(p));
                 }
                 Stmt::Jump { args, .. }
                 | Stmt::Continue { args, .. }
@@ -222,8 +225,17 @@ impl Stmt {
                 Stmt::RetPlaces { ps, gives } => {
                     return ps.iter().any(|q| q.mentions(p)) || largs(gives, p);
                 }
-                Stmt::Absurd { t } => return t.any_var(p),
-                Stmt::Abort { k } => return p(k),
+                Stmt::OpenAny { p: q, body, .. } => return q.mentions(p) || body.mentions_in(p),
+                Stmt::AnyHold {
+                    logical, k, rest, ..
+                } => {
+                    if terms(logical, p) || p.var(k) {
+                        return true;
+                    }
+                    rest
+                }
+                Stmt::Absurd { t } => return p.tm(t),
+                Stmt::Abort { k } => return p.var(k),
                 Stmt::Var { rest, .. } | Stmt::EndE { rest, .. } | Stmt::Release { rest, .. } => {
                     rest
                 }

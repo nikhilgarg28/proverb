@@ -28,14 +28,14 @@ logic fn field_subst(p:ModelOf<Pair>,q:ModelOf<Pair>,h:@(p === q))->@(p.n === q.
 }
 fn field(p:Pair)->(r:u32) gives(@(number(p) === r)) {
   let n=p.n;
-  rewrite number(p) => p.n using unfold!(number(p));
+  rewrite number(p) => p.n using prove!(number(p) === unfold!(number(p)));
   n
 }
 fn wrapped(w:Wrap<Pair>)->(r:u32) gives(@(nested(w) === r)) {
     let p=w.value;
     let n=field(p);
-    rewrite nested(w) => w.value.n using unfold!(nested(w));
-    rewrite number(p) => p.n using unfold!(number(p));
+    rewrite nested(w) => w.value.n using prove!(nested(w) === unfold!(nested(w)));
+    rewrite number(p) => p.n using prove!(number(p) === unfold!(number(p)));
     n
 }
 fn main()->u32 { wrapped(Wrap { value:Pair { n:42, other:9 } }) }

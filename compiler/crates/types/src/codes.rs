@@ -34,6 +34,11 @@ pub const IMPL_OVERLAP: Code = Code(235);
 pub const UNFOUNDED_QUERY: Code = Code(236);
 pub const BLANKET_IMPL: Code = Code(238);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
+/// a function whose name cannot give a function pointer (`fn.pointer.from`)
+pub const FN_POINTER: Code = Code(226);
+/// a C function called with nothing `trusted` to vouch for it
+/// (`trust.abi.call`)
+pub const UNTRUSTED_FOREIGN: Code = Code(231);
 /// `by` after an operation that owes no proof (`ops.by.ops`)
 pub const NO_PROOF_SLOT: Code = Code(323);
 /// a proof term about an operand with no name in logic (`ops.by.operands`)
@@ -58,6 +63,9 @@ pub const SPEC_FIELDS: Code = Code(252);
 /// RFC 0051 `mod.spec.complete`: a use needs a fact that depends on the
 /// hidden fields of an open struct whose module has no implementation
 pub const SPEC_INCOMPLETE: Code = Code(253);
+/// A trait value type written against `gen.any.type` or
+/// `gen.any.layout`
+pub const TRAIT_VALUE_TYPE: Code = Code(254);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -96,6 +104,8 @@ pub const ALL: &[Code] = &[
     UNFOUNDED_QUERY,
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
+    FN_POINTER,
+    UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
     DERIVE_ARGUMENT,
@@ -115,4 +125,5 @@ pub const ALL: &[Code] = &[
     UNUSED_PARAMETER,
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,
+    TRAIT_VALUE_TYPE,
 ];

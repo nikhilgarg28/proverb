@@ -1,0 +1,11 @@
+{
+  "question": "Is the form read inside the arguments of another type, where `>>` closes both?",
+  "spec": [
+    "syntax.any.type"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Box<T> { t: T }\nstruct List<T> { t: T }\n\nfn count(v: &List<Any<|S: Show| -> Box<S>>>) -> usize {\n    0\n}\n"
+  }
+}

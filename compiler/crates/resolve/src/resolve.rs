@@ -33,6 +33,12 @@ pub enum LocalKind {
     /// a declaration inside a block
     Nested,
     SelfValue,
+    /// a hidden type or logical value between the bars of
+    /// `Any<|S: B| -> Body>`, whose bounds say which it is
+    Binder,
+    /// a name in a pattern's `::<..>`: a hidden type or a logical value,
+    /// as types decide, so in both namespaces
+    Hidden,
 }
 
 impl LocalKind {
@@ -47,6 +53,7 @@ impl LocalKind {
             LocalKind::Associated => "associated name",
             LocalKind::Nested => "nested declaration",
             LocalKind::SelfValue => "`self`",
+            LocalKind::Binder | LocalKind::Hidden => "hidden type",
         }
     }
 }
@@ -141,6 +148,8 @@ pub(crate) fn is_type_like(kind: ItemKind) -> bool {
 pub(crate) fn in_namespace(world: &World, def: Def, ty: bool) -> bool {
     match def {
         Def::Item(id) if world.item(id).constructor => true,
+        Def::Builtin(i) if BUILTIN[i as usize].2 == Standing::TypeAndConstructor => true,
+        Def::Local(l) if l.kind == LocalKind::Hidden => true,
         _ => type_namespace(world, def) == ty,
     }
 }
@@ -314,9 +323,10 @@ struct R<'w> {
 /// The errors that concern more than one file: a name declared twice in a
 /// module, and packages that use each other. Each with the file it is
 /// reported in.
-pub(crate) fn across_files(w: &World) -> Vec<(FileId, Diagnostic)> {
+/// `from`: the first module not already checked, as a prefix's are.
+pub(crate) fn across_files(w: &World, from: usize) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for module in &w.modules {
+    for module in &w.modules[from..] {
         let mut names: Vec<_> = module.names.iter().collect();
         names.sort_by_key(|(n, _)| n.as_str());
         for (name, ids) in names {
@@ -375,6 +385,7 @@ fn standing_noun(s: Standing) -> &'static str {
         Standing::Family => "permission or proposition",
         Standing::Function => "function",
         Standing::Value => "static",
+        Standing::TypeAndConstructor => "type",
     }
 }
 
@@ -544,10 +555,7 @@ impl<'w> R<'w> {
         let f = w.file(id);
         let module = f.module;
         let organized = w.organized_modules.contains_key(&module);
-        let record_signatures = organized
-            && w.crate_edges
-                .get(w.module(module).package.0 as usize)
-                .is_some();
+        let record_signatures = organized && w.edges(w.module(module).package).is_some();
         Self {
             w,
             id,
@@ -633,11 +641,13 @@ impl<'w> R<'w> {
         let Some(bounds) = p.child(Kind::Bounds) else {
             return true;
         };
-        for path in bounds
-            .children()
-            .flat_map(|b| b.children())
-            .filter(|b| b.kind() == Kind::PathType)
-        {
+        self.bounds_name_type(bound_paths(bounds))
+    }
+
+    /// Whether a parameter with bounds whose paths are `paths` is a type:
+    /// unless one of them is a logical type, which makes it a value.
+    fn bounds_name_type(&mut self, paths: impl Iterator<Item = Node<'w>>) -> bool {
+        for path in paths {
             let save = (
                 self.uses.len(),
                 self.diags.len(),
@@ -679,6 +689,109 @@ impl<'w> R<'w> {
         true
     }
 
+    /// Whether `def` names a trait value type: the prelude's `Any`, or an
+    /// alias of one.
+    fn is_any(&self, def: Def) -> bool {
+        is_any_builtin(self.canonical(def))
+    }
+
+    /// The one type argument of `Any`: `<|S: B, ..| -> Body>`
+    /// (`syntax.any.type`). Its names are hidden types, or logical values
+    /// when a bound is a logical type, in scope in every bound and in the
+    /// body.
+    fn any_argument(&mut self, n: Node<'w>) {
+        let args: Vec<Node<'w>> = n.children().filter(|c| !c.is_token()).collect();
+        let form = match args.as_slice() {
+            [c] if c.kind() == Kind::ClosureType => *c,
+            _ => {
+                let what = if args.is_empty() {
+                    "no type argument"
+                } else if args.len() > 1 {
+                    "more than one type argument"
+                } else {
+                    "not hidden types and a body"
+                };
+                self.error(
+                    Diagnostic::new(
+                        codes::TRAIT_VALUE_FORM,
+                        "`Any` is written `Any<|S: B| -> Body>`",
+                        n.span(),
+                        what,
+                    )
+                    .help("name each hidden type with its bounds between the bars, then give the body after `->`"),
+                );
+                self.arguments_in(n, &[]);
+                return;
+            }
+        };
+        let params: Vec<Node<'w>> = form
+            .children()
+            .filter(|c| c.kind() == Kind::Param)
+            .collect();
+        if params.is_empty() {
+            self.error(Diagnostic::new(
+                codes::TRAIT_VALUE_FORM,
+                "`Any` names at least one hidden type",
+                form.span(),
+                "no hidden type between the bars",
+            ));
+        }
+        if form.child(Kind::Arrow).is_none() {
+            self.error(
+                Diagnostic::new(
+                    codes::TRAIT_VALUE_FORM,
+                    "`Any` needs a body after `->`",
+                    form.span(),
+                    "no body",
+                )
+                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S>>`"),
+            );
+        }
+        let old = self.type_namespace;
+        let scope = self.locals.len();
+        // all the names first: a bound may mention a later hidden type
+        for p in &params {
+            match p.child(Kind::Ident) {
+                Some(name) => {
+                    self.type_namespace = true;
+                    self.bind_group(scope, name, LocalKind::Binder);
+                }
+                None => self.error(
+                    Diagnostic::new(
+                        codes::TRAIT_VALUE_FORM,
+                        "a hidden type is written `name: bounds`",
+                        p.span(),
+                        "no name",
+                    )
+                    .help("name it, as in `S: Show`"),
+                ),
+            }
+        }
+        for p in &params {
+            if let Some(name) = p.child(Kind::Ident) {
+                let ty = self.bounds_name_type(entry_bound_paths(*p));
+                if let Some((_, l)) = self.locals[scope..]
+                    .iter_mut()
+                    .find(|(_, l)| l.decl == name.index())
+                {
+                    l.type_namespace = ty;
+                }
+            }
+        }
+        self.type_namespace = true;
+        for c in form.children().filter(|c| !c.is_token()) {
+            if c.kind() == Kind::Param {
+                for part in c.children().filter(|c| !c.is_token()) {
+                    self.walk(part);
+                }
+            } else {
+                self.walk(c);
+            }
+        }
+        self.type_namespace = old;
+        self.leave(scope);
+    }
+
     fn argument_namespaces(&mut self, def: Def) -> Rc<[bool]> {
         let item = match def {
             Def::Item(id) => {
@@ -689,7 +802,22 @@ impl<'w> R<'w> {
             }
             _ => None,
         };
-        let spaces: Rc<[bool]> = match self.canonical(def) {
+        // an alias with parameters of its own takes their arguments, as
+        // `Node<a>` for `type Node<a: AllocId> = Any<..>`; one without
+        // passes its arguments to what it names
+        let own = item.filter(|&id| {
+            let item = self.w.item(id);
+            item.kind == ItemKind::Type
+                && self
+                    .w
+                    .file(item.file)
+                    .parsed
+                    .tree
+                    .node(item.node)
+                    .child(Kind::Generics)
+                    .is_some()
+        });
+        let spaces: Rc<[bool]> = match own.map_or_else(|| self.canonical(def), Def::Item) {
             Def::Item(id) => {
                 let item = self.w.item(id);
                 let node = self.w.file(item.file).parsed.tree.node(item.node);
@@ -810,6 +938,10 @@ impl<'w> R<'w> {
     }
 
     fn arguments(&mut self, n: Node<'w>, def: Def) {
+        if is_any_builtin(def) {
+            self.any_argument(n);
+            return;
+        }
         let spaces = self.argument_namespaces(def);
         self.arguments_in(n, &spaces);
     }
@@ -840,7 +972,9 @@ impl<'w> R<'w> {
             slice
                 .iter()
                 .rev()
-                .find(|(n, l)| *n == name && l.type_namespace == ty)
+                .find(|(n, l)| {
+                    *n == name && (l.type_namespace == ty || l.kind == LocalKind::Hidden)
+                })
                 .map(|(_, l)| Def::Local(*l))
         };
         let mut end = self.locals.len();
@@ -909,10 +1043,6 @@ impl<'w> R<'w> {
             })
     }
 
-    fn namespace(&self, def: Def) -> bool {
-        type_namespace(self.w, def)
-    }
-
     fn in_namespace(&self, def: Def, ty: bool) -> bool {
         in_namespace(self.w, def, ty)
     }
@@ -970,12 +1100,22 @@ impl<'w> R<'w> {
             return;
         };
         let Some(package) = self.w.package_named_from(self.f.module, self.text(first)) else {
-            let known: Vec<String> = self
+            // the program's own packages, then the standard library, which
+            // is loaded first
+            let mut known: Vec<(bool, String)> = self
                 .w
                 .packages
                 .iter()
-                .map(|p| format!("`{}`", p.name))
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        self.w.std == Some(crate::PackageId(i as u32)),
+                        format!("`{}`", p.name),
+                    )
+                })
                 .collect();
+            known.sort_by_key(|(standard, _)| *standard);
+            let known: Vec<String> = known.into_iter().map(|(_, name)| name).collect();
             self.error(
                 Diagnostic::new(
                     codes::BAD_IMPORT,
@@ -1373,7 +1513,7 @@ impl<'w> R<'w> {
             .prelude
             .get(text)
             .copied()
-            .filter(|d| self.namespace(*d) == self.type_namespace)
+            .filter(|d| self.in_namespace(*d, self.type_namespace))
             // A module alone is diagnosed as such; it never becomes a value.
             .or_else(|| {
                 self.imports
@@ -1842,6 +1982,144 @@ impl<'w> R<'w> {
         self.bind(name, kind);
     }
 
+    /// What a path refers to in one namespace, with nothing recorded or
+    /// reported.
+    fn probe(&mut self, names: &[Node<'w>], absolute: bool, ty: bool) -> Def {
+        let save = (
+            self.uses.len(),
+            self.diags.len(),
+            self.missing.len(),
+            self.type_namespace,
+        );
+        let quiet = std::mem::replace(&mut self.quiet, true);
+        self.type_namespace = ty;
+        let def = self.path(names, absolute);
+        self.uses.truncate(save.0);
+        self.diags.truncate(save.1);
+        self.missing.truncate(save.2);
+        self.type_namespace = save.3;
+        self.quiet = quiet;
+        def
+    }
+
+    /// Takes back what resolving `names` since `save` recorded and
+    /// reported, to resolve them again in the other namespace: a name
+    /// not found was added to the names reported missing.
+    fn take_back(&mut self, save: (usize, usize, usize), names: &[Node<'w>]) {
+        self.uses.truncate(save.0);
+        self.diags.truncate(save.1);
+        if self.missing.len() > save.2 {
+            self.missing.truncate(save.2);
+        } else if let Some(&first) = names.first() {
+            let text = self.text(first);
+            if let Some(m) = self.missing.iter_mut().find(|m| m.name == text)
+                && m.spans.last() == Some(&first.span())
+            {
+                m.spans.pop();
+            }
+        }
+    }
+
+    /// The type arguments in a pattern's path, each after its segment
+    /// (`syntax.any.pattern`). They never introduce names: `Any<S>(p)` is
+    /// rejected for `Any::<S>(p)`.
+    fn pattern_arguments(&mut self, p: Node<'w>, def: Def) {
+        let mut segment = None;
+        for c in p.children() {
+            if is_name(c.kind()) {
+                segment = Some(c);
+            } else if c.kind() == Kind::GenericArgs {
+                let target = segment
+                    .and_then(|n| {
+                        self.uses
+                            .iter()
+                            .rev()
+                            .find(|u| u.at == n.index())
+                            .map(|u| u.def)
+                    })
+                    .unwrap_or(def);
+                let closure_form = matches!(
+                    c.children().filter(|a| !a.is_token()).collect::<Vec<_>>().as_slice(),
+                    [a] if a.kind() == Kind::ClosureType
+                );
+                if is_any_builtin(target) && !closure_form {
+                    let head = segment.map_or("Any", |n| self.text(n));
+                    let args = self.text(c);
+                    let inner = args
+                        .strip_prefix('<')
+                        .and_then(|a| a.strip_suffix('>'))
+                        .unwrap_or(args);
+                    self.error(
+                        Diagnostic::new(
+                            codes::HIDDEN_NAMES,
+                            "names for hidden types are introduced with `::<..>`",
+                            c.span(),
+                            "type arguments, not new names",
+                        )
+                        .help(format!("write `{head}::<{inner}>(..)`")),
+                    );
+                    continue;
+                }
+                self.arguments(c, target);
+            }
+        }
+    }
+
+    /// The names in `Any::<S, _>(p)` or `Alias::<S>(p)`: new hidden types
+    /// or logical values (`syntax.any.pattern`, `gen.any.destructure.fresh`).
+    /// Types decide which each is, so each name is in both namespaces.
+    fn hidden_names(&mut self, hidden: Node<'w>, def: Def, path: &[Node<'w>], group: usize) {
+        if def != Def::Unresolved && !self.is_any(def) {
+            let head = path.last().map_or("", |n| self.text(*n));
+            self.error(
+                Diagnostic::new(
+                    codes::HIDDEN_NAMES,
+                    "`::<..>` names the hidden types of a trait value",
+                    hidden.span(),
+                    format!("`{head}` is not a trait value type"),
+                )
+                .help("in a pattern, type arguments follow a name directly, without `::`"),
+            );
+            return;
+        }
+        let listed = self.locals.len();
+        for name in hidden.children().filter(|c| c.kind() == Kind::Ident) {
+            let text = self.text(name);
+            // a name repeated in the list is declared twice, not a clash
+            let repeated = self.locals[listed..].iter().any(|(n, _)| *n == text);
+            let clash = if repeated {
+                None
+            } else {
+                let ty = self.probe(&[name], false, true);
+                let value = self.probe(&[name], false, false);
+                let logical = matches!(value, Def::Local(l)
+                    if matches!(l.kind, LocalKind::Generic | LocalKind::Binder | LocalKind::Hidden));
+                if ty != Def::Unresolved {
+                    Some(ty)
+                } else {
+                    logical.then_some(value)
+                }
+            };
+            if let Some(earlier) = clash {
+                let what = if self.in_namespace(earlier, true) {
+                    "type"
+                } else {
+                    "logical value"
+                };
+                self.error(
+                    Diagnostic::new(
+                        codes::HIDDEN_NAMES,
+                        format!("`{text}` is already a {what} here"),
+                        name.span(),
+                        "a hidden type must have a new name",
+                    )
+                    .help("choose a name not in scope, or write `_`"),
+                );
+            }
+            self.bind_group(group, name, LocalKind::Hidden);
+        }
+    }
+
     /// The names a pattern binds, and the paths it uses.
     fn pattern(&mut self, p: Node<'w>, group: usize) {
         match p.kind() {
@@ -1969,10 +2247,29 @@ impl<'w> R<'w> {
                     .take_while(|c| !matches!(c.kind(), Kind::LParen | Kind::LBrace))
                     .filter(|c| is_name(c.kind()))
                     .collect();
+                let hidden = p.child(Kind::AnyNames);
                 let old = self.type_namespace;
+                // an alias of a trait value type names no constructor, but
+                // `Alias(p)` and `Alias::<S>(p)` take it apart
+                // (`gen.any.destructure`): found as a type when no value has
+                // the name, as is any type before `::<..>`, for its message
                 self.type_namespace = p.kind() == Kind::StructPat;
-                self.path(&names, absolute_path(p));
+                let save = (self.uses.len(), self.diags.len(), self.missing.len());
+                let mut def = self.path(&names, absolute_path(p));
+                if def == Def::Unresolved && p.kind() == Kind::TupleStructPat {
+                    let ty = self.probe(&names, absolute_path(p), true);
+                    if self.is_any(ty) || (hidden.is_some() && ty != Def::Unresolved) {
+                        self.take_back(save, &names);
+                        self.type_namespace = true;
+                        def = self.path(&names, absolute_path(p));
+                    }
+                }
+                self.type_namespace = false;
+                self.pattern_arguments(p, def);
                 self.type_namespace = old;
+                if let Some(hidden) = hidden {
+                    self.hidden_names(hidden, def, &names, group);
+                }
                 for c in p.children() {
                     if is_pattern(c.kind()) {
                         self.pattern(c, group);
@@ -3087,7 +3384,10 @@ impl<'w> R<'w> {
             && self.record_signatures
             && !self.in_block
             && !self.quiet
-            && self.w.crate_edges[self.w.module(self.f.module).package.0 as usize].library
+            && self
+                .w
+                .edges(self.w.module(self.f.module).package)
+                .is_some_and(|e| e.library)
             && (implements
                 || n.child(Kind::ItemList).is_some_and(|list| {
                     list.children()
@@ -3259,6 +3559,26 @@ impl<'w> R<'w> {
         }
     }
 
+    /// A called path: a value, or an alias of a trait value type, which
+    /// is that type's constructor (`gen.any.construct`) though no value
+    /// has its name; found as a type when no value has the name.
+    fn callee(&mut self, c: Node<'w>) {
+        let old = self.type_namespace;
+        self.type_namespace = false;
+        let save = (self.uses.len(), self.diags.len(), self.missing.len());
+        let def = self.path_type(c);
+        if def == Def::Unresolved {
+            let names = self.segments(c);
+            let ty = self.probe(&names, absolute_path(c), true);
+            if self.is_any(ty) {
+                self.take_back(save, &names);
+                self.type_namespace = true;
+                self.path_type(c);
+            }
+        }
+        self.type_namespace = old;
+    }
+
     fn segments(&self, path: Node<'w>) -> Vec<Node<'w>> {
         path.children()
             .filter(|c| c.kind() == Kind::PathSeg)
@@ -3404,6 +3724,15 @@ impl<'w> R<'w> {
                 self.type_namespace = n.kind() != Kind::PathExpr;
                 self.path_type(n);
                 self.type_namespace = old;
+            }
+            Kind::CallExpr => {
+                for c in n.children() {
+                    if c.kind() == Kind::PathExpr {
+                        self.callee(c);
+                    } else {
+                        self.walk(c);
+                    }
+                }
             }
             Kind::TakeExpr => {
                 for child in n.children().filter(|n| !n.is_token()) {
@@ -3596,6 +3925,17 @@ impl<'w> R<'w> {
                     match c.kind() {
                         Kind::Params => self.params(c, LocalKind::Param),
                         Kind::Param | Kind::ClosureParam => {
+                            if n.kind() == Kind::ClosureType && entry_has_bounds(c) {
+                                self.error(
+                                    Diagnostic::new(
+                                        codes::TRAIT_VALUE_FORM,
+                                        "a closure's parameter has one type",
+                                        c.span(),
+                                        "bounds, not one type",
+                                    )
+                                    .help("bounds between bars are the hidden types of a trait value, written `Any<|S: B| -> Body>`"),
+                                );
+                            }
                             self.children(c);
                             if let Some(name) = c.child(Kind::Ident) {
                                 self.bind_group(scope, name, LocalKind::Param);
@@ -3616,6 +3956,41 @@ impl<'w> R<'w> {
             _ => self.children(n),
         }
     }
+}
+
+/// Whether `def` is the prelude's `Any` itself, whose type argument is the
+/// form of `syntax.any.type`; an alias has its own arguments.
+fn is_any_builtin(def: Def) -> bool {
+    matches!(def, Def::Builtin(i) if (BUILTIN[i as usize].0, BUILTIN[i as usize].1) == names::ANY)
+}
+
+/// The paths of a list of bounds.
+fn bound_paths<'w>(bounds: Node<'w>) -> impl Iterator<Item = Node<'w>> {
+    bounds
+        .children()
+        .flat_map(|b| b.children())
+        .filter(|b| b.kind() == Kind::PathType)
+}
+
+/// The paths of the bounds of an entry between a closure type's bars: one
+/// type alone, or bounds (`syntax.any.type`).
+fn entry_bound_paths<'w>(entry: Node<'w>) -> impl Iterator<Item = Node<'w>> {
+    let alone = entry.child(Kind::PathType);
+    let listed = entry.child(Kind::Bounds).into_iter().flat_map(bound_paths);
+    alone.into_iter().chain(listed)
+}
+
+/// Whether an entry between a closure type's bars says more than one
+/// type: a second bound, `?` or `!` before a path, or a binding.
+fn entry_has_bounds(entry: Node<'_>) -> bool {
+    entry.child(Kind::Bounds).is_some()
+        || entry.child(Kind::PathType).is_some_and(|t| {
+            t.children()
+                .filter(|s| s.kind() == Kind::PathSeg)
+                .flat_map(|s| s.children())
+                .filter(|a| a.kind() == Kind::GenericArgs)
+                .any(|a| a.child(Kind::TypeBinding).is_some())
+        })
 }
 
 /// Whether a condition has a `let` link (`ops.match.let-chain`).

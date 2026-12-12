@@ -132,7 +132,7 @@ fn item_name(
 ) -> String {
     let w = &resolved.world;
     let item = w.item(id);
-    let first_root = w.packages.first().map(|p| p.root);
+    let first_root = w.packages.get(w.root_package().0 as usize).map(|p| p.root);
     let name = if Some(item.module) == first_root {
         item.name.clone()
     } else {
@@ -1581,6 +1581,7 @@ fn run(
             bound_nodes: vec![],
             default: None,
             in_contract: false,
+            closed: false,
         }];
         outer.extend(tr.generics.clone());
         let lw = lower::Types {
@@ -2445,12 +2446,20 @@ pub fn check_core_with_memo(
         }
     }
     // the checker's messages start with the function's name
-    let at = resolved.world.items.iter().find(|it| {
+    // the program's own declarations before the standard library's
+    let w = &resolved.world;
+    let named = |it: &&proverb_resolve::Item| {
         err.starts_with(&format!("{}:", it.name)) || err.contains(&format!("`{}`", it.name))
-    });
+    };
+    let at = w
+        .items
+        .iter()
+        .filter(|it| !w.in_std(it.module))
+        .find(named)
+        .or_else(|| w.items.iter().find(named));
     let (file, span) = match at {
         Some(it) => (it.file, it.name_span),
-        None => (FileId(0), proverb_syntax::Span::at(0)),
+        None => (w.root_file(), proverb_syntax::Span::at(0)),
     };
     Some((file, codes::core_rejected(span, &err)))
 }

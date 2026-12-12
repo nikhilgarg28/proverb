@@ -124,6 +124,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Int(t) => Shape::Ints(vec![int_domain(t)]),
             Kind::Char => Shape::Ints(vec![(0, SURROGATES.0 - 1), (SURROGATES.1 + 1, 0x10FFFF)]),
             Kind::Tuple(l) => Shape::Single(self.tys.list(l).to_vec()),
+            // one value, the body: what it is matched against is the body's
+            // shape, whatever the hidden types are (`gen.any.destructure`)
+            Kind::Any(_, body) => Shape::Single(vec![body]),
             Kind::Array(elem, len) => Shape::Slice {
                 elem,
                 len: len.map(|n| n as usize),
@@ -1004,7 +1007,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn copy_ty(&mut self, ty: Ty) -> bool {
         match self.kind(ty) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Never => true,
-            Kind::Std(crate::ty::Std::Ptr, _) => true,
+            Kind::Std(crate::ty::Std::Ptr, _) | Kind::FnPtr(..) => true,
             Kind::Tuple(l) => {
                 let parts = self.tys.list(l).to_vec();
                 parts.into_iter().all(|t| self.copy_ty(t))

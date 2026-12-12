@@ -6,7 +6,7 @@ use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
 use crate::pipeline::{self, Failure, Loaded, PackageInput, Result};
 use crate::timings::Timings;
-use proverb_resolve::{PackageId, Resolved};
+use proverb_resolve::Resolved;
 use proverb_syntax::{Kind, Node, Span, parse_module};
 use proverb_types::Checked;
 use std::io::Read;
@@ -32,7 +32,26 @@ pub struct ReportWrapper {
     span: Span,
 }
 
+/// The wrappers of each file of the package being compiled, in order.
 pub type ReportWrappers = Vec<Vec<ReportWrapper>>;
+
+/// The wrappers of the world's file `file`: none unless it is a file of
+/// the package being compiled, whose files follow the standard library's.
+fn wrappers_of<'a>(
+    wrappers: &'a ReportWrappers,
+    world: &proverb_resolve::World,
+    file: usize,
+) -> &'a [ReportWrapper] {
+    let root = world.root_package();
+    let in_root = |f: &proverb_resolve::File| world.module(f.module).package == root;
+    let Some(first) = world.files.iter().position(in_root) else {
+        return &[];
+    };
+    match world.files.get(file) {
+        Some(f) if in_root(f) => wrappers.get(file - first).map_or(&[], Vec::as_slice),
+        _ => &[],
+    }
+}
 
 // Check calls to private tests in their own modules through the normal source
 // and core passes. No source identifier can refer to a generated wrapper.
@@ -111,8 +130,7 @@ pub fn wrapper_failure(
     diagnostic: &proverb_syntax::Diagnostic,
 ) -> Option<Failure> {
     let start = diagnostic.primary.span.start;
-    let wrapper = wrappers
-        .get(file)?
+    let wrapper = wrappers_of(wrappers, &resolved.world, file)
         .iter()
         .find(|wrapper| (wrapper.span.start..wrapper.span.end).contains(&start))?;
     let file = &resolved.world.files[file];
@@ -162,7 +180,7 @@ pub fn discovery_key(resolved: &Resolved, wrappers: &ReportWrappers) -> [u8; 32]
     let mut key = blake3::Hasher::new();
     let world = &resolved.world;
     for (i, file) in world.files.iter().enumerate() {
-        if world.module(file.module).package != PackageId(0) {
+        if world.module(file.module).package != world.root_package() {
             continue;
         }
         for item in file
@@ -172,7 +190,7 @@ pub fn discovery_key(resolved: &Resolved, wrappers: &ReportWrappers) -> [u8; 32]
             .children()
             .filter(|item| has_attr(*item, &file.text, "test"))
         {
-            let bridge = wrappers[i]
+            let bridge = wrappers_of(wrappers, world, i)
                 .iter()
                 .find(|wrapper| wrapper.declaration == item.index());
             encode(
@@ -203,7 +221,7 @@ pub fn discover(
         .files
         .iter()
         .enumerate()
-        .filter(|(_, f)| world.module(f.module).package == PackageId(0))
+        .filter(|(_, f)| world.module(f.module).package == world.root_package())
     {
         for node in file
             .parsed
@@ -248,7 +266,7 @@ pub fn discover(
                     "#[test] requires an ordinary function without arguments, generics or contracts",
                 ));
             }
-            let report = wrappers[file_id]
+            let report = wrappers_of(wrappers, world, file_id)
                 .iter()
                 .find(|wrapper| wrapper.declaration == node.index())
                 .ok_or_else(|| fail("test does not have a checked report conversion"))?;

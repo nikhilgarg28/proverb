@@ -8,5 +8,5 @@ use std::vec::{VecIn};
 struct Ticket {}                  // declares no model; its structural model is an empty struct
 
 fn keep<a: AllocId, A: Allocator<a>>(v: &mut VecIn<a, Ticket>, alloc: &mut A, t: Ticket) -> (r: Result<(), Ticket>)
-    gives(@(match r { Ok(_) => final(v).len() === v.len() + 1, Err(_) => final(v) === v }))
+    gives(@(match r { Ok(_) => final!(v).len() === v.len() + 1, Err(_) => final!(v) === v }))
 { v.push(alloc, t) }

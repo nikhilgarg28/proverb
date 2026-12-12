@@ -32,6 +32,11 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Prop => ("Prop".into(), vec![]),
         Kind::Proof => ("@".into(), vec![]),
         Kind::Arrow(a, b) => ("arrow".into(), vec![a, b]),
+        Kind::FnPtr(l, r, ext) => (
+            format!("fn:{ext}"),
+            (0..i.len(l)).map(|n| i.at(l, n)).chain([r]).collect(),
+        ),
+        Kind::Lent(t, m) => (format!("lent:{m}"), vec![t]),
         Kind::Std(s, l) => (
             format!("std:{s:?}"),
             (0..i.len(l)).map(|n| i.at(l, n)).collect(),
@@ -249,7 +254,9 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             continue;
         };
         let group = groups.entry(*trait_id).or_default();
+        // a done implementation's overlaps are with done ones, found then
         let candidates: Vec<usize> = match &parts[0] {
+            _ if sigs.done(imp.file) => Vec::new(),
             Pattern::Node(root, _) => group
                 .roots
                 .get(root)

@@ -1793,8 +1793,12 @@ fn primitive_deed_snapshot_types_check_their_indices_and_erase() {
         "Snap<Deed<R>(0, R::empty())>",
         1,
     );
+    // the type checker types a deed's indices (`perm.deed`)
     let (_, diagnostics) = elaborate(&wrong_key);
-    assert!(diagnostics.contains("type does not match"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("expected `Asset<R>`, found `{integer}`"),
+        "{diagnostics}"
+    );
 
     let wrong_value = source.replace("(snap!(a), _)", "(0, _)");
     let (_, diagnostics) = elaborate(&wrong_value);
@@ -3893,7 +3897,9 @@ fn indexed_permission_construction_uses_the_exact_live_key() {
     let emitted = serde_json::to_string(&core.program).unwrap();
     assert_eq!(emitted.matches("\"PackAs\"").count(), 2);
     assert!(
-        emitted.contains("\"CapturedRight\",[{\"Named\":\"Piece\"}],[{\"Var\":\"$charter result")
+        emitted.contains(
+            "\"CapturedRight\",[{\"Named\":\"Piece\"}],[{\"Var\":\"$named logical result"
+        )
     );
     proverb_core::check_program(&core.program).unwrap();
 
@@ -4620,7 +4626,7 @@ fn create_checks_inputs_against_the_selected_source_charter() {
         logic fn keep_asset(slot: Asset<Piece>) -> Asset<Piece> { slot }
         logic fn stake() -> Piece { Piece::empty() }
         logic fn stake_is_valid() -> @(Piece::valid(stake())) {
-            rewrite stake() => Piece::empty() using unfold!(stake());
+            rewrite stake() => Piece::empty() using prove!(stake() === unfold!(stake()));
             concrete()
         }
         fn through_charter<R: ?Discard + Charter>() -> u32 { 42 }
@@ -5649,7 +5655,7 @@ fn shared_scope_key_does_not_escape_and_held_place_cannot_change() {
         let resolved = resolve(PackageSource::from_example(text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
         let checked = proverb_types::check_with_locals(&resolved, 1);
-        let errors: Vec<_> = checked.files[0]
+        let errors: Vec<_> = checked.files[resolved.world.root_file().0 as usize]
             .diags
             .iter()
             .filter(|d| !d.is_warning())
@@ -5814,7 +5820,7 @@ fn explicit_models_use_the_resolved_place_and_current_version() {
     let (_, diagnostics) = elaborate(&stale);
     assert!(diagnostics.contains("P0200"), "{diagnostics}");
 
-    let alias = "logic fn model(x: Nat) -> Nat { x + 1 } logic fn check(x: Nat) -> @(model(x + 1) === x + 2) { rewrite model(x + 1) => (x + 2) using unfold!(model(x + 1)); _ }";
+    let alias = "logic fn model(x: Nat) -> Nat { x + 1 } logic fn check(x: Nat) -> @(model(x + 1) === x + 2) { rewrite model(x + 1) => (x + 2) using prove!(model(x + 1) === unfold!(model(x + 1))); _ }";
     let (_, diagnostics) = elaborate(alias);
     assert!(diagnostics.is_empty(), "{diagnostics}");
 
@@ -5826,7 +5832,7 @@ fn explicit_models_use_the_resolved_place_and_current_version() {
 #[test]
 fn model_forms_respect_place_identity_and_scope() {
     let (_, diagnostics) = elaborate(
-        "logic fn model(x:Nat)->Nat { x+1 } logic fn keep(x:Nat)->@(model!(x) === x) { _ } logic fn other(x:Nat)->@(model(x) === x+1) { rewrite model(x) => (x+1) using unfold!(model(x)); _ }",
+        "logic fn model(x:Nat)->Nat { x+1 } logic fn keep(x:Nat)->@(model!(x) === x) { _ } logic fn other(x:Nat)->@(model(x) === x+1) { rewrite model(x) => (x+1) using prove!(model(x) === unfold!(model(x))); _ }",
     );
     assert!(diagnostics.is_empty(), "{diagnostics}");
     let stale_final = include_str!("generic-explicit-model.prvb")
@@ -6164,7 +6170,7 @@ fn declared_propositions_construct_and_match_checked_proofs() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
 
-    let through_helper = "prop Through(n:Nat) { At => { condition(n) } } logic fn condition(n:Nat)->Prop { n===0 } logic fn build()->@Through(0) { rewrite condition(0) => (0===0) using unfold!(condition(0)); Through::At @ _ }";
+    let through_helper = "prop Through(n:Nat) { At => { condition(n) } } logic fn condition(n:Nat)->Prop { n===0 } logic fn build()->@Through(0) { rewrite condition(0) => (0===0) using prove!(condition(0) === unfold!(condition(0))); Through::At @ _ }";
     let (core, diagnostics) = elaborate(through_helper);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -6458,7 +6464,7 @@ fn quantified_signatures_keep_exact_bodies_and_lexical_facts() {
     );
     for source in [
         "logic fn bad()->@(forall |x:Nat,y:Nat| x === y) { |x,y| _ }",
-        "logic fn p(n:Nat)->Prop { n === n } logic fn bad(n:Nat)->@(p(n)) { let q=forall |x:Nat| { rewrite p(n) => (n === n) using unfold!(p(n)); prove(p(n)); x === x }; _ }",
+        "logic fn p(n:Nat)->Prop { n === n } logic fn bad(n:Nat)->@(p(n)) { let q=forall |x:Nat| { rewrite p(n) => (n === n) using prove!(p(n) === unfold!(p(n))); prove(p(n)); x === x }; _ }",
     ] {
         let (_, diagnostics) = elaborate(source);
         assert!(diagnostics.contains("P0312"), "{diagnostics}");
@@ -6664,7 +6670,7 @@ fn logical_conditionals_cannot_exchange_or_export_branch_facts() {
         ),
         ("logic fn pending(b:bool)->Nat { if b { 1 } }", "P0200"),
         (
-            "logic fn same(n:Nat)->Prop { n === n } logic fn leak(b:bool,n:Nat)->@(same(n)) { let v=if b { rewrite same(n) => (n === n) using unfold!(same(n)); prove(same(n)); n } else { n }; _ }",
+            "logic fn same(n:Nat)->Prop { n === n } logic fn leak(b:bool,n:Nat)->@(same(n)) { let v=if b { rewrite same(n) => (n === n) using prove!(same(n) === unfold!(same(n))); prove(same(n)); n } else { n }; _ }",
             "P0312",
         ),
     ] {
@@ -6785,7 +6791,7 @@ fn enum_loop_guards_reject_changed_values_and_lexical_fact_escape() {
         #[derive(Copy)] enum Choice { One(u32), Other(u32) }
         logic fn P()->Prop { 0 === 0 }
         fn learn()->u32 gives(@(P())) {
-            rewrite P() => 0 === 0 using unfold!(P());
+            rewrite P() => 0 === 0 using prove!(P() === unfold!(P()));
             0
         }
         fn bad(x:Choice)->u32 {
@@ -6872,7 +6878,7 @@ fn enum_arms_cannot_export_unnamed_call_facts() {
         #[derive(Copy)] enum Choice { Left(u32), Right(u32) }
         logic fn P()->Prop { 0 === 0 }
         fn learn()->u32 gives(@(P())) {
-            rewrite P() => 0 === 0 using unfold!(P());
+            rewrite P() => 0 === 0 using prove!(P() === unfold!(P()));
             0
         }
         fn bad(x:Choice)->u32 {
@@ -6931,8 +6937,8 @@ fn explicit_model_observers_cannot_change_fields_or_nominal_receivers() {
         );
     }
     let invalid = include_str!("logical-struct-models.prvb").replace(
-        "=> p.n using unfold!(number(p))",
-        "=> p.other using unfold!(number(p))",
+        "=> p.n using prove!(number(p) === unfold!(number(p)))",
+        "=> p.other using prove!(number(p) === unfold!(number(p)))",
     );
     let (_, diagnostics) = elaborate(&invalid);
     assert!(
@@ -7032,7 +7038,7 @@ fn signed_models_support_generic_proofs_and_keep_runtime_type_identity() {
 #[test]
 fn mixed_proof_blocks_export_only_their_checked_value() {
     let prelude = format!(
-        "{RUNTIME_POST} fn learn(n:u32)->u32 gives(@(model(n) === n)) {{ rewrite model(n) => n using unfold!(model(n)); n }}"
+        "{RUNTIME_POST} fn learn(n:u32)->u32 gives(@(model(n) === n)) {{ rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); n }}"
     );
     for body in [
         "let h: @(0 === 0) = { let k: Nat = 0; prove(k === k) }; prove(0 === 0) by h; n",
@@ -7042,12 +7048,12 @@ fn mixed_proof_blocks_export_only_their_checked_value() {
         "let h = { let y = learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
         "let h = { let y = learn(n); let z = learn(y); prove((model(y) === y) && (model(n) === n)) }; prove(model(n) === n); n",
         "let mut old = n; let h = { let y = learn(old); prove(model(old) === old) }; old = 9; prove(model(n) === n) by h; n",
-        "let h: @(model(n) === n) = { let y = keep(n); rewrite model(n) => n using unfold!(model(n)); _ }; prove(model(n) === n) by h; n",
+        "let h: @(model(n) === n) = { let y = keep(n); rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); _ }; prove(model(n) === n) by h; n",
         "let h = { let y = keep(n); { let z = learn(n); prove(model(n) === n) } }; prove(model(n) === n) by h; n",
         "let mut x = n; let h = { x = keep(n); prove(x === model(n)) }; prove(x === model(n)) by h; n",
         "let x = if b { n } else { n }; let h = { let y = learn(x); prove(model(x) === x) }; prove(model(x) === x) by h; n",
-        "let mut h: @(model(n) === n) = { rewrite model(n) => n using unfold!(model(n)); _ }; { h = { let y = keep(n); rewrite model(n) => n using unfold!(model(n)); _ }; }; prove(model(n) === n) by h; n",
-        "let h: @(model(n) === n) = { let y = if b { n } else { n }; rewrite model(n) => n using unfold!(model(n)); _ }; prove(model(n) === n) by h; n",
+        "let mut h: @(model(n) === n) = { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); _ }; { h = { let y = keep(n); rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); _ }; }; prove(model(n) === n) by h; n",
+        "let h: @(model(n) === n) = { let y = if b { n } else { n }; rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); _ }; prove(model(n) === n) by h; n",
     ] {
         let source = format!("{prelude} fn f(n:u32,b:bool)->u32 {{ {body} }}");
         let (core, diagnostics) = elaborate(&source);
@@ -7059,9 +7065,9 @@ fn mixed_proof_blocks_export_only_their_checked_value() {
         "let h = { let invalid: @(false) = _; let y = learn(n); prove(model(n) === n) }; n",
         "let h = { let y = learn(n); prove(model(n) === model(n)) }; prove(model(n) === n); n",
         "let mut x = n; let h = { x = keep(n); prove(x === model(n)) }; x = 9; prove(x === model(n)) by h; n",
-        "{ let h = { let y = keep(n); rewrite model(n) => n using unfold!(model(n)); prove(model(n) === n) }; }; prove(model(n) === n); n",
+        "{ let h = { let y = keep(n); rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); prove(model(n) === n) }; }; prove(model(n) === n); n",
         "let h = { let y = keep(n); prove(false) }; n",
-        "let h: @(model(n) === n) = { if b { let y = keep(n); rewrite model(n) => n using unfold!(model(n)); prove(model(n) === n); } else {} _ }; n",
+        "let h: @(model(n) === n) = { if b { let y = keep(n); rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); prove(model(n) === n); } else {} _ }; n",
     ] {
         let (_, diagnostics) =
             elaborate(&format!("{prelude} fn f(n:u32,b:bool)->u32 {{ {body} }}"));
@@ -7168,7 +7174,7 @@ fn shared_proof_statements_use_one_context_through_overwrites_and_calls() {
         "let x = if b { 7 } else { 9 }; let result = keep(x); prove(result === model(x)); result",
         "let x = if b { 7 } else { 9 }; let h: @(x === x) = _; { prove(x === x) by h; }; prove(x === x) by h; x",
         "let x = if b { 7 } else { 9 }; { let h: @(x === x) = _; prove(x === x) by h; }; x",
-        "let h: @(model(0) === 0) = { rewrite model(0) => 0 using unfold!(model(0)); _ }; { let x: u32 = if b { 7 } else { 9 }; prove(x === x); }; prove(model(0) === 0) by h; 0",
+        "let h: @(model(0) === 0) = { rewrite model(0) => 0 using prove!(model(0) === unfold!(model(0))); _ }; { let x: u32 = if b { 7 } else { 9 }; prove(x === x); }; prove(model(0) === 0) by h; 0",
     ] {
         let source = format!("{RUNTIME_POST} fn f(b:bool)->u32 {{ {body} }}");
         let (core, diagnostics) = elaborate(&source);
@@ -7184,7 +7190,7 @@ fn shared_proof_statements_reject_private_and_stale_facts() {
         "let x = if b { 7 } else { 9 }; let mut y = x; let h: @(y === x) = _; y = keep(11); prove(y === x) by h; y",
         "let x = if b { 7 } else { 9 }; { let result = keep(x); prove(result === model(x)); }; prove(model(x) === x); x",
         "let x = if b { 7 } else { 9 }; let unused: @(0 === 1) = _; x",
-        "{ rewrite model(0) => 0 using unfold!(model(0)); let x: u32 = if b { 7 } else { 9 }; prove(model(0) === 0); }; prove(model(0) === 0); 0",
+        "{ rewrite model(0) => 0 using prove!(model(0) === unfold!(model(0))); let x: u32 = if b { 7 } else { 9 }; prove(model(0) === 0); }; prove(model(0) === 0); 0",
     ] {
         let source = format!("{RUNTIME_POST} fn f(b:bool)->u32 {{ {body} }}");
         let (core, diagnostics) = elaborate(&source);
@@ -7228,7 +7234,7 @@ fn shared_proofs_can_eliminate_the_checked_join_condition() {
 const SCOPE_PRELUDE: &str = r#"
 logic fn known(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> () gives(@(known(n))) {
-    rewrite known(n) => (n === n) using unfold!(known(n));
+    rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n)));
 }
 "#;
 
@@ -7244,9 +7250,9 @@ fn nested_runtime_proofs_see_current_calls_and_explicitly_exported_values() {
     for body in [
         "learn(n); { prove(known(n)); }; prove(known(n));",
         "{ learn(n); prove(known(n)); };",
-        "let h = { rewrite known(n) => (n === n) using unfold!(known(n)); prove(known(n)) }; prove(known(n)) by h;",
-        "let h: @(known(n)) = { rewrite known(n) => (n === n) using unfold!(known(n)); prove(known(n)) }; prove(known(n)) by h;",
-        "let h: @(known(n)) = { rewrite known(n) => (n === n) using unfold!(known(n)); prove(known(n)) }; { prove(known(n)) by h; }; prove(known(n)) by h;",
+        "let h = { rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); prove(known(n)) }; prove(known(n)) by h;",
+        "let h: @(known(n)) = { rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); prove(known(n)) }; prove(known(n)) by h;",
+        "let h: @(known(n)) = { rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); prove(known(n)) }; { prove(known(n)) by h; }; prove(known(n)) by h;",
     ] {
         let (core, diagnostics) = elaborate(&format!("{SCOPE_PRELUDE} fn f(n: u32) {{ {body} }}"));
         assert!(diagnostics.is_empty(), "{body}\n{diagnostics}");
@@ -7258,9 +7264,9 @@ fn nested_runtime_proofs_see_current_calls_and_explicitly_exported_values() {
 fn anonymous_call_and_prove_facts_end_at_the_source_block() {
     for body in [
         "{ learn(n); }; prove(known(n));",
-        "{ rewrite known(n) => (n === n) using unfold!(known(n)); prove(known(n)); }; prove(known(n));",
-        "{ let hidden: @(known(n)) = { rewrite known(n) => (n === n) using unfold!(known(n)); _ }; }; prove(known(n));",
-        "{ rewrite known(n) => (n === n) using unfold!(known(n)); }; prove(known(n));",
+        "{ rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); prove(known(n)); }; prove(known(n));",
+        "{ let hidden: @(known(n)) = { rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); _ }; }; prove(known(n));",
+        "{ rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); }; prove(known(n));",
     ] {
         let (core, diagnostics) = elaborate(&format!("{SCOPE_PRELUDE} fn f(n: u32) {{ {body} }}"));
         assert_eq!(core.diags.len(), 1, "{body}\n{diagnostics}");
@@ -7284,7 +7290,7 @@ fn return_guarantees_do_not_use_facts_from_completed_inner_blocks() {
         "{diagnostics}"
     );
     let (core, diagnostics) = elaborate(&format!(
-        "{SCOPE_PRELUDE} fn f(n: u32) -> () gives(@(known(n))) {{ let h: @(known(n)) = {{ rewrite known(n) => (n === n) using unfold!(known(n)); _ }}; }}"
+        "{SCOPE_PRELUDE} fn f(n: u32) -> () gives(@(known(n))) {{ let h: @(known(n)) = {{ rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); _ }}; }}"
     ));
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -7363,7 +7369,7 @@ fn runtime_proof_statements_follow_their_actual_local_and_call_contexts() {
 
 #[test]
 fn a_late_unused_proof_is_still_checked() {
-    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = x; let h: @(0 === 1) = _; rewrite same(x,y) => (x === y) using unfold!(same(x,y)); y }";
+    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = x; let h: @(0 === 1) = _; rewrite same(x,y) => (x === y) using prove!(same(x,y) === unfold!(same(x,y))); y }";
     let (core, diagnostics) = elaborate(source);
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
@@ -7372,7 +7378,7 @@ fn a_late_unused_proof_is_still_checked() {
 
 #[test]
 fn proofs_after_calls_do_not_assume_unpromised_results() {
-    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = arbitrary(x); rewrite same(x,y) => (x === y) using unfold!(same(x,y)); y }";
+    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn arbitrary(x: u32) -> u32 { x } fn f(x: u32) -> (r: u32) gives(@(same(x,r))) { let y = arbitrary(x); rewrite same(x,y) => (x === y) using prove!(same(x,y) === unfold!(same(x,y))); y }";
     let (core, diagnostics) = elaborate(source);
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
@@ -7399,7 +7405,7 @@ fn captured_equations_survive_moves_but_fresh_reads_do_not() {
 #[test]
 fn late_captures_follow_assignment_and_shadowing_without_rebinding_old_equations() {
     let prelude = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } ";
-    let accepted = "fn f(x: u32) -> (r: u32) gives(@(same(r,1))) { let mut y = x; let old = prove!(same(y,x) === unfold!(same(y,x))); y = 1; rewrite same(x,x) => (x === x) using old; prove(same(x,x)); let y = y; rewrite same(y,1) => (y === 1) using unfold!(same(y,1)); y }";
+    let accepted = "fn f(x: u32) -> (r: u32) gives(@(same(r,1))) { let mut y = x; let old = prove!(same(y,x) === unfold!(same(y,x))); y = 1; rewrite same(x,x) => (x === x) using old; prove(same(x,x)); let y = y; rewrite same(y,1) => (y === 1) using prove!(same(y,1) === unfold!(same(y,1))); y }";
     let (core, diagnostics) = elaborate(&format!("{prelude}{accepted}"));
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -7462,7 +7468,7 @@ fn explicit_prove_selects_typed_checking_without_an_unrelated_marker() {
         assert!(diagnostics.is_empty(), "{diagnostics}");
         proverb_core::check_program(&core.program).unwrap();
     }
-    let prelude = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using unfold!(same(x,x)); x } ";
+    let prelude = "logic fn same(a: Nat,b: Nat) -> Prop { a === b } fn identity(x: u32) -> (r: u32) gives(@(same(x,r))) { rewrite same(x,x) => (x === x) using prove!(same(x,x) === unfold!(same(x,x))); x } ";
     let (core, diagnostics) = elaborate(&format!(
         "{prelude}fn f(x: u32) {{ let y = identity(x); prove(same(x,y)); }}"
     ));
@@ -7525,7 +7531,7 @@ fn unreachable_logical_member_calls_are_never_silently_erased() {
 
 #[test]
 fn helper_identity_and_parentheses_preserve_statement_proofs() {
-    let source = "logic fn opaque(n:Nat)->Nat { n } logic fn law(n:Nat)->@(opaque(n)===n) { rewrite opaque(n)=>(n) using unfold!(opaque(n)); _ } fn f(x:u32)->(r:u32) gives(@(opaque(x)===x)) { let y=x; (prove(opaque(y)===y) by law(y)); y }";
+    let source = "logic fn opaque(n:Nat)->Nat { n } logic fn law(n:Nat)->@(opaque(n)===n) { rewrite opaque(n)=>(n) using prove!(opaque(n) === unfold!(opaque(n))); _ } fn f(x:u32)->(r:u32) gives(@(opaque(x)===x)) { let y=x; (prove(opaque(y)===y) by law(y)); y }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -7606,15 +7612,18 @@ fn unused_source_proofs_remain_checked_inside_the_final_core_certificate() {
 
 #[test]
 fn explicit_opening_proves_only_the_selected_application() {
-    let source = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { rewrite identity(n) => (n) using unfold!(identity(n)); _ }";
+    let source = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     for rejected in [
-        source.replace("rewrite identity(n) => (n) using unfold!(identity(n));", ""),
         source.replace(
-            "rewrite identity(n) => (n) using unfold!(identity(n));",
-            "rewrite identity(0) => (0) using unfold!(identity(0));",
+            "rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n)));",
+            "",
+        ),
+        source.replace(
+            "rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n)));",
+            "rewrite identity(0) => (0) using prove!(identity(0) === unfold!(identity(0)));",
         ),
     ] {
         let (core, diagnostics) = elaborate(&rejected);
@@ -7629,7 +7638,7 @@ fn explicit_opening_proves_only_the_selected_application() {
 
 #[test]
 fn opening_a_proposition_uses_checked_equality_transport() {
-    let source = "logic fn le(a: Nat, b: Nat) -> Prop { a <= b }\nlogic fn reflexive(n: Nat) -> @(le(n,n)) { rewrite le(n,n) => (n <= n) using unfold!(le(n,n)); _ }";
+    let source = "logic fn le(a: Nat, b: Nat) -> Prop { a <= b }\nlogic fn reflexive(n: Nat) -> @(le(n,n)) { rewrite le(n,n) => (n <= n) using prove!(le(n,n) === unfold!(le(n,n))); _ }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -7637,21 +7646,23 @@ fn opening_a_proposition_uses_checked_equality_transport() {
 
 #[test]
 fn opening_keeps_nested_helpers_opaque() {
-    let source = "logic fn first(n: Nat) -> Nat { n }\nlogic fn second(n: Nat) -> Nat { first(n) }\nlogic fn law(n: Nat) -> @(second(n) === n) { rewrite second(n) => (first(n)) using unfold!(second(n)); rewrite first(n) => (n) using unfold!(first(n)); _ }";
+    let source = "logic fn first(n: Nat) -> Nat { n }\nlogic fn second(n: Nat) -> Nat { first(n) }\nlogic fn law(n: Nat) -> @(second(n) === n) { rewrite second(n) => (first(n)) using prove!(second(n) === unfold!(second(n))); rewrite first(n) => (n) using prove!(first(n) === unfold!(first(n))); _ }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
     let reversed = source.replace(
-        "rewrite second(n) => (first(n)) using unfold!(second(n)); rewrite first(n) => (n) using unfold!(first(n));",
-        "rewrite first(n) => (n) using unfold!(first(n)); rewrite second(n) => (first(n)) using unfold!(second(n));",
+        "rewrite second(n) => (first(n)) using prove!(second(n) === unfold!(second(n))); rewrite first(n) => (n) using prove!(first(n) === unfold!(first(n)));",
+        "rewrite first(n) => (n) using prove!(first(n) === unfold!(first(n))); rewrite second(n) => (first(n)) using prove!(second(n) === unfold!(second(n)));",
     );
     let (core, diagnostics) = elaborate(&reversed);
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
     // Ordinary rewrites run once in source order; obtaining a later equation
     // does not re-run an earlier rewrite on the newly introduced helper.
-    let (core, diagnostics) =
-        elaborate(&source.replace("rewrite first(n) => (n) using unfold!(first(n));", ""));
+    let (core, diagnostics) = elaborate(&source.replace(
+        "rewrite first(n) => (n) using prove!(first(n) === unfold!(first(n)));",
+        "",
+    ));
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
 }
@@ -7660,7 +7671,7 @@ fn opening_keeps_nested_helpers_opaque() {
 fn logical_let_values_are_known_when_opening_or_proving() {
     for source in [
         "logic fn law() -> @(0 === 0) { let zero: Nat = 0; let proof: @(zero === 0) = _; _ }",
-        "logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(identity(n) === n) { let alias = n; rewrite identity(alias) => (alias) using unfold!(identity(alias)); _ }",
+        "logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(identity(n) === n) { let alias = n; rewrite identity(alias) => (alias) using prove!(identity(alias) === unfold!(identity(alias))); _ }",
     ] {
         let (core, diagnostics) = elaborate(source);
         assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -7670,7 +7681,7 @@ fn logical_let_values_are_known_when_opening_or_proving() {
 
 #[test]
 fn a_known_local_function_value_still_has_no_openable_declaration() {
-    let source = "logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(identity(n) === n) { let f = identity; rewrite f(n) => (n) using unfold!(f(n)); _ }";
+    let source = "logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(identity(n) === n) { let f = identity; rewrite f(n) => (n) using prove!(f(n) === unfold!(f(n))); _ }";
     let (core, diagnostics) = elaborate(source);
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert_eq!(
@@ -7683,11 +7694,11 @@ fn a_known_local_function_value_still_has_no_openable_declaration() {
 
 #[test]
 fn opening_scope_ends_but_a_checked_proof_can_escape() {
-    let source = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { rewrite identity(n) => (n) using unfold!(identity(n)); _ }; h }";
+    let source = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let h: @(identity(n) === n) = { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }; h }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
-    let leak = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) using unfold!(identity(n)); _ }; _ }";
+    let leak = "logic fn identity(n: Nat) -> Nat { n }\nlogic fn law(n: Nat) -> @(identity(n) === n) { let unrelated: @(n === n) = { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }; _ }";
     let (core, diagnostics) = elaborate(leak);
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
     assert_eq!(core.diags[0].1.code, proverb_elab::codes::PROOF_NOT_FOUND);
@@ -7695,7 +7706,7 @@ fn opening_scope_ends_but_a_checked_proof_can_escape() {
 
 #[test]
 fn openings_transport_proof_parameters_and_call_arguments() {
-    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nlogic fn take(n: Nat,h: @(same(n,n))) -> @(same(n,n)) { h }\nlogic fn law(n: Nat,h: @(n === n)) -> @(same(n,n)) { rewrite same(n,n) => (n === n) using unfold!(same(n,n)); take(n,h) }";
+    let source = "logic fn same(a: Nat,b: Nat) -> Prop { a === b }\nlogic fn take(n: Nat,h: @(same(n,n))) -> @(same(n,n)) { h }\nlogic fn law(n: Nat,h: @(n === n)) -> @(same(n,n)) { rewrite same(n,n) => (n === n) using prove!(same(n,n) === unfold!(same(n,n))); take(n,h) }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -7703,7 +7714,7 @@ fn openings_transport_proof_parameters_and_call_arguments() {
 
 #[test]
 fn implementation_laws_can_open_their_own_logical_operations() {
-    let source = "trait Order { logic fn le(a: Nat,b: Nat) -> Prop; logic fn refl(a: Nat) -> @(Self::le(a,a)); }\nstruct S {}\nimpl Order for S { logic fn le(a: Nat,b: Nat) -> Prop { a <= b } logic fn refl(a: Nat) -> @(Self::le(a,a)) { rewrite Self::le(a,a) => (a <= a) using unfold!(Self::le(a,a)); _ } }";
+    let source = "trait Order { logic fn le(a: Nat,b: Nat) -> Prop; logic fn refl(a: Nat) -> @(Self::le(a,a)); }\nstruct S {}\nimpl Order for S { logic fn le(a: Nat,b: Nat) -> Prop { a <= b } logic fn refl(a: Nat) -> @(Self::le(a,a)) { rewrite Self::le(a,a) => (a <= a) using prove!(Self::le(a,a) === unfold!(Self::le(a,a))); _ } }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -7711,7 +7722,7 @@ fn implementation_laws_can_open_their_own_logical_operations() {
 
 #[test]
 fn explicit_openings_apply_to_generic_runtime_entry_captures() {
-    let source = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r,x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x)); x }";
+    let source = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A,b: A) -> Prop { a === b } fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r,x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); x }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -7728,7 +7739,7 @@ fn opening_permission_is_directional_by_module_and_receiver() {
     ] {
         let path = definition.rsplit_once('/').unwrap().0.replace('/', "::");
         let text = format!(
-            "// file: {definition}\npub logic fn identity(n: Nat) -> Nat {{ n }}\n// file: {caller}\nuse {path}::identity as alias;\nlogic fn law(n: Nat) -> @(alias(n) === n) {{ rewrite alias(n) => (n) using unfold!(alias(n)); _ }}"
+            "// file: {definition}\npub logic fn identity(n: Nat) -> Nat {{ n }}\n// file: {caller}\nuse {path}::identity as alias;\nlogic fn law(n: Nat) -> @(alias(n) === n) {{ rewrite alias(n) => (n) using prove!(alias(n) === unfold!(alias(n))); _ }}"
         );
         let (core, diagnostics) = elaborate(&text);
         if allowed {
@@ -7743,7 +7754,7 @@ fn opening_permission_is_directional_by_module_and_receiver() {
             );
         }
     }
-    let source = "struct S {} impl S { logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(S::identity(n) === n) { rewrite S::identity(n) => (n) using unfold!(S::identity(n)); _ } }";
+    let source = "struct S {} impl S { logic fn identity(n: Nat) -> Nat { n } logic fn law(n: Nat) -> @(S::identity(n) === n) { rewrite S::identity(n) => (n) using prove!(S::identity(n) === unfold!(S::identity(n))); _ } }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -8111,7 +8122,7 @@ fn an_unused_false_law_is_rejected_at_its_hole() {
 #[test]
 fn declarations_are_checked_in_dependency_order() {
     let (core, diagnostics) = elaborate(
-        "logic fn law(n: Nat) -> @(identity(n) === n) { rewrite identity(n) => (n) using unfold!(identity(n)); _ }\nlogic fn identity(n: Nat) -> Nat { n }",
+        "logic fn law(n: Nat) -> @(identity(n) === n) { rewrite identity(n) => (n) using prove!(identity(n) === unfold!(identity(n))); _ }\nlogic fn identity(n: Nat) -> Nat { n }",
     );
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -8217,7 +8228,7 @@ fn logical_requirements_are_never_dropped() {
 }
 
 const RUNTIME_POST: &str = "logic fn model(n: Nat) -> Nat { n }
-fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }";
+fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }";
 
 #[test]
 fn runtime_postconditions_export_a_checked_certificate_of_the_actual_body() {
@@ -8301,8 +8312,8 @@ fn a_trust_marker_on_a_body_preserves_its_typed_contract_obligations() {
 #[test]
 fn an_unprovable_runtime_postcondition_does_not_fall_back_to_legacy_search() {
     let source = RUNTIME_POST.replace(
-        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
-        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); 7 }",
+        "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }",
+        "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); 7 }",
     );
     let (core, diagnostics) = elaborate(&source);
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
@@ -8312,8 +8323,8 @@ fn an_unprovable_runtime_postcondition_does_not_fall_back_to_legacy_search() {
 #[test]
 fn a_runtime_assignment_does_not_rebind_the_entry_snapshot_in_a_contract() {
     let source = RUNTIME_POST.replace("keep(n:", "keep(mut n:").replace(
-        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
-        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n = 7; n }",
+        "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }",
+        "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n = 7; n }",
     );
     let (core, diagnostics) = elaborate(&source);
     assert_eq!(core.diags.len(), 1, "{diagnostics}");
@@ -8323,8 +8334,8 @@ fn a_runtime_assignment_does_not_rebind_the_entry_snapshot_in_a_contract() {
 #[test]
 fn copying_a_snapshot_then_overwriting_the_original_retains_the_old_value() {
     let source = RUNTIME_POST.replace("keep(n:", "keep(mut n:").replace(
-        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
-        "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); let old = n; n = 7; old }",
+        "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }",
+        "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); let old = n; n = 7; old }",
     );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -8334,7 +8345,7 @@ fn copying_a_snapshot_then_overwriting_the_original_retains_the_old_value() {
 #[test]
 fn a_guard_on_a_typed_contract_is_not_dropped() {
     for guard in ["true", "false", "42"] {
-        let source = RUNTIME_POST.replace("model(n)))", &format!("model(n)) if {guard})"));
+        let source = RUNTIME_POST.replace("model(n))) {", &format!("model(n)) if {guard}) {{"));
         let (core, diagnostics) = elaborate(&source);
         assert_eq!(core.diags.len(), 1, "{diagnostics}");
         assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
@@ -8350,8 +8361,8 @@ fn runtime_certificates_follow_both_paths_and_their_common_continuation() {
     let source = RUNTIME_POST
         .replace("keep(n: u32)", "keep(n: u32, choose: bool)")
         .replace(
-            "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
-            "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); let answer = if choose { n } else { n }; answer }",
+            "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }",
+            "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); let answer = if choose { n } else { n }; answer }",
         );
     let (core, diagnostics) = elaborate(&source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
@@ -8366,8 +8377,8 @@ fn a_branch_return_is_not_replaced_with_the_common_continuation() {
     let source = RUNTIME_POST
         .replace("keep(n: u32)", "keep(n: u32, choose: bool)")
         .replace(
-            "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }",
-            "model(n))) { rewrite model(n) => (n) using unfold!(model(n)); if choose { return 7; } n }",
+            "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }",
+            "model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); if choose { return 7; } n }",
         );
     let (bad, diagnostics) = elaborate(&source);
     assert_eq!(bad.diags.len(), 1, "{diagnostics}");
@@ -8389,7 +8400,7 @@ fn a_typed_caller_uses_the_callee_contract_for_the_actual_argument() {
 
 #[test]
 fn typed_callers_are_checked_in_dependency_order_and_can_cross_files() {
-    let source = "// file: library/definitions.prvb\npub logic fn model(n: Nat) -> Nat { n }\npub fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); n }\n// file: library/client.prvb\nfn forwarding(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using unfold!(model(n)); keep(n) }";
+    let source = "// file: library/definitions.prvb\npub logic fn model(n: Nat) -> Nat { n }\npub fn keep(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); n }\n// file: library/client.prvb\nfn forwarding(n: u32) -> (r: u32) gives(@(r === model(n))) { rewrite model(n) => (n) using prove!(model(n) === unfold!(model(n))); keep(n) }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -8431,7 +8442,7 @@ fn typed_calls_inside_branches_keep_guarantees_until_the_branch_ends() {
 
 #[test]
 fn a_boolean_call_result_keeps_its_capture_across_a_branch_and_overwrite() {
-    let source = "logic fn same(a: bool, b: bool) -> Prop { a === b }\nfn keep(b: bool) -> (r: bool) gives(@(same(r,b))) { rewrite same(b,b) => (b === b) using unfold!(same(b,b)); b }\nfn choose(b: bool) -> (r: bool) gives(@(same(r,b))) { let mut test = keep(b); let old = test; if test { test = false; } else { test = true; } old }";
+    let source = "logic fn same(a: bool, b: bool) -> Prop { a === b }\nfn keep(b: bool) -> (r: bool) gives(@(same(r,b))) { rewrite same(b,b) => (b === b) using prove!(same(b,b) === unfold!(same(b,b))); b }\nfn choose(b: bool) -> (r: bool) gives(@(same(r,b))) { let mut test = keep(b); let old = test; if test { test = false; } else { test = true; } old }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -8601,7 +8612,7 @@ fn defaults_reuse_their_checked_proof_across_file_opacity() {
     let source = "// file: library/definitions.prvb
 logic fn id(n: Nat) -> Nat { n }
 logic fn refl(n: Nat) -> @(n === n) { _ }
-pub trait Truth { logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) using unfold!(id(n)); refl(id(n)) } }
+pub trait Truth { logic fn law(n: Nat) -> @(n === n) { rewrite id(n) => (n) using prove!(id(n) === unfold!(id(n))); refl(id(n)) } }
 // file: library/client.prvb
 struct S {}
 impl Truth for S {}
@@ -8729,7 +8740,7 @@ fn explicit_optional_discard_allows_evidence_for_linear_types_without_a_value() 
 
 #[test]
 fn generic_runtime_contracts_use_abstract_models() {
-    let source = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b } fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) using unfold!(same<ModelOf<T>>(x,x)); x } fn main() -> u32 { identity<u32>(42) }";
+    let source = "use std::logical::ModelOf; logic fn same<A: Logical + Copy>(a: A, b: A) -> Prop { a === b } fn identity<T: ?Discard>(x: T) -> (r: T) gives(@(same<ModelOf<T>>(r, x))) { rewrite same<ModelOf<T>>(x,x) => (x === x) using prove!(same<ModelOf<T>>(x,x) === unfold!(same<ModelOf<T>>(x,x))); x } fn main() -> u32 { identity<u32>(42) }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -8946,8 +8957,8 @@ fn source_runtime_member_contracts_use_the_declared_predicate() {
     for source in [
         source.to_owned(),
         source.replace(
-            "fn identity(x: u32) -> (r: u32) gives(@(same<Nat>(x,r))) { rewrite same<Nat>(x,x) => (x === x) using unfold!(same<Nat>(x,x)); x }",
-            "fn identity(renamed: u32) -> (r: u32) gives(@(same<Nat>(renamed,r))) { rewrite same<Nat>(renamed,renamed) => (renamed === renamed) using unfold!(same<Nat>(renamed,renamed)); renamed }",
+            "fn identity(x: u32) -> (r: u32) gives(@(same<Nat>(x,r))) { rewrite same<Nat>(x,x) => (x === x) using prove!(same<Nat>(x,x) === unfold!(same<Nat>(x,x))); x }",
+            "fn identity(renamed: u32) -> (r: u32) gives(@(same<Nat>(renamed,r))) { rewrite same<Nat>(renamed,renamed) => (renamed === renamed) using prove!(same<Nat>(renamed,renamed) === unfold!(same<Nat>(renamed,renamed))); renamed }",
         ),
     ] {
         let (core, diagnostics) = elaborate(&source);
@@ -9026,11 +9037,11 @@ fn source_member_guarantees_require_structure_not_equivalence() {
         let source = format!(
             "{}\nlogic fn other<A: Logical + Copy>(a: A,b: A) -> Prop {{ a === b }}",
             source.replace("same<Nat>(x,r)", guarantee).replace(
-                "rewrite same<Nat>(x,x) => (x === x) using unfold!(same<Nat>(x,x));",
+                "rewrite same<Nat>(x,x) => (x === x) using prove!(same<Nat>(x,x) === unfold!(same<Nat>(x,x)));",
                 if guarantee.starts_with("other") {
-                    "rewrite other<Nat>(x,x) => (x === x) using unfold!(other<Nat>(x,x));"
+                    "rewrite other<Nat>(x,x) => (x === x) using prove!(other<Nat>(x,x) === unfold!(other<Nat>(x,x)));"
                 } else {
-                    "rewrite same<Nat>(x,x) => (x === x) using unfold!(same<Nat>(x,x));"
+                    "rewrite same<Nat>(x,x) => (x === x) using prove!(same<Nat>(x,x) === unfold!(same<Nat>(x,x)));"
                 }
             )
         );
@@ -9048,10 +9059,10 @@ fn a_source_typed_trait_default_proves_the_declared_predicate() {
     let source = source
         .replace(
             "gives(@(same<ModelOf<Self>>(x,r)));",
-            "gives(@(same<ModelOf<Self>>(x,r))) { rewrite same<ModelOf<Self>>(x,x) => (x === x) using unfold!(same<ModelOf<Self>>(x,x)); x }",
+            "gives(@(same<ModelOf<Self>>(x,r))) { rewrite same<ModelOf<Self>>(x,x) => (x === x) using prove!(same<ModelOf<Self>>(x,x) === unfold!(same<ModelOf<Self>>(x,x))); x }",
         )
         .replace(
-            "fn identity(x: u32) -> (r: u32) gives(@(same<Nat>(x,r))) { rewrite same<Nat>(x,x) => (x === x) using unfold!(same<Nat>(x,x)); x }",
+            "fn identity(x: u32) -> (r: u32) gives(@(same<Nat>(x,r))) { rewrite same<Nat>(x,x) => (x === x) using prove!(same<Nat>(x,x) === unfold!(same<Nat>(x,x))); x }",
             "",
         );
     let (core, diagnostics) = elaborate(&source);
@@ -9104,7 +9115,7 @@ fn generic_max_uses_checked_comparison_and_reflexivity() {
         source.replace("if a { b } else { true }", "if a { true } else { b }"),
         source.replace("r === true ==> Self::le(a,b)", "r === true ==> Self::le(a,a)"),
         source.replace("logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a));", "")
-            .replace("    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a)) {\n        rewrite Self::le(a,a) => (a === true ==> a === true) using unfold!(Self::le(a,a));\n        _\n    }\n", ""),
+            .replace("    logic fn refl(a: ModelOf<Self>) -> @(Self::le(a,a)) {\n        rewrite Self::le(a,a) => (a === true ==> a === true) using prove!(Self::le(a,a) === unfold!(Self::le(a,a)));\n        _\n    }\n", ""),
     ] {
         assert_ne!(rejected, source);
         let (core, diagnostics) = elaborate(&rejected);
@@ -9269,11 +9280,11 @@ fn equation_values_do_not_assert_their_propositions_or_open_calls_implicitly() {
 #[test]
 fn an_equation_cannot_be_reused_for_a_different_rewrite_or_wrong_substitution() {
     for body in [
-        "rewrite next(n) => n + 2 using unfold!(next(n)); _",
-        "rewrite next(n) => n + 1 using unfold!(next(0)); _",
+        "rewrite next(n) => n + 2 using prove!(next(n) === unfold!(next(n))); _",
+        "rewrite next(n) => n + 1 using prove!(next(0) === unfold!(next(0))); _",
         "subst(prove!(next(n) === unfold!(next(n))), |value: Nat| value === 0, prove(n === n))",
         "trans(prove!(next(n) === unfold!(next(n))), prove!(next(n) === unfold!(next(n))))",
-        "rewrite n => n + 1 using unfold!(next(n)); _",
+        "rewrite n => n + 1 using prove!(next(n) === unfold!(next(n))); _",
     ] {
         let source = format!(
             "use std::logical::{{subst,trans}}; logic fn next(n: Nat) -> Nat {{ n + 1 }} logic fn bad(n: Nat) -> @(next(n) === n + 1) {{ {body} }}"
@@ -9301,7 +9312,7 @@ fn unfolding_uses_source_arity_when_the_result_is_a_function() {
 
 #[test]
 fn explicit_rewrites_compare_after_ordinary_evaluation() {
-    let source = "logic fn identity(n: Nat) -> Nat { n } logic fn law() -> @(identity(1) === 1) { rewrite identity(0 + 1) => 1 using unfold!(identity(0 + 1)); _ }";
+    let source = "logic fn identity(n: Nat) -> Nat { n } logic fn law() -> @(identity(1) === 1) { rewrite identity(0 + 1) => 1 using prove!(identity(0 + 1) === unfold!(identity(0 + 1))); _ }";
     let (core, diagnostics) = elaborate(source);
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&core.program).unwrap();
@@ -9328,7 +9339,7 @@ fn rewriting_retains_compact_names_through_repeated_helper_calls() {
             );
         }
         source += &format!(
-            "logic fn law(n: Nat) -> @(f{depth}(n) === f{}(n) + f{}(n)) {{ rewrite f{depth}(n) => f{}(n) + f{}(n) using unfold!(f{depth}(n)); _ }}",
+            "logic fn law(n: Nat) -> @(f{depth}(n) === f{}(n) + f{}(n)) {{ rewrite f{depth}(n) => f{}(n) + f{}(n) using prove!(f{depth}(n) === unfold!(f{depth}(n))); _ }}",
             depth - 1,
             depth - 1,
             depth - 1,
@@ -9455,8 +9466,8 @@ fn integer_max_uses_the_primitive_comparison_certificate() {
     proverb_core::check_program(&core.program).unwrap();
     for rejected in [
         source.replace(
-            "using unfold!(Self::below(b,a));\n        a <= b",
-            "using unfold!(Self::below(b,a));\n        b <= a",
+            "using prove!(Self::below(b,a) === unfold!(Self::below(b,a)));\n        a <= b",
+            "using prove!(Self::below(b,a) === unfold!(Self::below(b,a)));\n        b <= a",
         ),
         source.replace(" { b } else { a }", " { a } else { b }"),
     ] {
@@ -9774,7 +9785,7 @@ fn repeated_and_nested_joins_keep_one_source_context_per_arm() {
 
 #[test]
 fn repeated_joins_do_not_reveal_private_guarantees_or_retarget_proofs() {
-    let prelude = "logic fn known(n:Nat)->Prop{n===n} fn learn(n:u32) gives(@(known(n))) {rewrite known(n)=>(n===n) using unfold!(known(n));}";
+    let prelude = "logic fn known(n:Nat)->Prop{n===n} fn learn(n:u32) gives(@(known(n))) {rewrite known(n)=>(n===n) using prove!(known(n) === unfold!(known(n)));}";
     for body in [
         "let x = if a { 7u32 } else { 9u32 }; if b { learn(x); } else { learn(x); } prove(known(x)); x",
         "let mut x = if a { 7u32 } else { 9u32 }; let old = x; let h: @(old === x) = _; if b { x = 13; } else { x = 17; } prove(old === x) by h; x",
@@ -10176,7 +10187,7 @@ fn compound_historical_captures_reach_checked_source_and_keep_known_conjuncts() 
 #[test]
 fn conditional_proof_values_check_every_arm_and_export_only_the_result() {
     let prelude = format!(
-        "{RUNTIME_POST} fn learn(n:u32)->u32 gives(@(model(n) === n)) {{ rewrite model(n) => n using unfold!(model(n)); n }}"
+        "{RUNTIME_POST} fn learn(n:u32)->u32 gives(@(model(n) === n)) {{ rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); n }}"
     );
     for body in [
         "let h = if { b } { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
@@ -10189,7 +10200,7 @@ fn conditional_proof_values_check_every_arm_and_export_only_the_result() {
         "let h: @(model(n) === n) = if b { let y=learn(n); _ } else { let y=learn(n); _ }; prove(model(n) === n) by h; n",
         "let h = { let ignored=keep(n); if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) } }; prove(model(n) === n) by h; n",
         "let mut old=n; let h=if b { let y=learn(old); prove(model(old) === old) } else { let y=learn(old); prove(model(old) === old) }; old=9; prove(model(n) === n) by h; n",
-        "let mut h: @(model(n) === n) = { rewrite model(n) => n using unfold!(model(n)); _ }; h = if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
+        "let mut h: @(model(n) === n) = { rewrite model(n) => n using prove!(model(n) === unfold!(model(n))); _ }; h = if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; prove(model(n) === n) by h; n",
         "if b { let y=learn(n); prove(model(n) === n) } else { let y=learn(n); prove(model(n) === n) }; n",
         // Also retain the explicit unreachable-tail case; bare diverging initializers have their own fixture.
         "let h: @(model(n) === n) = if b { return n; } else { return n; }; n",
@@ -10363,7 +10374,7 @@ fn implicit_call_proofs_follow_source_scope() {
     let library = r#"
         logic fn P()->Prop { 0 === 0 }
         fn learn()->u32 gives(@(P())) {
-            rewrite P() => 0 === 0 using unfold!(P());
+            rewrite P() => 0 === 0 using prove!(P() === unfold!(P()));
             7
         }
         fn need()->u32 needs(@(P())) { prove(P()); 7 }
@@ -10893,7 +10904,7 @@ fn private_call_witnesses_do_not_discharge_other_goals() {
     let declarations = r#"
         logic fn known(n: Nat) -> Prop { n === n }
         logic fn certificate(n: Nat) -> @(known(n)) {
-            rewrite known(n) => (n === n) using unfold!(known(n)); _
+            rewrite known(n) => (n === n) using prove!(known(n) === unfold!(known(n))); _
         }
         fn consume(p: @(known(42)), n: u32) -> u32 { n }
         fn id(n: u32) -> u32 { n }
@@ -11043,7 +11054,7 @@ fn a_nested_value_binding_checks_the_actual_payload_and_guarded_copy_evidence() 
 fn a_single_expression_arm_does_not_export_its_anonymous_call_facts() {
     let source = r#"
         logic fn P() -> Prop { 0 === 0 }
-        fn learn() -> () gives(@(P())) { rewrite P() => 0 === 0 using unfold!(P()); () }
+        fn learn() -> () gives(@(P())) { rewrite P() => 0 === 0 using prove!(P() === unfold!(P())); () }
         fn check(mut n: u32) -> u32 { match &mut n { slot => learn() }; prove(P()); 42 }
     "#;
     for program in [source.to_owned(), source.replace("match &mut n", "match n")] {
@@ -11474,7 +11485,10 @@ fn explicit_computation_uses_conversion_and_the_opened_definitions_only() {
     assert!(diagnostics.is_empty(), "{diagnostics}");
     proverb_core::check_program(&elab.program).unwrap();
     for invalid in [
-        source.replace("rewrite identity(n) => n using unfold!(identity(n));", ""),
+        source.replace(
+            "rewrite identity(n) => n using prove!(identity(n) === unfold!(identity(n)));",
+            "",
+        ),
         source.replace("by (compute)", "by compute"),
         source.replace("2 + 5 === 7", "2 + 5 === 8"),
     ] {

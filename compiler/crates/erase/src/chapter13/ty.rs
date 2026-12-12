@@ -171,7 +171,7 @@ impl Cx<'_> {
     /// `t` with the type parameters of `s` replaced and every associated type
     /// of a concrete receiver normalized; still a core type.
     pub(crate) fn close(&self, t: &Ty, s: &Subst) -> Ty {
-        self.norm(&t.subst(s, &[]))
+        self.norm(&t.subst_types(s))
     }
 
     /// The implementation-given type for each associated type of a concrete
@@ -217,7 +217,7 @@ impl Cx<'_> {
                 let ts = all(args);
                 let given = ts.split_first().and_then(|(recv, rest)| {
                     let (i, s) = self.impl_at(recv, r#trait, rest)?;
-                    c::kernel::lookup(&i.assoc_tys, name.as_str()).map(|u| u.subst(&s, &[]))
+                    c::kernel::lookup(&i.assoc_tys, name.as_str()).map(|u| u.subst_types(&s))
                 });
                 match given {
                     Some(u) => self.norm(&u),
@@ -246,7 +246,7 @@ impl Cx<'_> {
             program: self.p,
             scope: &[],
         }
-        .impl_at(recv, i, args)
+        .impl_at_types(recv, i, args)
     }
 
     /// Core's classes over the program's declarations, at closed types.

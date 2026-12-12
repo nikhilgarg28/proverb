@@ -448,6 +448,101 @@ def Content.hasAnyOpen (c : Content Tm LT) : Bool :=
   | _ => false
 termination_by sizeOf c
 
+/-- Two contents have one shape: the same fields opened, with the same
+obligation, moved-out in the same places and whole in the same
+places, whatever the whole contents are (`core.check.join`). -/
+def Content.sameShape (c d : Content Tm LT) : Bool :=
+  match c, d with
+  | .moved, .moved => true
+  | .whole _, .whole _ => true
+  | .opened fs ob, .opened gs ob' =>
+    ob == ob' && fs.length == gs.length &&
+      (fs.attach.zip gs).all fun eg =>
+        have : sizeOf eg.1.1.2.2 < 1 + sizeOf fs + 1 := by
+          have h := List.sizeOf_lt_of_mem eg.1.2
+          have h2 : sizeOf eg.1.1.2.2 < sizeOf eg.1.1 := by
+            rcases eg with ⟨⟨⟨a, b, c⟩, _⟩, _⟩
+            simp
+            omega
+          omega
+        eg.1.1.1 == eg.2.1 && eg.1.1.2.2.sameShape eg.2.2.2
+  | _, _ => false
+termination_by sizeOf c
+
+/-- A partly moved content: opened, with every component moved-out, whole
+or again partly moved, and at least one moved-out (`core.check.join`). -/
+def Content.partlyMoved (c : Content Tm LT) : Bool :=
+  match c with
+  | .opened fs _ => fs.attach.all (fun e =>
+        have : sizeOf e.1.2.2 < 1 + sizeOf fs + 1 := by
+          have h := List.sizeOf_lt_of_mem e.2
+          have h2 : sizeOf e.1.2.2 < sizeOf e.1 := by
+            rcases e with ⟨⟨a, b, c⟩, _⟩
+            simp
+            omega
+          omega
+        match e.1.2.2 with
+        | .moved => true
+        | .whole _ => true
+        | .opened .. => e.1.2.2.partlyMoved
+        | .anyOpen .. => false) &&
+      fs.any fun e => match e.2.2 with | .moved => true | .opened .. => true | _ => false
+  | _ => false
+termination_by sizeOf c
+
+/-- The whole components of a content, each with its type, the content of
+a place of type `T` (`core.check.join`). -/
+def Content.wholeLeaves (T : CTy Tm LT) (c : Content Tm LT) : List (Tm × CTy Tm LT) :=
+  match c with
+  | .whole t => [(t, T)]
+  | .opened fs _ => fs.attach.flatMap fun (e : {x // x ∈ fs}) =>
+      have : sizeOf e.1.2.2 < 1 + sizeOf fs + 1 := by
+        have h := List.sizeOf_lt_of_mem e.2
+        have h2 : sizeOf e.1.2.2 < sizeOf e.1 := by
+          rcases e with ⟨⟨a, b, c⟩, _⟩
+          simp
+          omega
+        omega
+      e.1.2.2.wholeLeaves e.1.2.1
+  | _ => []
+termination_by sizeOf c
+
+/-- The content with each whole component replaced by `name p`, where `p`
+is the component's path of field names from the place (`core.check.join`). -/
+def Content.renameLeaves (name : List String → Tm) (path : List String) (c : Content Tm LT) :
+    Content Tm LT :=
+  match c with
+  | .whole _ => .whole (name path.reverse)
+  | .opened fs ob => .opened (fs.attach.map fun (e : {x // x ∈ fs}) =>
+      have : sizeOf e.1.2.2 < 1 + sizeOf fs + 1 := by
+        have h := List.sizeOf_lt_of_mem e.2
+        have h2 : sizeOf e.1.2.2 < sizeOf e.1 := by
+          rcases e with ⟨⟨a, b, c⟩, _⟩
+          simp
+          omega
+        omega
+      (e.1.1, e.1.2.1, e.1.2.2.renameLeaves name (e.1.1 :: path))) ob
+  | c => c
+termination_by sizeOf c
+
+/-- The whole components of a content, each with its path of field names
+from the place, in the order of `wholeLeaves` (`core.check.join`). -/
+def Content.wholePaths (T : CTy Tm LT) (path : List String) (c : Content Tm LT) :
+    List (List String × CTy Tm LT) :=
+  match c with
+  | .whole _ => [(path.reverse, T)]
+  | .opened fs _ => fs.attach.flatMap fun (e : {x // x ∈ fs}) =>
+      have : sizeOf e.1.2.2 < 1 + sizeOf fs + 1 := by
+        have h := List.sizeOf_lt_of_mem e.2
+        have h2 : sizeOf e.1.2.2 < sizeOf e.1 := by
+          rcases e with ⟨⟨a, b, c⟩, _⟩
+          simp
+          omega
+        omega
+      e.1.2.2.wholePaths e.1.2.1 (e.1.1 :: path)
+  | _ => []
+termination_by sizeOf c
+
 /-- How a name of `G` is held: an owned local; a parameter held by `&` or
 `&mut` or a name bound by a hold, which is `lent(M)` of
 `core.ctx.content`; or the name of a tuple of places an accessor yields,
@@ -530,6 +625,10 @@ structure JoinSig (Tm LT : Type) where
   /-- Unavailable locals that every jump has moved-out, which need not be
   plain (`values.open.join`). -/
   moved : List String := []
+  /-- Locals that every jump leaves partly moved in one shape, each with
+  that shape, whole components at the join's fresh variables
+  (`core.check.join`, `values.open.join`). -/
+  shaped : List (String × Content Tm LT) := []
 
 /-- `J`. A loop contributes its head under its name and its exit under the
 name with `.exit` appended. -/

@@ -1,0 +1,15 @@
+{
+  "question": "Is a user holder that stores its parameter inline rejected as a body?",
+  "spec": [
+    "gen.any.layout"
+  ],
+  "rfc": "0053",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nstruct Inline<T> { x: T, tag: u32 }\n\nfn g(d: Any<|S: Show| -> Inline<S>>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Inline` holds `S` inline"
+  }
+}

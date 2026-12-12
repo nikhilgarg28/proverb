@@ -1313,6 +1313,42 @@ def anyLT (image : Ty → KTm) : Ty → Option KTy
       (.ofList (tys.map image ++ tms)))
   | _ => none
 
+/-! ## Array and slice contents (RFC 0031) -/
+
+/-- `List E`, the prelude's list (`Lists.listInductive`), the logical
+twin of array and slice contents. -/
+def listTy (E : KTm) : KTm := .app (c "List") E
+
+/-- `List.length E l`. -/
+def listLen (E l : KTm) : KTm := apps (c "List.length") [E, l]
+
+/-- An array's length as a term. -/
+def lenTm : Len → KTm
+  | .lit n => .nat n
+  | .param x => .var x
+
+/-- What an array's snapshot proves of its list: `fun l => len E l = n`. -/
+def arrayRange (E n : KTm) : KTm :=
+  .lam (listTy E) (apps (c "Eq" [1]) [c "Nat", listLen E (.bound 0), n])
+
+/-- The snapshot type of an array of `n` elements of snapshot type `E`: its
+list with the proof of its length, as an integer's snapshot is its value
+with the proof of its range. -/
+def arrayTy (E n : KTm) : KTm :=
+  apps (c "PSigma" [1, 0]) [listTy E, arrayRange E n]
+
+/-- The list of an array's snapshot `x`. -/
+def arrayList (E n x : KTm) : KTm :=
+  apps (c "PSigma.fst" [1, 0]) [listTy E, arrayRange E n, x]
+
+/-- `f` applied to each element of `l : List E`, a `List M`, by the list's
+recursor. `E`, `M` and `f` are closed under the binders it adds. -/
+def listMap (E M f l : KTm) : KTm :=
+  apps (c "List.rec" [1])
+    [E, .lam (listTy E) (listTy M), .app (c "List.Nil") M,
+     .lam E (.lam (listTy E) (.lam (listTy M) (apps (c "List.Cons") [M, .app f (.bound 2), .bound 0]))),
+     l]
+
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
@@ -1345,6 +1381,14 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
       if implementsTy P (.param a) I args then some (.scalar (.var (assocName a I N))) else none
     | .assoc .. => none
     | T => shapeOfTy P fuel T
+  -- RFC 0031: a slice's contents are a list of its elements' snapshots, an
+  -- array's that list with the proof of its length
+  | fuel + 1, .slice T => do
+    let s ← shapeOfTy P fuel T
+    some (.scalar (listTy (Shape.asType (some s))))
+  | fuel + 1, .array T n => do
+    let s ← shapeOfTy P fuel T
+    some (.scalar (arrayTy (Shape.asType (some s)) (lenTm n)))
   -- `core.any.held`: a logical trait value is seen as a permission is.
   | _, .any _ _ (.logical _) => some (.scalar unitTy)
   -- `core.any.kernel`: the opaque constant of the skeleton, applied to the
@@ -1381,6 +1425,19 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
       if implementsTy P (.param a) I args then some (.var (modelName (assocName a I N))) else none
     | .assoc .. => none
     | T => modelOfTy P fuel T
+  -- a tuple's is the tuple of its components' models, each a component's
+  -- snapshot type where it has no model of its own; none where no
+  -- component has one, the tuple then being seen by its snapshot type
+  | fuel + 1, .tuple Us => do
+    let ms := Us.map (modelOfTy P fuel)
+    if ms.all Option.isNone then none
+    else some (.shapeTy (positional "()"
+      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (image P U)))))
+  -- an array's or a slice's is the list of its elements' models
+  -- (`types.logical.model.structural`)
+  | fuel + 1, .array T _ | fuel + 1, .slice T => do
+    let M ← (modelOfTy P fuel T) <|> ((shapeOfTy P fuel T).map fun s => Shape.asType (some s))
+    some (listTy M)
   | _, _ => none
 
 /-- The model type of a type argument, as a term; a type whose
@@ -1392,10 +1449,19 @@ def modelImage (P : Program) (T : Ty) : KTm :=
 /-- The function from a type argument's snapshots to its models, as a
 term: a type variable's is its model function variable, a type with a
 model `fun x => model x : M`, and any other the identity. -/
-def modelFn (P : Program) (T : Ty) : KTm :=
+def modelFnF (P : Program) : Nat → Ty → KTm
+  | k, T =>
+  -- an array's or a slice's: its list, each element mapped to its model,
+  -- or the list itself where an element is its own model (RFC 0031)
+  let seq (U : Ty) (xs : KTm) : KTm :=
+    match k, modelOfTy P fuel U with
+    | k + 1, some M => .lam (image P T) (listMap (image P U) M (modelFnF P k U) xs)
+    | _, _ => .lam (image P T) xs
   match normTy P T with
   | .param a => .var (modelFnName a)
   | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
+  | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
+  | .slice U => seq U (.bound 0)
   | _ =>
     -- the binder's domain is the snapshot type as a shape, so that the
     -- model reads it (`KTm.shape?`)
@@ -1405,6 +1471,8 @@ def modelFn (P : Program) (T : Ty) : KTm :=
     match modelOfTy P fuel T with
     | some R => .lam dom (.model (.bound 0) R)
     | none => .lam dom (.bound 0)
+
+def modelFn (P : Program) (T : Ty) : KTm := modelFnF P fuel T
 
 /-- A type variable's snapshot type, model type and model function, each a
 type in `Type` but the function. -/
@@ -1556,6 +1624,18 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
     let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
     let arms ← arms.toList.mapM (lower inds L names bound)
     EnumModel.cases payloads (← lower inds L names bound R) arms (← lower inds L names bound t)
+  -- a tuple's model (`modelOfTy`): the tuple of its components' models,
+  -- a component whose model type is its snapshot type kept as it is
+  | .model t (.shapeTy s@(.record "()" fs)) => do
+    let .record _ sfs ← shapeOf L bound t | throw "the model of a tuple of a value that is not a tuple"
+    unless sfs.toList.length == fs.toList.length do throw "the model of a tuple with another number of components"
+    let mut values := []
+    for (f, r) in fs.toList.zip sfs.toList do
+      let .scalar R := f.2 | throw "a tuple model component that is not a type"
+      let field := KTm.field t f.1
+      values := values ++ [if (← lowerShape inds L names bound r.2) == (← lower inds L names bound R)
+        then field else .model field R]
+    lower inds L names bound (.record s (.ofList values))
   | .model t R => do
     let x ← lowered inds L names bound (← shapeOf L bound t)
     EnumModel.modelTerm inds x (← lower inds L names bound t) (← lower inds L names bound R)
@@ -1886,7 +1966,9 @@ def isPlain (P : Program) (t : Ty) : Bool := isPlainF P 64 t
 
 /-- A value of the type may be discarded (`types.class.discard`): nothing
 in it is declared `!Discard`, is a linear permission, or is a type
-parameter marked `?Discard`. -/
+parameter marked `?Discard`. A type with a `Drop` implementation is
+`Discard` whatever its fields are (`values.drop.discharges`): its `drop`
+consumes them. -/
 def isDiscardF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
   | n + 1, t =>
@@ -1903,10 +1985,10 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
         let σ := (d.typeParams.map (·.name)).zip args
-        !d.linear && d.fields.all fun f => isDiscardF P n (f.2.subst σ id id)
+        !d.linear && (d.drop.isSome || d.fields.all fun f => isDiscardF P n (f.2.subst σ id id))
       | none, some d =>
         let σ := (d.typeParams.map (·.name)).zip args
-        d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
+        d.drop.isSome || d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
       | none, none => false
     | _ => true
 
@@ -2449,7 +2531,7 @@ partial def anyNodes : Ty → List Ty
 
 def targetTys (f : Target KTm KTy) : List Ty :=
   f.types ++ match f.callee with
-    | .member _ args .. => args
+    | .member _ args _ _ => args
     | .fn _ => []
 
 def rvalTys : RVal KTm KTy → List Ty
