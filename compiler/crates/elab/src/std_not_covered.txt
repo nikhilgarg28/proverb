@@ -1,7 +1,6 @@
 impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::get`, which is not covered
 impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::deref`, which is not covered
 impl std::lifetime::RefMut	uses: it uses `std::lifetime::RefMut::deref_mut`, which is not covered
-impl std::lifetime::State	uses: it uses `std::lifetime::State::end_frame`, which is not covered
 impl std::ops::impl#ab6868c8	uses: it uses `std::ops::impl#ab6868c8::fail`, which is not covered
 impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
 impl std::option::impl#c52c4bda	uses: it uses `std::option::impl#c52c4bda::cmp`, which is not covered
@@ -15,9 +14,7 @@ fn std::lifetime::end_shared	elaboration: a logical value of this type is not su
 fn std::lifetime::RefMut::deref_mut	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::begin_mutable	elaboration: a function with logical results is not supported yet
 fn std::lifetime::end_mutable	elaboration: a logical value of this type is not supported yet
-fn std::lifetime::State::end_frame	typed trees: a type this stage does not check yet
 fn std::lifetime::new_live	typed trees: a call this stage did not resolve to a function
-fn std::lifetime::end_live	uses: it uses `std::lifetime::State::end_frame`, which is not covered
 fn std::lifetime::certify_death	elaboration: a declared proposition is not supported yet
 fn std::lifetime::end_with_proof	elaboration: a declared proposition is not supported yet
 fn std::ops::impl#ab6868c8::weaken	uses: it uses `std::ops::impl#ab6868c8`, which is not covered

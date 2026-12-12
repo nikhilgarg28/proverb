@@ -67,6 +67,8 @@ std/lifetime/lifetime.prvb:
   429:13 arm: @(..)
   435:21 impossible: @(..)
   440:39 f: State
+  442:10 f: State
+  442:13 live: @(..)
   452:19 a: State
   452:28 b: State
   464:20 a: State
