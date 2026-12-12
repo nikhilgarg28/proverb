@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** acceptance of RFC 0065; the repository check of the std build branch
-- **Rules:** `core.check.bound`, `types.logical.snapshot`, `types.logical.model.structural`, `logic.hole.fact.length`
+- **Rules:** `core.check.bound`, `core.check.reserved`, `types.logical.snapshot`, `types.logical.model.structural`, `logic.hole`, `logic.hole.length`, `logic.index.list`
 
 ## Scope
 
@@ -20,6 +20,8 @@ slices have, and who knows an array's length.
 | T3 | Who knows that `[T; N]` has `N` elements? | (a) proof search, as a built-in fact; (b) elaboration's hole step; (c) a `std` lemma offered to search | (a), decided |
 | T4 | Do `Nat`, `Int` and `bool` get readable `std` declarations bound the same way? | (a) yes, later; (b) no | (a), open, blocks nothing |
 | T5 | Are some prelude types reserved, so that no program builds or takes apart their values (`Asset`)? | (a) yes, Core refuses their constructors and recursor; (b) no, elaboration keeps them private | (a) |
+| T6 | Is an array's length also a fact for `linear`, so `h: @(i < len(b))` proves `i < 4`? | (a) yes, a later search step; (b) no, the goal rewrite only | (a), blocks nothing |
+| T7 | Do contiguous cells (`Range.values`, `mem.lend.slice`) use `List` instead of `Seq`? | (a) yes, in RFC 0061; (b) keep `Seq` there and add a bridge | (a), blocks lending slices of ranges (not built) |
 
 ## Log
 
@@ -43,3 +45,20 @@ deed rules).
 
 T5 was built with its recommendation, for `Asset`. It awaits the owner's
 confirmation at acceptance.
+
+### 2026-12-12, review
+
+A fresh review found 2 high and 6 medium problems. Fixes:
+
+- The new rules moved to the proposed chapter 65, and the RFC says they
+  were built before it.
+- Reserved types have their own rule, `core.check.reserved`.
+- The length step is a goal rewrite before `logic.hole`'s three, and it
+  amends that rule. Facts are read as written (T6).
+- "Same" is defined.
+- Logical indexing has its own rule, `logic.index.list`, with the language
+  item `list.get`.
+- False claims about the type checker and the language items were
+  corrected.
+- The trust argument for the length proof is stated.
+- `Seq` and `List` both describing cells is now question T7.
