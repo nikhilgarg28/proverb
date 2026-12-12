@@ -1,0 +1,8 @@
+//~ question: May a program name a reserved prelude type such as `Asset`, without building one?
+//~ spec: core.check.reserved
+//~ rfc: 0065
+
+use std::perm::Asset;
+use std::perm::Charter;
+
+logic fn same<C: Charter>(a: Asset<C>, b: Asset<C>) -> Prop { a === b }

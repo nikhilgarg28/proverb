@@ -268,7 +268,9 @@ r[logic.hole]
 `_` in a position that expects a proof asks the checker to find one. It
 tries exactly three things, in order, and nothing else: a fact already known
 at that point, up to evaluation; the procedure `compute`; the procedure
-`linear`.
+`linear`. Before them, the goal's array lengths are replaced by the arrays' types'
+lengths ([logic.hole.length](65-proposed-logical-twins.md), RFC 0065,
+proposed).
 
 r[logic.hole.fact]
 A fact is known when it follows from the facts in scope by their logical
