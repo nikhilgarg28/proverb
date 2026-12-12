@@ -1,0 +1,12 @@
+{
+  "question": "May a let in a loop hide a value under a Some type, and use it through the bound?",
+  "spec": [
+    "gen.some.let",
+    "gen.some.hide"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn total(k: u32) -> u32 {\n    let mut sum = 0;\n    for i in 0..k {\n        let s: Some<|S: Show| -> S> = Num { n: 1 };\n        sum = s.show();\n    }\n    sum\n}\n"
+  }
+}

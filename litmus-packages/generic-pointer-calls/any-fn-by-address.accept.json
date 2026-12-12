@@ -1,0 +1,15 @@
+{
+  "question": "May a trait value's body hold a pointer that takes the hidden type by `&`, and call it in a destructure?",
+  "spec": [
+    "gen.any.fn-type",
+    "fn.pointer.generic"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nuse std::mem::Ptr;\n\nstruct Visit<T> { at: Ptr<T>, f: fn(&T) -> u32 }\n\ntype Visitor = Any<|S: Show| -> Visit<S>>;\n\nfn fields(v: &Visitor) -> u32 {\n    match &v {\n        Any::<S>(w) => 0,\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0057 syntax (`Any<|S: B| -> Body>`, `Any(e)`, `Any::<S>(b)`) and `Closed` are not on this branch; this is paper source."
+  }
+}

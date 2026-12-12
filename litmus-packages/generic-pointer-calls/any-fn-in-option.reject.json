@@ -1,0 +1,15 @@
+{
+  "question": "May a trait value's body be an optional function pointer that returns the hidden type?",
+  "spec": [
+    "gen.any.fn-type"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\ntype Maybe = Any<|S: Show| -> Option<fn() -> S>>;\n\nfn none(m: Maybe) -> u32 {\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "holds `S` where a call passes it by value"
+  }
+}

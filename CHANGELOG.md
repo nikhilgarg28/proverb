@@ -3,6 +3,34 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-12
+
+### `Some`, the static trait value type (RFC 0066)
+
+- `gen.some.*` (new, chapter 23): `Some<|S: B| -> Body>` hides a type
+  where a function's parameter, result or `let` type says so. A result
+  hides one type per function and generic arguments; a parameter is an
+  anonymous type parameter; a `let` has its own opaque type. Hiding is
+  implicit, there is no constructor, and a `Some` has no run-time
+  representation. A compile-time-only function hides a type per call,
+  and in it the opaque type of a `let` or call does not leave its block.
+  The type checker enforces opacity; the core sees hidden types.
+- `syntax.any.type` and `mod.prelude` (revised): `Some` is declared in
+  `std::any`, is in the prelude, and takes the binder form.
+- The owner accepted the RFC on PR #196.
+
+### Calls through function pointers at generic types (RFC 0062)
+
+- `fn.pointer.generic` (new): a call through a function pointer whose
+  by-value parameters or result hold a type or const parameter inline needs
+  that parameter `Closed`, so the calling convention is known where the call
+  is compiled. `&` and `&mut` parameters are passed by address and add
+  nothing. Before: development builds refused such calls in shared bodies
+  and release builds accepted them.
+- `gen.any.fn-type` (new): a trait value body holds no bound type name at a
+  call boundary, since a destructure is compiled once.
+- The owner accepted the RFC on PR #189.
+
 ## 2026-12-10
 
 ### How trait values are written ([RFC 0057](design/rfcs/0057-trait-value-syntax.md))

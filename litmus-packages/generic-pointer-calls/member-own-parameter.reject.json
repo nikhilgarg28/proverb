@@ -1,0 +1,15 @@
+{
+  "question": "May a trait member call a pointer that returns the member's own type parameter?",
+  "spec": [
+    "fn.pointer.generic"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Run {\n    fn with<X>(f: fn() -> X) -> X;\n}\n\nstruct Unit {}\n\nimpl Run for Unit {\n    fn with<X>(f: fn() -> X) -> X {\n        f()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the layout of `X` decides how this call passes values"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Is a Some type Copy because the type it hides is?",
+  "spec": [
+    "gen.some.type",
+    "gen.some.opaque"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nimpl Show for u32 { fn show(&self) -> u32 { *self } }\n\nfn one() -> Some<|S: Show| -> S> {\n    1\n}\n\nfn twice() -> u32 {\n    let a = one();\n    let b = a;\n    a.show() + b.show()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`a` was moved"
+  }
+}

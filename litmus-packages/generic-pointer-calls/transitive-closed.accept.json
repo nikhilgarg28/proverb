@@ -1,0 +1,11 @@
+{
+  "question": "May a generic function with a Closed parameter pass it on to another one that calls a pointer at it?",
+  "spec": [
+    "fn.pointer.generic"
+  ],
+  "rfc": "0062",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "struct Num { n: u32 }\n\nfn mk() -> Num { Num { n: 7 } }\n\nfn call<T: Closed>(f: fn() -> T) -> T {\n    f()\n}\n\nfn twice<T: Closed>(f: fn() -> T) -> (T, T) {\n    (call(f), call(f))\n}\n\nfn main() -> u32 {\n    let (a, b) = twice(mk);\n    a.n\n}\n"
+  }
+}

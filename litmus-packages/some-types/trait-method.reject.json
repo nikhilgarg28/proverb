@@ -1,0 +1,15 @@
+{
+  "question": "May a trait method's signature mention a Some type?",
+  "spec": [
+    "gen.some.position"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\ntrait Make { fn make() -> Some<|S: Show| -> S>; }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a trait method's signature may not mention `Some`"
+  }
+}
