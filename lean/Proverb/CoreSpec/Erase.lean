@@ -2069,6 +2069,17 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
       | throwE (unsupported "the length of a place that is not whole")
     let .int w _ _ := t | throwE (unsupported "a length that is not an integer")
     pure (some (.len path.ir w))
+  | .replace p o => do
+    -- `core.check.replace`: `o` first, then the old cells out and `o`'s in.
+    let v ← operand P o
+    match ← place P p with
+    | .whole path _ => do
+      let old ← liftM (temp (← liftE (rty P t)))
+      emit (.assign ⟨old, []⟩ (.use (.read path.ir)))
+      if let some v := v then emit (.assign path.ir (.use v))
+      pure (some (.use (.read ⟨old, []⟩)))
+    | .erased _ => pure none
+    | _ => throwE (unsupported "replacing a place that is not whole")
   | .anyMk .. => throwE (unsupported "a trait value")
 
 /-- Write operand `o` of type `t` at `off` bytes past the address in `l`. -/

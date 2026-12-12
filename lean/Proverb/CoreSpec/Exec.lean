@@ -1065,6 +1065,16 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm
     need T.unsized (err "core.check.len" "not a slice or text")
     need (canRead K S rp) (err "core.check.hold" "the place is held by &mut")
     pure (.int D.usize false true, K.len T t, S)
+  | .replace p o => do
+    let (U, t, S1) ← operand K D O S o
+    let (rp, T, c) ← place K D O S1 p
+    let .whole t0 := c | throw (err "core.check.replace" "the place is not whole")
+    need (!T.unsized) (err "core.check.replace" "the place is unsized")
+    need (!T.isLogical) (err "core.check.replace" "the place holds a permission or logical value")
+    need (canWrite K S1 rp) (err "core.check.hold" "the place replaced is held, or is not exclusive")
+    need (O.convTy S1.logic [] U T) (err "core.check.replace" "the value has another type")
+    let S2 ← writes K D O S1 rp (.whole t)
+    pure (T, t0, S2)
   | .anyMk T Cs ts o => do
     let .any binders ls body := T | throw (err "core.any.construct" "the type built is not a trait value type")
     need (O.anyType T) (err "core.any.type"
@@ -1718,6 +1728,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .variant _ _ os _ | .tuple os | .array _ os => noStatic (os.all (·.noStatic))
   | .repeated o _ => noStatic o.noStatic
   | .len p => noStatic p.noStatic
+  | .replace p o => noStatic (p.noStatic && o.noStatic)
   | .anyMk .. => throw (err "fn.erase.body" "a trait value is not built in an erased body yet")
 
 /-- `ErasedBody`. -/

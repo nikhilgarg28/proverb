@@ -1147,6 +1147,27 @@ impl Fx<'_, '_> {
                 };
                 Some(Value::Len(path.clone(), *width))
             }
+            // `core.check.replace`: `o` first, then the old cells out and
+            // `o`'s in.
+            c::RVal::Replace { p, o } => {
+                let o = self.operand(o)?;
+                match self.place(p)? {
+                    PlaceL::Whole(path, _) => {
+                        let rt = self.rty(t)?;
+                        let old = self.temp(rt);
+                        self.emit(Stmt::Assign(
+                            Place::local(old),
+                            Value::Use(Operand::Read(path.clone())),
+                        ));
+                        if let Some(o) = o {
+                            self.emit(Stmt::Assign(path.clone(), Value::Use(o)));
+                        }
+                        Some(Value::Use(Operand::Read(Place::local(old))))
+                    }
+                    PlaceL::Erased(_) => None,
+                    _ => return Err(unsupported("replacing a place that is not whole")),
+                }
+            }
         })
     }
 
