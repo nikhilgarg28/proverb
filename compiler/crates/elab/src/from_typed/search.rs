@@ -3325,8 +3325,6 @@ fn record_fields_of_equations(
     out
 }
 
-/// Any other goal from `False` by contradictory facts in scope
-
 /// `False` from a fact that is a closed comparison its decider refutes,
 /// or an implication from a fact in scope to one (the half of a `<==>`
 /// whose other side the facts decide): the decider's `refute` lemma at
@@ -3370,6 +3368,7 @@ fn refuted(
     None
 }
 
+/// Any other goal from `False` by contradictory facts in scope
 /// ([`contradiction`], [`constructors_differ`]): `False.elim`.
 fn ex_falso(
     k: &c::kernel::Kernel<'_>,

@@ -992,6 +992,19 @@ fn reach(
             let a = reached[done].clone();
             done += 1;
             let mut own = vec![];
+            // A subtraction is split later over its operands: their atoms
+            // are reached too, with their own facts.
+            if let Some(("Nat.sub", args)) = spine(&a) {
+                for x in args {
+                    let mut inner = vec![];
+                    atoms_of(x, &mut inner);
+                    for t in inner {
+                        if !reached.contains(&t) {
+                            reached.push(t);
+                        }
+                    }
+                }
+            }
             nat_facts(k, st, l, &a, &mut own);
             if let Some(("Lin.ipos" | "Lin.ineg", args)) = spine(&a)
                 && let [x] = args.as_slice()
@@ -1022,11 +1035,9 @@ fn nat_facts(
 ) {
     if let Some(("PSigma.fst", args)) = spine(a)
         && let [_, _, c::TmTree::Var { x }] = args.as_slice()
-        && matches!(
-            c::kernel::lookup(l, x.as_str()),
-            Some(c::LogicalTy::Defined { .. })
-        )
-        && let Some(value) = super::search::reduce_head(k, st, l, a)
+        && let Some(c::LogicalTy::Defined { value, .. }) = c::kernel::lookup(l, x.as_str())
+        && let Some(value) = snapshot_number(&c::tree::tree(st, *value))
+            .or_else(|| super::search::reduce_head(k, st, l, a))
     {
         eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
     }
@@ -1042,6 +1053,16 @@ fn nat_facts(
         );
         taken.push(Fact::Le(a.clone(), bound, snd));
     }
+    // A snapshot made of a value, `PSigma.fst (PSigma.mk x p)`, is `x`
+    // (a projection of a constructor: `Eq.refl`).
+    if numeral(a).is_none()
+        && let Some(("PSigma.fst", args)) = spine(a)
+        && let [_, _, pair] = args.as_slice()
+        && let Some(x) = snapshot_number(pair)
+    {
+        eq_facts(a.clone(), x, refl_nat(a.clone()), taken);
+    }
+    sequence_length_facts(a, taken);
     if let Some(("Int.toNat", args)) = spine(a)
         && let [d, h0] = args.as_slice()
         && let Some(("Int.subNatNat", ab)) = spine(d)
@@ -1054,6 +1075,61 @@ fn nat_facts(
             [(*m).clone(), (*s).clone(), (*h0).clone(), h],
         );
         eq_facts(sum, (*m).clone(), eq, taken);
+    }
+}
+
+/// The number of a snapshot written as a pair, `PSigma.mk _ _ n p`, as
+/// written: a defined variable's value (`core.ctx`) keeps its operation
+/// (`Nat.sub x 1`) rather than the kernel's normal form of it.
+fn snapshot_number(t: &c::TmTree) -> Option<c::TmTree> {
+    match spine(t) {
+        Some(("PSigma.mk", args)) if args.len() == 4 => Some(args[2].clone()),
+        _ => None,
+    }
+}
+
+/// A sequence snapshot's length, `len E (PSigma.fst (List E) R s)`: what
+/// `R` proves of it by `PSigma.snd`. A slice's `R` is
+/// `fun l => uW.fits (len E l)`, a range; an array's is
+/// `fun l => len E l = n`, its length.
+fn sequence_length_facts(a: &c::TmTree, out: &mut Vec<Fact>) {
+    let Some(("List.length", args)) = spine(a) else {
+        return;
+    };
+    let [_, s] = args.as_slice() else { return };
+    let Some(("PSigma.fst", fst)) = spine(s) else {
+        return;
+    };
+    let [ty, fam, r] = fst.as_slice() else { return };
+    let (c::TmTree::Lam { body, .. }, c::TmTree::App { f, .. }) = (fam, s) else {
+        return;
+    };
+    let Some(levels) = head_levels(f) else { return };
+    let of_bound = |t: &c::TmTree| {
+        matches!(spine(t), Some(("List.length", xs))
+            if matches!(xs.as_slice(), [_, c::TmTree::Bound { i: 0 }]))
+    };
+    let snd = || {
+        apps(
+            c::tree::c("PSigma.snd", &levels),
+            [(*ty).clone(), (*fam).clone(), (*r).clone()],
+        )
+    };
+    match body.as_ref() {
+        c::TmTree::App { f: fits, a: len } if of_bound(len) => {
+            if let Some(bound) = unsigned_range_bound(fits) {
+                out.push(Fact::Le(a.clone(), bound, snd()));
+            }
+        }
+        _ => {
+            if let Some(("Eq", eq)) = spine(body)
+                && let [_, len, n] = eq.as_slice()
+                && of_bound(len)
+                && super::holes::unshift(n, u32::MAX).is_some()
+            {
+                eq_facts(a.clone(), (*n).clone(), snd(), out);
+            }
+        }
     }
 }
 
