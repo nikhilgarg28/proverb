@@ -11,15 +11,17 @@
 //! The kernel checks both; no lemma is assumed.
 
 use proverb_core::chapter13 as c;
+use proverb_store::terms::Store;
 use proverb_core::chapter13::kernel as k;
+use proverb_core::chapter13::tree as t_;
 
 use super::holes::shift;
 use super::search::{abstract_term, transport};
 
-fn spine(t: &c::Tm) -> (&c::Tm, Vec<&c::Tm>) {
+fn spine(t: &c::TmTree) -> (&c::TmTree, Vec<&c::TmTree>) {
     let mut args = vec![];
     let mut f = t;
-    while let c::Tm::App { f: g, a } = f {
+    while let c::TmTree::App { f: g, a } = f {
         args.push(&**a);
         f = g;
     }
@@ -27,13 +29,13 @@ fn spine(t: &c::Tm) -> (&c::Tm, Vec<&c::Tm>) {
     (f, args)
 }
 
-fn is_const(t: &c::Tm, name: &str) -> bool {
-    matches!(t, c::Tm::Const { name: n, .. } if n == name)
+fn is_const(t: &c::TmTree, name: &str) -> bool {
+    matches!(t, c::TmTree::Const { name: n, .. } if n == name)
 }
 
-/// The list of an array's snapshot `x`, as `k::array_list` builds it: the
+/// The list of an array's snapshot `x`, as `t_::array_list` builds it: the
 /// element type, the length and `x`.
-fn array_list(t: &c::Tm) -> Option<(c::Tm, c::Tm, c::Tm)> {
+fn array_list(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree, c::TmTree)> {
     let (head, args) = spine(t);
     if !is_const(head, "PSigma.fst") {
         return None;
@@ -48,14 +50,14 @@ fn array_list(t: &c::Tm) -> Option<(c::Tm, c::Tm, c::Tm)> {
     if !is_const(lh, "List") {
         return None;
     }
-    let c::Tm::Lam { body, .. } = range else {
+    let c::TmTree::Lam { body, .. } = range else {
         return None;
     };
     let (_, eq) = spine(body);
     let [_, _, n] = eq[..] else {
         return None;
     };
-    let rebuilt = k::array_list(e.clone(), n.clone(), x.clone());
+    let rebuilt = t_::array_list(e.clone(), n.clone(), x.clone());
     (rebuilt == *t).then(|| (e.clone(), n.clone(), x.clone()))
 }
 
@@ -65,20 +67,23 @@ fn array_list(t: &c::Tm) -> Option<(c::Tm, c::Tm, c::Tm)> {
 /// (std's `len`, an ordinary logic fn with the same recursion).
 fn array_length(
     kern: &k::Kernel<'_>,
+    st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    t: &c::Tm,
-) -> Option<(c::Tm, c::Tm)> {
+    t: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
     let (head, args) = spine(t);
-    if !matches!(head, c::Tm::Const { .. }) {
+    if !matches!(head, c::TmTree::Const { .. }) {
         return None;
     }
     let [m, xs] = args[..] else {
         return None;
     };
-    let is_length =
-        || is_const(head, "List.length") || kern.same(l, t, &k::list_len(m.clone(), xs.clone()));
+    let is_length = |st: &mut Store| {
+        is_const(head, "List.length")
+            || super::search::same(kern, st, l, t, &t_::list_len(m.clone(), xs.clone()))
+    };
     if let Some((e, n, x)) = array_list(xs) {
-        return (*m == e && is_length()).then(|| (n.clone(), snd(&e, &n, &x)));
+        return (*m == e && is_length(st)).then(|| (n.clone(), snd(&e, &n, &x)));
     }
     // `map f (list of x)`
     let (rh, ra) = spine(xs);
@@ -93,31 +98,31 @@ fn array_length(
         return None;
     }
     let f = mapped_fn(cons)?;
-    if k::list_map(e.clone(), m.clone(), f.clone(), inner.clone()) != *xs || !is_length() {
+    if t_::list_map(e.clone(), m.clone(), f.clone(), inner.clone()) != *xs || !is_length(st) {
         return None;
     }
     // len M (map f l) = len E l, then = n
-    let kept = c::Tm::App {
+    let kept = c::TmTree::App {
         f: Box::new(map_keeps_length(e, m, &f)),
         a: Box::new(inner.clone()),
     };
-    let nat = k::c("Nat", &[]);
-    let motive = c::Tm::Lam {
+    let nat = t_::c("Nat", &[]);
+    let motive = c::TmTree::Lam {
         domain: Box::new(nat.clone()),
-        body: Box::new(c::Tm::Lam {
-            domain: Box::new(k::eq(
+        body: Box::new(c::TmTree::Lam {
+            domain: Box::new(t_::eq(
                 nat.clone(),
-                k::list_len(e.clone(), inner.clone()),
-                c::Tm::Bound { i: 0 },
+                t_::list_len(e.clone(), inner.clone()),
+                c::TmTree::Bound { i: 0 },
             )),
-            body: Box::new(k::eq(nat.clone(), shift(t, 2), c::Tm::Bound { i: 1 })),
+            body: Box::new(t_::eq(nat.clone(), shift(t, 2), c::TmTree::Bound { i: 1 })),
         }),
     };
-    let proof = k::apps(
-        k::c("Eq.rec", &[0, 1]),
+    let proof = t_::apps(
+        t_::c("Eq.rec", &[0, 1]),
         [
             nat,
-            k::list_len(e.clone(), inner.clone()),
+            t_::list_len(e.clone(), inner.clone()),
             motive,
             kept,
             n.clone(),
@@ -127,16 +132,16 @@ fn array_length(
     Some((n, proof))
 }
 
-/// The function `k::list_map` applies to each element, from its `cons`
+/// The function `t_::list_map` applies to each element, from its `cons`
 /// case `fun x r ih => cons M (f x) ih`.
-fn mapped_fn(cons: &c::Tm) -> Option<c::Tm> {
-    let c::Tm::Lam { body, .. } = cons else {
+fn mapped_fn(cons: &c::TmTree) -> Option<c::TmTree> {
+    let c::TmTree::Lam { body, .. } = cons else {
         return None;
     };
-    let c::Tm::Lam { body, .. } = &**body else {
+    let c::TmTree::Lam { body, .. } = &**body else {
         return None;
     };
-    let c::Tm::Lam { body, .. } = &**body else {
+    let c::TmTree::Lam { body, .. } = &**body else {
         return None;
     };
     let (head, args) = spine(body);
@@ -147,18 +152,18 @@ fn mapped_fn(cons: &c::Tm) -> Option<c::Tm> {
         return None;
     };
     match fx {
-        c::Tm::App { f, a } if **a == (c::Tm::Bound { i: 2 }) => Some((**f).clone()),
+        c::TmTree::App { f, a } if **a == (c::TmTree::Bound { i: 2 }) => Some((**f).clone()),
         _ => None,
     }
 }
 
 /// `PSigma.snd`: an array snapshot's proof that its list has its length.
-fn snd(e: &c::Tm, n: &c::Tm, x: &c::Tm) -> c::Tm {
-    k::apps(
-        k::c("PSigma.snd", &[1, 0]),
+fn snd(e: &c::TmTree, n: &c::TmTree, x: &c::TmTree) -> c::TmTree {
+    t_::apps(
+        t_::c("PSigma.snd", &[1, 0]),
         [
-            k::list_ty(e.clone()),
-            k::array_range(e.clone(), n.clone()),
+            t_::list_ty(e.clone()),
+            t_::array_range(e.clone(), n.clone()),
             x.clone(),
         ],
     )
@@ -167,49 +172,49 @@ fn snd(e: &c::Tm, n: &c::Tm, x: &c::Tm) -> c::Tm {
 /// `fun xs => _ : len M (map f xs) = len E xs`, by the list's recursor:
 /// both are `0` at `nil`, and at `cons x r` each is one more than at `r`,
 /// so the hypothesis at `r` carries over. `e`, `m` and `f` are closed.
-fn map_keeps_length(e: &c::Tm, m: &c::Tm, f: &c::Tm) -> c::Tm {
-    let nat = || k::c("Nat", &[]);
-    let b = |i: u32| c::Tm::Bound { i };
-    let lam = |domain: c::Tm, body: c::Tm| c::Tm::Lam {
+fn map_keeps_length(e: &c::TmTree, m: &c::TmTree, f: &c::TmTree) -> c::TmTree {
+    let nat = || t_::c("Nat", &[]);
+    let b = |i: u32| c::TmTree::Bound { i };
+    let lam = |domain: c::TmTree, body: c::TmTree| c::TmTree::Lam {
         domain: Box::new(domain),
         body: Box::new(body),
     };
     let mapped_len =
-        |xs: c::Tm| k::list_len(m.clone(), k::list_map(e.clone(), m.clone(), f.clone(), xs));
-    let claim = |xs: c::Tm| k::eq(nat(), mapped_len(xs.clone()), k::list_len(e.clone(), xs));
-    let succ = |t: c::Tm| k::apps(k::c("Nat.add", &[]), [t, k::nat(1)]);
+        |xs: c::TmTree| t_::list_len(m.clone(), t_::list_map(e.clone(), m.clone(), f.clone(), xs));
+    let claim = |xs: c::TmTree| t_::eq(nat(), mapped_len(xs.clone()), t_::list_len(e.clone(), xs));
+    let succ = |t: c::TmTree| t_::apps(t_::c("Nat.add", &[]), [t, t_::nat(1)]);
     // under `x`, `r`, `ih : claim(r)`: from `ih`, the claim at `cons x r`,
     // which computes to `len M (map f r) + 1 = len E r + 1`
     let lhs = mapped_len(b(1));
     let motive = lam(
         nat(),
         lam(
-            k::eq(nat(), shift(&lhs, 1), b(0)),
-            k::eq(nat(), succ(shift(&lhs, 2)), succ(b(1))),
+            t_::eq(nat(), shift(&lhs, 1), b(0)),
+            t_::eq(nat(), succ(shift(&lhs, 2)), succ(b(1))),
         ),
     );
-    let cons_case = k::apps(
-        k::c("Eq.rec", &[0, 1]),
+    let cons_case = t_::apps(
+        t_::c("Eq.rec", &[0, 1]),
         [
             nat(),
             lhs.clone(),
             motive,
-            k::apps(k::c("Eq.refl", &[1]), [nat(), succ(lhs.clone())]),
-            k::list_len(e.clone(), b(1)),
+            t_::apps(t_::c("Eq.refl", &[1]), [nat(), succ(lhs.clone())]),
+            t_::list_len(e.clone(), b(1)),
             b(0),
         ],
     );
     lam(
-        k::list_ty(e.clone()),
-        k::apps(
-            k::c("List.rec", &[0]),
+        t_::list_ty(e.clone()),
+        t_::apps(
+            t_::c("List.rec", &[0]),
             [
                 e.clone(),
-                lam(k::list_ty(e.clone()), claim(b(0))),
-                k::apps(k::c("Eq.refl", &[1]), [nat(), k::nat(0)]),
+                lam(t_::list_ty(e.clone()), claim(b(0))),
+                t_::apps(t_::c("Eq.refl", &[1]), [nat(), t_::nat(0)]),
                 lam(
                     e.clone(),
-                    lam(k::list_ty(e.clone()), lam(claim(b(0)), cons_case)),
+                    lam(t_::list_ty(e.clone()), lam(claim(b(0)), cons_case)),
                 ),
                 b(0),
             ],
@@ -222,48 +227,50 @@ fn map_keeps_length(e: &c::Tm, m: &c::Tm, f: &c::Tm) -> c::Tm {
 /// returns its proof, from which this builds the proof of `goal`.
 pub(super) fn at_lengths<E>(
     kern: &k::Kernel<'_>,
+    st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    goal: &c::Tm,
-    prove: &mut dyn FnMut(c::Tm) -> Result<c::Tm, E>,
-) -> Option<Result<c::Tm, E>> {
-    let (len, n, h) = find(kern, l, goal)?;
+    goal: &c::TmTree,
+    prove: &mut dyn FnMut(&mut Store, c::TmTree) -> Result<c::TmTree, E>,
+) -> Option<Result<c::TmTree, E>> {
+    let (len, n, h) = find(kern, st, l, goal)?;
     let body = abstract_term(&shift(goal, 2), &len, 1)?;
     let at_n = super::holes::instantiate(&abstract_term(&shift(goal, 1), &len, 0)?, &n);
-    let p = match at_lengths(kern, l, &at_n, prove) {
+    let p = match at_lengths(kern, st, l, &at_n, prove) {
         Some(p) => p,
-        None => prove(at_n),
+        None => prove(st, at_n),
     };
-    Some(p.map(|p| transport(&k::c("Nat", &[]), &len, &n, &h, body, p)))
+    Some(p.map(|p| transport(&t_::c("Nat", &[]), &len, &n, &h, body, p)))
 }
 
 /// The first `len(..)` of an array's contents in `t` with no loose binder.
 fn find(
     kern: &k::Kernel<'_>,
+    st: &mut Store,
     l: &[(String, c::LogicalTy)],
-    t: &c::Tm,
-) -> Option<(c::Tm, c::Tm, c::Tm)> {
-    let find = |t| find(kern, l, t);
+    t: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree, c::TmTree)> {
     if !has_loose(t)
-        && let Some((n, h)) = array_length(kern, l, t)
+        && let Some((n, h)) = array_length(kern, st, l, t)
     {
         return Some((t.clone(), n, h));
     }
+    let mut find = |t| find(kern, st, l, t);
     match t {
-        c::Tm::App { f, a } => find(f).or_else(|| find(a)),
-        c::Tm::Lam { domain, body } | c::Tm::Pi { domain, body } => {
+        c::TmTree::App { f, a } => find(f).or_else(|| find(a)),
+        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
             find(domain).or_else(|| find(body))
         }
-        c::Tm::LetE { ty, value, body } => find(ty).or_else(|| find(value)).or_else(|| find(body)),
+        c::TmTree::LetE { ty, value, body } => find(ty).or_else(|| find(value)).or_else(|| find(body)),
         _ => None,
     }
 }
 
 /// `t` names a binder it is found under.
-fn has_loose(t: &c::Tm) -> bool {
+fn has_loose(t: &c::TmTree) -> bool {
     let loose = std::cell::Cell::new(false);
     super::holes::map_free(t, 0, &|j, d| {
         loose.set(true);
-        c::Tm::Bound { i: j + d }
+        c::TmTree::Bound { i: j + d }
     });
     loose.get()
 }

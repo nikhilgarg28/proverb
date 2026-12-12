@@ -15,6 +15,7 @@
 use std::collections::BTreeMap;
 
 use proverb_core::chapter13 as c;
+use proverb_store::terms::Store;
 use proverb_typed as t;
 
 use super::{R, Types, holes, logic, unsupported};
@@ -55,14 +56,22 @@ pub struct PermStep {
 }
 
 /// `t` with `s` for its variables.
-pub(super) fn subst_logical(t: &c::LogicalTy, s: &[(String, c::Tm)]) -> c::LogicalTy {
+pub(super) fn subst_logical(
+    st: &mut Store,
+    t: &c::LogicalTy,
+    s: &[(String, c::TmTree)],
+) -> c::LogicalTy {
+    let mut under = |t: &c::Tm| {
+        let t = holes::subst_under(&c::tree::tree(st, *t), s);
+        c::tree::id(st, &t)
+    };
     match t {
         c::LogicalTy::Ty { r#type } => c::LogicalTy::Ty {
-            r#type: holes::subst_under(r#type, s),
+            r#type: under(r#type),
         },
         c::LogicalTy::Perm { name, indices } => c::LogicalTy::Perm {
             name: name.clone(),
-            indices: indices.iter().map(|i| holes::subst_under(i, s)).collect(),
+            indices: indices.iter().map(under).collect(),
         },
         other => other.clone(),
     }
@@ -75,6 +84,7 @@ enum Frame {
 
 struct StepBody<'t, 'a> {
     tys: &'t Types<'a>,
+    st: &'t mut Store,
     sig: &'t c::FnSig,
     names: Vec<String>,
     /// The locals a term may name: the step's logical values and the
@@ -90,12 +100,13 @@ impl Types<'_> {
     /// The body of the permission step `f`, whose Core signature is `sig`.
     pub(super) fn step_body(
         &self,
+        st: &mut Store,
         f: &t::FnDecl,
         names: &[String],
         sig: &c::FnSig,
         b: &t::Block,
     ) -> R<c::Stmt> {
-        let step = self.step(f, names, false, String::new())?;
+        let step = self.step(st, f, names, false, String::new())?;
         let mut logical = super::contract_locals(self.d, f);
         let mut deeds = BTreeMap::new();
         for (p, slot) in f.params.iter().zip(&step.params) {
@@ -110,6 +121,7 @@ impl Types<'_> {
         }
         let mut body = StepBody {
             tys: self,
+            st,
             sig,
             names: names.to_vec(),
             logical,
@@ -132,7 +144,7 @@ impl StepBody<'_, '_> {
         format!("${base}{}", self.fresh)
     }
 
-    fn term(&self, e: &t::Expr) -> R<c::Tm> {
+    fn term(&self, e: &t::Expr) -> R<c::TmTree> {
         let mut s = logic::Scope::new(&self.logical, &[], &self.names);
         self.tys.term(e, &mut s)
     }
@@ -248,7 +260,12 @@ impl StepBody<'_, '_> {
                             k,
                             mode: c::Mode::Val,
                         },
-                        None => c::LArg::Term { t: self.term(p)? },
+                        None => {
+                            let t = self.term(p)?;
+                            c::LArg::Term {
+                                t: c::tree::id(self.st, &t),
+                            }
+                        }
                     },
                 );
             }
@@ -285,7 +302,7 @@ impl StepBody<'_, '_> {
         }
         // the generic arguments the call states
         let types = self.tys.generic_args(node, path, callee, None)?;
-        let mut solved: Vec<(String, Option<c::Tm>)> = Vec::new();
+        let mut solved: Vec<(String, Option<c::TmTree>)> = Vec::new();
         for ((x, _), from) in step.sig.generic.iter().zip(&step.from) {
             let value = match from {
                 Gen::Type(k) => types.get(*k).cloned(),
@@ -297,7 +314,7 @@ impl StepBody<'_, '_> {
             };
             solved.push((x.clone(), value));
         }
-        let at = |solved: &mut Vec<(String, Option<c::Tm>)>, x: &str, v: c::Tm| {
+        let at = |solved: &mut Vec<(String, Option<c::TmTree>)>, x: &str, v: c::TmTree| {
             if let Some(slot) = solved.iter_mut().find(|(y, _)| y == x) {
                 slot.1 = Some(v);
             }
@@ -332,12 +349,16 @@ impl StepBody<'_, '_> {
                         ) = (&need.ty, &ty)
                         {
                             for (w, h) in want.iter().zip(have) {
-                                logic::first_order_match(w, h, &mut solved);
+                                let (w, h) = (c::tree::tree(self.st, *w), c::tree::tree(self.st, *h));
+                                logic::first_order_match(&w, &h, &mut solved);
                             }
                         }
                         largs[*i] = Some(c::LArg::Perm { k, mode: need.mode });
                     } else {
-                        largs[*i] = Some(c::LArg::Term { t: self.term(a)? });
+                        let t = self.term(a)?;
+                        largs[*i] = Some(c::LArg::Term {
+                            t: c::tree::id(self.st, &t),
+                        });
                     }
                 }
             }
@@ -348,8 +369,8 @@ impl StepBody<'_, '_> {
             let Some(v) = v else {
                 return unsupported(node, "a step call whose generic arguments are not found");
             };
-            subst.push((x, v.clone()));
-            indices.push(v);
+            indices.push(c::tree::id(self.st, &v));
+            subst.push((x, v));
         }
         let largs = largs
             .into_iter()
@@ -364,8 +385,8 @@ impl StepBody<'_, '_> {
                 Some(l) => self.names[l.0 as usize].clone(),
                 None => self.fresh("given"),
             };
-            subst.push((g.clone(), c::Tm::Var { x: name.clone() }));
-            let ty = subst_logical(ty, &subst);
+            subst.push((g.clone(), c::TmTree::Var { x: name.clone() }));
+            let ty = subst_logical(self.st, ty, &subst);
             let perm = matches!(ty, c::LogicalTy::Perm { .. });
             match (b, perm) {
                 (Some(l), true) => {
@@ -380,7 +401,7 @@ impl StepBody<'_, '_> {
                     mode: c::Mode::Val,
                 },
                 false => c::LArg::Term {
-                    t: c::Tm::Var { x: name.clone() },
+                    t: c::terms::mk::var(self.st, &name),
                 },
             });
             bound.push(name);
