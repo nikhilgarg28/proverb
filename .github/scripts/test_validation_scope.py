@@ -46,7 +46,7 @@ class ValidationScope(unittest.TestCase):
         self.assertFalse(scope.design_only([]))
         self.assertTrue(scope.design_only(['spec/02-types.md', 'litmus/new.accept.prvb', '.github/workflows/ci.yml']))
 
-    def test_baseline_is_isolated_and_preserves_every_old_fixture(self):
+    def test_baseline_is_isolated_and_preserves_every_old_fixture_but_packages(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / 'repo'; root.mkdir()
             def git(*args):
@@ -66,7 +66,11 @@ class ValidationScope(unittest.TestCase):
             report = scope.prepare(root, base, 'HEAD', Path(temp) / 'validation')
             self.assertTrue(report['design_only'])
             selected = Path(report['root'])
-            for corpus in ('litmus', 'litmus-packages', 'diagnostics'):
+            # package fixtures are checked against litmus-packages/pending.txt
+            self.assertEqual((selected / 'litmus-packages' / 'old').read_text(), 'proposed change\n')
+            self.assertTrue((selected / 'litmus-packages' / 'new').exists())
+            self.assertFalse((selected / 'litmus-packages' / 'deleted').exists())
+            for corpus in ('litmus', 'diagnostics'):
                 with self.subTest(corpus=corpus):
                     self.assertEqual((selected / corpus / 'old').read_text(), 'base fixture\n')
                     self.assertEqual((selected / corpus / 'deleted').read_text(), 'deleted base fixture\n')
@@ -77,7 +81,7 @@ class ValidationScope(unittest.TestCase):
             self.assertTrue((selected / 'spec' / 'rule.md').exists())
             self.assertEqual(git('status', '--porcelain'), '')
             self.assertEqual(report['pending_semantic_fixtures'], sorted(
-                f'{corpus}/{name}' for corpus in ('litmus', 'litmus-packages', 'diagnostics')
+                f'{corpus}/{name}' for corpus in ('litmus', 'diagnostics')
                 for name in ('deleted', 'new', 'old')))
             (root / 'compiler').mkdir()
             (root / 'compiler' / 'implementation.rs').write_text('implementation change\n')

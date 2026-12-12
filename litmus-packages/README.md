@@ -48,6 +48,18 @@ The manifest filename and syntax in a case belong to its RFC, not to this
 fixture format. A case is self-contained; it downloads no dependencies.
 Do not add run results until a runner has observed them.
 
+## Verdicts awaiting implementation
+
+[`pending.txt`](pending.txt) lists the decided cases whose verdict the
+compiler does not reach yet, one per line as `<topic>/<case>.json: <reason>`,
+the reason naming the RFC whose build will reach it. A design pull request
+that adds such a case lists it in the same pull request; `pr-check` treats
+listing a case that is already on the base as an expectation change. The
+replay expects every listed case to still miss its verdict and every other
+case to meet it, so the pull request that builds the rule must take the
+case off the list. CI checks the proposal's package cases in every run,
+design-only pull requests included.
+
 ## Syntax awaiting implementation
 
 [RFC 0002](../design/rfcs/0002-try-blocks.md) adds an explicit paper-source

@@ -877,6 +877,28 @@ fn is_litmus_record(path: &str) -> bool {
         && (path.ends_with("/tests/litmus.txt") || path.ends_with("/tests/litmus_marks.txt"))
 }
 
+/// The cases `litmus-packages/pending.txt` lists on this branch and not on
+/// its base that this branch does not add: each one parks a decided case.
+fn newly_pending(changed: &[(char, String)], base: Option<&str>, head: &str) -> Vec<String> {
+    let names = |text: &str| -> std::collections::BTreeSet<String> {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .filter_map(|l| l.split_once(": ").map(|(n, _)| n.to_string()))
+            .collect()
+    };
+    let before = names(base.unwrap_or_default());
+    names(head)
+        .into_iter()
+        .filter(|n| !before.contains(n))
+        .filter(|n| {
+            let path = format!("litmus-packages/{n}");
+            !changed.iter().any(|(s, p)| *s == 'A' && *p == path)
+        })
+        .map(|n| format!("litmus-packages/{n}: a decided case was marked pending"))
+        .collect()
+}
+
 fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
     let Some(merge_base) = git(root, &["merge-base", base, "HEAD"]) else {
         eprintln!("error: cannot find where this branch left `{base}`");
@@ -921,6 +943,14 @@ fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
 
     let at_base = |path: &str| git(root, &["show", &format!("{merge_base}:{path}")]);
     rfc::pr_check(root, &changed, &at_base, &mut errors, &mut expectation);
+
+    // Package cases may await their build only from the pull request that
+    // adds them: a decided case already on the base is never parked.
+    expectation.extend(newly_pending(
+        &changed,
+        at_base("litmus-packages/pending.txt").as_deref(),
+        &fs::read_to_string(root.join("litmus-packages/pending.txt")).unwrap_or_default(),
+    ));
 
     // Decided examples.
     for (status, path) in &changed {
@@ -1267,6 +1297,22 @@ fn diff_core(root: &Path, fuzz: usize) -> bool {
 mod exporter_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn only_a_case_added_here_may_await_its_build() {
+        let base = "# header\nold/a.reject.json: RFC 1\n";
+        let head = "# header\nold/a.reject.json: RFC 1\nnew/b.accept.json: RFC 2\nold/c.reject.json: RFC 3\n";
+        let changed = vec![('A', "litmus-packages/new/b.accept.json".to_string())];
+        assert_eq!(
+            newly_pending(&changed, Some(base), head),
+            vec![
+                "litmus-packages/old/c.reject.json: a decided case was marked pending".to_string()
+            ]
+        );
+        // taking a case off the list is always allowed
+        assert!(newly_pending(&[], Some(head), base).is_empty());
+        assert!(newly_pending(&changed, None, "new/b.accept.json: RFC 2\n").is_empty());
+    }
 
     #[test]
     fn litmus_records_are_not_compiler_code() {

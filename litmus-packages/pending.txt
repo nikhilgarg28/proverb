@@ -1,0 +1,12 @@
+# Decided cases whose verdict the compiler does not reach yet.
+#
+# A design pull request that adds a case the compiler cannot pass yet lists
+# it here, with the RFC whose build will reach it. The replay expects every
+# listed case to still miss its verdict, and every other case to meet it.
+# The pull request that builds the rule takes the case off this list.
+# pr-check allows a case onto the list only in the pull request that adds
+# it: a decided case is never parked here later.
+#
+# <topic>/<case>.json: <reason>
+
+type-numeric/tuple-past-twelve.reject.json: RFC 0064 (typer change in PR #193)

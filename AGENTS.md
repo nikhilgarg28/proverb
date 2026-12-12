@@ -74,7 +74,9 @@ ordinary pull requests. Any kind may add, extend and close issues.
 (`spec/`, `design/`) and `compiler/` or `lean/`. The files that record
 what the compiler makes of each litmus program (`tests/litmus.txt` and
 `tests/litmus_marks.txt` under `compiler/crates/`) are exempt, so a design
-pull request re-records them for the examples it adds.
+pull request re-records them for the examples it adds. A design pull
+request that adds a package case the compiler does not pass yet lists it in
+`litmus-packages/pending.txt`; the build pull request takes it off.
 
 ## Rules
 

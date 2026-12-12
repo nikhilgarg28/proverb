@@ -1,21 +1,22 @@
 //! Replay the manifest-backed successors to historic source-organization cases.
 
 use super::{Scratch, check, package, proverb, run, write};
-use proverb_testkit::package_fixture::materialize;
+use proverb_testkit::package_fixture::{materialize, pending, reconcile};
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 #[test]
 fn migrated_package_examples_keep_their_verdict_and_rejection_reason() {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
+    let pending = pending(&corpus).unwrap_or_else(|e| panic!("{e}"));
     let scratch = Scratch::new();
-    let mut count = 0;
+    let mut observed = BTreeMap::new();
     for (topic, stage) in [
         ("logical-unfolding", "check"),
         ("rust-spellings", "check"),
         ("type-numeric", "typecheck"),
     ] {
-        for entry in fs::read_dir(repository.join("litmus-packages").join(topic)).unwrap() {
+        for entry in fs::read_dir(corpus.join(topic)).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
@@ -25,50 +26,70 @@ fn migrated_package_examples_keep_their_verdict_and_rejection_reason() {
             if !files.keys().any(|file| file.ends_with("/Proverb.toml")) {
                 continue;
             }
-            count += 1;
+            let name = format!("{topic}/{}", path.file_name().unwrap().to_string_lossy());
             let directory = scratch.0.join(topic).join(path.file_stem().unwrap());
-            fs::create_dir_all(directory.parent().unwrap()).unwrap();
-            let files = serde_json::from_value(case["files"].clone()).unwrap();
-            let entry = materialize(&directory, case["entry"].as_str().unwrap(), &files).unwrap();
-            let expected = &case["error"];
-            let mut command = Command::new(env!("CARGO_BIN_EXE_proverb"));
-            command.current_dir(entry);
-            if expected["stage"] == "syntax" {
-                command
-                    .args(["parse", "--json"])
-                    .arg(directory.join(expected["path"].as_str().unwrap()));
-            } else {
-                command.args([stage, "--json", "--threads", "1"]);
-            }
-            let output = run(&mut command);
-            let diagnostics = String::from_utf8_lossy(&output.stdout);
-            if expected.is_object() {
-                assert!(!output.status.success(), "{} passed", path.display());
-                let reason = expected["contains"].as_str().unwrap();
-                let file = expected["path"].as_str().unwrap();
-                let diagnostics: Vec<Value> = diagnostics
-                    .lines()
-                    .map(|line| serde_json::from_str(line).expect(line))
-                    .collect();
-                assert_eq!(diagnostics.len(), 1, "{}: {diagnostics:?}", path.display());
-                let diagnostic = &diagnostics[0];
-                assert!(
-                    diagnostic["file"].as_str().unwrap().ends_with(file)
-                        && diagnostic.to_string().contains(reason),
-                    "{}: {diagnostic}",
-                    path.display()
-                );
-            } else {
-                assert!(
-                    output.status.success(),
-                    "{}: {diagnostics}\n{}",
-                    path.display(),
-                    String::from_utf8_lossy(&output.stderr)
-                );
-            }
+            observed.insert(name, replay(&case, &directory, stage));
         }
     }
-    assert!(count >= 18, "only replayed {count} migrated package cases");
+    assert!(
+        observed.len() >= 18,
+        "only replayed {} migrated package cases",
+        observed.len()
+    );
+    let wrong = reconcile(&pending, &observed);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Build one case at `directory` with `stage` and say whether the compiler
+/// gave the case's verdict, and if not what it did.
+fn replay(case: &Value, directory: &Path, stage: &str) -> Result<(), String> {
+    fs::create_dir_all(directory.parent().unwrap()).unwrap();
+    let files = serde_json::from_value(case["files"].clone()).unwrap();
+    let entry = materialize(directory, case["entry"].as_str().unwrap(), &files).unwrap();
+    let expected = &case["error"];
+    let mut command = Command::new(env!("CARGO_BIN_EXE_proverb"));
+    command.current_dir(entry);
+    if expected["stage"] == "syntax" {
+        command
+            .args(["parse", "--json"])
+            .arg(directory.join(expected["path"].as_str().unwrap()));
+    } else {
+        command.args([stage, "--json", "--threads", "1"]);
+    }
+    let output = run(&mut command);
+    let diagnostics = String::from_utf8_lossy(&output.stdout);
+    if !expected.is_object() {
+        return if output.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "rejected: {diagnostics}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            ))
+        };
+    }
+    if output.status.success() {
+        return Err("accepted, and the case expects a rejection".into());
+    }
+    let reason = expected["contains"].as_str().unwrap();
+    let file = expected["path"].as_str().unwrap();
+    let diagnostics: Vec<Value> = diagnostics
+        .lines()
+        .map(|line| serde_json::from_str(line).expect(line))
+        .collect();
+    match diagnostics.as_slice() {
+        [diagnostic]
+            if diagnostic["file"].as_str().unwrap().ends_with(file)
+                && diagnostic.to_string().contains(reason) =>
+        {
+            Ok(())
+        }
+        [diagnostic] => Err(format!("rejected for another reason: {diagnostic}")),
+        _ => Err(format!(
+            "{} diagnostics: {diagnostics:?}",
+            diagnostics.len()
+        )),
+    }
 }
 
 #[test]
