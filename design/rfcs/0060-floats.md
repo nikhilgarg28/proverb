@@ -128,19 +128,33 @@ counting the hidden bit (const parameters, RFC 0058); std names
 `Ieee16 = Ieee<5, 11>`, `Ieee32 = Ieee<8, 24>`, `Ieee64 = Ieee<11, 53>`
 and `Ieee128 = Ieee<15, 113>` (owner, 2026-12-12). If RFC 0058 is not
 accepted when this is built, format marker types stand in for the two
-values. Like every native type's
-logical twin (the owner's rule of 2026-12-12 for `List`, `Nat`, `Int` and
-`Bool`), `Ieee` is defined in the core's
-prelude and declared in std with a lang item, and the compiler checks that
-std's declaration is exactly the prelude's. Only the types are twins: the
-operations on them are ordinary std logic fns. `model(x)` reads it from the bits. The library
+values.
+
+`Ieee` is an ordinary std type, not a native twin. The native twin of a
+float is its snapshot's content, a `Nat`, which is already the prelude's
+(the owner's twin rule of 2026-12-12 is met by `Nat`). std implements
+`Model` for each float type by hand:
+
+```
+impl Model for f32 {
+    type M = Ieee32;
+    logic fn model(s: Snap<f32>) -> Ieee32 { Ieee32::decode(bits(s)) }
+}
+```
+
+The library
 defines, as ordinary logic code with checked bodies, the IEEE operations
 on models: `add`, `sub`, `mul`, `div`, `rem`, `sqrt`, `fma`, `neg`, the
 conversions, the comparisons `eq`, `lt`, `le`, `total_le`, and `round`, the
 rounding of an exact dyadic value (an `Int` times a power of two) to the
-format, from which the arithmetic is built. These are the semantics. The
-core states each primitive's result with them (F11 says where they are
-declared).
+format, from which the arithmetic is built. These are the semantics.
+From them std defines the same operations on bits, for the core:
+`add_bits<EXP, PREC>(a: Nat, b: Nat) -> Nat` is
+`encode(add(decode(a), decode(b)))`, with one canonical NaN pattern when
+the value is `Nan`, and `lt_bits`, `is_nan_bits` and the rest likewise.
+The core names these bit-level functions by lang item, as it names `pow`,
+and states each primitive's result with them. The core and its prelude
+never mention `Ieee`.
 
 In contracts, `x == y` on floats is the model's equivalence, IEEE
 equality: `NaN == NaN` is false and `0.0 == -0.0` is true. It is a partial
@@ -181,11 +195,12 @@ time (F2). Instead each arithmetic operation's result is defined in the
 core as
 
 ```
-r := encode(op(model(a), model(b)), n)        n : fresh, with @(is_nan_bits(n))
+v := add_bits(a, b)
+r := if is_nan_bits(v) { n } else { v }       n : fresh, with @(is_nan_bits(n))
 ```
 
-`encode(v, n)` is the bits of `v` when `v` is not `Nan`, and `n` when it
-is. So a non-NaN result is known exactly and computes, and a NaN result
+The result is the computed bits when they are not a NaN, and the
+operation's own unknown NaN `n` when they are. So a non-NaN result is known exactly and computes, and a NaN result
 is known to be a NaN and nothing more. Each operation has its own `n`,
 so two evaluations of `0.0 / 0.0` are not known to give the same bits,
 which is true of real machines and of constant folding.
@@ -281,8 +296,8 @@ about this story.
   fits) with their declarations in `D` like other primitives
   (`core.check.prim`);
 - the result rule above: a comparison's result is the decider applied to
-  the models, like integer comparisons, so a `case` arm knows the outcome;
-  an arithmetic result is `encode(op(..), n)` with its own fresh NaN
+  bits (`lt_bits(a, b)`), like integer comparisons, so a `case` arm knows
+  the outcome; an arithmetic result is the bits, or its own fresh NaN
   variable. This is the one primitive result that is not a closed
   function of its operands; the core states it so.
 
