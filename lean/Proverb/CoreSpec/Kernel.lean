@@ -940,9 +940,38 @@ structure PermRecord where
   values : List (String × KTm) := []
   fields : List (String × KTy) := []
 
+/-- The standard library's `pow` (`Lang.pow`), which states shifts: the
+definition and two theorems, its recursion equations `pow b 0 = 1` and
+`pow b (e + 1) = b * pow b e`. The equations determine it, so the shift
+facts stated with it hold whatever its body. -/
+structure LangPow where
+  name : String
+  zero : String
+  succ : String
+  deriving Repr, Inhabited, DecidableEq
+
+/-- The definitions the core states facts with, which the program names
+(`core.check.prim`): elaboration sets them from the standard library's
+language items. -/
+structure Lang where
+  pow : Option LangPow := none
+  deriving Repr, Inhabited, DecidableEq
+
+/-- A library declaration bound to the prelude's of the same name by
+language item (`core.check.bound`), as elaboration lowered it. -/
+inductive BoundDecl where
+  | inductive (d : ProofKernel.Inductive)
+  deriving Repr, Inhabited
+
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
+  /-- The standard library definitions the core states facts with. -/
+  lang : Lang := {}
+  /-- The standard library's declarations bound to the prelude's by
+  language item (`core.check.bound`): each prelude inductive's name, with
+  the library's declaration of it as elaboration lowered it. -/
+  bound : List (String × BoundDecl) := []
   /-- The logical inductive types (RFC 0031), admitted before the
   definitions. -/
   inductives : List ProofKernel.Inductive := []
@@ -2671,6 +2700,37 @@ def Program.withAnyTypes (P : Program) : Program :=
     | _, _ => acc
   { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
 
+/-- The power the program names has type `Nat -> Nat -> Nat`, and its two
+theorems are its recursion equations (`core.check.prim`). -/
+def Program.langOk (P : Program) : Chk Unit := do
+  let some pw := P.lang.pow | pure ()
+  let nat := kc "Nat"
+  let pow (b e : KTerm) := kapps (kc pw.name) [b, e]
+  let eqN (a b : KTerm) := kapps (kc "Eq" [1]) [nat, a, b]
+  let claims : List (String × KTerm) :=
+    [(pw.name, .pi nat (.pi nat nat)),
+     (pw.zero, .pi nat (eqN (pow (.bound 0) (.nat "0")) (.nat "1"))),
+     (pw.succ, .pi nat (.pi nat (eqN (pow (.bound 1) (.app (kc "Nat.succ") (.bound 0)))
+        (kapps (kc "Nat.mul") [.bound 1, pow (.bound 1) (.bound 0)]))))]
+  for (name, type) in claims do
+    if let .error _ := ProofKernel.check P.env
+        { inductives := P.inductives, definitions := P.definitions, term := kc name, type } then
+      throw { decl := name, rule := "core.check.prim",
+              detail := "it is not the power the program names for shifts, or not one of its recursion equations" }
+
+/-- Each library declaration bound to a prelude inductive is that
+inductive exactly: its parameters, type, and constructors with their names
+and types (`core.check.bound`). The prelude's is the one the program uses;
+the library's is its readable source, and nothing of it is trusted. -/
+def Program.boundOk (P : Program) : Chk Unit := do
+  for (name, b) in P.bound do
+    let same := match b, P.inductives.find? (·.name == name) with
+      | .inductive d, some i => (Lean.toJson i).compress == (Lean.toJson d).compress
+      | .inductive _, none => false
+    unless same do
+      throw { decl := name, rule := "core.check.bound",
+              detail := "the library's declaration is not the prelude's" }
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
@@ -2681,6 +2741,8 @@ def Program.check (P : Program) : Chk Unit := do
   -- termination by form (RFC 0044) and finite types (RFC 0045)
   P.foundedOk
   P.finiteOk
+  P.langOk
+  P.boundOk
   -- A Copy type has no cleanup: no `Drop`, not `!Discard` (`types.class.copy`).
   for d in P.structs do
     if d.copy && (!d.plain || d.linear) then
