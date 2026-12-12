@@ -1,0 +1,10 @@
+//~ question: Does `linear` use a stated opening of an application?
+//~ spec: logic.search.opened, logic.hole.linear.never
+//~ rfc: 0063
+
+logic fn three() -> Nat { 3 }
+
+logic fn law(x: Nat, h: @(x < three())) -> @(x <= 2) {
+    let o = prove!(three() === unfold!(three()));
+    _
+}

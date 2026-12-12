@@ -1,0 +1,11 @@
+//~ question: Does a stated opening of `f(a)` leave another application `f(b)` closed?
+//~ spec: logic.search.opened
+//~ rfc: 0063
+
+logic fn small(n: Nat) -> Prop { n < 10 }
+
+logic fn law(n: Nat, m: Nat, h: @(m < 10)) -> @(small(m)) {
+    let s = prove!(small(n) === unfold!(small(n)));
+    _   //~ error[P0312]: cannot prove
+}
+//~ if-run: stating one opening would open every application of the fn

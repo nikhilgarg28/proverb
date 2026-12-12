@@ -1,5 +1,5 @@
 {
-  "question": "Does sharing the Wrap constructor keep distinct type applications closed for a recursive member until each is opened?",
+  "question": "Does sharing the Wrap constructor keep distinct type applications opaque until each is opened?",
   "spec": [
     "logic.unfold.context",
     "logic.unfold.generic",
@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct Wrap<T> { value: T }\nimpl<T> Wrap<T> { #[decreases(k)]\nlogic fn p(n: Nat, k: Nat) -> Prop { if k === 0 { n === n } else { Self::p(n, k - 1) } } logic fn law(n: Nat) -> @(Wrap<bool>::p(n, 0)) { rewrite Wrap<u32>::p(n, 0) => (n === n) using prove!(Wrap<u32>::p(n, 0) === unfold!(Wrap<u32>::p(n, 0))); _ } }\n"
+    "app/main.prvb": "struct Wrap<T> { value: T }\nimpl<T> Wrap<T> { logic fn p(n: Nat) -> Prop { n === n } logic fn law(n: Nat) -> @(Wrap<bool>::p(n)) { rewrite Wrap<u32>::p(n) => (n === n) using prove!(Wrap<u32>::p(n) === unfold!(Wrap<u32>::p(n))); _ } }\n"
   },
   "error": {
     "path": "app/main.prvb",

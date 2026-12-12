@@ -1,5 +1,5 @@
 //~ question: Is a recursive logic fn opened by a written `unfold!` in its module?
-//~ spec: logic.fn.recursive, logic.unfold.scope
+//~ spec: logic.fn.recursive, logic.unfold.scope, logic.search.opened
 //~ rfc: 0063
 
 #[decreases(n)]

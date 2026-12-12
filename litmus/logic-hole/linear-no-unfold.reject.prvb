@@ -1,10 +1,9 @@
-//~ question: Does `linear` open a recursive logic fn to see its value?
+//~ question: Does `linear` open a logic fn to see its value?
 //~ spec: logic.hole.linear.never
 //~ rfc: 0047
 
-#[decreases(k)]
-logic fn three(k: Nat) -> Nat { if k === 0 { 3 } else { three(k - 1) } }
+logic fn three() -> Nat { 3 }
 
-logic fn bad(x: Nat, h: @(x < three(0))) -> @(x <= 2) { _ } //~ error[P0312]: no fact in scope proves
+logic fn bad(x: Nat, h: @(x < three())) -> @(x <= 2) { _ } //~ error[P0312]: no fact in scope proves
 
 fn main() {}

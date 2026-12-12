@@ -1,5 +1,5 @@
 {
-  "question": "Does opening p(a) leave p(b) closed for a recursive p without an explicit equality rewrite?",
+  "question": "Does opening p(a) leave p(b) opaque without an explicit equality rewrite?",
   "spec": [
     "logic.unfold.application",
     "logic.unfold.scope"
@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { #[decreases(k)]\npub logic fn p(n: Nat, k: Nat) -> Prop { if k === 0 { n === n } else { Self::p(n, k - 1) } } }\nimpl S { logic fn law(a: Nat,b: Nat) -> @(Self::p(b, 0)) { rewrite Self::p(a, 0) => (a === a) using prove!(Self::p(a, 0) === unfold!(Self::p(a, 0))); _ } }\n"
+    "app/main.prvb": "struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\nimpl S { logic fn law(a: Nat,b: Nat) -> @(Self::p(b)) { rewrite Self::p(a) => (a === a) using prove!(Self::p(a) === unfold!(Self::p(a))); _ } }\n"
   },
   "error": {
     "path": "app/main.prvb",

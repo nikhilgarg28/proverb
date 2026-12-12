@@ -1,9 +1,8 @@
-//~ question: Does the search leave a recursive fn's body closed when no `unfold!` names it?
+//~ question: Does the search leave a body closed when no `unfold!` names it?
 //~ spec: logic.unfold.scope
 //~ rfc: 0046
 
-#[decreases(k)]
-logic fn next(n: Nat, k: Nat) -> Nat { if k === 0 { n + 1 } else { next(n, k - 1) } }
+logic fn next(n: Nat) -> Nat { n + 1 }
 
-logic fn law(n: Nat) -> @(next(n, 0) === n + 1) { _ }  //~ error[P0312]: cannot prove
-//~ if-run: search would unfold recursive bodies with no bound on how far
+logic fn law(n: Nat) -> @(next(n) === n + 1) { _ }  //~ error[P0312]: cannot prove
+//~ if-run: every proof could depend on every body it can see, and RFC 0008's opacity would be gone

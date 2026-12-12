@@ -1,5 +1,5 @@
 {
-  "question": "Does compute also need an explicit opening for a recursive free helper?",
+  "question": "Does compute also need an explicit opening for a free source helper?",
   "spec": [
     "logic.fn.opaque"
   ],
@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "#[decreases(k)]\nlogic fn p(n: Nat, k: Nat) -> Prop { if k === 0 { n === n } else { p(n, k - 1) } }\nlogic fn law(n: Nat) -> @(p(n, 0)) { prove(p(n, 0)) by compute }\n"
+    "app/main.prvb": "logic fn p(n: Nat) -> Prop { n === n }\nlogic fn law(n: Nat) -> @(p(n)) { prove(p(n)) by compute }\n"
   },
   "error": {
     "path": "app/main.prvb",

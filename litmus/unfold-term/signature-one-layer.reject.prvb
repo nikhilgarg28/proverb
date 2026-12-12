@@ -1,15 +1,13 @@
-//~ question: Does an `unfold!` in a signature open only one layer, leaving the recursive fn called in the body closed to the caller?
+//~ question: Does an `unfold!` in a signature open only one layer, leaving calls in the body closed to the caller?
 //~ spec: logic.unfold.signature
 //~ rfc: 0046
 
-#[decreases(k)]
-logic fn inner(n: Nat, k: Nat) -> Prop { if k === 0 { n < 10 } else { inner(n, k - 1) } }
-#[decreases(k)]
-logic fn outer(n: Nat, k: Nat) -> Prop { if k === 0 { inner(n, 0) } else { outer(n, k - 1) } }
+logic fn inner(n: Nat) -> Prop { n < 10 }
+logic fn outer(n: Nat) -> Prop { inner(n) }
 
-logic fn take(n: Nat, h: @(outer(n, 0))) -> @(unfold!(outer(n, 0))) { h }   // gives if 0 === 0 { inner(n, 0) } .., not n < 10
+logic fn take(n: Nat, h: @(outer(n))) -> @(unfold!(outer(n))) { h }   // gives inner(n), not n < 10
 
-fn get(v: &[u32; 10], i: usize, h: @(outer(i, 0))) -> u32 {
+fn get(v: &[u32; 10], i: usize, h: @(outer(i))) -> u32 {
     let k = take(i, h);
     v[i]                                 //~ error[P0312]: cannot prove this index is in bounds
 }

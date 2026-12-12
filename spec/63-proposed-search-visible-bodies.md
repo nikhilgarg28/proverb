@@ -4,7 +4,7 @@
 [RFC 0063](../design/rfcs/0063-search-visible-bodies.md), proposed. None
 binds or is implemented.** On acceptance, the new rules join chapter 5
 and the revised rules replace their current text in chapters 5, 16, 17,
-22, 30 and 51. Sentences marked (S1), (S3) or (S4) follow the
+22, 30 and 51. Sentences marked (S3) or (S4) follow the
 recommended option of that open question in
 `issues/logic-body-visibility.md`, and change if the owner picks
 another.
@@ -22,15 +22,13 @@ reason. Mutual recursion does not exist (`logic.fn.total`).
 
 r[logic.search.bodies]
 Proof search *sees* a logic fn's body at a point of a declaration when
-the fn is not recursive (`logic.fn.recursive`), is not an opaque
-proposition (`logic.prop.opaque`), and either:
-
-- the declaration may open the fn with `unfold!` there
-  (`logic.unfold.helpers`, `logic.unfold.lookup`, `logic.unfold.defaults`,
-  `logic.unfold.generic`) (S1), or
-- the fn is `open` (`logic.fn.open`), its name is visible there, and,
-  for an implementation member, its implementation can be selected
-  there (`logic.unfold.generic`).
+the fn is `open` (`logic.fn.open`), its name is visible there, and, for
+an implementation member, its implementation can be selected there
+(`logic.unfold.generic`). Search sees no other body: a logic fn that is
+not `open` is closed to search everywhere, its own module included, and
+is opened only by a written `unfold!` (`logic.search.opened`). An `open`
+fn is never recursive (`logic.fn.recursive`) nor an opaque proposition
+(`logic.prop.opaque`).
 
 Where search sees a body, each step of a hole's search (a known fact,
 `compute`, `linear`, and the evaluation facts are read up to;
@@ -49,6 +47,21 @@ compared with the seen bodies unfolded (`logic.unfold.open`) (S4).
 
 A seen body is a body dependency of the proof, as an explicit opening is
 (`logic.unfold.dependencies`). The kernel's comparison is unchanged.
+
+r[logic.search.opened]
+A fact `E === unfold!(E)` (or `unfold!(E) === E`) in scope at a hole,
+where `E` is an application of a logic fn, is a *stated opening* of
+`E`. Each step of the hole's search may replace an occurrence of `E`,
+in the goal and in the facts, by `unfold!(E)`, one layer, as the fact
+says. Only that application is opened: another application of the same
+fn (`f(b)` beside a stated `f(a)`) stays closed, and so do the calls in
+the layer the replacement produces, unless search sees their bodies or
+they have stated openings of their own. An occurrence a replacement
+produces is not replaced again by the same fact, so a recursive fn
+opens one layer per stated opening. Nothing new is opened: writing
+`unfold!(E)` already required that the declaration may open `E`
+(`logic.unfold.helpers`, `logic.unfold.lookup`), and the fact is already
+a recorded body dependency (`logic.unfold.dependencies`).
 
 r[logic.fn.open]
 `open` before `logic fn` marks a pure logic fn that has a body, free or
@@ -85,25 +98,30 @@ shows that assuming the proposition proves nothing false.
 ## Revised rules
 
 `logic.fn.opaque`, revised: A source logic fn's body is opened at a call
-by an authorized `unfold!` (chapter 22), or by proof search where it
-sees the body (`logic.search.bodies`). A recursive fn's body is opened
-only by `unfold!`. The kernel's comparison is unchanged. Signatures and
+by an authorized `unfold!` (chapter 22), by proof search where the fn is
+`open` (`logic.search.bodies`), or by proof search at an application
+with a stated opening in scope (`logic.search.opened`). A fn that is not
+`open` stays closed to search in its declaring module too. The kernel's comparison is unchanged. Signatures and
 declared lemmas remain usable without an opening.
 
 `logic.hole`, revised: "a fact already known at that point, up to
-evaluation" reads "up to evaluation and the bodies search sees
-(`logic.search.bodies`); evaluation unfolds no recursive fn".
+evaluation" reads "up to evaluation, the bodies search sees
+(`logic.search.bodies`) and the stated openings in scope
+(`logic.search.opened`); evaluation unfolds no other body".
 
 `logic.hole.fact`, revised: the last sentence reads: Reading a fact this
 way opens no definition but the bodies search sees
-(`logic.search.bodies`).
+(`logic.search.bodies`) and the stated openings in scope
+(`logic.search.opened`).
 
 `logic.hole.linear`, revised: "an atom is never opened" reads "an atom
-is opened only where search sees its body (`logic.search.bodies`); what
-is left is an atom".
+is opened only where search sees its body (`logic.search.bodies`) or
+the application has a stated opening (`logic.search.opened`); what is
+left is an atom".
 
 `logic.hole.linear.never`, revised: `linear` never opens a definition
-other than by seeing its body (`logic.search.bodies`), applies a
+other than by seeing its body (`logic.search.bodies`) or by a stated
+opening (`logic.search.opened`), applies a
 library lemma, instantiates a quantifier, multiplies two atoms, or reads
 `||`, `==>` or a quantified fact.
 
@@ -114,7 +132,7 @@ body, and may be opened from any context where its name is visible".
 "Helper calls inside an opened body remain opaque until separately
 opened" reads "Helper calls inside an opened body stay closed unless
 search sees their bodies (`logic.search.bodies`) or they are separately
-opened".
+opened (`logic.search.opened`)".
 
 `logic.unfold.lookup`, revised: adds: An `open` implementation member
 may be opened from any context where it is visible and its
@@ -122,16 +140,19 @@ implementation can be selected (`logic.unfold.generic`).
 
 `logic.unfold.scope`, revised: "calls introduced by the expanded body
 stay opaque until separately opened" reads "stay closed unless search
-sees their bodies or they are separately opened". The last sentence
+sees their bodies or they are separately opened
+(`logic.search.opened`)". The last sentence
 reads: No wildcard, recursive reveal or implicit source body opening is
 introduced by `compute`, `linear`, proof holes or conversion beyond the
-bodies search sees (`logic.search.bodies`): elsewhere, a goal is proved
-through a body only where `unfold!` names it.
+bodies of `open` fns (`logic.search.bodies`): elsewhere, a goal is
+proved through a body only where a written `unfold!` names that
+application (`logic.search.opened`).
 
 `logic.unfold.open`, revised: the last sentence reads: Neither the
 search nor any other conversion opens or folds an application that no
 written `unfold!` names, unless search sees its body
-(`logic.search.bodies`) (S4).
+(`logic.search.bodies`) (S4); a stated opening in scope counts as
+naming it (`logic.search.opened`).
 
 `logic.unfold.checked`, revised: "bodyless trusted declarations" reads
 "bodyless trusted declarations, opaque propositions
@@ -148,8 +169,9 @@ are part of their interfaces".
 `logic.unfold.diagnostic`, revised: "uses the opaque signature" reads
 "uses the signature, with the bodies search sees". When a failed hole's
 goal or facts mention a fn whose body search does not see, the error
-names the fn and says why: it is recursive, or it is closed outside its
-module; `unfold!` (where allowed) or `open` would show it.
+names the fn and says why: it is not `open`, or it is recursive. It
+suggests stating the opening, `prove!(E === unfold!(E))`, where
+`unfold!` is allowed, or marking a non-recursive fn `open`.
 
 `mod.vis.signature`, revised: the last sentence reads: Publishing a
 logical function's declaration does not expose its body unless it is
