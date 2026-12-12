@@ -317,9 +317,15 @@ comparison decided by its decider (`Nat.ble x y === true`) as the
 comparison, and a negated comparison as its opposite. No other connective
 is read. Each `Nat` atom also has the fact `0 <= x`. A power of two
 `pow2(e)` (the kernel prelude's, which the core states shifts with) whose
-exponent is a numeral stays an atom and also has its value as facts:
-`pow2(8)` has `pow2(8) <= 256` and `256 <= pow2(8)`, which the kernel
-checks by computing the power. No other call is computed. At most 32 facts and
+exponent is a numeral is that numeral's power: as a factor it is a
+coefficient, so `x * pow2(4)` is `16 * x`, and as an atom it also has its
+value as facts: `pow2(8)` has `pow2(8) <= 256` and `256 <= pow2(8)`. The
+kernel checks each by computing the power. An atom `a / m` or `a % m`
+whose divisor `m` is a positive numeral, or such a power, has the facts
+`a % m < m` and `a === (a / m) * m + a % m` (the prelude's `Nat.mod_lt` and
+`Nat.div_mod_eq`), so a right shift by a constant count gives
+`r * 2^n <= x < (r + 1) * 2^n` (`ops.result-facts`). No other call is
+computed. At most 32 facts and
 32 atoms are considered; a problem past either limit is not proved.
 
 r[logic.hole.linear.split]
