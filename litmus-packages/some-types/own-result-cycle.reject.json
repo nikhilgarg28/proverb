@@ -1,8 +1,7 @@
 {
   "question": "May a function hide a type that holds its own Some result?",
   "spec": [
-    "gen.some.result",
-    "gen.some.core"
+    "gen.some.result"
   ],
   "rfc": "0066",
   "entry": "app",

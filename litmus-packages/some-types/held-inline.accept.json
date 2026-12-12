@@ -2,7 +2,8 @@
   "question": "May the body of a Some type hold its hidden type inline?",
   "spec": [
     "gen.some.type",
-    "gen.some.compile"
+    "gen.some.compile",
+    "gen.some.core"
   ],
   "rfc": "0066",
   "entry": "app",

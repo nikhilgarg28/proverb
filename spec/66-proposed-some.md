@@ -201,15 +201,9 @@ of `gen.some.let` keeps two such calls from mixing their results. A `Some` value
 it hides (`macro.template.splice` of RFC 0016).
 
 r[gen.some.core]
-The core calculus has no `Some` type, and gets one declaration: an *opaque
-type definition* `opaque f#i<P..>: B = H`, for binder `i` of the `Some`
-results of function `f` with generic parameters `P`, bound `B` and hidden
-type `H`. The core checks it once: `H` is well formed under `P`, mentions
-nothing open but `P`, satisfies `B` (each trait of `B` has its
-implementation at `H`), and mentions no opaque definition that mentions
-`f#i` back. Inside `f`'s body `f#i<P..>` is `H`; everywhere else it is an
-abstract type with bound `B`, checked as a type parameter with that bound
-is. Erasure replaces it by `H` at the call's arguments, as it replaces a
-type parameter, so nothing new is trusted. A parameter's `Some` is the type
-parameter of `gen.some.param`; a `let`'s binder is the initializer's type,
-checked against the bound where the `let` is.
+The core calculus has no `Some` type and no opaque type. Elaboration
+gives the core each value at its hidden type: a call's result at the
+callee's hidden type at the call's arguments, a parameter's `Some` as the
+type parameter of `gen.some.param`, a `let`'s binder as the initializer's
+type. Opacity is a rule of the type checker; the core, which sees more,
+checks the program as it checks any other.
