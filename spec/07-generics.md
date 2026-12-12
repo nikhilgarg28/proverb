@@ -243,12 +243,16 @@ execution, not a promised order across runs. This admits neither
 function-pointer comparisons nor pointer/integer casts.
 
 r[gen.std.tuple-impl]
-For each tuple arity used, the compiler generates comparison implementations
-under the required component bounds and checks their bodies, contracts
-and model-relation laws through the ordinary pipeline. There is no fixed
-arity cap, trusted comparison shortcut or general blanket implementation.
-Arrays, slices, `Option` and `Result` use ordinary conditional library
-implementations. All use [gen.compile](#compilation-of-generics).
+The standard library implements `PartialEq`, `Eq`, `PartialOrd` and `Ord`
+for tuples of 1 to 12 components, each under the same bound on every
+component: equality component-wise, order lexicographic. They are ordinary
+library implementations, checked with the rest of the library; nothing is
+generated when a program is built. A tuple of more than 12 components has
+none, so comparing two of them is an error, as for any type without the
+implementation. There is no trusted comparison shortcut or general blanket
+implementation. Arrays, slices, `Option` and `Result` use ordinary
+conditional library implementations. All use
+[gen.compile](#compilation-of-generics).
 
 r[gen.std.iter]
 The traits of iteration, which `for` uses
