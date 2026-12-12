@@ -143,7 +143,6 @@ ops-proved/chained-adds.accept.prvb: core accepts
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
-ops-union/union-known-variant.accept.prvb: 3 left out
 ops-using/deed-hidden-in-struct.reject.prvb: 3 left out
 ops-using/deed-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out
