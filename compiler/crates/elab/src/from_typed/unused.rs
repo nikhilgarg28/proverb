@@ -16,6 +16,7 @@ pub const UNUSED_NEED: Code = Code::warning(4);
 /// of the checked, filled program `p`: by file, with the span of each
 /// declaring token as `span` gives it.
 pub fn unused_entries(
+    st: &proverb_store::terms::Store,
     p: &c::Program,
     origins: &[FnOrigins],
     span: &dyn Fn(u32, u32) -> Span,
@@ -40,8 +41,8 @@ pub fn unused_entries(
             .map(|(_, s)| &s.gives);
         for u in &f.unwritten {
             let is = |x: &str| x == u.core;
-            let used = body.is_some_and(|b| b.mentions(&is))
-                || gives.is_some_and(|g| g.iter().any(|(_, t)| t.any_var(&is)));
+            let used = body.is_some_and(|b| b.mentions(st, &is))
+                || gives.is_some_and(|g| g.iter().any(|(_, t)| t.any_var(st, &is)));
             if used {
                 continue;
             }

@@ -11,6 +11,7 @@ proverb-syntax = { path = "../syntax" }
 proverb-resolve = { path = "../resolve" }
 proverb-types = { path = "../types" }
 proverb-core = { path = "../core" }
+proverb-store = { path = "../store" }
 proverb-typed = { path = "../typed" }
 num-bigint = "0.4"
 num-traits = "0.2"
