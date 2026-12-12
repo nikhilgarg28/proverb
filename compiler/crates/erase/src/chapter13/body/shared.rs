@@ -2382,7 +2382,8 @@ impl Fx<'_, '_> {
     /// (`core.any.dyn`).
     fn open_cell(&mut self, p: &Place, binders: &[c::AnyBinder], names: &[String]) {
         let mut at = 0;
-        for (i, ((bounds, _), name)) in binders.iter().zip(names).enumerate() {
+        for (i, (binder, name)) in binders.iter().zip(names).enumerate() {
+            let bounds = &binder.bounds;
             let r = self.new_local(&format!("{name}.record"), byte_ptr());
             self.entry(Stmt::Assign(
                 Place::local(r),
@@ -2538,7 +2539,8 @@ impl Fx<'_, '_> {
         let cs: Vec<Ty> = witnesses.iter().map(|c| self.close(c)).collect();
         let at_cs = |fx: &Self, u: &Ty| fx.cx.close(&inst_types(u, &cs), &vec![]);
         let mut at = 0;
-        for (i, ((bounds, _), w)) in binders.iter().zip(&cs).enumerate() {
+        for (i, (binder, w)) in binders.iter().zip(&cs).enumerate() {
+            let bounds = &binder.bounds;
             let rec = self.record_of(w)?;
             self.emit(Stmt::Assign(path.clone().field(at), Value::Use(rec)));
             at += 1;

@@ -495,7 +495,7 @@ impl Env {
         // its own elaboration reports why.
         let mut ctors = vec![];
         for d in decls {
-            let tys = Types { env: &env, d };
+            let tys = Types::new(&env, d);
             if let Some(Ok(cs)) = tys.logical_ctors() {
                 ctors.push((d.path_of(d.path).to_string(), cs));
             }
@@ -600,7 +600,7 @@ impl Env {
                 let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
                     continue;
                 };
-                let tys = Types { env: &env, d };
+                let tys = Types::new(&env, d);
                 if let Ok(w) = tys.witness(d.node, iface, i, tr) {
                     found.push((path.to_string(), w));
                 }
@@ -626,7 +626,7 @@ impl Env {
                 _ => (false, path.clone()),
             };
             let names = local_names(f);
-            if let Ok(step) = (Types { env: &env, d }).step(st, f, &names, bound, callee) {
+            if let Ok(step) = Types::new(&env, d).step(st, f, &names, bound, callee) {
                 env.steps.insert(path, step);
             }
         }
@@ -641,7 +641,7 @@ impl Env {
                 continue;
             }
             let names = local_names(f);
-            if let Ok((sig, _)) = (Types { env: &env, d }).sig(st, f, &names) {
+            if let Ok((sig, _)) = Types::new(&env, d).sig(st, f, &names) {
                 let props = sig.needs[..proofs]
                     .iter()
                     .map(|q| match &q.ty {
@@ -713,7 +713,7 @@ impl Env {
                 if env.logic_types.contains_key(path) {
                     continue;
                 }
-                let tys = Types { env: &env, d };
+                let tys = Types::new(&env, d);
                 if let Ok(ty) = tys.logic_fn_type(f, &local_names(f)) {
                     env.logic_types.insert(path.to_string(), ty);
                     added = true;
@@ -724,7 +724,7 @@ impl Env {
                 if env.logic_fns.contains_key(path) || !env.logic_types.contains_key(path) {
                     continue;
                 }
-                let tys = Types { env: &env, d };
+                let tys = Types::new(&env, d);
                 if let Ok(v) = tys.logic_fn(f, &local_names(f)) {
                     env.logic_fns.insert(path.to_string(), v);
                     added = true;
@@ -993,7 +993,11 @@ pub struct PendingSig {
 
 /// Elaborate one declaration.
 pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
-    let tys = Types { env, d };
+    let renamed = std::cell::RefCell::default();
+    let tys = Types {
+        renamed: Some(&renamed),
+        ..Types::new(env, d)
+    };
     let name = d.path_of(d.path).to_string();
     let wheres = match &d.kind {
         t::DeclKind::Fn(f) => &f.wheres,
@@ -1429,7 +1433,7 @@ fn build_interface(
         for (k, (w, (j, js, field))) in tr.wheres.iter().zip(bounds).enumerate() {
             // the `where` bounds before it, which its types may name
             env.interfaces.insert(path.clone(), iface.clone());
-            let tys = Types { env: &*env, d };
+            let tys = Types::new(&*env, d);
             let at = tys.image(d.node, w.ty).ok()?;
             let args = w
                 .bound
@@ -1466,7 +1470,7 @@ fn build_interface(
             let t::DeclKind::LogicFn(f) = &md.kind else {
                 continue;
             };
-            let ty = (Types { env: &*env, d: md }).member_type(f, &path).ok()?;
+            let ty = Types::new(&*env, md).member_type(f, &path).ok()?;
             if matches!(md.ty(f.ret), t::Ty::Proof(_)) {
                 iface.laws.insert(m.clone());
             }
@@ -2435,6 +2439,22 @@ fn local_names(f: &t::FnDecl) -> Vec<String> {
 struct Types<'a> {
     env: &'a Env,
     d: &'a t::TypedDecl,
+    /// The type parameters a trait value pattern names, by the name the
+    /// pattern that opened its place gave them: two patterns on one place
+    /// may name the hidden types differently, and Core opens the place
+    /// once (`core.any.open`). The typed tree names each binding apart.
+    /// None outside a body, where no pattern opens a place.
+    renamed: Option<&'a std::cell::RefCell<std::collections::HashMap<String, String>>>,
+}
+
+impl<'a> Types<'a> {
+    fn new(env: &'a Env, d: &'a t::TypedDecl) -> Types<'a> {
+        Types {
+            env,
+            d,
+            renamed: None,
+        }
+    }
 }
 
 impl Types<'_> {
@@ -2602,7 +2622,12 @@ impl Types<'_> {
                     indices: self.index_ids(st, node, indices)?,
                 }
             }
-            t::Ty::Param(x) => c::Ty::Param { name: x.clone() },
+            t::Ty::Param(x) => c::Ty::Param {
+                name: match self.renamed {
+                    Some(r) => r.borrow().get(x).unwrap_or(x).clone(),
+                    None => x.clone(),
+                },
+            },
             t::Ty::Assoc {
                 r#trait,
                 name,
@@ -2644,20 +2669,22 @@ impl Types<'_> {
             t::Ty::Any { binders, body } => {
                 let mut out = Vec::with_capacity(binders.len());
                 for b in binders {
-                    if b.copy {
-                        return unsupported(node, "a trait value type whose hidden type is `Copy`");
-                    }
                     let mut bounds = Vec::with_capacity(b.bounds.len());
+                    // as for a type parameter's bound (`Self::ty_params`):
+                    // the associated types a bound fixes are checked by
+                    // the type checker, and Core's bounds carry none
                     for r in &b.bounds {
-                        if !r.bindings.is_empty() {
-                            return unsupported(
-                                node,
-                                "a trait value type that fixes an associated type",
-                            );
-                        }
-                        bounds.push((self.path(r.r#trait), self.tys(st, node, &r.args)?));
+                        bounds.push(c::AnyBound {
+                            r#trait: self.path(r.r#trait),
+                            args: self.tys(st, node, &r.args)?,
+                            indices: self.index_ids(st, node, &r.indices)?,
+                        });
                     }
-                    out.push((bounds, b.maybe_linear));
+                    out.push(c::AnyBinder {
+                        bounds,
+                        maybe_linear: b.maybe_linear,
+                        copy: b.copy,
+                    });
                 }
                 c::Ty::Any {
                     binders: out,
@@ -3473,6 +3500,12 @@ enum Frame {
     Release {
         x: String,
     },
+    /// `hold x = & p` (`core.check.hold`): a name for the place `p`,
+    /// read through it until `release x`.
+    Hold {
+        x: String,
+        p: c::Place,
+    },
     /// A loop: the rest of the block is its exit.
     Loop {
         l: String,
@@ -3604,6 +3637,17 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     c::Stmt::Release {
                         x,
                         binds: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
+                Frame::Hold { x, p } => (
+                    c::Stmt::Hold {
+                        x,
+                        exclusive: false,
+                        p,
+                        apart: vec![],
                         rest,
                     },
                     vec![],
@@ -3790,6 +3834,10 @@ struct Body<'a> {
     /// the payload moved out, leaves the place moved-out
     /// (`core.any.exit`).
     any_opens: BTreeMap<String, c::Place>,
+    /// The trait value places a pattern on a borrowed part reaches, by the
+    /// hold of mode `&` each is opened through, which is released after
+    /// its `pack` (`core.any.open` opens a root or a name bound by a hold).
+    any_holds: Vec<(c::Place, String)>,
     /// The parameters held by `&`, which nothing writes.
     shared: BTreeSet<String>,
 }
@@ -3941,6 +3989,7 @@ impl<'a> Body<'a> {
                 .collect(),
             drop_self,
             any_opens: BTreeMap::new(),
+            any_holds: Vec::new(),
             shared,
             next_id: 0,
             aliases: BTreeMap::new(),
@@ -4338,7 +4387,12 @@ impl<'a> Body<'a> {
             {
                 self.seg.written.insert(r.to_string());
             }
-            self.push(Frame::Pack { p });
+            self.push(Frame::Pack { p: p.clone() });
+        }
+        if let c::Place::Loc { x: h } = &p
+            && self.any_holds.iter().any(|(_, v)| v == h)
+        {
+            self.push(Frame::Release { x: h.clone() });
         }
         true
     }
@@ -7888,15 +7942,12 @@ impl<'a> Body<'a> {
         let r = (|| {
             let p = col.place.clone();
             // Core opens a root, or a field of a place taken apart by
-            // value already (`core.any.open`)
+            // value already, or a name bound by a hold (`core.any.open`):
+            // a borrowed part is opened through a hold of mode `&`
             let mut q = &p;
+            let mut borrowed = false;
             while let c::Place::Field { p: inner, .. } = q {
-                if !col.by_value {
-                    return unsupported(
-                        col.pat.node,
-                        "a trait value pattern on a borrowed part of a value",
-                    );
-                }
+                borrowed |= !col.by_value;
                 q = inner;
             }
             if !matches!(q, c::Place::Loc { .. }) {
@@ -7905,6 +7956,18 @@ impl<'a> Body<'a> {
                     "a trait value pattern on a part of this value",
                 );
             }
+            let p = if borrowed {
+                let h = self.fresh("held");
+                self.push(Frame::Hold {
+                    x: h.clone(),
+                    p: p.clone(),
+                });
+                self.shared.insert(h.clone());
+                self.any_holds.push((p, h.clone()));
+                c::Place::Loc { x: h }
+            } else {
+                p
+            };
             let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
             let c::Ty::Any { binders, .. } = &ty else {
                 return unsupported(col.pat.node, "a trait value pattern of this type");
@@ -7919,9 +7982,9 @@ impl<'a> Body<'a> {
             for (x, b) in params.iter().zip(binders) {
                 self.scope.push(c::TyParam {
                     name: x.clone(),
-                    bounds: c::any::bounds_at(self.st, &cs, &[], &b.0),
-                    maybe_linear: b.1,
-                    copy: false,
+                    bounds: c::any::bounds_at(self.st, &cs, &[], &b.bounds),
+                    maybe_linear: b.maybe_linear,
+                    copy: b.copy,
                 });
             }
             self.push(Frame::OpenAny {
@@ -7955,17 +8018,27 @@ impl<'a> Body<'a> {
                 let t::PatKind::Any { params: names, sub } = &c0.pat.kind else {
                     return unsupported(c0.pat.node, "this pattern");
                 };
-                if names != params {
-                    return unsupported(
-                        c0.pat.node,
-                        "two trait value patterns on one value that name its types differently",
-                    );
+                if names.len() != params.len() {
+                    return unsupported(c0.pat.node, "a trait value pattern of this type");
                 }
+                for (x, y) in names.iter().zip(params) {
+                    if x != y {
+                        let Some(r) = self.tys.renamed else {
+                            return unsupported(c0.pat.node, "a trait value pattern here");
+                        };
+                        r.borrow_mut().insert(x.clone(), y.clone());
+                    }
+                }
+                // the latest hold of the place: the open this tree makes
+                let opened = match self.any_holds.iter().rev().find(|(q, _)| *q == c0.place) {
+                    Some((_, h)) => c::Place::Loc { x: h.clone() },
+                    None => c0.place.clone(),
+                };
                 row.cols.insert(
                     i,
                     Col {
                         place: c::Place::AnyPayload {
-                            p: Box::new(c0.place.clone()),
+                            p: Box::new(opened),
                         },
                         by_value: col.by_value,
                         ty: sub.ty,

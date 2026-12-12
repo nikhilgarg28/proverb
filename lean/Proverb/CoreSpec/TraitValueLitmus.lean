@@ -32,6 +32,11 @@ def otherTrait : TraitDecl :=
   { name := "Other", interface := .lam (.sort 1) boolTy
     members := [("other", { params := [], ret := .owned u32 })] }
 
+/-- `trait Within<; n: Nat> { }`, an indexed trait, and `impl Within<; 1>
+for u8`. -/
+def withinTrait : TraitDecl :=
+  { name := "Within", interface := .lam (.sort 1) boolTy, indices := [("n", .ty (c "Nat"))] }
+
 def constFn (n : Int) : Sg × S := ({ params := [], ret := .owned u32 }, .ret (int n 32 false) [])
 
 /-- `impl Named for u8 { fn id() -> u32 { 10 } }`, `impl Named for u64
@@ -39,12 +44,13 @@ def constFn (n : Int) : Sg × S := ({ params := [], ret := .owned u32 }, .ret (i
 def impls : List Impl :=
   [{ ty := u8, trait := "Named", witness := KernelLitmus.star, members := [("id", "u8_id")] },
    { ty := u64, trait := "Named", witness := KernelLitmus.star, members := [("id", "u64_id")] },
-   { ty := u8, trait := "Other", witness := KernelLitmus.star, members := [("other", "u8_other")] }]
+   { ty := u8, trait := "Other", witness := KernelLitmus.star, members := [("other", "u8_other")] },
+   { ty := u8, trait := "Within", witness := KernelLitmus.star, traitIndices := [.nat 1] }]
 
 def withTraitValues (P : Program) : Program :=
   let P := withGenerics P
   { P with
-    traits := P.traits ++ [namedTrait, otherTrait]
+    traits := P.traits ++ [namedTrait, otherTrait, withinTrait]
     impls := P.impls ++ impls
     fns := P.fns ++ [("u8_id", (constFn 10).1), ("u64_id", (constFn 20).1), ("u8_other", (constFn 30).1)]
     bodies := P.bodies ++ [("u8_id", (constFn 10).2), ("u64_id", (constFn 20).2), ("u8_other", (constFn 30).2)] }
@@ -53,7 +59,8 @@ def withTraitValues (P : Program) : Program :=
 def B (i : Nat) : Ty := .param (anyBinder 0 i)
 
 /-- `Any<|S: <bounds>| <body>>` with one type binder. -/
-def any1 (bounds : List String) (body : Ty) : Ty := .any [(bounds.map (·, []), false)] [] body
+def any1 (bounds : List String) (body : Ty) (copy := false) : Ty :=
+  .any [(bounds.map (·, [], []), false, copy)] [] body
 
 /-- `Any<|S: Named| u32>` -/
 def named : Ty := any1 ["Named"] u32
@@ -124,6 +131,11 @@ def token : KTy := .perm "Token" .nil
 def heldTok : Ty := any1 ["Named"] (.logical token)
 def heldTokL : KTy := (anyLT (fun _ => unitTy) heldTok).getD .none
 
+/-- `Any<|S: Within<; n>| Token>`: a logical trait value type whose bound
+has a logical index, which its type as a variable of `L` depends on. -/
+def withinTok (n : Nat) : Ty := .any [([("Within", [], [.nat n])], false, false)] [] (.logical token)
+def withinTokL (n : Nat) : KTy := (anyLT (fun _ => unitTy) (withinTok n)).getD .none
+
 /-- `fn hide(; k: Token) -> ((); w: Any<|S: Named| Token>)` -/
 def hideSig : Sg :=
   { needs := [{ name := "k", ty := token, perm := true }], gives := [("w", heldTokL)] }
@@ -152,6 +164,11 @@ def mkFn : String × Sg × S := ("mk8", { params := [], ret := .owned u8 }, .ret
 mentions the hidden type, so its drop runs at the witness in the cell. -/
 def holderOf (t : Ty) : Ty := .named "Holder" [t] []
 def heldMaker : Ty := any1 ["Named"] (holderOf (.fnPtr [] [] (B 0)))
+
+/-- `fn copyIdOf<T: Named + Copy>() -> u32 { Named<T>::id() }`. -/
+def copyIdOf : String × Sg × S :=
+  ("copyIdOf", { typeParams := [{ name := "T", bounds := ["Named"], copy := true }], ret := .owned u32 },
+    member "a" "Named" "id" (.param "T") <| ret "a")
 
 /-- `fn idOf<T: Named>() -> u32 { Named<T>::id() }`, called at an opened
 type: through its shared body, whatever the policy. -/
@@ -289,6 +306,48 @@ def cases : List Case := [
     fns := [("hide", { hideSig with needs := [{ name := "k", ty := .perm "Other" .nil, perm := true }] },
       .anyHold "x" heldTok [u8] [] "k" (.ret (.const .unit) [.perm "x" .val]))]
     body := .ret (int 0 32 false) []
+    expect := "core.any.construct" },
+  { name := "a permission hidden in a logical trait value whose bound has a logical index"
+    fns := [("hide", { hideSig with gives := [("w", withinTokL 1)] },
+      .anyHold "x" (withinTok 1) [u8] [] "k" (.ret (.const .unit) [.perm "x" .val]))]
+    body := .ret (int 0 32 false) []
+    expect := "ok", result := some 0 },
+  { name := "a hidden type whose implementation is at another index than the bound's"
+    fns := [("hide", { hideSig with gives := [("w", withinTokL 2)] },
+      .anyHold "x" (withinTok 2) [u8] [] "k" (.ret (.const .unit) [.perm "x" .val]))]
+    body := .ret (int 0 32 false) []
+    expect := "core.any.construct" },
+  { name := "a logical trait value given where its bound is at another index"
+    fns := [("hide", { hideSig with gives := [("w", withinTokL 2)] },
+      .anyHold "x" (withinTok 1) [u8] [] "k" (.ret (.const .unit) [.perm "x" .val]))]
+    body := .ret (int 0 32 false) []
+    expect := "core.check.call" },
+  { name := "a trait value whose binder is bounded Copy, copied"
+    body := build "v" (any1 ["Named"] u32 true) u8 1 <|
+      .var "w" (any1 ["Named"] u32 true) <| .assign (loc "w") (.use (.copy (loc "v"))) <|
+      .ret (int 0 32 false) []
+    expect := "ok", result := some 0 },
+  { name := "a generic function needing Copy called at a type opened from a Copy binder"
+    fns := [copyIdOf]
+    body :=
+      build "v" (any1 ["Named"] u32 true) u64 1 <|
+      .openAny (loc "v") (any1 ["Named"] u32 true) ["S"] [] <|
+        .var "a" u32 <| .assign (loc "a") (call "copyIdOf" [.param "S"] []) <|
+        .pack (loc "v") [] <| ret "a"
+    expect := "ok", result := some 20 },
+  { name := "a trait value whose binder is bounded Copy is not one whose binder is not"
+    body := build "v" (any1 ["Named"] u32 true) u8 1 <|
+      .var "w" named <| .assign (loc "w") (.use (.copy (loc "v"))) <|
+      .ret (int 0 32 false) []
+    expect := "core.check.assign" },
+  { name := "a binder both ?Discard and Copy"
+    body := build "v" (.any [(["Named"].map (·, [], []), true, true)] [] u32) u8 1 <|
+      .ret (int 0 32 false) []
+    expect := "core.any.type" },
+  { name := "a witness that is not Copy for a binder bounded Copy"
+    body := .var "v" (any1 ["Named"] u32 true) <|
+      .assign (loc "v") (.anyMk (any1 ["Named"] u32 true) [guard] [] (int 1 32 false)) <|
+      .ret (int 0 32 false) []
     expect := "core.any.construct" },
   { name := "a trait value's snapshot is a value of the kernel's opaque type, equal to itself"
     fns := [("same", sameSig (.var "v"), sameBody (refl namedK (.var "v")))]

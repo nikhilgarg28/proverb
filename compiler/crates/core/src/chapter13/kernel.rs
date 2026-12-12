@@ -14,8 +14,8 @@
 use super::context::RProj;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam, PermRecord, Program,
-    Shape, StructDecl, Tm, Ty, TyParam,
+    AnyBinder, AnyBound, Bound, Callee, Const, EnumDecl, Integer, Len, LogicalTy, Mode, NeedsParam,
+    PermRecord, Program, Shape, StructDecl, Tm, Ty, TyParam,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
@@ -631,9 +631,16 @@ impl Ty {
             } => Ty::Any {
                 binders: binders
                     .iter()
-                    .map(|(bounds, d)| {
-                        let bounds = bounds.iter().map(|(i, args)| (i.clone(), all(args)));
-                        (bounds.collect(), *d)
+                    .map(|binder| {
+                        let bounds = binder.bounds.iter().map(|b| AnyBound {
+                            r#trait: b.r#trait.clone(),
+                            args: all(&b.args),
+                            indices: b.indices.clone(),
+                        });
+                        AnyBinder {
+                            bounds: bounds.collect(),
+                            ..binder.clone()
+                        }
                     })
                     .collect(),
                 logicals: logicals.clone(),
@@ -709,12 +716,20 @@ impl Ty {
             } => Ty::Any {
                 binders: binders
                     .iter()
-                    .map(|(bounds, d)| {
-                        let bounds = bounds
+                    .map(|binder| {
+                        let bounds = binder
+                            .bounds
                             .iter()
-                            .map(|(i, args)| (i.clone(), all(st, args)))
+                            .map(|b| AnyBound {
+                                r#trait: b.r#trait.clone(),
+                                args: all(st, &b.args),
+                                indices: terms(st, &b.indices),
+                            })
                             .collect();
-                        (bounds, *d)
+                        AnyBinder {
+                            bounds,
+                            ..binder.clone()
+                        }
                     })
                     .collect(),
                 logicals: logicals.iter().map(|a| a.subst(st, s)).collect(),

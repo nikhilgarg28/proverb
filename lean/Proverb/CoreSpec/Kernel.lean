@@ -1210,7 +1210,7 @@ partial def mentionsAnyBinder (k : Nat) (lvl : Nat) : Ty → Bool
   | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any (mentionsAnyBinder k lvl)
   | .fnPtr _ ps r | .externFn ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
   | .any bs _ body =>
-    (bs.any fun b => b.1.any fun e => e.2.any (mentionsAnyBinder k (lvl + 1)))
+    (bs.any fun b => b.1.any fun e => e.2.1.any (mentionsAnyBinder k (lvl + 1)))
       || mentionsAnyBinder k (lvl + 1) body
   | _ => false
 
@@ -1244,12 +1244,15 @@ partial def anySkeletonAt (k : Nat) (T : Ty) : StateT (List Ty) Option String :=
   | .any bs [] body => anySkeletonAny k bs body
   | _ => failure
 where
-  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty) × Bool)) (body : Ty) :
+  -- a bound's logical indices are left out: they constrain the hidden
+  -- type, not the value, as selecting an implementation disregards them
+  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty × List KTm) × Bool × Bool)) (body : Ty) :
       StateT (List Ty) Option String := do
-    let binders ← bs.mapM fun (bounds, maybeLinear) => do
-      let bounds ← bounds.mapM fun (I, args) =>
+    let binders ← bs.mapM fun (bounds, maybeLinear, copy) => do
+      let bounds ← bounds.mapM fun (I, args, _) =>
         return s!"{I}<{", ".intercalate (← args.mapM (anySkeletonAt (k + 1)))}>"
-      return (if maybeLinear then "?Discard + " else "") ++ " + ".intercalate bounds
+      return (if maybeLinear then "?Discard + " else "") ++ (if copy then "Copy + " else "") ++
+        " + ".intercalate bounds
     return s!"Any<|{", ".intercalate binders}| {← anySkeletonAt (k + 1) body}>"
 
 /-- The skeleton of a trait value type and the parts it abstracts, in
@@ -1282,16 +1285,22 @@ change under substitution, so the type of an instance is the instance of
 the type. -/
 def anyLT (image : Ty → KTm) : Ty → Option KTy
   | .any bs ls (.logical B) => do
-    let bound (b : String × List Ty) : StateT (List Ty) Option String :=
-      return s!"{b.1}<{", ".intercalate (← b.2.mapM (anySkeletonAt 1))}>"
-    let binderKey (b : List (String × List Ty) × Bool) : StateT (List Ty) Option String :=
-      return (if b.2 then "?Discard + " else "") ++ " + ".intercalate (← b.1.mapM bound)
+    let bound (b : String × List Ty × List KTm) : StateT (List Ty) Option String :=
+      return s!"{b.1}<{", ".intercalate (← b.2.1.mapM (anySkeletonAt 1))}>"
+    let binderKey (b : List (String × List Ty × List KTm) × Bool × Bool) : StateT (List Ty) Option String :=
+      return (if b.2.1 then "?Discard + " else "") ++ (if b.2.2 then "Copy + " else "") ++
+        " + ".intercalate (← b.1.mapM bound)
     let (binders, tys) ← (bs.mapM binderKey).run []
     let binder (x : String) : Bool := x.startsWith "%any"
-    let ((ls, B), tms) := (do
+    -- a bound's logical indices are abstracted as the body's terms are:
+    -- what a logical trait value holds depends on them
+    let ((is, ls, B), tms) := (do
+      let is ← bs.mapM fun (bounds, _) => bounds.mapM fun (_, _, idx) => idx.mapM (KTm.abstr binder)
       let ls ← ls.mapM (KTy.abstr binder)
-      return (ls, ← B.abstr binder) : StateM (List KTm) (List KTy × KTy)).run []
-    some (.perm s!"Any#|{", ".intercalate binders}; {", ".intercalate (ls.map KTy.key)}| {B.key}"
+      return (is, ls, ← B.abstr binder) : StateM (List KTm) (List (List (List KTm)) × List KTy × KTy)).run []
+    let indexKeys := is.flatten.flatten.map KTm.key
+    let indexed := if indexKeys.isEmpty then "" else s!" where {" ".intercalate indexKeys}"
+    some (.perm s!"Any#|{", ".intercalate binders}; {", ".intercalate (ls.map KTy.key)}| {B.key}{indexed}"
       (.ofList (tys.map image ++ tms)))
   | _ => none
 
@@ -1882,10 +1891,11 @@ def logic (P : Program) : Logic KTm KTy where
 /-- The program inside the body of a trait value type with these binders:
 each binder a type parameter so bounded (`gen.any.class`), the names of
 enclosing binders one level further out. -/
-def Program.inAny (P : Program) (bs : List (List (String × List Ty) × Bool)) : Program :=
+def Program.inAny (P : Program) (bs : List (List (String × List Ty × List KTm) × Bool × Bool)) : Program :=
   { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
-      bs.mapIdx fun i (bounds, maybeLinear) =>
-        { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }, maybeLinear } }
+      bs.mapIdx fun i (bounds, maybeLinear, copy) =>
+        { name := anyBinder 0 i, bounds := bounds.map fun (I, args, indices) => { trait := I, args, indices },
+          maybeLinear, copy } }
 
 /-- A value of the type may be copied (`core.check.copy`): a primitive, a
 pointer or a function pointer; a tuple or array of Copy types; a type
@@ -2089,15 +2099,15 @@ def Program.heldParams (P : Program) : List (String × List Bool) := Id.run do
 
 /-- `core.any.type`: each binder of the trait value type names a declared
 trait at most once, its bounds in the order of the traits' declarations,
-and a run-time body holds none of the type binders inline, so its layout
+it is not both `?Discard` and `Copy`, and a run-time body holds none of the type binders inline, so its layout
 does not depend on the witnesses (`gen.any.layout`, by the relation of
 `types.decl.finite`). -/
 def anyTypeOk (P : Program) : Ty → Bool
   | .any binders _ body =>
     let index (I : String) : Option Nat := P.traits.findIdx? (·.name == I)
-    let ordered := binders.all fun (bounds, _) =>
+    let ordered := binders.all fun (bounds, maybeLinear, copy) =>
       let is := bounds.map fun b => index b.1
-      is.all Option.isSome && sorted (is.filterMap id)
+      is.all Option.isSome && sorted (is.filterMap id) && !(maybeLinear && copy)
     let layout := match body with
       | .logical _ => true
       | _ => (holdsInline P.heldParams body).2.all fun x =>
@@ -2508,7 +2518,7 @@ partial def anyNodes : Ty → List Ty
   | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.flatMap anyNodes
   | .fnPtr _ ps r | .externFn ps r => ps.flatMap anyNodes ++ anyNodes r
   | T@(.any bs _ body) =>
-    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap anyNodes) ++ anyNodes body
+    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.1.flatMap anyNodes) ++ anyNodes body
   | _ => []
 
 def targetTys (f : Target KTm KTy) : List Ty :=

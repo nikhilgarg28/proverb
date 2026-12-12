@@ -311,10 +311,11 @@ impl Cx<'_> {
             Ty::Any { binders, body, .. } => {
                 let mut bounds = vec![];
                 let mut cell = vec![];
-                for (i, (bs, _)) in binders.iter().enumerate() {
+                for (i, binder) in binders.iter().enumerate() {
+                    let bs = &binder.bounds;
                     let mut b = vec![];
-                    for (r#trait, args) in bs {
-                        b.push((r#trait.clone(), all(args)?));
+                    for bound in bs {
+                        b.push((bound.r#trait.clone(), all(&bound.args)?));
                     }
                     bounds.push(b);
                     cell.push(super::body::byte_ptr());

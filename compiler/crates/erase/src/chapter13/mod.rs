@@ -312,17 +312,10 @@ pub(crate) fn bound_at(cx: &Cx<'_>, b: &c::Bound, s: &ty::Subst) -> c::Bound {
 /// supertraits after it: the member tables its cell holds for the binder,
 /// in order (`core.any.dyn`, `Erase.cellBounds`). The bounds' arguments and
 /// the binder itself are written as in the type, `c::any_binder(0, i)`.
-pub(crate) fn cell_bounds(cx: &Cx<'_>, bounds: &[(String, Vec<c::Ty>)], i: usize) -> Vec<c::Bound> {
+pub(crate) fn cell_bounds(cx: &Cx<'_>, bounds: &[c::AnyBound], i: usize) -> Vec<c::Bound> {
     let q = c::TyParam {
         name: c::any_binder(0, i),
-        bounds: bounds
-            .iter()
-            .map(|(r#trait, args)| c::Bound {
-                r#trait: r#trait.clone(),
-                args: args.clone(),
-                indices: vec![],
-            })
-            .collect(),
+        bounds: bounds.iter().map(c::AnyBound::bound).collect(),
         maybe_linear: false,
         copy: false,
     };

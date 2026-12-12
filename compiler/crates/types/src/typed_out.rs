@@ -855,22 +855,40 @@ impl<'a> Emit<'a> {
         for e in self.view.list(entries).to_vec() {
             match self.view.kind(e) {
                 Kind::Trait(item, l) => {
-                    // a trait value's binders carry no index terms in Core
-                    // yet (`core.any.type`)
-                    let logical = self.sigs.traits.get(&item).is_some_and(|tr| {
-                        tr.generics.iter().any(|g| g.kind == GenericKind::Logical)
-                    });
-                    if logical {
-                        return unsupported(
-                            at,
-                            "a trait value type whose bound has a logical argument",
-                        );
-                    }
+                    // the bound's arguments at the trait's opaque index
+                    // parameters are its index terms (`core.any.type`)
                     let parts = self.view.list(l).to_vec();
+                    let generics = self
+                        .sigs
+                        .traits
+                        .get(&item)
+                        .map_or(Vec::new(), |tr| tr.generics.clone());
+                    let (mut tys, mut indices) = (Vec::new(), Vec::new());
+                    if generics.iter().any(|g| g.kind == GenericKind::Logical) {
+                        if args.is_some() || parts.len() != generics.len() {
+                            return unsupported(
+                                at,
+                                "a trait value type whose bound has a logical argument",
+                            );
+                        }
+                        for (g, &a) in generics.iter().zip(&parts) {
+                            match (g.kind, g.opaque_index) {
+                                (GenericKind::Logical, Some(_)) => {
+                                    indices.push(self.index_arg(at, a)?)
+                                }
+                                (GenericKind::Logical, None) => {
+                                    return unsupported(at, "a bound with a logical argument");
+                                }
+                                _ => tys.push(self.ty_in(at, a, args)?),
+                            }
+                        }
+                    } else {
+                        tys = self.ty_list_in(at, &parts, args)?;
+                    }
                     let r = t::TraitRef {
                         r#trait: self.path(item_path(self.resolved, item)),
-                        args: self.ty_list_in(at, &parts, args)?,
-                        indices: Vec::new(),
+                        args: tys,
+                        indices,
                         bindings: Vec::new(),
                     };
                     bounds.push((item, r));

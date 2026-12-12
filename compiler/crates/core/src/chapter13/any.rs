@@ -11,8 +11,9 @@
 use super::kernel::{Kernel, apps, c, lookup, record_fns, unit_ty};
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Len, LogicalTy, Mode, Operand, Program, RVal, RootPerm,
-    Shape, Stmt, Target, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
+    AnyBinder, AnyBound, Bound, FnResult, FnSig, Len, LogicalTy, Mode, Operand, Program, RVal,
+    RootPerm, Shape, Stmt, Target, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in,
+    any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
 use proverb_store::terms::{Store, Sym};
@@ -342,18 +343,28 @@ impl Ty {
             } => Ty::Any {
                 binders: binders
                     .iter()
-                    .map(|(bounds, m)| {
-                        let bounds = bounds
+                    .map(|binder| {
+                        let bounds = binder
+                            .bounds
                             .iter()
-                            .map(|(i, args)| {
-                                let args = args
+                            .map(|b| AnyBound {
+                                r#trait: b.r#trait.clone(),
+                                args: b
+                                    .args
                                     .iter()
                                     .map(|t| t.inst_any(st, d + 1, tys, inst))
-                                    .collect();
-                                (i.clone(), args)
+                                    .collect(),
+                                indices: b
+                                    .indices
+                                    .iter()
+                                    .map(|t| (inst.tm)(st, d + 1, t))
+                                    .collect(),
                             })
                             .collect();
-                        (bounds, *m)
+                        AnyBinder {
+                            bounds,
+                            ..binder.clone()
+                        }
                     })
                     .collect(),
                 logicals: logicals.iter().map(|a| (inst.lt)(st, d + 1, a)).collect(),
@@ -387,8 +398,11 @@ impl Ty {
                 logicals,
                 body,
             } => {
-                binders.iter().any(|b| b.0.iter().any(|e| all(&e.1)))
-                    || logicals.iter().any(|l| l.any_var(st, &is))
+                binders.iter().any(|b| {
+                    b.bounds
+                        .iter()
+                        .any(|e| all(&e.args) || e.indices.iter().any(|t| t.any_var(st, &is)))
+                }) || logicals.iter().any(|l| l.any_var(st, &is))
                     || body.mentions(st, a)
             }
             _ => false,
@@ -418,12 +432,17 @@ pub fn any_at(st: &mut Store, cs: &[Ty], ts: &[Tm], body: &Ty) -> Ty {
 }
 
 /// The bounds of a binder at the witnesses given (`boundsAt`).
-pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[(String, Vec<Ty>)]) -> Vec<Bound> {
+pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[AnyBound]) -> Vec<Bound> {
+    let terms: Vec<(String, Tm)> = ts
+        .iter()
+        .enumerate()
+        .map(|(j, t)| (any_logical(0, j), *t))
+        .collect();
     bs.iter()
         .map(|b| Bound {
-            r#trait: b.0.clone(),
-            args: b.1.iter().map(|t| any_at(st, cs, ts, t)).collect(),
-            indices: vec![],
+            r#trait: b.r#trait.clone(),
+            args: b.args.iter().map(|t| any_at(st, cs, ts, t)).collect(),
+            indices: b.indices.iter().map(|t| t.subst(st, &terms)).collect(),
         })
         .collect()
 }
@@ -439,19 +458,20 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
             name: any_binder_in(&p.name),
             ..p.clone()
         })
-        .chain(bs.iter().enumerate().map(|(i, (bounds, maybe_linear))| {
+        .chain(bs.iter().enumerate().map(|(i, b)| {
             TyParam {
                 name: any_binder(0, i),
-                bounds: bounds
+                bounds: b
+                    .bounds
                     .iter()
-                    .map(|(i, args)| Bound {
-                        r#trait: i.clone(),
-                        args: args.clone(),
-                        indices: vec![],
+                    .map(|b| Bound {
+                        r#trait: b.r#trait.clone(),
+                        args: b.args.clone(),
+                        indices: b.indices.clone(),
                     })
                     .collect(),
-                maybe_linear: *maybe_linear,
-                copy: false,
+                maybe_linear: b.maybe_linear,
+                copy: b.copy,
             }
         }))
         .collect()
@@ -478,7 +498,7 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
         Ty::Any { binders, body, .. } => {
             binders
                 .iter()
-                .any(|b| b.0.iter().any(|e| all(&e.1, lvl + 1)))
+                .any(|b| b.bounds.iter().any(|e| all(&e.args, lvl + 1)))
                 || mentions_any_binder(k, lvl + 1, body)
         }
         _ => false,
@@ -561,18 +581,25 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
 /// A binder's bounds as a skeleton reads them, the bounds' arguments `k`
 /// trait value types in.
 fn binder_key(k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
-    let bounds =
-        b.0.iter()
-            .map(|(i, args)| {
-                let args = args
-                    .iter()
-                    .map(|t| any_skeleton_at(k, t, holes))
-                    .collect::<Option<Vec<_>>>()?;
-                Some(format!("{i}<{}>", args.join(", ")))
-            })
-            .collect::<Option<Vec<_>>>()?;
-    let discard = if b.1 { "?Discard + " } else { "" };
-    Some(format!("{discard}{}", bounds.join(" + ")))
+    let bounds = b
+        .bounds
+        .iter()
+        // a bound's logical indices are left out: they constrain the
+        // hidden type, not the value, as selecting an implementation
+        // disregards them
+        .map(|b| {
+            let i = &b.r#trait;
+            let args = b
+                .args
+                .iter()
+                .map(|t| any_skeleton_at(k, t, holes))
+                .collect::<Option<Vec<_>>>()?;
+            Some(format!("{i}<{}>", args.join(", ")))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let discard = if b.maybe_linear { "?Discard + " } else { "" };
+    let copy = if b.copy { "Copy + " } else { "" };
+    Some(format!("{discard}{copy}{}", bounds.join(" + ")))
 }
 
 fn any_skeleton_any(k: usize, bs: &[AnyBinder], body: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
@@ -655,12 +682,24 @@ impl Kernel<'_> {
             return None;
         };
         let mut tys = vec![];
-        let binders = binders
+        let binders_of = binders;
+        let binders = binders_of
             .iter()
             .map(|b| binder_key(1, b, &mut tys))
             .collect::<Option<Vec<_>>>()?;
         let binder = |x: &str| x.starts_with("%any");
         let mut tms = vec![];
+        // a bound's logical indices are abstracted as the body's terms
+        // are: what a logical trait value holds depends on them
+        let mut index_keys = vec![];
+        for b in &binders_of {
+            for bound in &b.bounds {
+                for &i in &bound.indices {
+                    let i = abstr(st, i, &binder, &mut tms);
+                    index_keys.push(key(st, i));
+                }
+            }
+        }
         let ls: Vec<String> = logicals
             .iter()
             .map(|a| a.abstr(st, &binder, &mut tms).key(st))
@@ -668,7 +707,16 @@ impl Kernel<'_> {
         let b = b.abstr(st, &binder, &mut tms).key(st);
         let images: Vec<Tm> = tys.iter().map(|t| self.image(st, t)).collect();
         Some(LogicalTy::Perm {
-            name: format!("Any#|{}; {}| {b}", binders.join(", "), ls.join(", ")),
+            name: format!(
+                "Any#|{}; {}| {b}{}",
+                binders.join(", "),
+                ls.join(", "),
+                if index_keys.is_empty() {
+                    String::new()
+                } else {
+                    format!(" where {}", index_keys.join(" "))
+                }
+            ),
             indices: images.into_iter().chain(tms).collect(),
         })
     }
@@ -706,7 +754,8 @@ impl Kernel<'_> {
 
     /// `core.any.type`: each binder of the trait value type names a
     /// declared trait at most once, its bounds in the order of the traits'
-    /// declarations, and a run-time body holds none of the type binders
+    /// declarations, it is not both `?Discard` and `Copy`, and a run-time
+    /// body holds none of the type binders
     /// inline, so its layout does not depend on the witnesses
     /// (`gen.any.layout`, by the relation of `types.decl.finite`).
     pub fn any_type(&self, t: &Ty) -> bool {
@@ -714,16 +763,17 @@ impl Kernel<'_> {
             return false;
         };
         let index = |i: &str| self.program.traits.iter().position(|t| t.name == i);
-        let ordered = binders.iter().all(|(bounds, _)| {
-            let Some(is) = bounds
+        let ordered = binders.iter().all(|b| {
+            let Some(is) = b
+                .bounds
                 .iter()
-                .map(|b| index(&b.0))
+                .map(|b| index(&b.r#trait))
                 .collect::<Option<Vec<_>>>()
             else {
                 return false;
             };
             // strictly increasing: in order, and no trait twice
-            is.windows(2).all(|w| w[0] < w[1])
+            is.windows(2).all(|w| w[0] < w[1]) && !(b.maybe_linear && b.copy)
         });
         let layout = match **body {
             Ty::Logical { .. } => true,
@@ -757,8 +807,8 @@ fn any_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
         Ty::Any { binders, body, .. } => {
             out.push(t);
             for b in binders {
-                for e in &b.0 {
-                    e.1.iter().for_each(|t| any_nodes(t, out));
+                for e in &b.bounds {
+                    e.args.iter().for_each(|t| any_nodes(t, out));
                 }
             }
             any_nodes(body, out)
@@ -983,9 +1033,9 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                     let ts: Vec<Tm> = logicals.iter().map(|x| mk::var(st, x)).collect();
                     out.extend(types.iter().zip(binders).map(|(x, b)| TyParam {
                         name: x.clone(),
-                        bounds: bounds_at(st, &cs, &ts, &b.0),
-                        maybe_linear: b.1,
-                        copy: false,
+                        bounds: bounds_at(st, &cs, &ts, &b.bounds),
+                        maybe_linear: b.maybe_linear,
+                        copy: b.copy,
                     }));
                 }
                 body

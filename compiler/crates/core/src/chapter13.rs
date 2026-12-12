@@ -271,8 +271,9 @@ pub enum Ty {
         ty: LogicalTy,
     },
     /// `Any<|I.., ..; A1, ..| T>`, a trait value type (`core.any.type`).
-    /// One type binder per entry of `binders`: its bounds, each a trait and
-    /// its arguments after the receiver, in trait declaration order, and
+    /// One type binder per entry of `binders`: its bounds, each a trait,
+    /// its arguments after the receiver and its logical indices, in trait
+    /// declaration order, and
     /// whether it is `?Discard`. One logical binder per entry of
     /// `logicals`. Binders have no names: `body` writes type binder `i` of
     /// the trait value type `d` levels out as the parameter
@@ -285,9 +286,84 @@ pub enum Ty {
     },
 }
 
-/// A type binder of a trait value type: its bounds and whether it is
-/// `?Discard`.
-pub type AnyBinder = (Vec<(String, Vec<Ty>)>, bool);
+/// A type binder of a trait value type: its bounds, whether it is
+/// `?Discard`, and whether it is bounded `Copy` (`core.any.type`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    from = "(Vec<AnyBound>, (bool, bool))",
+    into = "(Vec<AnyBound>, (bool, bool))"
+)]
+pub struct AnyBinder {
+    pub bounds: Vec<AnyBound>,
+    pub maybe_linear: bool,
+    pub copy: bool,
+}
+
+impl From<(Vec<AnyBound>, (bool, bool))> for AnyBinder {
+    fn from((bounds, (maybe_linear, copy)): (Vec<AnyBound>, (bool, bool))) -> AnyBinder {
+        AnyBinder {
+            bounds,
+            maybe_linear,
+            copy,
+        }
+    }
+}
+
+impl From<AnyBinder> for (Vec<AnyBound>, (bool, bool)) {
+    fn from(b: AnyBinder) -> Self {
+        (b.bounds, (b.maybe_linear, b.copy))
+    }
+}
+
+/// A bound of a trait value type's binder: a trait, its arguments after
+/// the receiver and its logical indices (`core.any.type`). Written as
+/// `[trait, [args, indices]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    from = "(String, (Vec<Ty>, Vec<Tm>))",
+    into = "(String, (Vec<Ty>, Vec<Tm>))"
+)]
+pub struct AnyBound {
+    pub r#trait: String,
+    pub args: Vec<Ty>,
+    pub indices: Vec<Tm>,
+}
+
+impl From<(String, (Vec<Ty>, Vec<Tm>))> for AnyBound {
+    fn from((r#trait, (args, indices)): (String, (Vec<Ty>, Vec<Tm>))) -> AnyBound {
+        AnyBound {
+            r#trait,
+            args,
+            indices,
+        }
+    }
+}
+
+impl From<AnyBound> for (String, (Vec<Ty>, Vec<Tm>)) {
+    fn from(b: AnyBound) -> Self {
+        (b.r#trait, (b.args, b.indices))
+    }
+}
+
+impl AnyBound {
+    /// The bound with no indices.
+    pub fn new(r#trait: impl Into<String>, args: Vec<Ty>) -> AnyBound {
+        AnyBound {
+            r#trait: r#trait.into(),
+            args,
+            indices: vec![],
+        }
+    }
+
+    /// As a bound of a type parameter.
+    pub fn bound(&self) -> Bound {
+        Bound {
+            r#trait: self.r#trait.clone(),
+            args: self.args.clone(),
+            indices: self.indices.clone(),
+        }
+    }
+}
 
 /// The name by which a trait value type's body writes its type binder `i`,
 /// `d` trait value types out (`core.any.type`). No source name has this

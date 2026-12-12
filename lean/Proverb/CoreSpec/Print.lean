@@ -154,9 +154,9 @@ partial def ty : CTy KTm KTy → String
   -- (`core.any.type`): `%any0.i` for a type binder, `%anyl0.j` for a logical
   -- one, counted from this trait value outward.
   | .any bs ls body =>
-      let tys := bs.mapIdx fun i (bounds, maybeLinear) =>
-        let bs' := (if maybeLinear then ["?Discard"] else [])
-          ++ bounds.map fun (I, args) => if args.isEmpty then I else I ++ "<" ++ commas (args.map ty) ++ ">"
+      let tys := bs.mapIdx fun i (bounds, maybeLinear, copy) =>
+        let bs' := (if maybeLinear then ["?Discard"] else []) ++ (if copy then ["Copy"] else [])
+          ++ bounds.map fun (I, args, is) => I ++ generics (args.map ty) (is.map term)
         anyBinder 0 i ++ (if bs'.isEmpty then "" else ": " ++ " + ".intercalate bs')
       let logicals := ls.mapIdx fun j A => anyLogical 0 j ++ ": " ++ kty A
       let binders := match logicals with

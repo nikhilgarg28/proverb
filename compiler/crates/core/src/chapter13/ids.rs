@@ -120,8 +120,11 @@ impl Ty {
                 logicals,
                 body,
             } => {
-                for (bounds, _) in binders {
-                    named(bounds, m, |args, m| types(args, m));
+                for binder in binders {
+                    for b in &mut binder.bounds {
+                        types(&mut b.args, m);
+                        terms(&mut b.indices, m);
+                    }
                 }
                 logicals.iter_mut().for_each(|a| a.ids(m));
                 body.ids(m);

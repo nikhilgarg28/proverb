@@ -12,12 +12,14 @@ use proverb_types::check_with_locals;
 use std::collections::BTreeSet;
 
 const DECLS: &str = "
+use std::lifetime::Lifetime;
 use std::mem::Ptr;
 
 trait Show {
     fn show(&self) -> u32;
 }
 
+#[derive(Copy)]
 struct Num {
     n: u32,
 }
@@ -55,11 +57,114 @@ fn eat<T: Show>(_o: Owned<T>) -> u32 {
 }
 
 type Kept = Any<|S: Show| -> Owned<S>>;
+
+trait Source {
+    type Item;
+    fn get(&self) -> Self::Item;
+}
+
+impl Source for Num {
+    type Item = u32;
+    fn get(&self) -> u32 {
+        self.n
+    }
+}
+
+fn got<T: Source<Item = u32>>(h: &Holder<T>) -> u32 {
+    3
+}
+
+trait Within<k: Lifetime> {
+    fn inside(&self) -> u32;
+}
+
+impl<k: Lifetime> Within<k> for Num {
+    fn inside(&self) -> u32 {
+        self.n
+    }
+}
+
+fn inside<k: Lifetime, T: Within<k>>(_h: &Holder<T>) -> u32 {
+    2
+}
 ";
 
 /// Functions the checker accepts, by name, and the statements their Core
 /// bodies must have.
 const ACCEPT: &[(&str, &str, &[&str])] = &[
+    (
+        "copied",
+        "fn copied(h: Holder<Num>) -> u32 {
+            let x: Any<|S: Show + Copy| -> Holder<S>> = Any(h);
+            match &x {
+                Any::<S>(b) => shown(&b),
+            }
+        }",
+        &["%any0.0: Copy + example::Show|", "shown<S>(&x@any)"],
+    ),
+    (
+        "fixed",
+        "fn fixed(h: Holder<Num>) -> u32 {
+            let x: Any<|S: Source<Item = u32>| -> Holder<S>> = Any(h);
+            match &x {
+                Any::<S>(b) => got(&b),
+            }
+        }",
+        &["%any0.0: example::Source|", "got<S>(&x@any)"],
+    ),
+    (
+        "field",
+        "fn field(x: &(Shown, u32)) -> u32 {
+            match &x.0 {
+                Any::<S>(h) => shown(&h),
+            }
+        }",
+        &[
+            "hold $held",
+            "shown<S>(&$held",
+            "pack $held",
+            "release $held",
+        ],
+    ),
+    (
+        "field_mut",
+        "fn field_mut(x: &mut (Shown, u32)) -> u32 {
+            match &x.0 {
+                Any::<S>(h) => shown(&h),
+            }
+        }",
+        &["hold $held"],
+    ),
+    (
+        "guarded",
+        "fn guarded(x: Shown, b: bool) -> u32 {
+            match &x {
+                Any::<S>(h) if b => shown(&h),
+                Any::<S>(h) => shown(&h),
+            }
+        }",
+        &["as <S>", "shown<S>(&x@any)"],
+    ),
+    (
+        "renamed",
+        "fn renamed(x: Shown, b: bool) -> u32 {
+            match &x {
+                Any::<S>(h) if b => shown(&h),
+                Any::<T>(h) => shown<T>(&h),
+            }
+        }",
+        &["as <S>", "shown<S>(&x@any)"],
+    ),
+    (
+        "indexed",
+        "fn indexed<k: Lifetime>(h: Holder<Num>) -> u32 {
+            let x: Any<|S: Within<k>| -> Holder<S>> = Any(h);
+            match &x {
+                Any::<S>(b) => inside<k, S>(&b),
+            }
+        }",
+        &["Within<; k>", "inside<S; k>(&x@any)"],
+    ),
     (
         "make",
         "fn make(h: Holder<Num>) -> Shown {
@@ -181,25 +286,7 @@ const ACCEPT: &[(&str, &str, &[&str])] = &[
 ];
 
 /// Forms elaboration does not take apart yet, with what it says.
-const UNSUPPORTED: &[(&str, &str)] = &[
-    (
-        "fn guarded(x: Shown, b: bool) -> u32 {
-            match &x {
-                Any::<S>(h) if b => shown(&h),
-                Any::<S>(h) => shown(&h),
-            }
-        }",
-        "two trait value patterns on one value",
-    ),
-    (
-        "fn field(x: &(Shown, u32)) -> u32 {
-            match &x.0 {
-                Any::<S>(h) => shown(&h),
-            }
-        }",
-        "a trait value pattern on a borrowed part of a value",
-    ),
-];
+const UNSUPPORTED: &[(&str, &str)] = &[];
 
 /// The checked library and its elaboration view, each built once.
 fn library(
@@ -231,7 +318,15 @@ fn trait_values_reach_the_chapter13_checker() {
             Some(&FactSearch),
         );
         if let Err(e) = fill {
-            panic!("{name}: the checker rejects it: {e}");
+            let mut printed = String::new();
+            if let Some(body) = program
+                .bodies
+                .iter()
+                .find(|(n, _)| n.ends_with(&format!("::{name}")))
+            {
+                c::print::stmt(st, &mut printed, 0, &body.1);
+            }
+            panic!("{name}: the checker rejects it: {e}\n{printed}");
         }
         let body = program
             .bodies
