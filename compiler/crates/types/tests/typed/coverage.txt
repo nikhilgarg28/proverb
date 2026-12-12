@@ -1,4 +1,4 @@
-trees: 392
+trees: 394
 23: a type this stage does not check yet
 7: an operator on a type that is not primitive
 4: a declaration with a logical or const parameter
