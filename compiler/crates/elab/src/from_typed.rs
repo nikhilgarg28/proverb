@@ -1550,15 +1550,11 @@ fn elaborate_program_over(
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
+    name_list(&mut p, env);
     if !pending.is_empty() || !sigs.is_empty() {
         fill_definitions(&mut p, pending, sigs, true, base, env.pow_fn.as_deref())?;
     }
     p.definitions = in_dependency_order(mem::take(&mut p.definitions));
-    if let Some(l) = &env.list
-        && p.inductives.iter().any(|i| i.name == l.name)
-    {
-        p.lang.list = Some(Box::new(l.clone()));
-    }
     // In the order the trait declares them.
     for d in decls {
         let t::DeclKind::Trait(tr) = &d.kind else {
@@ -1650,6 +1646,16 @@ fn inductives_in_order(
 ///
 /// `strict`, the first logic fn whose proofs are not found stops; else
 /// each is left out, with those that use it, and listed with why.
+/// The program names std's list (RFC 0031) once it holds the inductive,
+/// so that Core and the search read an array's contents as one.
+fn name_list(p: &mut c::Program, env: &Env) {
+    if let Some(l) = &env.list
+        && p.inductives.iter().any(|i| i.name == l.name)
+    {
+        p.lang.list = Some(Box::new(l.clone()));
+    }
+}
+
 pub(crate) fn fill_definitions(
     p: &mut c::Program,
     pending: Vec<Pending>,
@@ -2083,6 +2089,7 @@ pub fn unfilled(env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
     }
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(&mut p.inductives));
+    name_list(&mut p, env);
     match fill_definitions(
         &mut p,
         pending,

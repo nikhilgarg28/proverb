@@ -570,6 +570,15 @@ pub(super) fn solve(
         },
         _ => a,
     };
+    // the length of an array's contents is its type's (RFC 0031): a
+    // goal naming it is the goal at the length
+    if let (Some(list), c::LogicalTy::Ty { r#type }) = (&k.program.lang.list, a)
+        && let Some(p) = super::arrays::at_lengths(list, r#type, &mut |g| {
+            solve(k, l, &c::LogicalTy::Ty { r#type: g }).ok_or(())
+        })
+    {
+        return p.ok();
+    }
     derive(k, l, a).or_else(|| forward_step(k, l, a))
 }
 
