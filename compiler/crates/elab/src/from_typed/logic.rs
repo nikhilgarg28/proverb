@@ -3972,12 +3972,9 @@ impl Types<'_> {
                     return unsupported(node, "a shift with this count");
                 }
                 let (a, n) = (at(s, 0, result)?, at(s, 1, Sort::Nat)?);
-                // `2^n` by the standard library's power, as the core states
-                // a shift's result with it (`Lang.pow`).
-                let Some(pow) = self.env.pow_fn.as_deref() else {
-                    return unsupported(node, "a shift without the standard library's power");
-                };
-                let p = t_::apps(t_::c(pow, &[]), [t_::nat(2), n]);
+                // `2^n` by the prelude's `pow2`, as the core states a
+                // shift's result with it.
+                let p = t_::pow2_of(n);
                 match (op, result) {
                     (O::Shl, Sort::Nat) => t_::nat_op("Nat.mul", a, p),
                     (O::Shr, Sort::Nat) => t_::nat_op("Nat.div", a, p),

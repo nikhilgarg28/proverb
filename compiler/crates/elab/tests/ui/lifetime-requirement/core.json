@@ -60,7 +60,7 @@
           ],
           "needs": [
             {
-              "name": "$alive 253",
+              "name": "$alive 367",
               "mode": "Shr",
               "ty": {
                 "Perm": [
@@ -154,7 +154,7 @@
           ],
           "needs": [
             {
-              "name": "$alive 360",
+              "name": "$alive 460",
               "mode": "Shr",
               "ty": {
                 "Perm": [
@@ -247,7 +247,7 @@
                       ],
                       [
                         {
-                          "Shr": "$alive 360"
+                          "Shr": "$alive 460"
                         }
                       ],
                       []
@@ -273,39 +273,7 @@
         "logical": false
       }
     ],
-    "structs": [
-      {
-        "parameters": [
-          {
-            "name": "T",
-            "copy": false,
-            "discard": false
-          }
-        ],
-        "indices": [
-          "k"
-        ],
-        "bounds": [],
-        "definition": {
-          "name": "std::lifetime::Ref",
-          "representation": "SharedReference",
-          "fields": [
-            [
-              "pointer",
-              {
-                "Ptr": {
-                  "Param": "T"
-                }
-              }
-            ]
-          ],
-          "copy": true,
-          "plain": true,
-          "linear": false,
-          "invariants": []
-        }
-      }
-    ],
+    "structs": [],
     "enums": [],
     "traits": [],
     "impls": []

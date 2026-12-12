@@ -1,7 +1,23 @@
+error[P0300]: the compiler cannot translate proof or permission fields in a source struct to the core yet
+  --> std/lifetime/lifetime.prvb:15:61
+   |
+15 | pub struct Ref<k: Lifetime, T: ?Discard> { pointer: Ptr<T>, captured: ModelOf<T> }
+   |                                                             ^^^^^^^^ this logical field
+   |
+   = elaboration covers plain programs so far: fixed-width integers (`u32` arithmetic), `bool`, structs and enums of them, functions, `let`, `if`, `match` by value, loops, the fields of a struct place, aliases of locals and fields, `assert`, and contracts and `prove` over arithmetic
+   = the function is left out of the core program; the rest is still checked
+
 error[P0224]: this call needs an Alive permission for its lifetime
  --> app/main.prvb:6:5
   |
 6 |     r.get()
   |     ^^^^^^^ no matching permission in scope
 
-the core checker accepts the program
+error[P0301]: the core checker rejects this program: read: invalid signature for ReadSharedRef
+  --> std/lifetime/lifetime.prvb:29:4
+   |
+29 | fn read<k: Lifetime, T: Copy>(r: Ref<k, T>) -> (value: T)
+   |    ^^^^ in this function
+   |
+   = the front end does not check ownership or prove contracts yet, so a use after a move, a linear value left unused or a fact that cannot be proved is found in the core, without a place in the source
+

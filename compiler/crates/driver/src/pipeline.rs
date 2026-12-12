@@ -55,9 +55,9 @@ pub struct Location {
 /// The Core a loaded package compiles from.
 pub enum Core {
     /// The old Core, from the old elaboration.
-    Legacy(proverb_core::Program),
+    Legacy(Box<proverb_core::Program>),
     /// A chapter 13 program (`--chapter13`).
-    Chapter13(Chapter13),
+    Chapter13(Box<Chapter13>),
 }
 pub struct Chapter13 {
     /// The store of the program's terms, sealed: a layer over the
@@ -68,6 +68,8 @@ pub struct Chapter13 {
     pub program: proverb_core::chapter13::Program,
     /// The functions whose bodies are checked already (`core.syntax.decls`).
     pub checked: std::collections::HashSet<String>,
+    /// The library's logical declarations, admitted once.
+    pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
@@ -447,7 +449,7 @@ pub fn load(
             })
         })?;
         return Ok(Loaded {
-            core: Core::Legacy(program),
+            core: Core::Legacy(Box::new(program)),
             files: vec![],
             locations: vec![],
             tests: vec![],
@@ -531,7 +533,7 @@ pub fn load(
                     }
                 })?;
                 return Ok(Loaded {
-                    core: Core::Legacy(program),
+                    core: Core::Legacy(Box::new(program)),
                     files,
                     locations,
                     tests,
@@ -788,13 +790,14 @@ pub fn load(
                 )
             })?;
         return Ok(Loaded {
-            core: Core::Chapter13(Chapter13 {
+            core: Core::Chapter13(Box::new(Chapter13 {
                 store: std::sync::Arc::new(st),
                 program,
                 checked: library_fns,
+                library_kernel: library.kernel.clone(),
                 origins,
                 main,
-            }),
+            })),
             files: source_files(resolved),
             locations: vec![],
             tests: vec![],
@@ -903,7 +906,7 @@ pub fn load(
     }
     let files = source_files(resolved);
     Ok(Loaded {
-        core: Core::Legacy(elaborated.program),
+        core: Core::Legacy(Box::new(elaborated.program)),
         files,
         locations,
         tests,
