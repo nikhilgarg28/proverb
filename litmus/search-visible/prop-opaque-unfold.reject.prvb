@@ -1,0 +1,10 @@
+//~ question: Is `unfold!` of an opaque proposition rejected?
+//~ spec: logic.prop.opaque, logic.unfold.checked
+//~ rfc: 0063
+
+prop Done(n: Nat);
+
+logic fn forge(n: Nat) -> @Done(n) {
+    prove!(unfold!(Done(n)))   //~ error[P0250]: has no body
+}
+//~ if-run: the core's placeholder `True` would prove what only the trusted step may give

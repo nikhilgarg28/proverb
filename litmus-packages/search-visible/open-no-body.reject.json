@@ -1,0 +1,19 @@
+{
+  "question": "Is `open` rejected on a logic fn with no body?",
+  "spec": [
+    "logic.fn.open"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "trusted \"given\"\npub open logic fn given(n: Nat) -> @(n < 10);\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no body"
+  }
+}

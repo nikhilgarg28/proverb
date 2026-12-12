@@ -122,6 +122,20 @@ range-loops/within-unproved.reject.prvb:std P0300 [word: core] the compiler cann
 range-loops/within-unproved.reject.prvb:std P0300 [word: core] the compiler cannot translate this logical witness receiver to the core yet
 range-loops/within-unproved.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate a permission in this typed contract to the core yet
 range-loops/within-unproved.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate this logical witness receiver to the core yet
+search-visible/prop-opaque-arguments.reject.prvb:5 P0300 [word: core] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-arguments.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-distinct.reject.prvb:5 P0300 [word: core] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-distinct.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-distinct.reject.prvb:6 P0300 [word: core] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-distinct.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-match.reject.prvb:5 P0300 [word: core] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-match.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-search.reject.prvb:5 P0300 [word: core] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-search.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-unfold.reject.prvb:5 P0300 [word: core] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/prop-opaque-unfold.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate this incomplete proposition declaration to the core yet
+search-visible/recursive-sealed-at-home.reject.prvb:6 P0300 [word: core] the compiler cannot translate this recursive logical definition to the core yet
+search-visible/recursive-sealed-at-home.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate this recursive logical definition to the core yet
 static-class/static-linear.reject.prvb:7 P0300 [word: core] the compiler cannot translate a static to the core yet
 static-class/static-linear.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a static to the core yet
 static-mut/static-mut-initial-value.reject.prvb:6 P0300 [word: core] the compiler cannot translate a static to the core yet

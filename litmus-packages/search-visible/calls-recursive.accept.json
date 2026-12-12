@@ -1,0 +1,16 @@
+{
+  "question": "Does `unfold E;` of a fn that calls a recursive fn open one layer, leaving the recursive call closed?",
+  "spec": [
+    "logic.fn.recursive",
+    "logic.rewrite.unfold"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "#[decreases(n)]\nlogic fn sum_to(n: Nat) -> Nat { if n === 0 { 0 } else { n + sum_to(n - 1) } }\n\nlogic fn plus_one(n: Nat) -> Nat { sum_to(n) + 1 }\n\nlogic fn law(n: Nat) -> @(plus_one(n) > sum_to(n)) {\n    unfold plus_one(n);   // plus_one(n) reads as sum_to(n) + 1\n    _                     // sum_to(n) is an atom\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `unfold E;` statement is not parsed yet; this is paper source."
+  }
+}

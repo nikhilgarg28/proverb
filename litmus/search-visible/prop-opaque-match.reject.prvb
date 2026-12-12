@@ -1,0 +1,8 @@
+//~ question: Is a `match` on a proof of an opaque proposition rejected?
+//~ spec: logic.prop.opaque
+//~ rfc: 0063
+
+prop Done(n: Nat);
+
+logic fn bad(n: Nat, d: @Done(n)) -> @(false) { match d {} }   //~ error[P0256]: has no arms
+//~ if-run: the trusted step that gives `Done` would make `false` provable

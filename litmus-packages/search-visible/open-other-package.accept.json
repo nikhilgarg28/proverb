@@ -1,0 +1,18 @@
+{
+  "question": "Is an `open` fn's body seen by search in a package that depends on it?",
+  "spec": [
+    "logic.fn.open",
+    "logic.unfold.dependencies"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n\n[dependencies]\nfacts = { path = \"../facts\" }\n",
+    "app/src/lib.prvb": "logic fn law(n: Nat) -> @(facts::next(n) === n + 1) { _ }\n",
+    "facts/Proverb.toml": "[package]\nname = \"facts\"\n",
+    "facts/src/lib.prvb": "pub open logic fn next(n: Nat) -> Nat { n + 1 }\n"
+  },
+  "unparsed": {
+    "facts/src/lib.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  }
+}

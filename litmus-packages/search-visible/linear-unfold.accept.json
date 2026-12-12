@@ -1,0 +1,16 @@
+{
+  "question": "Does `linear` read an application through `unfold E;`?",
+  "spec": [
+    "logic.rewrite.unfold",
+    "logic.hole.linear.never"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn three() -> Nat { 3 }\n\nlogic fn law(x: Nat, h: @(x < three())) -> @(x <= 2) {\n    unfold three();\n    _\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `unfold E;` statement is not parsed yet; this is paper source."
+  }
+}

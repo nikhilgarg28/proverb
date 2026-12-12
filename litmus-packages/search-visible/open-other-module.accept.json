@@ -1,0 +1,18 @@
+{
+  "question": "Is an `open` logic fn's body seen by search, and openable by `unfold!`, wherever its name is visible?",
+  "spec": [
+    "logic.fn.open",
+    "logic.search.bodies",
+    "syntax.fn"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "mod m;\nlogic fn law(n: Nat) -> @(crate::m::next(n) === n + 1) { _ }\nlogic fn opened(n: Nat) -> @(crate::m::next(n) === unfold!(crate::m::next(n))) { _ }\n",
+    "app/src/m.prvb": "pub open logic fn next(n: Nat) -> Nat { n + 1 }\n"
+  },
+  "unparsed": {
+    "app/src/m.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  }
+}

@@ -1,0 +1,8 @@
+//~ question: Is a logic fn that is not `open` closed to search in its own module?
+//~ spec: logic.search.bodies, logic.fn.opaque
+//~ rfc: 0063
+
+logic fn next(n: Nat) -> Nat { n + 1 }
+
+logic fn law(n: Nat) -> @(next(n) === n + 1) { _ }   //~ error[P0312]: cannot prove
+//~ if-run: a helper's body would be relied on without `open` or a written `unfold!`

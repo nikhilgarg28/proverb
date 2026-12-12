@@ -1,0 +1,15 @@
+{
+  "question": "Does `unfold E;` let search open that application, though the fn is not `open`?",
+  "spec": [
+    "logic.rewrite.unfold"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "logic fn small(n: Nat) -> Prop { n < 10 }\nlogic fn tiny(n: Nat) -> Prop { n < 10 }\n\nlogic fn law(n: Nat) -> @(small(n) ==> tiny(n)) {\n    unfold small(n);\n    unfold tiny(n);\n    _\n}\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `unfold E;` statement is not parsed yet; this is paper source."
+  }
+}

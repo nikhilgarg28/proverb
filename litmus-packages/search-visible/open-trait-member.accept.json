@@ -1,0 +1,16 @@
+{
+  "question": "Does a trait's `open` member make each implementation's body seen where that implementation is selected?",
+  "spec": [
+    "logic.fn.open",
+    "logic.search.bodies"
+  ],
+  "rfc": "0063",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub trait Small { open logic fn small(n: Nat) -> Prop; }\npub struct S {}\nimpl Small for S { open logic fn small(n: Nat) -> Prop { n < 10 } }\nlogic fn law(n: Nat, h: @(<S as Small>::small(n))) -> @(n < 10) { _ }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0063's `open` qualifier is not parsed yet; this is paper source."
+  }
+}

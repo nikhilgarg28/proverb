@@ -1,0 +1,8 @@
+//~ question: Is an opaque proposition never proved by search?
+//~ spec: logic.prop.opaque, logic.search.bodies
+//~ rfc: 0063
+
+prop Done(n: Nat);
+
+logic fn forge(n: Nat) -> @Done(n) { _ }   //~ error[P0312]: cannot prove
+//~ if-run: anyone could produce `Done`, which only the trusted step may give
