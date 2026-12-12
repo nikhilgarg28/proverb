@@ -151,7 +151,7 @@ fn tuple_impls(n: usize) -> String {
     let eq = match n {
         0 => vec!["true".to_string()],
         _ => {
-            let mut lines = vec![format!("a0 == b0")];
+            let mut lines = vec!["a0 == b0".to_string()];
             lines.extend((1..n).map(|i| format!("    && a{i} == b{i}")));
             lines
         }
