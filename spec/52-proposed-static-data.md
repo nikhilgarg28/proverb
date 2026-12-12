@@ -53,7 +53,7 @@ part for part. `PartialEq` already ties the first to the second
 
 ```
 trait Structural: Eq {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>, h: @(model!(a) == model!(b)))
+    logic fn identical(a: Snap<Self>, b: Snap<Self>, h: @(Self::model(a) == Self::model(b)))
         -> @(a === b);
 }
 ```
@@ -61,8 +61,10 @@ trait Structural: Eq {
 The other direction is the reflexivity `Eq` has. An implementation
 proves the law once, where it is written; nothing is proved where the
 type is used. The standard library implements `Structural` for the
-integer types, `bool`, `char` and `()`; for a tuple or an array whose
-element types implement it; for `str`, and `[T]` when `T` implements
+integer types, `bool`, `char` and `()`; for a tuple of 1 to 12
+components and an array whose element types implement it (a tuple of
+more than 12 components has no `Eq`, so it has no `Structural` either,
+[gen.std.tuple-impl](07-generics.md)); for `str`, and `[T]` when `T` implements
 it; and for `Static<T>` when `T` does
 ([types.static](#the-type-static)).
 
@@ -190,17 +192,31 @@ handle is rejected as a write to a static is
 ([static.read](03-values-and-places.md)).
 
 `as_ptr` gives the address, for code that hands static data to C or
-builds its own type over it. The result is a `Ptr<T>`, or a `Ptr<U>` to
-the first element for `Static<[U]>` and a `Ptr<u8>` for `Static<str>`,
-and comes with the `StaticAt` fact ([text.static](15-text.md)). Two
+builds its own type over it. It has three signatures: a `Ptr<T>` for a
+sized `T`, a `Ptr<U>` to the first element for `Static<[U]>` and a
+`Ptr<u8>` to the first byte for `Static<str>`. Each comes with the
+`StaticAt` fact ([text.static](15-text.md)). The first applies to no
+handle the other two do: its signature names `T` outside `Static`, where a
+type parameter never stands for `str` or `[U]` ([types.static](#the-type-static)),
+so `Ptr<str>` and `Ptr<[U]>` are never formed. Two
 handles that compare equal may or may not give the same address.
 
 ```
 impl<T: Literal> Static<T> {
     fn get(self) -> (r: &T)
         gives(@(r === model!(self)));
+}
+impl<T: Literal> Static<T> {                // `T` sized: `Ptr<T>` names it outside `Static`
     fn as_ptr(self) -> (p: Ptr<T>)
         gives(@(StaticAt<T>(p.addr, model!(self))));
+}
+impl<U: Literal> Static<[U]> {
+    fn as_ptr(self) -> (p: Ptr<U>)
+        gives(@(StaticAt<[U]>(p.addr, model!(self))));
+}
+impl Static<str> {
+    fn as_ptr(self) -> (p: Ptr<u8>)
+        gives(@(StaticAt<str>(p.addr, model!(self))));
 }
 
 fn name_of(f: Field) -> &str { f.name.get() }       // accept: the place outlives `f`
