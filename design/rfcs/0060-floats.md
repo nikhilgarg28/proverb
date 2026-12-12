@@ -9,13 +9,14 @@
 Floats become a full part of the language: written, computed, proved
 about, compiled and evaluated, with one meaning everywhere.
 
-- **Types.** `f16`, `f32`, `f64` and `f128`, the IEEE 754 binary
-  interchange formats of 16, 32, 64 and 128 bits (decision F6 asks about
-  `bf16`).
+- **Types.** `f32` and `f64`, IEEE 754 binary32 and binary64, which the
+  language already has. `f16`, `f128` and `bf16` are left to a later RFC
+  ([float-extra-widths](../../issues/float-extra-widths.md); F6); the
+  logic is generic in the widths, so they add no new design here.
 - **One exact semantics.** Every arithmetic operation gives the IEEE 754
   result rounded to nearest, ties to even, on every target, backend and in
   the compiler's evaluator. This extends RFC 0058's `ops.float.exact`
-  (decided as C10 on 2026-12-11) to all four widths and to the operations
+  (decided as C10 on 2026-12-11) to both widths and to the operations
   this RFC adds. The one thing left to the machine is which NaN an
   operation gives, and the proposal states exactly how little a proof may
   assume about it.
@@ -83,19 +84,16 @@ contract cannot even be written, since floats are opaque in the logic.
 ### Types and literals
 
 ```
-let a: f16 = 0.5;
 let b = 2.5f32;
 let c = 1e-300f64;
-let d: f128 = 3.14159265358979323846264338327950288;
 let e = 0x1.8p3f64;          // 12.0, written exactly
 let f = f64::INFINITY;
 let g = f64::NAN;            // one fixed bit pattern, 0x7FF8000000000000
 ```
 
-`f16`, `f32`, `f64` and `f128` are binary16, binary32, binary64 and
-binary128. Each is `Copy`, has size and alignment of its width in bytes
-(alignment of `f128` is 16), and is passed to C as `_Float16`, `float`,
-`double` and `_Float128`.
+`f32` and `f64` are binary32 and binary64. Each is `Copy`, has size and
+alignment of its width in bytes, and is passed to C as `float` and
+`double`.
 
 A decimal literal denotes the float nearest its exact decimal value, ties
 to even: `0.1f32` is the binary32 nearest one tenth. A literal whose value
@@ -125,8 +123,8 @@ pub logic enum Ieee<const EXP: u32, const PREC: u32> {
 The model collapses every NaN into `Nan`, keeps both zeros, and is
 otherwise the number. `EXP` is the exponent width and `PREC` the precision
 counting the hidden bit (const parameters, RFC 0058); std names
-`Ieee16 = Ieee<5, 11>`, `Ieee32 = Ieee<8, 24>`, `Ieee64 = Ieee<11, 53>`
-and `Ieee128 = Ieee<15, 113>` (owner, 2026-12-12). If RFC 0058 is not
+`Ieee32 = Ieee<8, 24>` and `Ieee64 = Ieee<11, 53>` (owner, 2026-12-12);
+a later width is one more alias. If RFC 0058 is not
 accepted when this is built, format marker types stand in for the two
 values.
 
@@ -343,18 +341,16 @@ both kernels like the prelude's other lemmas.
 The erase IR gets `Operand::Float { width, bits }` and the primitives
 above. LLVM maps them to `fadd`, `fcmp`, `llvm.sqrt`, `llvm.fma`, `fptrunc`
 and so on with no fast-math flags; Cranelift to its float instructions;
-C to the C operators and `sqrt`/`fma`/`fmod` from `<math.h>` on
-`float`, `double`, `_Float16` and `_Float128`. Where a backend or target
-lacks a width or an operation (Cranelift's `f16`/`f128` arithmetic, C
-compilers without `_Float128`), it calls a software routine (the
-`compiler-rt` soft-float builtins), never an approximation. `f16` and
-`bf16` arithmetic may be carried out in `f32` and rounded back, which is
-exact for `+ - * / sqrt` because binary32 has more than twice their
-precision plus two bits; `mul_add` may not, and gets a software routine.
+C to the C operators and `sqrt`/`fma`/`fmod` from `<math.h>` on `float`
+and `double`. Every target Rust supports has IEEE binary32 and binary64
+in hardware or in its standard soft-float runtime; a target where an
+operation is not exact in a backend's native lowering gets a software
+routine, never an approximation, and one whose float moves change a NaN's
+bits is reported rather than miscompiled.
 
 The evaluator (`compiler/crates/eval`, `TreeRun.lean`) evaluates
 everything in the primitive table, by the host's IEEE instructions for
-`f32` and `f64` and by a software implementation for the others. RFC
+`f32` and `f64`. RFC
 0058 limits constants to `+ - * /`, negation and comparison; F12 asks
 whether to widen that to the whole primitive table, which is exact too.
 
@@ -366,8 +362,7 @@ more oracle that the integers never had, the hardware:
 - the logic definitions computed by the Lean kernel against the Rust
   kernel, on edge and random operands of every width;
 - the same operands against the host's `f32`/`f64` instructions and a
-  software reference (`rustc_apfloat`, a port of LLVM's `APFloat`) for
-  `f16`, `bf16` and `f128`;
+  software reference (`rustc_apfloat`, a port of LLVM's `APFloat`);
 - the evaluator and `TreeRun.lean` against each other and the kernel;
 - programs compiled by the three backends, run, and compared bit for bit
   on non-NaN results and by "is a NaN" on NaN results.
@@ -389,12 +384,12 @@ is added with the chapter.
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | Two new types, `f16` and `f128`; float literals of four widths; `as` gains float conversions |
+| Types and interfaces | No new types; float literals checked for range; `as` gains float conversions |
 | Contracts, logic and proofs | `types.float.opaque` goes; floats have a computing IEEE model; `==` on floats is a partial equivalence |
 | Ownership and permissions | None: floats are `Copy` plain data |
 | Erasure and runtime behavior | New IR operand and primitives; exact IEEE on every backend; NaN bits per operation unspecified |
 | Modules, compilation and caching | The IEEE library definitions are part of the std sysroot, checked once |
-| C interoperability | `_Float16`, `float`, `double`, `_Float128`; `long double` stays unsupported |
+| C interoperability | `float`, `double`; `long double` stays unsupported |
 | Diagnostics | Literal overflow/underflow; proofs that fail on a NaN case show the NaN case; no core names in messages |
 | Trust model and Lean model | No new trust if the IEEE definitions are ordinary checked code (F11); F10's math library would be trusted to return some float and do nothing else |
 
@@ -438,7 +433,6 @@ Implementation sequence after acceptance: (1) the IEEE library
 definitions and their Lean proofs, kernel/kernel differential test;
 (2) core constants, primitives and the checker, Lean then Rust;
 (3) elaboration of literals, operators and conversions, std impls;
-(4) erasure IR and the three backends, `f32`/`f64` first, then `f16`
-and `f128` with software routines; (5) the evaluator and `TreeRun.lean`.
+(4) erasure IR and the three backends; (5) the evaluator and `TreeRun.lean`.
 Owners: agent 4 for core, erasure and backends; the macros thread for the
 evaluator.
