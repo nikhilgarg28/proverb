@@ -2296,12 +2296,10 @@ fn opens(env: &Env, name: &str) -> bool {
 }
 
 /// Whether proof search leaves the definition `name` folded: a logic fn
-/// or a fuel recursion of one (`logic.unfold`). The power Core states
-/// facts with (`Lang.pow`) is the core's own vocabulary, which the search
-/// computes at numerals as the checker does.
+/// or a fuel recursion of one that is not `open` (`logic.search.bodies`).
 fn sealed(env: &Env, name: &str) -> bool {
     let f = name.strip_suffix(".fuel").unwrap_or(name);
-    env.logic_fns.contains_key(f) && env.pow_fn.as_deref() != Some(f)
+    env.logic_fns.contains_key(f)
 }
 
 fn seal(k: &c::kernel::Kernel<'_>, env: &Env, name: &str) {

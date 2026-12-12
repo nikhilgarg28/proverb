@@ -188,7 +188,9 @@ fn closed_reason(
             continue;
         }
         let Some(t) = prop_of(st, t) else { continue };
-        let Some(("Eq", _, args)) = spine(&t) else { continue };
+        let Some(("Eq", _, args)) = spine(&t) else {
+            continue;
+        };
         let [_, lhs, rhs] = args[..] else { continue };
         for (call, open) in [(lhs, rhs), (rhs, lhs)] {
             if let (Some((f, _, _)), Some((g, _, _))) = (spine(call), spine(open))
@@ -218,7 +220,11 @@ fn closed_reason(
         }
     }
     let f = shown(apps.first()?);
-    let what = if in_goal { "what is needed here" } else { "a fact in scope" };
+    let what = if in_goal {
+        "what is needed here"
+    } else {
+        "a fact in scope"
+    };
     Some(format!(
         "`{f}` is closed to proof search, and {what} applies it. Write `rewrite {f}(..) => unfold!({f}(..));` before this point to open that application, or use a lemma about `{f}`."
     ))
@@ -868,8 +874,12 @@ fn solve_sealed(
             if !occurs(call, &cur) {
                 continue;
             }
-            let Some(body) = abstract_outside_proofs(&cur, call, 1) else { continue };
-            let Some(at) = abstract_outside_proofs(&cur, call, 0) else { continue };
+            let Some(body) = abstract_outside_proofs(&cur, call, 1) else {
+                continue;
+            };
+            let Some(at) = abstract_outside_proofs(&cur, call, 0) else {
+                continue;
+            };
             if at == cur {
                 continue;
             }
@@ -1240,7 +1250,9 @@ fn active_rewrites(
             continue;
         }
         let Some(t) = prop_of(st, t) else { continue };
-        let Some(("Eq", _, args)) = spine(&t) else { continue };
+        let Some(("Eq", _, args)) = spine(&t) else {
+            continue;
+        };
         let [ty, a, b] = args[..] else { continue };
         let h = c::TmTree::Var { x: x.clone() };
         out.push((a.clone(), b.clone(), ty.clone(), h, true));
@@ -1356,7 +1368,12 @@ fn abstract_outside_proofs(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Opt
 /// definition unfolded), so
 /// that a stated application matches it (`logic.rewrite.compare`:
 /// application identity is up to evaluation).
-fn resolved(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)], t: &c::TmTree) -> c::TmTree {
+fn resolved(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> c::TmTree {
     resolved_within(k, st, l, t, RESOLVE_STEPS)
 }
 
@@ -1387,9 +1404,18 @@ fn resolved_within(
     }
     let go = |st: &mut Store, u: &c::TmTree| Box::new(resolved_within(k, st, l, u, steps));
     match t {
-        c::TmTree::App { f, a } => c::TmTree::App { f: go(st, f), a: go(st, a) },
-        c::TmTree::Field { t, f } => c::TmTree::Field { t: go(st, t), f: f.clone() },
-        c::TmTree::Pi { domain, body } => c::TmTree::Pi { domain: go(st, domain), body: go(st, body) },
+        c::TmTree::App { f, a } => c::TmTree::App {
+            f: go(st, f),
+            a: go(st, a),
+        },
+        c::TmTree::Field { t, f } => c::TmTree::Field {
+            t: go(st, t),
+            f: f.clone(),
+        },
+        c::TmTree::Pi { domain, body } => c::TmTree::Pi {
+            domain: go(st, domain),
+            body: go(st, body),
+        },
         t => t.clone(),
     }
 }

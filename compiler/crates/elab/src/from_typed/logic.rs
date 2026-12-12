@@ -2493,7 +2493,10 @@ impl Types<'_> {
                 head = f;
             }
             spine.reverse();
-            return Ok(t_::apps(t_::c(&super::opening::open_name(path), &[]), spine));
+            return Ok(t_::apps(
+                t_::c(&super::opening::open_name(path), &[]),
+                spine,
+            ));
         }
         if !holes.is_empty() {
             return unsupported(

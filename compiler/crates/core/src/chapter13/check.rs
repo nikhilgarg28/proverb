@@ -397,7 +397,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .search
                 .and_then(|f| f.complete(self.k, self.st, &s.logic, &t, a));
             let Some(fs) = found else {
-                let help = self.search.and_then(|f| f.why(self.k, self.st, &s.logic, a));
+                let help = self
+                    .search
+                    .and_then(|f| f.why(self.k, self.st, &s.logic, a));
                 return Err(CoreError::new(
                     Rule::ElabHole,
                     "no fact in scope proves what the hole needs",
@@ -416,7 +418,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             .search
             .and_then(|f| f.solve(self.k, self.st, &s.logic, a));
         let Some(p) = found else {
-            let help = self.search.and_then(|f| f.why(self.k, self.st, &s.logic, a));
+            let help = self
+                .search
+                .and_then(|f| f.why(self.k, self.st, &s.logic, a));
             return Err(CoreError::new(
                 Rule::ElabHole,
                 "no fact in scope proves what the hole needs",

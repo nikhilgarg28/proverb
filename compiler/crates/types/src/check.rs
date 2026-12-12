@@ -2450,7 +2450,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.f.owner.is_none() && self.f.trait_owner.is_some() {
             deny(
                 self,
-                "a trait's default has no permission to open an implementation's member".to_string(),
+                "a trait's default has no permission to open an implementation's member"
+                    .to_string(),
                 "state the fact you need as a lemma in the implementation, and use the lemma here",
             );
             return;

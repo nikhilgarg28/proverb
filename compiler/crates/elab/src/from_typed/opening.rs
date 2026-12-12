@@ -472,7 +472,13 @@ impl Recursion<'_> {
     /// The proof of the equation, under the fn's binders: the same
     /// recursion into the equation `(ys) -> f(.., x, ys) === f.open(..)`,
     /// each case by reflexivity.
-    fn equation(&self, me: &c::TmTree, open: &c::TmTree, doms: &[c::TmTree], ret: &c::TmTree) -> c::TmTree {
+    fn equation(
+        &self,
+        me: &c::TmTree,
+        open: &c::TmTree,
+        doms: &[c::TmTree],
+        ret: &c::TmTree,
+    ) -> c::TmTree {
         let (n, e) = (self.n, self.after);
         let j = n - 1 - e;
         let ps = self.ps();
