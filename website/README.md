@@ -1,0 +1,36 @@
+# Proverb website
+
+From the repository root, use Python 3.12 and a Git checkout.
+
+```sh
+python3 -m venv website/.venv
+. website/.venv/bin/activate
+python -m pip install -r website/requirements.txt
+python website/build.py
+python -m unittest discover -s website -v
+python -m http.server 8000 --directory website/dist --bind 127.0.0.1
+```
+
+Open <http://127.0.0.1:8000/>. Each build replaces `website/dist/`. Serve the directory over HTTP so search and run selection can fetch JSON. All resources use relative paths, including when hosted under `/proverb/`. Source links pin the current Git revision. Commit local edits before sharing those links.
+
+## Publishing
+
+[Website](../.github/workflows/website.yml) builds on pull requests to `main`, on every push to `main` and on manual dispatch. The workflow tests the generated pages and retains a `proverb-website` artifact for 14 days. The build needs only read access. To also publish from `main`, select **Settings → Pages → Source → GitHub Actions**, then set the **Actions repository variable** `PUBLISH_WEBSITE` to `true`. Run Website manually on `main` to publish immediately or wait for the next push. Pull request builds cannot deploy. Turning off the variable stops future deployments and leaves an existing site online.
+
+## Inputs
+
+- `spec/[0-9]*.md` supplies chapters, sections and rule identifiers. Headings and rules are numbered in source order. Duplicate chapter numbers receive letter suffixes. `content/titles.json` supplies optional display labels. Rule links use the chapter filename and named ID. The reader links to source lines and to related RFCs and issues.
+- Examples come from fenced blocks, explicitly cited `litmus/` and `litmus-packages/` cases, and the Tour. The reader links core fixtures as JSON. A case describes the design expectation. The website build does not run the compiler or certify an outcome. The homepage and Playground evaluate a fixed pair of integer predicates in JavaScript.
+- `design/TRUST.md`, `diagnostics/`, `issues/`, `design/rfcs/` and the CLI guide supply their own pages. The Roadmap lists file-backed issues. Add an essay under `website/content/` with a level-one heading. Each Markdown file there and each design study is public in the generated site.
+- `perf/log.jsonl` supplies recorded stages with numeric `check_ms`. A local build reads `perf/runtime/log.jsonl`. In the upstream workflow, a separate checkout reads the latest published `runtime-results` log. Its revision is independent of the website commit. A benchmark still running during generation appears on the next build. Use manual dispatch to refresh it sooner.
+
+To reproduce a build with published history, run these commands from the repository root.
+
+```sh
+git fetch origin runtime-results
+history=$(git rev-parse FETCH_HEAD)
+git show "$history:log.jsonl" > website/.venv/runtime.jsonl
+python website/build.py --runtime website/.venv/runtime.jsonl --history-revision "$history"
+```
+
+The templates, CSS, JavaScript and measuring tape artwork are under `templates/` and `assets/`. Haskoy, IBM Plex Mono and Newsreader are served locally with the SIL Open Font Licenses in `assets/fonts/`.

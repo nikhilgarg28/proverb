@@ -1,0 +1,11 @@
+<div class="example" id="example">
+<div class="sampletop"><span>{{icon("doc")}} Contract exercise</span><div>{{tools()}}</div></div>
+<pre>fn max(a: u32, b: u32) -> (r: u32)
+    gives(@(r >= a &amp;&amp; r >= b))</pre>
+<div class="testline"><div>
+{% if template=="home" %}max(2, 5) <span class="outarrow">→</span>
+{% for n in [2,5,6] %}<button aria-pressed="{{'true' if n==6 else 'false'}}" data-val="{{n}}">{{n}}</button>{% endfor %}
+{% else %}
+{% for name,n in [('a',2),('b',5),('r',6)] %}<label>{{name}} <input type="number" min="0" max="4294967295" value="{{n}}" required></label>{% endfor %}
+{% endif %}</div>
+<span class="result ok" role="status">✓　Allowed</span></div></div>

@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<main class="lesson"><small>Playground</small><h1>Test a contract</h1>
+<p>Choose two inputs and a candidate result <code>r</code>. Can the caller rule it out using only the signature?</p>
+{% include "demo.html" %}
+<p id="reason" aria-live="polite"></p>
+<button id="change">Strengthen the contract {{icon("arrow")}}</button>
+<hr><p>This exercise evaluates the two conditions in your browser. It illustrates the logic of a specification. To run the compiler on a complete program, <a href="{{root}}tour/">follow the tour</a>.</p></main>
+{% endblock %}
