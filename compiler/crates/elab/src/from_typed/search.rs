@@ -735,6 +735,84 @@ fn solve_sealed(
     {
         return Some(p);
     }
+    // Stated openings in scope (`logic.search.opened`): a goal naming a
+    // stated application is the goal at its opened form, proved by the
+    // other procedures and moved back along the stated equation (the
+    // call itself stays sealed: nothing converts it to its body).
+    let os = stated_openings(st, l);
+    // a fact naming a stated application is also known at its opened
+    // form, moved along the stated equation (let-bound in the proof)
+    let mut opened: Vec<(String, c::TmTree, c::TmTree)> = vec![];
+    for (x, t) in l {
+        if os.is_empty() || x.starts_with("$opened") {
+            continue;
+        }
+        let name = format!("$opened{x}");
+        if l.iter().any(|(y, _)| *y == name) {
+            continue;
+        }
+        let Some(f) = prop_of(st, t) else { continue };
+        if !stated_openings(st, &[(x.clone(), t.clone())]).is_empty() {
+            continue;
+        }
+        let mut cur = resolved(k, st, l, &f);
+        let mut pf = c::TmTree::Var { x: x.clone() };
+        let mut changed = false;
+        for (call, open, ty, h, along) in &os {
+            if !occurs(call, &cur) {
+                continue;
+            }
+            let Some(body) = abstract_outside_proofs(&cur, call, 1) else { continue };
+            let Some(at) = abstract_outside_proofs(&cur, call, 0) else { continue };
+            if at == cur {
+                continue;
+            }
+            pf = if *along {
+                forward(ty, call, open, h, body, pf)
+            } else {
+                transport(ty, open, call, h, body, pf)
+            };
+            cur = super::holes::instantiate(&at, open);
+            changed = true;
+        }
+        if changed {
+            opened.push((name, cur, pf));
+        }
+    }
+    if !opened.is_empty() {
+        let mut inner = l.to_vec();
+        for (x, f, _) in &opened {
+            inner.push((x.clone(), prop(st, f)));
+        }
+        if let Some(mut p) = solve_sealed(k, st, &inner, a) {
+            for (x, f, pf) in opened.into_iter().rev() {
+                p = c::TmTree::LetE {
+                    ty: Box::new(f),
+                    value: Box::new(pf),
+                    body: Box::new(abstract_var(&p, &x, 0)?),
+                };
+            }
+            return Some(p);
+        }
+    }
+    if !os.is_empty()
+        && let Some(g) = prop_of(st, a)
+    {
+        let g = resolved(k, st, l, &g);
+        let outside = |c: &c::TmTree| abstract_outside_proofs(&g, c, 0).is_some_and(|a| a != g);
+        if let Some((call, open, ty, h, along)) = os.iter().find(|(c, ..)| outside(c)) {
+            let body = abstract_outside_proofs(&g, call, 1)?;
+            let at = super::holes::instantiate(&abstract_outside_proofs(&g, call, 0)?, open);
+            let at = prop(st, &at);
+            let p = solve_sealed(k, st, l, &at)?;
+            let r = if *along {
+                transport(ty, call, open, h, body, p)
+            } else {
+                forward(ty, open, call, h, body, p)
+            };
+            return Some(r);
+        }
+    }
     let (revealed_l, revealed_a);
     let (l, a) = if mentions_open_ty(st, a) || l.iter().any(|(_, t)| mentions_open_ty(st, t)) {
         revealed_l = l
@@ -758,6 +836,86 @@ fn solve_sealed(
         return Some(p);
     }
     derive(k, st, l, a).or_else(|| forward_step(k, st, l, a))
+}
+
+/// The stated openings among the facts (`logic.search.opened`): each a
+/// fact `f(xs) === f.open(xs)`, either way round, as the call and its
+/// opened form. A fn with a measure is left out: its opened form is not
+/// its call by conversion.
+fn stated_openings(
+    st: &Store,
+    l: &[(String, c::LogicalTy)],
+) -> Vec<(c::TmTree, c::TmTree, c::TmTree, c::TmTree, bool)> {
+    let mut out: Vec<(c::TmTree, c::TmTree, c::TmTree, c::TmTree, bool)> = vec![];
+    for (x, t) in l {
+        let Some(t) = prop_of(st, t) else { continue };
+        let Some(("Eq", _, args)) = spine(&t) else { continue };
+        let [ty, a, b] = args[..] else { continue };
+        for (call, open, along) in [(a, b, true), (b, a, false)] {
+            if let (Some((f, fl, fa)), Some((g, gl, ga))) = (spine(call), spine(open))
+                && g.strip_suffix(".open") == Some(f)
+                && fl == gl
+                && fa == ga
+                && !out.iter().any(|(c, ..)| c == call)
+            {
+                let h = c::TmTree::Var { x: x.clone() };
+                out.push((call.clone(), open.clone(), ty.clone(), h, along));
+            }
+        }
+    }
+    out
+}
+
+/// `abstract_term`, leaving alone a proof written into the term (a let),
+/// whose own type checking needs the term as it is (`logic.rewrite`).
+fn abstract_outside_proofs(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Option<c::TmTree> {
+    if t == target {
+        return Some(c::TmTree::Bound { i: depth });
+    }
+    match t {
+        c::TmTree::LetE { .. } => Some(t.clone()),
+        c::TmTree::App { f, a } => Some(c::tree::app(
+            abstract_outside_proofs(f, target, depth)?,
+            abstract_outside_proofs(a, target, depth)?,
+        )),
+        c::TmTree::Lam { domain, body } => Some(c::TmTree::Lam {
+            domain: Box::new(abstract_outside_proofs(domain, target, depth)?),
+            body: Box::new(abstract_outside_proofs(body, target, depth + 1)?),
+        }),
+        c::TmTree::Pi { domain, body } => Some(c::TmTree::Pi {
+            domain: Box::new(abstract_outside_proofs(domain, target, depth)?),
+            body: Box::new(abstract_outside_proofs(body, target, depth + 1)?),
+        }),
+        _ => abstract_term(t, target, depth),
+    }
+}
+
+/// `t` with each trait member reached through a written-out interface
+/// record read as the member itself, and each beta redex reduced (no
+/// definition unfolded), so
+/// that a stated application matches it (`logic.search.opened`:
+/// application identity is up to evaluation).
+fn resolved(k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[(String, c::LogicalTy)], t: &c::TmTree) -> c::TmTree {
+    let mut h = t;
+    while let c::TmTree::App { f, .. } = h {
+        h = f;
+    }
+    let redex = matches!(h, c::TmTree::Lam { .. })
+        || matches!(h, c::TmTree::Const { name, .. } if name.ends_with(".rec"));
+    if redex && !std::ptr::eq(h, t) {
+        let id = c::tree::id(st, t);
+        if let Some(w) = k.reduce_head(st, l, &id) {
+            let w = c::tree::tree(st, w);
+            return resolved(k, st, l, &w);
+        }
+    }
+    let go = |st: &mut Store, u: &c::TmTree| Box::new(resolved(k, st, l, u));
+    match t {
+        c::TmTree::App { f, a } => c::TmTree::App { f: go(st, f), a: go(st, a) },
+        c::TmTree::Field { t, f } => c::TmTree::Field { t: go(st, t), f: f.clone() },
+        c::TmTree::Pi { domain, body } => c::TmTree::Pi { domain: go(st, domain), body: go(st, body) },
+        t => t.clone(),
+    }
 }
 
 /// Whether a type names a logic fn's opened form, `f.open` (`logic.unfold`).
@@ -830,7 +988,7 @@ fn reveal(
         }
         return t;
     }
-    let mut go = |st: &mut Store, u: &c::TmTree, d: u32| Box::new(reveal(k, st, l, u, d));
+    let go = |st: &mut Store, u: &c::TmTree, d: u32| Box::new(reveal(k, st, l, u, d));
     match t {
         c::TmTree::App { f, a } => c::TmTree::App {
             f: go(st, f, depth),
