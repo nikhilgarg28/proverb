@@ -1,8 +1,8 @@
 //~ question: Is an index that may reach an array's length rejected in logic?
-//~ spec: logic.hole.fact.length, types.logical.snapshot, types.logical.model.structural
+//~ spec: logic.hole, logic.hole.length, logic.index.list, types.logical.snapshot, types.logical.model.structural
 //~ rfc: 0065
 
-// `len(b) === 4`, so `i < 5` does not give `i < len(b)`.
+// `b[i]` needs `i < len(b)`, which is `i < 4`; `i < 5` does not give it.
 fn zeros(b: [u8; 4])
     needs(@(forall |i: Nat| i < 5 ==> b[i] === 0)) //~ error[P0312]: no fact in scope proves what this needs
 {}
