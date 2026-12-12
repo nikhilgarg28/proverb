@@ -5941,6 +5941,19 @@ pub fn macros(resolved: &Resolved, checked: &crate::Checked) -> Macros {
         .enumerate()
         .filter(|(_, f)| f.is_macro || f.compile_time)
     {
+        // a compile-time function written `{ .. }` in `std` is the
+        // compiler's to supply when macro code runs (`ConstArray::len`)
+        let supplied = resolved
+            .world
+            .file(f.file)
+            .parsed
+            .tree
+            .node(f.node)
+            .child(K::Block)
+            .is_some_and(crate::check::elided);
+        if supplied {
+            continue;
+        }
         let id = FnId(i as u32);
         let tree = checked.bodies.get(i).and_then(|b| b.as_ref()).map_or_else(
             || unsupported_at(f.node, "a macro whose body was not checked"),

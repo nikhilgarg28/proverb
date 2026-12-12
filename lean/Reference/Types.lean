@@ -1778,7 +1778,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | none => (.val, unit)
   let name := (f.child n "Ident").map f.text |>.getD ""
   let code := codeTypes w
-  let compileTime := f.kind n != "MacroItem" && !code.isEmpty &&
+  let compileTime := f.kind n != "MacroItem" && !f.has n "Logic" && !code.isEmpty &&
     (params.any (fun p => mentionsCode code p.ty) || mentionsCode code ret ||
      (receiver.isSome && ((writtenReceiver <|> owner).map (mentionsCode code)).getD false))
   -- each binder of a `Some` in the result is an opaque type of this

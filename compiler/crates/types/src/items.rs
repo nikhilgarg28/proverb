@@ -4605,6 +4605,7 @@ fn function(
     let is_macro = n.kind() == K::MacroItem;
     let code_types = code_types(&reader.resolved.world);
     let compile_time = !is_macro
+        && !logic
         && !code_types.is_empty()
         && (params
             .iter()
@@ -4622,16 +4623,36 @@ fn function(
         // `Expr<T>` in a macro's signature is code of type `T` at a use; a
         // parameter of a literal type takes a constant argument
         // (`macro.use.params`)
-        let expr = reader.resolved.world.lang_item("macros.expr");
+        let world = &reader.resolved.world;
+        let expr = world.lang_item("macros.expr");
+        // a declaring macro's subject and what it declares
+        // (`macro.value.decl`, `macro.template`): kept as written, since
+        // such a macro is used by `derive`, not called with code
+        let subjects = ["macros.struct"].map(|n| world.lang_item(n));
+        let declared = [
+            "macros.items",
+            "macros.struct",
+            "macros.impl",
+            "macros.fields",
+        ]
+        .map(|n| world.lang_item(n));
         let mut code = |ty: Ty, span: Span, result: bool| match sigs.interner.global_kind(ty) {
             Kind::Adt(id, args) if Some(id) == expr => sigs.interner.global_list(args)[0],
+            Kind::Adt(id, _) if !result && subjects.contains(&Some(id)) => ty,
+            Kind::Adt(id, _) if result && declared.contains(&Some(id)) => ty,
             Kind::Unknown => ty,
             Kind::Int(_) | Kind::Bool | Kind::Char if !result => ty,
             _ => {
                 let (what, forms) = if result {
-                    ("the result", "`Expr<T>`")
+                    (
+                        "the result",
+                        "`Expr<T>`, `Items`, `Struct`, `Impl<S>` or `Fields`",
+                    )
                 } else {
-                    ("a parameter", "`Expr<T>`, an integer, a `bool` or a `char`")
+                    (
+                        "a parameter",
+                        "`Expr<T>`, `Struct<S>`, an integer, a `bool` or a `char`",
+                    )
                 };
                 sigs.diags.push((
                     file,
