@@ -9,11 +9,11 @@
 //! logical binders and the body all stand inside the binders.
 
 use super::kernel::{Kernel, apps, c, lookup, record_fns, unit_ty};
+use super::terms::{ShapeView, Terms, View, mk};
 use super::{
     AnyBinder, Bound, FnResult, FnSig, Len, LogicalTy, Mode, Operand, Program, RVal, RootPerm,
     Shape, Stmt, Target, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
 };
-use super::terms::{ShapeView, Terms, View, mk};
 use crate::proof_kernel::{Definition, Term};
 use proverb_store::terms::{Store, Sym};
 use std::borrow::Cow;
@@ -61,7 +61,11 @@ pub fn key(st: &Store, t: Tm) -> String {
         View::Field { t, f } => format!("(field {} {})", k(t), n(f)),
         View::SetField { t, f, v } => format!("(set {} {} {})", k(t), n(f), k(v)),
         View::Record { s, values } => {
-            format!("(record {}{})", shape_key(st, s), keys(st, &st.tms_items(values)))
+            format!(
+                "(record {}{})",
+                shape_key(st, s),
+                keys(st, &st.tms_items(values))
+            )
         }
         View::IsBool { t, value } => format!("(is {} {value})", k(t)),
         View::Variant { s, v, values } => format!(
@@ -276,9 +280,8 @@ impl Ty {
                 .map(|t| t.inst_any(st, d, tys, inst))
                 .collect::<Vec<_>>()
         };
-        let tms = |st: &mut Store, ts: &[Tm]| {
-            ts.iter().map(|t| (inst.tm)(st, d, t)).collect::<Vec<_>>()
-        };
+        let tms =
+            |st: &mut Store, ts: &[Tm]| ts.iter().map(|t| (inst.tm)(st, d, t)).collect::<Vec<_>>();
         match self {
             Ty::Ptr { target } => Ty::Ptr {
                 target: one(st, target),
@@ -287,8 +290,12 @@ impl Ty {
                 elem: one(st, elem),
                 len: len.clone(),
             },
-            Ty::Slice { elem } => Ty::Slice { elem: one(st, elem) },
-            Ty::Tuple { elems } => Ty::Tuple { elems: all(st, elems) },
+            Ty::Slice { elem } => Ty::Slice {
+                elem: one(st, elem),
+            },
+            Ty::Tuple { elems } => Ty::Tuple {
+                elems: all(st, elems),
+            },
             Ty::Named {
                 name,
                 args,
@@ -337,8 +344,10 @@ impl Ty {
                         let bounds = bounds
                             .iter()
                             .map(|(i, args)| {
-                                let args =
-                                    args.iter().map(|t| t.inst_any(st, d + 1, tys, inst)).collect();
+                                let args = args
+                                    .iter()
+                                    .map(|t| t.inst_any(st, d + 1, tys, inst))
+                                    .collect();
                                 (i.clone(), args)
                             })
                             .collect();
@@ -392,7 +401,7 @@ pub fn any_at(st: &mut Store, cs: &[Ty], ts: &[Tm], body: &Ty) -> Ty {
     let terms = |d: usize| -> Vec<(String, Tm)> {
         ts.iter()
             .enumerate()
-            .map(|(j, t)| (any_logical(d, j), t.clone()))
+            .map(|(j, t)| (any_logical(d, j), *t))
             .collect()
     };
     body.inst_any(

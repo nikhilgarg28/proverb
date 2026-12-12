@@ -3,8 +3,8 @@
 //! verifier the backends rely on.
 
 use proverb_core::chapter13::{self as c, Fixture, Program};
-use proverb_store::terms::Store;
 use proverb_erase::chapter13::{Checked13, erase};
+use proverb_store::terms::Store;
 use std::path::PathBuf;
 
 fn corpus() -> PathBuf {

@@ -24,7 +24,12 @@ fn stop(main: &str) -> Option<String> {
     let resolved = resolve(PackageSource::from_example(&text));
     let checked = check_with_locals(&resolved, 1);
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    match chapter13_program(&mut proverb_core::chapter13::new_store(), &resolved, &checked, 64) {
+    match chapter13_program(
+        &mut proverb_core::chapter13::new_store(),
+        &resolved,
+        &checked,
+        64,
+    ) {
         Ok(_) => None,
         Err(s) => Some(s.why),
     }

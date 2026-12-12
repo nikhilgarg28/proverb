@@ -20,8 +20,8 @@
 //!   checker rejects it.
 
 use proverb_core::chapter13 as c;
-use proverb_store::terms::Store;
 use proverb_core::chapter13::tree::apps;
+use proverb_store::terms::Store;
 
 // The kernel's questions, asked of trees: each term is put in the store
 // first, and the context `l` is the store's as the checker gave it.
@@ -132,7 +132,7 @@ impl c::check::Search for FactSearch {
     fn solve(
         &self,
         k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
+        st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Option<c::Tm> {
@@ -143,7 +143,7 @@ impl c::check::Search for FactSearch {
     fn complete(
         &self,
         k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
+        st: &mut Store,
         l: &[(String, c::LogicalTy)],
         t: &c::Tm,
         a: &c::LogicalTy,
@@ -210,7 +210,8 @@ fn proofs(
 ) -> Option<()> {
     match t {
         c::TmTree::LetE { ty, value, body }
-            if matches!(**value, c::TmTree::Hole { .. }) && **body == (c::TmTree::Bound { i: 0 }) =>
+            if matches!(**value, c::TmTree::Hole { .. })
+                && **body == (c::TmTree::Bound { i: 0 }) =>
         {
             let c::TmTree::Hole { id } = **value else {
                 return None;
@@ -372,7 +373,10 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
                 if name == "Nat.beq" && matches!(y, c::TmTree::Nat { n } if n == "0") {
                     out.push((
                         apps(konst("Nat.pos_of_ne_zero'"), [x.clone(), ne.clone()]),
-                        apps(konst("Nat.le"), [c::TmTree::Nat { n: "1".into() }, x.clone()]),
+                        apps(
+                            konst("Nat.le"),
+                            [c::TmTree::Nat { n: "1".into() }, x.clone()],
+                        ),
                     ));
                 }
                 let not = c::TmTree::Pi {
@@ -476,7 +480,11 @@ fn if_split(
     let motive = c::TmTree::Lam {
         domain: Box::new(bool_ty()),
         body: Box::new(c::TmTree::Pi {
-            domain: Box::new(c::tree::eq(bool_ty(), shift(d, 1), c::TmTree::Bound { i: 0 })),
+            domain: Box::new(c::tree::eq(
+                bool_ty(),
+                shift(d, 1),
+                c::TmTree::Bound { i: 0 },
+            )),
             body: Box::new(rec(
                 shift(m, 2),
                 shift(f, 2),
@@ -638,8 +646,12 @@ fn reflexivity(
 /// The equation of an opening, `f(xs) = unfold!(f(xs))` for a fn with a
 /// measure: its theorem `f.unfold` at the call's arguments
 /// (`logic.fn.total`). The right side names the fn's functional.
-fn opening(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) -> Option<c::TmTree> {
+fn opening(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
     let ("Eq", _, args) = spine(goal)? else {
         return None;
     };
@@ -709,7 +721,9 @@ pub(super) fn solve(
 
 fn has_record_field(t: &c::TmTree) -> bool {
     match t {
-        c::TmTree::Field { t, .. } => matches!(**t, c::TmTree::Record { .. }) || has_record_field(t),
+        c::TmTree::Field { t, .. } => {
+            matches!(**t, c::TmTree::Record { .. }) || has_record_field(t)
+        }
         c::TmTree::App { f, a } => has_record_field(f) || has_record_field(a),
         c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
             has_record_field(domain) || has_record_field(body)
@@ -989,8 +1003,12 @@ fn is_int_zero(t: &c::TmTree) -> bool {
 /// of `Nat` operands by the prelude's `Int.subNatNat_nonneg` from `n <= p`
 /// on `Nat`; for `c * x` with a natural `c`, and for `x % y`, from
 /// `0 <= x`.
-fn int_nonneg(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], e: &c::TmTree) -> Option<c::TmTree> {
+fn int_nonneg(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    e: &c::TmTree,
+) -> Option<c::TmTree> {
     let goal = prop(st, &apps(konst("Int.le"), [int_zero(), e.clone()]));
     let proof = match spine(e)? {
         ("Int.ofNat", _, args) => {
@@ -1133,8 +1151,12 @@ fn order(
 /// and `D x y = false` (or `Bool.not (D x y) = true`) proves its negation
 /// by `D.refute`, through the prelude's `Bool.not.false` and
 /// `Bool.not.true`.
-fn reflect(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) -> Option<c::TmTree> {
+fn reflect(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
     let (negated, comparison) = match goal {
         c::TmTree::Pi { domain, body } if **body == konst("False") => (true, &**domain),
         _ => (false, goal),
@@ -1193,17 +1215,18 @@ fn complete(
                 &c::tree::eq(c::tree::bool_ty(), side.clone(), bool_const(true)),
             )
         };
-        let along = |side: &c::TmTree, h: c::TmTree, goal: &c::TmTree, p: c::TmTree| -> Option<c::TmTree> {
-            let body = abstract_term(goal, side, 1)?;
-            Some(transport(
-                &c::tree::bool_ty(),
-                side,
-                &bool_const(true),
-                &h,
-                body,
-                p,
-            ))
-        };
+        let along =
+            |side: &c::TmTree, h: c::TmTree, goal: &c::TmTree, p: c::TmTree| -> Option<c::TmTree> {
+                let body = abstract_term(goal, side, 1)?;
+                Some(transport(
+                    &c::tree::bool_ty(),
+                    side,
+                    &bool_const(true),
+                    &h,
+                    body,
+                    p,
+                ))
+            };
         let refl = apps(
             c::tree::c("Eq.refl", &[1]),
             [c::tree::bool_ty(), bool_const(true)],
@@ -1255,8 +1278,12 @@ fn complete(
 
 /// An implication `P -> Q` whose `Q` does not mention its premise: `Q`
 /// with a proof of `P` in scope, abstracted over it.
-fn intro(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) -> Option<c::TmTree> {
+fn intro(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
     let c::TmTree::Pi { domain, body } = goal else {
         return None;
     };
@@ -1338,8 +1365,12 @@ fn double_negation(
 /// variable): the goal at `c`, proved by the other procedures, moved back
 /// along the fact (`Eq.rec`), as a branch on a `bool` place needs for
 /// `!b`.
-fn rewrite(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) -> Option<c::TmTree> {
+fn rewrite(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
     let facts = facts(st, l);
     // the terms some equation in scope rewrites
     let rewritten: Vec<&c::TmTree> = facts
@@ -1460,20 +1491,24 @@ pub(super) fn transport(
     p: c::TmTree,
 ) -> c::TmTree {
     let eq = |a: c::TmTree, b: c::TmTree| c::tree::eq(ty.clone(), a, b);
-    let rec =
-        |motive_eq: c::TmTree, motive_body: c::TmTree, minor: c::TmTree, from: c::TmTree, to: c::TmTree, h: c::TmTree| {
-            let motive = c::TmTree::Lam {
-                domain: Box::new(ty.clone()),
-                body: Box::new(c::TmTree::Lam {
-                    domain: Box::new(motive_eq),
-                    body: Box::new(motive_body),
-                }),
-            };
-            apps(
-                c::tree::c("Eq.rec", &[0, 1]),
-                [ty.clone(), from, motive, minor, to, h],
-            )
+    let rec = |motive_eq: c::TmTree,
+               motive_body: c::TmTree,
+               minor: c::TmTree,
+               from: c::TmTree,
+               to: c::TmTree,
+               h: c::TmTree| {
+        let motive = c::TmTree::Lam {
+            domain: Box::new(ty.clone()),
+            body: Box::new(c::TmTree::Lam {
+                domain: Box::new(motive_eq),
+                body: Box::new(motive_body),
+            }),
         };
+        apps(
+            c::tree::c("Eq.rec", &[0, 1]),
+            [ty.clone(), from, motive, minor, to, h],
+        )
+    };
     // `v = t`, from `h : t = v`.
     let back = rec(
         eq(t.clone(), c::TmTree::Bound { i: 0 }),
@@ -1563,8 +1598,12 @@ fn differences(t: &c::TmTree, out: &mut Vec<c::TmTree>) {
 /// `logic.match.refine`: a fact that names a variable `x` with a known
 /// `x = v`, `v` a constructor applied to terms, is also known at `v`: the
 /// goal is that fact at `v`, or the fact at `v` is `False`.
-fn refine(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) -> Option<c::TmTree> {
+fn refine(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
     let want = prop(st, goal);
     let falsity = prop(st, &konst("False"));
     let props: Vec<(&String, Option<c::TmTree>)> =
@@ -1627,11 +1666,22 @@ fn constructor_headed(v: &c::TmTree) -> bool {
 
 /// A proof of `body` at `v` from `p`, a proof of it at `t`, and `h`, a
 /// proof of `t = v` at `ty`: `Eq.rec` along `h`.
-pub(super) fn forward(ty: &c::TmTree, t: &c::TmTree, v: &c::TmTree, h: &c::TmTree, body: c::TmTree, p: c::TmTree) -> c::TmTree {
+pub(super) fn forward(
+    ty: &c::TmTree,
+    t: &c::TmTree,
+    v: &c::TmTree,
+    h: &c::TmTree,
+    body: c::TmTree,
+    p: c::TmTree,
+) -> c::TmTree {
     let motive = c::TmTree::Lam {
         domain: Box::new(ty.clone()),
         body: Box::new(c::TmTree::Lam {
-            domain: Box::new(c::tree::eq(ty.clone(), t.clone(), c::TmTree::Bound { i: 0 })),
+            domain: Box::new(c::tree::eq(
+                ty.clone(),
+                t.clone(),
+                c::TmTree::Bound { i: 0 },
+            )),
             body: Box::new(body),
         }),
     };
@@ -1642,8 +1692,12 @@ pub(super) fn forward(ty: &c::TmTree, t: &c::TmTree, v: &c::TmTree, h: &c::TmTre
 }
 
 /// A goal that converts to `True`.
-fn trivial(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) -> Option<c::TmTree> {
+fn trivial(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
     let a = prop(st, goal);
     let t = prop(st, &konst("True"));
     k.conv(st, l, &a, &t).then(|| konst("True.intro"))
@@ -1724,10 +1778,7 @@ fn congruence(
     parts.reverse();
     let facts = equations(st, l);
     let mut state = parts.clone();
-    let mut proof = apps(
-        c::tree::c("Eq.refl", &[1]),
-        [(*ty).clone(), (*rhs).clone()],
-    );
+    let mut proof = apps(c::tree::c("Eq.refl", &[1]), [(*ty).clone(), (*rhs).clone()]);
     let mut any = false;
     for i in 0..parts.len() {
         let Some((fty, t, v, h)) = facts
@@ -1768,9 +1819,10 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
         return Some(c::TmTree::Bound { i: depth });
     }
     Some(match t {
-        c::TmTree::Var { .. } | c::TmTree::Const { .. } | c::TmTree::Nat { .. } | c::TmTree::Sort { .. } => {
-            t.clone()
-        }
+        c::TmTree::Var { .. }
+        | c::TmTree::Const { .. }
+        | c::TmTree::Nat { .. }
+        | c::TmTree::Sort { .. } => t.clone(),
         c::TmTree::Bound { .. } => t.clone(),
         c::TmTree::App { f, a } => c::tree::app(
             abstract_term(f, target, depth)?,
@@ -1822,7 +1874,9 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
             arms: abstract_all(arms, target, depth)?,
         },
         // A hole names no variable: its goal, beside it, is abstracted.
-        c::TmTree::ShapeTy { .. } | c::TmTree::Unrepresented { .. } | c::TmTree::Hole { .. } => t.clone(),
+        c::TmTree::ShapeTy { .. } | c::TmTree::Unrepresented { .. } | c::TmTree::Hole { .. } => {
+            t.clone()
+        }
         _ => return None,
     })
 }
@@ -1851,7 +1905,10 @@ fn goal_domain(t: &c::TmTree) -> Option<&c::TmTree> {
 fn loose_bound(t: &c::TmTree, depth: u32) -> bool {
     match t {
         c::TmTree::Bound { i } => *i >= depth,
-        c::TmTree::Var { .. } | c::TmTree::Const { .. } | c::TmTree::Nat { .. } | c::TmTree::Sort { .. } => false,
+        c::TmTree::Var { .. }
+        | c::TmTree::Const { .. }
+        | c::TmTree::Nat { .. }
+        | c::TmTree::Sort { .. } => false,
         c::TmTree::App { f, a } => loose_bound(f, depth) || loose_bound(a, depth),
         c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
             loose_bound(domain, depth) || loose_bound(body, depth + 1)
@@ -1946,8 +2003,12 @@ fn compute(goal: &c::TmTree) -> Option<c::TmTree> {
 /// each branch under the decision) gives, in each case of `c`, that
 /// branch's proposition and the decision, and the goal is derived in both
 /// without `h`, so a search splits on each such fact at most once.
-fn cases(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) -> Option<c::TmTree> {
+fn cases(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
     use super::holes::shift;
     let props: Vec<(&String, Option<c::TmTree>)> =
         l.iter().map(|(x, b)| (x, prop_of(st, b))).collect();
@@ -2149,7 +2210,11 @@ fn bool_split(
         }
         Some(ps)
     };
-    let close = |ps: &[c::TmTree], names: &[String], mut body: c::TmTree, binder: bool| -> Option<c::TmTree> {
+    let close = |ps: &[c::TmTree],
+                 names: &[String],
+                 mut body: c::TmTree,
+                 binder: bool|
+     -> Option<c::TmTree> {
         for (p, x) in ps.iter().zip(names).rev() {
             let inner = abstract_var(&body, x, 0)?;
             body = if binder {
@@ -2193,10 +2258,7 @@ fn bool_split(
         domain: Box::new(c::tree::bool_ty()),
         body: Box::new(abstract_var(&motive_body, &x, 0)?),
     };
-    let refl = apps(
-        c::tree::c("Eq.refl", &[1]),
-        [c::tree::bool_ty(), b.clone()],
-    );
+    let refl = apps(c::tree::c("Eq.refl", &[1]), [c::tree::bool_ty(), b.clone()]);
     Some(apps(
         c::tree::c("Bool.rec", &[0]),
         [motive, no, yes, b.clone(), refl]
@@ -2270,7 +2332,11 @@ impl<'p> CtorValue<'p> {
     /// constructor, `at(j, fields)` for constructor `j`'s fields (bound
     /// variables, the last field innermost) and `True` for the others
     /// when `only` names one.
-    fn by_cases(&self, at: impl Fn(usize, usize) -> c::TmTree, only: Option<usize>) -> Option<c::TmTree> {
+    fn by_cases(
+        &self,
+        at: impl Fn(usize, usize) -> c::TmTree,
+        only: Option<usize>,
+    ) -> Option<c::TmTree> {
         let mut minors = vec![];
         for j in 0..self.ind.ctors.len() {
             let (fields, recursive) = self.telescope(j)?;
@@ -2315,8 +2381,12 @@ impl<'p> CtorValue<'p> {
 
 /// `t` with its head reduced (no unfolding) and its arguments in turn:
 /// a field of a value read back from its encoding (`PSigma.fst (..)`).
-fn reduced(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], t: &c::TmTree) -> c::TmTree {
+fn reduced(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> c::TmTree {
     let t = reduce_head(k, st, l, t).unwrap_or_else(|| t.clone());
     match t {
         c::TmTree::App { f, a } => c::tree::app(reduced(k, st, l, &f), reduced(k, st, l, &a)),
@@ -2335,7 +2405,14 @@ fn constructor_equations<'p>(
     k: &c::kernel::Kernel<'p>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
-) -> Vec<(c::TmTree, c::TmTree, c::TmTree, c::TmTree, CtorValue<'p>, CtorValue<'p>)> {
+) -> Vec<(
+    c::TmTree,
+    c::TmTree,
+    c::TmTree,
+    c::TmTree,
+    CtorValue<'p>,
+    CtorValue<'p>,
+)> {
     let mut out = vec![];
     for (h, b) in facts(st, l) {
         let Some(("Eq", [1], args)) = spine(&b) else {
@@ -2387,8 +2464,11 @@ fn constructors_differ(
 /// constructor, each with its proof: field `i` of `C xs = C ys` is
 /// `xs_i = ys_i`, along the equation from `Eq.refl xs_i` at the motive
 /// that is `xs_i = z_i` at `C`'s fields `z` (and `True` elsewhere).
-fn injections(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)> {
+fn injections(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Vec<(c::TmTree, c::TmTree)> {
     let mut out = vec![];
     for (h, ty, x, y, cx, cy) in constructor_equations(k, st, l) {
         if cx.ctor != cy.ctor {
@@ -2462,7 +2542,12 @@ fn same_constructor(
         if xi == yi {
             continue;
         }
-        let p = derive_t(k, st, l, &c::tree::eq(tys[i].clone(), xi.clone(), yi.clone()))?;
+        let p = derive_t(
+            k,
+            st,
+            l,
+            &c::tree::eq(tys[i].clone(), xi.clone(), yi.clone()),
+        )?;
         let fields: Vec<c::TmTree> = (0..tys.len())
             .map(|j| match j.cmp(&i) {
                 std::cmp::Ordering::Less => cy.fields[j].clone(),
@@ -2489,12 +2574,17 @@ fn ex_falso(
         return None;
     }
     // directly, so that this step, tried at every goal, never searches
-    let p = decided_both_ways(k, st, l, true).or_else(|| constructors_differ(k, st, l, &falsity))?;
+    let p =
+        decided_both_ways(k, st, l, true).or_else(|| constructors_differ(k, st, l, &falsity))?;
     Some(apps(c::tree::c("False.elim", &[0]), [goal.clone(), p]))
 }
 
-fn absurd(k: &c::kernel::Kernel<'_>,
-    st: &mut Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) -> Option<c::TmTree> {
+fn absurd(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
     for (n, b) in facts(st, l) {
         let Some(p) = negation(&b) else {
             continue;
