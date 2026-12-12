@@ -35,7 +35,8 @@ the chosen direction. Should it be accepted?
 
 ### P3. Which positions of a pointer's type count
 
-- **(a) Only parameters a by-value position holds inline** (recommended).
+- **(a) Only parameters a by-value position holds inline** (chosen by the
+  owner, 2026-12-12).
   `fn(&T)`, `fn(Ptr<T>)` and `fn(Vec<T>)` need no `Closed`. This fixes
   `&`/`&mut` parameters as passed by address.
 - **(b) Every mention.** Simpler to state; rejects `for_each`-style
@@ -50,3 +51,4 @@ the chosen direction. Should it be accepted?
   member type parameters, so the draft now writes out P2 (a), pending the
   owner's choice.
 - 2026-12-12: the owner chose P2 (a) and keeps the name `Closed`.
+- 2026-12-12: the owner chose P3 (a). RFC 0062 marked proposed.

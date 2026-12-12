@@ -1,6 +1,6 @@
 # RFC 0062: Calls through function pointers at generic types
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/generic-pointer-calls.md
 - **Supersedes:** none
 
@@ -27,7 +27,7 @@ already never an opened type (`gen.any.compile`, `gen.any.closed`):
   when its *call boundary* contains a parameter that is not `Closed`, or an
   opened type. The call boundary is the set of parameters on which the
   layout of a by-value parameter or the result depends; a `&` or `&mut`
-  parameter adds nothing (decision P3).
+  parameter adds nothing (decision P3, chosen 2026-12-12).
 - **`gen.any.fn-type`**: a trait value body may not hold a hidden type at a
   call boundary.
 
@@ -189,7 +189,7 @@ on.
 
 ## Unresolved questions
 
-Decision P3 is open, with a recommendation; P1 and P2 are chosen.
+Decisions P1, P2 and P3 are chosen. A fresh review was answered; the text after its fixes has not been reviewed again.
 The specialization is finite for the reason `Closed` specialization
 already is: `gen.recursion` rejects type-growing cycles, and
 `gen.any.closed` keeps opened types out of `Closed` arguments.
