@@ -4760,6 +4760,41 @@ impl<'a> Body<'a> {
                 // a logical local of the body from here on
                 self.contract.push(*local);
             }
+            // `let before = snap!(p);`: a logical value of the body, defined
+            // where it stands (`core.ctx`), from here on a logical local
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local, sub: None, ..
+                            },
+                        node,
+                        ty,
+                    },
+                init: Some(e),
+                els: None,
+                name: None,
+            } if e.role == t::Role::Term => {
+                let c::Ty::Logical { ty } = self.tys.ty(self.st, *node, *ty)? else {
+                    return unsupported(e.node, "a logical value of a run-time type");
+                };
+                // a snapshot of a struct, enum or tuple is of its shape
+                let ty = match &ty {
+                    c::LogicalTy::Ty { r#type } => match c::tree::tree(self.st, *r#type) {
+                        c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+                            s: c::tree::shape_id(self.st, &s),
+                        },
+                        _ => ty,
+                    },
+                    _ => ty,
+                };
+                let x = self.local(*local);
+                let value = self.logic_term(e)?;
+                let value = self.id(&value);
+                self.push(Frame::LetE { x, ty, value });
+                self.contract.push(*local);
+            }
             t::Stmt::Expr(e) if e.role == t::Role::Proof => {
                 let x = self.fresh("fact");
                 self.fact(x, e)?;
