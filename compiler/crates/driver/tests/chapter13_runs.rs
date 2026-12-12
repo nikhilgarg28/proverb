@@ -120,9 +120,9 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
     Some(failures)
 }
 
-/// A single file is a package of the organized layout, so it builds
-/// against the library as that layout names it (`std::range::Range`, not
-/// the loose `std::ops::Range`): a range loop in one file runs.
+/// A single file builds against the stored library, which must name std's
+/// items as its resolution does (`std::range::Range`): a range loop in one
+/// file runs.
 #[test]
 fn a_single_file_runs_a_range_loop() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("chapter13-single-file");
