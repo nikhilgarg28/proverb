@@ -1,6 +1,3 @@
-trees: 2128
-3: a call this stage did not resolve to a function
-2: a type parameter out of place
-1: a declaration with a logical or const parameter
-1: a proof given to `prove!`
-1: a type this stage does not check yet
+trees: 2150
+1: a call this stage did not resolve to a function
+1: a permission field
