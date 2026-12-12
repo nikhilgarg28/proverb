@@ -1228,7 +1228,51 @@ pub struct Program {
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
     pub bodies: LayeredVec<(String, Stmt)>,
     #[serde(default)]
-    pub statics: LayeredVec<StaticDecl>,
+    pub statics: Vec<StaticDecl>,
+    /// The standard library definitions the core states facts with.
+    #[serde(default)]
+    pub lang: Lang,
+    /// The standard library's declarations bound to the prelude's by
+    /// language item (`Kernel.Program.bound`, `core.check.bound`): each
+    /// prelude declaration's name, with the library's declaration of it as
+    /// elaboration lowered it.
+    #[serde(default)]
+    pub bound: Vec<(String, BoundDecl)>,
+}
+
+/// A library declaration bound to the prelude's of the same name
+/// (`Kernel.BoundDecl`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BoundDecl {
+    Inductive { d: crate::proof_kernel::Inductive },
+}
+
+/// The definitions the core states facts with, which the program names
+/// (`Kernel.Lang`, `core.check.prim`): elaboration sets them from the
+/// standard library's language items.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Lang {
+    #[serde(default)]
+    pub pow: Option<LangPow>,
+}
+
+/// The standard library's `pow`, which states shifts (`Kernel.LangPow`): the
+/// definition and two theorems, its recursion equations `pow b 0 = 1` and
+/// `pow b (e + 1) = b * pow b e`. The equations determine it, so the shift
+/// facts stated with it hold whatever its body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LangPow {
+    pub name: String,
+    pub zero: String,
+    pub succ: String,
+}
+
+impl Lang {
+    /// The power's name, where the program names one.
+    pub fn pow_name(&self) -> Option<&str> {
+        self.pow.as_ref().map(|p| p.name.as_str())
+    }
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
@@ -1344,19 +1388,24 @@ impl Program {
     /// ([`Program::freeze`]).
     pub fn after(self, prelude: &Program) -> Program {
         Program {
-            inductives: self.inductives.after(&prelude.inductives),
-            definitions: self.definitions.after(&prelude.definitions),
-            structs: self.structs.after(&prelude.structs),
-            enums: self.enums.after(&prelude.enums),
-            traits: self.traits.after(&prelude.traits),
-            impls: self.impls.after(&prelude.impls),
-            perms: self.perms.after(&prelude.perms),
-            records: self.records.after(&prelude.records),
-            fns: self.fns.after(&prelude.fns),
-            trusted: self.trusted.after(&prelude.trusted),
-            erased_fns: self.erased_fns.after(&prelude.erased_fns),
-            bodies: self.bodies.after(&prelude.bodies),
-            statics: self.statics.after(&prelude.statics),
+            inductives: join(&prelude.inductives, self.inductives),
+            definitions: join(&prelude.definitions, self.definitions),
+            structs: join(&prelude.structs, self.structs),
+            enums: join(&prelude.enums, self.enums),
+            traits: join(&prelude.traits, self.traits),
+            impls: join(&prelude.impls, self.impls),
+            perms: join(&prelude.perms, self.perms),
+            records: join(&prelude.records, self.records),
+            fns: join(&prelude.fns, self.fns),
+            trusted: join(&prelude.trusted, self.trusted),
+            erased_fns: join(&prelude.erased_fns, self.erased_fns),
+            bodies: join(&prelude.bodies, self.bodies),
+            statics: join(&prelude.statics, self.statics),
+            // A program's own language items, else those of what it follows.
+            lang: Lang {
+                pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
+            },
+            bound: join(&prelude.bound, self.bound),
         }
     }
 }
