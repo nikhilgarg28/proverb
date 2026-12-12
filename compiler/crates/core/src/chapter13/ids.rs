@@ -69,8 +69,12 @@ fn types(ts: &mut [Ty], m: &mut dyn Ids) {
     ts.iter_mut().for_each(|t| t.ids(m));
 }
 
-fn named<T>(xs: &mut [(String, T)], m: &mut dyn Ids, f: fn(&mut T, &mut dyn Ids)) {
-    xs.iter_mut().for_each(|(_, x)| f(x, m));
+fn named<'a, T: 'a>(
+    xs: impl IntoIterator<Item = &'a mut (String, T)>,
+    m: &mut dyn Ids,
+    f: fn(&mut T, &mut dyn Ids),
+) {
+    xs.into_iter().for_each(|(_, x)| f(x, m));
 }
 
 impl LogicalTy {

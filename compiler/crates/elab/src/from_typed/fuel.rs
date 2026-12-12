@@ -32,6 +32,7 @@ use std::cell::Cell;
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::{Kernel, lower_under};
 use proverb_core::chapter13::tree::{app, apps, embed};
+use proverb_core::layered::LayeredVec;
 use proverb_core::proof_kernel::Inductive;
 use proverb_store::terms::Store;
 
@@ -368,7 +369,7 @@ pub type Refused = &'static str;
 pub fn equation(
     kernel: &Kernel,
     st: &mut Store,
-    inductives: &[Inductive],
+    inductives: &LayeredVec<Inductive>,
     f: &str,
     shape: &Fuel,
     functional: &c::TmTree,
@@ -628,7 +629,7 @@ pub fn equation(
 struct Cong<'a> {
     kernel: &'a Kernel<'a>,
     st: &'a mut Store,
-    inductives: &'a [Inductive],
+    inductives: &'a LayeredVec<Inductive>,
     names: &'a Names,
     /// The binders in scope, outermost first, each named.
     ctx: Vec<(String, c::TmTree)>,
