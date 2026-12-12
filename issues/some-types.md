@@ -97,3 +97,4 @@ item 9; the name was chosen in decision 3g). The macros RFC needs a
   block scope at compile time, a core opaque type definition, revised
   `syntax.any.type`/`mod.prelude`, positions in expressions, the cycle
   rule, bodiless functions, RFC 0058 and spec interactions, more examples.
+- 2026-12-12 15:12Z: owner decided S1 (a): same run-time function at the same generic arguments gives the same opaque type; a compile-time-only function's call gives a fresh one.
