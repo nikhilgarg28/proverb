@@ -5569,9 +5569,7 @@ impl<'a> Lw<'a> {
                 }
                 Err(ny(e.span(), "here", "this method in a proposition"))
             }
-            K::ModelExpr | K::CallExpr
-                if crate::logic::capture_form(self.resolved, self.file, e) == Some("model") =>
-            {
+            K::ModelExpr => {
                 let argument = crate::logic::model_argument(e)?;
                 crate::logic::model_place(self.resolved, self.file, argument)?;
                 if argument.kind() != K::PathExpr

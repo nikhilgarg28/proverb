@@ -86,42 +86,6 @@
   "perms": [],
   "fns": [
     {
-      "name": "too_many",
-      "params": [
-        {
-          "name": "x",
-          "mode": "Val",
-          "ty": {
-            "Int": 32
-          }
-        }
-      ],
-      "lparams": [],
-      "needs": [],
-      "needs_p": [],
-      "ret": {
-        "Int": 32
-      },
-      "gives": [],
-      "gives_p": [],
-      "body": {
-        "Block": [
-          {
-            "Ret": [
-              {
-                "Copy": {
-                  "Loc": "x"
-                }
-              },
-              []
-            ]
-          }
-        ]
-      },
-      "lresults": [],
-      "ret_mode": "Val"
-    },
-    {
       "name": "temporary",
       "params": [
         {

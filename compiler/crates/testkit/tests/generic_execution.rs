@@ -698,8 +698,8 @@ fn shared_reference_reads_export_the_captured_value_model() {
                         let value = read(copy);
                         let view = &r.deref();
                         prove(value === view);
-                        prove(model(wrapped) === model(n));
-                        prove(model(value) === model(r));
+                        prove(model!(wrapped) === model!(n));
+                        prove(model!(value) === model!(r));
                         value
                     }
                 }
@@ -732,10 +732,10 @@ fn shared_reference_reads_export_the_captured_value_model() {
 
     let wrong = source
         .replace("prove(value === view);", "")
-        .replace("prove(model(wrapped) === model(n));", "")
+        .replace("prove(model!(wrapped) === model!(n));", "")
         .replace(
-            "model(value) === model(r)",
-            "model(value) === model(unrelated)",
+            "model!(value) === model!(r)",
+            "model!(value) === model!(unrelated)",
         );
     let (resolved, lowered) = compile(&wrong);
     let (file, diagnostic) = proverb_elab::check_core(&resolved, &lowered).unwrap();
@@ -745,7 +745,7 @@ fn shared_reference_reads_export_the_captured_value_model() {
         &diagnostic,
     );
     assert!(
-        rendered.contains("P0312") && rendered.contains("model(unrelated)"),
+        rendered.contains("P0312") && rendered.contains("model!(unrelated)"),
         "{rendered}"
     );
 }
