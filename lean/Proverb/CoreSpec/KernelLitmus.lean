@@ -1,6 +1,7 @@
 import Proverb.CoreSpec.DeedLitmus
 import Proverb.CoreSpec.Pointers
 import Proverb.CoreSpec.Integers
+import Proverb.CoreSpec.Lists
 
 /-!
 # Chapter 13 programs whose proofs are kernel terms
@@ -428,6 +429,9 @@ structure TraitCase where
   expect : String
   /-- Logical definitions after the base program's. -/
   definitions : List ProofKernel.Definition := []
+  lang : Lang := {}
+  /-- Library declarations bound to prelude inductives. -/
+  bound : List (String × BoundDecl) := []
   /-- Logical inductive types after the base program's. -/
   inductives : List ProofKernel.Inductive := []
 
@@ -730,8 +734,8 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     traits := P.traits ++ [flagTrait] ++ t.traits, impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
-    definitions := P.definitions ++ t.definitions
-    inductives := P.inductives ++ t.inductives
+    definitions := P.definitions ++ t.definitions, lang := t.lang
+    inductives := P.inductives ++ t.inductives, bound := t.bound
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -1848,8 +1852,19 @@ def listCases : List TraitCase :=
     { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs n))] }
   let case (name : String) (n : Nat) (expect : String) : TraitCase :=
     { name, sig := main n, body := .ret (.const (.bool true)) [.term snd], expect }
+  -- the library's `List` bound to the prelude's (`core.check.bound`)
+  let L := Lists.listInductive
+  let swapped : ProofKernel.Inductive := { L with ctors := L.ctors.reverse }
+  let twoParams : ProofKernel.Inductive :=
+    { L with params := 2, type := .pi (.sort 1) L.type }
+  let bound (name : String) (d : ProofKernel.Inductive) (expect : String) : TraitCase :=
+    { case name 2 expect with bound := [("List", .inductive d)] }
   [case "an array's list has the array's length" 2 "ok",
-   case "an array's list said to have another length" 3 "core.check.join"]
+   case "an array's list said to have another length" 3 "core.check.join",
+   bound "the library's list declared as the prelude's" L "ok",
+   bound "the library's list with its constructors the other way round" swapped "core.check.bound",
+   bound "the library's list with two parameters" twoParams "core.check.bound",
+   { bound "a library declaration bound to no prelude inductive" L "core.check.bound" with bound := [("Lst", .inductive { L with name := "Lst" })] }]
 
 def u32 : Ty := .int 32 false false
 def usz : Ty := .int 64 false true
