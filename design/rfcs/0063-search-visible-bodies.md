@@ -38,14 +38,15 @@ Whether search sees a body is a property of the fn alone (`open` or
 not), never of where the proof stands. There is no module boundary to
 learn, and the search keeps one sealed set for the whole program.
 
-Two choices are left to the owner in the issue, and the rules mark the
-sentences that follow each recommendation:
+The owner also decided (09:22Z) S3, S4 and S5 of the issue:
 
-- **S3.** May the body of a `pub open` fn name declarations less visible
-  than the fn? Recommended: no.
-- **S4.** Do seen bodies and stated openings also count where a proof
-  is passed to an expected type (`h: @(small(i))` where `@(i < 10)` is
-  wanted), not only in a hole? Recommended: yes.
+- **S3.** The body of a `pub open` fn, expanded, names only declarations
+  at least as visible as the fn.
+- **S4.** Open bodies and stated openings also count where a proof is
+  passed to an expected type (`h: @(small(i))` where `@(i < 10)` is
+  wanted), not only in a hole.
+- **S5.** A statement `unfold E;` is exactly the stated opening
+  `prove!(E === unfold!(E));`.
 
 A Codex review (2026-12-12 09:14Z) agreed with the design, voted yes on
 S3 and S4, and asked for precision this revision adds: a stated
@@ -55,8 +56,8 @@ is resolved identity up to evaluation, never propositional equality;
 openings are an idempotent set, one layer each; the `open` privacy check
 runs on the expanded body; opaque propositions are never converted to
 `True`, to each other, or across arguments; diagnostics suggest local
-openings and lemmas before `open`. It also suggested a statement form,
-`unfold E;` (S5).
+openings and lemmas before `open`. It also suggested the statement form
+`unfold E;` (S5, adopted).
 
 **What has run.** None of these rules is built. A scratch build of the
 compiler (not committed) sealed bodies in search under several rules and
@@ -180,7 +181,8 @@ the same way. This covers every step of the hole search: a known fact,
 writes is checked by the kernel as before. The kernel unfolds every
 definition, so a seen body needs no new kernel step.
 
-A fact `E === unfold!(E)` in scope is a *stated opening* of `E`
+A fact `E === unfold!(E)` in scope, or the statement `unfold E;` that
+writes it (S5), is a *stated opening* of `E`
 (`logic.search.opened`). Search may replace `E` by its one-layer
 unfolding wherever `E` occurs in the goal or the facts. Only that
 application opens: `f(b)` stays closed beside a stated `f(a)`, and an
@@ -306,7 +308,7 @@ Proposed rules are in `spec/63-proposed-search-visible-bodies.md`.
 |---|---|
 | `logic.fn.recursive` | `litmus/search-visible/recursive-sealed-at-home.reject.prvb`, `litmus/search-visible/recursive-by-unfold.accept.prvb`, `litmus/search-visible/calls-recursive.accept.prvb` |
 | `logic.search.bodies` | `litmus/search-visible/module-helper-sealed.reject.prvb`, `litmus-packages/search-visible/other-module-sealed.reject.json`, `litmus/search-visible/impl-member-from-free-fn.reject.prvb`, `litmus-packages/search-visible/open-other-module.accept.json` |
-| `logic.search.opened` | `litmus/search-visible/stated-opening-explicit-proof.accept.prvb`, `litmus/search-visible/stated-opening-reversed.accept.prvb`, `litmus/search-visible/stated-opening-from-lemma.reject.prvb`, `litmus/search-visible/stated-opening-parameter.reject.prvb`, `litmus/search-visible/stated-opening-block-result.reject.prvb`, `litmus/search-visible/stated-opening-let-alias.accept.prvb`, `litmus/search-visible/stated-opening-equal-args.reject.prvb`, `litmus/search-visible/stated-opening-repeated.reject.prvb`, `litmus/search-visible/stated-opening-each-layer.accept.prvb`, `litmus/search-visible/stated-opening.accept.prvb`, `litmus/search-visible/stated-opening-one-application.reject.prvb`, `litmus/search-visible/linear-stated-opening.accept.prvb`, `litmus/search-visible/calls-recursive.accept.prvb`, `litmus/search-visible/recursive-by-unfold.accept.prvb`, `litmus-packages/logical-unfolding/equation-opens-application.accept.json` |
+| `logic.search.opened` | `litmus/search-visible/stated-opening-explicit-proof.accept.prvb`, `litmus/search-visible/stated-opening-reversed.accept.prvb`, `litmus/search-visible/stated-opening-from-lemma.reject.prvb`, `litmus/search-visible/stated-opening-parameter.reject.prvb`, `litmus/search-visible/stated-opening-block-result.reject.prvb`, `litmus/search-visible/stated-opening-let-alias.accept.prvb`, `litmus/search-visible/stated-opening-equal-args.reject.prvb`, `litmus/search-visible/stated-opening-repeated.reject.prvb`, `litmus/search-visible/stated-opening-each-layer.accept.prvb`, `litmus/search-visible/stated-opening.accept.prvb`, `litmus-packages/search-visible/unfold-statement.accept.json`, `litmus/search-visible/stated-opening-one-application.reject.prvb`, `litmus/search-visible/linear-stated-opening.accept.prvb`, `litmus/search-visible/calls-recursive.accept.prvb`, `litmus/search-visible/recursive-by-unfold.accept.prvb`, `litmus-packages/logical-unfolding/equation-opens-application.accept.json` |
 | `logic.fn.open` | `litmus-packages/search-visible/open-other-module.accept.json`, `litmus-packages/search-visible/open-member-other-module.accept.json`, `litmus-packages/search-visible/open-other-package.accept.json`, `litmus-packages/search-visible/open-recursive.reject.json`, `litmus-packages/search-visible/open-no-body.reject.json`, `litmus-packages/search-visible/open-trait-member.accept.json`, `litmus-packages/search-visible/open-impl-not-in-trait.reject.json`, `litmus-packages/search-visible/open-impl-missing.reject.json`, `litmus-packages/search-visible/open-trait-generic.reject.json`, `litmus-packages/search-visible/open-default-inherited.accept.json` |
 | `logic.fn.open.privacy` | `litmus-packages/search-visible/open-body-private.reject.json`, `litmus-packages/search-visible/open-body-public.accept.json` |
 | `logic.prop.opaque` | `litmus/search-visible/prop-opaque-passed.accept.prvb`, `litmus/search-visible/prop-opaque-match.reject.prvb`, `litmus/search-visible/prop-opaque-search.reject.prvb`, `litmus/search-visible/prop-opaque-unfold.reject.prvb`, `litmus/search-visible/prop-opaque-arguments.reject.prvb`, `litmus/search-visible/prop-opaque-distinct.reject.prvb` |
@@ -423,30 +425,17 @@ the part of Verus's `reveal`, for one application.
 
 In `issues/logic-body-visibility.md`:
 
-- **S3.** Must an `open` body name only declarations at least as visible
-  as the fn? Recommended: yes, as a signature must. Blocks
-  `logic.fn.open.privacy`.
-- **S4.** Do seen bodies and stated openings count where a proof is
-  passed to an expected type, as in a hole? Recommended: yes, so `_` and
-  passing `h` agree. Blocks the (S4) sentences of `logic.search.bodies`,
-  `logic.search.opened` and `logic.unfold.open`.
-- **S5.** Add a statement `unfold E;`, exactly `prove!(E === unfold!(E));`
-  as sugar? std's compound assignments would write
-  `unfold Self::add_ok(self, rhs);` in place of a two-line equation.
-  `rewrite E => unfold!(E);` already exists but rewrites the goal at
-  that point, under `logic.rewrite.limits`, rather than opening `E` for
-  the rest of the block. Not in this RFC's rules until decided.
-
-Examples that depend on S3 follow the recommendation:
-`open-body-private.reject`. If the owner picks another option, it flips
-with it.
+None of S3, S4 and S5 is open: the owner decided all three on
+2026-12-12 (see Summary). Examples that depend on S3:
+`open-body-private.reject`; on S4: `stated-opening-explicit-proof.accept`;
+on S5: `litmus-packages/search-visible/unfold-statement.accept.json`.
 
 Before acceptance, the expectation that stated openings recover std's
 228 compound-assignment declarations should be measured; it needs
 stated openings built in search, after the current store freeze.
 
 **Build sequence**, after acceptance: parser and resolution of `open`
-(agent 1); `logic.fn.recursive`, the `open` test and stated openings
+and the `unfold E;` statement (agent 1); `logic.fn.recursive`, the `open` test and stated openings
 in elaboration's search; `open` on std's `std::logical` vocabulary; opaque `prop` in elab
 and Core; then the litmus examples, std coverage and compile time
 measured against the current build. None of the examples above has run.

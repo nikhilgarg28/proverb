@@ -5,9 +5,8 @@
 binds or is implemented.** On acceptance, the new rules join chapter 5
 and the revised rules replace their current text in chapters 5, 16, 17,
 22, 30 and 51. Sentences marked (S3) or (S4) follow the
-recommended option of that open question in
-`issues/logic-body-visibility.md`, and change if the owner picks
-another.
+option the owner chose for that question on 2026-12-12 (both "yes";
+`issues/logic-body-visibility.md`).
 
 ## New rules
 
@@ -57,7 +56,8 @@ r[logic.search.opened]
 A *stated opening* of an application `E` of a logic fn is a proof whose
 proposition is `E === unfold!(E)` or `unfold!(E) === E`, with that
 `unfold!` written in the current declaration's own source: a `prove!`
-statement, or a `let` binding of one. It is in force from that statement
+statement, a `let` binding of one, or the statement `unfold E;`, which
+is exactly `prove!(E === unfold!(E));` (`syntax.stmt`). It is in force from that statement
 to the end of its enclosing block. The authority is lexical and does not
 travel with the proof value: a proof of the same proposition obtained
 otherwise (a lemma, a parameter, a callee's result, an expanded
@@ -279,3 +279,14 @@ function    = (`trusted` string)? (`open`? `logic` | `extern`)? `fn` name generi
 
 `syntax.lex.contextual`, revised: adds `open`, a name except directly
 before `logic`. So `open fn` is a name followed by `fn`: a syntax error.
+
+`syntax.stmt`, revised: adds the statement
+
+```
+            | `unfold` expr `;`                          -- logic.search.opened
+```
+
+(`unfold` is already a keyword, `syntax.lex`), whose expression is a
+call of a logic fn: a stated opening of that
+application (`logic.search.opened`), exactly
+`prove!(E === unfold!(E));`. It is allowed where that `prove!` would be.

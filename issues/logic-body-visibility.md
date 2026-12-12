@@ -1,7 +1,7 @@
 # Which logic bodies proof search sees
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
 - **Blocks:** RFC 0063; std coverage with sealed search (546 declarations on `claude/search-sealing-wip`); `std::logical`'s `open` marks
 - **Rules:** `logic.search.bodies`, `logic.search.opened`, `logic.unfold.open`, `logic.fn.open`, `logic.fn.open.privacy`, `logic.fn.recursive`, `logic.prop.opaque`, `logic.fn.opaque`
 
@@ -21,9 +21,9 @@ it. Two details are left (S1 was dropped with module scope).
 | D2 | Where is a body seen by default? | everywhere; crate; module; impl; nowhere, with stated `unfold!` equations opening their application | nowhere + stated openings: decided 2026-12-12 08:36Z (module scope chosen at 06:01Z, then replaced) |
 | D3 | How is a body opened wider, and how far? | binary `open logic fn`, reach = name visibility; levels; attribute; `logic abbrev`; `transparent` | `open logic fn`, binary: decided 2026-12-12 |
 | D4 | What is `prop P(..);`? | opaque proposition; require arms; empty proposition | opaque proposition: decided 2026-12-12 |
-| S3 | May an `open` fn's body name a declaration less visible than the fn? | (a) no, as a signature; (b) yes, the call stays closed to the user | (a): the body is interface, and a user should be able to read what it states |
-| S4 | Do seen bodies and stated openings count where a proof is passed to an expected type (`h: @(small(i))` where `@(i < 10)` is wanted), not only in a hole? | (a) yes; (b) holes only | (a): `_` and passing `h` should agree (Codex review agrees) |
-| S5 | Add `unfold E;` as sugar for `prove!(E === unfold!(E));`? | (a) yes; (b) no, keep the `prove!` form; (c) reuse `rewrite E => unfold!(E);` | open |
+| S3 | May an `open` fn's body name a declaration less visible than the fn? | (a) no, as a signature; (b) yes, the call stays closed to the user | (a): decided 2026-12-12 09:22Z |
+| S4 | Do seen bodies and stated openings count where a proof is passed to an expected type (`h: @(small(i))` where `@(i < 10)` is wanted), not only in a hole? | (a) yes; (b) holes only | (a): decided 2026-12-12 09:22Z |
+| S5 | Add `unfold E;` as sugar for `prove!(E === unfold!(E));`? | (a) yes; (b) no, keep the `prove!` form; (c) reuse `rewrite E => unfold!(E);` | (a): decided 2026-12-12 09:22Z |
 
 ## Log
 
@@ -68,3 +68,9 @@ openings, privacy on the expanded `open` body, opaque-proposition
 conversion tests, spec reconciliations (`gen.trait.default.contract`,
 `logic.eq.use`, `logic.hole.linear.facts`), a provisional unfolding cap,
 local-first diagnostics, guidance on `open` trait members. Raised S5.
+
+### 2026-12-12 09:22Z
+
+The owner decided S3 (a), S4 (a) and S5 (a) on cards in the thread.
+Every question of this issue is decided; RFC 0063 awaits his acceptance
+after std is measured with stated openings built.
