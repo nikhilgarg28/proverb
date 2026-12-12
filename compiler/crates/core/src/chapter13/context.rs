@@ -96,6 +96,80 @@ impl Content {
             _ => false,
         }
     }
+
+    /// Two contents have one shape: the same fields opened, with the same
+    /// obligation, moved-out in the same places and whole in the same
+    /// places, whatever the whole contents are (`core.check.join`).
+    pub fn same_shape(&self, other: &Content) -> bool {
+        match (self, other) {
+            (Content::Moved, Content::Moved) | (Content::Whole(_), Content::Whole(_)) => true,
+            (Content::Opened(fs, ob), Content::Opened(gs, ob2)) => {
+                ob == ob2
+                    && fs.len() == gs.len()
+                    && fs
+                        .iter()
+                        .zip(gs)
+                        .all(|(f, g)| f.0 == g.0 && f.2.same_shape(&g.2))
+            }
+            _ => false,
+        }
+    }
+
+    /// A partly moved content: opened, with every component moved-out,
+    /// whole or again partly moved, and at least one moved-out
+    /// (`core.check.join`).
+    pub fn partly_moved(&self) -> bool {
+        match self {
+            Content::Opened(fs, _) => {
+                fs.iter().all(|e| match &e.2 {
+                    Content::Moved | Content::Whole(_) => true,
+                    c @ Content::Opened(..) => c.partly_moved(),
+                    Content::AnyOpen(..) => false,
+                }) && fs
+                    .iter()
+                    .any(|e| matches!(e.2, Content::Moved | Content::Opened(..)))
+            }
+            _ => false,
+        }
+    }
+
+    /// The whole components of a content, each with its path of field
+    /// names from the place and its type, the content of a place of type
+    /// `ty` (`core.check.join`).
+    pub fn whole_paths(&self, ty: &Ty, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Ty)>) {
+        match self {
+            Content::Whole(_) => out.push((path.clone(), ty.clone())),
+            Content::Opened(fs, _) => {
+                for (f, t, c) in fs {
+                    path.push(f.clone());
+                    c.whole_paths(t, path, out);
+                    path.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The content with each whole component replaced by `name(p)`, where
+    /// `p` is the component's path of field names from the place
+    /// (`core.check.join`).
+    pub fn rename_leaves(&self, name: &dyn Fn(&[String]) -> Tm, path: &mut Vec<String>) -> Content {
+        match self {
+            Content::Whole(_) => Content::Whole(name(path)),
+            Content::Opened(fs, ob) => Content::Opened(
+                fs.iter()
+                    .map(|(f, t, c)| {
+                        path.push(f.clone());
+                        let c2 = c.rename_leaves(name, path);
+                        path.pop();
+                        (f.clone(), t.clone(), c2)
+                    })
+                    .collect(),
+                *ob,
+            ),
+            c => c.clone(),
+        }
+    }
 }
 
 /// How a name of `G` is held.
