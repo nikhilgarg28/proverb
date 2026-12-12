@@ -152,6 +152,14 @@ type-numeric/false-proof-hole.reject.prvb:6 P0300 [word: core] the compiler cann
 type-numeric/false-proof-hole.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 type-numeric/lexicographic.reject.prvb:5 P0300 [word: core] the compiler cannot translate a permission in a contract to the core yet
 type-numeric/lexicographic.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate a permission in a contract to the core yet
+type-numeric/lexicographic.reject.prvb:std P0300 [word: core] the compiler cannot translate a runtime associated type in logical code to the core yet
+type-numeric/lexicographic.reject.prvb:std P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/lexicographic.reject.prvb:std P0300 [word: core] the compiler cannot translate the declared equivalence of this logical type to the core yet
+type-numeric/lexicographic.reject.prvb:std P0300 [word: core] the compiler cannot translate unsupported implementation arguments to the core yet
+type-numeric/lexicographic.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate a runtime associated type in logical code to the core yet
+type-numeric/lexicographic.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/lexicographic.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate the declared equivalence of this logical type to the core yet
+type-numeric/lexicographic.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate unsupported implementation arguments to the core yet
 type-numeric/logical-division.reject.prvb:5 P0300 [word: core] the compiler cannot translate this logical expression to the core yet
 type-numeric/logical-division.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate this logical expression to the core yet
 type-numeric/permission-field.reject.prvb:6 P0300 [word: core] the compiler cannot translate an Alive field outside a runtime struct declared `!Discard` to the core yet
