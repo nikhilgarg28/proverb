@@ -100,9 +100,10 @@ receiver.
 r[values.element.move]
 An element of a built-in array or slice is never moved out. It is copied if
 its type is `Copy`, borrowed, named by an alias, or exchanged by a function
-that takes it by `&mut`, as `replace` and `swap` do. `v[i] = e;` drops the
-old value and puts `e` in its place; that is an error if the old value is
-linear, as for a field ([values.open.assign](#open-and-whole)).
+that takes it by `&mut`, as `replace` and `swap` do. `v[i] = e;` puts `e`
+in its place and then drops the old value, since an element never lacks a
+value (proposed, RFC 0067); that is an error if the old value is linear, as
+for a field ([values.open.assign](#open-and-whole)).
 
 ```
 let a = names[0];                        // reject: values.element.move (String is not Copy)

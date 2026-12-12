@@ -1349,7 +1349,19 @@ partial def place : Place KTm KTy → LM PlaceL
     | .dynPayload l t v => do dynPayloadField P l t v (← liftE (tupleIndex f))
     | .erased _ => pure (.erased (.logical .none))
   | .elem p index _ => do
-    let .whole path t ← place p | throwE (unsupported "an element of a place that is not whole")
+    let base ← place p
+    if let .dyn l (.array e _) := base then
+      -- An element of an array of a generic type: its index times the
+      -- element's size past the array's address.
+      let ix ← match ← indexOf index with
+        | .local x => pure (IOperand.read ⟨x, []⟩)
+        | .deref x => pure (IOperand.read ⟨x, [.deref]⟩)
+        | .literal n => liftM (wordC n)
+      let (size, _) ← liftM (witness P e)
+      let off ← liftM (temp (← liftM wordR))
+      emit (.assign ⟨off, []⟩ (.prim .mul .proved ix size))
+      return ← dynPart P l (.read ⟨off, []⟩) e
+    let .whole path t := base | throwE (unsupported "an element of a place that is not whole")
     let elem ← match t with
       | .array e _ | .slice e => pure e
       | .str => pure (.int 8 false false)
@@ -2127,6 +2139,13 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
       | throwE (unsupported "a call with a generic result at a concrete type")
     let unit ← liftM (temp (.tuple []))
     emit (.assign ⟨unit, []⟩ v)
+  | .replace p o => do
+    -- `core.check.replace`: `o` first, then the old bytes out and `o`'s in.
+    let src ← dynSource P o
+    let .dyn dst _ ← place P p | throwE (unsupported "replacing a place of another type")
+    let (size, _) ← liftM (witness P t)
+    emit (.copyBytes (.read ⟨l, []⟩) (.read ⟨dst, []⟩) size)
+    emit (.copyBytes (.read ⟨dst, []⟩) (.read ⟨src, []⟩) size)
   | _ => throwE (unsupported "this value of a generic type in a shared body")
 
 def assign (p : Place KTm KTy) (r : RVal KTm KTy) : LM Unit := do

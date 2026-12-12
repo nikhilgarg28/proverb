@@ -1,5 +1,5 @@
 //~ question: Is a payload bound by a match on a `&mut` enum written whole?
-//~ spec: core.check.replace
+//~ spec: core.check.replace, core.check.case
 //~ rfc: 0067
 
 fn set(o: &mut Option<u32>) {

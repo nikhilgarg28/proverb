@@ -49,6 +49,32 @@ impl RPlace {
         self.root == b.root && b.path.starts_with(&self.path)
     }
 
+    /// `self` may be `b` or a place that `b` is a part of, at whichever
+    /// positions their indices name: equal steps until both take an index
+    /// step, after which they may meet (two indices are one at run time
+    /// unless proved apart).
+    pub fn may_lead(&self, b: &RPlace) -> bool {
+        fn indexed(j: &RProj) -> bool {
+            matches!(j, RProj::Elem(_) | RProj::Range(..))
+        }
+        if self.root != b.root {
+            return false;
+        }
+        let mut ys = b.path.iter();
+        for x in &self.path {
+            let Some(y) = ys.next() else {
+                return false;
+            };
+            if indexed(x) && indexed(y) {
+                return true;
+            }
+            if x != y {
+                return false;
+            }
+        }
+        true
+    }
+
     /// `core.check.clear`: a local or a field of one.
     pub fn clearable(&self) -> bool {
         matches!(self.root, Root::Loc(_)) && self.path.iter().all(|j| matches!(j, RProj::Field(_)))
@@ -354,8 +380,8 @@ impl State {
 
     /// The variant facts that survive a change of the place `p`.
     pub fn forget(mut self, p: &RPlace) -> State {
-        self.known.retain(|e| !p.prefix_of(&e.0));
-        self.payloads.retain(|e| !p.prefix_of(&e.0));
+        self.known.retain(|e| !p.may_lead(&e.0));
+        self.payloads.retain(|e| !p.may_lead(&e.0));
         self
     }
 

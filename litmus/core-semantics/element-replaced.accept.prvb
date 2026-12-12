@@ -1,5 +1,5 @@
 //~ question: Does writing an element replace it, leaving the other elements as they were?
-//~ spec: core.check.replace
+//~ spec: core.check.replace, core.check.element, core.syntax.statements
 //~ rfc: 0067
 
 fn written() -> u32 {

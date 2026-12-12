@@ -28,3 +28,18 @@ through the type record per write in development builds, one more search
 step per write, assignment depending on std) and whether B removes them
 and helps beyond arrays (payloads through `case &mut`, `replace` and `swap`
 bodies). The recommendation moved to B, and the owner chose B.
+
+The thread then said it would build the choice at once ("Building it now"),
+before this record existed. The build is on `claude/project-thread-ql41c5`
+and waits for this record's acceptance before it reaches `main`.
+
+### 2026-12-12, fresh review
+
+A fresh review found ten points. Fixed in the record and the build: a write
+to one element now ends `case` facts about any element it may be
+(`core.check.case`; the gap predated this RFC, through calls); the
+writability condition and the exclusion of logical types are stated as
+built; the rule ends in `Writes`; `replace` is listed where permissions
+move (`core.ctx.own`, `core.ghost.homes`); generic elements erase in shared
+bodies; the Rules table lists every revised rule; the drop order is stated
+in `values.element.move`; the order of evaluation is stated.
