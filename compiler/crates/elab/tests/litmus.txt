@@ -139,6 +139,8 @@ static-mut/static-mut-no-permission.reject.prvb: 2 left out
 static-mut/static-mut-not-released.reject.prvb: 2 left out
 static-read/static-table.accept.prvb: 2 left out
 static-read/static-written.reject.prvb: 2 left out
+task-records/between.accept.prvb: 1 left out
+task-records/lent-buffer.accept.prvb: 1 left out
 trust-abi/extern-fn-call-untrusted.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm-unmatched.reject.prvb: 1 left out
 trust-conditional/conditional-result-perm.accept.prvb: 1 left out

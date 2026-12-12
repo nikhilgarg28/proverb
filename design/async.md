@@ -36,8 +36,13 @@ built or measured.
    tasks lives in one place, the runtime's world, until invariants exist.
    A task's result needs a small trusted device because there are no
    trait values.
-8. **The cost is a stack per task.** With virtual memory reserved and
-   committed on first touch, an idle task costs about one page.
+8. **The cost is a stack per task**, or about what a compiled state
+   machine holds with [split stacks](#dense-tasks-split-stacks). With
+   virtual memory reserved and committed on first touch, an idle task with
+   its own stack costs about one page. With split stacks, a frame's data
+   live across a wait sits in a record that never moves, the native stack
+   is shared by every task on a thread, and a parked task keeps only its
+   records and a few bytes of links per frame.
 
 ## Layers
 
@@ -286,6 +291,177 @@ A bound on a task's stack use is sometimes provable, since recursion
 carries a decreasing measure. Sizing stacks from such a bound is not
 designed.
 
+## Dense tasks: split stacks
+
+A stack per task costs a page or more. Split stacks bring a parked task down
+to about what a compiled state machine holds without moving any live
+byte, so a buffer borrowed across a wait (finding 4) still needs no `Pin`.
+They change how the compiler lays out frames and what a park saves. They
+change nothing in the source language, the primitives or the traits above.
+
+The figures below are from the fiber-compaction spike: hand-written
+Cranelift code standing for compiled Proverb, a runtime in Rust, and Rust
+`async`, monoio and Tokio for comparison, on a 2-vCPU VM. Nothing here has
+been built in Proverb's compiler.
+
+### Records
+
+The compiler classifies every slot of a frame. A slot live across some call
+that may suspend belongs to the frame's **record**. Every other slot,
+including spills and saved registers, stays on the native stack as scratch.
+
+- **Records are pushed on the task's own record stack**, which lives in the
+  task's allocation and never moves. `rec_sp` is its top; it grows down.
+- **The native stack is shared** by every task on a thread. When a task
+  parks, every byte on it is dead except the **links**: each frame's saved
+  frame pointer and return address, and the entry's few words.
+- **A park saves only the links**, about 16 bytes per frame, by walking the
+  frame-pointer chain. They go into the free part of the task's own record
+  stack below `rec_sp`, so a parked task is one allocation. A resume
+  writes them back. Records are never copied, so a borrow of a parent's
+  buffer stays valid while the task is parked.
+
+Within a record:
+
+- **Slots never live across the same call share bytes.** This is
+  register colouring applied to memory. With two buffers, each live at a
+  different wait, sharing cut one record from 1,832 to 1,064 bytes, and
+  made parks 14% faster.
+- **One extent per call.** The record is ordered so that slots dying
+  early sit nearest the callee. At each call, `rec_sp` sits just above the
+  slots live across that call, so the callee's record reuses the bytes of
+  slots dead there. A task then needs the largest extent plus callees
+  along its deepest chain: the layout a Rust `enum` gives its largest
+  variant, decided by liveness rather than by scope. In the spike's case (a
+  2 KB buffer dead before a call whose callee needs 1.5 KB) the pair needs
+  2,088 bytes, against 3,632 with one extent per function. Rust's future
+  for the same code is 2,128 bytes with the buffer in its own block and
+  3,680 without.
+- **Recursion.** The record stack holds the deepest chain when a bound is
+  declared. Otherwise it grows in chunks that are kept once allocated. Records
+  never move between chunks. The check costs about 1.5 ns per call, and a
+  chunk boundary crossed on every request about 21 ns.
+
+### The contract between lowering, backend and runtime
+
+**What a park may destroy.** A park may overwrite:
+
+- every register;
+- every native-stack byte except the links;
+- every record-stack byte below the parked task's `rec_sp`.
+
+It changes nothing else.
+
+**Layout rules.** These are checked per function:
+
+- **L1.** The slots live across a call are those read after it before being
+  written, together with every slot whose address has been taken and which
+  is still in scope after it.
+- **L2.** Two slots live across a common call get disjoint bytes.
+- **L3.** At each call that may push onto the record stack, `rec_sp` is
+  the record's base plus that call's extent, and every slot live across the
+  call lies at or above it. Between calls `rec_sp` may hold anything.
+
+**Backend rule.** This is what the backend must guarantee:
+
+- **B1.** No value is held in a register or a native spill slot across a
+  call that may suspend. After the call, every value comes from the
+  record, from the call's results, or from a constant recomputed after the
+  call.
+- **B2.** After such a call, the record's address is recomputed from the
+  running task's `rec_sp`.
+- **B3.** Native-stack slots are scratch between calls.
+
+The spike enforces B1 on Cranelift in two ways:
+
+- the lowering carries no value across such a call;
+- a new block starts right after the call, so that Cranelift recomputes
+  constants there.
+
+Without the second, Cranelift kept a shared constant in a callee-saved
+register across a suspension, and the result after the resume was wrong.
+The spike's tests fill the callee-saved registers and the native stack
+with garbage at every resume, so a violation fails every time.
+
+The block split depends on how Cranelift happens to place constants, not
+on anything it guarantees. A guarantee needs either:
+
+- a calling convention under which such calls clobber every register,
+  plus a check after register allocation that no spill slot is live
+  across them; or
+- a backend of Proverb's own.
+
+Either way, B1 at the backend is an assumption, and it needs an entry in
+[the trust model](TRUST.md) before split stacks are accepted.
+
+**Proof.** A Lean model will prove the layout checker sound, not the
+layout algorithm:
+
+- **Model.** A small IR has slots, loads, stores, taking an address, and
+  calls flagged as may-suspend. In its reference semantics every
+  activation owns its slots. In its layout semantics every call may destroy
+  what a park may destroy.
+- **Claim.** A function whose layout passes the checker (L1 to L3, with B1
+  and B2 as well-formedness of the IR) gives the same results as in the
+  reference semantics, whatever a park writes.
+- **Consequence.** The ordering heuristic can change freely, since it
+  affects size and never safety. The compiler runs the same checker, with
+  the model as its reference.
+
+**Backends.** A C compiler gives no control over B1, so the C backend keeps
+a native stack per task, as in [Stacks](#stacks). Split stacks need the
+Cranelift or LLVM backend with the convention above.
+
+### What was measured
+
+| | Split stacks | Rust `async`, minimal executor | monoio | Tokio |
+|---|---|---|---|---|
+| Server, 16,000 connections: user CPU per request | 0.78 µs | 0.56 µs | 0.90 µs | 1.83 µs |
+| Server: total CPU per request | 5.95 µs | 5.96 µs | 6.11 µs | 6.2 µs |
+| Server: memory per connection | 4,356 B | 3,745 B | 4,277 B | 4,399 B |
+| Parked task, chain 4 deep: memory | 1,842 B | 1,820 B | | |
+| Park and resume, 100,000 tasks, chain 4 deep | 206 ns | 432 ns | | |
+
+- **The rows come from different runs.**
+  - The Tokio column of the server rows is from an earlier run, in which
+    split stacks used 1.38 µs of user CPU.
+  - The two server memory figures for Rust `async` and split stacks are
+    each the median of their own run.
+- **The server's handler code matters.** Its buffer loops were unrolled and
+  vectorized by hand, which is what an optimizing backend would emit. With
+  scalar loops, split stacks used 1.16 µs of user CPU.
+- **A call that may suspend costs about 0.5 ns per frame**, for storing
+  the live values in the record before the call and reloading them after.
+- **Not explained: cold caches.** With 16,000 tasks in memory, an
+  in-process benchmark of the same handler shows split stacks at about
+  twice Rust `async`'s time per request. The best guess is one dependent
+  cache miss per frame as the chain unwinds after a resume. Testing it needs
+  hardware performance counters.
+
+### Compaction in place
+
+Split stacks replaced an earlier design that kept the native stack per
+task and compacted it at a park:
+
+- **Masks.** The compiler computes, for every call site, a mask of the
+  frame's live bytes.
+- **Eviction.** When another task needs the stack, the parked task's live
+  bytes go to the heap.
+- **Restore.** On resume, frames come back lazily, one per return, to
+  their exact old addresses through a return barrier.
+
+It is sound, and it suits a task that parks deep in a long-lived chain.
+But a request server is its worst case. Each request builds new frames, so
+every park copies the whole chain out and every unwind copies it back. On
+the same server it used 2.67 µs of user CPU per request, against 1.38 µs
+for split stacks with the same handler code.
+
+### Ideas recorded, not decided
+
+- Compile the same source to fibers in development builds, for faster
+  compilation and readable stack traces, and to compiled state machines in
+  release builds.
+
 ## Runtimes in the standard library
 
 The traits need implementations beside them, or libraries are written
@@ -355,7 +531,7 @@ running task does not extend across threads.
 | Borrow across a wait | Not applicable | Needs `Pin` | Unchecked | Checked, no extra rule |
 | Shared state | Unchecked | Checked by types | Unchecked | Checked on one thread by exclusivity |
 | Hidden dependence on a runtime | Not applicable | Common, through thread-local state | Not possible | Not possible |
-| Idle task | About 2 KB | Often under 1 KB | A reservation of tens of MiB; about 8 KB resident, half of it page tables | About one page with packed reservations |
+| Idle task | About 2 KB | Often under 1 KB | A reservation of tens of MiB; about 8 KB resident, half of it page tables | About one page with packed reservations; with split stacks, close to Rust's |
 
 The design is closest to Zig's. It differs in static dispatch, in checking
 shared state and task completion, and in not offering compiled state
@@ -375,8 +551,9 @@ What users of Zig's design have reported bears on this one:
 
 ## What it does not give
 
-- **Small tasks.** A stack costs a page or more; a compiled state machine
-  can be tens of bytes.
+- **Small tasks**, with a stack per task. A stack costs a page or more; a
+  compiled state machine can be tens of bytes. Split stacks close most of
+  the gap on the backends that support them.
 - **Deep recursion in a task** beyond its reservation. It aborts.
 - **Cancel by dropping.**
 - **A blocking C call that does not block the scheduler.**
@@ -428,6 +605,12 @@ of types.
 | C8 | The standard library ships `Blocking`, `Local` and `Sim` | Yes |
 | C9 | One OS thread at first | Yes, until threads are designed |
 | C10 | Compiled state machines | Not now |
+| C11 | Split stacks: records on a task's own record stack, one native stack per thread | Decided 2026-12-08: yes, as the fiber design for now, on backends that honour B1 |
+| C12 | One record extent per call | Decided 2026-12-07: yes |
+| C13 | The backend rule B1 to B3 as the starting contract | Decided 2026-12-07: yes |
+| C14 | The Lean model proves the layout checker, not the layout algorithm | Decided 2026-12-07: yes |
+| C15 | A slot whose address is taken is live at every later call in its scope; tightened only when that costs real bytes | Decided 2026-12-07: yes |
+| C16 | The C backend keeps a native stack per task | Yes |
 
 ## Not done
 
@@ -440,8 +623,12 @@ of types.
   several others are used here and not yet in the generics chapter.
 - `select`, timeouts, and waiting on several tasks are not written.
 - How `Blocking` treats `park` with nothing to wake it is not decided.
-- Nothing is measured. The figures for other languages are from the
-  sources below.
+- The design with a stack per task is not measured. Split stacks and
+  compaction in place were measured in the spike, not in Proverb's
+  compiler. The other figures for other languages are from the sources
+  below.
+- The Lean model of the layout checker is not written.
+- The calling convention that guarantees B1 is not chosen.
 
 ## Sources
 
