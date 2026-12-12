@@ -1,9 +1,9 @@
 //~ question: Does an array of type `[u8; 4]` have a model of length 4, so an index below 4 is in bounds in logic?
-//~ spec: logic.hole.fact.length, types.logical.snapshot, types.logical.model.structural, core.check.bound
+//~ spec: logic.hole, logic.hole.length, logic.index.list, types.logical.snapshot, types.logical.model.structural, core.check.bound
 //~ rfc: 0065
 
 // `b[i]` is `get(b, i)` over std's `List`, which needs `i < len(b)`;
-// search knows `len(b) === 4`.
+// search states that goal as `i < 4`.
 fn zeros(b: [u8; 4])
     needs(@(forall |i: Nat| i < 4 ==> b[i] === 0))
 {}

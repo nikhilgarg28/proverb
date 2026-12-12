@@ -218,28 +218,6 @@ static X: T = t;                              t a constant term
 static mut X: T = t;
 ```
 
-r[core.check.bound]
-Some declarations of the prelude have a readable declaration in `std`,
-bound to the prelude's by language item: the logical types `List`
-(language item `list`, the logical twin of array and slice contents) and
-`Asset` (`asset`), the trait `Charter` (`charter`) with its interface, and
-the trusted deed rules (`deed.create` and the others). `D` records each
-such declaration, as written, with the name of the prelude declaration it
-is bound to. Each must be that declaration exactly, or the program is
-rejected at it: a logical type has the same parameters, the same type, and
-the same constructors with the same names and types; a trusted rule has
-the same signature up to the names of its logical arguments, `needs` and
-`gives`, renamed in order; a trait has the same interface, parameters,
-indices, associated types, supertraits and members. Every use names the
-prelude's declaration; the library's is its source, and nothing of it is
-trusted.
-
-Some prelude inductive types are reserved to the prelude: `Asset`, which
-only the deed rules supply. A program may name such a type, but not its
-constructors or its recursor; the kernel admits them and refuses a term or
-a definition that names one, so no program builds a value of the type or
-takes one apart.
-
 r[core.syntax.none]
 The core has no methods, no operators with implicit
 obligations, no holes, no implicit drop, no `while` or `for`, no `?`, no

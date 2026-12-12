@@ -268,7 +268,9 @@ r[logic.hole]
 `_` in a position that expects a proof asks the checker to find one. It
 tries exactly three things, in order, and nothing else: a fact already known
 at that point, up to evaluation; the procedure `compute`; the procedure
-`linear`.
+`linear`. Before them, the goal's array lengths are replaced by the arrays' types'
+lengths ([logic.hole.length](65-proposed-logical-twins.md), RFC 0065,
+proposed).
 
 r[logic.hole.fact]
 A fact is known when it follows from the facts in scope by their logical
@@ -287,20 +289,6 @@ logic fn either(p: bool, q: bool, r: bool,
                 h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
 
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
-```
-
-r[logic.hole.fact.length]
-The length of an array's contents is a known fact: for `b` of type
-`[T; N]`, `len(b) === N`, where `len` is any logic fn whose definition is,
-after evaluation, the prelude's length of a list (`std::logical::len` is
-one). The searcher states the goal with `N` in place of `len(b)` and
-searches for that; it builds the proof that the two lengths are one from
-the array's snapshot and the list's recursor, and assumes no lemma.
-
-```proverb
-fn zeros(b: [u8; 4])
-    needs(@(forall |i: Nat| i < 4 ==> b[i] === 0))   // `b[i]` needs `i < len(b)`
-{}
 ```
 
 r[logic.hole.linear]
