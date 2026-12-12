@@ -11,6 +11,9 @@ conservative-extern/nested-logical.reject.prvb:5 P0222: reported
 conservative-extern/nested-opt-in.reject.prvb:7 P0222: reported
 conservative-extern/ordinary-callback.reject.prvb:7 P0200: reported
 conservative-extern/ordinary-type.reject.prvb:6 P0221: reported
+const-item/const-not-literal.reject.prvb:7 P0262: not yet: a constant
+core-case-consume/generic-enum-matched.reject.prvb:8 P0305: wrong: accepted
+core-case-consume/linear-payload-not-dropped.reject.prvb:7 P0311: core rejects
 core-semantics/charter-no-valid-value.reject.prvb:14 P0312: stopped: P0105 on line 7
 core-semantics/empty-linear-discard.reject.prvb:5 P0311: core rejects
 core-semantics/incomplete-whole.reject.prvb:4 P0205: reported
@@ -133,10 +136,12 @@ range-loops/restated-generic.reject.prvb:9 P0312: not yet: this logical witness 
 range-loops/restated-stronger.reject.prvb:23 P0200: wrong: reported on line 17
 range-loops/within-unproved.reject.prvb:23 P0312: not yet: this logical witness receiver
 static-class/static-linear.reject.prvb:7 P0227: not yet: a static
+static-class/static-not-literal.reject.prvb:7 P0262: not yet: a static
 static-mut/static-mut-initial-value.reject.prvb:10 P0312: not yet: a static
 static-mut/static-mut-no-permission.reject.prvb:6 P0224: not yet: a static
 static-mut/static-mut-not-released.reject.prvb:8 P0311: not yet: a static
 static-read/static-written.reject.prvb:7 P0228: not yet: a static
+text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: reported
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:11 P0312: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 trust-import/import-without-trusted.reject.prvb:5 P0231: not yet: a function whose body is not checked
@@ -180,17 +185,39 @@ type-numeric/unsigned-negation.reject.prvb:5 P0206: reported
 type-numeric/zero-counts.reject.prvb:5 P0312: not yet: a call of a function of the standard library
 types-class/class-after-colon.reject.prvb:4 P0017: reported
 types-class/linear-field-undeclared.reject.prvb:7 P0216: reported
+types-class/literal-generic-argument.reject.prvb:8 P0262: stopped: P0100 on line 5
+types-class/literal-pointer-field.reject.prvb:6 P0260: stopped: P0100 on line 5
+types-class/literal-with-drop.reject.prvb:6 P0260: stopped: P0100 on line 5
 types-class/not-discard-dropped.reject.prvb:7 P0311: core rejects
+types-class/structural-bound-float.reject.prvb:10 P0225: stopped: P0100 on line 5
+types-class/structural-written-model.reject.prvb:6 P0261: stopped: P0100 on line 5
 types-class/use-handle-after-remove.reject.prvb:7 P0310: stopped: P0100 on line 4
 types-finite/direct.reject.prvb:5 P0248: reported
 types-finite/through-argument.reject.prvb:7 P0248: reported
 types-finite/through-associated.reject.prvb:7 P0248: reported
 types-float/float-arithmetic-fact.reject.prvb:6 P0312: not yet: an operator on a type other than an integer or `bool`
+types-logical/nested-through-negative.reject.prvb:9 P0239: not yet: a generic declaration with trait or associated-type requirements
+types-logical/nested-without-measure.reject.prvb:14 P0312: not yet: a generic declaration with trait or associated-type requirements
+types-logical/recursive-mutual.reject.prvb:6 P0239: wrong: accepted
+types-logical/recursive-mutual.reject.prvb:9 P0239: wrong: accepted
+types-logical/recursive-negative.reject.prvb:6 P0239: not yet: a payload of a type the core cannot hold yet
+types-logical/recursive-non-uniform.reject.prvb:6 P0239: not yet: a generic declaration with trait or associated-type requirements
+types-logical/recursive-proof-about-self.reject.prvb:9 P0239: not yet: a generic declaration with trait or associated-type requirements
+types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on line 11
+types-logical/size-declared-by-source.reject.prvb:9 P0219: not yet: a generic declaration with trait or associated-type requirements
 types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 types-param/generic-discards-param.reject.prvb:5 P0311: core rejects
 types-param/linear-in-unmarked-param.reject.prvb:8 P0225: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 types-param/param-used-twice.reject.prvb:6 P0310: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 types-primitive/unfixed-number-out-of-i32.reject.prvb:5 P0207: reported
+types-static/form-generic-unknown.reject.prvb:10 P0200: stopped: P0100 on line 7
+types-static/form-local-array.reject.prvb:7 P0200: wrong: reports P0100
+types-static/form-runtime-value.reject.prvb:6 P0200: stopped: P0100 on line 5
+types-static/form-static-mut.reject.prvb:8 P0200: wrong: reports P0100
+types-static/read-not-written.reject.prvb:7 P0228: stopped: P0100 on line 6
+types-static/reference-field.reject.prvb:6 P0217: reported
+types-static/static-of-pointer.reject.prvb:6 P0225: wrong: reports P0100
+types-static/unsized-type-argument.reject.prvb:11 P0263: stopped: P0100 on line 5
 unfold-term/no-equation-without-unfold.reject.prvb:7 P0312: reported
 unfold-term/no-silent-open.reject.prvb:8 P0312: not yet: this runtime snapshot type
 unfold-term/open-through-callee.reject.prvb:13 P0200: wrong: reported on line 9
