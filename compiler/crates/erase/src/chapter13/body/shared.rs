@@ -232,7 +232,7 @@ impl Fx<'_, '_> {
     }
 
     /// The size and alignment of a type: constants for a concrete one.
-    fn witness(&mut self, t: &Ty) -> Result<(Operand, Operand)> {
+    pub(super) fn witness(&mut self, t: &Ty) -> Result<(Operand, Operand)> {
         if let Ty::Param { name } = t {
             return self
                 .sh()
@@ -459,7 +459,7 @@ impl Fx<'_, '_> {
     }
 
     /// The place of type `t` at `at` bytes past the address in `l`.
-    fn dyn_part(&mut self, l: LocalId, at: Operand, t: Ty) -> Result<PlaceL> {
+    pub(super) fn dyn_part(&mut self, l: LocalId, at: Operand, t: Ty) -> Result<PlaceL> {
         if self.is_dyn(&t) {
             let p = self.offset(
                 l,
@@ -590,6 +590,25 @@ impl Fx<'_, '_> {
                 };
                 let unit = self.temp(RTy::unit());
                 self.emit(Stmt::Assign(Place::local(unit), v));
+            }
+            // `core.check.replace`: `o` first, then the old bytes out and
+            // `o`'s in.
+            c::RVal::Replace { p, o } => {
+                let src = self.dyn_source(o)?;
+                let PlaceL::Dyn(at, _) = self.place(p)? else {
+                    return Err(unsupported("replacing a place of another type"));
+                };
+                let (size, _) = self.witness(t)?;
+                self.emit(Stmt::CopyBytes(
+                    Operand::Read(Place::local(l)),
+                    Operand::Read(Place::local(at)),
+                    size.clone(),
+                ));
+                self.emit(Stmt::CopyBytes(
+                    Operand::Read(Place::local(at)),
+                    Operand::Read(Place::local(src)),
+                    size,
+                ));
             }
             _ => return Err(unsupported("this value of a generic type in a shared body")),
         }

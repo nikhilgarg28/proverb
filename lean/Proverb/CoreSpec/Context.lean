@@ -51,6 +51,25 @@ def RPlace.push (p : RPlace Tm) (j : RProj Tm) : RPlace Tm := { p with path := p
 def RPlace.prefixOf [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
   a.root = b.root && a.path.isPrefixOf b.path
 
+/-- An element or range step, whose index may name any position. -/
+def RProj.indexed : RProj Tm → Bool
+  | .elem _ | .range _ _ => true
+  | _ => false
+
+/-- Paths `a` and `b` may reach a common position from `a`'s end down:
+equal steps, until both take an index step, after which they may meet
+whatever their index terms (two indices are one at run time unless proved
+apart). -/
+def mayLead [DecidableEq Tm] : List (RProj Tm) → List (RProj Tm) → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | x :: xs, y :: ys => (x.indexed && y.indexed) || (decide (x = y) && mayLead xs ys)
+
+/-- `a` may be `b` or a place that `b` is a part of, at whichever positions
+their indices name. -/
+def RPlace.mayLead [DecidableEq Tm] (a b : RPlace Tm) : Bool :=
+  a.root = b.root && Proverb.CoreSpec.mayLead a.path b.path
+
 /-! ## The logic and the declarations -/
 
 /-- Type and term arguments for the parameters of a signature. -/
@@ -711,11 +730,11 @@ def close (S : State Tm LT) (xs : List String) : State Tm LT :=
   simp [close]
 
 /-- The variant facts that survive a change of the place `p`: those about
-places `p` is no part of. -/
+places `p` is no part of at any positions its indices may name. -/
 def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
   { S with
-    known := S.known.filter fun e => !p.prefixOf e.1
-    payloads := S.payloads.filter fun e => !p.prefixOf e.1 }
+    known := S.known.filter fun e => !p.mayLead e.1
+    payloads := S.payloads.filter fun e => !p.mayLead e.1 }
 
 /-- The content of `p@V`, for `p` of content `t`: the arm's payload names
 while a `case` on `p` has not changed it (`core.check.case`). -/

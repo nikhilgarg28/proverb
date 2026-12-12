@@ -8,6 +8,7 @@ conservative-extern/restricted-visibility.accept.prvb: core accepts
 conservative-extern/standalone-type.accept.prvb: core accepts
 core-reserved/compare-assets.accept.prvb: core accepts
 core-semantics/complete-whole.accept.prvb: core accepts
+core-semantics/element-replaced-generic.accept.prvb: 1 left out
 core-semantics/element-replaced.accept.prvb: core accepts
 core-semantics/empty-linear-consume.accept.prvb: core accepts
 core-semantics/empty-linear-discard.reject.prvb: core rejects

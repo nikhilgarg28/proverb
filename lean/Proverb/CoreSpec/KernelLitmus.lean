@@ -1942,6 +1942,30 @@ def seqCases : List TraitCase :=
    { name := "another element than the one written", fns := [("pair_get", pairGetSig), ("put", putSig)], sig := u32Main 9
      body := withArray 3 lit (put 1 (readAt 0 (v "h"))), expect := "core.check.join" }]
 
+/-- `fn f(a: &mut [Opt; 2], i: u64, j: u64; hi: @(i < 2), hj: @(j < 2)) -> bool` -/
+def twoIndexSig : Sig :=
+  { params := [("a", .mut, .array opt (.lit 2)), ("i", .val, .int 64 false false), ("j", .val, .int 64 false false)]
+    needs := [{ name := "hi", ty := .ty (natLt (intModel 64 false "i") (.nat 2)) },
+              { name := "hj", ty := .ty (natLt (intModel 64 false "j") (.nat 2)) }]
+    ret := .owned .bool }
+
+/-- `case &mut a[j] { None => return false | Some => o := replace(&mut a[i],
+None); return copy a[j]@Some.0 }`: `i` and `j` may be one index, so the
+write forgets what the `case` fixed of `a[j]` (`core.check.case`). With
+`readFirst`, the payload is read before the write. -/
+def caseThenReplace (readFirst : Bool) : S :=
+  let aj : Place KTm KTy := .elem (loc "a") (.copy (loc "j")) (v "hj")
+  let ai : Place KTm KTy := .elem (loc "a") (.copy (loc "i")) (v "hi")
+  let none_ : RVal KTm KTy := .variant opt "None" [] []
+  let write (rest : S) : S :=
+    .var "n" opt (.assign (loc "n") none_ (.var "o" opt (.assign (loc "o") (.replace ai (.move (loc "n"))) rest)))
+  let read (rest : S) : S :=
+    .var "r" .bool (.assign (loc "r") (.use (.copy (.field (.payload aj "Some") "0"))) rest)
+  let ret : S := .ret (.copy (loc "r")) []
+  .casePlace true aj "h"
+    [("None", .ret (.const (.bool false)) []),
+     ("Some", if readFirst then read (write ret) else write (read ret))]
+
 /-- `replace(&mut p, o)` (`core.check.replace`): the old content is the
 value and the place then holds the operand's. -/
 def replaceCases : List TraitCase :=
@@ -1968,7 +1992,12 @@ def replaceCases : List TraitCase :=
    case "a moved-out local is not replaced" (u32Main 1)
      (.var "x" u32 (repl (loc "x") (u32c 5) (retOld 1))) "core.check.replace",
    case "an element replaced by a value of another type" (u32Main 2)
-     (withArray 3 lit (repl (at_ 1) (.const (.bool true)) (retOld 2))) "core.check.replace"]
+     (withArray 3 lit (repl (at_ 1) (.const (.bool true)) (retOld 2))) "core.check.replace",
+   { name := "a variant fact about an element ends at a write at another index term"
+     enums := [plainOpt], sig := twoIndexSig, body := caseThenReplace false,
+     expect := "core.check.select" },
+   { name := "a variant fact about an element is used before a write at another index term"
+     enums := [plainOpt], sig := twoIndexSig, body := caseThenReplace true, expect := "ok" }]
 
 /-- The library's deed rules and `Charter` bound to the prelude's
 (`core.check.bound`): equal up to the names of a rule's binders. -/
