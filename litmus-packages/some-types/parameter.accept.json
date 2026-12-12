@@ -1,0 +1,11 @@
+{
+  "question": "Is a Some parameter a type parameter the caller fixes?",
+  "spec": [
+    "gen.some.param"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn show_it(x: Some<|S: Show| -> S>) -> u32 {\n    x.show()\n}\n\nfn main() -> u32 {\n    show_it(Num { n: 4 })\n}\n"
+  }
+}

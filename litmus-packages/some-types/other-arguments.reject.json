@@ -1,0 +1,15 @@
+{
+  "question": "Do calls of one generic function at different arguments give the same opaque type?",
+  "spec": [
+    "gen.some.identity"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nstruct Wrap<T> { inner: T }\nimpl<T: Show> Show for Wrap<T> { fn show(&self) -> u32 { self.inner.show() } }\nstruct Big { b: u32 }\nimpl Show for Big { fn show(&self) -> u32 { self.b } }\n\nfn wrap<T: Show>(x: T) -> Some<|S: Show| -> S> {\n    Wrap { inner: x }\n}\n\nfn mix() -> u32 {\n    let mut a = wrap(Num { n: 1 });\n    a = wrap(Big { b: 2 });\n    a.show()\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`wrap` returns a different type for each type argument"
+  }
+}

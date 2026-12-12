@@ -3,6 +3,20 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-12
+
+### Calls through function pointers at generic types (RFC 0062)
+
+- `fn.pointer.generic` (new): a call through a function pointer whose
+  by-value parameters or result hold a type or const parameter inline needs
+  that parameter `Closed`, so the calling convention is known where the call
+  is compiled. `&` and `&mut` parameters are passed by address and add
+  nothing. Before: development builds refused such calls in shared bodies
+  and release builds accepted them.
+- `gen.any.fn-type` (new): a trait value body holds no bound type name at a
+  call boundary, since a destructure is compiled once.
+- The owner accepted the RFC on PR #189.
+
 ## 2026-12-10
 
 ### How trait values are written ([RFC 0057](design/rfcs/0057-trait-value-syntax.md))

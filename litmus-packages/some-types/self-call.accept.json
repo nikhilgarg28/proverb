@@ -1,0 +1,11 @@
+{
+  "question": "May a function with a Some result call itself, when what it hides does not hold its own result?",
+  "spec": [
+    "gen.some.result"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn count(n: u32) -> Some<|S: Show| -> S> {\n    if n > 0 {\n        let r = count(n - 1);\n        return Num { n: r.show() + 1 };\n    }\n    Num { n: 0 }\n}\n"
+  }
+}

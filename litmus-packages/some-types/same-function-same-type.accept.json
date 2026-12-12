@@ -1,0 +1,11 @@
+{
+  "question": "Do two calls of one function at the same arguments give the same opaque type?",
+  "spec": [
+    "gen.some.identity"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\n\nfn one(n: u32) -> Some<|S: Show| -> S> {\n    Num { n }\n}\n\nfn mix() -> u32 {\n    let mut a = one(1);\n    a = one(2);\n    a.show()\n}\n"
+  }
+}

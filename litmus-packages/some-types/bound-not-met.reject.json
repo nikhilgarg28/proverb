@@ -1,0 +1,15 @@
+{
+  "question": "May a function hide a type that does not meet the bound?",
+  "spec": [
+    "gen.some.hide"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nstruct Plain { n: u32 }\n\nfn one() -> Some<|S: Show| -> S> {\n    Plain { n: 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Plain` does not implement `Show`"
+  }
+}
