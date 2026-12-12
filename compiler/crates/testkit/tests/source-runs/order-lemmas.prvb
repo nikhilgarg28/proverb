@@ -1,0 +1,14 @@
+// The order on `Nat` from the prelude's lemmas proved by tactics: a strict
+// fact weakens, facts chain, and `n <= n + k`.
+//~ exit 42
+fn need_le(n: u32, m: u32) -> u32 needs(@(n <= m)) { n }
+
+fn weaken(n: u32, m: u32) -> u32 needs(@(n < m)) { need_le(n, m) }
+
+fn chain(a: u32, b: u32, c: u32) -> u32 needs(@(a <= b), @(b < c)) { need_le(a, c) }
+
+fn plus(n: u32, k: u32) -> u32 needs(@(n <= n + k)) { n }
+
+fn grows(n: u32, k: u32) -> u32 { plus(n, k) }
+
+fn main() -> u32 { 42u32 }

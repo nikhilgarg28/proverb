@@ -1,0 +1,29 @@
+#[erased]
+erased fn make<; s: Bool, h: Eq.{1} Bool s s>() -> (result: val (); at: Asset Bool, out: Deed(Bool, Charter.bool, at, s)) {
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, s>(; h) -> (asset, deed);
+    end unit;
+    return ((); asset, perm deed)
+}
+
+fn main() -> (result: val u32) {
+    var unit: ();
+    unit := make<; Bool.true, Eq.refl.{1} Bool Bool.true>() -> (loc, first);
+    end unit;
+    var answer: u32;
+    answer := forward<; loc, Bool.true>(42u32; perm first) -> (value, valid, returned);
+    var unit: ();
+    unit := Deed::create<; Bool, Charter.bool, value>(; valid) -> (next loc, next);
+    end unit;
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, loc, value>(; &returned) -> (still valid);
+    end unit;
+    return (copy answer)
+}
+
+fn forward<; x: Asset Bool, s: Bool>(number: u32; perm borrowed: Deed(Bool, Charter.bool, x, s)) -> (result: val u32; value: Bool, proof: Eq.{1} Bool value value, out: Deed(Bool, Charter.bool, x, value)) {
+    var unit: ();
+    unit := Deed::validate<; Bool, Charter.bool, x, s>(; &borrowed) -> (valid);
+    end unit;
+    return (copy number; s, valid, perm borrowed)
+}

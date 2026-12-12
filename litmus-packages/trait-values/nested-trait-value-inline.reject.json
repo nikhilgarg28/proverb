@@ -1,0 +1,15 @@
+{
+  "question": "Is a body rejected when an inner trait value type's body holds the outer hidden type inline?",
+  "spec": [
+    "gen.any.layout"
+  ],
+  "rfc": "0053",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\n\nfn g(d: Any<|S: Show| -> Any<|T: Show| -> (Box<T>, S)>>) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "holds `S` inline"
+  }
+}

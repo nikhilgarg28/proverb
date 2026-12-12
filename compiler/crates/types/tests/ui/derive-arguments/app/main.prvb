@@ -1,0 +1,14 @@
+// The arguments of derives (`gen.derive.args`).
+#[derive(Model(derive(Copy)), Copy)]
+struct Point { x: u32, y: u32 }
+
+#[derive(Copy(derive(Copy)))]
+struct Wrong { x: u32 }
+
+#[derive(Model(make(Copy)))]
+struct Other { x: u32 }
+
+fn main() {}
+
+#[derive(Model(derive(Copy(derive(Copy)))))]
+struct Nested { x: u32 }

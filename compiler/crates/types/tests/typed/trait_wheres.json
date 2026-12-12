@@ -1,0 +1,337 @@
+{
+  "path": 0,
+  "paths": [
+    "trait_wheres::Total"
+  ],
+  "file": 32,
+  "node": 9,
+  "tys": [],
+  "terms": [],
+  "kind": {
+    "trait": {
+      "type_params": [
+        {
+          "name": "Rhs",
+          "bounds": [],
+          "default": null,
+          "maybe_linear": false,
+          "copy": false
+        }
+      ],
+      "supertraits": [],
+      "assocs": [
+        "Output"
+      ],
+      "members": []
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "trait_wheres::Join",
+    "std::logical::Model",
+    "trait_wheres::Total",
+    "trait_wheres::Join::join"
+  ],
+  "file": 32,
+  "node": 52,
+  "tys": [
+    {
+      "param": "Self"
+    },
+    {
+      "assoc": {
+        "trait": 1,
+        "name": "M",
+        "args": [
+          0
+        ]
+      }
+    },
+    {
+      "param": "Rhs"
+    },
+    {
+      "assoc": {
+        "trait": 1,
+        "name": "M",
+        "args": [
+          2
+        ]
+      }
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "trait": {
+      "type_params": [
+        {
+          "name": "Rhs",
+          "bounds": [],
+          "default": null,
+          "maybe_linear": false,
+          "copy": false
+        }
+      ],
+      "wheres": [
+        {
+          "ty": 1,
+          "bound": {
+            "trait": 2,
+            "args": [
+              3
+            ]
+          }
+        }
+      ],
+      "supertraits": [],
+      "assocs": [],
+      "members": [
+        [
+          "join",
+          3
+        ]
+      ]
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "trait_wheres::impl#ec8012d8",
+    "trait_wheres::Total"
+  ],
+  "file": 32,
+  "node": 26,
+  "tys": [
+    "nat"
+  ],
+  "terms": [],
+  "kind": {
+    "impl": {
+      "type_params": [],
+      "trait": {
+        "trait": 1,
+        "args": [
+          0
+        ]
+      },
+      "self_ty": 0,
+      "assoc_tys": [
+        [
+          "Output",
+          0
+        ]
+      ],
+      "members": []
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "trait_wheres::impl#6d299590",
+    "trait_wheres::Join",
+    "trait_wheres::impl#6d299590::join",
+    "trait_wheres::impl#ec8012d8"
+  ],
+  "file": 32,
+  "node": 116,
+  "tys": [
+    {
+      "int": "u32"
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "impl": {
+      "type_params": [],
+      "where_impls": [
+        {
+          "impl": {
+            "path": 3,
+            "args": [],
+            "impls": []
+          }
+        }
+      ],
+      "trait": {
+        "trait": 1,
+        "args": [
+          0
+        ]
+      },
+      "self_ty": 0,
+      "assoc_tys": [],
+      "members": [
+        [
+          "join",
+          2
+        ]
+      ]
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "trait_wheres::Join::join",
+    "trait_wheres::Join"
+  ],
+  "file": 32,
+  "node": 94,
+  "tys": [
+    {
+      "param": "Rhs"
+    },
+    {
+      "param": "Self"
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [
+        {
+          "name": "Self",
+          "bounds": [
+            {
+              "trait": 1,
+              "args": [
+                0
+              ]
+            }
+          ],
+          "default": null,
+          "maybe_linear": true,
+          "copy": false
+        },
+        {
+          "name": "Rhs",
+          "bounds": [],
+          "default": null,
+          "maybe_linear": false,
+          "copy": false
+        }
+      ],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 1
+        },
+        {
+          "local": 1,
+          "mode": "val",
+          "ty": 0
+        }
+      ],
+      "needs": [],
+      "ret": 1,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "self",
+          "ty": 1,
+          "mutable": false,
+          "node": 100
+        },
+        {
+          "name": "rhs",
+          "ty": 0,
+          "mutable": false,
+          "node": 103
+        }
+      ],
+      "body": null
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "trait_wheres::impl#6d299590::join"
+  ],
+  "file": 32,
+  "node": 133,
+  "tys": [
+    {
+      "int": "u32"
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 0
+        },
+        {
+          "local": 1,
+          "mode": "val",
+          "ty": 0
+        }
+      ],
+      "needs": [],
+      "ret": 0,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "self",
+          "ty": 0,
+          "mutable": false,
+          "node": 139
+        },
+        {
+          "name": "rhs",
+          "ty": 0,
+          "mutable": false,
+          "node": 142
+        }
+      ],
+      "body": {
+        "node": 153,
+        "ty": 0,
+        "stmts": [],
+        "tail": {
+          "node": 156,
+          "ty": 0,
+          "role": "runtime",
+          "kind": {
+            "use": {
+              "mode": "copy",
+              "place": {
+                "node": 156,
+                "ty": 0,
+                "role": "runtime",
+                "kind": {
+                  "local": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,970 @@
+{
+  "path": 0,
+  "paths": [
+    "contracts::f",
+    "std::perm::Abort"
+  ],
+  "file": 32,
+  "node": 12,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    "nat",
+    "prop",
+    {
+      "proof": 0
+    },
+    {
+      "proof": 1
+    },
+    {
+      "proof": 2
+    },
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "proof": 3
+    },
+    {
+      "proof": 4
+    }
+  ],
+  "terms": [
+    {
+      "node": 31,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "gt",
+          "args": [
+            {
+              "node": 32,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 32,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 0
+                  }
+                }
+              }
+            },
+            {
+              "node": 36,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "lit": {
+                  "int": "0"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "node": 59,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "lt",
+          "args": [
+            {
+              "node": 60,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 60,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 0
+                  }
+                }
+              }
+            },
+            {
+              "node": 64,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "lit": {
+                  "int": "10"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "node": 75,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "and",
+          "args": [
+            {
+              "node": 76,
+              "ty": 2,
+              "role": "prop",
+              "kind": {
+                "logicOp": {
+                  "op": "ne",
+                  "args": [
+                    {
+                      "node": 77,
+                      "ty": 1,
+                      "role": "term",
+                      "kind": {
+                        "model": {
+                          "node": 77,
+                          "ty": 0,
+                          "role": "runtime",
+                          "kind": {
+                            "local": 0
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "node": 81,
+                      "ty": 1,
+                      "role": "term",
+                      "kind": {
+                        "lit": {
+                          "int": "3"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "node": 85,
+              "ty": 2,
+              "role": "prop",
+              "kind": {
+                "logicOp": {
+                  "op": "le",
+                  "args": [
+                    {
+                      "node": 86,
+                      "ty": 1,
+                      "role": "term",
+                      "kind": {
+                        "logicOp": {
+                          "op": "add",
+                          "args": [
+                            {
+                              "node": 87,
+                              "ty": 1,
+                              "role": "term",
+                              "kind": {
+                                "model": {
+                                  "node": 87,
+                                  "ty": 0,
+                                  "role": "runtime",
+                                  "kind": {
+                                    "local": 0
+                                  }
+                                }
+                              }
+                            },
+                            {
+                              "node": 91,
+                              "ty": 1,
+                              "role": "term",
+                              "kind": {
+                                "lit": {
+                                  "int": "1"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "node": 95,
+                      "ty": 1,
+                      "role": "term",
+                      "kind": {
+                        "lit": {
+                          "int": "10"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "node": 114,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "strictEq",
+          "args": [
+            {
+              "node": 115,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 115,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 5
+                  }
+                }
+              }
+            },
+            {
+              "node": 119,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "logicOp": {
+                  "op": "add",
+                  "args": [
+                    {
+                      "node": 120,
+                      "ty": 1,
+                      "role": "term",
+                      "kind": {
+                        "model": {
+                          "node": 120,
+                          "ty": 0,
+                          "role": "runtime",
+                          "kind": {
+                            "local": 0
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "node": 124,
+                      "ty": 1,
+                      "role": "term",
+                      "kind": {
+                        "lit": {
+                          "int": "1"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "node": 133,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "quant": {
+          "quantifier": "forall",
+          "binders": [
+            7
+          ],
+          "body": {
+            "node": 145,
+            "ty": 2,
+            "role": "prop",
+            "kind": {
+              "logicOp": {
+                "op": "implies",
+                "args": [
+                  {
+                    "node": 146,
+                    "ty": 2,
+                    "role": "prop",
+                    "kind": {
+                      "logicOp": {
+                        "op": "lt",
+                        "args": [
+                          {
+                            "node": 147,
+                            "ty": 1,
+                            "role": "term",
+                            "kind": {
+                              "local": 7
+                            }
+                          },
+                          {
+                            "node": 151,
+                            "ty": 1,
+                            "role": "term",
+                            "kind": {
+                              "model": {
+                                "node": 151,
+                                "ty": 0,
+                                "role": "runtime",
+                                "kind": {
+                                  "local": 0
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "node": 155,
+                    "ty": 2,
+                    "role": "prop",
+                    "kind": {
+                      "logicOp": {
+                        "op": "lt",
+                        "args": [
+                          {
+                            "node": 156,
+                            "ty": 1,
+                            "role": "term",
+                            "kind": {
+                              "local": 7
+                            }
+                          },
+                          {
+                            "node": 160,
+                            "ty": 1,
+                            "role": "term",
+                            "kind": {
+                              "model": {
+                                "node": 160,
+                                "ty": 0,
+                                "role": "runtime",
+                                "kind": {
+                                  "local": 5
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 0
+        },
+        {
+          "local": 1,
+          "mode": "val",
+          "ty": 3
+        }
+      ],
+      "needs": [
+        {
+          "local": 2,
+          "mode": "val",
+          "ty": 4,
+          "after": null
+        },
+        {
+          "local": 3,
+          "mode": "val",
+          "ty": 5,
+          "after": null
+        },
+        {
+          "local": 4,
+          "mode": "shr",
+          "ty": 6,
+          "after": null
+        }
+      ],
+      "ret": 0,
+      "result": 5,
+      "gives": [
+        {
+          "local": 6,
+          "ty": 7
+        },
+        {
+          "local": 8,
+          "ty": 8
+        }
+      ],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "x",
+          "ty": 0,
+          "mutable": false,
+          "node": 18
+        },
+        {
+          "name": "h",
+          "ty": 3,
+          "mutable": false,
+          "node": 25
+        },
+        {
+          "name": "_",
+          "ty": 4,
+          "mutable": false,
+          "node": 54
+        },
+        {
+          "name": "k",
+          "ty": 5,
+          "mutable": false,
+          "node": 69
+        },
+        {
+          "name": "_",
+          "ty": 6,
+          "mutable": false,
+          "node": 99
+        },
+        {
+          "name": "r",
+          "ty": 0,
+          "mutable": false,
+          "node": 45
+        },
+        {
+          "name": "_",
+          "ty": 7,
+          "mutable": false,
+          "node": 109
+        },
+        {
+          "name": "n",
+          "ty": 1,
+          "mutable": false,
+          "node": 139
+        },
+        {
+          "name": "_",
+          "ty": 8,
+          "mutable": false,
+          "node": 128
+        }
+      ],
+      "unwritten": [
+        1,
+        3
+      ],
+      "body": {
+        "node": 165,
+        "ty": 0,
+        "stmts": [],
+        "tail": {
+          "node": 168,
+          "ty": 0,
+          "role": "runtime",
+          "kind": {
+            "prim": {
+              "op": "add",
+              "args": [
+                {
+                  "node": 169,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "use": {
+                      "mode": "copy",
+                      "place": {
+                        "node": 169,
+                        "ty": 0,
+                        "role": "runtime",
+                        "kind": {
+                          "local": 0
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "node": 173,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "lit": {
+                      "int": "1"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "contracts::neg"
+  ],
+  "file": 32,
+  "node": 176,
+  "tys": [
+    {
+      "int": "i8"
+    },
+    "bool",
+    "prop",
+    {
+      "proof": 0
+    },
+    "intLogic",
+    {
+      "proof": 1
+    }
+  ],
+  "terms": [
+    {
+      "node": 208,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "strictEq",
+          "args": [
+            {
+              "node": 208,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 208,
+                  "ty": 1,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 1
+                  }
+                }
+              }
+            },
+            {
+              "node": 208,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "lit": {
+                  "bool": true
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "node": 218,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "strictEq",
+          "args": [
+            {
+              "node": 219,
+              "ty": 4,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 219,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 0
+                  }
+                }
+              }
+            },
+            {
+              "node": 223,
+              "ty": 4,
+              "role": "term",
+              "kind": {
+                "lit": {
+                  "int": "-1"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 0
+        },
+        {
+          "local": 1,
+          "mode": "val",
+          "ty": 1
+        }
+      ],
+      "needs": [
+        {
+          "local": 2,
+          "mode": "val",
+          "ty": 3,
+          "after": null
+        },
+        {
+          "local": 3,
+          "mode": "val",
+          "ty": 5,
+          "after": null
+        }
+      ],
+      "ret": 0,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "a",
+          "ty": 0,
+          "mutable": false,
+          "node": 182
+        },
+        {
+          "name": "b",
+          "ty": 1,
+          "mutable": false,
+          "node": 189
+        },
+        {
+          "name": "_",
+          "ty": 3,
+          "mutable": false,
+          "node": 203
+        },
+        {
+          "name": "_",
+          "ty": 5,
+          "mutable": false,
+          "node": 213
+        }
+      ],
+      "body": {
+        "node": 229,
+        "ty": 0,
+        "stmts": [],
+        "tail": {
+          "node": 232,
+          "ty": 0,
+          "role": "runtime",
+          "kind": {
+            "use": {
+              "mode": "copy",
+              "place": {
+                "node": 232,
+                "ty": 0,
+                "role": "runtime",
+                "kind": {
+                  "local": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "contracts::bump",
+    "std::perm::Abort"
+  ],
+  "file": 32,
+  "node": 236,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    "nat",
+    "prop",
+    {
+      "proof": 0
+    },
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    }
+  ],
+  "terms": [
+    {
+      "node": 261,
+      "ty": 2,
+      "role": "prop",
+      "kind": {
+        "logicOp": {
+          "op": "lt",
+          "args": [
+            {
+              "node": 262,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "model": {
+                  "node": 262,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "local": 0
+                  }
+                }
+              }
+            },
+            {
+              "node": 266,
+              "ty": 1,
+              "role": "term",
+              "kind": {
+                "lit": {
+                  "int": "10"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "val",
+          "ty": 0
+        }
+      ],
+      "needs": [
+        {
+          "local": 1,
+          "mode": "val",
+          "ty": 3,
+          "after": null
+        },
+        {
+          "local": 2,
+          "mode": "shr",
+          "ty": 4,
+          "after": null
+        }
+      ],
+      "ret": 0,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "x",
+          "ty": 0,
+          "mutable": false,
+          "node": 242
+        },
+        {
+          "name": "_",
+          "ty": 3,
+          "mutable": false,
+          "node": 256
+        },
+        {
+          "name": "_",
+          "ty": 4,
+          "mutable": false,
+          "node": 270
+        }
+      ],
+      "body": {
+        "node": 277,
+        "ty": 0,
+        "stmts": [],
+        "tail": {
+          "node": 280,
+          "ty": 0,
+          "role": "runtime",
+          "kind": {
+            "use": {
+              "mode": "copy",
+              "place": {
+                "node": 280,
+                "ty": 0,
+                "role": "runtime",
+                "kind": {
+                  "local": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "contracts::caller",
+    "std::perm::Abort",
+    "contracts::bump"
+  ],
+  "file": 32,
+  "node": 284,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [],
+      "needs": [
+        {
+          "local": 0,
+          "mode": "shr",
+          "ty": 1,
+          "after": null
+        }
+      ],
+      "ret": 0,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "_",
+          "ty": 1,
+          "mutable": false,
+          "node": 298
+        }
+      ],
+      "body": {
+        "node": 305,
+        "ty": 0,
+        "stmts": [],
+        "tail": {
+          "node": 308,
+          "ty": 0,
+          "role": "runtime",
+          "kind": {
+            "call": {
+              "callee": {
+                "item": 2,
+                "types": [],
+                "logical": [],
+                "impls": []
+              },
+              "args": [
+                {
+                  "node": 314,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "lit": {
+                      "int": "3"
+                    }
+                  }
+                }
+              ],
+              "needs": [
+                "hole",
+                {
+                  "perm": {
+                    "ty": 1,
+                    "mode": "shr"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,20 @@
+use std::perm::{Asset, Deed};
+
+#[derive(Logical, !Discard)]
+struct PackedRight {
+    key: Asset<Piece>,
+    count: Nat,
+    check: @(count === 42),
+    deed: Deed<Piece>(key, Piece::empty()),
+}
+
+logic fn count_is_42() -> @(42 === 42) { _ }
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(Piece::empty(), Piece::valid_empty());
+    let right = PackedRight { key, count: 42, check: count_is_42(), deed };
+    let valid = Deed<Piece>::validate(&right.deed);
+    let PackedRight { key, count, check, deed } = right;
+    let still_valid = Deed<Piece>::validate(&deed);
+    42
+}

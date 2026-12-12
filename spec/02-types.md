@@ -62,6 +62,30 @@ r[types.enum]
 An enum has variants with payloads. Its tag is stored at run time. Rust-like
 `match` takes it apart.
 
+r[types.decl.finite]
+A struct, enum or union holds its runtime fields and payloads inline, so
+none may hold a value of its own type except behind a pointer: following,
+from a declaration, the types its runtime fields and payloads hold inline
+never leads back to it. A struct or enum holds inline the arguments for
+the parameters that it holds inline; arrays, slices and tuples hold
+their parts inline; a pointer and a function type hold nothing inline;
+logical fields and logical types hold nothing. An associated type
+`<X as Tr<B..>>::N` holds inline every part of `X` and `B..`, and each
+type that an implementation of `Tr` defines `N` to be holds inline, or
+the trait's default for an implementation that takes it. The check runs
+once over the declarations, with no instantiation, so it rejects a type
+that might be finite at every use when some implementation defines an
+associated type that the type holds to hold the type itself.
+
+```
+enum Chain { End, Link(u32, Chain) }       // error: Chain holds Chain
+enum List { Nil, Cons(u32, Ptr<List>) }    // a pointer holds nothing inline
+
+trait Shape { type Out; }
+struct Holder<T: Shape> { out: T::Out }    // error: Holder holds Shape::Out,
+impl Shape for u8 { type Out = Holder<u8>; } // which holds Holder
+```
+
 r[types.union]
 A union is an enum whose tag is logical. In the logic it is the enum. At run
 time no tag is stored and the value occupies the space of its largest
@@ -197,7 +221,7 @@ written against the type then mean the declared model.
 
 r[types.logical.snapshot.perm]
 The snapshot of a permission is a description, not a permission. For
-`Token<R>(loc, v)` it is the unit value, since the type says everything. For
+`Deed<C>(asset, stake)` it is the unit value, since the type says everything. For
 a logical struct or enum that contains permissions, it is the same struct
 or enum with each permission replaced by its snapshot; its logical fields
 are kept. A snapshot can be duplicated freely and grants nothing.
@@ -216,7 +240,7 @@ the type could be, by taking it apart where its fields are visible. A
 grants nothing, the other grants and describes nothing.
 
 r[types.logical.opaque]
-`Lifetime`, `Loc<R>`, `CellId` and `Addr` are opaque logical types: they have equality
+`Lifetime`, `Asset<C>`, `CellId` and `Addr` are opaque logical types: they have equality
 and no other operation visible outside the file that defines them. A
 logical struct is opaque in the same way wherever none of its fields is
 visible.
@@ -229,7 +253,10 @@ it is used at most once by value, and may be dropped.
 
 r[types.class.copy]
 A type declared `Copy` may be used by value any number of times. All its
-fields must be `Copy` and none may be a permission.
+fields must be `Copy` and none may be a permission. A `Copy` type is `Discard` and
+does not implement `Drop`: declaring a type `Copy` and `!Discard`, or
+`Copy` with a `Drop` implementation, is an error, and so is a parameter
+bounded both `Copy` and `?Discard`.
 
 r[types.class.discard]
 `Discard` is the class of types whose values may go out of scope without
@@ -337,4 +364,4 @@ struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }
 
 r[types.param.perm]
 A permission type takes value indices in parentheses: `Alive(k)`,
-`Token<R>(loc, v)`, `Range<T>(a, lo, hi, frac)`.
+`Deed<C>(asset, stake)`, `Range<T>(a, lo, hi, frac)`.

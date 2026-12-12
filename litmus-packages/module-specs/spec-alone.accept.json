@@ -1,0 +1,12 @@
+{
+  "question": "Is a spec with no open item complete with no implementation?",
+  "spec": [
+    "mod.spec.complete"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod limits {\n    pub const MAX: u32 = 100;\n    pub fn clamp(x: u32) -> (r: u32) gives(@(r <= 100)) { if x > 100 { 100 } else { x } }\n}\n"
+  }
+}

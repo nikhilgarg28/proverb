@@ -1,0 +1,12 @@
+{
+  "question": "Does `::<S>` name the hidden type after an alias and the alias's own arguments?",
+  "spec": [
+    "syntax.any.pattern",
+    "gen.any.destructure"
+  ],
+  "rfc": "0057",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\ntype Node<a: AllocId> = Any<|S: Show| -> BoxIn<a, S>>;\n\nfn twice<a: AllocId>(d: &Node<a>) -> u32 {\n    let Node<a>::<S>(b) = d;\n    <S as Show>::show(b) + b.show()\n}\n"
+  }
+}

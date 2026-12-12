@@ -1,0 +1,8 @@
+#[intrinsic(count_zeros)]
+fn op(a0: i32) -> (result: val u32);
+
+fn main() -> (result: val u32) {
+    var r: u32;
+    r := op(-1i32);
+    return (copy r)
+}

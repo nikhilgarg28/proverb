@@ -1,10 +1,9 @@
-error[P0225]: `S` does not satisfy `Discard` required by `T`
- --> app/main.prvb:5:49
+error[P0225]: `S` does not satisfy `Discard` required by `check`
+ --> app/main.prvb:5:43
   |
+4 | logic fn check<T: Truth>(n: Nat) -> @(n === n) { T::law(n) }
+  |                - `T` requires `Discard`
 5 | logic fn concrete(n: Nat) -> @(n === n) { check<S>(n) }
-  |                                                 ^ this type is not known to satisfy `Discard`
-  |
-  = generic type parameters require Discard by default
-help: use a type satisfying `Discard`, or change the declared bound and check the generic body again
+  |                                           ^^^^^^^^^^^ `S` is not known to satisfy `Discard`
+help: use a type with `Discard` evidence, or change the function's declared requirements and check its body again
 
-the core checker accepts the program

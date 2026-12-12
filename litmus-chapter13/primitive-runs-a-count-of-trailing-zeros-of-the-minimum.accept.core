@@ -1,0 +1,8 @@
+#[intrinsic(trailing_zeros)]
+fn op(a0: i8) -> (result: val u32);
+
+fn main() -> (result: val u32) {
+    var r: u32;
+    r := op(-128i8);
+    return (copy r)
+}

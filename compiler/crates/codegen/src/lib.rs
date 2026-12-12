@@ -2,7 +2,7 @@
 mod entry;
 mod foreign;
 pub mod native_layout;
-pub use entry::{Entry, EntrySource, Executable};
+pub use entry::{Entry, EntrySource, EntrySource13, Executable};
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -172,8 +172,8 @@ pub enum Reference {
 /// An indirect call can reach any address retained by this walk.
 pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
     fn place(p: &Place, visit: &mut impl FnMut(Reference)) {
-        if let Place::Static(id) | Place::StaticElement(id, _) = p {
-            visit(Reference::Static(*id));
+        if let Root::Static(id) = p.root {
+            visit(Reference::Static(id));
         }
     }
     fn operand(o: &Operand, visit: &mut impl FnMut(Reference)) {
@@ -208,29 +208,39 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
                     | Value::CharConversion(o)
                     | Value::FloatBitConversion(o)
                     | Value::PointerCast(o, _)
+                    | Value::Not(o)
+                    | Value::Count(_, o)
+                    | Value::Neg(_, o)
+                    | Value::Convert(_, o, _)
                     | Value::ArrayRepeat(o) => operand(o, &mut visit),
                     Value::Array(os) | Value::Struct(_, os) | Value::Enum(_, _, os) => {
                         for o in os {
                             operand(o, &mut visit);
                         }
                     }
-                    Value::Prim(_, a, b) => {
+                    Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
                         operand(a, &mut visit);
                         operand(b, &mut visit);
                     }
                     Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                         place(p, &mut visit);
                     }
-                    Value::Load(_) => {}
+                    Value::Load(_) | Value::SlotMark => {}
                 }
             }
             Stmt::Return(o)
+            | Stmt::SlotRelease(o)
             | Stmt::Store(_, o)
             | Stmt::Assert(o)
             | Stmt::If(o, ..)
             | Stmt::Case(o, _) => operand(o, &mut visit),
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
                 place(p, &mut visit)
+            }
+            Stmt::CopyBytes(a, b, n) => {
+                for o in [a, b, n] {
+                    operand(o, &mut visit);
+                }
             }
             Stmt::Block(_)
             | Stmt::Unreachable

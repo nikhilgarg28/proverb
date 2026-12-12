@@ -4,7 +4,7 @@ trait Relation {
     logic fn refl(a: ModelOf<Self>) -> @(Self::rel(a,a));
 }
 logic fn related<T: Relation>(a: ModelOf<T>,b: ModelOf<T>) -> Prop { T::rel(a,b) }
-fn identity<T: Relation>(x: T) -> (r: T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using unfold!(related<T>(x,x)); x }
+fn identity<T: Relation>(x: T) -> (r: T) gives(@(related<T>(x,r))) { rewrite related<T>(x,x) => (T::rel(x,x)) using prove!(related<T>(x,x) === unfold!(related<T>(x,x))); x }
 fn forward<T: Relation>(x: T) -> (r: T) gives(@(related<T>(x,r))) { identity<T>(x) }
 fn choose<T: Relation>(x: T,b: bool) -> (r: T) gives(@(related<T>(x,r))) {
     if b { forward<T>(x) } else { identity<T>(x) }

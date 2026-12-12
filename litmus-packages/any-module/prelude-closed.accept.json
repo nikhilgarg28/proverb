@@ -1,0 +1,11 @@
+{
+  "question": "Is `Closed` usable in a bound with no import?",
+  "spec": [
+    "mod.prelude"
+  ],
+  "rfc": "0059",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::Ptr;\n\npub trait Show { fn show(&self) -> u32; }\npub struct Holder<T> { t: Ptr<T> }\n\npub fn wrap<C: Show + Closed>(h: Holder<C>) -> Any<|S: Show| -> Holder<S>> {\n    Any(h)\n}\n"
+  }
+}

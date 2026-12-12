@@ -1,0 +1,14 @@
+{
+  "question": "May a spec declare an inherent impl whose public method the implementation completes beside a private one?",
+  "spec": [
+    "mod.spec.items",
+    "mod.spec.restate",
+    "mod.spec.private"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Ring { .. }\n    pub fn fresh() -> Ring;\n    impl Ring {\n        pub fn count(&self) -> u32;\n    }\n}\nimpl mod ring {\n    struct Ring { n: u32 }\n    fn fresh() -> Ring { Ring { n: 0 } }\n    impl Ring {\n        fn count(&self) -> u32 { self.n }\n        fn reset(&mut self) { self.n = 0; }\n    }\n}\npub fn zero() -> u32 { ring::fresh().count() }\n"
+  }
+}

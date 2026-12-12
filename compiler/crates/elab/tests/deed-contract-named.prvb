@@ -1,0 +1,48 @@
+use std::perm::{Asset, Deed};
+
+fn retain<k: Asset<Piece>>(data: u32) -> u32
+    needs(read: &Deed<Piece>(k, Piece::empty()), take: Deed<Piece>(k, Piece::empty()))
+    gives(out: Deed<Piece>(k, Piece::empty()))
+{
+    let proof = Deed<Piece>::validate(&read);
+    data
+}
+
+fn relay<k: Asset<Piece>>(data: u32) -> u32
+    needs(older: &Deed<Piece>(k, Piece::empty()), newer: Deed<Piece>(k, Piece::empty()))
+    gives(Deed<Piece>(k, Piece::empty()))
+{
+    let value # {out: returned} = retain<k>(data) # {take: newer};
+    let a = Deed<Piece>::validate(&returned);
+    let b = Deed<Piece>::validate(&older);
+    value
+}
+
+fn pair<k: Asset<Piece>>(data: u32) -> u32
+    needs(left: Deed<Piece>(k, Piece::empty()), right: Deed<Piece>(k, Piece::empty()))
+    gives(first: Deed<Piece>(k, Piece::empty()), second: Deed<Piece>(k, Piece::empty()))
+{ data }
+
+fn consume<k: Asset<Piece>>(data: u32) -> u32
+    needs(Deed<Piece>(k, Piece::empty()))
+{ data }
+
+impl Piece {
+    logic fn any_valid(value: Piece) -> @(Self::valid(value)) {
+        rewrite Self::valid(value) => (0 === 0) using prove!(Self::valid(value) === unfold!(Self::valid(value)));
+        _
+    }
+}
+
+fn main() -> u32 {
+    let (key, deed) = Deed<Piece>::create(
+        Piece::join(Piece::empty(), Piece::empty()),
+        Piece::any_valid(Piece::join(Piece::empty(), Piece::empty()))
+    );
+    let (older, newer) = Deed<Piece>::split(Piece::empty(), Piece::empty(), deed);
+    let value # returned = relay<key>(42) # {newer: newer, older: &older};
+    let result # {second: kept} = pair<key>(value) # {right: older, left: returned};
+    let answer = consume<key>(result);
+    let proof = Deed<Piece>::validate(&kept);
+    answer
+}

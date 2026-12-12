@@ -18,6 +18,8 @@ inductive Dependency where
   | data (key : String)
   | tuple (arity : Nat)
   | atom (name : String)
+  /-- a root permission: neither `Copy` nor `Discard` (`perm.root`) -/
+  | root (name : String)
   deriving BEq, Inhabited
 
 structure BuildState where
@@ -36,6 +38,10 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .float width => require (.atom s!"f{width}"); return .named (atomName s!"f{width}")
   | .char => require (.atom "char"); return .named (atomName "char")
   | .never => require (.atom "!"); return .named (atomName "!")
+  -- the logic's own types, as atoms (`types.logical`)
+  | .nat => require (.atom "Nat"); return .named (atomName "Nat")
+  | .logicInt => require (.atom "Int"); return .named (atomName "Int")
+  | .prop => require (.atom "Prop"); return .named (atomName "Prop")
   | .bool => return .bool
   | .tuple [] => return .unit
   | .tuple ts =>
@@ -45,6 +51,11 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
   | .param i => return .param (parameter traitScope i)
+  | .adt key [] =>
+    if ["Abort", "Heap", "Globals"].contains key then
+      require (.root key); return .named s!"source root {key}"
+    require (.data key)
+    return .apply (dataName key) [] []
   | .adt key args =>
     require (.data key)
     return .apply (dataName key) (← args.mapM (encode traitScope)) []
@@ -74,7 +85,7 @@ private def parameters (w : World) (fi : Nat) (gs : Array Generic) : Except Stri
       | some (.builtin _ "Discard") | some (.planned _ "Discard") =>
         if f.has b "Question" then discard := false
       | _ => pure ()
-    return {name := parameter false i,copy,discard}
+    return {name := parameter false i,copy := copy || g.copyClass,discard := discard && !g.maybeLinear}
 
 /-- Every written requirement is represented or stops the affected component.
 An unsupported candidate is never dropped so that another candidate can win. -/
@@ -98,7 +109,7 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
     if w.kinds[key]? != some "TraitItem" then throw "a requirement does not name a trait"
     if f.has b "Question" || f.has b "Bang" || (f.child path "ValueArgs").isSome then
       throw "unrepresented trait bound modifier or logical arguments"
-    let args := (((segments f path).2.map f.nodes).getD #[]).map (readTy w sc)
+    let args := (argNodes f (segments f path).2).map (readTy w sc)
     result := result ++ [← application traitScope {key,receiver,arguments := args}]
   return result
 
@@ -170,7 +181,9 @@ private def readTrait (w : World) (key : String) : Build Unit := do
       let sc : TyScope := {file := source,generics := gs,selfTy := none}
       let some selfNode := ts[1]? | throw "missing implementation receiver"
       let receiver := readTy w sc selfNode
-      let arguments := (((segments f path).2.map f.nodes).getD #[]).map (readTy w sc)
+      -- omitted arguments take the trait's defaults, as `impl Sum for Nat`
+      -- is `impl Sum<Nat> for Nat`
+      let arguments := readTraitArguments w sc key (argNodes f (segments f path).2) receiver
       let app : TraitApplication := {key,receiver,arguments}
       let sc := {sc with selfTy := some receiver,traitContext := some app}
       let head ← application false app
@@ -192,12 +205,12 @@ private def readData (w : World) (key : String) : Build Unit := do
   let f := tf.src
   let linear := (((f.child a.node "Bounds").map f.nodes).getD #[]).any fun b =>
     f.has b "Bang" && ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).any
-      (fun tok => tf.names[tok]? == some (.builtin "class" "Discard"))
+      (fun tok => tf.names[tok]? == some (.builtin "marker" "Discard"))
   if a.kind == "StructItem" && linear && !a.copy &&
       hasClass w a.file a.node "Logical" && (f.child a.node "Extern").isNone &&
       (f.child a.node "WhereClause").isNone && (f.child a.node "Params").isNone &&
       a.generics.all (·.kind == .type) && a.fields.all (·.logical) &&
-      a.fields.any (fun field => match field.ty with | .adt "Token" [_] => true | _ => false) then
+      a.fields.any (fun field => match field.ty with | .adt "Deed" [_] => true | _ => false) then
     let scope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
     let ps ← parameters w a.file a.generics
     let requirements ← genericBounds w scope false
@@ -218,7 +231,7 @@ private def readData (w : World) (key : String) : Build Unit := do
         | some (.item key) => match w.locate key with
           | some (source,n) =>
             let declaration := w.files[source]!
-            declaration.standard && declaration.path == "class/drop.prvb" &&
+            declaration.standard && declaration.path == "marker/drop.prvb" &&
               (declaration.src.child n "Ident").any (fun t => declaration.src.text t == "Drop")
           | none => false
         | _ => false
@@ -256,6 +269,8 @@ private partial def finish (w : World) : Build Unit := do
     | .data key => readData w key
     | .atom name => modify fun s => {s with program := {s.program with structs :=
         s.program.structs ++ [{name := atomName name,fields := [],copy := true,plain := true}]}}
+    | .root name => modify fun s => {s with program := {s.program with structs :=
+        s.program.structs ++ [{name := s!"source root {name}",fields := [],linear := true}]}}
     | .tuple n =>
       let ps := (List.range n).map fun i => ({name := parameter false i,discard := false} : Proverb.TypeParameter)
       let fs := (List.range n).map fun i => (toString i,Proverb.Ty.param (parameter false i))
@@ -263,196 +278,21 @@ private partial def finish (w : World) : Build Unit := do
         {parameters := ps,definition := {name := tupleName n,fields := fs,copy := true,plain := true}}]}}
     finish w
 
-/-- Source provenance for a closed associated-definition cycle. The repeated
-last location closes the path; none of these locations is merely a predecessor
-of the cycle. Unsupported components are reported separately from rejections. -/
-structure DeclarationCycles where
-  paths : Array (List (Nat × Nat)) := #[]
-  unsupported : Array (Nat × Nat × String) := #[]
-  invalidTraits : List String := []
-  deriving Inhabited
-
-private structure ClosedDefinition where
-  application : Proverb.TraitApplication
-  name : String
-  value : Proverb.Ty
-  file : Nat
-  node : Nat
-  deriving Inhabited
-
-private partial def projections : Proverb.Ty → List (Proverb.TraitApplication × String)
-  | .assoc name receiver types indices member _ =>
-    ({name,receiver,types,indices},member) ::
-      (projections receiver ++ types.flatMap projections)
-  | .apply _ types _ => types.flatMap projections
-  | .ptr t | .slice t | .array t _ => projections t
-  | .fnPtr args result => args.flatMap (fun (_,t) => projections t) ++ projections result
-  | .externFn args result => args.flatMap projections ++ projections result
-  | _ => []
-
-private def closedDefinitions (w : World) (p : Proverb.Program) : Array ClosedDefinition := Id.run do
-  let mut out := #[]
-  -- Source order, independent of the query model's traversal order.
-  for fi in [:w.files.size] do
-    let f := w.files[fi]!.src
-    for n in f.nodes 0 do
-      let some d := p.impls.find? (·.name == s!"source implementation {fi}:{n}") | continue
-      if !d.parameters.isEmpty || !d.indices.isEmpty then continue
-      for a in ((f.child n "ItemList").map f.nodes).getD #[] do
-        if f.kind a != "TypeItem" then continue
-        let some tok := f.child a "Ident" | continue
-        let some value := d.associated.find? (·.name == f.text tok) | continue
-        out := out.push {application := d.application,name := value.name,value := value.value,file := fi,node := a}
-  return out
-
-private structure ClosedTraversal where
-  edges : Array (List Nat)
-  normal : Array (Option Proverb.Ty)
-  completed : List Nat := []
-  deriving Inhabited
-
-/-- Diagnostic-only normalization of closed definitions. The active set ranges
-over finite declaration identities, so a repeated definition stops traversal;
-there is no normalization-depth heuristic. Each closed definition has one fixed
-body and no substitution: completed failures and successes can both be reused.
-An unfinished active repetition records its edge without caching that query.
-The core SCT checker, not this traversal, has already determined rejection. -/
-private partial def closedNormal (definitions : Array ClosedDefinition)
-    (owner : Nat) (active : List Nat) (t : Proverb.Ty) : StateM ClosedTraversal (Option Proverb.Ty) := do
-  match t with
-  | .assoc name receiver types indices member memberIndices =>
-    let receiver ← closedNormal definitions owner active receiver
-    let types ← types.mapM (closedNormal definitions owner active)
-    let some receiver := receiver | return none
-    let some types := types.mapM id | return none
-    if !memberIndices.isEmpty then return none
-    let application : Proverb.TraitApplication := {name,receiver,types,indices}
-    let some target := definitions.findIdx? (fun d => d.application == application && d.name == member) | return none
-    let previous := (← get).edges[owner]!
-    if !previous.contains target then
-      modify fun s => {s with edges := s.edges.set! owner (previous ++ [target])}
-    if active.contains target then return none
-    if (← get).completed.contains target then return (← get).normal[target]!
-    let value ← closedNormal definitions target (target :: active) definitions[target]!.value
-    modify fun s => {s with normal := s.normal.set! target value,completed := target :: s.completed}
-    return value
-  | .apply name types indices =>
-    let types ← types.mapM (closedNormal definitions owner active)
-    return (types.mapM id).map (fun ts => .apply name ts indices)
-  | .ptr t => return (← closedNormal definitions owner active t).map Proverb.Ty.ptr
-  | .slice t => return (← closedNormal definitions owner active t).map Proverb.Ty.slice
-  | .array t n => return (← closedNormal definitions owner active t).map (fun t => .array t n)
-  | .fnPtr ps result =>
-    let ps ← ps.mapM fun (mode,t) => do
-      return (← closedNormal definitions owner active t).map (fun t => (mode,t))
-    let result ← closedNormal definitions owner active result
-    return do return .fnPtr (← ps.mapM id) (← result)
-  | .externFn ps result =>
-    let ps ← ps.mapM (closedNormal definitions owner active)
-    let result ← closedNormal definitions owner active result
-    return do return .externFn (← ps.mapM id) (← result)
-  | .param _ => return none
-  | t => return some t
-
-private def closedEdges (definitions : Array ClosedDefinition) : Array (List Nat) := Id.run do
-  let edges := definitions.map fun d => (projections d.value).flatMap fun (application,name) =>
-    (List.range definitions.size).filter fun i =>
-      definitions[i]!.application == application && definitions[i]!.name == name
-  let explore : StateM ClosedTraversal Unit := do
-    for i in [:definitions.size] do
-      if (← get).completed.contains i then continue
-      let result ← closedNormal definitions i [i] definitions[i]!.value
-      modify fun s => {s with normal := s.normal.set! i result,completed := i :: s.completed}
-  return (explore.run {edges,normal := Array.replicate definitions.size none}).2.edges
-
--- Ordinary finite-graph reachability, not a normalization depth limit.
-private partial def visitClosedCycle (edges : Array (List Nat)) (start current : Nat)
-    (seen path : List Nat) : Option (List Nat) × List Nat := Id.run do
-  if current == start && !path.isEmpty then return (some (path ++ [current]),seen)
-  if seen.contains current then return (none,seen)
-  let mut seen := current :: seen
-  for next in edges[current]! do
-    let (found,visited) := visitClosedCycle edges start next seen (path ++ [current])
-    seen := visited
-    if found.isSome then return (found,seen)
-  return (none,seen)
-
-private def closedCycles (definitions : Array ClosedDefinition) :
-    Array (List (Nat × Nat)) × List (Proverb.TraitApplication × String) := Id.run do
-  let edges := closedEdges definitions
-  let mut covered : List Nat := []
-  let mut out := #[]
-  for start in [:definitions.size] do
-    if covered.contains start then continue
-    if let some path := (visitClosedCycle edges start start [] []).1 then
-      out := out.push (path.map fun i => (definitions[i]!.file,definitions[i]!.node))
-      -- One cause per strongly connected component, while separate cycles in
-      -- the same trait still receive independent diagnostics.
-      for other in [:definitions.size] do
-        if start == other || ((visitClosedCycle edges other start [] []).1.isSome &&
-            (visitClosedCycle edges start other [] []).1.isSome) then
-          covered := other :: covered
-  return (out,covered.map fun i => (definitions[i]!.application,definitions[i]!.name))
-
-/-- Check every reachable associated-definition component, including unused
-ones. Size-change analysis determines rejection; an exact closed graph only
-recovers source provenance for the diagnostic. Generic failures without such a
-path remain explicitly unsupported here, never attributed to an unrelated item. -/
-def declarationCycles (w : World) : DeclarationCycles := Id.run do
-  let mut seeds : Array (String × Nat × Nat) := #[]
-  for fi in [:w.files.size] do
-    let tf := w.files[fi]!
-    let f := tf.src
-    for n in f.nodes 0 do
-      if f.kind n != "ImplItem" || !(f.has n "For") then continue
-      let members := ((f.child n "ItemList").map f.nodes).getD #[]
-      if !members.any (fun a => f.kind a == "TypeItem") then continue
-      let some path := (f.nodes n).find? (fun t => isType (f.kind t)) | continue
-      let some tok := (segments f path).1.back? | continue
-      let some (.item key) := tf.names[tok]? | continue
-      if w.kinds[key]? == some "TraitItem" then seeds := seeds.push (key,fi,n)
-  let mut seen : List String := []
-  let mut out : DeclarationCycles := {}
-  for (key,_,_) in seeds do
-    if seen.contains key then continue
-    let component : Build Unit := do require (.trait key); finish w
-    let result := component.run {}
-    let keys := match result with
-      | .ok (_,s) => s.seen.filterMap fun d => match d with | .trait k => some k | _ => none
-      | .error _ => [key]
-    seen := keys ++ seen
-    let rejected : Except String (Array (List (Nat × Nat)) × Bool) := do
-      let (_,s) ← result
-      -- Coherence has its own source diagnostic and must not be mislabeled.
-      if !(Proverb.Generics.coherent s.program.impls).isOk then return (#[],false)
-      if (Proverb.Generics.checkResolutionTermination s.program).isOk then return (#[],false)
-      let (paths,covered) := closedCycles (closedDefinitions w s.program)
-      if paths.isEmpty then throw "generic termination failed without a represented closed associated-definition path"
-      -- Recovering one closed cycle must not conceal another, unrepresented
-      -- generic failure in the same query component.
-      let remaining := {s.program with impls := s.program.impls.map fun d =>
-        {d with associated := d.associated.filter fun a => !covered.contains (d.application,a.name)}}
-      return (paths,!(Proverb.Generics.checkResolutionTermination remaining).isOk)
-    match rejected with
-    | .ok (paths,unknown) =>
-      if !paths.isEmpty then
-        -- Reachable components overlap when another trait depends on an
-        -- already checked one. Every SCC has the same source-first root in
-        -- every complete component, so report that cause only once.
-        for path in paths do
-          if !out.paths.any (fun known => known.head? == path.head?) then
-            out := {out with paths := out.paths.push path}
-        out := {out with invalidTraits := keys ++ out.invalidTraits}
-      if unknown then
-        for (root,fi,n) in seeds do
-          if keys.contains root then
-            let entry := (fi,n,"another generic termination failure has no represented closed associated-definition path")
-            out := {out with unsupported := out.unsupported.push entry}
-    | .error why =>
-      for (root,fi,n) in seeds do
-        if keys.contains root then
-          out := {out with unsupported := out.unsupported.push (fi,n,why)}
-  return out
+/-- Whether some trait of the program requires itself, through the traits
+its bounds require (`core.check.trait.acyclic`, reported as `P0247`): no
+query runs over such a program. -/
+def requiresItself (p : Proverb.Program) : Bool := Id.run do
+  let edges : Std.HashMap String (List String) := p.traits.foldl (init := {}) fun m t =>
+    m.insert t.name (t.bounds.map (·.name))
+  for t in p.traits do
+    let mut seen : Std.HashSet String := {}
+    let mut todo := edges.getD t.name []
+    while !todo.isEmpty && !seen.contains t.name do
+      let next := todo.filter (!seen.contains ·)
+      seen := next.foldl (·.insert ·) seen
+      todo := next.flatMap (edges.getD · [])
+    if seen.contains t.name then return true
+  return false
 
 /-- Validate the complete reachable query component before any recursive query. -/
 def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array TraitApplication)
@@ -472,7 +312,11 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
     return ({parameters := ps,bounds := requirements},args,goals)
   let ((s,args,goals),state) ← run.run {}
   Proverb.Generics.coherent state.program.impls
-  Proverb.Generics.checkResolutionTermination state.program
+  if requiresItself state.program then throw "a trait requires itself"
+  -- an associated type defined against its rule is not worked out
+  -- (`core.check.impl.founded.assoc`, reported as `P0236`)
+  if state.program.traits.any (fun t => w.invalidAssociated.any (traitName · == t.name)) then
+    throw "an associated type defined against its rule"
   Proverb.Generics.checkDeclarations state.program
   return (state.program,s,args,goals)
 
@@ -487,6 +331,9 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     | "f64" => return .float 64
     | "char" => return .char
     | "!" => return .never
+    | "Nat" => return .nat
+    | "Int" => return .logicInt
+    | "Prop" => return .prop
     | _ => throw "unknown source atom"
   | .bool => return .bool
   | .unit => return .tuple []
@@ -567,6 +414,23 @@ private partial def methodHeaders (w : World) (pending seen : List String) : Bui
     {name := traitName key, parameters := ps, bounds := bs} :: s.program.traits}}
   methodHeaders w (parents.toList.map (·.key) ++ rest) (key :: seen)
 
+/-- What the bounds require, transitively: the traits a trait requires never
+lead back to it (`core.check.trait.acyclic`), so this ends; a reported cycle
+is cut off past 256 requirements. -/
+private partial def closeBounds (p : Proverb.Program) :
+    List Proverb.TraitApplication → List Proverb.TraitApplication → Except String (List Proverb.TraitApplication)
+  | [], seen => .ok seen
+  | b :: rest, seen =>
+    if seen.contains b then closeBounds p rest seen
+    else if seen.length ≥ 256 then .error "requirements without end"
+    else
+      let more := match p.traits.find? (·.name == b.name) with
+        | none => []
+        | some d => d.bounds.map (Proverb.Generics.substApplication
+            (("Self",b.receiver)::((d.parameters.map (·.name)).zip b.types))
+            (d.indices.zip b.indices))
+      closeBounds p (rest ++ more) (b :: seen)
+
 def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) :
     Except String (Array TraitApplication) := do
   let hasParents := roots.any fun root => (w.locate root.key).any fun (fi,n) =>
@@ -586,9 +450,8 @@ def methodBounds (w : World) (scope : TyScope) (roots : Array TraitApplication) 
     methodHeaders w (roots.toList.map (·.key)) []
     roots.toList.mapM (application traitScope)
   let (applications,state) ← run.run {}
-  Proverb.Generics.checkResolutionTermination state.program
   let mut out := #[]
-  for bound in Proverb.Generics.declaredCandidates state.program applications do
+  for bound in ← closeBounds state.program applications [] do
     let some key := bound.name.dropPrefix? "source trait " | throw "unknown source trait"
     let receiver ← decode traitScope bound.receiver
     let arguments ← bound.types.mapM (decode traitScope)

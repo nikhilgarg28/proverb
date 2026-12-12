@@ -1,0 +1,6 @@
+// Trait values (chapter 23 of the specification).
+//
+// `Any<|S: B| -> Body>` is declared by rule here (`mod.std.builtin`) and is
+// a name of the prelude (`mod.prelude`). It has no source: its members are
+// its constructor and its pattern (`gen.any.construct`,
+// `gen.any.destructure`).

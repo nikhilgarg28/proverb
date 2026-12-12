@@ -1,7 +1,7 @@
 logic fn at_key<key: Nat>(other: Nat) -> Nat { key }
 
 logic fn key_is_kept<key: Nat>(other: Nat) -> @(at_key<key>(other) === key) {
-    rewrite at_key<key>(other) => key using unfold!(at_key<key>(other));
+    rewrite at_key<key>(other) => key using prove!(at_key<key>(other) === unfold!(at_key<key>(other)));
     _
 }
 
