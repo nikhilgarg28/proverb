@@ -137,6 +137,17 @@ pub(crate) fn target_widths(program: &Program) -> Result<()> {
     Ok(())
 }
 pub fn check(program: &Program) -> Result<()> {
+    let mut env = check_declarations(program)?;
+    for d in &program.generics.impls {
+        check_implementation(&mut env, d)?;
+    }
+    Ok(())
+}
+
+/// [`check`] up to the implementations, which the caller checks with the
+/// environment this gives, each by [`check_implementation`]: a caller that
+/// has checked one before need not again.
+pub fn check_declarations(program: &Program) -> Result<Environment<'_>> {
     target_widths(program)?;
     let g = &program.generics;
     unique(
@@ -307,10 +318,7 @@ pub fn check(program: &Program) -> Result<()> {
             member(&mut env, &scope, m)?;
         }
     }
-    for d in &g.impls {
-        check_implementation(&mut env, d)?;
-    }
-    Ok(())
+    Ok(env)
 }
 
 /// Check one implementation against its trait in the validated declaration
