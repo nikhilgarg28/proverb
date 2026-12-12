@@ -324,9 +324,18 @@ impl<'a, 'p> Lower<'a, 'p> {
             Operand::Char(_) => self.checked.types[&Type::Char],
             Operand::Unit => self.checked.types[&Type::Unit],
             Operand::SizeOf(_) | Operand::AlignOf(_) => {
-                self.checked.types[&Type::Integer {
-                    bits: 64,
-                    signed: false,
+                let bits = self
+                    .checked
+                    .source
+                    .target
+                    .map_or(64, |t| t.pointer_width.bits());
+                self.checked.types[&if bits == 32 {
+                    Type::U32
+                } else {
+                    Type::Integer {
+                        bits,
+                        signed: false,
+                    }
                 }]
             }
         }

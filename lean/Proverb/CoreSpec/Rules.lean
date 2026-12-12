@@ -239,14 +239,16 @@ def unlisted (listed : List (String × String)) (unavailable : List String) (S :
   (S.locals.filter fun e => e.1 ∉ listed.map Prod.fst).map fun e =>
     if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e
 
-/-- Leaving to a join point: the listed places are whole, the arguments
-check, no linear permission is left behind, and every other place, every
-hold and every lent permission are as at the join statement
-(`core.check.join`, `core.check.hold.exit`). -/
+/-- Leaving to a join point: the listed places are whole, each shaped
+local has its shape, the arguments check, no linear permission is left
+behind, and every other place, every hold and every lent permission are as
+at the join statement (`core.check.join`, `core.check.hold.exit`). -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
   ∃ σ S2, ListedWhole S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params S2 ∧ NoLinear K S2 ∧
-    unlisted sig.listed sig.unavailable S = unlisted sig.listed sig.unavailable sig.base ∧
+    unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
+      unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content.movedOut = true) ∧
+    (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ l.content.sameShape e.2 = true) ∧
     S.holds = sig.base.holds ∧ lentPerms S2 = lentPerms sig.base
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed
@@ -256,34 +258,43 @@ def Mergeable (S : State Tm LT) (x : String) : Prop :=
 
 /-- `entered` is the state at the start of a join point's body or after a
 loop: the listed places whole at fresh variables, the unavailable locals
-moved-out, and `L` what was known at the statement with the variables and
-the parameters. -/
+moved-out, each shaped local in its shape with its whole components at
+fresh variables, and `L` what was known at the statement with the
+variables and the parameters. -/
 def Enters (base : State Tm LT) (listed : List (String × String)) (params : List (String × LT))
-    (unavailable moved : List String) (entered : State Tm LT) : Prop :=
-  ∃ typed : List (String × LT),
-    (listed.map Prod.snd ++ params.map Prod.fst).Nodup ∧
-    (∀ v ∈ listed.map Prod.snd ++ params.map Prod.fst, base.fresh v) ∧
+    (unavailable moved : List String) (shaped : List (String × Content Tm LT))
+    (entered : State Tm LT) : Prop :=
+  ∃ typed shapeVars : List (String × LT),
+    (listed.map Prod.snd ++ shapeVars.map Prod.fst ++ params.map Prod.fst).Nodup ∧
+    (∀ v ∈ listed.map Prod.snd ++ shapeVars.map Prod.fst ++ params.map Prod.fst, base.fresh v) ∧
     Forall₂ (fun (xv : String × String) (vA : String × LT) =>
       vA.1 = xv.2 ∧ ∃ l, base.lookup xv.1 = some l ∧ vA.2 = K.snap l.ty) listed typed ∧
     (∀ x ∈ unavailable, (Mergeable D base x ∨ x ∈ moved) ∧ x ∉ listed.map Prod.fst) ∧
+    (∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ listed.map Prod.fst ∧ e.1 ∉ unavailable ∧
+      (base.lookup e.1).isSome) ∧
+    Forall₂ (fun (tT : Tm × CTy Tm LT) (vA : String × LT) => tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
+      (shaped.flatMap fun e => e.2.wholeLeaves .bool) shapeVars ∧
     entered =
       { locals := base.locals.map (fun e =>
           match listed.lookup e.1 with
           | some v => (e.1, { e.2 with content := .whole (K.var v) })
-          | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
+          | none =>
+            match shaped.lookup e.1 with
+            | some c => (e.1, { e.2 with content := c })
+            | none => if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e)
         holds := base.holds
-        logic := base.logic ++ typed ++
+        logic := base.logic ++ typed ++ shapeVars ++
           params.map (fun q => (q.1, if K.isPerm q.2 then K.permSnap q.2 else q.2))
         perms := lentPerms base ++
           (params.filter fun q => K.isPerm q.2).map
             (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
         known := base.known.filter fun e =>
           match e.1.root with
-          | .loc x => x ∉ listed.map Prod.fst
+          | .loc x => x ∉ listed.map Prod.fst ++ shaped.map Prod.fst
           | .stat _ => true
         payloads := base.payloads.filter fun e =>
           match e.1.root with
-          | .loc x => x ∉ listed.map Prod.fst
+          | .loc x => x ∉ listed.map Prod.fst ++ shaped.map Prod.fst
           | .stat _ => true
         opened := base.opened
         openParams := base.openParams
@@ -931,10 +942,10 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Checks J { S with known := (rp, v) :: S.known } s →
       Checks J S (.select p v pr s)
   /-- `core.check.join`. -/
-  | join {J S j listed params body rest U Mv Sb} :
-      Enters K D S listed params U Mv Sb →
+  | join {J S j listed params body rest U Mv Sh Sb} :
+      Enters K D S listed params U Mv Sh Sb →
       Checks J Sb body →
-      Checks ((j, { listed, params, base := S, unavailable := U, moved := Mv }) :: J) S rest →
+      Checks ((j, { listed, params, base := S, unavailable := U, moved := Mv, shaped := Sh }) :: J) S rest →
       Checks J S (.join j listed params body rest)
   | jump {J S j js args} :
       J.lookup j = some js → Arrives K S js args →
@@ -943,8 +954,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   head's parameters; the statement after knows only the exit's. -/
   | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sb Sa} :
       Arrives K S { listed, params, base := S, unavailable := U } inits →
-      Enters K D S listed params U [] Sb →
-      Enters K D S exitListed exitParams Ue Me Sa →
+      Enters K D S listed params U [] [] Sb →
+      Enters K D S exitListed exitParams Ue Me [] Sa →
       Checks ((l, { listed, params, base := S, unavailable := U }) ::
           (l ++ ".exit", { listed := exitListed, params := exitParams, base := S,
                            unavailable := Ue, moved := Me }) :: J) Sb body →

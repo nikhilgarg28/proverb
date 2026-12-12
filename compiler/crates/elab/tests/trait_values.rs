@@ -7,6 +7,7 @@ use proverb_core::chapter13 as c;
 use proverb_elab::from_source::{chapter13_program_after, std_env, std_library};
 use proverb_elab::from_typed::FactSearch;
 use proverb_resolve::{PackageSource, resolve};
+use proverb_store::terms::Store;
 use proverb_types::check_with_locals;
 use std::collections::BTreeSet;
 
@@ -201,26 +202,34 @@ const UNSUPPORTED: &[(&str, &str)] = &[
 ];
 
 /// The checked library and its elaboration view, each built once.
-fn library(resolved: &proverb_resolve::Resolved) -> (c::Program, proverb_elab::from_typed::Env) {
+fn library(
+    st: &mut Store,
+    resolved: &proverb_resolve::Resolved,
+) -> (c::Program, proverb_elab::from_typed::Env) {
     let checked = check_with_locals(resolved, 1);
-    let library = std_library(resolved, &checked, 64).expect("the covered library checks");
-    let view = std_env(resolved, &checked, 64).expect("the covered library elaborates");
+    let library = std_library(st, resolved, &checked, 64).expect("the covered library checks");
+    let view = std_env(st, resolved, &checked, 64).expect("the covered library elaborates");
     (library, view)
 }
 
 #[test]
 fn trait_values_reach_the_chapter13_checker() {
-    let (std, view) = library(&resolve(PackageSource::from_example("fn main() {}")));
+    let st = &mut c::new_store();
+    let (std, view) = library(st, &resolve(PackageSource::from_example("fn main() {}")));
     let in_library: BTreeSet<&str> = std.fns.iter().map(|(n, _)| n.as_str()).collect();
     for (name, text, shapes) in ACCEPT {
         let source = format!("{DECLS}\n{text}\n");
         let resolved = resolve(PackageSource::from_example(&source));
         let checked = check_with_locals(&resolved, 1);
         assert_eq!(checked.errors(), 0, "{name} type checks");
-        let (program, _) = chapter13_program_after(&resolved, &checked, &view, &std)
+        let (program, _) = chapter13_program_after(st, &resolved, &checked, &view, &std)
             .unwrap_or_else(|s| panic!("{name} elaborates: {}", s.why));
-        let fill =
-            c::check::check_program_after(&program, &|n| in_library.contains(n), Some(&FactSearch));
+        let fill = c::check::check_program_after(
+            st,
+            &program,
+            &|n| in_library.contains(n),
+            Some(&FactSearch),
+        );
         if let Err(e) = fill {
             panic!("{name}: the checker rejects it: {e}");
         }
@@ -230,7 +239,7 @@ fn trait_values_reach_the_chapter13_checker() {
             .find(|(n, _)| n.ends_with(&format!("::{name}")))
             .unwrap_or_else(|| panic!("{name} has a body"));
         let mut printed = String::new();
-        c::print::stmt(&mut printed, 0, &body.1);
+        c::print::stmt(st, &mut printed, 0, &body.1);
         for shape in *shapes {
             assert!(printed.contains(shape), "{name}: `{shape}` in\n{printed}");
         }
@@ -239,13 +248,14 @@ fn trait_values_reach_the_chapter13_checker() {
 
 #[test]
 fn trait_value_forms_not_taken_apart_yet_say_so() {
-    let (std, view) = library(&resolve(PackageSource::from_example("fn main() {}")));
+    let st = &mut c::new_store();
+    let (std, view) = library(st, &resolve(PackageSource::from_example("fn main() {}")));
     for (text, why) in UNSUPPORTED {
         let source = format!("{DECLS}\n{text}\n");
         let resolved = resolve(PackageSource::from_example(&source));
         let checked = check_with_locals(&resolved, 1);
         assert_eq!(checked.errors(), 0, "{text} type checks");
-        match chapter13_program_after(&resolved, &checked, &view, &std) {
+        match chapter13_program_after(st, &resolved, &checked, &view, &std) {
             Ok(_) => panic!("{text}: elaborated"),
             Err(s) => assert!(s.why.contains(why), "{text}: {}", s.why),
         }

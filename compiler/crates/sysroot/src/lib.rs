@@ -23,6 +23,7 @@
 //! tests and the `proverb` they run share one library.
 
 use proverb_core::chapter13 as c;
+use proverb_store::terms::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -42,15 +43,52 @@ pub const WIDTHS: [u32; 1] = [64];
 const MAGIC: &[u8; 8] = b"prvbstd1";
 
 /// The checked standard library for one pointer width.
-#[derive(Serialize, Deserialize)]
 pub struct Library {
+    /// The store of the library's terms, over the prelude's, sealed: a
+    /// build's store is a layer over it ([`Library::new_store`]).
+    pub store: Arc<Store>,
     /// The library's Core program, checked, stored without its proofs.
     pub program: c::Program,
     /// Elaboration's view of the library's declarations.
     pub env: proverb_elab::from_typed::Env,
 }
 
+/// A library as it is written: its terms as trees, read and written in
+/// a store ([`c::terms::with_store`]).
+#[derive(Serialize)]
+struct Written<'a> {
+    program: &'a c::Program,
+    env: &'a proverb_elab::from_typed::Env,
+}
+
+#[derive(Deserialize)]
+struct Read {
+    program: c::Program,
+    env: proverb_elab::from_typed::Env,
+}
+
 impl Library {
+    /// A store for a build against the library: a layer over the
+    /// library's, in which the library's terms keep their ids.
+    pub fn new_store(&self) -> Store {
+        Store::over_sealed(self.store.clone())
+    }
+
+    /// The library's program and view written, their terms as trees.
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), rmp_serde::encode::Error> {
+        let mut st = self.new_store();
+        c::terms::with_store(&mut st, || {
+            // field names kept: the library skips empty fields when written
+            rmp_serde::encode::write_named(
+                out,
+                &Written {
+                    program: &self.program,
+                    env: &self.env,
+                },
+            )
+        })
+    }
+
     /// The names of the library's functions, whose bodies are checked
     /// already, and of its logical definitions, admitted without checking.
     pub fn checked_fns(&self) -> std::collections::HashSet<String> {
@@ -184,10 +222,15 @@ pub fn make(width: u32) -> Result<Library, String> {
     }
     // checked here, so stored without its proofs (only erasure reads a
     // library body again)
-    let program =
-        proverb_elab::from_source::std_library(&resolved, &checked, width)?.stored_library()?;
-    let env = proverb_elab::from_source::std_env(&resolved, &checked, width)?;
-    Ok(Library { program, env })
+    let mut st = c::new_store();
+    let program = proverb_elab::from_source::std_library(&mut st, &resolved, &checked, width)?
+        .stored_library(&mut st)?;
+    let env = proverb_elab::from_source::std_env(&mut st, &resolved, &checked, width)?;
+    Ok(Library {
+        store: Arc::new(st),
+        program,
+        env,
+    })
 }
 
 /// Make the library and store it under this compiler's stamp, replacing
@@ -206,8 +249,7 @@ fn store(path: &Path, library: &Library) -> std::io::Result<u64> {
     let mut bytes = Vec::with_capacity(1 << 24);
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&STAMP);
-    // field names kept: the library skips empty fields when written
-    rmp_serde::encode::write_named(&mut bytes, library).map_err(std::io::Error::other)?;
+    library.write(&mut bytes).map_err(std::io::Error::other)?;
     let part = path.with_extension(format!("part{}", std::process::id()));
     let mut f = File::create(&part)?;
     f.write_all(&bytes)?;
@@ -232,10 +274,45 @@ fn decode(bytes: &[u8]) -> Option<Library> {
             .spawn_scoped(s, || {
                 let mut de = rmp_serde::Deserializer::from_read_ref(bytes);
                 de.set_max_depth(usize::MAX);
-                Library::deserialize(&mut de).ok()
+                let mut st = c::new_store();
+                let read = c::terms::with_store(&mut st, || Read::deserialize(&mut de)).ok()?;
+                Some(Library {
+                    store: Arc::new(st),
+                    program: read.program,
+                    env: read.env,
+                })
             })
             .ok()?
             .join()
             .ok()?
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn round_trip(library: &Library) {
+        let mut bytes = Vec::new();
+        library.write(&mut bytes).unwrap();
+        let back = decode(&bytes).expect("the library reads back");
+        assert_eq!(back.program.fns.len(), library.program.fns.len());
+    }
+
+    /// A made library reads back from its stored bytes: otherwise every
+    /// build would make it again.
+    #[test]
+    fn a_stored_library_reads_back() {
+        let library = make(64).expect("the standard library is made");
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn_scoped(s, || {
+                    round_trip(&library);
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        });
+    }
 }

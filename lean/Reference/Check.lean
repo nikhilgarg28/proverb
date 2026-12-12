@@ -1444,11 +1444,24 @@ def indexParameters (w : World) (key name : String) : Array Ty := Id.run do
       | none => .unknown)
   return out
 
+/-- `P<..>(e, ..)`: a type of an item written with value indices. Those of
+`Deed` are logical code (`perm.deed`); a type that checking finds is not
+`Deed` keeps its indices unchecked. -/
+def valueIndexed (f : SFile) (names : Std.HashMap Nat RDef) (n : Nat) : Bool :=
+  f.kind n == "PathType" && (f.child n "ValueArgs").isSome &&
+    (match ((f.nodes n).filter (f.kind · == "PathSeg")).back? with
+      | some seg => match (f.child seg "Ident").bind (names[·]?) with
+        | some (.item _) => true
+        | _ => false
+      | none => false)
+
 /-- The propositions (`@( .. )`) written in a node, outermost ones only, in
-order, and the index terms of associated types (`A::Bound<{P}>`). -/
+order, the index terms of associated types (`A::Bound<{P}>`) and the types
+written with value indices. -/
 partial def propositionsIn (f : SFile) (names : Std.HashMap Nat RDef) (n : Nat) : Array Nat :=
   (f.nodes n).foldl (init := #[]) fun acc c =>
-    if f.kind c == "ProofType" || (indexTerms f names c).isSome then acc.push c
+    if f.kind c == "ProofType" || (indexTerms f names c).isSome || valueIndexed f names c then
+      acc.push c
     else acc ++ propositionsIn f names c
 
 /-- The propositions of a declaration outside its body, in order. -/
@@ -2019,6 +2032,49 @@ partial def proposition (n : Nat) : B Unit := do
       let exp := if params.size == terms.size then some params[i]! else none
       logical do let _ ← expr terms[i]! exp
     return
+  -- `Deed<C>(asset, stake)`: `asset` is logical code of type `Asset<C>`
+  -- and `stake` of type `C` (`perm.deed`)
+  if valueIndexed f cx.w.files[cx.fi]!.names n then
+    -- `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
+    -- parameter's type (`logic.prop.decl`)
+    let names := cx.w.files[cx.fi]!.names
+    let declaration := (((f.nodes n).filter (f.kind · == "PathSeg")).back?.bind
+      (f.child · "Ident")).bind (names[·]?)
+    if let some (.item key) := declaration then
+      if let some (pfi, decl) := cx.w.locate key then
+        let src := cx.w.files[pfi]!.src
+        if src.kind decl == "PropItem" then
+          let params : Array Ty := Id.run do
+            let some ps := src.child decl "Params" | return #[]
+            if (src.child decl "Generics").isSome then return #[]
+            let sc : TyScope := {file := pfi, generics := #[], selfTy := none}
+            let mut out := #[]
+            for p in (src.nodes ps).filter (src.kind · == "Param") do
+              let some ty := (src.nodes p).find? (isType <| src.kind ·) | return #[]
+              out := out.push (readTy cx.w sc ty)
+            return out
+          let terms := match f.child n "ValueArgs" with
+            | some args => f.nodes args
+            | none => #[]
+          for i in [:terms.size] do
+            let exp := if params.size == terms.size then some params[i]! else none
+            logical do let _ ← expr terms[i]! exp
+          return
+    match readTy cx.w (← scope) n, f.child n "ValueArgs" with
+    | .adt "Deed" [c], some args =>
+      let asset := match cx.w.adts.toList.find? (fun (key, _) =>
+          standardItem cx.w (.item key) "perm" "StructItem" "Asset") with
+        | some (key, _) => Ty.adt key [c]
+        | none => .unknown
+      for (term, ty) in (f.nodes args).zip #[asset, c] do
+        logical do let _ ← expr term (some ty)
+    | _, _ => pure ()
+    return
+  -- `@Name(e, ..)`: a declared `prop` applied to its arguments
+  if let some path := f.child n "PathType" then
+    if valueIndexed f cx.w.files[cx.fi]!.names path then
+      proposition path
+      return
   -- `@p`: a name of a value, a parameter or an index, that is the
   -- proposition; a declared `prop` is checked with proofs
   if let some path := f.child n "PathType" then

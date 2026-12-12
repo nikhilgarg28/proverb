@@ -941,17 +941,21 @@ private def charterTestWitness (model : LT) (fields : List LT) : Except String L
   let .lam _ body := LogicalWitness.charterInterface | throw "malformed Charter test family"
   pack (instantiateOne model body) fields
 
-def unitCharterWitness : Except String LT := do
+/-- The unit's implementation of `Charter`, field by field in
+`LogicalWitness.charterInterface`'s order. -/
+def unitCharterFields : List LT :=
   let equal value := proofApps "Eq" [1] [charterUnit, unitPiece, value]
   let reflexive := proofApps "Eq.refl" [1] [charterUnit, unitPiece]
   let unique value := proofApps "PUnit.rec" [0,1]
     [.lam charterUnit (equal (.bound 0)), reflexive, value]
   let overUnit := ProofKernel.Term.lam charterUnit
-  let fields := [overUnit (overUnit unitPiece), overUnit (equal (.bound 0)), unitPiece,
+  [overUnit (overUnit unitPiece), overUnit (equal (.bound 0)), unitPiece,
     overUnit (overUnit reflexive), overUnit (overUnit (overUnit reflexive)),
     overUnit (unique (.bound 0)), overUnit (overUnit (.lam (equal unitPiece) (unique (.bound 2)))),
     reflexive]
-  charterTestWitness charterUnit fields
+
+def unitCharterWitness : Except String LT :=
+  charterTestWitness charterUnit unitCharterFields
 
 private def deedBool : LT := .constant "Bool" []
 private def deedFalse : LT := .constant "Bool.false" []
@@ -978,14 +982,19 @@ private def boolLaw (sides : List LT → LT × LT) (values : List LT) (arity : N
     .lam deedBool (proofApps "Bool.rec" [0] [motive,branch deedFalse,branch deedTrue,.bound 0])
 termination_by arity
 
-def boolCharterWitness : Except String LT :=
+/-- `bool`'s implementation of `Charter`, field by field in
+`LogicalWitness.charterInterface`'s order. -/
+def boolCharterFields : List LT :=
   let comm (xs : List LT) := (boolJoin xs[0]! xs[1]!, boolJoin xs[1]! xs[0]!)
   let assoc (xs : List LT) := (boolJoin (boolJoin xs[0]! xs[1]!) xs[2]!, boolJoin xs[0]! (boolJoin xs[1]! xs[2]!))
   let unit (xs : List LT) := (boolJoin xs[0]! deedFalse, xs[0]!)
   let joined := boolJoin (.bound 1) (.bound 0)
-  charterTestWitness deedBool [boolJoinOp, .lam deedBool (boolEqual (.bound 0) (.bound 0)), deedFalse,
+  [boolJoinOp, .lam deedBool (boolEqual (.bound 0) (.bound 0)), deedFalse,
     boolLaw comm [] 2, boolLaw assoc [] 3, boolLaw unit [] 1,
     .lam deedBool (.lam deedBool (.lam (boolEqual joined joined) (boolRefl (.bound 2)))), boolRefl deedFalse]
+
+def boolCharterWitness : Except String LT :=
+  charterTestWitness deedBool boolCharterFields
 
 -- Transport True.intro along the proposed false = true equation, using a
 -- motive whose instance at true is False.

@@ -332,13 +332,14 @@ fn mode(m: proverb_erase::Mode) -> &'static str {
 /// Each generic instance is specialized or an adapter to its function's
 /// shared body as `policy` says.
 pub fn canonical(
+    st: &mut proverb_store::terms::Store,
     program: &proverb_core::chapter13::Program,
     policy: Specialization,
 ) -> Result<J, String> {
     use proverb_erase::chapter13::{Checked13, erase_with};
     let located = |e: proverb_erase::Error| format!("{e} at {:?}", e.path);
-    let checked = Checked13::new(program).map_err(located)?;
-    let ir = erase_with(&checked, policy, 1).map_err(located)?;
+    let checked = Checked13::new(st, program).map_err(located)?;
+    let ir = erase_with(&checked, proverb_target::Target::LITTLE_64, policy, 1).map_err(located)?;
     Canon { p: &ir }.program()
 }
 
@@ -398,9 +399,11 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
         let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     };
-    let prelude: Program = match read(&corpus.join("prelude.json"))
-        .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
-    {
+    let mut st = proverb_core::chapter13::new_store();
+    let prelude: Program = match read(&corpus.join("prelude.json")).and_then(|v| {
+        proverb_core::chapter13::terms::with_store(&mut st, || serde_json::from_value(v))
+            .map_err(|e| e.to_string())
+    }) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {e}");
@@ -413,11 +416,14 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
         if !path.to_string_lossy().ends_with(".accept.json") {
             continue;
         }
-        match read(&path)
-            .and_then(|v| serde_json::from_value::<Fixture>(v).map_err(|e| e.to_string()))
-        {
+        match read(&path).and_then(|v| {
+            proverb_core::chapter13::terms::with_store(&mut st, || {
+                serde_json::from_value::<Fixture>(v)
+            })
+            .map_err(|e| e.to_string())
+        }) {
             Ok(f) => {
-                programs.insert(f.name.clone(), f.whole(&prelude));
+                programs.insert(f.name.clone(), f.whole(&mut st, &prelude));
             }
             Err(e) => {
                 eprintln!("error: {e}");
@@ -456,7 +462,7 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
                 }
                 (j, _) => Ok(j),
             };
-            let got = canonical(program, policy);
+            let got = canonical(&mut st, program, policy);
             let agree = match (&want, &got) {
                 (Ok(w), Ok(g)) => *w == g,
                 (Err(w), Err(g)) => w == g,

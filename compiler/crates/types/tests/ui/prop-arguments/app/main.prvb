@@ -1,0 +1,12 @@
+use std::lifetime::Lifetime;
+
+// a declared proposition's arguments are logical code of its parameter types
+pub prop Dead(k: Lifetime);
+
+fn ended<k: Lifetime>(h: @Dead(k)) -> u32 {
+    0
+}
+
+fn numbered(h: @Dead(0)) -> u32 {
+    0
+}

@@ -26,6 +26,8 @@ impl Layout {
 }
 /// Internal layout matches the current C representation for explicit runtime
 /// bindings. Only qualified extern types make a public C-layout promise.
+/// Pointers, function addresses and a slice's length are as wide as the
+/// program's target's pointers (`Program::pointer_bits`).
 pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
     fn tuple(
         ts: impl Iterator<Item = TypeId>,
@@ -49,6 +51,7 @@ pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
         if out[t.0].is_some() {
             return Ok(());
         }
+        let word = p.pointer_bits() / 8;
         let l = match p.types[t.0] {
             Type::U32 => Layout::scalar(4),
             Type::Integer { bits, .. } => Layout::scalar(bits / 8),
@@ -59,7 +62,7 @@ pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
                 size: 0,
                 ..Layout::scalar(1)
             },
-            Type::Pointer(_) | Type::FnPtr(..) => Layout::scalar(8),
+            Type::Pointer(_) | Type::FnPtr(..) => Layout::scalar(word),
             Type::Array(t, n) => {
                 get(t, p, out)?;
                 let element = out[t.0].as_ref().unwrap();
@@ -75,10 +78,11 @@ pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
                     variants: vec![],
                 }
             }
+            // a pointer, then a `usize` length
             Type::Slice(_) => Layout {
-                size: 16,
-                align: 8,
-                fields: vec![0, 8],
+                size: 2 * word,
+                align: word,
+                fields: vec![0, word],
                 variants: vec![],
             },
             Type::Struct(s) => tuple(p.structs[s].fields.iter().map(|f| f.ty), p, out)?,
@@ -170,5 +174,24 @@ mod tests {
         }
         assert_eq!((l[4].size, l[4].align), (4, 4));
         assert_eq!(l[4].fields, [0, 0, 0, 4]);
+    }
+
+    #[test]
+    fn pointers_and_slices_take_the_targets_pointer_width() {
+        use proverb_target::{Endian, PointerWidth, Target};
+        for (width, word) in [(PointerWidth::W32, 4), (PointerWidth::W64, 8)] {
+            let p = Program {
+                target: Some(Target {
+                    pointer_width: width,
+                    endian: Endian::Little,
+                }),
+                types: vec![Type::U32, Type::Pointer(TypeId(0)), Type::Slice(TypeId(0))],
+                ..Program::default()
+            };
+            let l = layouts(&p).unwrap();
+            assert_eq!((l[1].size, l[1].align), (word, word));
+            assert_eq!((l[2].size, l[2].align), (2 * word, word));
+            assert_eq!(l[2].fields, [0, word]);
+        }
     }
 }

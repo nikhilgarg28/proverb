@@ -383,6 +383,19 @@ impl CallImpl {
     }
 }
 
+/// The trait and member an operator calls on a type that compares through
+/// its own implementation (`ops.trait.compare`): `==` and `!=` call `eq`
+/// (`!=` negating it), `<`, `<=`, `>`, `>=` call `lt`, `le`, `gt`, `ge`.
+fn comparison_member(op: &str) -> (&'static str, &'static str) {
+    match op {
+        "<" => ("PartialOrd", "lt"),
+        "<=" => ("PartialOrd", "le"),
+        ">" => ("PartialOrd", "gt"),
+        ">=" => ("PartialOrd", "ge"),
+        _ => ("PartialEq", "eq"),
+    }
+}
+
 /// Whether every implementation named is one of `count`.
 fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<Item = ImplId>) {
     for id in selected {
@@ -986,12 +999,25 @@ pub(crate) type Names<'n> = &'n dyn Fn(u32) -> Option<Def>;
 /// (`A::Bound<{P}>`).
 fn propositions_in<'t>(n: Node<'t>, names: Names<'_>, out: &mut Vec<Node<'t>>) {
     for c in n.children().filter(|c| !c.is_token()) {
-        if c.kind() == K::ProofType || index_terms(c, names).is_some() {
+        if c.kind() == K::ProofType || index_terms(c, names).is_some() || value_indexed(c, names) {
             out.push(c);
         } else {
             propositions_in(c, names, out);
         }
     }
+}
+
+/// `P<..>(e, ..)`: a type of an item written with value indices. Those of
+/// `Deed` are logical code (`perm.deed`); a type that checking finds is
+/// not `Deed` keeps its indices unchecked here.
+fn value_indexed(n: Node<'_>, names: Names<'_>) -> bool {
+    n.kind() == K::PathType
+        && n.child(K::ValueArgs).is_some()
+        && n.children()
+            .filter(|c| c.kind() == K::PathSeg)
+            .last()
+            .and_then(|s| s.child(K::Ident))
+            .is_some_and(|name| matches!(names(name.index()), Some(Def::Item(_))))
 }
 
 /// `T::Name<{e}, p, ..>`: the terms that index an associated type with
@@ -2067,6 +2093,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.index_terms(n, &terms);
             return;
         }
+        if value_indexed(n, &|tok| reader.def(file, tok)) {
+            self.deed_indices(n);
+            return;
+        }
+        // `@Name(e, ..)`: a declared `prop` applied to its arguments
+        if let Some(path) = n.child(K::PathType)
+            && value_indexed(path, &|tok| reader.def(file, tok))
+        {
+            self.deed_indices(path);
+            return;
+        }
         // `@true` and `@false` are `@(true)` and `@(false)`
         // (`syntax.type.proof`)
         let prop = self.mk(Kind::Prop);
@@ -2101,6 +2138,99 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.logical(|s| {
             s.check(p, Some(&exp));
         });
+    }
+
+    /// `Deed<C>(asset, stake)`: `asset` is logical code of type
+    /// `Asset<C>` and `stake` of type `C` (`perm.deed`).
+    fn deed_indices(&mut self, path: Node<'r>) {
+        // `@Dead(k)`: a declared proposition's arguments are logical code,
+        // each of its parameter's type (`logic.prop.decl`)
+        if let Some(prop) = last_segment(path)
+            .and_then(|name| self.cx.reader.def(self.file, name.index()))
+            .and_then(|d| match d {
+                Def::Item(id) if self.cx.reader.item(id).kind == ItemKind::Prop => Some(id),
+                _ => None,
+            })
+        {
+            self.prop_arguments(path, prop);
+            return;
+        }
+        // the type's own errors are reported where it is lowered
+        let mut scratch = Vec::new();
+        let ty = {
+            let mut lower = self.type_lowerer();
+            lower.diags = &mut scratch;
+            lower.ty(path)
+        };
+        let Kind::Std(Std::Deed, l) = self.kind(ty) else {
+            return;
+        };
+        let charter = self.tys.list(l)[0];
+        let world = &self.cx.reader.unrecorded().world;
+        let asset = world
+            .std_module("perm")
+            .and_then(|m| world.module(m).names.get("Asset"))
+            .and_then(|ids| ids.first().copied());
+        let asset = match asset {
+            Some(id) => {
+                let args = self.tys.mk_list(&[charter]);
+                self.mk(Kind::Adt(id, args))
+            }
+            None => self.unknown(),
+        };
+        let Some(args) = path.child(K::ValueArgs) else {
+            return;
+        };
+        let terms: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
+        for (term, ty) in terms.into_iter().zip([asset, charter]) {
+            let exp = Exp {
+                ty,
+                why: self.why(
+                    path.span(),
+                    Reason::Said("the indices of a `Deed` are its asset and its stake"),
+                ),
+            };
+            self.logical(|s| s.check(term, Some(&exp)));
+        }
+    }
+
+    /// `@P(e, ..)` of a declared `prop P(p: A, ..)`: each `e` of its
+    /// parameter's type.
+    fn prop_arguments(&mut self, path: Node<'r>, prop: ItemId) {
+        let item = self.cx.reader.item(prop);
+        let file = item.file;
+        let decl = self.cx.reader.tree(file).node(item.node);
+        let params: Vec<(Span, Ty)> = match (
+            crate::items::prop_parameters(decl),
+            self.cx.sigs.props.get(&prop),
+        ) {
+            (Some(names), Some(tys)) => names
+                .iter()
+                .zip(tys)
+                .map(|(&(name, _), &ty)| (name.span(), ty))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let Some(args) = path.child(K::ValueArgs) else {
+            return;
+        };
+        let terms: Vec<Node<'r>> = args.children().filter(|c| !c.is_token()).collect();
+        for (i, &term) in terms.iter().enumerate() {
+            let exp = params
+                .get(i)
+                .filter(|_| params.len() == terms.len())
+                .map(|&(span, ty)| Exp {
+                    ty,
+                    why: Some(Why {
+                        file,
+                        span,
+                        reason: Reason::Param(
+                            &self.cx.reader.text(file)[span.start as usize..span.end as usize],
+                        ),
+                    }),
+                });
+            self.logical(|s| s.check(term, exp.as_ref()));
+        }
     }
 
     fn index_terms(&mut self, path: Node<'r>, terms: &[Node<'r>]) {
@@ -2911,9 +3041,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (node, group, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
+            // the member an operator calls on a type with its own
+            // implementation (`ops.trait.compare`)
+            let (interface, name) = comparison_member(op);
             if self.cx.locals
-                && !ordered
-                && let Some(member) = self.bounded_eq_member(ty)
+                && let Some(member) = self.bounded_comparison_member(ty, interface, name)
             {
                 comparison_calls.push((node, member, vec![self.final_type(ty)]));
                 continue;
@@ -2923,8 +3055,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if comparable {
                 retain_implementations(&mut implementations, selected);
                 if self.cx.locals
-                    && !ordered
-                    && let Some(member) = implementation.and_then(|id| self.nominal_eq_member(id))
+                    && let Some(member) = implementation
+                        .and_then(|id| self.nominal_comparison_member(id, interface, name))
                 {
                     let receiver = self.final_type(ty);
                     if comparison_receivers.insert(receiver) {
@@ -3263,14 +3395,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let fresh = self.fresh_args(imp.generics.len());
             let head = imp.application()?;
             let receiver = self.tys.subst(head.receiver, &fresh);
-            if !self.unify(receiver, goal.receiver) || head.arguments.len() != goal.arguments.len()
-            {
+            // a bound written with logical arguments (`T: Tagged<a>`) holds
+            // them in place; an implementation's head keeps them apart,
+            // outside selection, and they fix its index parameters
+            let (types, indices) = split_logical(sigs, goal);
+            if !self.unify(receiver, goal.receiver) || head.arguments.len() != types.len() {
                 return None;
             }
-            for (a, b) in head.arguments.iter().zip(&goal.arguments) {
+            for (a, b) in head.arguments.iter().zip(&types) {
                 let a = self.tys.subst(*a, &fresh);
                 if !self.unify(a, *b) {
                     return None;
+                }
+            }
+            if indices.len() == imp.interface_indices.len() {
+                for (a, b) in imp.interface_indices.iter().zip(&indices) {
+                    let a = self.tys.subst(*a, &fresh);
+                    self.unify(a, *b);
                 }
             }
             let args: Vec<Ty> = fresh.iter().map(|t| self.final_type(*t)).collect();
@@ -7781,7 +7922,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn nominal_eq_member(&self, implementation: ImplId) -> Option<FnId> {
+    fn nominal_comparison_member(
+        &self,
+        implementation: ImplId,
+        interface: &str,
+        name: &str,
+    ) -> Option<FnId> {
         let sigs = self.cx.sigs;
         let header = &sigs.impls[implementation.0 as usize];
         let Some((Def::Item(trait_id), _)) = header.interface else {
@@ -7792,7 +7938,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .reader
             .resolved()
             .world
-            .is_std_item(trait_id, "cmp", "PartialEq")
+            .is_std_item(trait_id, "cmp", interface)
             || !header.interface_args.as_ref().is_some_and(Vec::is_empty)
         {
             return None;
@@ -7804,20 +7950,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .copied()
             .find(|id| {
                 let f = &sigs.fns[id.0 as usize];
-                f.name == "eq" && f.generics.len() == 1
+                f.name == name && f.generics.len() == 1
             })
     }
 
-    fn bounded_eq_member(&mut self, ty: Ty) -> Option<FnId> {
+    fn bounded_comparison_member(&mut self, ty: Ty, interface: &str, name: &str) -> Option<FnId> {
         if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
             return None;
         }
         let world = self.cx.reader.std();
-        self.bound_methods(ty, "eq")
+        self.bound_methods(ty, name)
             .into_iter()
             .find(|(id, bound)| {
                 bound.arguments.is_empty()
-                    && world.is_std_item(bound.interface, "cmp", "PartialEq")
+                    && world.is_std_item(bound.interface, "cmp", interface)
                     && self.cx.sigs.fns[id.0 as usize].generics.len() == 1
             })
             .map(|(id, _)| id)
@@ -10537,4 +10683,28 @@ fn binder_name(level: u32, i: u32) -> String {
     } else {
         format!("{base}{level}")
     }
+}
+
+/// A bound's type arguments and, apart, its logical ones, when it holds
+/// an argument for every parameter of its trait (`T: Tagged<a>`); else its
+/// arguments are all type arguments.
+fn split_logical(sigs: &Sigs, b: &TraitApplication) -> (Vec<Ty>, Vec<Ty>) {
+    let generics = sigs
+        .traits
+        .get(&b.interface)
+        .map_or(&[][..], |tr| &tr.generics[..]);
+    if generics.len() != b.arguments.len()
+        || !generics.iter().any(|g| g.kind == GenericKind::Logical)
+    {
+        return (b.arguments.clone(), Vec::new());
+    }
+    let (mut types, mut indices) = (Vec::new(), Vec::new());
+    for (g, &a) in generics.iter().zip(&b.arguments) {
+        if g.kind == GenericKind::Logical {
+            indices.push(a);
+        } else {
+            types.push(a);
+        }
+    }
+    (types, indices)
 }
