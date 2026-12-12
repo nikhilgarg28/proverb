@@ -339,7 +339,19 @@ fn run(
         let mut body = || {
             let id = FnId(i as u32);
             if skipped(sigs.fns[i].file) {
-                return (check::FnResult::default(), None);
+                // what a `Some` result hides is part of what a caller sees
+                // of the function (`gen.some.result`), found from its body
+                if sigs.fns[i].opaques.is_empty() {
+                    return (check::FnResult::default(), None);
+                }
+                let hidden = check::check_fn(&cx, id).hidden;
+                return (
+                    check::FnResult {
+                        hidden,
+                        ..Default::default()
+                    },
+                    None,
+                );
             }
             let Some((cache, revisions)) = incremental else {
                 return (check::check_fn(&cx, id), None);

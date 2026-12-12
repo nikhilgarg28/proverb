@@ -565,3 +565,37 @@ fn checking_beside_the_prefix_is_checking_with_the_library() {
         assert_eq!(a.len(), b.len(), "{name}: lengths differ");
     });
 }
+
+/// A standard function whose result is a `Some` hides a type its body
+/// gives (`gen.some.result`); a caller sees it although the library's other
+/// bodies are left unchecked.
+#[test]
+fn a_standard_some_result_is_found_beside_the_checked_library() {
+    let mut std = proverb_resolve::standard();
+    let any = std
+        .files
+        .iter_mut()
+        .find(|(path, _)| path.ends_with("any.prvb"))
+        .expect("the library has a module for trait values");
+    any.1 += "\npub fn hidden_one() -> Some<|S: Copy| -> S> { 1u32 }\n";
+    let user = PackageSource::from_example("fn main() { let _x = std::any::hidden_one(); }");
+    let mut sources = vec![std];
+    sources.extend(user);
+    let resolved = resolve(sources);
+    let checked = beside_std(&resolved, 1, false);
+    let errors = checked.render(&resolved);
+    assert!(!errors.contains("error"), "{errors}");
+    let f = checked
+        .sigs
+        .fns
+        .iter()
+        .position(|f| f.name == "hidden_one")
+        .expect("the function is declared");
+    assert!(
+        checked
+            .sigs
+            .hidden
+            .contains_key(&proverb_types::items::FnId(f as u32)),
+        "no hidden type was found for the library's function"
+    );
+}
