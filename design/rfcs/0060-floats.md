@@ -248,10 +248,22 @@ The core primitives on a float format `F` (F5):
 | bits | `to_bits`, `from_bits` | every bit kept |
 
 None aborts or needs a proof: division by zero gives an infinity or NaN,
-as IEEE says. Everything else is library code over these:
-`abs`, `copysign`, `signum` and the classification tests over the bits;
-`min`, `max`, `clamp`, `total_cmp` over comparisons and bits; `recip`,
-`powi`, `to_degrees` over arithmetic.
+as IEEE says. Each is reached only through a std method or operator whose
+body is the primitive, as for integers.
+
+Everything else is std code with an ordinary checked body, and std offers
+Rust's full method list on each float type (owner, 2026-12-12): the
+constants (`MIN`, `MAX`, `MIN_POSITIVE`, `EPSILON`, `INFINITY`,
+`NEG_INFINITY`, `NAN`, `RADIX`, `MANTISSA_DIGITS`, `DIGITS`, `MIN_EXP`,
+`MAX_EXP`, `MIN_10_EXP`, `MAX_10_EXP`) and `consts` (`PI`, `E`, `LN_2`,
+...); `abs`, `copysign`, `signum`, `is_sign_positive`,
+`is_sign_negative` over the bits; `is_nan`, `is_infinite`, `is_finite`,
+`is_normal`, `is_subnormal`, `classify`; `min`, `max` (NaN-ignoring, as
+IEEE `minNum`), `minimum`, `maximum` (NaN-propagating), `clamp`,
+`total_cmp`; `recip`, `powi`, `to_degrees`, `to_radians`, `div_euclid`,
+`rem_euclid`, `fract`, written over the primitives; `next_up`, `next_down` over the bits; and
+the elementary functions (`sin`, `cos`, `tan`, `exp`, `exp2`, `ln`,
+`log2`, `log10`, `powf`, `cbrt`, `hypot`, ...) as F10 decides.
 
 The run-time rules (`ops.float.exact`, extended): no operation is carried
 out at a wider precision, no multiply and add are fused unless written as
