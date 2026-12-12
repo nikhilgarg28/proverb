@@ -1,0 +1,13 @@
+{
+  "question": "May a trait value's binder be bounded Copy, the opened type then used where Copy is required?",
+  "spec": [
+    "core.any.type",
+    "core.any.construct",
+    "core.any.kernel"
+  ],
+  "rfc": "0069",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::Ptr;\n\ntrait Show {\n    fn show(&self) -> u32;\n}\n\n#[derive(Copy)]\nstruct Num {\n    n: u32,\n}\n\nimpl Show for Num {\n    fn show(&self) -> u32 {\n        self.n\n    }\n}\n\nstruct Holder<T> {\n    t: Ptr<T>,\n}\n\nfn shown<T: Show + Copy>(_h: &Holder<T>) -> u32 {\n    1\n}\n\nfn copied(h: Holder<Num>) -> u32 {\n    let x: Any<|S: Show + Copy| -> Holder<S>> = Any(h);\n    match &x {\n        Any::<S>(b) => shown(&b),\n    }\n}\n"
+  }
+}

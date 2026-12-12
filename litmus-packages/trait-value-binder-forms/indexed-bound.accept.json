@@ -1,0 +1,14 @@
+{
+  "question": "May a trait value's bound take a logical argument, its hidden type then used at that argument?",
+  "spec": [
+    "core.any.type",
+    "core.any.construct",
+    "core.any.held",
+    "core.any.kernel"
+  ],
+  "rfc": "0069",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::lifetime::Lifetime;\nuse std::mem::Ptr;\n\ntrait Within<k: Lifetime> {\n    fn inside(&self) -> u32;\n}\n\nstruct Num {\n    n: u32,\n}\n\nimpl<k: Lifetime> Within<k> for Num {\n    fn inside(&self) -> u32 {\n        self.n\n    }\n}\n\nstruct Holder<T> {\n    t: Ptr<T>,\n}\n\nfn inside<k: Lifetime, T: Within<k>>(_h: &Holder<T>) -> u32 {\n    2\n}\n\nfn indexed<k: Lifetime>(h: Holder<Num>) -> u32 {\n    let x: Any<|S: Within<k>| -> Holder<S>> = Any(h);\n    match &x {\n        Any::<S>(b) => inside<k, S>(&b),\n    }\n}\n"
+  }
+}
