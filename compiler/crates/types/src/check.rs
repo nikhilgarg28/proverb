@@ -245,9 +245,14 @@ pub(crate) fn exit_tail(block: Node<'_>) -> Option<Node<'_>> {
     } else {
         last
     };
-    (e.kind() == K::WithPerms
-        && first_expr(e).is_some_and(|v| !matches!(v.kind(), K::CallExpr | K::MethodCall)))
-    .then_some(e)
+    is_entries_after_value(e).then_some(e)
+}
+
+/// Whether `e` is `v # (..)` after a `v` that is not a call: entries
+/// passed at an exit, not a call's own.
+pub(crate) fn is_entries_after_value(e: Node<'_>) -> bool {
+    e.kind() == K::WithPerms
+        && first_expr(e).is_some_and(|v| !matches!(v.kind(), K::CallExpr | K::MethodCall))
 }
 
 /// What a body's check found.
@@ -518,6 +523,9 @@ struct Fcx<'c, 'r> {
     /// the tails `v # (p)` of loops' `else` blocks about to be checked,
     /// with the loop's `gives` (`ops.loop.gives`)
     exit_tails: Vec<(u32, Option<Node<'r>>)>,
+    /// the results `v # (p)` that pass the function's own `gives`: its
+    /// body's tail and a `return`'s value (`fn.contract.return`)
+    return_tails: Vec<u32>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
@@ -719,6 +727,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         result.logical = result.body.take();
         return result;
     }
+    if let Some(t) = exit_tail(body) {
+        fcx.return_tails.push(t.index());
+    }
     fcx.body(body, f.ret, why);
     fcx.unused_locals(decl);
     fcx.finish()
@@ -752,6 +763,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             calls: Vec::new(),
             contract_call: false,
             exit_tails: Vec::new(),
+            return_tails: Vec::new(),
             call_input_indices: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
@@ -4995,6 +5007,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match first_expr(n) {
                     Some(v) => {
                         self.result = true;
+                        if is_entries_after_value(v) {
+                            self.return_tails.push(v.index());
+                        }
                         self.check(v, Some(&exp));
                     }
                     None => {
@@ -5021,6 +5036,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .help("pass the value itself, or name the place with `let`"),
                 );
                 self.error_ty()
+            }
+            K::WithPerms
+                if let Some(at) = self.return_tails.iter().position(|&t| t == n.index()) =>
+            {
+                // `v # (p)` returning `v`: the entries of the function's
+                // `gives` (`fn.contract.return`)
+                self.return_tails.swap_remove(at);
+                let t = match first_expr(n) {
+                    Some(e) => self.check(e, None),
+                    None => self.unknown(),
+                };
+                self.return_entries(n);
+                t
             }
             K::WithPerms
                 if let Some(at) = self.exit_tails.iter().position(|t| t.0 == n.index()) =>
@@ -5191,6 +5219,70 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `v # (p, ..)` or `v # {g: p}` returning `v`: one entry for each of
+    /// the function's `gives`, in order or by name (`fn.contract.return`).
+    /// A proof entry takes a proof, whose proposition is the kernel's to
+    /// check; a permission entry takes the value passed.
+    fn return_entries(&mut self, w: Node<'r>) {
+        let f = self.sig;
+        let declaration = self.cx.reader.node(f.file, f.node);
+        let declaration_text = self.cx.reader.text(f.file);
+        let entries: Vec<Node<'r>> =
+            crate::items::contract_entries(declaration, K::Gives).collect();
+        let arguments: Vec<Option<Node<'r>>> = if let Some(list) = w.child(K::Args) {
+            let arguments = exprs(list);
+            if arguments.len() != entries.len() {
+                let count = |n: usize| format!("{n} {}", if n == 1 { "entry" } else { "entries" });
+                self.report(
+                    Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!(
+                            "`{}` gives {}, and this result passes {}",
+                            f.name,
+                            count(entries.len()),
+                            arguments.len()
+                        ),
+                        list.span(),
+                        format!("expected {}", count(entries.len())),
+                    )
+                    .help("pass every entry of `gives` in declaration order"),
+                );
+            }
+            arguments.into_iter().map(Some).collect()
+        } else if let Some(list) = w.child(K::NamedPerms) {
+            let labels: Vec<Option<&str>> = entries
+                .iter()
+                .map(|e| e.child(K::Ident).map(|l| l.text(declaration_text)))
+                .collect();
+            match self.entry_labels(list, &labels, "function") {
+                Some(slots) => slots.into_iter().map(|s| s.and_then(first_expr)).collect(),
+                None => return,
+            }
+        } else {
+            Vec::new()
+        };
+        for (i, arg) in arguments.into_iter().enumerate() {
+            let Some(arg) = arg else { continue };
+            let proof = entries
+                .get(i)
+                .is_some_and(|e| e.child(K::ProofType).is_some());
+            if !proof {
+                let t = self.check(arg, None);
+                self.absorb(t);
+                continue;
+            }
+            let ty = self.mk(Kind::Proof);
+            let exp = Exp {
+                ty,
+                why: self.why(
+                    entries[i].span(),
+                    Reason::Said("the function gives a proof"),
+                ),
+            };
+            self.logical(|s| s.check(arg, Some(&exp)));
+        }
+    }
+
     /// `break # (p, ..)` or `break # {h: p}`, and the tail `v # (p)` of a
     /// loop's `else` block: the entries of the loop's `gives`, each a proof
     /// (`ops.loop.gives`). `exit` names what passes them.
@@ -5261,8 +5353,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .filter(|c| c.kind() == K::ContractItem)
             .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
             .collect();
+        self.entry_labels(list, &labels, "loop")
+    }
+
+    /// The entries of `# {h: p, ..}` in the order of `labels`, the names of
+    /// the `gives` of `owner` (a loop or a function); `None` when a name is
+    /// wrong, which is reported.
+    fn entry_labels(
+        &mut self,
+        list: Node<'r>,
+        labels: &[Option<&str>],
+        owner: &str,
+    ) -> Option<Vec<Option<Node<'r>>>> {
         use crate::items::ContractLabelError as E;
-        match crate::items::contract_labels(list, self.text, &labels) {
+        match crate::items::contract_labels(list, self.text, labels) {
             Ok(slots) => Some(slots),
             Err(err) => {
                 let d = match err {
@@ -5272,20 +5376,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         entry.span(),
                         "no name here",
                     )
-                    .help("write the name the loop's `gives` gives it: `h: p`"),
+                    .help(format!(
+                        "write the name the {owner}'s `gives` gives it: `h: p`"
+                    )),
                     E::Unknown(label) => {
                         let names: Vec<String> =
                             labels.iter().flatten().map(|l| format!("`{l}`")).collect();
                         Diagnostic::new(
                             codes::WRONG_COUNT,
-                            format!("this loop gives no entry named `{}`", label.text(self.text)),
+                            format!(
+                                "this {owner} gives no entry named `{}`",
+                                label.text(self.text)
+                            ),
                             label.span(),
-                            "not a name in the loop's `gives`",
+                            format!("not a name in the {owner}'s `gives`"),
                         )
                         .help(if names.is_empty() {
                             "name the entry in the `gives` block: `gives(h: @P)`".to_owned()
                         } else {
-                            format!("the loop's `gives` names {}", names.join(", "))
+                            format!("the {owner}'s `gives` names {}", names.join(", "))
                         })
                     }
                     E::Repeated(label) => Diagnostic::new(
@@ -6327,9 +6436,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.tys.kind(t) == Kind::Proof {
             // each argument is a term, its type as found: a number nothing
             // fixes is a `Nat` (`types.logical`)
+            // `_` is a proof, of a premise (`logic.hole`)
             let was = std::mem::replace(&mut self.logic, true);
             for a in args {
-                self.check(*a, None);
+                if a.kind() == K::Hole {
+                    let proof = self.mk(Kind::Proof);
+                    let exp = Exp {
+                        ty: proof,
+                        why: None,
+                    };
+                    self.check(*a, Some(&exp));
+                } else {
+                    self.check(*a, None);
+                }
             }
             self.logic = was;
             return t;

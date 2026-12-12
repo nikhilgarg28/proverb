@@ -13,6 +13,7 @@ conservative-extern/ordinary-callback.reject.prvb: P0200
 conservative-extern/ordinary-type.reject.prvb: P0221
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
+fn-contract/return-entries-count.reject.prvb: P0201
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 gen-assoc/abstract-in-generic.reject.prvb: P0200

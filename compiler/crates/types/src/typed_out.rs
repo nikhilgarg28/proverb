@@ -133,6 +133,9 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
     let mut e = Emit::new(resolved, sigs, body, &binders, f.file);
     e.equalities = &f.equalities;
     let path = e.path(fn_path(resolved, sigs, id));
+    if !f.logic || f.permission_step {
+        e.returning = Some(decl);
+    }
     let kind = e.fn_decl(decl, f)?;
     let kind = if f.logic && !f.permission_step {
         t::DeclKind::LogicFn(kind)
@@ -394,6 +397,11 @@ struct Emit<'a> {
     /// is emitted as the place, not read (`fn.accessor`).
     yields: HashSet<u32>,
     exit_entries: Vec<t::Entry>,
+    /// A run-time function's declaration, whose results `v # (p)` pass
+    /// its `gives` (`fn.contract.return`).
+    returning: Option<Node<'a>>,
+    /// The value of the `return` being emitted.
+    return_value: Option<u32>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
 }
@@ -500,6 +508,8 @@ impl<'a> Emit<'a> {
             exit_tail: None,
             yields: HashSet::default(),
             exit_entries: Vec::new(),
+            returning: None,
+            return_value: None,
             equalities: &[],
         }
     }
@@ -1614,6 +1624,18 @@ impl<'a> Emit<'a> {
                 k if is_expr(k) && last => tail = Some(Box::new(self.value(*s)?)),
                 k if is_expr(k) => stmts.push(t::Stmt::Expr(self.expr(*s)?)),
                 K::RewriteStmt => stmts.push(self.rewrite_stmt(*s)?),
+                // a declaration in a block is a declaration of its own, with
+                // a tree of its own; it runs nothing here (`mod.names.block`)
+                K::FnItem
+                | K::StructItem
+                | K::EnumItem
+                | K::UnionItem
+                | K::TraitItem
+                | K::ImplItem
+                | K::TypeItem
+                | K::PropItem
+                | K::PermItem
+                | K::UseItem => {}
                 _ => return unsupported(*s, "this statement"),
             }
         }
@@ -2179,6 +2201,9 @@ impl<'a> Emit<'a> {
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if crate::check::is_entries_after_value(n) && self.returns(n) {
+            return self.giving(n);
+        }
         // `v # (p)` ending a loop's `else` block: `v`, and the loop's
         // entries (`ops.loop.gives`)
         if let Some((at, gives)) = self.exit_tail
@@ -2229,6 +2254,24 @@ impl<'a> Emit<'a> {
                 .children()
                 .find(|c| !c.is_token())
                 .is_some_and(|inner| self.place_expr(inner)),
+            _ => false,
+        }
+    }
+
+    /// Whether `n` is a place reached through a call of an accessor that
+    /// yields its result by `&mut` (`fn.accessor`), or a field or index
+    /// of one.
+    fn mutable_accessor_place(&self, n: Node<'_>) -> bool {
+        match n.kind() {
+            K::CallExpr | K::MethodCall => self
+                .body
+                .calls
+                .get(&n.index())
+                .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode == Mode::Mut),
+            K::FieldExpr | K::IndexExpr | K::ParenExpr => n
+                .children()
+                .find(|c| !c.is_token())
+                .is_some_and(|base| self.mutable_accessor_place(base)),
             _ => false,
         }
     }
@@ -2485,7 +2528,12 @@ impl<'a> Emit<'a> {
             K::ContinueExpr => t::ExprKind::Continue { label: None },
             K::ReturnExpr => {
                 let value = match n.children().find(|c| !c.is_token()) {
-                    Some(v) => Some(Box::new(self.value(v)?)),
+                    Some(v) => {
+                        let was = self.return_value.replace(v.index());
+                        let v = self.value(v);
+                        self.return_value = was;
+                        Some(Box::new(v?))
+                    }
                     None => None,
                 };
                 t::ExprKind::Return(value)
@@ -2779,6 +2827,68 @@ impl<'a> Emit<'a> {
             });
         }
         Ok(entries)
+    }
+
+    /// Whether `v # (..)` at `n` returns `v` from the function: the body's
+    /// tail or the value of a `return` (`fn.contract.return`).
+    fn returns(&self, n: Node<'a>) -> bool {
+        self.return_value == Some(n.index())
+            || self
+                .returning
+                .and_then(|d| d.child(K::Block))
+                .and_then(crate::check::exit_tail)
+                .is_some_and(|t| t.index() == n.index())
+    }
+
+    /// `v # (p, ..)` returning `v`: one entry for each of the function's
+    /// `gives`, a hole where none is written (`fn.contract.return`).
+    fn giving(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let decl = self.returning.expect("returns() holds");
+        let entries: Vec<Node<'a>> = crate::items::contract_entries(decl, K::Gives).collect();
+        let slots: Vec<Option<Node<'a>>> = if let Some(list) = n.child(K::Args) {
+            list.children()
+                .filter(|c| !c.is_token())
+                .map(Some)
+                .collect()
+        } else if let Some(list) = n.child(K::NamedPerms) {
+            let labels: Vec<Option<&str>> = entries
+                .iter()
+                .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
+                .collect();
+            match crate::items::contract_labels(list, self.text, &labels) {
+                Ok(slots) => slots
+                    .into_iter()
+                    .map(|s| s.and_then(|e| e.children().find(|c| !c.is_token())))
+                    .collect(),
+                Err(_) => return unsupported(n, "`#` entries with wrong labels"),
+            }
+        } else {
+            vec![]
+        };
+        let mut out = Vec::with_capacity(entries.len());
+        for (i, entry) in entries.iter().enumerate() {
+            out.push(match slots.get(i).copied().flatten() {
+                None => t::Entry::Hole,
+                Some(a) if a.kind() == K::Hole => t::Entry::Hole,
+                Some(a) if entry.child(K::ProofType).is_some() => {
+                    t::Entry::Given(Box::new(self.expr(a)?))
+                }
+                Some(a) => return unsupported(a, "a permission passed with `#` at a return"),
+            });
+        }
+        let Some(v) = n.children().find(|c| !c.is_token()) else {
+            return unsupported(n, "`#` with no value");
+        };
+        let value = self.value(v)?;
+        let ty = value.ty;
+        Ok(self.node_expr(
+            n,
+            ty,
+            t::ExprKind::Giving {
+                value: Box::new(value),
+                entries: out,
+            },
+        ))
     }
 
     /// A local `h` proving `prop`.
@@ -3734,7 +3844,7 @@ impl<'a> Emit<'a> {
         let (Some(place), Some(value)) = (sides.next(), sides.next()) else {
             return unsupported(n, "an assignment with a missing side");
         };
-        if !self.place_expr(place) {
+        if !self.place_expr(place) && !self.mutable_accessor_place(place) {
             return unsupported(
                 place,
                 "an assignment to something that is not a local or field",

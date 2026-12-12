@@ -3591,6 +3591,10 @@ struct Body<'a> {
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
+    /// The entries written for the function's `gives` at the return being
+    /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
+    /// in place of its hole.
+    giving: Option<Vec<t::Entry>>,
     /// The result's name in `gives` and the propositions, where they are
     /// about the result and the parameters alone (no `final` value): a
     /// join that carries the result to the return carries them too.
@@ -3752,6 +3756,7 @@ impl<'a> Body<'a> {
             gives: f.gives.len(),
             result_gives,
             result_temp: None,
+            giving: None,
             accessor: f.ret_mode != t::Mode::Val,
             holds: vec![],
             join_proofs: BTreeMap::new(),
@@ -3850,8 +3855,16 @@ impl<'a> Body<'a> {
             }
             (o, _) => o,
         };
+        // the proofs written are read before the drops
+        let given = match self.giving.take() {
+            Some(entries) => Some(self.entries(self.at, &entries)?),
+            None => None,
+        };
         self.drop_all()?;
-        let gives = self.give_holes();
+        let gives = match given {
+            Some(gives) => gives,
+            None => self.give_holes(),
+        };
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
     }
@@ -3934,6 +3947,41 @@ impl<'a> Body<'a> {
     /// copied into a temporary while they are held, then each released,
     /// innermost first (`elab.accessor-extent`): the read is the smallest
     /// statement that uses the place.
+    /// `p = v` where `p` is reached through an accessor call
+    /// (`fn.accessor`): the value is written to the place the accessor
+    /// yields, which is released after. Only a type with nothing to drop
+    /// in the yielded place, so far.
+    fn assign_through_accessor(
+        &mut self,
+        e: &t::Expr,
+        place: &t::Expr,
+        value: &t::Expr,
+        dest: Dest,
+    ) -> R<()> {
+        let ty = self.ty(place)?;
+        if !self.plain(&ty) {
+            return unsupported(
+                e.node,
+                "an assignment through an accessor's place, of a type with something to drop",
+            );
+        }
+        let depth = self.holds.len();
+        let p = self.place(place)?;
+        let o = self.operand(value)?;
+        if self.ended() {
+            return Ok(());
+        }
+        // the old value has nothing to drop: it is cleared, then written
+        self.push(Frame::Clear { p: p.clone() });
+        self.write_at(e.node, p, c::RVal::Use { o });
+        while self.holds.len() > depth {
+            let h = self.holds.pop().expect("a hold above the depth");
+            self.push(Frame::Release { x: h });
+        }
+        self.unit_into(dest);
+        Ok(())
+    }
+
     fn read_held(&mut self, e: &t::Expr, mode: t::UseMode, place: &t::Expr) -> R<c::Operand> {
         if mode == t::UseMode::Move {
             return unsupported(e.node, "a move out of the place an accessor yields");
@@ -4831,6 +4879,11 @@ impl<'a> Body<'a> {
             return unsupported(e.node, "a logical expression");
         }
         use t::ExprKind as K;
+        // `v # (p)` returning `v`: the entries go to the return
+        if let K::Giving { value, entries } = &e.kind {
+            self.giving = Some(entries.clone());
+            return self.expr_into(value, dest);
+        }
         // the place an accessor yields, where it is not chosen by a branch
         if matches!(dest, Dest::Yield)
             && !matches!(
@@ -5007,6 +5060,9 @@ impl<'a> Body<'a> {
                 pat,
                 guard,
             } => self.matches_(e, scrutinee, pat, guard.as_deref(), dest),
+            K::Assign { place, value } if self.holds_accessor(place) => {
+                self.assign_through_accessor(e, place, value, dest)
+            }
             K::Assign { place, value } => {
                 let p = self.place(place)?;
                 let initialized = match &p {
@@ -5424,6 +5480,11 @@ impl<'a> Body<'a> {
     fn operand(&mut self, e: &t::Expr) -> R<c::Operand> {
         use t::ExprKind as K;
         match &e.kind {
+            // `v # (p)` returning `v`: the entries go to the return
+            K::Giving { value, entries } => {
+                self.giving = Some(entries.clone());
+                self.operand(value)
+            }
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),

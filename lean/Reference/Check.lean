@@ -77,6 +77,9 @@ structure BSt where
   /-- the tails `v # (p)` of loops' `else` blocks about to be checked, with
   the loop's `gives` (`ops.loop.gives`) -/
   exitTails : List (Nat × Option Nat) := []
+  /-- the results `v # (p)` that pass the function's own `gives`: its
+  body's tail and a `return`'s value (`fn.contract.return`) -/
+  returnTails : List Nat := []
   /-- the expression about to be checked is the function's result: an
   accessor's may end in a borrow (`fn.accessor`) -/
   result : Bool := false
@@ -1578,6 +1581,14 @@ def chainParts (f : SFile) (n : Nat) : Array Nat × Array (String × Nat) := Id.
       open_ := false
   return (operands, links)
 
+/-- Whether `e` is `v # (..)` after a `v` that is not a call: entries passed
+at an exit, not a call's own. -/
+def entriesAfterValue (f : SFile) (e : Nat) : Bool :=
+  f.kind e == "WithPerms" &&
+    match (f.nodes e)[0]? with
+    | some v => !["CallExpr", "MethodCall"].contains (f.kind v)
+    | none => false
+
 /-- The tail `v # (p, ..)` or `v # {h: p}` of a loop's `else` block, which
 passes the loop's entries at its exit (`ops.loop.gives`): a `#` list after
 an expression that is not a call. A call's own entries stay its. -/
@@ -1586,9 +1597,7 @@ def exitTail (f : SFile) (block : Nat) : Option Nat := do
   let e ← if f.kind last == "ExprStmt" then
       if f.has last "Semi" then none else (f.nodes last)[0]?
     else some last
-  let v ← (f.nodes e)[0]?
-  if f.kind e == "WithPerms" && !["CallExpr", "MethodCall"].contains (f.kind v) then some e
-  else none
+  if entriesAfterValue f e then some e else none
 
 /-- The open names `t` mentions (`gen.any.closed`), each once, in the order
 met: a type parameter or `Self` of a trait not bounded `Closed` (`true`),
@@ -1832,7 +1841,10 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "ReturnExpr" =>
     let ret := (← read).sig.ret
     match parts[0]? with
-    | some p => let _ ← exprR p (some ret) true
+    | some p =>
+      if entriesAfterValue f p then
+        modify fun st => { st with returnTails := p :: st.returnTails }
+      let _ ← exprR p (some ret) true
     | none => expect n unit (some ret)
     return .never
   | "BinExpr" => binary n exp
@@ -2027,6 +2039,12 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "TakeExpr" => return .unknown
   -- `e # (p, q)`: the call, with what the logic passes it
   | "WithPerms" =>
+    -- `v # (p)` returning `v`: the function's `gives` (`fn.contract.return`)
+    if (← get).returnTails.contains n then
+      modify fun s => { s with returnTails := s.returnTails.filter (· != n) }
+      let t ← expr parts[0]! exp
+      returnEntries n
+      return t
     -- `v # (p)` ending a loop's `else` block (`ops.loop.gives`)
     if let some (_, gives) := (← get).exitTails.find? (·.1 == n) then
       modify fun s => { s with exitTails := s.exitTails.filter (·.1 != n) }
@@ -2437,6 +2455,40 @@ partial def exitEntries (w : Nat) (gives : Option Nat) : B Unit := do
         pure (slots.filterMap id |>.filterMap (fun e => (f.nodes e)[0]?))
       | none => pure #[]
   for a in args do logical do let _ ← expr a (some .proof)
+
+/-- `v # (p, ..)` or `v # {g: p}` returning `v`: one entry for each of the
+function's `gives`, in order or by name (`fn.contract.return`). A proof
+entry takes a proof; a permission entry takes the value passed. -/
+partial def returnEntries (w : Nat) : B Unit := do
+  let f ← file
+  let s := (← read).sig
+  let df := (← read).w.files[s.file]!.src
+  let entries := match df.child s.node "Gives" with
+    | some g => (df.nodes g).filter (df.kind · == "ContractItem")
+    | none => #[]
+  let slots : Array (Option Nat) ← match f.child w "Args" with
+    | some list =>
+      let args := f.nodes list
+      if args.size != entries.size then report "P0201" list
+      pure (args.map some)
+    | none => match f.child w "NamedPerms" with
+      | some l => do
+        let labels := entries.map fun e => (df.child e "Ident").map df.text
+        let mut slots : Array (Option Nat) := labels.map fun _ => none
+        let mut ok := true
+        for e in (f.nodes l).filter (f.kind · == "PermEntry") do
+          let some lb := f.child e "Ident" | report "P0201" e; ok := false; break
+          let some i := labels.findIdx? (· == some (f.text lb)) | report "P0201" lb; ok := false; break
+          if slots[i]!.isSome then report "P0201" lb; ok := false; break
+          slots := slots.set! i ((f.nodes e)[0]?)
+        pure (if ok then slots else #[])
+      | none => pure #[]
+  for i in [:slots.size] do
+    let some a := slots[i]! | continue
+    if (entries[i]?.map (df.has · "ProofType")).getD false then
+      logical do let _ ← expr a (some .proof)
+    else
+      let _ ← expr a none
 
 /-- The entries of `# {h: p, ..}` by the names of a loop's `gives`, in the
 order of the `gives`; `none` when a name is wrong, which is reported at it. -/
@@ -3358,10 +3410,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let was := (← get).logic
     modify fun st => { st with logic := true }
     -- each argument is a term, its type as found: a number nothing fixes
-    -- is a `Nat` (`types.logical`)
+    -- is a `Nat` (`types.logical`); `_` is a proof, of a premise (`logic.hole`)
     if let some a := f.child n "Args" then
       for g in f.nodes a do
-        let _ ← expr g none
+        let _ ← expr g (if f.kind g == "Hole" then some .proof else none)
     modify fun st => { st with logic := was }
     expect n .proof exp
     return .proof
@@ -4550,6 +4602,8 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         let _ ← exprR b (some s.ret) true
         modify fun st => { st with logic := false }
       else
+        if let some t := exitTail f b then
+          modify fun st => { st with returnTails := [t] }
         let _ ← exprR b (some s.ret) true
     finishChecks w s sc
     if runtime.isSome then unusedLocals

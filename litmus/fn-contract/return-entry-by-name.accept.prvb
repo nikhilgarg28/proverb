@@ -1,0 +1,12 @@
+//~ question: Can a result pass a `gives` entry by its name?
+//~ spec: fn.contract.return
+
+fn f(n: u32) -> (r: u32)
+    needs(h: @(n > 0))
+    gives(g: @(r > 0))
+{
+    if n > 7 { return n # {g: h}; }
+    n # {g: h}
+}
+
+fn main() -> u32 { f(3) }
