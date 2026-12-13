@@ -212,12 +212,6 @@ fn checked_lending_builds_report_the_three_admitted_assumptions() {
                     .is_some_and(|why| !why.is_empty()),
                 "{entry}"
             );
-            let sig: Value =
-                serde_json::from_str(entry["signature_json"].as_str().unwrap()).unwrap();
-            if role == "begin_shared" {
-                assert_eq!(sig["scopeEnter"], "std::lifetime::end_shared");
-            }
-            assert_eq!(sig["scopeExit"], role == "end_shared");
         }
         assert_eq!(
             Command::new(w.0.join("program")).status().unwrap().code(),

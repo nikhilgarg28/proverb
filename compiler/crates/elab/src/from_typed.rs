@@ -176,6 +176,10 @@ pub struct Env {
     /// deeds and tuples (`perm.fungible.builtin`).
     #[serde(default)]
     pub fungible: Option<String>,
+    /// The trait that is the language item "scope", `std::lifetime::Scope`,
+    /// which a `using` block enters (`core.check.enter`).
+    #[serde(default)]
+    pub scope_trait: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
@@ -462,8 +466,6 @@ pub fn drop_sig() -> c::FnSig {
         result: "result".into(),
         gives: vec![],
         results: 0,
-        scope_enter: None,
-        scope_exit: false,
         c_abi: false,
         drop_def: false,
         erased: false,
@@ -623,6 +625,7 @@ impl Env {
             pow_fn: None,
             list_get: None,
             fungible: None,
+            scope_trait: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
@@ -763,8 +766,10 @@ impl Env {
                     env.perms.insert(path.to_string());
                 }
                 t::DeclKind::Trait(tr) => {
-                    if d.lang.as_deref() == Some("fungible") {
-                        env.fungible = Some(path.to_string());
+                    match d.lang.as_deref() {
+                        Some("fungible") => env.fungible = Some(path.to_string()),
+                        Some("scope") => env.scope_trait = Some(path.to_string()),
+                        _ => {}
                     }
                     traits.push((d, tr));
                     env.trait_assocs.insert(path.to_string(), tr.assocs.clone());
@@ -1648,13 +1653,6 @@ fn elaborate_with_reads(
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
-            if f.body.is_none() {
-                match name.as_str() {
-                    SHARED_BEGIN => sig.scope_enter = Some(SHARED_END.into()),
-                    SHARED_END => sig.scope_exit = true,
-                    _ => {}
-                }
-            }
             let mut strings = BTreeMap::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
@@ -1961,6 +1959,9 @@ fn elaborate_with_reads(
                     .filter(|a| a.copy)
                     .map(|a| a.name.clone())
                     .collect(),
+                // the typed tree does not carry an associated type's logical
+                // parameters yet
+                assoc_params: vec![],
                 members: vec![],
                 defaults: vec![],
             };
@@ -2045,6 +2046,7 @@ fn elaborate_with_reads(
                     .map(|t| tys.ty(st, d.node, *t))
                     .collect::<R<Vec<_>>>()?,
                 assoc_tys,
+                assoc_binders: vec![],
                 members: i
                     .members
                     .iter()
@@ -2349,6 +2351,7 @@ fn elaborate_program_over(
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
+        scope_trait: env.scope_trait.clone(),
         ..Default::default()
     };
     let mut origins = Vec::new();
@@ -2630,6 +2633,7 @@ fn fill_definitions(
         statics: p.statics.clone(),
         bound: p.bound.clone(),
         reserved: p.reserved.clone(),
+        scope_trait: p.scope_trait.clone(),
     }
     .linked_after(base);
     search.fns.clear();
@@ -3341,8 +3345,6 @@ fn intrinsic_sig(
         result: "result".into(),
         gives: vec![],
         results: 0,
-        scope_enter: None,
-        scope_exit: false,
         c_abi: false,
         drop_def: false,
         erased: false,
@@ -4447,8 +4449,6 @@ impl Types<'_> {
             result,
             gives,
             results: f.logical_results.len(),
-            scope_enter: None,
-            scope_exit: false,
             c_abi: f.attrs.c_abi,
             drop_def: false,
             erased: f.attrs.erased || f.attrs.erase,

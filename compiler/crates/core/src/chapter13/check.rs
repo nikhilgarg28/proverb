@@ -2631,11 +2631,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 binds,
                 apart,
             } => {
-                let Some(fs) = k.sig(self.st, &f.callee) else {
+                if k.sig(self.st, &f.callee).is_none() {
                     return Err(no_sig(&f.callee));
-                };
+                }
                 let mut unpinned;
-                let s = if fs.scope_exit {
+                let s = if k.scope_exit(self.st, &f.callee) {
                     // `RValOk.exitCall`: `f(&x, move q)` for the hold `x`
                     // whose pinned place is `q`.
                     let [
@@ -2678,7 +2678,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let (fs, inst, s2, ws, _) = self.passes(s, f, args, largs, apart)?;
                 need!(
-                    fs.scope_enter.is_none(),
+                    !self.k.scope_enter(self.st, &f.callee),
                     Rule::CheckEnter,
                     "a function implementing Scope::enter is called only by enter"
                 );
@@ -4408,7 +4408,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (fs, inst, s2, ws, used) = self.passes(&s, f, args, largs, apart)?;
                 need!(
-                    fs.scope_enter.is_none() && !fs.scope_exit,
+                    !self.k.scope_enter(self.st, &f.callee) && !self.k.scope_exit(self.st, &f.callee),
                     Rule::CheckEnter,
                     "a scope function is not called as an accessor"
                 );
@@ -4481,14 +4481,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.sig(self.st, &f.callee) else {
                     fail!(Rule::CheckEnter, "no such function")
                 };
-                let Some(exit) = &fs.scope_enter else {
-                    fail!(
-                        Rule::CheckEnter,
-                        "the function does not implement Scope::enter"
-                    )
-                };
                 need!(
-                    !fs.scope_exit && fs.results == 1,
+                    k.scope_enter(self.st, &f.callee),
+                    Rule::CheckEnter,
+                    "the function does not implement Scope::enter"
+                );
+                need!(
+                    fs.results == 1,
                     Rule::CheckEnter,
                     "enter returns one logical key"
                 );
@@ -4576,9 +4575,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the pinned place is the result or one of its fields"
                     ),
                 }
-                let mut target = f.clone();
-                target.callee = super::Callee::Fn { g: exit.clone() };
-                target.indices.push(var(self.st, key));
+                let key_tm = var(self.st, key);
+                let Some(target) = k.exit_of(f, key_tm) else {
+                    fail!(Rule::CheckEnterPinned, "the implementation names no exit")
+                };
                 for h in &mut s1.holds {
                     if h.name == *x {
                         h.entered = true;
@@ -4948,10 +4948,27 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters.
         {
+            // an associated type with logical parameters is a function of
+            // them
             let assocs = t
                 .assocs
                 .iter()
-                .map(|n| under.model_image(st, lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
+                .map(|n| {
+                    let u = lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never);
+                    let as_: Vec<Tm> = super::kernel::assoc_index_tys(t, n, &i.ty)
+                        .iter()
+                        .map(|a| under.image(st, a))
+                        .collect();
+                    let bs = lookup(&i.assoc_binders, n.as_str()).cloned().unwrap_or_default();
+                    let sigma: Vec<(String, Tm)> = bs
+                        .iter()
+                        .enumerate()
+                        .map(|(j, b)| (b.clone(), mk::bound(st, (bs.len() - 1 - j) as u32)))
+                        .collect();
+                    let u = u.subst(st, &[], &sigma);
+                    let m = under.model_image(st, &u);
+                    as_.iter().rev().fold(m, |body, d| mk::lam(st, *d, body))
+                })
                 .collect();
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let me = under.model_image(st, &i.ty);
@@ -7044,6 +7061,7 @@ impl Snapshot {
             impls,
             erased_fns,
             bound,
+            scope_trait,
         ) || p.statics.len() != self.environment.statics.len()
         {
             return None;
