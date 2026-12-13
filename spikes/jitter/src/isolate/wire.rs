@@ -12,7 +12,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Init {
-    pub names: Vec<String>,
     pub roots: Vec<String>,
     pub timed: bool,
     pub memory_bytes: u64,
@@ -25,6 +24,8 @@ pub(super) struct Call {
 }
 #[derive(Serialize, Deserialize)]
 pub(super) enum Event {
+    /// One batch of unresolved ORC names. Reply in the same order.
+    Declared(Vec<String>),
     Need(String),
     Ready,
     Done {

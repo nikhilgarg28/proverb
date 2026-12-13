@@ -98,6 +98,9 @@ impl Program {
             digest: digest.finalize().into(),
         })
     }
+    fn contains(&self, name: &str) -> bool {
+        self.functions.contains_key(name)
+    }
     pub fn get(&self, name: &str) -> Result<Function> {
         self.functions
             .get(name)

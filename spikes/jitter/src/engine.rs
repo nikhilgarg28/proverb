@@ -199,7 +199,10 @@ impl Client {
         }
     }
     pub async fn request(&self, f: Function, p: Priority) -> Result<Bytes> {
-        let trace = self.timings.as_ref().map(|log| log.start(&f, p.into()));
+        let trace = self
+            .timings
+            .as_ref()
+            .map(|log| log.start(f.name(), p.into()));
         let result = self.request_inner(f, p, trace.clone()).await;
         if let Some(probe) = trace {
             if result.is_ok() {

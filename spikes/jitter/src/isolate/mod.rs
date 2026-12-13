@@ -131,7 +131,6 @@ impl Pool {
             program.get(name)?;
         }
         let init = Init {
-            names: program.functions().map(|f| f.name().into()).collect(),
             roots: roots.to_vec(),
             timed: self.client.timings.is_some(),
             memory_bytes: limits.memory_bytes,
@@ -191,6 +190,10 @@ impl Pool {
                 .await
                 .context("worker stopped before returning a result")?
             {
+                Event::Declared(names) => {
+                    let found: Vec<_> = names.iter().map(|n| program.contains(n)).collect();
+                    wire::write(socket, &found).await?;
+                }
                 Event::Need(name) => {
                     let f = program.get(&name)?;
                     let result = match op {
