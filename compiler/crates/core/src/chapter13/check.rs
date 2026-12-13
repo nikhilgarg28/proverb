@@ -4149,14 +4149,23 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &fs.ret else {
                     fail!(Rule::CheckEnter, "enter yields places")
                 };
+                // the logical results first (the key), which the result's
+                // type may name (`core.check.call`)
+                let ys = [key.clone(), pin.clone()];
+                let n = fs.results.min(ys.len());
+                let (mut s0, inst1) = self.gives(
+                    s.clone(),
+                    inst0.bind(this, *t),
+                    &ys[..n],
+                    &fs.gives[..fs.results.min(fs.gives.len())],
+                )?;
                 need!(
-                    !s.has_name(v),
+                    !s0.has_name(v),
                     Rule::CheckEnter,
                     "the name {v} is not fresh"
                 );
-                let r = k.subst_ty(self.st, &inst0, r);
-                let inst = inst0.bind(this, *t).bind(&fs.result, var(self.st, v));
-                let mut s0 = s.clone();
+                let r = k.subst_ty(self.st, &inst1, r);
+                let inst = inst1.bind(&fs.result, var(self.st, v));
                 s0.locals.push((
                     v.clone(),
                     Local {
@@ -4166,7 +4175,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     },
                 ));
                 s0.logic.push((v.clone(), k.snap(self.st, &r)));
-                let (mut s1, _) = self.gives(s0, inst, &[key.clone(), pin.clone()], &fs.gives)?;
+                let (mut s1, _) = self.gives(
+                    s0,
+                    inst,
+                    &ys[n..],
+                    &fs.gives[fs.results.min(fs.gives.len())..],
+                )?;
                 need!(
                     lookup(&s1.perms, pin.as_str()).is_some(),
                     Rule::CheckEnter,
