@@ -1633,7 +1633,22 @@ def splitSig : Sig :=
 def splitBody (j : String) : S :=
   .retPlaces [.field (loc "t") "0", .field (loc "t") j] []
 
+/-- `struct Same { a: bool, b: bool, c: bool, same: @(a = b) }`: a field
+relating two others. -/
+def sameDecl : StructDecl :=
+  { name := "Same", fields := [("a", .bool), ("b", .bool), ("c", .bool),
+      ("same", .logical (.ty (eq boolTy (v "a") (v "b"))))] }
+
+/-- `fn part(t: &mut Same) -> &mut bool` (or `&bool`), yielding `t.<f>`. -/
+def fieldPartSig (ex : Bool) : Sig :=
+  { params := [("t", .mut, .named "Same" [] [])], ret := .places [(ex, .bool)] }
+def fieldPartBody (f : String) : S := .retPlaces [.field (loc "t") f] []
+
 def tupleCases : List Case := [
+  ⟨"an accessor yields by &mut a field another field depends on", fieldPartSig true, fieldPartBody "a",
+    "core.check.accessor-def"⟩,
+  ⟨"an accessor yields by & a field another field depends on", fieldPartSig false, fieldPartBody "a", "ok"⟩,
+  ⟨"an accessor yields by &mut a field no other field depends on", fieldPartSig true, fieldPartBody "c", "ok"⟩,
   ⟨"an accessor yields two apart places of a tuple", splitSig, splitBody "1", "ok"⟩,
   ⟨"an accessor yields one exclusive place twice", splitSig, splitBody "0",
     "core.check.accessor-def"⟩,
@@ -1731,7 +1746,7 @@ def takesTrueSig : Sig :=
 `check`, the record `Box` and a linear permission type `Token`. -/
 def withDecls (base : Program) : Program :=
   { base with
-    structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true }]
+    structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true }, sameDecl]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
     fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
       ("takes_true", takesTrueSig)]
