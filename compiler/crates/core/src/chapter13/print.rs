@@ -1042,8 +1042,6 @@ fn flags(s: &FnSig) -> String {
     for (on, attr) in [
         (s.erased, "#[erased]".to_string()),
         (intrinsic.is_some(), intrinsic.unwrap_or_default()),
-        (s.scope_enter, "#[scope_enter]".into()),
-        (s.scope_exit, "#[scope_exit]".into()),
         (s.c_abi, "#[c_abi]".into()),
         (s.drop_def, "#[drop_def]".into()),
     ] {

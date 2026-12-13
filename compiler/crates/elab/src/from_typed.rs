@@ -363,8 +363,6 @@ pub fn drop_sig() -> c::FnSig {
         result: "result".into(),
         gives: vec![],
         results: 0,
-        scope_enter: false,
-        scope_exit: false,
         c_abi: false,
         drop_def: false,
         erased: false,
@@ -1372,6 +1370,9 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     })
                     .collect::<R<_>>()?,
                 assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
+                // the typed tree does not carry an associated type's logical
+                // parameters yet
+                assoc_params: vec![],
                 members: vec![],
                 defaults: vec![],
             };
@@ -1459,6 +1460,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     .map(|t| tys.ty(st, d.node, *t))
                     .collect::<R<Vec<_>>>()?,
                 assoc_tys,
+                assoc_binders: vec![],
                 members: i
                     .members
                     .iter()
@@ -2524,8 +2526,6 @@ fn intrinsic_sig(
         result: "result".into(),
         gives: vec![],
         results: 0,
-        scope_enter: false,
-        scope_exit: false,
         c_abi: false,
         drop_def: false,
         erased: false,
@@ -3109,8 +3109,6 @@ impl Types<'_> {
                 result: "result".into(),
                 gives,
                 results: 0,
-                scope_enter: false,
-                scope_exit: false,
                 c_abi: false,
                 drop_def: false,
                 erased: true,
@@ -3293,8 +3291,6 @@ impl Types<'_> {
             result,
             gives,
             results: f.logical_results.len(),
-            scope_enter: false,
-            scope_exit: false,
             c_abi: f.attrs.c_abi,
             drop_def: false,
             erased: f.attrs.erased,
