@@ -3098,6 +3098,22 @@ def Program.boundOk (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.bound",
               detail := "the library's declaration is not the prelude's" }
 
+/-- The serialized held rows describe exactly the opaque premises.
+A row cannot change an ordinary term or permission at a call site. -/
+def heldRowsOk (sig : FnSig KTm KTy) : Bool :=
+  let opaqueEntries := sig.needs.filter fun n => n.ty matches .held _
+  sig.held.length == opaqueEntries.length &&
+    opaqueEntries.all fun n =>
+      n.perm && n.after.isNone && (sig.needs.filter (·.name == n.name)).length == 1 &&
+      match n.ty, sig.held.lookup n.name with
+      | .held (.var m), some T =>
+        let describes (a : String) := m == a || m == modelName a
+        match T with
+        | .param a => describes a
+        | .assoc I N (.param a :: _) _ => describes (assocName a I N)
+        | _ => false
+      | _, _ => false
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
@@ -3107,6 +3123,9 @@ def Program.check (P : Program) : Chk Unit := do
     if seen.contains name then
       throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function signature" }
     seen := seen.insert name
+  for (name, sig) in P.sigs ++ P.traits.flatMap (·.members) do
+    unless heldRowsOk sig do
+      throw { decl := name, rule := "core.syntax.functions", detail := "the held types do not match the opaque premises" }
   let mut bodies : Std.HashSet String := {}
   for (name, _) in P.bodies do
     if bodies.contains name then

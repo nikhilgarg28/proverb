@@ -99,3 +99,18 @@ fn filled_erased_step_replays_in_a_new_store_without_search() {
     let replay = read(&mut fresh, value).after(c::prelude());
     c::check::check_program(&mut fresh, &replay).unwrap();
 }
+
+#[test]
+fn a_held_row_cannot_reclassify_an_ordinary_premise() {
+    for ty in [
+        json!({"ty":{"type":{"const":{"levels":[],"name":"False"}}}}),
+        json!({"root":{"r":"abort"}}),
+    ] {
+        let mut p = cycle();
+        let sig = &mut p["fns"][0][1];
+        sig["needs"] = json!([{"name":"n", "ty":ty, "mode":"val","perm":ty.get("root").is_some(),"after":null}]);
+        sig["held"] =
+            json!([["n",{"logical":{"ty":{"ty":{"type":{"const":{"levels":[],"name":"True"}}}}}}]]);
+        rejected(p, "the held types do not match the opaque premises");
+    }
+}
