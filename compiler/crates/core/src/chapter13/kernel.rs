@@ -940,6 +940,7 @@ impl LibraryKernel {
 /// of the function being checked.
 pub struct Kernel<'p> {
     pub program: &'p Program,
+    functions: std::sync::Arc<crate::intern::FxMap<&'p str, &'p super::FnSig>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
@@ -1957,8 +1958,14 @@ impl<'p> Kernel<'p> {
         program: &'p Program,
         env: Result<CheckedLogicEnv, Unadmitted>,
     ) -> Kernel<'p> {
+        let mut functions = crate::intern::FxMap::default();
+        for (name, sig) in program.fns.iter().chain(&program.trusted) {
+            // Preserve first-match behavior during provisional search.
+            functions.entry(name.as_str()).or_insert(sig);
+        }
         Kernel {
             program,
+            functions: std::sync::Arc::new(functions),
             env: Rc::new(RefCell::new(env)),
             held: Rc::default(),
             tele: Rc::default(),
@@ -1989,11 +1996,33 @@ impl<'p> Kernel<'p> {
         .scope_context(st)
     }
 
+    /// Fork only after global checks. Construct the non-Send telescope
+    /// and scoped views on the worker that owns them.
+    pub(super) fn worker(&self) -> impl FnOnce() -> Self + Send + use<'p> {
+        let program = self.program;
+        let functions = self.functions.clone();
+        let logic = self
+            .env
+            .borrow()
+            .as_ref()
+            .expect("admission checked before dispatch")
+            .fork();
+        move || Kernel {
+            program,
+            functions,
+            env: Rc::new(RefCell::new(Ok(logic))),
+            held: Rc::default(),
+            tele: Rc::default(),
+            scope: vec![],
+        }
+    }
+
     /// This kernel under the type parameters `scope`: the same admitted
     /// environment, not admitted again.
     pub fn scoped(&self, scope: Vec<TyParam>) -> Kernel<'p> {
         Kernel {
             program: self.program,
+            functions: self.functions.clone(),
             env: Rc::clone(&self.env),
             held: Rc::clone(&self.held),
             tele: Rc::clone(&self.tele),
@@ -3674,10 +3703,7 @@ impl<'p> Kernel<'p> {
                 indices,
             } => return self.member_sig(st, r#trait, args, m, indices),
         };
-        if let Some(s) = lookup(&self.program.fns, g.as_str()) {
-            return Some(s.clone());
-        }
-        if let Some(s) = lookup(&self.program.trusted, g.as_str()) {
+        if let Some(&s) = self.functions.get(g.as_str()) {
             return Some(s.clone());
         }
         for r in &self.program.records {
