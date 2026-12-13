@@ -321,13 +321,44 @@ dependencies = [
  "anyhow",
  "async-trait",
  "blake3",
- "heed",
+ "jitter-store",
  "libc",
  "llvm-sys",
  "object",
  "rustix",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "jitter-spike"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "blake3",
+ "heed",
+ "jitter",
+ "libc",
+ "llvm-sys",
+ "object",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "jitter-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "blake3",
+ "heed",
  "tempfile",
  "tokio",
 ]

@@ -1,7 +1,17 @@
 //! Private local storage for versioned compiler records and native artifacts.
 mod kv;
 mod lmdb;
-use crate::{Bytes, Key, hash};
+pub type Bytes = std::sync::Arc<[u8]>;
+pub type Key = [u8; 32];
+pub fn hash(fields: &[&[u8]]) -> Key {
+    let mut h = blake3::Hasher::new();
+    for part in fields {
+        h.update(&(part.len() as u64).to_le_bytes());
+        h.update(part);
+    }
+    h.finalize().into()
+}
+
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
 pub use kv::{Batch, Kv};
