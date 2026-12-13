@@ -565,3 +565,33 @@ fn checking_beside_the_prefix_is_checking_with_the_library() {
         assert_eq!(a.len(), b.len(), "{name}: lengths differ");
     });
 }
+
+#[test]
+fn exporting_on_the_body_worker_matches_the_batch_walk() {
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(
+        "
+        struct Boxed { x: u32 }
+        trait Tr { fn f(a: u32) -> u32; }
+        logic fn succ(n: Nat) -> Nat { n + 1 }
+        logic fn law(n: Nat) -> @(succ(n) === unfold!(succ(n))) { _ }
+        fn double(n: u32) -> u32 { n + n }
+        fn main() -> u32 { double(21) }
+    ",
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+    let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
+    assert!(
+        expected.len() >= 6 && expected.iter().all(|(_, t)| t.is_ok()),
+        "{expected:?}"
+    );
+    for workers in [1, 4] {
+        let (checked, _) = proverb_types::check_for_export(types, &resolved, workers, target, None);
+        assert_eq!(checked.exported_functions(), 5);
+        let actual = proverb_types::typed_out::into_trees(&resolved, checked);
+        assert_eq!(actual, expected);
+    }
+}
