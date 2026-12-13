@@ -41,6 +41,16 @@ pub struct SourceFile {
     tree: proverb_syntax::Tree,
 }
 impl SourceFile {
+    pub fn trust_reason(&self, node: u32) -> Option<String> {
+        use proverb_syntax::Kind;
+        let note = self
+            .tree
+            .node(node)
+            .child(Kind::TrustedNote)?
+            .child(Kind::Str)?;
+        proverb_syntax::lex::string_value(note.text(&self.text))
+    }
+
     /// Where the node `node` of the file is.
     pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
         self.tree.node(node).span()
@@ -64,10 +74,8 @@ pub struct Chapter13 {
     /// library's, which checking extends with a layer of its own.
     pub store: std::sync::Arc<proverb_store::terms::Store>,
     /// The program after the toolchain's checked standard library (and
-    /// the prelude), whose functions `checked` names.
+    /// the prelude).
     pub program: proverb_core::chapter13::Program,
-    /// The functions whose bodies are checked already (`core.syntax.decls`).
-    pub checked: std::collections::HashSet<String>,
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
@@ -219,7 +227,12 @@ fn source_entry(
             decl.child(k).and_then(|c| {
                 if c.child(K::Elided).is_some() {
                     Some((c.span(), "executable main contracts cannot contain `..`"))
-                } else if k == K::Needs && c.children().any(|n| n.kind() == K::ContractItem) {
+                } else if !options.chapter13
+                    && k == K::Needs
+                    && c.children().any(|n| n.kind() == K::ContractItem)
+                {
+                    // EntrySource13 checks the resolved root identities, modes
+                    // and uniqueness. The legacy launcher supplies no roots.
                     Some((
                         c.span(),
                         "executable main must have no logical requirements",
@@ -737,6 +750,15 @@ pub fn load(
     refuse_incomplete(&incomplete, options, |file, d| {
         report_source(&resolved, file, d, options.json)
     })?;
+    if options.chapter13 {
+        let errors = proverb_types::typed_out::declaration_errors(&resolved, &checked);
+        if !errors.is_empty() {
+            for (file, d) in errors {
+                report_source(&resolved, file.0 as usize, &d, options.json);
+            }
+            return Err(Failure::reported());
+        }
+    }
     source_entry(&resolved, &checked, options)?;
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
@@ -763,22 +785,34 @@ pub fn load(
             })
             .collect();
         let width = options.target.pointer_width.bits();
-        let library = timings.measure("std-load", || crate::sysroot::load(width))?;
-        let library_fns = library.checked_fns();
-        let mut st = library.new_store();
+        // An override was resolved and type checked together with the
+        // user package. Elaborate those same trees, including their bodies.
+        // Only the built-in library has a reusable checked prefix.
+        let library = if options.standard.is_some() {
+            None
+        } else {
+            Some(timings.measure("std-load", || crate::sysroot::load(width))?)
+        };
+        let mut st = library
+            .as_ref()
+            .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store());
         let (program, origins) = timings
-            .measure("chapter13-frontend", || {
-                proverb_elab::from_source::chapter13_program_after(
+            .measure("chapter13-frontend", || match &library {
+                Some(library) => proverb_elab::from_source::chapter13_program_after(
                     &mut st,
                     &resolved,
                     &checked,
                     &library.env,
                     &library.program,
+                ),
+                None => proverb_elab::from_source::chapter13_program(
+                    &mut st, &resolved, &checked, width,
                 )
+                .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins)),
             })
             .map_err(|stop| {
-                if let Some((file, node, help)) = &stop.unproved
-                    && let Some(f) = resolved.world.files.get(*file as usize)
+                if let Some((source_error, node)) = &stop.diagnostic
+                    && let Some(f) = resolved.world.files.get(source_error.file as usize)
                 {
                     let file = &SourceFile {
                         path: f.path.clone(),
@@ -787,12 +821,12 @@ pub fn load(
                     };
                     let span = file.tree.node(node.0).span();
                     let d = Diagnostic::new(
-                        Code(312),
-                        proverb_elab::from_typed::Unproved::MESSAGE,
+                        Code(source_error.code),
+                        source_error.message,
                         span,
                         "here",
                     )
-                    .help(help.clone());
+                    .help(source_error.help.clone());
                     diagnostic(file, &d, options.json);
                     return Failure::reported();
                 }
@@ -812,12 +846,44 @@ pub fn load(
                     "Build without --chapter13.",
                 )
             })?;
+        // The language rejects unbounded instantiation even for an
+        // unreachable function or a profile using shared bodies.
+        if let Some(growth) = timings.measure("generic-growth", || {
+            proverb_core::generics::chapter13::growing_call(&program)
+        }) {
+            let message = format!(
+                "recursive calls can grow the type argument for `{}` without bound",
+                growth.parameter
+            );
+            let help = "Keep the type argument unchanged on the recursive path, or move the changing part into a value.";
+            if let Some(origin) = origins.iter().find(|o| o.name == growth.function) {
+                let node = origin.origins.node_at(&growth.path).unwrap_or(origin.decl);
+                let span = resolved.world.files[origin.file as usize]
+                    .parsed
+                    .tree
+                    .node(node.0)
+                    .span();
+                let d = Diagnostic::new(
+                    proverb_elab::codes::GROWING_RECURSION,
+                    message,
+                    span,
+                    "this call grows the type on a recursive path",
+                )
+                .help(help);
+                report_source(&resolved, origin.file as usize, &d, options.json);
+                return Err(Failure::reported());
+            }
+            return Err(Failure::new(
+                proverb_elab::codes::GROWING_RECURSION.0,
+                message,
+                help,
+            ));
+        }
         return Ok(Loaded {
             core: Core::Chapter13(Box::new(Chapter13 {
                 store: std::sync::Arc::new(st),
                 program,
-                checked: library_fns,
-                library_kernel: library.kernel.clone(),
+                library_kernel: library.and_then(|l| l.kernel.clone()),
                 origins,
                 main,
                 exports,

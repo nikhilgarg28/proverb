@@ -40,6 +40,7 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
     // one store: the bodies of both programs compare by their ids
     let st = &mut c::new_store();
     let library = std_library(st, &resolved, &checked, 64).expect("the covered library checks");
+    let kernel = c::kernel::LibraryKernel::admit(st, &library).unwrap();
     let view = std_env(st, &resolved, &checked, 64).expect("the covered library elaborates");
     let in_library: BTreeSet<&str> = library.fns.iter().map(|(n, _)| n.as_str()).collect();
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/tests/source-runs/");
@@ -66,12 +67,7 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
             .filter(|n| !in_library.contains(n.as_str()))
             .collect();
         let w = c::check::check_program_with(st, &whole, Some(&FactSearch));
-        let a = c::check::check_program_after(
-            st,
-            &after,
-            &|n| in_library.contains(n),
-            Some(&FactSearch),
-        );
+        let a = c::check::check_program_over(st, &after, Some(&FactSearch), &kernel);
         match (w, a) {
             (Ok(wf), Ok(af)) => assert_eq!(
                 own_bodies(st, &whole, &wf, &own),

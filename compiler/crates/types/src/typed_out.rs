@@ -24,7 +24,9 @@ use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
 use std::collections::{HashMap, HashSet};
 
+mod admission;
 mod logic;
+pub use admission::declaration_errors;
 
 /// A form this stage does not put in a tree yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4462,7 +4464,7 @@ impl<'a> Emit<'a> {
                 part.children().find(|c| is_pattern(c.kind())),
                 part.children()
                     .skip_while(|c| c.kind() != K::Eq)
-                    .find(|c| is_expr(c.kind())),
+                    .find(|c| c.kind() == K::RefExpr || is_expr(c.kind())),
             ) else {
                 return unsupported(part, "a `let` link with no pattern or value");
             };
@@ -4909,7 +4911,7 @@ fn emit_where(
     }
     let empty = Body::default();
     for (i, f) in sigs.fns.iter().enumerate() {
-        if !wanted(f.file) {
+        if f.restated_by.is_some() || !wanted(f.file) {
             continue;
         }
         let id = FnId(i as u32);

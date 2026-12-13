@@ -343,17 +343,11 @@ pub fn array_list(st: &mut Store, e: Tm, n: Tm, x: Tm) -> Tm {
     seq_list(st, e, r, x)
 }
 
-/// The width of `usize` that snapshots are stated at (`Kernel::usize`).
-pub const USIZE_WIDTH: u32 = 64;
-
-/// `usize`'s largest value.
-pub const USIZE_MAX: u128 = u64::MAX as u128;
-
 /// What a slice's snapshot proves of its list: its length fits `usize`
 /// (`core.check.len`), so that `len(&p)` has a `usize` content.
-pub fn slice_range(st: &mut Store, e: Tm) -> Tm {
+pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     let domain = list_ty(st, e);
-    let fits = c(st, &fits_name(USIZE_WIDTH, false), &[]);
+    let fits = c(st, &fits_name(width, false), &[]);
     let b0 = mk::bound(st, 0);
     let len = list_len(st, e, b0);
     let body = app(st, fits, len);
@@ -361,8 +355,8 @@ pub fn slice_range(st: &mut Store, e: Tm) -> Tm {
 }
 
 /// The snapshot type of a slice of elements of snapshot type `E`.
-pub fn slice_ty(st: &mut Store, e: Tm) -> Tm {
-    let r = slice_range(st, e);
+pub fn slice_ty(st: &mut Store, width: u32, e: Tm) -> Tm {
+    let r = slice_range(st, width, e);
     seq_ty(st, e, r)
 }
 
@@ -852,7 +846,7 @@ pub type Unadmitted = (String, String);
 /// The kernel environment of a program's inductive types and definitions,
 /// in order; an error names the first declaration not admitted.
 fn admit(st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
-    admit_after(st, program, &|_| false)
+    admit_after(st, program, 0)
 }
 
 /// The admitted environment of a program's own logical declarations, in
@@ -861,12 +855,11 @@ pub(crate) fn admitted(st: &mut Store, program: &Program) -> Result<CheckedLogic
     admit(st, program)
 }
 
-/// [`admit`], with the definitions `checked` names (a library checked
-/// when it was built) taken as checked.
+/// Admit all definitions after the checked prefix.
 fn admit_after(
     st: &mut Store,
     program: &Program,
-    checked: &dyn Fn(&str) -> bool,
+    prefix_len: usize,
 ) -> Result<CheckedLogicEnv, Unadmitted> {
     let mut env =
         CheckedLogicEnv::with_inductives_in(st, &program.inductives, vec![]).map_err(|e| {
@@ -877,8 +870,8 @@ fn admit_after(
         })?;
     env.reserve(program.reserved.iter());
     env.with_store(st, |env| {
-        for d in &program.definitions {
-            let admitted = if checked(&d.name) {
+        for (index, d) in program.definitions.iter().enumerate() {
+            let admitted = if index < prefix_len {
                 env.admit_checked(d.clone())
             } else {
                 env.admit(d.clone())
@@ -890,81 +883,56 @@ fn admit_after(
     Ok(env)
 }
 
-/// A library's logical declarations admitted once, in a store the
-/// library's users build over: a program whose inductives and definitions
-/// start with exactly the library's is admitted from a fork of it, adding
-/// only its own ([`Kernel::new_after`]). Changes no judgement, only how
-/// often the library is admitted.
+/// A checked library image and its admitted environment. The image is
+/// trusted by the toolchain. Reuse requires the same declarations and
+/// the same term ids, including in bodies and implementation witnesses.
 pub struct LibraryKernel {
     env: CheckedLogicEnv,
-    /// The names of the library's inductives and definitions, in order. A
-    /// program is taken to start with the library's when its declarations
-    /// start with these names: the trust a build already gives a library's
-    /// definitions by name (`checked`), and no more.
-    inductives: Vec<String>,
-    definitions: Vec<String>,
+    prefix: Program,
+    lineage: Vec<proverb_store::terms::Layer>,
 }
 
 impl LibraryKernel {
-    /// The library's declarations admitted in `st`, its definitions as
-    /// checked when the library was built.
+    /// Load an already checked library. Its proofs may have been stripped.
+    /// This is the trust boundary for library images, not a program check.
     pub fn admit(st: &mut Store, library: &Program) -> Result<LibraryKernel, Unadmitted> {
         Ok(LibraryKernel {
-            env: admit_after(st, library, &|_| true)?,
-            inductives: library.inductives.iter().map(|i| i.name.clone()).collect(),
-            definitions: library.definitions.iter().map(|d| d.name.clone()).collect(),
+            env: admit_after(st, library, library.definitions.len())?,
+            prefix: library.clone(),
+            lineage: st.lineage(),
         })
     }
 
-    /// The program's environment from this one, when the program starts
-    /// with the library's declarations.
-    fn extended(
-        &self,
-        st: &mut Store,
-        program: &Program,
-        checked: &dyn Fn(&str) -> bool,
-    ) -> Option<Result<CheckedLogicEnv, Unadmitted>> {
-        let (ni, nd) = (self.inductives.len(), self.definitions.len());
-        let same = |a: &str, b: &String| a == b;
-        if program.inductives.len() < ni
-            || program.definitions.len() < nd
-            || !program
-                .inductives
-                .iter()
-                .take(ni)
-                .zip(&self.inductives)
-                .all(|(i, n)| same(&i.name, n))
-            || !program
-                .definitions
-                .iter()
-                .take(nd)
-                .zip(&self.definitions)
-                .all(|(d, n)| same(&d.name, n))
+    pub(super) fn prefix(&self, st: &Store, program: &Program) -> Option<&Program> {
+        let same_store = st
+            .lineage()
+            .iter()
+            .map(|l| l.serial)
+            .take(self.lineage.len())
+            .eq(self.lineage.iter().map(|l| l.serial));
+        (same_store && program.extends_library(&self.prefix)).then_some(&self.prefix)
+    }
+
+    /// Called only after validating the prefix. Fresh admission puts all
+    /// inductives before all definitions. Preserve that order when the
+    /// client adds an inductive, and reserve the complete set of names.
+    fn extended(&self, st: &mut Store, program: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+        let nd = self.prefix.definitions.len();
+        if program.inductives.len() != self.prefix.inductives.len()
+            || program.reserved.len() != self.prefix.reserved.len()
         {
-            return None;
+            return admit_after(st, program, nd);
         }
         let mut env = self.env.fork();
         let admitted = env.with_store(st, |env| {
-            for i in program.inductives.iter().skip(ni) {
-                env.admit_inductive(i.clone()).map_err(|e| {
-                    (
-                        String::new(),
-                        format!("the logical types are not admitted: {e}"),
-                    )
-                })?;
-            }
             for d in program.definitions.iter().skip(nd) {
-                let admitted = if checked(&d.name) {
-                    env.admit_checked(d.clone())
-                } else {
-                    env.admit(d.clone())
-                };
+                let admitted = env.admit(d.clone());
                 admitted
                     .map_err(|e| (d.name.clone(), format!("`{}` is not admitted: {e}", d.name)))?;
             }
             Ok::<(), Unadmitted>(())
         });
-        Some(admitted.map(|()| env))
+        admitted.map(|()| env)
     }
 }
 
@@ -1926,36 +1894,40 @@ impl<'p> Kernel<'p> {
     /// The program's kernel, its definitions admitted in `st`, the store
     /// its terms are in.
     pub fn new(st: &mut Store, program: &'p Program) -> Kernel<'p> {
-        Kernel {
-            program,
-            env: Rc::new(RefCell::new(admit(st, program))),
-            held: Rc::default(),
-            tele: Rc::default(),
-            scope: vec![],
-        }
+        Self::from_admission(program, admit(st, program))
     }
 
-    /// A kernel whose definitions `checked` names are a library's,
-    /// checked when it was built, and admitted without checking again.
-    pub fn new_after(
-        st: &mut Store,
-        program: &'p Program,
-        checked: &dyn Fn(&str) -> bool,
-    ) -> Kernel<'p> {
-        Kernel::new_over(st, program, checked, None)
+    /// Elaboration's search environment. Only the exact logical
+    /// declarations of its base can be taken as already checked.
+    pub fn new_after(st: &mut Store, program: &'p Program, base: &Program) -> Kernel<'p> {
+        let prefix_len = if program.definitions.starts_with(&base.definitions)
+            && program.inductives.starts_with(&base.inductives)
+            && program.reserved.starts_with(&base.reserved)
+        {
+            base.definitions.len()
+        } else {
+            0
+        };
+        Self::from_admission(program, admit_after(st, program, prefix_len))
     }
 
-    /// [`Kernel::new_after`], from `library`'s admitted environment when
-    /// the program starts with its declarations.
-    pub fn new_over(
+    /// The caller verified the library prefix before deriving any types.
+    pub(super) fn new_over(
         st: &mut Store,
         program: &'p Program,
-        checked: &dyn Fn(&str) -> bool,
         library: Option<&LibraryKernel>,
     ) -> Kernel<'p> {
-        let env = library
-            .and_then(|l| l.extended(st, program, checked))
-            .unwrap_or_else(|| admit_after(st, program, checked));
+        let env = match library {
+            Some(l) => l.extended(st, program),
+            None => admit(st, program),
+        };
+        Self::from_admission(program, env)
+    }
+
+    fn from_admission(
+        program: &'p Program,
+        env: Result<CheckedLogicEnv, Unadmitted>,
+    ) -> Kernel<'p> {
         Kernel {
             program,
             env: Rc::new(RefCell::new(env)),
@@ -2492,7 +2464,7 @@ impl<'p> Kernel<'p> {
             Ty::Slice { elem } if fuel > 0 => {
                 let e = self.shape_of_ty_fuel(st, fuel - 1, elem)?;
                 let e = Shape::as_type(st, Some(e));
-                let l = slice_ty(st, e);
+                let l = slice_ty(st, self.usize(), e);
                 scalar(st, l)
             }
             Ty::Array { elem, len } if fuel > 0 => {
@@ -2687,7 +2659,7 @@ impl<'p> Kernel<'p> {
             }
             Ty::Slice { elem } => {
                 let e = self.image(st, &elem);
-                let r = slice_range(st, e);
+                let r = slice_range(st, self.usize(), e);
                 let b0 = mk::bound(st, 0);
                 let xs = seq_list(st, e, r, b0);
                 return seq(st, &elem, xs);
@@ -3299,8 +3271,8 @@ impl<'p> Kernel<'p> {
             }
             Ty::Slice { elem } => {
                 let e = self.image(st, elem);
-                let r = slice_range(st, e);
-                let l = c(st, &fits_name(USIZE_WIDTH, false), &[]);
+                let r = slice_range(st, self.usize(), e);
+                let l = c(st, &fits_name(self.usize(), false), &[]);
                 Some((e, r, l, None))
             }
             _ => None,
@@ -3373,7 +3345,7 @@ impl<'p> Kernel<'p> {
     /// `len(&p)` of a slice of content `t`: its length, a `usize`.
     pub fn len(&self, st: &mut Store, ty: &Ty, t: &Tm) -> Tm {
         match (ty, self.seq_parts(st, ty)) {
-            (Ty::Slice { .. }, Some((e, r, _, _))) => match int_parts(USIZE_WIDTH, false) {
+            (Ty::Slice { .. }, Some((e, r, _, _))) => match int_parts(self.usize(), false) {
                 Ok((domain, range)) => {
                     let xs = seq_list(st, e, r, *t);
                     let n = list_len(st, e, xs);
@@ -3434,12 +3406,12 @@ impl<'p> Kernel<'p> {
                 let sub = apps(st, drop, [e, *lo, taken]);
                 // the range is at most `hi` long, and `hi` fits `usize`
                 let len = list_len(st, e, sub);
-                let max = mk::nat(st, USIZE_MAX);
+                let max = mk::nat(st, self.usize_max());
                 let range_le = c(st, "List.range_le", &[]);
                 let le = apps(st, range_le, [e, *lo, *hi, xs]);
                 let trans = c(st, "Nat.le_trans", &[]);
                 let h = apps(st, trans, [len, *hi, max, le, f]);
-                let sr = slice_range(st, e);
+                let sr = slice_range(st, self.usize(), e);
                 seq_mk(st, e, sr, sub, h)
             }
             None => mk::unrepresented(st, "a range of a value that is not an array or a slice"),
@@ -3456,14 +3428,14 @@ impl<'p> Kernel<'p> {
         let (d, r) = (embed(st, &domain), embed(st, &range));
         let snd = c(st, "PSigma.snd", &[1, 0]);
         let fits = apps(st, snd, [d, r, *t]);
-        if w == USIZE_WIDTH {
+        if w == self.usize() {
             return fits;
         }
         let max = (1u128 << w) - 1;
         let fst = c(st, "PSigma.fst", &[1, 0]);
         let value = apps(st, fst, [d, r, *t]);
-        let (m, um) = (mk::nat(st, max), mk::nat(st, USIZE_MAX));
-        let le = embed(st, &numeral_le(max, USIZE_MAX));
+        let (m, um) = (mk::nat(st, max), mk::nat(st, self.usize_max()));
+        let le = embed(st, &numeral_le(max, self.usize_max()));
         let trans = c(st, "Nat.le_trans", &[]);
         apps(st, trans, [value, m, um, fits, le])
     }
@@ -3902,7 +3874,11 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn usize(&self) -> u32 {
-        64
+        self.program.pointer_width.unwrap_or(64)
+    }
+
+    fn usize_max(&self) -> u128 {
+        (1u128 << self.usize()) - 1
     }
 
     pub fn complete(&self, _t: &Ty) -> bool {

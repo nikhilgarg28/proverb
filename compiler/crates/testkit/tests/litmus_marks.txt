@@ -210,7 +210,7 @@ types-logical/recursive-negative.reject.prvb:6 P0239: not yet: a payload of a ty
 types-logical/recursive-non-uniform.reject.prvb:6 P0239: not yet: a generic declaration with trait or associated-type requirements
 types-logical/recursive-proof-about-self.reject.prvb:9 P0239: not yet: a generic declaration with trait or associated-type requirements
 types-logical/recursive-through-logic-fn.reject.prvb:9 P0239: stopped: P0111 on line 11
-types-logical/size-declared-by-source.reject.prvb:9 P0219: not yet: a generic declaration with trait or associated-type requirements
+types-logical/size-declared-by-source.reject.prvb:9 P0219: reported
 types-logical/snapshot-grants-nothing.reject.prvb:11 P0200: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums
 types-logical/snapshot-numeral-generic.reject.prvb:5 P0200: reported
 types-logical/snapshot-numeral-range.reject.prvb:5 P0207: reported

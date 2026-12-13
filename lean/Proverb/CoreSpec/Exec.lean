@@ -547,6 +547,7 @@ def place (S : State Tm LT) : Place Tm LT → M Tm LT (RPlace Tm × CTy Tm LT ×
     let (T2, hi, _) ← operand S o2
     let some w := unsignedWidth T1 | throw (err "core.check.element" "the bounds are not unsigned integers of one type")
     need (T1 == T2) (err "core.check.element" "the bounds are not unsigned integers of one type")
+    need (w <= D.usize) (err "core.check.element" "the range bound type is wider than usize")
     let f := K.indexFits w hi
     let (lo, hi) := (K.indexModel w lo, K.indexModel w hi)
     let pr ← termHere O S pr (K.rangeIn lo hi n)

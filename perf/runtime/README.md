@@ -1,5 +1,6 @@
 # Runtime comparison
 
+See [the matrix and sieve controls](KERNELS.md) for five extra matched variants and the assembly comparison.
 See [release measurements on main](RELEASE.md) for the CPU and initialization comparisons.
 
 Reproducible single-threaded integer benchmarks. See [the expanded suite and backend experiments](OPTIMIZATIONS.md),
@@ -46,7 +47,7 @@ input takes these paths.
 ## Six additional workloads
 
 Each variant uses the same algorithm across C, Rust and Proverb. The
-`optimized` column names an experiment. Either variant may win.
+`optimized` column names an experiment. Any variant may win.
 
 | ID | Timed input | Idiomatic | Optimized |
 |---|---|---|---|

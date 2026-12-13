@@ -317,8 +317,8 @@ impl Kernel {
     /// The inductive type a constant of an admitted inductive belongs to:
     /// the type itself, one of its constructors, or its recursor.
     pub(super) fn inductive_of(&self, n: &str) -> Option<&str> {
-        if self.inductives.contains_key(n) {
-            return Some(self.inductives.get_key_value(n)?.0);
+        if let Some((name, _)) = self.inductive_types.get_key_value(n) {
+            return Some(name);
         }
         if let Some((t, _)) = self.recursor_of(n) {
             return Some(t);
@@ -333,7 +333,7 @@ impl Kernel {
             Some((t, "")) => (t, 0),
             Some((t, k)) => {
                 let k = k.strip_prefix('_')?;
-                if k.starts_with('0') {
+                if k.starts_with('0') || !k.as_bytes().first()?.is_ascii_digit() {
                     return None;
                 }
                 (t, k.parse::<u32>().ok()?)
@@ -346,11 +346,15 @@ impl Kernel {
 
     /// Check and add an inductive type (RFC 0031).
     pub(super) fn admit_inductive(&mut self, i: &Inductive) -> Result<()> {
-        let names = std::iter::once(i.name.clone())
-            .chain(std::iter::once(format!("{}.rec", i.name)))
-            .chain(i.ctors.iter().map(|c| c.name.clone()));
-        for n in names {
-            if self.name_taken(&n) {
+        // Check this entire block against itself as well as the prefix.
+        // The auxiliary recursor names become known only after classification.
+        let mut names = std::collections::HashSet::with_capacity(i.ctors.len() + 2);
+        let rec = format!("{}.rec", i.name);
+        for n in [i.name.as_str(), &rec]
+            .into_iter()
+            .chain(i.ctors.iter().map(|c| c.name.as_str()))
+        {
+            if self.name_taken(n) || !names.insert(n) {
                 return Err(format!("duplicate logical definition {n}"));
             }
         }
@@ -370,41 +374,35 @@ impl Kernel {
         if sort != (Term::Sort { level: 1 }) {
             return Err("an inductive type is not in Type, or has indices".into());
         }
-        // The type is known while its constructors are checked.
+        // Recursive fields may refer to the type. Its recursors must
+        // remain unknown until all their minor premises have been checked.
+        self.inductive_types.insert(i.name.clone(), ty);
+        let checked = self.admit_block(i, &param_types).and_then(|(ctors, aux)| {
+            for k in 1..=aux.len() {
+                let n = format!("{}.rec_{k}", i.name);
+                if names.contains(n.as_str()) || self.name_taken(&n) {
+                    return Err(format!("duplicate logical definition {n}"));
+                }
+            }
+            Ok((ctors, aux))
+        });
+        let (ctors, aux) = checked.inspect_err(|_| {
+            self.inductive_types.remove(&i.name);
+            // A retry may give the same type name a different telescope.
+            self.inferred.clear();
+        })?;
+        for (k, c) in ctors.iter().enumerate() {
+            self.ctor_of.insert(c.name.clone(), (i.name.clone(), k));
+        }
         self.inductives.insert(
             i.name.clone(),
             Admitted {
                 params: i.params,
-                param_types: param_types.clone(),
-                ctors: vec![],
-                aux: vec![],
+                param_types,
+                ctors,
+                aux,
             },
         );
-        self.inductive_types.insert(i.name.clone(), ty);
-        let checked = self.admit_block(i, &param_types);
-        let (ctors, aux) = match checked {
-            Ok(block) => block,
-            Err(e) => {
-                self.inductives.remove(&i.name);
-                self.inductive_types.remove(&i.name);
-                return Err(e);
-            }
-        };
-        for k in 1..=aux.len() {
-            let n = format!("{}.rec_{k}", i.name);
-            if self.name_taken(&n) {
-                self.inductives.remove(&i.name);
-                self.inductive_types.remove(&i.name);
-                return Err(format!("duplicate logical definition {n}"));
-            }
-        }
-        for (k, c) in ctors.iter().enumerate() {
-            self.ctor_of.insert(c.name.clone(), (i.name.clone(), k));
-        }
-        if let Some(a) = self.inductives.get_mut(&i.name) {
-            a.ctors = ctors;
-            a.aux = aux;
-        }
         Ok(())
     }
 
@@ -714,11 +712,14 @@ impl Kernel {
         let Node::Constant(c, _) = self.node(ctor) else {
             return Ok(None);
         };
-        let ctors = a.ctors_of(b);
-        let Some(j) = ctors.iter().position(|x| c == x.name.as_str()) else {
+        // Use the same constructor index as type lookup. Auxiliary
+        // blocks specialize the original constructors in declaration order.
+        let Some(&(_, j)) = self.ctor_of.get(&*c) else {
             return Ok(None);
         };
-        let ci = &ctors[j];
+        let Some(ci) = a.ctors_of(b).get(j).filter(|ci| ci.name == *c) else {
+            return Ok(None);
+        };
         // the arguments of the constructor before its fields: the type's
         // parameters, or the nested type's
         let p = match b {
@@ -803,6 +804,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn constructor_names_belong_to_the_whole_block() {
+        let mut k = Kernel::default();
+        let mut list = list_inductive();
+        for name in ["List.nil", "List.rec"] {
+            list.ctors[1].name = name.into();
+            assert_eq!(
+                k.admit_inductive(&list).unwrap_err(),
+                format!("duplicate logical definition {name}")
+            );
+            assert!(k.inductive_of("List").is_none());
+        }
+        k.admit_inductive(&list_inductive()).unwrap();
+    }
+
     /// One constructor and no recursive field is a structure: admitted,
     /// without Lean's eta rules.
     #[test]
@@ -842,6 +858,20 @@ mod tests {
                 ),
             ],
         };
+        let mut k = Kernel::default();
+        k.admit_inductive(&list_inductive()).unwrap();
+        let mut collision = rose.clone();
+        collision.ctors[0].name = "Rose.rec_1".into();
+        assert_eq!(
+            k.admit_inductive(&collision).unwrap_err(),
+            "duplicate logical definition Rose.rec_1"
+        );
+        assert!(k.inductive_of("Rose").is_none());
+        assert!(k.inductive_of("Rose.node").is_none());
+        k.admit_inductive(&rose).unwrap();
+        assert_eq!(k.recursor_of("Rose.rec_1"), Some(("Rose", 1)));
+        assert!(k.recursor_of("Rose.rec_+1").is_none());
+
         let env = CheckedLogicEnv::with_inductives(&[list_inductive(), rose.clone()], vec![]);
         assert!(env.is_ok(), "{:?}", env.err());
         let e = CheckedLogicEnv::with_inductives(&[rose, list_inductive()], vec![])
