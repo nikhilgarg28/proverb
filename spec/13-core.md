@@ -225,6 +225,13 @@ So a trait member's `&Self::N` entry is compared with an implementation's
 own entry after `Self` and `N` are replaced: with `N = Abort` it is the
 permission `Abort`, and with `N = ()` the unit value.
 
+A `gives` entry may be declared over a runtime type in the same way, and
+settles the same way once the type parameters are replaced: `Scope::enter`
+gives `Self::Deed<k>`, which is `Alive(k)` for `Lending<T>` and a tuple of
+the components' deeds for a tuple of scopes
+([perm.tuple](08-permissions.md)). An opaque `gives` entry is a new
+`held T` in `L`, consumed as an opaque `needs` entry is.
+
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;
 functions and trusted declarations; logic functions and logical types;
@@ -794,6 +801,14 @@ about which nothing is known; a loop's exit takes no such shape
 (`core.check.loop`). The checker finds the shape from the jumps, as it
 finds the locals that merge as unavailable, so the statement does not
 write it.
+
+The holds in force agree across the jumps, and so do the permissions kept
+with them: each permission a parameter lends, and each pinned to a hold in
+force (`core.check.enter.pinned`). A kept permission is in `L` in `s1` as at
+the `join` statement, each jump requires it unchanged, and it is not a
+permission left behind at the jump. So a scope's deed stays with its hold
+through every branch of the scope's body, and only `exit` takes it. The
+same holds at a loop's head and its exit.
 
 r[core.check.loop]
 A loop is a join point that its own body may jump to. On entry and at each

@@ -126,6 +126,12 @@ There are no general blanket implementations (`impl<T: A> B for T`). The one
 exception is a *derived trait*: a trait declared with exactly one
 blanket implementation, which no other implementation may add to.
 
+Every type has a derived trait's members, from its one implementation, so
+a call of one has nothing to select: it calls that implementation's
+function at the receiver's type (`p.lend()`, [life.lend](10-lifetimes.md)).
+The implementation reaches the core as an inherent one would, and the
+core has no blanket implementation to check.
+
 r[gen.impl.coherence]
 Proposed ownership revision by RFC 0006: an implementation satisfies the ordered
 local-type test in mod.coherence.orphan. Implementations of one trait may not have
