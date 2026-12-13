@@ -70,9 +70,14 @@ pub fn add_report_wrappers(
             }
         }
     }
-    let mut index = 0;
     let mut wrappers = Vec::new();
-    for ((_, text), parsed) in input.source.files.iter_mut().zip(&mut input.parsed) {
+    for (file, ((_, text), parsed)) in input
+        .source
+        .files
+        .iter_mut()
+        .zip(&mut input.parsed)
+        .enumerate()
+    {
         let mut module_wrappers = Vec::new();
         let mut suffix = String::new();
         for item in parsed.tree.root().children() {
@@ -89,13 +94,20 @@ pub fn add_report_wrappers(
                 continue;
             };
             let test_name = name.text(text);
-            let name = loop {
-                let candidate = format!("{prefix}{index}");
-                index += 1;
-                if !used.contains(&candidate) {
-                    break candidate;
-                }
-            };
+            // Inserting a test elsewhere must not rename existing bridges.
+            let mut hash = blake3::Hasher::new();
+            crate::cache::encode(
+                &mut hash,
+                &(
+                    &input.source.name,
+                    &input.modules[file].logical_path,
+                    test_name,
+                ),
+            );
+            let mut name = format!("{prefix}{}", hash.finalize().to_hex());
+            while !used.insert(name.clone()) {
+                name.push('_');
+            }
             let start = text.len() + suffix.len();
             writeln!(
                 suffix,
@@ -296,6 +308,8 @@ pub fn discover(
 
 #[derive(Default)]
 struct HarnessOptions {
+    #[cfg(feature = "jitter")]
+    jitter: bool,
     filters: Vec<String>,
     skips: Vec<String>,
     exact: bool,
@@ -366,6 +380,7 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
 \
   --manifest-path PATH          select a manifest
 \
+  --chapter13                   check and execute through Chapter 13
   --release                     use the release profile
 \
   --no-run | --no-fail-fast
@@ -402,7 +417,13 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--test" => {
                 integration = Some(args.next().ok_or("--test needs a target name")?.clone())
             }
-            "--chapter13"
+            #[cfg(feature = "jitter")]
+            "--jitter" => {
+                flags.jitter = true;
+                build.extend(["--chapter13".into(), "--backend".into(), "cranelift".into()]);
+            }
+            "--verify-incremental"
+            | "--chapter13"
             | "--lib"
             | "--no-default-features"
             | "--workspace"
@@ -485,6 +506,10 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
 pub fn command(args: &[String]) -> ExitCode {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         print!("{HELP}");
+        #[cfg(feature = "jitter")]
+        println!(
+            "  --jitter                      use Chapter 13 and lazy Cranelift for supported tests"
+        );
         return ExitCode::SUCCESS;
     }
     let (options, flags) = match arguments(args) {
@@ -766,7 +791,7 @@ fn run_target(
         }
     }
     let _cleanup = Cleanup(&scratch.path);
-    let (executable, entries) = build(loaded, checked, tests, options, &scratch, timings)?;
+    let runner = build(loaded, checked, tests, options, flags, &scratch, timings)?;
     if flags.no_run {
         if flags.json {
             flags.event(
@@ -784,6 +809,8 @@ fn run_target(
         .jobs
         .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
     let timeout = flags.timeout.unwrap_or(Duration::from_secs(60));
+    #[cfg(feature = "jitter")]
+    let test_names = &loaded.tests;
     let next = AtomicUsize::new(0);
     let (mut results, children) = timings.measure("test-children", || {
         thread::scope(|scope| {
@@ -798,19 +825,32 @@ fn run_target(
                             break;
                         }
                         let id = tests[i];
-                        let entry = entries
-                            .binary_search(&id)
-                            .expect("runner contains selected test");
                         let start = Instant::now();
-                        let outcome = child(
-                            &executable,
-                            entry,
-                            id,
-                            &scratch.path,
-                            directory,
-                            (timeout, flags.nocapture),
-                            &mut timings,
-                        );
+                        let outcome = match &runner {
+                            #[cfg(feature = "jitter")]
+                            Runner::Jitter(image) => {
+                                let result = image
+                                    .run(&test_names[id].bridge)
+                                    .map(|code| code.map(TestFailure::Code))
+                                    .map_err(|e| backend_error(format!("Jitter test: {e:#}")));
+                                timings.execution += start.elapsed();
+                                result
+                            }
+                            Runner::Aot((executable, entries)) => {
+                                let entry = entries
+                                    .binary_search(&id)
+                                    .expect("runner contains selected test");
+                                child(
+                                    executable,
+                                    entry,
+                                    id,
+                                    &scratch.path,
+                                    directory,
+                                    (timeout, flags.nocapture),
+                                    &mut timings,
+                                )
+                            }
+                        };
                         out.push((id, outcome, start.elapsed()));
                     }
                     (out, timings)
@@ -832,6 +872,16 @@ fn run_target(
         "test-execution-work",
         children.execution.as_secs_f64() * 1000.0,
     );
+    let captured = match runner {
+        Runner::Aot(_) => !flags.nocapture,
+        #[cfg(feature = "jitter")]
+        Runner::Jitter(image) => {
+            image
+                .finish(timings)
+                .map_err(|e| backend_error(format!("finishing Jitter image: {e:#}")))?;
+            false // the pure subset cannot write stdout or stderr
+        }
+    };
     results.sort_by_key(|(i, _, _)| *i);
     let mut failures = 0;
     for (i, outcome, duration) in results {
@@ -844,8 +894,9 @@ fn run_target(
         if failure.is_some() {
             failures += 1;
         }
-        let captures = if !flags.nocapture && (flags.json || flags.show_output || failure.is_some())
-        {
+        let captures = if !captured && !flags.nocapture && flags.json {
+            Some((Capture::default(), Capture::default()))
+        } else if captured && (flags.json || flags.show_output || failure.is_some()) {
             let read = |stream| capture(&capture_path(&scratch.path, i, stream));
             match (read("stdout"), read("stderr")) {
                 (Ok(stdout), Ok(stderr)) => Some((stdout, stderr)),
@@ -892,14 +943,21 @@ fn run_target(
     Ok(ok)
 }
 
+enum Runner {
+    Aot((PathBuf, Vec<usize>)),
+    #[cfg(feature = "jitter")]
+    Jitter(crate::jit::Runner),
+}
+
 fn build(
     loaded: &Loaded,
     checked: &CheckedTarget<'_>,
     tests: &[usize],
     options: &Options,
+    _flags: &HarnessOptions,
     scratch: &Scratch,
     timings: &mut Timings,
-) -> Result<(PathBuf, Vec<usize>)> {
+) -> Result<Runner> {
     let artifacts = artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release);
     let native = proverb_backend_cranelift::NativeOptions {
         optimize: options.release,
@@ -919,7 +977,7 @@ fn build(
         Some(*hash.finalize().as_bytes())
     });
     if let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)? {
-        return Ok(cached);
+        return Ok(Runner::Aot(cached));
     }
     let legacy;
     let ir = match checked {
@@ -963,6 +1021,22 @@ fn build(
             proverb_codegen::Prepared::for_roots(ir, &bindings, &roots)
         })
         .map_err(backend_error)?;
+    #[cfg(feature = "jitter")]
+    if _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift {
+        let jobs = _flags
+            .jobs
+            .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
+        let timeout = _flags.timeout.unwrap_or(Duration::from_secs(60));
+        if let Some(image) = timings
+            .measure("jitter-prepare", || {
+                crate::jit::Runner::prepare(&prepared, &wanted, &native, jobs, timeout)
+            })
+            .map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
+        {
+            return Ok(Runner::Jitter(image));
+        }
+        timings.add("jitter-fallback", 0.);
+    }
     let launcher = format!("{REPORT_ABI}{LAUNCHER}");
     let mut objects = vec![artifacts.compile("test-launcher", &launcher, scratch, timings)?];
     if options.backend == Backend::Cranelift {
@@ -1015,7 +1089,7 @@ fn build(
         objects.push(artifacts.compile("test-table", &source, scratch, timings)?);
     }
     let executable = artifacts.link(&objects, source_key, tests, scratch, timings)?;
-    Ok((executable, tests.to_vec()))
+    Ok(Runner::Aot((executable, tests.to_vec())))
 }
 
 const REPORT_ABI: &str = r#"#include <stdint.h>
@@ -1085,7 +1159,7 @@ fn capture_path(scratch: &Path, id: usize, stream: &str) -> PathBuf {
     scratch.join(format!("{stream}-{id}"))
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Default)]
 struct Capture {
     text: String,
     truncated: bool,

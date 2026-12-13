@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use tokio::runtime::Runtime;
 
 pub(crate) struct Database {
-    pub runtime: Runtime,
+    pub runtime: Arc<Runtime>,
     pub store: Arc<Lmdb>,
 }
 
@@ -25,7 +25,7 @@ pub(crate) fn database() -> Option<&'static Database> {
             .map_err(|e| eprintln!("warning: ignoring unavailable compiler cache ({e})"))
             .ok()?;
         Some(Database {
-            runtime,
+            runtime: Arc::new(runtime),
             store: Arc::new(store),
         })
     })

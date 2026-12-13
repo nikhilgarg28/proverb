@@ -3,6 +3,8 @@ mod build_options;
 mod cache;
 mod dependency_trust;
 mod feature_report;
+#[cfg(feature = "jitter")]
+mod jit;
 #[cfg(feature = "kv")]
 mod kv;
 mod manifest;
@@ -56,6 +58,18 @@ const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "jitter")]
+    if args == ["--image-worker"] {
+        // SAFETY: Jitter execs this private entry with its control socket
+        // on stdin, before any runtime, database or compiler threads exist.
+        return match unsafe { jitter::isolate::worker_main() } {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("Jitter image failed: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match args.first().map(String::as_str) {
         Some("add") => manifest::edit::command(true, &args[1..]),
         Some("remove" | "rm") => manifest::edit::command(false, &args[1..]),
