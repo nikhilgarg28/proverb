@@ -1053,7 +1053,7 @@ def openCtor (t : Kernel.Ty) : Except String (String × Kernel.Ty) :=
 
 /-- The type parameters `t`'s declaration gives its arguments, with their
 bounds: a struct's or an enum's; none for a tuple. -/
-def declParams (t : Kernel.Ty) : List (TyParam KTm KTy) :=
+def declParams (t : Kernel.Ty) : List Kernel.TyParam :=
   match t with
   | .named n _ _ =>
     match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with

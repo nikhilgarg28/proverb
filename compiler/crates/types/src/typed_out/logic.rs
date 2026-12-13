@@ -653,6 +653,23 @@ impl<'a> Emit<'a> {
                     indices: Vec::new(),
                 }
             }
+            // a struct or enum's structural model: the same declaration
+            // over its arguments' models (`types.logical.model.structural`)
+            Kind::Adt(item, l) => {
+                let parts = self.view.list(l).to_vec();
+                let mut args = Vec::with_capacity(parts.len());
+                for p in parts {
+                    args.push(match self.model_ty(at, p)? {
+                        Some(m) => m,
+                        None => self.ty(at, p)?,
+                    });
+                }
+                t::Ty::Adt {
+                    path: self.path(super::item_path(self.resolved, item)),
+                    args,
+                    indices: Vec::new(),
+                }
+            }
             Kind::Var(_) => return unsupported(at, "a number whose type inference did not settle"),
             _ => return unsupported(at, "a value whose model is not computed yet"),
         };
