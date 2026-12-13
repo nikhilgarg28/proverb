@@ -26,14 +26,148 @@ pub struct UnitPlan {
     digest: OnceLock<[u8; 32]>,
 }
 
-impl UnitPlan {
-    /// None requests the ordinary eager path for the entire test target.
-    pub fn new(verified: &VerifiedProgram, input: &Prepared<'_>, root: usize) -> Option<Self> {
+/// A small handle to one eligible function. Eligibility is decided for
+/// the complete selected closure before creating an image. Only a request
+/// for this function creates its local signature table and relocations.
+pub struct UnitRequest {
+    source: Arc<Program>,
+    root: usize,
+    local: OnceLock<Option<Box<UnitPlan>>>,
+}
+
+impl UnitRequest {
+    pub fn selected(verified: &VerifiedProgram, input: &Prepared<'_>) -> Option<Vec<Self>> {
         let p = input.program();
         if !std::ptr::eq(p, verified.0.as_ref()) {
             return None;
         }
-        let source = p.functions.get(root)?;
+        let mut layouts = vec![None; p.types.len()];
+        let mut requests = Vec::new();
+        for root in input.emitted_functions() {
+            let source = &p.functions[root];
+            source.body?;
+            // The closure includes every direct callee. Check each signature
+            // once, even for mutually recursive functions.
+            for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
+                eligible_type(ty, p, &mut layouts)?;
+            }
+            eligible_body(root, p)?;
+            requests.push(Self {
+                source: verified.0.clone(),
+                root,
+                local: OnceLock::new(),
+            });
+        }
+        Some(requests)
+    }
+
+    pub fn function(&self) -> &Function {
+        &self.source.functions[self.root]
+    }
+
+    pub fn plan(&self) -> Option<&UnitPlan> {
+        self.local
+            .get_or_init(|| UnitPlan::localize(self).map(Box::new))
+            .as_deref()
+    }
+
+    pub fn is_materialized(&self) -> bool {
+        self.local.get().is_some_and(Option::is_some)
+    }
+}
+
+fn eligible_type(
+    t: TypeId,
+    p: &Program,
+    layouts: &mut [Option<native_layout::Layout>],
+) -> Option<()> {
+    // Check children before computing the parent's layout. A populated
+    // slot thus also means its complete type is in the supported subset.
+    if layouts[t.0].is_some() {
+        return Some(());
+    }
+    match p.types[t.0] {
+        Type::Unit | Type::Bool | Type::U32 | Type::Char => {}
+        Type::Struct(i) => {
+            for field in &p.structs[i].fields {
+                eligible_type(field.ty, p, layouts)?;
+            }
+        }
+        Type::Enum(i) => {
+            for field in p.enums[i].variants.iter().flat_map(|v| &v.fields) {
+                eligible_type(*field, p, layouts)?;
+            }
+        }
+        _ => return None,
+    }
+    // Larger copies can introduce libcalls outside the supported ABI.
+    native_layout::layout_for(t, p, layouts).ok()?;
+    (layouts[t.0].as_ref()?.size <= 8).then_some(())
+}
+
+fn eligible_body(root: usize, p: &Program) -> Option<()> {
+    let source = &p.functions[root];
+    for stmt in &source.statements {
+        match stmt {
+            Stmt::Assign(destination, value) => {
+                local(destination)?;
+                match value {
+                    Value::Call(id, args) => {
+                        let target = &p.functions[*id];
+                        if *id != root && !target.linkage.is_internal() {
+                            return None;
+                        }
+                        for a in args {
+                            match a {
+                                Arg::Value(o) => operand(o)?,
+                                Arg::Shared(place) | Arg::Mutable(place) => local(place)?,
+                            }
+                        }
+                    }
+                    Value::Use(o) | Value::Not(o) => operand(o)?,
+                    Value::Prim(op, overflow, a, b)
+                        if op.is_comparison()
+                            || (matches!(overflow, Overflow::Wrapping | Overflow::Proved)
+                                && matches!(
+                                    op,
+                                    Op::Add
+                                        | Op::Sub
+                                        | Op::Mul
+                                        | Op::BitAnd
+                                        | Op::BitOr
+                                        | Op::BitXor
+                                )) =>
+                    {
+                        operand(a)?;
+                        operand(b)?;
+                    }
+                    Value::Struct(_, args) | Value::Enum(_, _, args) => {
+                        for o in args {
+                            operand(o)?;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o) => operand(o)?,
+            Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,
+            Stmt::Block(_)
+            | Stmt::Loop(..)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::End(_)
+            | Stmt::Unreachable => {}
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+impl UnitPlan {
+    fn localize(request: &UnitRequest) -> Option<Self> {
+        let root = request.root;
+        let p = &*request.source;
+        let source = request.function();
         let mut f = Function {
             name: source.name.clone(),
             linkage: source.linkage.clone(),
@@ -43,9 +177,6 @@ impl UnitPlan {
             body: source.body,
             statements: vec![],
         };
-        if !input.emits(root) || f.body.is_none() {
-            return None;
-        }
         let mut cx = Localize {
             source: p,
             output: Program {
@@ -59,81 +190,34 @@ impl UnitPlan {
         cx.signature(&mut f)?;
         let mut relocations = Vec::new();
         for (offset, stmt) in source.statements.iter().enumerate() {
-            match stmt {
-                Stmt::Assign(destination, value) => {
-                    local(destination)?;
-                    match value {
-                        Value::Call(id, args) => {
-                            let index = cx.import(*id)?;
-                            if *id != index {
-                                relocations.push((offset, index));
-                            }
-                            for a in args {
-                                match a {
-                                    Arg::Value(o) => operand(o)?,
-                                    Arg::Shared(place) | Arg::Mutable(place) => local(place)?,
-                                }
-                            }
-                        }
-                        Value::Use(o) | Value::Not(o) => operand(o)?,
-                        Value::Prim(op, overflow, a, b)
-                            if op.is_comparison()
-                                || (matches!(overflow, Overflow::Wrapping | Overflow::Proved)
-                                    && matches!(
-                                        op,
-                                        Op::Add
-                                            | Op::Sub
-                                            | Op::Mul
-                                            | Op::BitAnd
-                                            | Op::BitOr
-                                            | Op::BitXor
-                                    )) =>
-                        {
-                            operand(a)?;
-                            operand(b)?;
-                        }
-                        Value::Struct(id, args) | Value::Enum(id, _, args) => {
-                            let Root::Local(l) = destination.root else {
-                                return None;
-                            };
-                            let mut dest = f.locals[l.0].ty;
-                            for &proj in &destination.path {
-                                dest = cx.output.project(dest, proj)?;
-                            }
-                            let index = match cx.output.types[dest.0] {
-                                Type::Struct(i) | Type::Enum(i) => i,
-                                _ => return None,
-                            };
-                            if *id != index {
-                                relocations.push((offset, index));
-                            }
-                            for o in args {
-                                operand(o)?;
-                            }
-                        }
-                        _ => return None,
+            let Stmt::Assign(destination, value) = stmt else {
+                continue;
+            };
+            let (id, index) = match value {
+                Value::Call(id, _) => (*id, cx.import(*id)?),
+                Value::Struct(id, _) | Value::Enum(id, _, _) => {
+                    let Root::Local(l) = destination.root else {
+                        return None;
+                    };
+                    let mut dest = f.locals[l.0].ty;
+                    for &proj in &destination.path {
+                        dest = cx.output.project(dest, proj)?;
                     }
+                    let index = match cx.output.types[dest.0] {
+                        Type::Struct(i) | Type::Enum(i) => i,
+                        _ => return None,
+                    };
+                    (*id, index)
                 }
-                Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o) => operand(o)?,
-                Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,
-                Stmt::Block(_)
-                | Stmt::Loop(..)
-                | Stmt::Break(_)
-                | Stmt::Continue(_)
-                | Stmt::End(_)
-                | Stmt::Unreachable => {}
-                _ => return None,
+                _ => continue,
+            };
+            if id != index {
+                relocations.push((offset, index));
             }
         }
         cx.output.functions.insert(0, f);
-        // Bound the inline copies. A larger layout can cause the backend
-        // to introduce a memmove/memset dependency outside this ABI.
-        let layouts = native_layout::layouts(&cx.output).ok()?;
-        if layouts.iter().any(|l| l.size > 8) {
-            return None;
-        }
         Some(Self {
-            source: verified.0.clone(),
+            source: request.source.clone(),
             root,
             header: cx.output,
             relocations,
@@ -341,7 +425,7 @@ mod tests {
     use super::*;
     use crate::Options;
 
-    fn plans(shift: bool, literal: u32) -> (UnitPlan, UnitPlan) {
+    fn plans(shift: bool, literal: u32) -> (UnitRequest, UnitRequest) {
         let leaf = Function {
             name: "leaf".into(),
             linkage: Linkage::Internal,
@@ -389,16 +473,18 @@ mod tests {
         .unwrap();
         let options = Options::default();
         let prepared = Prepared::for_roots(program.interface(), &options, &[at + 1]).unwrap();
-        (
-            UnitPlan::new(&program, &prepared, at + 1).unwrap(),
-            UnitPlan::new(&program, &prepared, at).unwrap(),
-        )
+        let mut selected = UnitRequest::selected(&program, &prepared).unwrap();
+        assert_eq!(selected.len(), 2);
+        (selected.pop().unwrap(), selected.pop().unwrap())
     }
 
     #[test]
     fn packed_units_ignore_global_indices_and_callee_bodies() {
         let (caller, leaf) = plans(false, 19);
         let (other, edited) = plans(true, 20);
+        assert!(!caller.is_materialized() && !leaf.is_materialized());
+        let caller = caller.plan().unwrap();
+        let other = other.plan().unwrap();
         assert!(caller.digest.get().is_none());
         assert_eq!(caller.fingerprint(), other.fingerprint());
         let packed = caller.pack().unwrap();
@@ -411,6 +497,9 @@ mod tests {
             unit.program().functions[0].statements[0],
             Stmt::Assign(_, Value::Call(1, _))
         ));
+        assert!(!leaf.is_materialized() && !edited.is_materialized());
+        let leaf = leaf.plan().unwrap();
+        let edited = edited.plan().unwrap();
         assert_ne!(leaf.fingerprint(), edited.fingerprint());
         assert!(edited.unpack(&leaf.pack().unwrap()).is_err());
         assert_eq!(
@@ -427,6 +516,7 @@ mod tests {
     #[test]
     fn packed_units_reject_truncation_version_skew_and_trailing_data() {
         let (plan, _) = plans(false, 42);
+        let plan = plan.plan().unwrap();
         let mut bytes = plan.pack().unwrap();
         for n in 0..bytes.len() {
             assert!(plan.unpack(&bytes[..n]).is_err());

@@ -294,8 +294,8 @@ Look for `jitter-object` and `jitter-ir` in the timing report.
 `jitter-fallback` indicates selection of AOT before execution. A native
 hit skips the IR lookup. Checking and batch erasure still precede launch.
 The compiler supplies a pinned revision. Import checks use its declaration
-index. On first demand it fingerprints the local signature, types, imports
-and instructions, without packing them. Jitter owns publication of the
+index. Only first demand constructs the local signature, type and import
+tables and fingerprints them with the instructions, without packing them. Jitter owns publication of the
 [packed IR](../codegen/README.md#packed-ir) in the shared store. Codegen
 decodes one record on an IR hit or after a cold compile. A native hit
 skips both packing and decoding. The `jitter-unit` counters distinguish
