@@ -1,0 +1,27 @@
+// `==`, `!=` and `<` on `bool` state their results (`core.check.prim`), and
+// search proves `==` contracts by cases on the operands.
+enum Ord3 { Less, Equal, Greater }
+
+fn same(a: &bool, b: &bool) -> (r: bool)
+    gives(@(r <==> a == b))
+{ a == b }
+
+fn order(a: &bool, b: &bool) -> (r: Ord3)
+    gives(@(match r { Ord3::Equal => a == b, _ => !(a == b) }))
+{
+    if a == b { Ord3::Equal }
+    else if b { Ord3::Less }
+    else { Ord3::Greater }
+}
+
+fn main() -> u32 {
+    let (t, f) = (true, false);
+    let mut n: u32 = 0u32;
+    if same(&t, &t) { n = n | 1u32; }
+    if !same(&t, &f) { n = n | 2u32; }
+    match order(&f, &t) { Ord3::Less => { n = n | 4u32; } _ => {} }
+    if f < t { n = n | 8u32; }
+    if true != false { n = n | 16u32; }
+    n
+}
+//~ exit 31
