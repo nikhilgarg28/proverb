@@ -6,9 +6,13 @@ fn count_up(n: u32) -> (r: u32)
 {
     let mut i = 0u32;
     let mut le: @(i <= n) = _;
-    while i < n {
+    while i < n gives(@(i === n)) {
         i += 1;
         le = _;
     }
     i
+}
+
+fn main() -> u32 {
+    count_up(7)
 }

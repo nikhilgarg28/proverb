@@ -3637,6 +3637,12 @@ struct LoopCx {
     /// (`Carried`): the pass's `within` proof, once the pass has made
     /// it.
     carry: Vec<String>,
+    /// The kept bindings the loop carries: a parameter of its head and of
+    /// its exit for each, proving the binding's template there
+    /// (`logic.kept.loop`).
+    kept: Vec<t::LocalId>,
+    /// The kept bindings declared outside the loop that its body assigns.
+    kept_written: BTreeSet<t::LocalId>,
 }
 
 /// A `for` loop's parts (`t::ExprKind::For`).
@@ -3718,6 +3724,10 @@ struct Body<'a> {
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
     contract: Vec<t::LocalId>,
+    /// Each proof binding of the body, with the number of loops it is
+    /// declared in: one assigned in a loop it is declared outside of is
+    /// carried by that loop (`logic.kept.loop`).
+    kept: BTreeMap<t::LocalId, usize>,
     /// The permissions of the function's `needs`, with their types.
     perms: Vec<(t::LocalId, t::TyId)>,
     /// In the `drop` of a `Drop` implementation, `self`, whose remaining
@@ -3862,6 +3872,67 @@ impl<'a> Body<'a> {
         self.push(Frame::LetE { x, ty, value });
     }
 
+    /// The proposition a proof binding `h` is declared to prove, its places
+    /// read at their current values: for a kept binding, its template
+    /// (`logic.kept`).
+    fn declared_prop(&mut self, h: t::LocalId) -> R<c::TmTree> {
+        let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) else {
+            return unsupported(self.at, "a proof binding of this type");
+        };
+        self.logic_term(self.tys.d.term(*p))
+    }
+
+    /// `h = e` for a kept binding `h`: a new proof of its template at the
+    /// current values, `e` or a hole the search fills (`logic.kept`). Each
+    /// loop it is declared outside of carries it from here.
+    fn kept_assign(&mut self, h: t::LocalId, value: &t::Expr) -> R<()> {
+        let prop = self.declared_prop(h)?;
+        let value = match value.kind {
+            t::ExprKind::Hole => {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::TmTree::Hole { id }
+            }
+            _ => self.logic_term(value)?,
+        };
+        let x = self.fresh(&self.local(h));
+        self.let_fact(x.clone(), &prop, &value);
+        self.names[h.0 as usize] = x;
+        let declared = self.kept[&h];
+        for l in self.loops.iter_mut().skip(declared) {
+            l.kept_written.insert(h);
+        }
+        Ok(())
+    }
+
+    /// The current proofs of the kept bindings loop `i` carries, its
+    /// carried terms first: the arguments of a jump to its head.
+    fn loop_args(&mut self, i: usize) -> Vec<c::LArg> {
+        let mut xs = self.loops[i].carry.clone();
+        xs.extend(self.kept_names(i));
+        xs.into_iter()
+            .map(|x| c::LArg::Term {
+                t: self.id(&c::TmTree::Var { x }),
+            })
+            .collect()
+    }
+
+    /// The current names of the kept bindings loop `i` carries.
+    fn kept_names(&self, i: usize) -> Vec<String> {
+        self.loops[i].kept.iter().map(|h| self.local(*h)).collect()
+    }
+
+    /// Whether `e` is `h = ..` for a kept binding `h`.
+    fn is_kept_assign(&self, e: &t::Expr) -> bool {
+        matches!(&e.kind, t::ExprKind::Assign { place, .. }
+            if matches!(place.kind, t::ExprKind::Local(h) if self.kept.contains_key(&h)))
+    }
+
+    /// The current name of each kept binding.
+    fn kept_now(&self) -> Vec<(t::LocalId, String)> {
+        self.kept.keys().map(|h| (*h, self.local(*h))).collect()
+    }
+
     /// [`Self::logic_term`], interned.
     fn logic_id(&mut self, e: &t::Expr) -> R<c::Tm> {
         let t = self.logic_term(e)?;
@@ -3945,6 +4016,7 @@ impl<'a> Body<'a> {
             tuples: BTreeSet::new(),
             level: 0,
             join_proofs: BTreeMap::new(),
+            kept: BTreeMap::new(),
         })
     }
 
@@ -4994,11 +5066,17 @@ impl<'a> Body<'a> {
     ) -> R<(Closed, Option<Flow>, BTreeSet<String>)> {
         let child = Seg::new(self.seg.flow.clone());
         let parent = mem::replace(&mut self.seg, child);
+        // a kept binding assigned on the path is a proof the path's own
+        // scope holds: past its end, the binding is the earlier proof
+        let kept = self.kept_now();
         let r = f(self).and_then(|()| {
             if self.ended() {
                 return Ok(None);
             }
             if let Exit::Jump(j) = &exit {
+                if self.kept_now() != kept {
+                    return unsupported(self.at, "a kept binding assigned on some paths to a join");
+                }
                 self.drop_doomed(j)?;
             }
             self.end_to(depth)?;
@@ -5007,12 +5085,15 @@ impl<'a> Body<'a> {
                 Exit::Jump(j) => self.jump(j),
                 Exit::Continue(i) => c::Stmt::Continue {
                     l: self.loops[i].l.clone(),
-                    args: vec![],
+                    args: self.loop_args(i),
                 },
             };
             self.end_with(s, vec![]);
             Ok(Some(flow))
         });
+        for (h, x) in kept {
+            self.names[h.0 as usize] = x;
+        }
         let mut child = mem::replace(&mut self.seg, parent);
         let arrives = r?;
         let tail = child.tail.take().expect("an arm ends");
@@ -5197,6 +5278,7 @@ impl<'a> Body<'a> {
                 self.fact(x, e)?;
                 // a logical local of the body from here on
                 self.contract.push(*local);
+                self.kept.insert(*local, self.loops.len());
             }
             // `let before = snap!(p);`: a logical value of the body, defined
             // where it stands (`core.ctx`), from here on a logical local
@@ -5233,7 +5315,7 @@ impl<'a> Body<'a> {
                 self.push(Frame::LetE { x, ty, value });
                 self.contract.push(*local);
             }
-            t::Stmt::Expr(e) if e.role == t::Role::Proof => {
+            t::Stmt::Expr(e) if e.role == t::Role::Proof && !self.is_kept_assign(e) => {
                 let x = self.fresh("fact");
                 self.fact(x, e)?;
             }
@@ -5326,10 +5408,19 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
+        use t::ExprKind as K;
+        // `h = e` for a kept proof binding `h` (`logic.kept`)
+        if let K::Assign { place, value } = &e.kind
+            && let K::Local(h) = place.kind
+            && self.kept.contains_key(&h)
+        {
+            self.kept_assign(h, value)?;
+            self.unit_into(dest);
+            return Ok(());
+        }
         if e.role != t::Role::Runtime {
             return unsupported(e.node, "a logical expression");
         }
-        use t::ExprKind as K;
         // `v # (p)` returning `v`: the entries go to the return
         if let K::Giving { value, entries } = &e.kind {
             self.giving = Some(entries.clone());
@@ -5648,14 +5739,7 @@ impl<'a> Body<'a> {
         self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
-        let args = self.loops[i]
-            .carry
-            .clone()
-            .into_iter()
-            .map(|x| c::LArg::Term {
-                t: self.id(&c::TmTree::Var { x }),
-            })
-            .collect();
+        let args = self.loop_args(i);
         self.end_with(c::Stmt::Continue { l, args }, vec![]);
         Ok(())
     }
@@ -5715,6 +5799,10 @@ impl<'a> Body<'a> {
                 }
             };
             let t = self.id(&t);
+            args.push(c::LArg::Term { t });
+        }
+        for x in self.kept_names(i) {
+            let t = self.id(&c::TmTree::Var { x });
             args.push(c::LArg::Term { t });
         }
         self.release_aliases(self.loops[i].level + 1);
@@ -6082,8 +6170,13 @@ impl<'a> Body<'a> {
         let base = self.seg.flow.clone();
         let fresh = self.fresh;
         let mut head = base.clone();
-        let (stmt, cx, written) = loop {
+        // the proofs of the kept bindings on entry: the body is run again
+        // with a parameter for each kept binding it is found to assign
+        let names = self.names.clone();
+        let mut kept: Vec<t::LocalId> = vec![];
+        let (stmt, cx, written, kept_params) = loop {
             self.fresh = fresh;
+            self.names = names.clone();
             self.loops.push(LoopCx {
                 label: label.clone(),
                 l: l.clone(),
@@ -6094,23 +6187,65 @@ impl<'a> Body<'a> {
                 breaks: vec![],
                 gives: gives_terms.clone(),
                 carry: vec![],
+                kept: kept.clone(),
+                kept_written: BTreeSet::new(),
             });
             let i = self.loops.len() - 1;
             let child = Seg::new(head.clone());
             let parent = mem::replace(&mut self.seg, child);
-            let r = body(self, i);
+            // each kept binding at the head: a parameter proving its
+            // template at the head's values
+            let mut params = vec![];
+            let r = kept
+                .iter()
+                .try_for_each(|h| {
+                    let r#type = self.declared_prop(*h)?;
+                    let r#type = self.id(&r#type);
+                    let x = self.fresh(&self.local(*h));
+                    params.push((x.clone(), c::LogicalTy::Ty { r#type }));
+                    self.names[h.0 as usize] = x;
+                    Ok(())
+                })
+                .and_then(|()| body(self, i));
             let mut child = mem::replace(&mut self.seg, parent);
             let cx = self.loops.pop().expect("the loop's context");
             r?;
             let mut seen = vec![head.clone()];
             seen.extend(cx.conts.iter().cloned());
             let next = agree(&base.scope, &seen);
-            if next == head {
+            let more: Vec<t::LocalId> = cx
+                .kept_written
+                .iter()
+                .filter(|h| !kept.contains(h))
+                .copied()
+                .collect();
+            if next == head && more.is_empty() {
                 let tail = child.tail.take().expect("a loop body ends");
-                break (close(child.frames, tail), cx, child.written);
+                break (close(child.frames, tail), cx, child.written, params);
             }
+            kept.extend(more);
             head = next;
         };
+        // the loop enters with each kept binding's proof before it; after
+        // it, each is its exit's parameter
+        let kept_inits: Vec<c::LArg> = kept
+            .iter()
+            .map(|h| c::LArg::Term {
+                t: c::tree::id(self.st, &c::TmTree::Var {
+                    x: names[h.0 as usize].clone(),
+                }),
+            })
+            .collect();
+        self.names = names;
+        let mut kept_exit = vec![];
+        if !cx.breaks.is_empty() {
+            for h in &kept {
+                let r#type = self.declared_prop(*h)?;
+                let x = self.fresh(&self.local(*h));
+                kept_exit.push((x.clone(), r#type));
+                self.names[h.0 as usize] = x;
+            }
+        }
         self.seg.written.extend(written.iter().cloned());
         // the carried iterator's value at the head has the name its
         // passes already use
@@ -6129,6 +6264,7 @@ impl<'a> Body<'a> {
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
         let exit_params = gives_params
             .into_iter()
+            .chain(kept_exit)
             .chain(never.iter().map(|z| {
                 let r#type = c::TmTree::Const {
                     name: "False".into(),
@@ -6144,7 +6280,7 @@ impl<'a> Body<'a> {
         // the carried proof's proposition, at the head's value of its local
         // the origin, then `within(origin, it)` at the head's value of the
         // iterator
-        let (params, inits) = match carried {
+        let (mut params, mut inits) = match carried {
             Some(cr) => {
                 if !listed.iter().any(|(x, _)| *x == cr.local) {
                     return unsupported(cr.node, "a loop that does not step its iterator");
@@ -6164,6 +6300,8 @@ impl<'a> Body<'a> {
             }
             None => (vec![], vec![]),
         };
+        params.extend(kept_params);
+        inits.extend(kept_inits);
         self.push(Frame::Loop {
             l,
             listed,
