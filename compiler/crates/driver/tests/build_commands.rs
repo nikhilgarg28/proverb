@@ -5054,6 +5054,19 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
                 })
                 .collect::<Vec<_>>()
         };
+        // Raw elaboration is reusable independently of proof admission.
+        // Only production reached elaboration for the rejected edit, so
+        // reverting it rebuilds one raw declaration there and none in tests.
+        let raw = counts("elaborated-decl");
+        match i {
+            0 => assert_eq!(raw, [(0, 4), (0, 6)]),
+            1 => assert_eq!(raw, [(4, 0), (6, 0)]),
+            2 | 5 => assert_eq!(raw, [(3, 1), (5, 1)]),
+            3 => assert_eq!(raw, [(3, 1)]),
+            4 => assert_eq!(raw, [(3, 1), (6, 0)]),
+            6 => assert_eq!(raw, [(2, 2), (2, 4)]),
+            _ => unreachable!(),
+        }
         if i == 3 {
             assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
             assert!(!events.iter().any(|e| e.get("event").is_some()));

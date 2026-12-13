@@ -815,7 +815,7 @@ fn load(
             timings,
             inputs,
             Some(package),
-            &mut session.target(options).terms,
+            Some(&mut session.target(options).frontend),
         ),
         None => pipeline::load(options, timings, inputs, Some(package)),
     }
