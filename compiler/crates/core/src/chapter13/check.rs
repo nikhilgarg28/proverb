@@ -27,6 +27,7 @@ use super::{
     Stmt, Target, Tm, Ty, TyParam,
 };
 
+use super::error::Cause;
 pub use super::error::{CoreError, Rule};
 
 /// A rejection, with the rule that rejects.
@@ -35,12 +36,15 @@ pub type Chk<T> = Result<T, CoreError>;
 macro_rules! need {
     ($b:expr, $r:expr, $($m:tt)+) => {
         if !$b {
-            return Err(CoreError::new($r, format!($($m)+)));
+            fail!($r, $($m)+);
         }
     };
 }
 
 macro_rules! fail {
+    ($r:expr, $cause:path, $($m:tt)+) => {
+        return Err(CoreError::new($r, format!($($m)+)).because($cause))
+    };
     ($r:expr, $($m:tt)+) => {
         return Err(CoreError::new($r, format!($($m)+)))
     };
@@ -1071,7 +1075,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         }
                     },
                     Content::Moved => {
-                        fail!(Rule::CheckUnpack, "the field {f} of a moved-out place")
+                        fail!(
+                            Rule::CheckUnpack,
+                            Cause::UnavailableMove,
+                            "the field {f} of a moved-out place"
+                        )
                     }
                     Content::AnyOpen(..) => fail!(
                         Rule::AnyOpen,
@@ -1188,7 +1196,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Copy { p } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckCopy, "the place is not whole")
+                    fail!(
+                        Rule::CheckCopy,
+                        Cause::UnavailableCopy,
+                        "the place is not whole"
+                    )
                 };
                 need!(k.copy(self.st, &t), Rule::CheckCopy, "the type is not Copy");
                 need!(
@@ -1206,7 +1218,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Move { p } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(Rule::CheckMove, "the place is not whole")
+                    fail!(
+                        Rule::CheckMove,
+                        Cause::UnavailableMove,
+                        "the place is not whole"
+                    )
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
@@ -1764,6 +1780,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             fs.intrinsic != Some(super::Intrinsic::Drop)
                 || f.types.iter().all(|t| self.k.droppable(self.st, t)),
             Rule::CtxDrop,
+            Cause::NoDrop,
             "no drop exists for the type"
         );
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
@@ -2621,7 +2638,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the hold of a path binds nothing"
                 );
                 let Content::Whole(t) = l.content else {
-                    fail!(Rule::CheckRelease, "the held place is not whole")
+                    fail!(
+                        Rule::CheckRelease,
+                        Cause::AliasIncomplete,
+                        "the held place is not whole"
+                    )
                 };
                 self.writes(s.drop_hold(x), rp, Content::Whole(t))
             }
@@ -2771,6 +2792,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         need!(
                             *m != Mode::Val,
                             Rule::CheckAccessorDef,
+                            Cause::LocalRoot,
                             "a local is not a root"
                         );
                         need!(
@@ -2780,7 +2802,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         );
                         Ok(vec![])
                     }
-                    None => fail!(Rule::CheckAccessorDef, "a local is not a root"),
+                    None => fail!(
+                        Rule::CheckAccessorDef,
+                        Cause::LocalRoot,
+                        "a local is not a root"
+                    ),
                 },
             },
         }
@@ -2844,6 +2870,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         need!(
                             !self.depended(s, p)?,
                             Rule::CheckAccessorDef,
+                            Cause::DependentField,
                             "an exclusive yielded place is a field another field of its parent depends on"
                         );
                     }
@@ -2868,6 +2895,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         need!(
                             !(*ex || qex) || !self.overlaps(&rp, &q),
                             Rule::CheckAccessorDef,
+                            Cause::OverlappingResults,
                             "an exclusive yielded place overlaps another"
                         );
                     }
@@ -3047,6 +3075,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     k.has_type(self.st, &s.logic, &value, &ty),
                     Rule::SyntaxTerms,
+                    Cause::BindingType,
                     "the term bound to {x} does not check"
                 );
                 // `core.ctx`: the entry keeps its value, as a primitive's
@@ -4349,6 +4378,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
                 if !ok {
                     fail!(
                         Rule::CheckTrait,
+                        Cause::TraitSignature,
                         "{f} does not have the signature of {}::{m} over Self",
                         t.name
                     )
@@ -4567,6 +4597,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
             {
                 fail!(
                     Rule::CheckTrait,
+                    Cause::TraitSignature,
                     "{f} does not have the signature of {}::{m}",
                     i.r#trait
                 )
