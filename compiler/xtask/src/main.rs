@@ -248,6 +248,43 @@ fn valid_code(code: &str) -> bool {
         && code[1..].chars().all(|c| c.is_ascii_digit())
 }
 
+/// Diagnostics documented for the chapter 13 path are exercised with
+/// its declaration checks and elaborator. An unrelated stop must fail
+/// even a positive example, so include the reason in that case.
+fn chapter13_diagnostics(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+) -> Vec<String> {
+    use proverb_core::chapter13 as c;
+    use proverb_elab::{from_source::chapter13_program, from_typed::FactSearch};
+    let errors = proverb_types::typed_out::declaration_errors(resolved, checked);
+    if !errors.is_empty() {
+        return errors
+            .into_iter()
+            .map(|(_, d)| d.code.to_string())
+            .collect();
+    }
+    let mut st = c::new_store();
+    let (p, _) = match chapter13_program(&mut st, resolved, checked, 64) {
+        Ok(output) => output,
+        Err(stop) => {
+            return vec![match stop.diagnostic {
+                Some((error, _)) => proverb_syntax::Code(error.code).to_string(),
+                None => stop.why,
+            }];
+        }
+    };
+    let p = p.after(c::prelude());
+    if proverb_core::generics::chapter13::growing_call(&p).is_some() {
+        return vec![proverb_elab::codes::GROWING_RECURSION.to_string()];
+    }
+    c::check::check_program_with(&mut st, &p, Some(&FactSearch))
+        .err()
+        .map(|e| e.to_string())
+        .into_iter()
+        .collect()
+}
+
 fn check(root: &Path) -> bool {
     let mut r = Report {
         errors: Vec::new(),
@@ -563,10 +600,14 @@ fn check(root: &Path) -> bool {
                 .collect();
             // These examples go through checking and elaboration when all
             // earlier stages accepted the source.
-            if ((300..400).contains(&number)
-                || proverb_elab::codes::ALL
-                    .iter()
-                    .any(|code| code.to_string() == *page))
+            let chapter13 = text
+                .lines()
+                .any(|line| line == "- **Pipeline:** Chapter 13");
+            if !chapter13
+                && ((300..400).contains(&number)
+                    || proverb_elab::codes::ALL
+                        .iter()
+                        .any(|code| code.to_string() == *page))
                 && all.is_empty()
             {
                 let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
@@ -577,7 +618,11 @@ fn check(root: &Path) -> bool {
                     all.push(d);
                 }
             }
-            let all = codes_of(&all);
+            let all = if chapter13 && all.is_empty() {
+                chapter13_diagnostics(&resolved, &checked)
+            } else {
+                codes_of(&all)
+            };
             match kind.strip_prefix("reject ") {
                 Some(want) if want != page => r.error(
                     &at,

@@ -840,7 +840,7 @@ pub fn load(
                     .node(node.0)
                     .span();
                 let d = Diagnostic::new(
-                    Code(237),
+                    proverb_elab::codes::GROWING_RECURSION,
                     message,
                     span,
                     "this call grows the type on a recursive path",
@@ -849,7 +849,11 @@ pub fn load(
                 report_source(&resolved, origin.file as usize, &d, options.json);
                 return Err(Failure::reported());
             }
-            return Err(Failure::new(237, message, help));
+            return Err(Failure::new(
+                proverb_elab::codes::GROWING_RECURSION.0,
+                message,
+                help,
+            ));
         }
         return Ok(Loaded {
             core: Core::Chapter13(Box::new(Chapter13 {
