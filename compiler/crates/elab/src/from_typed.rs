@@ -1322,7 +1322,12 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let local = |i: usize| t::LocalId(i as u32);
             let indices: Vec<t::LocalId> =
                 (0..s.indices.len().min(names.len())).map(local).collect();
-            let siblings: Vec<t::LocalId> = (indices.len()..names.len()).map(local).collect();
+            // A binder in a proof field also has a local, but only the
+            // declared fields can be referenced as sibling snapshots.
+            let siblings: Vec<t::LocalId> = (indices.len()..names.len())
+                .take(s.fields.len())
+                .map(local)
+                .collect();
             let fields = s
                 .fields
                 .iter()
@@ -1331,9 +1336,47 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                         return Ok((f.name.clone(), tys.ty(st, d.node, f.ty)?));
                     }
                     let mut scope = logic::Scope::new(&indices, &siblings, &names);
-                    let (entry, perm) = tys.entry_type(d.node, f.ty, &mut scope)?;
+                    scope.holes = Some(vec![]);
+                    let (mut entry, perm) = tys.entry_type(d.node, f.ty, &mut scope)?;
                     if perm {
                         return unsupported(d.node, "a permission field");
+                    }
+                    // A proof field may read an array under a quantified
+                    // bound. Solve such obligations before copying the
+                    // declaration into any snapshot shape. Only the
+                    // binders of the proposition are facts here.
+                    if let Some(hs) = scope.holes
+                        && !hs.is_empty()
+                        && let logic::Entry::Ty(t) = &mut entry
+                    {
+                        let base = c::prelude();
+                        let mut k = c::kernel::Kernel::new_after(st, base, base);
+                        k.scope = tys.ty_params(st, d.node, &s.type_params)?;
+                        let mut locals = vec![];
+                        for field in &s.fields {
+                            if !matches!(tys.d.ty(field.ty), t::Ty::Proof(_)) {
+                                let ty = tys.snapshot_type(d.node, field.ty)?;
+                                locals.push((field.name.clone(), search::prop(st, &ty)));
+                            }
+                        }
+                        *t = holes::fill_in(&k, st, &locals, t).map_err(|error| {
+                            let at = match error {
+                                holes::Unfilled::Unproved(id) => hs.iter().find(|h| h.id == id),
+                                holes::Unfilled::Form => None,
+                            };
+                            Unsupported {
+                                node: at.map_or(d.node, |h| h.node),
+                                construct: "a proof in a field type",
+                                internal: false,
+                                diagnostic: at.map(|h| {
+                                    Unproved {
+                                        file: d.file,
+                                        callee: h.callee.clone(),
+                                    }
+                                    .into()
+                                }),
+                            }
+                        })?;
                     }
                     Ok((f.name.clone(), c::Ty::Logical { ty: entry.core(st) }))
                 })

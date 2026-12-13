@@ -399,7 +399,9 @@ impl<'a> Emit<'a> {
             matches!(self.view.kind(ty), Kind::Array(e, _)
                 if matches!(self.view.kind(e), Kind::Adt(id, _) if self.resolved.world.is_lang(id,"slot")))
         });
-        if self.returning.is_some()
+        // Sibling snapshots in a proof field have the same slot tags
+        // as parameters of a run-time function.
+        if (self.returning.is_some() || slots)
             && let Some(array) = self.indexed_snapshot(base, &list)?
             && let t::Ty::Array {
                 elem: element,

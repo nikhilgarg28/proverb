@@ -324,7 +324,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// A type written in a statement, with its current values filled in.
     fn ty_here(&mut self, s: &State, a: &LogicalTy) -> Chk<LogicalTy> {
         let vs = self.nows_here(s, a.holes(self.st))?;
-        Ok(a.fill(self.st, &vs))
+        let a = a.fill(self.st, &vs);
+        self.complete_prop(s, a)
+    }
+
+    /// A proof's proposition can itself contain proofs, for example
+    /// the bound on a quantified array access. Fill these under their
+    /// binders before requesting a proof of the outer proposition.
+    fn complete_prop(&mut self, s: &State, a: LogicalTy) -> Chk<LogicalTy> {
+        if let LogicalTy::Ty { r#type } = a
+            && self.st.info(r#type.0).has_hole()
+        {
+            let prop = LogicalTy::Ty {
+                r#type: mk::sort(self.st, 0),
+            };
+            return Ok(LogicalTy::Ty {
+                r#type: self.term_here(s, &r#type, &prop)?,
+            });
+        }
+        Ok(a)
     }
 
     /// A join point's or loop's parameters, their current values read
@@ -355,7 +373,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .collect();
             self.fills.extend(vs.iter().cloned());
             vs.extend(self.nows_here(s, rest)?);
-            out.push((x.clone(), a.fill(self.st, &vs)));
+            let mut a = a.fill(self.st, &vs);
+            if let LogicalTy::Ty { r#type } = &a
+                && self.st.info(r#type.0).has_hole()
+            {
+                // Use symbolic loop values, never their initial contents.
+                // Earlier proof parameters are available in this telescope.
+                let mut scope = s.clone();
+                for (place, name) in listed {
+                    let Some(local) = s.lookup(place) else {
+                        fail!(Rule::CheckJoin, "no local {place}");
+                    };
+                    scope
+                        .logic
+                        .push((name.clone(), self.k.snap(self.st, &local.ty)));
+                }
+                scope.logic.extend(out.iter().cloned());
+                a = self.complete_prop(&scope, a)?;
+            }
+            out.push((x.clone(), a));
         }
         Ok(out)
     }

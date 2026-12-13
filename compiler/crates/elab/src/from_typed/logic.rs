@@ -3374,7 +3374,9 @@ impl Types<'_> {
             return self.term(body, s);
         };
         // a parameter's type is reported at the parameter
-        let at = self.d_fn_local(body.node, *x).map_or(body.node, |l| l.node);
+        let at = self
+            .binder_local(body.node, *x)
+            .map_or(body.node, |l| l.node);
         let domain = self.logical_type(at, *ty)?;
         let body = s.under(Some(*x), |s| self.lambda(rest, body, s))?;
         Ok(c::TmTree::Lam {
@@ -3414,7 +3416,7 @@ impl Types<'_> {
         let Some((x, rest)) = binders.split_first() else {
             return self.term(body, s);
         };
-        let l = &self.d_fn_local(body.node, *x)?;
+        let l = &self.binder_local(body.node, *x)?;
         let domain = self.logical_type(l.node, l.ty)?;
         let body = s.under(Some(*x), |s| self.forall(rest, body, s))?;
         Ok(pi(domain, body))
@@ -4340,7 +4342,7 @@ impl Types<'_> {
                 continue;
             }
             seen.push(*b);
-            let l = self.d_fn_local(from.node, *b)?;
+            let l = self.binder_local(from.node, *b)?;
             let t::Ty::Proof(prop) = self.d.ty(l.ty) else {
                 continue;
             };
@@ -4472,7 +4474,7 @@ impl Types<'_> {
             .map(|(x, _)| *x)
             .chain(f.params.iter().map(|q| q.local))
         {
-            let l = self.d_fn_local(node, x)?;
+            let l = self.binder_local(node, x)?;
             let mut scope = new_scope();
             // a proof parameter's type is its proposition
             let d = self.under_all(&locals, &mut scope, |s| match self.d.ty(l.ty) {
@@ -4628,13 +4630,17 @@ impl Types<'_> {
         }
     }
 
-    fn d_fn_local(&self, node: t::NodeId, x: t::LocalId) -> R<t::LocalDecl> {
-        match &self.d.kind {
-            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => match f.locals.get(x.0 as usize) {
-                Some(l) => Ok(l.clone()),
-                None => unsupported(node, "a binder this declaration does not declare"),
-            },
-            _ => unsupported(node, "a quantifier outside a function"),
+    fn binder_local(&self, node: t::NodeId, x: t::LocalId) -> R<t::LocalDecl> {
+        // A quantified proof field introduces its own locals after the
+        // indices and sibling fields of the declaring struct.
+        let locals = match &self.d.kind {
+            t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.locals,
+            t::DeclKind::Struct(s) => &s.locals,
+            _ => return unsupported(node, "a quantifier outside a function or struct"),
+        };
+        match locals.get(x.0 as usize) {
+            Some(l) => Ok(l.clone()),
+            None => unsupported(node, "a binder this declaration does not declare"),
         }
     }
 

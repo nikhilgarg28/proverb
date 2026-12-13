@@ -5747,6 +5747,90 @@ pub fn __partial_open_a2_s(xs: [Ticket; 2]) -> [Slot<Ticket>; 2] {
 }
 
 #[test]
+fn partial_values_quantified_proof_field_checks_the_bound() {
+    let w = Workspace::new();
+    let example = r#"
+struct Bounded { n: usize, small: @(forall |j: Nat| j < n ==> j < 4) }
+fn main() -> u32 {
+    let _b = Bounded { n: 4, small: _ };
+    7
+}
+"#;
+    w.write("field.prvb", example);
+    success(w.run(&["check", "field.prvb", "--chapter13"]));
+    w.write("field.prvb", example.replace("n: 4", "n: 5"));
+    let out = w.run(&["check", "field.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(!out.status.success() && why.contains("P0312"), "{why}");
+}
+
+#[test]
+fn partial_values_quantified_field_requires_bounds_and_contents() {
+    let w = Workspace::new();
+    let example = r#"
+use std::partial::Slot;
+struct Blank {
+    data: [Slot<u32>; 4],
+    empty: @(forall |j: Nat| j < 4 ==> matches!(data[j], Slot::Empty)),
+}
+fn main() -> u32 {
+    let _b = Blank { data: [Slot::Empty; 4], empty: _ };
+    0
+}
+"#;
+    w.write("blank.prvb", example);
+    success(w.run(&["check", "blank.prvb", "--chapter13"]));
+    for bad in [
+        example.replace("j < 4", "j < 5"),
+        example.replace("Slot::Empty))", "Slot::Full(_)))"),
+    ] {
+        w.write("blank.prvb", bad);
+        let out = w.run(&["check", "blank.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_loop_checks_bounds_at_entry_and_after_each_write() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/prefix-loop.prvb");
+    w.write("prefix.prvb", source);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "prefix.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "prefix",
+        ]));
+        let status = Command::new(w.0.join("prefix")).status().unwrap();
+        assert_eq!(status.code(), Some(31), "{backend}");
+    }
+    for (bad, site) in [
+        (source.replace("data[i].write(i as u32);", ""), "full = _"),
+        (
+            source.replace("i = i + 1;", "data[i].write(8); i = i + 1;"),
+            "data[i].write(8)",
+        ),
+        (source.replace("j < 4 ==>", "j < 5 ==>"), "let mut empty"),
+        (source.replace("j < i ==>", "j < i + 1 ==>"), "let mut full"),
+    ] {
+        w.write("prefix.prvb", bad);
+        let out = w.run(&["check", "prefix.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_quantified_push_preserves_the_prefix_and_suffix() {
     let w = Workspace::new();
     let program = include_str!("../../../../perf/partial/quantified.prvb");

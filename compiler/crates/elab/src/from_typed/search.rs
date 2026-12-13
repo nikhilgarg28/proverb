@@ -20,6 +20,7 @@
 //!   checker rejects it.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_core::chapter13::tree::apps;
 use proverb_store::terms::Store;
 
@@ -330,9 +331,16 @@ fn proofs(
             }
             let goal = ty.fill(fills);
             proofs(k, st, l, &goal, depth, fills)?;
-            let goal = goal.fill(fills);
+            let mut goal = goal.fill(fills);
+            // A proof of a quantified proposition can itself depend on
+            // a bound under the quantifier. Close that inner obligation
+            // in its binder scope before proving the enclosing goal.
             if !goal.holes().is_empty() {
-                return None;
+                under_binders(k, st, l, &goal, fills)?;
+                goal = goal.fill(fills);
+                if !goal.holes().is_empty() {
+                    return None;
+                }
             }
             let goal = prop(st, &goal);
             // what the search proposes is checked before it is taken
@@ -374,9 +382,16 @@ fn fact(
             .find(|(_, b)| matches!(b, c::LogicalTy::Ty { .. }) && k.conv(st, l, b, a))
             .map(|(x, _)| c::TmTree::Var { x: x.clone() });
     };
+    // An exact match wins in first_same. Find it before expanding the
+    // context into trees or synthesizing any additional facts.
+    if let Some(id) = prop_id(a)
+        && let Some((x, _)) = l.iter().rev().find(|(_, b)| prop_id(b) == Some(id))
+    {
+        return Some(c::tree::var(x));
+    }
     // The facts in scope, newest first, then the parts of conjunctions,
     // compared with the goal in one pass of the kernel.
-    let parts: Vec<(c::TmTree, c::TmTree)> = facts(st, l)
+    let parts: Vec<(c::TmTree, c::TmTree)> = comparison_facts(st, l)
         .into_iter()
         .filter(|(p, _)| !matches!(p, c::TmTree::Var { .. }))
         .collect();
@@ -422,6 +437,31 @@ pub(super) fn order_le(
 /// their propositions: `h`, and for `h : And p q` also `And.left` and
 /// `And.right` of it, a few levels deep.
 fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)> {
+    collect_facts(st, l, |_| true)
+}
+
+/// Skip large universal contracts and equations about unrelated payloads
+/// before expanding their trees. Neither contributes a numeric comparison
+/// or a derived fact. Keep conjunctions, negations, and let-bound facts.
+fn comparison_facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)> {
+    collect_facts(st, l, |t| match st.tm_view(t) {
+        View::Pi { body, .. } => mk::as_const(st, body) == Some("False"),
+        View::App { .. } => {
+            let (head, args) = mk::spine(st, t);
+            mk::as_const(st, head) != Some("Eq")
+                || args
+                    .first()
+                    .is_some_and(|ty| mk::as_const(st, *ty) == Some("Nat"))
+        }
+        _ => true,
+    })
+}
+
+fn collect_facts(
+    st: &Store,
+    l: &[(String, c::LogicalTy)],
+    select: impl Fn(c::Tm) -> bool,
+) -> Vec<(c::TmTree, c::TmTree)> {
     fn split(p: c::TmTree, t: c::TmTree, depth: u32, out: &mut Vec<(c::TmTree, c::TmTree)>) {
         // A fact under a `let` is its body at the value.
         let t = match t {
@@ -519,7 +559,8 @@ fn facts(st: &Store, l: &[(String, c::LogicalTy)]) -> Vec<(c::TmTree, c::TmTree)
     let defs = definitions(st, l);
     let mut out = vec![];
     for (h, b) in l.iter().rev() {
-        if let Some(r#type) = &prop_of(st, b) {
+        if let Some(id) = prop_id(b).filter(|id| select(*id)) {
+            let r#type = &c::tree::tree(st, id);
             split(
                 c::TmTree::Var { x: h.clone() },
                 read_through(&defs, r#type),
@@ -872,7 +913,7 @@ fn counter_bound(
         return None;
     }
     let nat = konst("Nat");
-    let equations = facts(st, l);
+    let equations = comparison_facts(st, l);
     let mut steps = Vec::new();
     let mut at = goal.clone();
     for _ in 0..equations.len().min(64) {
@@ -889,7 +930,9 @@ fn counter_bound(
         if closed(&at) {
             let mut proof = compute(&at)?;
             let a = prop(st, &at);
-            if !has_type(k, st, l, &proof, &a) {
+            // The terminal comparison and its proof are closed, so no
+            // snapshots or earlier quantified contracts are needed here.
+            if !has_type(k, st, &[], &proof, &a) {
                 return None;
             }
             for (t, v, h, body) in steps.into_iter().rev() {
@@ -924,7 +967,7 @@ fn bound_at_equal(
     };
     let [a, b] = args.as_slice() else { return None };
     let nat = konst("Nat");
-    let facts = facts(st, l);
+    let facts = comparison_facts(st, l);
     for (p, statement) in &facts {
         let Some(("Nat.le", _, sides)) = spine(statement) else {
             continue;
@@ -1010,6 +1053,9 @@ fn bounded_read(
         return None;
     };
     for (x, ty) in l.iter().rev() {
+        if !prop_id(ty).is_some_and(|t| matches!(st.tm_view(t), View::Pi { .. })) {
+            continue;
+        }
         let Some(T::Pi { domain, body }) = prop_of(st, ty) else {
             continue;
         };

@@ -26,11 +26,32 @@ def program(length, mode="calls"):
     source = builder(length)
     if mode == "methods":
         return source
-    if mode == "push":
+    if mode in ("push", "fill"):
         start, marker, _ = source.partition("    pub fn complete(")
         if not marker:
             raise ValueError("Cannot find the completion method")
-        return start.replace("{Slot, finish}", "Slot") + "}\n"
+        source = start.replace("{Slot, finish}", "Slot") + "}\n"
+        if mode == "push":
+            return source
+    if mode in ("loop", "fill"):
+        end = "    0" if mode == "fill" else (
+            "    let ys = b.complete();\n    ys[0]" if length else "    let _ys = b.complete();\n    0"
+        )
+        return source + f"""
+fn main() -> u32 {{
+    let mut b: Filling<u32> = Filling::new();
+    let mut limit: @(b.len <= {length}usize) = _;
+    let mut full: @(forall |j: Nat| j < b.len ==> matches!(b.data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| b.len <= j && j < {length} ==> matches!(b.data[j], Slot::Empty)) = _;
+    while b.len < {length}usize gives(@(b.len === {length}usize)) {{
+        b.push(7);
+        limit = _;
+        full = _;
+        empty = _;
+    }}
+{end}
+}}
+"""
     if length == 0:
         return source + """
 fn main() -> u32 {
@@ -53,8 +74,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--lengths", type=int, nargs="+", default=[0, 1, 2, 4])
-    parser.add_argument("--modes", choices=("push", "methods", "calls"), nargs="+",
-                        default=["calls"], help="Check new and push, add complete, or add calls")
+    parser.add_argument("--modes", choices=("push", "methods", "calls", "loop", "fill"), nargs="+",
+                        default=["calls"], help="Compare definitions, unrolled calls and loops with or without completion")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
