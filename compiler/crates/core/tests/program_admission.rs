@@ -191,3 +191,42 @@ fn cached_library_requires_its_declarations_and_store() {
     let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();
     assert!(err.to_string().contains("no trait UnknownTrait"), "{err}");
 }
+
+#[test]
+fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let mut sig = p["fns"][0][1].clone();
+    sig["ret"] = json!({"owned":{"ty":"bool"}});
+    sig["needs"] = json!([]);
+    sig["params"] = json!([]);
+    sig["gives"] = json!([]);
+    sig["erased"] = json!(false);
+    let body = json!({"ret":{"o":{"const":{"c":{"bool":{"value":true}}}},"gives":[]}});
+    p["erasedFns"] = json!([]);
+    p["fns"] = json!([["a", sig], ["b", sig]]);
+    p["bodies"] = json!([["a", body], ["b", body]]);
+    let mut session = c::check::Session::default();
+    let check = |st: &mut Store, cache: &mut c::check::Session, p: Value, jobs| {
+        let p = read(st, p).after(c::prelude());
+        cache.check(st, &p, jobs)
+    };
+    assert_eq!(check(&mut st, &mut session, p.clone(), 2).unwrap(), 0);
+    let total = check(&mut st, &mut session, p.clone(), 1).unwrap();
+    assert!(total >= 2);
+    p["bodies"][1][1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(false);
+    assert_eq!(
+        check(&mut st, &mut session, p.clone(), 2).unwrap(),
+        total - 1
+    );
+    let mut invalid = p.clone();
+    invalid["bodies"][0][1]["ret"]["o"]["const"]["c"] = json!("unit");
+    let err = check(&mut st, &mut session, invalid.clone(), 2).unwrap_err();
+    let eager = read(&mut st, invalid).after(c::prelude());
+    assert_eq!(err, c::check::check_program(&mut st, &eager).unwrap_err());
+    assert_eq!(check(&mut st, &mut session, p.clone(), 2).unwrap(), total);
+    let mut changed = p.clone();
+    changed["fns"][0][1]["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    assert!(check(&mut st, &mut session, changed, 2).is_err());
+    assert_eq!(check(&mut c::new_store(), &mut session, p, 2).unwrap(), 0);
+}

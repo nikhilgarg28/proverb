@@ -58,6 +58,18 @@ pub struct Checked13<'p> {
 }
 
 impl<'p> Checked13<'p> {
+    /// Recheck a fully filled revision in a live session. Return the
+    /// number of local judgments retained from its last successful check.
+    pub fn in_session(
+        st: &'p mut proverb_store::terms::Store,
+        program: &'p c::Program,
+        session: &mut c::check::Session,
+        threads: usize,
+    ) -> std::result::Result<(Self, usize), c::error::CoreError> {
+        let reused = session.check(st, program, threads)?;
+        Ok((Self { st, program }, reused))
+    }
+
     pub fn new(st: &'p mut proverb_store::terms::Store, program: &'p c::Program) -> Result<Self> {
         c::check::check_program(st, program).map_err(|e| Error {
             kind: ErrorKind::Rejected,

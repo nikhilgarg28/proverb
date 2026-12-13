@@ -1,9 +1,7 @@
 //! The item interface to Chapter 13 erasure. Requests carry their revision
 //! with them. Their identities do not. Reuse across revisions also requires
 //! validating the definition, target, specialization and other inputs.
-use super::{
-    Checked13, Cx, Instance, Kind, Specialization, Table, body, c, link, unsupported,
-};
+use super::{Checked13, Cx, Instance, Kind, Specialization, Table, body, c, link, unsupported};
 use crate::{Function, Program, Result};
 
 /// Shared immutable environment for a checked revision. Building this
