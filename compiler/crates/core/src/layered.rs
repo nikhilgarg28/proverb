@@ -391,6 +391,16 @@ impl<T: Clone> LayeredVec<T> {
         first.iter().cloned().chain(self).collect()
     }
 
+    /// Compare the complete prefix. Frozen library tables normally share
+    /// their allocation, even after appending program declarations.
+    pub(crate) fn starts_with(&self, first: &Self) -> bool
+    where
+        T: PartialEq,
+    {
+        (first.own.is_empty() && Arc::ptr_eq(&self.base, &first.base))
+            || (self.len() >= first.len() && self.iter().take(first.len()).eq(first.iter()))
+    }
+
     /// Every item in one layer of its own, to change in place: costs as
     /// much as the whole list.
     pub fn make_mut(&mut self) -> &mut Vec<T> {

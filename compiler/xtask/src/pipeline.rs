@@ -63,6 +63,12 @@ fn elaborate_source(
     if checked.errors() > 0 {
         return Err(("type checking", first(checked.render(&resolved))));
     }
+    if let Some((_, d)) = proverb_types::typed_out::declaration_errors(&resolved, &checked)
+        .into_iter()
+        .next()
+    {
+        return Err(("typed trees", format!("{}: {}", d.code, d.message)));
+    }
     chapter13_program(st, &resolved, &checked, 64)
         .map(|(p, _)| p)
         .map_err(|s| {
@@ -122,6 +128,12 @@ fn erase_source(
 ) -> Result<c::Program, (&'static str, String)> {
     let mut p = elaborate_source(st, text)?;
     let mut joined = p.clone().after(prelude);
+    if let Some(growth) = proverb_core::generics::chapter13::growing_call(&joined) {
+        return Err((
+            "generic growth",
+            format!("P0237: unbounded type argument for `{}`", growth.parameter),
+        ));
+    }
     let checked = Checked13::filling(st, &mut joined, &proverb_elab::from_typed::FactSearch)
         .map_err(|e| ("the chapter 13 checker", e.to_string()))?;
     for (policy, _, _, _) in compared_policies() {
