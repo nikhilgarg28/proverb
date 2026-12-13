@@ -162,6 +162,17 @@ impl PartialOrder for Int {
     logic fn le(a: Int, b: Int) -> Prop { a <= b }
 }
 
+// Propositional steps, for proofs written out rather than searched for
+// (`logic.fn.lemma`): std's generated tuple orders use them.
+pub logic fn or_left(p: Prop, q: Prop, h: @p) -> @(p || q) { _ }
+pub logic fn or_right(p: Prop, q: Prop, h: @q) -> @(p || q) { _ }
+pub logic fn not_or(p: Prop, q: Prop, hp: @(!p), hq: @(!q)) -> @(!(p || q)) { _ }
+pub logic fn and3(p: Prop, q: Prop, r: Prop, hp: @p, hq: @q, hr: @r) -> @(p && q && r) { _ }
+pub logic fn not_and3_first(p: Prop, q: Prop, r: Prop, h: @(!p)) -> @(!(p && q && r)) { _ }
+pub logic fn not_and3_last(p: Prop, q: Prop, r: Prop, h: @(!r)) -> @(!(p && q && r)) { _ }
+pub logic fn iff_left(p: Prop, q: Prop, i: @(p <==> q), h: @q) -> @p { _ }
+pub logic fn iff_left_not(p: Prop, q: Prop, i: @(p <==> q), h: @(!q)) -> @(!p) { _ }
+
 // A logical value of a narrower type read as a wider one: the identity on
 // every type, and the inclusion of `Nat` in `Int`. An operator trait
 // states its result with it where the logic's result is wider than the

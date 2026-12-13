@@ -98,7 +98,7 @@ fn tuples() -> String {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::{ModelOf, PartialOrder};\n\
+         use std::logical::{ModelOf, PartialOrder, or_left, or_right, not_or, and3, not_and3_first, not_and3_last, iff_left, iff_left_not};\n\
          use std::option::Option;\n",
     );
     for n in 0..=TUPLE_ARITY {
@@ -219,7 +219,13 @@ fn tuple_impls(n: usize) -> String {
             }
         }
     };
-    let partial = lex("partial_cmp", "Some(Ordering::Equal)");
+    // from two components on, each arm proves the contract step by step
+    // (`partial_steps`); a 1-tuple's contract is its component's
+    let partial = if n >= 2 {
+        partial_steps(n, 0)
+    } else {
+        lex("partial_cmp", "Some(Ordering::Equal)")
+    };
     let total = lex("cmp", "Ordering::Equal");
     format!(
         "{eq_head}\n\
@@ -262,6 +268,187 @@ fn tuple_impls(n: usize) -> String {
         po_body = format!("{}{}", openings(&model), body(partial)),
         o_body = body(total),
     )
+}
+
+/// The four atoms of a `partial_cmp` contract, in order: `self < other`,
+/// `self <= other`, `other < self`, `other <= self`, as the operands and
+/// operator of each.
+const ATOMS: [(&str, &str, &str); 4] = [
+    ("self", "other", "<"),
+    ("self", "other", "<="),
+    ("other", "self", "<"),
+    ("other", "self", "<="),
+];
+
+/// The lexicographic order on the components `k..n` of `a` and `b`,
+/// written out: `lt`'s body if `strict`, else `le`'s, at `k = 0`.
+fn order_on(k: usize, n: usize, strict: bool, a: &str, b: &str) -> String {
+    let last = if strict { "<" } else { "<=" };
+    let mut out = format!("{a}.{} {last} {b}.{}", n - 1, n - 1);
+    for i in (k..n - 1).rev() {
+        let rest = if out.contains("||") {
+            format!("({out})")
+        } else {
+            out
+        };
+        out = format!("{a}.{i} < {b}.{i} || ({a}.{i} <= {b}.{i} && {b}.{i} <= {a}.{i} && {rest})");
+    }
+    out
+}
+
+/// The body of an `n`-tuple's `partial_cmp` from component `i` on: a
+/// `match` on that component's `partial_cmp`, each arm spelled out as
+/// proof steps, since search alone does not find these proofs at a cost
+/// that stays flat in `n` (the owner's decision: no search step for them).
+/// Each arm restates the component's four atoms, which its contract gives
+/// at that result; then for each atom of the tuple's contract, the order
+/// on the components from `i` down to from `0` (`a.k < b.k || ..` or its
+/// negation), each from the one before, so that every step takes one
+/// inference, and the atom itself, through the opening facts `lt`, `le`,
+/// `gt` and `ge`. `Equal` goes on to the next
+/// component, and at the last one decides.
+fn partial_steps(n: usize, i: usize) -> Vec<String> {
+    let arms: [(&str, [bool; 4]); 4] = [
+        ("Some(Ordering::Less)", [true, true, false, false]),
+        ("Some(Ordering::Greater)", [false, false, true, true]),
+        ("None", [false; 4]),
+        ("Some(Ordering::Equal)", [false, true, false, true]),
+    ];
+    let not = |p: &str, holds: bool| {
+        if holds {
+            p.to_string()
+        } else {
+            format!("!({p})")
+        }
+    };
+    let mut lines = vec![format!("match a{i}.partial_cmp(&b{i}) {{")];
+    for (arm, holds) in arms {
+        lines.push(format!("    {arm} => {{"));
+        // the component's four atoms, from its contract at this result
+        for ((a, b, op), h) in ATOMS.iter().zip(holds) {
+            let atom = format!("{a}.{i} {op} {b}.{i}");
+            lines.push(format!(
+                "        let {} = prove!({});",
+                fact_name(a, op, i),
+                not(&atom, h)
+            ));
+        }
+        if arm == "Some(Ordering::Equal)" && i + 1 < n {
+            lines.extend(
+                partial_steps(n, i + 1)
+                    .into_iter()
+                    .map(|l| format!("        {l}")),
+            );
+        } else {
+            for ((a, b, op), h) in ATOMS.iter().zip(holds) {
+                lines.extend(
+                    atom_steps(n, i, a, b, op, h)
+                        .into_iter()
+                        .map(|l| format!("        {l}")),
+                );
+            }
+            lines.push(format!("        {arm}"));
+        }
+        lines.push("    }".to_string());
+    }
+    lines.push("}".to_string());
+    lines
+}
+
+/// The name of the fact `a.j op b.j` (or its negation) on component `j`:
+/// `l`, `e`, `g` or `h` for `self < other`, `self <= other`, `other <
+/// self` and `other <= self`.
+fn fact_name(a: &str, op: &str, j: usize) -> String {
+    let letter = match (a, op) {
+        ("self", "<") => "l",
+        ("self", _) => "e",
+        (_, "<") => "g",
+        _ => "h",
+    };
+    format!("{letter}{j}")
+}
+
+/// The proof of one atom `a op b` of the contract (of its negation unless
+/// `holds`), where component `i` decided and every component before it
+/// compared equal: the order on the components from `k`, for `k` from `i`
+/// down to `0`, each from the one after it by one std lemma, then the atom
+/// through its opening fact. No step is searched for but the components'
+/// own facts.
+fn atom_steps(n: usize, i: usize, a: &str, b: &str, op: &str, holds: bool) -> Vec<String> {
+    let strict = op == "<";
+    let other = |x: &str| if x == "self" { "other" } else { "self" };
+    let opening = match (a, op) {
+        ("self", "<") => "lt",
+        ("self", _) => "le",
+        (_, "<") => "gt",
+        _ => "ge",
+    };
+    // the facts `a.j < b.j`, `a.j <= b.j` and `b.j <= a.j`
+    let lt_at = |j: usize| fact_name(a, "<", j);
+    let le_at = |j: usize| fact_name(a, "<=", j);
+    let le_back = |j: usize| fact_name(other(a), "<=", j);
+    let paren = |s: String| {
+        if s.contains("||") {
+            format!("({s})")
+        } else {
+            s
+        }
+    };
+    let name = |k: usize| format!("{opening}_{k}");
+    let mut lines = Vec::new();
+    for k in (0..=i).rev() {
+        let whole = order_on(k, n, strict, a, b);
+        let proof = if k == n - 1 {
+            // the last component alone: its own fact
+            fact_name(a, op, k)
+        } else {
+            let p = format!("{a}.{k} < {b}.{k}");
+            let (q1, q2) = (format!("{a}.{k} <= {b}.{k}"), format!("{b}.{k} <= {a}.{k}"));
+            let r = paren(order_on(k + 1, n, strict, a, b));
+            let q = format!("{q1} && {q2} && {r}");
+            match (k == i, holds) {
+                // this component decides: `a.k < b.k`
+                (true, true) => format!("or_left({p}, {q}, {})", lt_at(k)),
+                // .. or it is not even `<=`
+                (true, false) => format!(
+                    "not_or({p}, {q}, {}, not_and3_first({q1}, {q2}, {r}, {}))",
+                    lt_at(k),
+                    le_at(k)
+                ),
+                // an equal component passes on the order after it
+                (false, true) => format!(
+                    "or_right({p}, {q}, and3({q1}, {q2}, {r}, {}, {}, {}))",
+                    le_at(k),
+                    le_back(k),
+                    name(k + 1)
+                ),
+                (false, false) => format!(
+                    "not_or({p}, {q}, {}, not_and3_last({q1}, {q2}, {r}, {}))",
+                    lt_at(k),
+                    name(k + 1)
+                ),
+            }
+        };
+        let stated = if holds {
+            whole.clone()
+        } else {
+            format!("!({whole})")
+        };
+        lines.push(format!("let {} = prove!({stated}) by {proof};", name(k)));
+    }
+    let atom = format!("{a} {op} {b}");
+    let whole = order_on(0, n, strict, a, b);
+    let lemma = if holds { "iff_left" } else { "iff_left_not" };
+    lines.push(format!(
+        "prove!({}) by {lemma}({atom}, {whole}, {opening}, {});",
+        if holds {
+            atom.clone()
+        } else {
+            format!("!({atom})")
+        },
+        name(0)
+    ));
+    lines
 }
 
 /// The four comparisons a `partial_cmp` contract makes, opened: the
