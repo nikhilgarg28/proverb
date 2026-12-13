@@ -303,7 +303,12 @@ pub struct EnumDecl {
 pub struct PermDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
+    /// None for an opaque permission, `perm Alive(k: Lifetime);`, which
+    /// only trusted rules give.
     pub fields: Vec<FieldDecl>,
+    /// Declared `!Discard` (`perm.linear`): it must be consumed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linear: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

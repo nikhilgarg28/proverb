@@ -4573,6 +4573,38 @@ pub fn emit_prop(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDe
     Ok(e.finish(path, it.file, it.node, t::DeclKind::Prop { params }))
 }
 
+/// An opaque permission, `perm Alive(k: Lifetime);` (`perm.record`
+/// without fields): its index parameters, each at its type.
+pub fn emit_perm(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDecl> {
+    let it = resolved.world.item(item);
+    let decl = resolved.world.file(it.file).parsed.tree.node(it.node);
+    let (Some(names), Some(tys)) = (crate::items::prop_parameters(decl), sigs.props.get(&item))
+    else {
+        return unsupported(decl, "a permission with type parameters or fields");
+    };
+    let empty = Body::default();
+    let mut e = Emit::new(resolved, sigs, &empty, &[], it.file);
+    let path = e.path(item_path(resolved, item));
+    let mut indices = Vec::new();
+    for (&(name, _), &ty) in names.iter().zip(tys) {
+        indices.push(t::LogicalParam {
+            name: e.text[name.span().start as usize..name.span().end as usize].to_string(),
+            ty: e.ty(name, ty)?,
+            default: None,
+            opaque: false,
+        });
+    }
+    let reader = crate::items::Reader::new(resolved);
+    let linear = crate::items::declared_class(&reader, item).1;
+    let kind = t::DeclKind::Perm(t::PermDecl {
+        type_params: vec![],
+        indices,
+        fields: vec![],
+        linear,
+    });
+    Ok(e.finish(path, it.file, it.node, kind))
+}
+
 pub fn emit_adt(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -4625,10 +4657,7 @@ pub fn emit_adt(
             let mut out = Vec::new();
             for (i, f) in adt.fields.iter().enumerate() {
                 let written = named.get(i).map(|&(_, ty)| ty);
-                let value = match e.view.kind(f.ty) {
-                    Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|a| a.logical),
-                    k => k.logical(),
-                };
+                let value = sigs.logical_value(e.view.kind(f.ty));
                 if f.logical && !f.proof && !value {
                     let at = written.unwrap_or(decl);
                     return unsupported(at, "a permission field");
@@ -4799,6 +4828,24 @@ fn emit_where(
             world.item(id).file.0,
             format!("prop {}", item_path(resolved, id)),
             emit_prop(resolved, sigs, id),
+        ));
+    }
+    let mut perms: Vec<ItemId> = (0..world.items.len() as u32)
+        .map(ItemId)
+        // an opaque permission of the program; std's `Deed` is Core's own
+        // (`core.check.bound`)
+        .filter(|&id| {
+            world.item(id).kind == ItemKind::Perm
+                && wanted(world.item(id).file)
+                && sigs.props.get(&id).is_some()
+        })
+        .collect();
+    perms.sort_by_key(|id| id.0);
+    for id in perms {
+        out.push((
+            world.item(id).file.0,
+            format!("perm {}", item_path(resolved, id)),
+            emit_perm(resolved, sigs, id),
         ));
     }
     let empty = Body::default();
