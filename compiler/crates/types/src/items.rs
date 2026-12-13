@@ -308,6 +308,26 @@ pub struct FnSig {
     /// `restated_by`.
     #[serde(default)]
     pub restates: Option<FnId>,
+    /// A method a use of a declaring macro generates (`macro.fn.tier`):
+    /// its `file` and `node` are the template's, in the macro's file; its
+    /// body is the template's, checked with the macro, and is not checked
+    /// again.
+    #[serde(default)]
+    pub generated: Option<Generated>,
+}
+
+/// What a use of a declaring macro generated a declaration from: the use,
+/// by its place among the package's uses, its macro, its subject and the
+/// macro's template, by the order its templates are written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Generated {
+    pub use_index: u32,
+    /// where the use is written: the file and the node of the macro's
+    /// name in its `#[derive(..)]`
+    pub site: (FileId, u32),
+    pub r#macro: FnId,
+    pub subject: ItemId,
+    pub template: u32,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -399,9 +419,19 @@ pub struct ImplSig {
     pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
     pub associated: Vec<AssociatedSig>,
+    /// An implementation a use of a declaring macro generates: `file` and
+    /// `node` are the template's (`macro.fn.tier`).
+    #[serde(default)]
+    pub generated: Option<Generated>,
 }
 
 impl ImplSig {
+    /// Where the implementation is declared as the program sees it: its
+    /// module and what reports point at; see [`FnSig::home`].
+    pub fn home(&self) -> (FileId, u32) {
+        self.generated.map_or((self.file, self.node), |g| g.site)
+    }
+
     pub(crate) fn application(&self) -> Option<TraitApplication> {
         let (Def::Item(interface), _) = self.interface.as_ref()? else {
             return None;
@@ -4003,7 +4033,7 @@ pub(crate) fn index_impls(out: &mut Sigs) {
 
 /// `index_impls` for the `impl`s from `from` on, after those before it,
 /// which are indexed already: each list keeps `impl` order.
-fn index_impls_from(out: &mut Sigs, from: usize) {
+pub(crate) fn index_impls_from(out: &mut Sigs, from: usize) {
     for (i, imp) in out.impls.iter().enumerate().skip(from) {
         if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
             out.impls_of_trait
@@ -4195,6 +4225,7 @@ fn implementation(
         equalities,
         methods: Vec::new(),
         associated,
+        generated: None,
     });
     let Some(list) = n.child(K::ItemList) else {
         return;
@@ -4221,7 +4252,7 @@ fn implementation(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn function(
+pub(crate) fn function(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
     aliases: &crate::record::ItemTable<(FileId, u32)>,
@@ -4731,11 +4762,20 @@ fn function(
         filled,
         restated_by: None,
         restates: None,
+        generated: None,
     });
     id
 }
 
 impl FnSig {
+    /// Where the function is declared as the program sees it: its module
+    /// and what reports point at. A generated method's is the use that
+    /// generated it, beside its subject; its `file` and `node` are the
+    /// template's syntax (`macro.fn.tier`).
+    pub fn home(&self) -> (FileId, u32) {
+        self.generated.map_or((self.file, self.node), |g| g.site)
+    }
+
     /// The result type the function's own body is checked against.
     pub fn own_ret(&self) -> Ty {
         self.written.as_ref().map_or(self.ret, |w| w.1)

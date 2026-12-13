@@ -1051,6 +1051,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        generated: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
     for index in &a.indices {
@@ -1161,6 +1162,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        generated: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
     for ((name, _), field) in fields.iter().zip(&adt.fields) {
@@ -2632,7 +2634,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // the implementation whose member is opened, if any
         let imp_id = match (callee.owner, callee.trait_owner) {
             (None, None) => {
-                if !world.is_descendant(module_of(callee.file), here) {
+                if !world.is_descendant(module_of(callee.home().0), here) {
                     deny(
                         self,
                         format!(
@@ -2711,7 +2713,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return;
         }
-        if !world.is_descendant(module_of(imp.file), here) {
+        if !world.is_descendant(module_of(imp.home().0), here) {
             deny(
                 self,
                 "an implementation's member may be opened only in the implementation's module and the modules inside it".into(),
@@ -7498,7 +7500,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return false;
                     }
                     let sig = &sigs.fns[f.0 as usize];
-                    world.file(sig.file).module == module
+                    world.file(sig.home().0).module == module
                         && sig
                             .owner
                             .is_some_and(|o| sigs.impls[o.0 as usize].interface.is_none())

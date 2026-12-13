@@ -459,23 +459,24 @@ fn declaring_macros(
 }
 
 /// Check the code of a package's declaring macros and what it reaches,
-/// the declaring closure, and hand it to `code` to run
-/// (`macro.fn.tier`, step 2): `checked` is the closure's check
+/// the declaring closure, hand it to `code`, and run each use
+/// (`macro.fn.tier`, steps 2 and 3): `checked` is the closure's check
 /// ([`proverb_types::check_declaring`]), with the rest of the package
-/// still to check. Nothing is done for a package with no uses of
-/// declaring macros.
-pub fn load_declaring(
+/// still to check. What each use generates is the template its run
+/// yields, for [`proverb_types::finish_declaring`] to enter. Nothing is
+/// done for a package with no uses of declaring macros.
+pub fn run_declaring(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     std_env: &Env,
     library: &c::Program,
     code: &mut dyn MacroCode,
-) -> Result<(), Stop> {
+) -> Result<Vec<proverb_types::Run>, Stop> {
     let used = declaring_macros(resolved, checked);
-    if used.is_empty() {
-        return Ok(());
-    }
+    let Some(declaring) = checked.declaring.as_ref().filter(|_| !used.is_empty()) else {
+        return Ok(Vec::new());
+    };
     let mut macros = typed_out::macros(resolved, checked);
     macros.retain(|path, _| used.contains(path));
     // the closure's declarations: the rest have no checked body yet
@@ -483,23 +484,122 @@ pub fn load_declaring(
         .into_iter()
         .filter_map(|(_, _, d)| d.ok())
         .collect();
-    let mut unproved = None;
-    load_macro_code(
-        st,
-        &macros,
-        &before,
-        std_env,
-        Some(library),
-        code,
-        &mut unproved,
-    )
-    .map_err(|why| Stop {
+    let stop = |why: String, unproved, stopped| Stop {
         stage: "typed trees",
         why,
         unproved,
-        stopped: Vec::new(),
+        stopped,
         internal: false,
-    })
+    };
+    // the code is loaded only when a use must run it: a macro that is one
+    // template yields it without running
+    let runs = macros
+        .values()
+        .any(|m| m.as_ref().is_ok_and(|m| m.fixed.is_none()));
+    if runs {
+        let mut unproved = None;
+        load_macro_code(
+            st,
+            &macros,
+            &before,
+            std_env,
+            Some(library),
+            code,
+            &mut unproved,
+        )
+        .map_err(|why| stop(why, unproved, Vec::new()))?;
+    }
+    let mut out = Vec::new();
+    let mut stopped = Vec::new();
+    for (i, u) in declaring.uses.iter().enumerate() {
+        let path = typed_out::fn_path(resolved, &checked.sigs, u.r#macro);
+        let m = match macros.get(&path) {
+            Some(Ok(m)) => m,
+            Some(Err(why)) => return Err(stop(why.what.clone(), None, Vec::new())),
+            None => continue,
+        };
+        let yielded = match &m.fixed {
+            Some(t::Made::Template { template, .. }) => template.clone(),
+            Some(_) => {
+                return Err(stop(
+                    format!("`{path}` yields no template"),
+                    None,
+                    Vec::new(),
+                ));
+            }
+            None => {
+                if let Some(why) = &m.unrunnable {
+                    return Err(stop(
+                        format!("a use of `{path}`, a macro with {why}"),
+                        None,
+                        Vec::new(),
+                    ));
+                }
+                // its type parameters, then the subject, which the run
+                // cannot look into yet
+                let mut args: Vec<Value> = (0..m.type_params).map(Value::TypeArgument).collect();
+                args.push(Value::Argument(0));
+                match code.run(&m.path, args) {
+                    Ok(Value::Template(name, parts)) => {
+                        let identity = parts
+                            .iter()
+                            .take(m.type_params as usize)
+                            .enumerate()
+                            .all(|(k, p)| *p == Value::TypeArgument(k as u32));
+                        if !identity || parts.len() != m.type_params as usize {
+                            return Err(stop(
+                                format!(
+                                    "a use of `{path}` whose template is given other types or parts"
+                                ),
+                                None,
+                                Vec::new(),
+                            ));
+                        }
+                        name
+                    }
+                    Ok(_) => {
+                        return Err(stop(
+                            format!("the code of `{path}` yields no template"),
+                            None,
+                            Vec::new(),
+                        ));
+                    }
+                    Err(Failed::Cannot(why)) => return Err(stop(why, None, Vec::new())),
+                    Err(Failed::Stopped(how)) => {
+                        stopped.push(MacroStopped {
+                            file: u.file.0,
+                            node: t::NodeId(u.node),
+                            name: path.clone(),
+                            how,
+                        });
+                        continue;
+                    }
+                }
+            }
+        };
+        let template = yielded
+            .strip_prefix(&format!("{path}::template#"))
+            .and_then(|k| k.parse::<u32>().ok());
+        let Some(template) = template else {
+            return Err(stop(
+                format!("the code of `{path}` yields a template of another macro"),
+                None,
+                Vec::new(),
+            ));
+        };
+        out.push(proverb_types::Run {
+            use_index: i as u32,
+            template,
+        });
+    }
+    if !stopped.is_empty() {
+        return Err(stop(
+            "a use whose macro's code ends without a result".into(),
+            None,
+            stopped,
+        ));
+    }
+    Ok(out)
 }
 
 /// The typed trees of a program's own declarations, each use of a macro

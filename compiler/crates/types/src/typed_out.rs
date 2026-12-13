@@ -116,7 +116,7 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
 /// implementations by their module and their identity's mark.
 pub fn impl_path(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> String {
     let imp = &sigs.impls[id.0 as usize];
-    let file = resolved.world.file(imp.file);
+    let file = resolved.world.file(imp.home().0);
     let module = resolved.world.module(file.module).path.join("::");
     if imp.interface.is_none()
         && let Kind::Adt(adt, _) = sigs.interner.global_kind(imp.self_ty)
@@ -144,6 +144,49 @@ pub fn emit_fn(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<t::
         t::DeclKind::Fn(kind)
     };
     Ok(e.finish(path, f.file, f.node, kind))
+}
+
+/// The typed tree of a method a use of a declaring macro generated
+/// (`macro.fn.tier`): its template's, typed with the macro's body, where
+/// the template was checked, with the subject for the macro's type
+/// parameter.
+fn emit_generated(resolved: &Resolved, checked: &crate::Checked, id: FnId) -> R<t::TypedDecl> {
+    let sigs = &checked.sigs;
+    let f = &sigs.fns[id.0 as usize];
+    let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let Some(g) = f.generated else {
+        return unsupported(decl, "a generated method with no use");
+    };
+    let m = &sigs.fns[g.r#macro.0 as usize];
+    let Some(body) = checked
+        .bodies
+        .get(g.r#macro.0 as usize)
+        .and_then(|b| b.as_ref())
+    else {
+        return unsupported(decl, "a generated method whose macro was not checked");
+    };
+    let mut e = Emit::new(resolved, sigs, body, &m.generics, f.file);
+    let path = e.path(fn_path(resolved, sigs, id));
+    let kind = t::DeclKind::Fn(e.fn_decl(decl, f)?);
+    let mut d = e.finish(path, f.file, f.node, kind);
+    // the subject for the macro's type parameter
+    if let Some(name) = crate::declaring::subject_param(sigs, m)
+        .and_then(|i| m.generics.get(i))
+        .map(|g| g.name.clone())
+    {
+        let subject = t::PathId(d.paths.len() as u32);
+        d.paths.push(item_path(resolved, g.subject));
+        for ty in &mut d.tys {
+            if matches!(ty, t::Ty::Param(p) if *p == name) {
+                *ty = t::Ty::Adt {
+                    path: subject,
+                    args: Vec::new(),
+                    indices: Vec::new(),
+                };
+            }
+        }
+    }
+    Ok(d)
 }
 
 /// The typed tree of a trait declaration. Its type parameters are the
@@ -5481,6 +5524,7 @@ fn emit_where(
             .and_then(|b| b.as_ref())
             .or_else(|| checked.logical.get(i).and_then(|b| b.as_ref()));
         let tree = match checked_body {
+            _ if f.generated.is_some() => emit_generated(resolved, checked, id),
             Some(body) => emit_fn(resolved, sigs, body, id),
             None if !has_body => emit_fn(resolved, sigs, &empty, id),
             None => Err(Unsupported {
@@ -5532,13 +5576,49 @@ fn first_code<'a>(n: Node<'a>) -> Option<Node<'a>> {
 
 /// The templates in `n`, in the order written; one inside a splice of
 /// another follows it.
-fn templates_in<'a>(n: Node<'a>, out: &mut Vec<Node<'a>>) {
+pub(crate) fn templates_in<'a>(n: Node<'a>, out: &mut Vec<Node<'a>>) {
     for c in n.children().filter(|c| !c.is_token()) {
         if c.kind() == K::TemplateExpr {
             out.push(c);
         }
         templates_in(c, out);
     }
+}
+
+/// Whether a template's type is one of declarations (`macro.template`):
+/// `Items`, `Impl<S>`, `Struct<S>` or `Fields`.
+fn declares(resolved: &Resolved, sigs: &Sigs, body: &Body, template: Node<'_>) -> bool {
+    let Some(&ty) = body.exprs.get(&template.index()) else {
+        return false;
+    };
+    let view = crate::ty::View {
+        global: &sigs.interner,
+        local: &body.local,
+    };
+    let Kind::Adt(id, _) = view.kind(ty) else {
+        return false;
+    };
+    [
+        "macros.items",
+        "macros.impl",
+        "macros.struct",
+        "macros.fields",
+    ]
+    .iter()
+    .any(|n| resolved.world.lang_item(n) == Some(id))
+}
+
+/// The first filler in a template, outside the templates in it.
+fn first_fill(n: Node<'_>) -> Option<Node<'_>> {
+    n.children().filter(|c| !c.is_token()).find_map(|c| {
+        if c.kind() == K::Fill {
+            Some(c)
+        } else if c.kind() == K::TemplateExpr {
+            None
+        } else {
+            first_fill(c)
+        }
+    })
 }
 
 /// The splices of the template `n` itself, in the order written: not
@@ -5654,6 +5734,38 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
         let template_path = t::Macro::template_path(&path, k);
         let own = e.path(template_path.clone());
         let (type_params, wheres) = e.type_params(decl, &f.generics, &f.bounds, true)?;
+        // A template of declarations: what it declares is entered for each
+        // use and typed from this body there (`macro.fn.tier`); for the
+        // macro's code it is a template with no body, as any is.
+        if declares(resolved, sigs, body, *template) {
+            if !direct_splices(*template).is_empty() || first_fill(*template).is_some() {
+                return unsupported(
+                    *template,
+                    "a template of declarations with splices or fillers",
+                );
+            }
+            let ret = e.expr_ty(*template)?;
+            fills.push(0);
+            let kind = t::FnDecl {
+                type_params,
+                wheres,
+                generic: Vec::new(),
+                params: Vec::new(),
+                needs: Vec::new(),
+                ret,
+                ret_mode: t::Mode::Val,
+                result: None,
+                result_parts: Vec::new(),
+                gives: Vec::new(),
+                decreases: None,
+                attrs: t::FnAttrs::default(),
+                unwritten: Vec::new(),
+                locals: Vec::new(),
+                body: None,
+            };
+            templates.push(e.finish(own, f.file, template.index(), t::DeclKind::Fn(kind)));
+            continue;
+        }
         let Some(code) = first_code(*template) else {
             return unsupported(*template, "an empty template");
         };

@@ -6,6 +6,7 @@
 use crate::codes;
 use crate::items::{AdtKind, FnId, Reader, Sigs, last_segment};
 use crate::ty::Kind;
+use crate::ty::Store as _;
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K};
 
@@ -199,4 +200,154 @@ pub(crate) fn closure(
         round = next;
     }
     (order, found)
+}
+
+/// What a run of a use of a declaring macro gave: the template of its
+/// macro it yields, by the order the macro's templates are written, with
+/// the macro's own type parameters for the types it was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// the use, by its place in [`crate::Declaring::uses`]
+    pub use_index: u32,
+    pub template: u32,
+}
+
+/// Enter what each run generates into `sigs` (`macro.fn.tier`, step 4):
+/// an implementation of the subject with the template's methods, their
+/// signatures read from the template with the macro's type parameter
+/// standing for the subject. Their bodies are the template's, checked
+/// with the macro. What cannot be generated yet is reported at the use.
+pub(crate) fn inject(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    uses: &[DeriveUse],
+    runs: &[Run],
+) -> Vec<(FileId, Diagnostic)> {
+    let mut diags = Vec::new();
+    let from = sigs.impls.len();
+    let aliases = std::mem::take(&mut sigs.aliases);
+    for run in runs {
+        let Some(u) = uses.get(run.use_index as usize) else {
+            continue;
+        };
+        let at = reader.node(u.file, u.node).span();
+        let not_built = |what: &str| {
+            (
+                u.file,
+                Diagnostic::new(
+                    codes::MACRO_NOT_BUILT,
+                    what.to_string(),
+                    at,
+                    "not built yet",
+                ),
+            )
+        };
+        let m = sigs.fns[u.r#macro.0 as usize].clone();
+        let adt = &sigs.adts[&u.subject];
+        if !adt.generics.is_empty() {
+            diags.push(not_built("a derive on a generic type is not built yet"));
+            continue;
+        }
+        let subject_args = sigs.interner.mk_list(&[]);
+        let subject = sigs.interner.mk(Kind::Adt(u.subject, subject_args));
+        let decl = reader.node(m.file, m.node);
+        let mut templates = Vec::new();
+        if let Some(block) = decl.child(K::Block) {
+            crate::typed_out::templates_in(block, &mut templates);
+        }
+        let Some(template) = templates.get(run.template as usize) else {
+            continue;
+        };
+        let generated = crate::items::Generated {
+            use_index: run.use_index,
+            site: (u.file, u.node),
+            r#macro: u.r#macro,
+            subject: u.subject,
+            template: run.template,
+        };
+        // the macro's type parameters: the subject for the one its first
+        // parameter takes (`s: Struct<S>`)
+        let taken = subject_param(sigs, &m);
+        let args: Vec<_> = (0..m.generics.len())
+            .map(|i| {
+                if Some(i) == taken {
+                    subject
+                } else {
+                    sigs.interner.mk(Kind::Unknown)
+                }
+            })
+            .collect();
+        for item in template.children().filter(|c| !c.is_token()) {
+            if item.kind() != K::ImplItem
+                || item.child(K::For).is_some()
+                || item.child(K::Generics).is_some()
+            {
+                diags.push(not_built(
+                    "a template that declares other than an inherent `impl` is not built yet",
+                ));
+                continue;
+            }
+            let id = crate::items::ImplId(sigs.impls.len() as u32);
+            sigs.impls.push(crate::items::ImplSig {
+                file: m.file,
+                node: item.index(),
+                self_ty: subject,
+                interface: None,
+                interface_args: None,
+                interface_indices: Vec::new(),
+                generics: Vec::new(),
+                bounds: Vec::new(),
+                equalities: Vec::new(),
+                methods: Vec::new(),
+                associated: Vec::new(),
+                generated: Some(generated),
+            });
+            let Some(list) = item.child(K::ItemList) else {
+                continue;
+            };
+            for f in list.children().filter(|c| c.kind() == K::FnItem) {
+                let fid = crate::items::function(
+                    reader,
+                    sigs,
+                    &aliases,
+                    m.file,
+                    f,
+                    &m.generics,
+                    Some(subject),
+                    Some(id),
+                    None,
+                );
+                let interner = &mut sigs.interner;
+                let g = &mut sigs.fns[fid.0 as usize];
+                for p in &mut g.params {
+                    p.ty = interner.subst(p.ty, &args);
+                }
+                g.ret = interner.subst(g.ret, &args);
+                g.written_receiver = g.written_receiver.map(|t| interner.subst(t, &args));
+                g.generics.clear();
+                g.generated = Some(generated);
+                g.visibility_file = u.file;
+                sigs.impls[id.0 as usize].methods.push(fid);
+            }
+        }
+    }
+    sigs.aliases = aliases;
+    crate::items::index_impls_from(sigs, from);
+    diags
+}
+
+/// The type parameter of a declaring macro that its subject is: the `S`
+/// of its first parameter, `s: Struct<S>`.
+pub(crate) fn subject_param(sigs: &Sigs, m: &crate::items::FnSig) -> Option<usize> {
+    let (params, _) = m.written.as_ref()?;
+    let Kind::Adt(_, l) = sigs.interner.global_kind(*params.first()?) else {
+        return None;
+    };
+    match sigs.interner.global_list(l) {
+        [a] => match sigs.interner.global_kind(*a) {
+            Kind::Param(i) => Some(i as usize),
+            _ => None,
+        },
+        _ => None,
+    }
 }

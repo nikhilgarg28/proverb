@@ -28,7 +28,7 @@ pub mod ty;
 pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyConstruction, BodyLocal, BodyOpened, Lending};
-pub use declaring::DeriveUse;
+pub use declaring::{DeriveUse, Run};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
@@ -128,8 +128,9 @@ enum Phase {
     /// the declaring closure alone, where the package uses a declaring
     /// macro; every body where it does not
     Declaring,
-    /// the rest, after the closure's check
-    Rest(Box<Checked>),
+    /// the rest, after the closure's check, with what the uses' runs
+    /// generate
+    Rest(Box<Checked>, Vec<declaring::Run>),
 }
 
 /// The revisions of this build and, for each function, the keys its typed
@@ -302,6 +303,7 @@ pub fn check_declaring_with_cache(
 pub fn finish_declaring(
     resolved: &Resolved,
     checked: Checked,
+    runs: Vec<declaring::Run>,
     threads: usize,
     cache: Option<(&dyn replay::SourceCache, bool)>,
     prefix: Option<&TypesPrefix>,
@@ -319,7 +321,7 @@ pub fn finish_declaring(
         cache,
         true,
         prefix,
-        Phase::Rest(Box::new(checked)),
+        Phase::Rest(Box::new(checked), runs),
     )
 }
 
@@ -457,12 +459,12 @@ fn run(
     let first = matches!(phase, Phase::Declaring);
     // the closure's check, when this is the rest's: its signatures are
     // this check's, and its bodies are not checked again
-    let (earlier, mut declared) = match phase {
-        Phase::Rest(mut checked) => {
+    let (earlier, mut declared, runs) = match phase {
+        Phase::Rest(mut checked, runs) => {
             let declared = checked.declaring.take();
-            (Some(*checked), declared)
+            (Some(*checked), declared, runs)
         }
-        _ => (None, None),
+        _ => (None, None, Vec::new()),
     };
     // the closure's typed bodies, by function, when this is the rest's
     let mut earlier_bodies: Vec<(Option<Body>, Option<Body>)> = Vec::new();
@@ -523,6 +525,14 @@ fn run(
     };
     let incremental = cache.zip(table.as_ref());
     let reader = Reader::new(resolved);
+    // what the uses of declaring macros generate, entered beside what is
+    // written (`macro.fn.tier`, step 4)
+    if let Some(declared) = &declared
+        && !runs.is_empty()
+    {
+        let reported = declaring::inject(&reader, &mut sigs, &declared.uses, &runs);
+        sigs.diags.extend(reported);
+    }
     // where the package uses declaring macros, the closure is checked
     // first, alone, and the rest after the uses ran (`macro.fn.tier`)
     let closure_phase = first && declared.is_some();
@@ -600,8 +610,9 @@ fn run(
                 return (found, None);
             }
             // the first check of a package with declaring macros checks
-            // the closure alone
-            if closure_phase && !in_closure[i] {
+            // the closure alone; a generated method's body is its
+            // template's, checked with the macro
+            if (closure_phase && !in_closure[i]) || sigs.fns[i].generated.is_some() {
                 return (check::FnResult::default(), None);
             }
             if skipped(sigs.fns[i].file) {
@@ -867,6 +878,8 @@ fn run(
             declared.other_diags = associated_diags.clone();
         } else if let Some((kept_associated, kept_structs)) = earlier_others {
             associated = kept_associated;
+            // a generated implementation has no associated values yet
+            associated.resize_with(sigs.impls.len(), Vec::new);
             structs = kept_structs;
             for (file, d) in std::mem::take(&mut declared.other_diags) {
                 files[file.0 as usize].diags.push(d);
@@ -1562,7 +1575,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             let imp = &sigs.impls[imp.0 as usize];
             if imp.interface.is_some()
                 || (!world.organized_modules.contains_key(&module)
-                    && world.file(imp.file).module != module)
+                    && world.file(imp.home().0).module != module)
             {
                 continue;
             }

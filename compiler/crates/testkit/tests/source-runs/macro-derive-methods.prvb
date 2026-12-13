@@ -1,0 +1,35 @@
+//~ exit 43
+// What a use of a declaring macro generates (RFC 0016, `macro.fn.tier`):
+// `#[derive(m)]` runs `m` with the struct as its subject, and the methods
+// of the `impl` its template declares are the struct's. Their signatures
+// are read from the template with the subject for `S`; their bodies are
+// the template's, checked once where the macro is declared.
+use std::macros::{Struct, Impl};
+
+// one template: what it yields is known without running it
+macro fn base<S>(_s: Struct<S>) -> Impl<S> {
+    `impl S { fn base(&self) -> u32 { 40u32 } }`
+}
+
+fn pick(on: bool) -> bool { on }
+
+// code that runs, then yields one of two templates
+macro fn extra<S>(_s: Struct<S>) -> Impl<S> {
+    if pick(true) {
+        `impl S { fn extra(&self, on: bool) -> u32 { if on { 43u32 } else { 2u32 } } }`
+    } else {
+        `impl S { fn extra(&self, _on: bool) -> u32 { 3u32 } }`
+    }
+}
+
+#[derive(base, extra)]
+struct P { a: u32 }
+
+fn main() -> u32 {
+    let p = P { a: 2u32 };
+    let b = p.base();
+    if b != 40u32 {
+        return 1u32;
+    }
+    p.extra(p.a == 2u32)
+}

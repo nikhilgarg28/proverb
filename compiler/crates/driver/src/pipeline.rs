@@ -714,14 +714,15 @@ pub fn load(
             }
             return Err(Failure::reported());
         }
+        let mut runs = Vec::new();
         if options.chapter13 {
             let width = options.target.pointer_width.bits();
             let library = timings.measure("std-load", || crate::sysroot::load(width))?;
             let library_fns = library.checked_fns();
             let mut st = library.new_store();
-            timings
+            runs = timings
                 .measure("macro-declaring", || {
-                    proverb_elab::from_source::load_declaring(
+                    proverb_elab::from_source::run_declaring(
                         &mut st,
                         &resolved,
                         &checked,
@@ -747,6 +748,7 @@ pub fn load(
             proverb_types::finish_declaring(
                 &resolved,
                 checked,
+                runs,
                 options.threads,
                 cached,
                 prefix.as_ref().map(|p| &p.types),
