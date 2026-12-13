@@ -165,6 +165,12 @@ impl Stmt {
                     }
                     rest
                 }
+                Stmt::SelectVal { o, proof, rest, .. } => {
+                    if o.mentions(p) || p.tm(proof) {
+                        return true;
+                    }
+                    rest
+                }
                 Stmt::Take { k, p: q, rest } | Stmt::Put { p: q, k, rest } => {
                     if p.var(k) || q.mentions(p) {
                         return true;
