@@ -1918,7 +1918,7 @@ pub(crate) fn fill_definitions(
     // the base's definitions are checked (the prelude, or a library
     // checked when it was built, whose proofs it does not keep), and the
     // checker admits the program again on its own
-    let mut k = c::kernel::Kernel::new_after(st, &search, base);
+    let mut k = c::kernel::Admission::new_after(st, &search, base);
     let names: BTreeSet<String> = p
         .definitions
         .iter()
@@ -1980,7 +1980,7 @@ pub(crate) fn fill_definitions(
                 "a logic fn using one whose proofs are not found or the kernel does not admit",
             )
         } else {
-            match holes::fill(&k, st, &def.value) {
+            match holes::fill(k.view(), st, &def.value) {
                 Ok(v) => Ok(v),
                 Err(holes::Unfilled::Unproved(id)) => {
                     let h = def.holes.iter().find(|h| h.id == id);
@@ -2046,7 +2046,7 @@ pub(crate) fn fill_definitions(
                 // equation: `unfold!` of it then finds no proof.
                 let mut equation = false;
                 if let Ok(theorems) =
-                    fuel::equation(&k, st, &p.inductives, &name, shape, &functional)
+                    fuel::equation(k.view(), st, &p.inductives, &name, shape, &functional)
                 {
                     equation = true;
                     for t in theorems {
@@ -2113,6 +2113,7 @@ pub(crate) fn fill_definitions(
         p.definitions.push(d);
     }
     // Then the contracts, with every definition admitted.
+    let mut k = k.finish();
     for PendingSig { name, file, holes } in sigs {
         let Some(at) = p.fns.iter().position(|(n, _)| *n == name) else {
             continue;
