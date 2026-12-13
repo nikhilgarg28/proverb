@@ -757,6 +757,17 @@ pub fn load(
         }
     }
     source_entry(&resolved, &checked, options)?;
+    let tests = if options.test_build {
+        discover_tests(
+            &resolved,
+            &checked,
+            &report_wrappers,
+            cache.as_ref(),
+            timings,
+        )?
+    } else {
+        vec![]
+    };
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
@@ -865,23 +876,12 @@ pub fn load(
             })),
             files: source_files(resolved),
             locations: vec![],
-            tests: vec![],
+            tests,
             inputs,
             cache: None,
             frontend_key: None,
         });
     }
-    let tests = if options.test_build {
-        discover_tests(
-            &resolved,
-            &checked,
-            &report_wrappers,
-            cache.as_ref(),
-            timings,
-        )?
-    } else {
-        vec![]
-    };
     let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (elaborated, reuse) = timings.measure("elaborate", || {
             proverb_elab::elaborate_with_cache(

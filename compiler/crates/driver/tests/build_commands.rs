@@ -4620,3 +4620,49 @@ fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     );
     success(w.run(&args));
 }
+
+#[test]
+fn chapter13_test_bridges_are_checked_before_selection() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        #[test] fn passes() {}
+        mod inner { #[test] fn reports() -> Result<(), u32> { Err(4294967295u32) } }
+    "#,
+    );
+    let run = |selection: &str| {
+        w.run(&[
+            "test",
+            "--chapter13",
+            selection,
+            "--",
+            "--exact",
+            "--require-match",
+            "--format",
+            "json",
+        ])
+    };
+    let passed = success(run("passes"));
+    assert!(String::from_utf8_lossy(&passed.stdout).contains("\"status\":\"ok\""));
+    let failed = run("inner::reports");
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stdout).contains("\"code\":4294967295"),
+        "{}",
+        text(&failed)
+    );
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn passes() {} #[test] fn other() { let x = 4294967295u32 + 1u32; }",
+    );
+    let bad = run("passes");
+    assert!(
+        !bad.status.success() && text(&bad).contains("P0312"),
+        "{}",
+        text(&bad)
+    );
+    assert!(bad.stdout.is_empty());
+}

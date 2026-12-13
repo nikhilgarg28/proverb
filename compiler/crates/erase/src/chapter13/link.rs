@@ -519,7 +519,7 @@ impl<'a, 'p> Types<'a, 'p> {
                     self.program.structs.push(Struct {
                         name: t.to_string(),
                         linkage: crate::Linkage::Internal,
-                        copy: false,
+                        copy: decl.copy,
                         discard: decl.plain,
                         has_erased_fields: false,
                         fields: vec![],
