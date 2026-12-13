@@ -595,7 +595,7 @@ mod tests {
         use crate::from_typed::ElaborationCache;
         let mut cache = ElaborationCache::default();
         let mut st = c::new_store();
-        let mut run = |st: &mut Store, values: [u32; 5], reverse: bool, width, misses| {
+        let mut run = |st: &mut Store, values: [u32; 5], reverse: bool, width, misses, pulled| {
             let text = values
                 .iter()
                 .enumerate()
@@ -632,22 +632,25 @@ mod tests {
             )
             .unwrap();
             assert_eq!(cache.counts(), (own.len() - misses, misses));
+            assert_eq!(actual.1.last().unwrap().identity, Some(key));
+            assert_eq!(requests.dispatched(), pulled);
             if misses == 0 {
                 assert_eq!(st.lineage().len(), depth);
             }
-            // Recompute every declaration in the same term arena so
-            // equality covers term IDs as well as statement origins.
-            let clean =
-                after_with_workers(st, &env, &own, c::prelude(), 1.into(), None, None).unwrap();
+            // The single-threaded control has no requests and no cache,
+            // but must receive the same source identities and term arena.
+            // Compare both the program and every published origin.
+            let clean = after_with_workers(st, &env, &own, c::prelude(), 1.into(), Some(ids), None)
+                .unwrap();
             assert_eq!(actual, clean);
         };
-        run(&mut st, [1; 5], false, 64, 5);
-        run(&mut st, [1; 5], true, 64, 0);
-        run(&mut st, [2, 1, 2, 1, 2], false, 64, 3);
-        run(&mut st, [2; 5], false, 64, 2);
-        run(&mut st, [2; 5], false, 32, 5);
-        run(&mut st, [2; 5], false, 32, 0);
-        run(&mut c::new_store(), [2; 5], false, 32, 5);
+        run(&mut st, [1; 5], false, 64, 5, 1);
+        run(&mut st, [1; 5], true, 64, 0, 0);
+        run(&mut st, [2, 1, 2, 1, 2], false, 64, 3, 1);
+        run(&mut st, [2; 5], false, 64, 2, 0);
+        run(&mut st, [2; 5], false, 32, 5, 1);
+        run(&mut st, [2; 5], false, 32, 0, 0);
+        run(&mut c::new_store(), [2; 5], false, 32, 5, 1);
     }
 
     #[test]
