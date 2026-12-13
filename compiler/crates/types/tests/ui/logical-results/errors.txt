@@ -13,3 +13,18 @@ error[P0200]: expected `(Lifetime, u32)`, found `u32`
    |                    --------------------- the function returns `(Lifetime, u32)`
    |                                            ^ this is `u32`
 
+error[P0200]: expected `Ref<the key m.mint() gives, u32>`, found `Ref<the key n.mint() gives, u32>`
+  --> app/main.prvb:43:30
+   |
+42 | fn pick<M: Mint2>(m: &M, n: &M, c: bool) -> (k: Lifetime, r: Ref<k, u32>) {
+   |                                             ----------------------------- the function returns `Ref<the key m.mint() gives, u32>`
+43 |     if c { m.mint() } else { n.mint() }
+   |                              ^^^^^^^^ this is `Ref<the key n.mint() gives, u32>`
+
+error[P0200]: the returned value does not fix the logical result `j`
+  --> app/main.prvb:46:5
+   |
+46 |     None
+   |     ^^^^ its type does not say which `j` it is at
+help: return every result as a tuple, the logical result first
+

@@ -8053,10 +8053,17 @@ impl<'a> Body<'a> {
                         mode: mode(t::Mode::Val),
                     },
                     None => {
-                        return unsupported(
-                            self.at,
-                            "a permission the function gives and does not hold",
-                        );
+                        return Err(Unsupported {
+                            node: self.at,
+                            construct: "a permission that is not held",
+                            diagnostic: Some(SourceError {
+                                file: self.tys.d.file,
+                                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                                message: "a permission the function gives is not held here",
+                                help: "hold a permission of exactly this type at the return: the one the call that made the returned value gives".into(),
+                            }),
+                            internal: false,
+                        });
                     }
                 },
                 None => {
