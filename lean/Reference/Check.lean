@@ -2694,6 +2694,12 @@ partial def hasComparison (t : Ty) (names : List String) : B Bool := do
   | .str => return names.contains "PartialEq" || names.contains "Eq"
   | t@(.param _) | t@(.assoc ..) => abstractComparison t names
   | .unknown | .error | .var _ | .never => return true
+  -- logical values are compared in the logic, not at run time
+  | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ => return false
+  -- a trait value implements no comparison (`gen.any.no-impl`)
+  | .any .. | .hidden .. | .hiddenValue _ | .trait .. | .equal .. | .bound .. => return false
+  -- function pointers are not compared (`fn.pointer.limits`)
+  | .fnPtr .. | .lent .. => return false
   -- std ships tuple comparisons for `()` and 1 to 12 components only (gen.std.tuple-impl).
   | .tuple ts => if ts.length > 12 then return false else ts.allM (hasComparison · names)
   | .array elem _ | .slice elem => hasComparison elem names

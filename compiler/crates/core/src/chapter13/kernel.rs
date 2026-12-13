@@ -279,21 +279,24 @@ pub fn int_model_of(st: &mut Store, width: u32, signed: bool, t: Tm) -> Tm {
 // Array and slice contents (RFC 0031, `Kernel.listTy` ..).
 
 /// `List E`.
-pub fn list_ty(e: Tm) -> Tm {
-    app(c("List", &[]), e)
+pub fn list_ty(st: &mut Store, e: Tm) -> Tm {
+    let l = c(st, "List", &[]);
+    app(st, l, e)
 }
 
 /// `len E xs`.
-pub fn list_len(e: Tm, xs: Tm) -> Tm {
-    apps(c("List.length", &[]), [e, xs])
+pub fn list_len(st: &mut Store, e: Tm, xs: Tm) -> Tm {
+    let f = c(st, "List.length", &[]);
+    apps(st, f, [e, xs])
 }
 
 /// What an array's snapshot proves of its list: `fun l => len E l = n`.
-pub fn array_range(e: Tm, n: Tm) -> Tm {
-    Tm::Lam {
-        domain: Box::new(list_ty(e.clone())),
-        body: Box::new(eq(c("Nat", &[]), list_len(e, Tm::Bound { i: 0 }), n)),
-    }
+pub fn array_range(st: &mut Store, e: Tm, n: Tm) -> Tm {
+    let domain = list_ty(st, e);
+    let (nat, b0) = (c(st, "Nat", &[]), mk::bound(st, 0));
+    let len = list_len(st, e, b0);
+    let body = eq(st, nat, len, n);
+    mk::lam(st, domain, body)
 }
 
 /// A sequence's snapshot type: its list of elements of snapshot type `E`
@@ -364,31 +367,20 @@ pub fn slice_ty(st: &mut Store, e: Tm) -> Tm {
 
 /// `f` applied to each element of `xs : List E`, a `List M`, by the list's
 /// recursor. `E`, `M` and `f` are closed under the binders it adds.
-pub fn list_map(e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
-    let lam = |domain: Tm, body: Tm| Tm::Lam {
-        domain: Box::new(domain),
-        body: Box::new(body),
-    };
-    let b = |i: u32| Tm::Bound { i };
-    apps(
-        c("List.rec", &[1]),
-        [
-            e.clone(),
-            lam(list_ty(e.clone()), list_ty(m.clone())),
-            app(c("List.Nil", &[]), m.clone()),
-            lam(
-                e.clone(),
-                lam(
-                    list_ty(e),
-                    lam(
-                        list_ty(m.clone()),
-                        apps(c("List.Cons", &[]), [m, app(f, b(2)), b(0)]),
-                    ),
-                ),
-            ),
-            xs,
-        ],
-    )
+pub fn list_map(st: &mut Store, e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
+    let (le, lm) = (list_ty(st, e), list_ty(st, m));
+    let motive = mk::lam(st, le, lm);
+    let nil = c(st, "List.Nil", &[]);
+    let nil = app(st, nil, m);
+    let cons = c(st, "List.Cons", &[]);
+    let (b2, b0) = (mk::bound(st, 2), mk::bound(st, 0));
+    let fx = app(st, f, b2);
+    let step = apps(st, cons, [m, fx, b0]);
+    let step = mk::lam(st, lm, step);
+    let step = mk::lam(st, le, step);
+    let step = mk::lam(st, e, step);
+    let rec = c(st, "List.rec", &[1]);
+    apps(st, rec, [e, motive, nil, step, xs])
 }
 
 /// The numeral `2^n`, for `n <= 128`.
@@ -2313,8 +2305,11 @@ impl<'p> Kernel<'p> {
                 scalar(st, l)
             }
             Ty::Array { elem, len } if fuel > 0 => {
-                let e = self.shape_of_ty_fuel(fuel - 1, elem)?;
-                scalar(array_ty(Shape::as_type(Some(e)), self.len_of(len)))
+                let e = self.shape_of_ty_fuel(st, fuel - 1, elem)?;
+                let e = Shape::as_type(st, Some(e));
+                let n = self.len_of(st, len);
+                let a = array_ty(st, e, n);
+                scalar(st, a)
             }
             Ty::Any { .. } if t.is_logical() || fuel > 0 => {
                 self.any_shape(st, t, &|st: &mut Store, h: &Ty| {
@@ -2393,14 +2388,40 @@ impl<'p> Kernel<'p> {
                 },
                 u => self.model_of_ty_fuel(st, fuel - 1, &u),
             },
+            // a tuple's is the tuple of its components' models, each a
+            // component's snapshot type where it has no model of its own;
+            // none where no component has one, the tuple then being seen by
+            // its snapshot type
+            Ty::Tuple { elems } if fuel > 0 => {
+                let ms: Vec<Option<Tm>> = elems
+                    .iter()
+                    .map(|u| self.model_of_ty_fuel(st, fuel - 1, u))
+                    .collect();
+                if ms.iter().all(Option::is_none) {
+                    return None;
+                }
+                let mut parts = vec![];
+                for (u, m) in elems.iter().zip(ms) {
+                    let r = match m {
+                        Some(m) => m,
+                        None => self.image(st, u),
+                    };
+                    parts.push(mk::scalar(st, r));
+                }
+                let s = positional(st, "()", parts);
+                Some(mk::shape_ty(st, s))
+            }
             // an array's or a slice's is the list of its elements' models
             // (`types.logical.model.structural`)
             Ty::Array { elem, .. } | Ty::Slice { elem } if fuel > 0 => {
-                let m = self.model_of_ty_fuel(fuel - 1, elem).or_else(|| {
-                    self.shape_of_ty_fuel(fuel - 1, elem)
-                        .map(|s| Shape::as_type(Some(s)))
-                })?;
-                Some(list_ty(m))
+                let m = match self.model_of_ty_fuel(st, fuel - 1, elem) {
+                    Some(m) => m,
+                    None => {
+                        let s = self.shape_of_ty_fuel(st, fuel - 1, elem)?;
+                        Shape::as_type(st, Some(s))
+                    }
+                };
+                Some(list_ty(st, m))
             }
             _ => None,
         }
@@ -2420,25 +2441,27 @@ impl<'p> Kernel<'p> {
     /// (`Kernel.modelFn`): a type variable's is its model function
     /// variable, a type with a model `fun x => model x : M`, and any other
     /// the identity.
-    fn model_fn(&self, t: &Ty) -> Tm {
-        self.model_fn_fuel(FUEL, t)
+    fn model_fn(&self, st: &mut Store, t: &Ty) -> Tm {
+        self.model_fn_fuel(st, FUEL, t)
     }
 
-    fn model_fn_fuel(&self, fuel: u32, t: &Ty) -> Tm {
+    fn model_fn_fuel(&self, st: &mut Store, fuel: u32, t: &Ty) -> Tm {
         // an array's or a slice's: its list, each element mapped to its
         // model, or the list itself where an element is its own model
         // (RFC 0031)
-        let seq = |u: &Ty, xs: Tm| {
-            let body = match (fuel, self.model_of_ty(u)) {
-                (1.., Some(m)) => list_map(self.image(u), m, self.model_fn_fuel(fuel - 1, u), xs),
+        let seq = |st: &mut Store, u: &Ty, xs: Tm| {
+            let body = match (fuel, self.model_of_ty(st, u)) {
+                (1.., Some(m)) => {
+                    let e = self.image(st, u);
+                    let f = self.model_fn_fuel(st, fuel - 1, u);
+                    list_map(st, e, m, f, xs)
+                }
                 _ => xs,
             };
-            Tm::Lam {
-                domain: Box::new(self.image(t)),
-                body: Box::new(body),
-            }
+            let domain = self.image(st, t);
+            mk::lam(st, domain, body)
         };
-        match self.norm_ty(t) {
+        match self.norm_ty(st, t) {
             Ty::Array { elem, len } => {
                 let e = self.image(st, &elem);
                 let n = self.len_of(st, &len);
@@ -2453,10 +2476,9 @@ impl<'p> Kernel<'p> {
                 let xs = seq_list(st, e, r, b0);
                 return seq(st, &elem, xs);
             }
-            Ty::Slice { elem } => return seq(&elem, Tm::Bound { i: 0 }),
             _ => {}
         }
-        match self.norm_ty(t) {
+        match self.norm_ty(st, t) {
             Ty::Param { name } => {
                 return mk::var(st, &model_fn_name(&name));
             }
@@ -3122,8 +3144,8 @@ impl<'p> Kernel<'p> {
 
     pub fn len_of(&self, st: &mut Store, n: &Len) -> Tm {
         match n {
-            Len::Lit { n } => Tm::Nat { n: n.to_string() },
-            Len::Param { name } => Tm::Var { x: name.clone() },
+            Len::Lit { n } => mk::nat(st, n),
+            Len::Param { name } => mk::var(st, name),
         }
     }
 
