@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 #[path = "testing_artifacts.rs"]
 mod artifacts;
+#[path = "testing_session.rs"]
+mod session;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{fmt::Write, fs, thread};
@@ -316,8 +318,11 @@ pub fn discover(
 
 #[derive(Default)]
 struct HarnessOptions {
+    session: bool,
     #[cfg(feature = "jitter")]
     jitter: bool,
+    #[cfg(feature = "jitter")]
+    resources: crate::jit::Resources,
     filters: Vec<String>,
     skips: Vec<String>,
     exact: bool,
@@ -389,6 +394,7 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
   --manifest-path PATH          select a manifest
 \
   --chapter13                   check and execute through Chapter 13
+  --session                     repeat Chapter 13 tests on each run line from stdin (JSON events)
   --release                     use the release profile
 \
   --no-run | --no-fail-fast
@@ -420,6 +426,10 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
         match arg.as_str() {
             "--" => break,
             "--no-run" => flags.no_run = true,
+            "--session" => {
+                flags.session = true;
+                build.push("--chapter13".into());
+            }
             "--release" => build.extend(["--profile".into(), "release".into()]),
             "--no-fail-fast" => flags.no_fail_fast = true,
             "--test" => {
@@ -497,6 +507,9 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             _ => return Err(format!("unknown test harness option {arg:?}")),
         }
     }
+    if flags.session {
+        flags.json = true;
+    }
     if flags.ignored && flags.include_ignored {
         return Err("use only one of --ignored and --include-ignored".into());
     }
@@ -508,6 +521,9 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
         return Err("select one target with --lib, --bin or --test".into());
     }
     options.integration = integration;
+    if flags.session {
+        options.json = true;
+    }
     Ok((options, flags))
 }
 
@@ -527,10 +543,17 @@ pub fn command(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if flags.session {
+        return session::serve(&options, &flags);
+    }
     let mut timings = Timings::new();
-    let result = run(&options, flags, &mut timings);
+    let result = run(&options, &flags, &mut timings, None);
+    finish(&options, &timings, result)
+}
+
+fn finish(options: &Options, timings: &Timings, result: Result<bool>) -> ExitCode {
     if options.timings {
-        let mut report = timings.report(&options, matches!(result, Ok(true)), None);
+        let mut report = timings.report(options, matches!(result, Ok(true)), None);
         report["command"] = "test".into();
         Timings::print(&report);
     }
@@ -538,13 +561,18 @@ pub fn command(args: &[String]) -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(err) => {
-            pipeline::render_failure(&err, &options);
+            pipeline::render_failure(&err, options);
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Result<bool> {
+fn run(
+    options: &Options,
+    flags: &HarnessOptions,
+    timings: &mut Timings,
+    mut live: Option<&mut session::Session<'_>>,
+) -> Result<bool> {
     let mut inputs = Vec::new();
     let resolution = Resolution::load(options)?.ok_or_else(|| {
         Failure::new(
@@ -572,6 +600,9 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
     }
     // Production and test targets have separate feature unions. Validate both
     // before filtering or launching any target.
+    if let Some(session) = live.as_deref_mut() {
+        session.retain(production.iter().chain(&targets));
+    }
     if !production.is_empty() {
         let graph = PackageGraph::load(&production, &resolution)?;
         for (root, config) in production.iter().enumerate() {
@@ -580,8 +611,14 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
                 graph: &graph,
                 root,
             };
-            let mut loaded = pipeline::load(config, timings, &mut inputs, Some(package))?;
-            check(&mut loaded.core, &loaded.metadata, config, timings)?;
+            let mut loaded = load(config, timings, &mut inputs, package, live.as_deref_mut())?;
+            check(
+                &mut loaded.core,
+                &loaded.metadata,
+                config,
+                timings,
+                live.as_deref_mut(),
+            )?;
         }
     }
     let mut pending = Vec::new();
@@ -593,13 +630,19 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
                 graph: &graph,
                 root,
             };
-            let loaded = pipeline::load(&config, timings, &mut inputs, Some(package))?;
+            let loaded = load(&config, timings, &mut inputs, package, live.as_deref_mut())?;
             pending.push((loaded, config, directory));
         }
     }
     let mut plans = Vec::with_capacity(pending.len());
     for (loaded, config, directory) in &mut pending {
-        let checked = check(&mut loaded.core, &loaded.metadata, config, timings)?;
+        let checked = check(
+            &mut loaded.core,
+            &loaded.metadata,
+            config,
+            timings,
+            live.as_deref_mut(),
+        )?;
         plans.push((&loaded.metadata, &*config, &*directory, checked));
     }
     let count = plans
@@ -684,7 +727,7 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
             (&tests, ignored),
             directory,
             config,
-            &flags,
+            flags,
             timings,
         )?;
         if !results && !flags.no_fail_fast {
@@ -759,11 +802,31 @@ fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()
     Ok(())
 }
 
+fn load(
+    options: &Options,
+    timings: &mut Timings,
+    inputs: &mut Vec<PathBuf>,
+    package: PackageInput<'_>,
+    live: Option<&mut session::Session<'_>>,
+) -> Result<pipeline::Loaded> {
+    match live {
+        Some(session) => pipeline::load_in(
+            options,
+            timings,
+            inputs,
+            Some(package),
+            &mut session.target(options).terms,
+        ),
+        None => pipeline::load(options, timings, inputs, Some(package)),
+    }
+}
+
 fn check<'p>(
     core: &'p mut Core,
     loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
+    live: Option<&mut session::Session<'_>>,
 ) -> Result<CheckedTarget<'p>> {
     if let Core::Chapter13(input) = core {
         // Diagnose invalid declarations before the generated call can
@@ -782,6 +845,22 @@ fn check<'p>(
                 })?;
         }
         let bridges: Vec<_> = indices.into_iter().map(|i| (i, fns[i].clone())).collect();
+        let validate = |program: &proverb_core::chapter13::Program| {
+            for (i, signature) in bridges {
+                if program.fns.get(i) != Some(&signature) {
+                    return Err(backend_error(
+                        "test bridge signature changed during proof filling".into(),
+                    ));
+                }
+            }
+            Ok(())
+        };
+        if let Some(session) = live {
+            return session
+                .target(options)
+                .check(input, loaded, options, timings, validate)
+                .map(CheckedTarget::Chapter13);
+        }
         let checked = crate::build::check_chapter13(
             &input.source,
             loaded,
@@ -790,13 +869,7 @@ fn check<'p>(
             &mut input.store,
             &mut input.program,
         )?;
-        for (i, signature) in bridges {
-            if checked.program().fns.get(i) != Some(&signature) {
-                return Err(backend_error(
-                    "test bridge signature changed during proof filling".into(),
-                ));
-            }
-        }
+        validate(checked.program())?;
         let mut ir = timings
             .measure("test-erase", || {
                 proverb_erase::chapter13::erase_with(
@@ -1104,7 +1177,15 @@ fn build(
         let timeout = _flags.timeout.unwrap_or(Duration::from_secs(60));
         if let Some(image) = timings
             .measure("jitter-prepare", || {
-                crate::jit::Runner::prepare(verified, &prepared, &wanted, &native, jobs, timeout)
+                crate::jit::Runner::prepare(
+                    &_flags.resources,
+                    verified,
+                    &prepared,
+                    &wanted,
+                    &native,
+                    jobs,
+                    timeout,
+                )
             })
             .map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
         {

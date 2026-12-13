@@ -62,6 +62,7 @@ impl<'p> Interface<'p> {
 
 /// An immutable runtime program whose interface has passed validation.
 /// A test target owns this between discovery and selection of its roots.
+#[derive(Clone)]
 pub struct VerifiedProgram(std::sync::Arc<Program>);
 impl VerifiedProgram {
     pub fn new(program: Program, threads: usize) -> Result<Self> {
