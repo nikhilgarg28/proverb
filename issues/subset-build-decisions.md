@@ -28,3 +28,16 @@ Lean first); its rejection example waits for it.
 
 - 2026-12-13: opened with RFC 0074 (draft).
 - 2026-12-13 07:42Z: the owner accepted RFC 0074, including L2.
+- 2026-12-13 08:17Z: agent 3's citations for the rows RFC 0074 left to the
+  build. `values.open.join` was also widened by the owner's 2026-12-12
+  06:13Z join decision (option A). `core.ctx` also gained the held entry
+  kind from the owner's 2026-12-13 01:32Z choice (RFC 0071). In
+  `core.syntax.decls`, admitting logical declarations first was a logged
+  build call, not a separate owner decision. `core.syntax.terms` follows
+  the owner's 2026-12-09 direction for the subset (enums, proof and
+  permission fields, recursive logical enums). `core.check.trait`: logic
+  trait members as a witness record (owner, 2026-12-09); interfaces over
+  model types (owner, 2026-12-09 20:56Z); generic witnesses instantiated
+  at selection (owner, 2026-12-13 03:58Z); index parameters, with
+  lifetimes as a plain Core index (owner, 2026-12-11); selection by form
+  (RFC 0044, accepted 2026-12-09).
