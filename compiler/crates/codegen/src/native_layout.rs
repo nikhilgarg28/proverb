@@ -29,6 +29,16 @@ impl Layout {
 /// Pointers, function addresses and a slice's length are as wide as the
 /// program's target's pointers (`Program::pointer_bits`).
 pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
+    let mut out = vec![None; p.types.len()];
+    for i in 0..p.types.len() {
+        layout_for(TypeId(i), p, &mut out)?;
+    }
+    Ok(out.into_iter().map(Option::unwrap).collect())
+}
+
+/// Reuse exactly the AOT layout algorithm for a subset of a verified
+/// program. No layout work for unrelated types is required.
+pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut [Option<Layout>]) -> Result<()> {
     fn tuple(
         ts: impl Iterator<Item = TypeId>,
         p: &Program,
@@ -37,7 +47,7 @@ pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
         let mut l = Layout::scalar(1);
         l.size = 0;
         for t in ts {
-            get(t, p, out)?;
+            layout_for(t, p, out)?;
             let f = out[t.0].as_ref().unwrap();
             l.size = align(l.size, f.align)?;
             l.fields.push(l.size);
@@ -47,88 +57,80 @@ pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
         l.size = align(l.size, l.align)?;
         Ok(l)
     }
-    fn get(t: TypeId, p: &Program, out: &mut [Option<Layout>]) -> Result<()> {
-        if out[t.0].is_some() {
-            return Ok(());
-        }
-        let word = p.pointer_bits() / 8;
-        let l = match p.types[t.0] {
-            Type::U32 => Layout::scalar(4),
-            Type::Integer { bits, .. } => Layout::scalar(bits / 8),
-            Type::Bool => Layout::scalar(1),
-            Type::Char => Layout::scalar(4),
-            Type::Float(w) => Layout::scalar(w / 8),
-            Type::Unit => Layout {
-                size: 0,
-                ..Layout::scalar(1)
-            },
-            Type::Pointer(_) | Type::FnPtr(..) => Layout::scalar(word),
-            Type::Array(t, n) => {
-                get(t, p, out)?;
-                let element = out[t.0].as_ref().unwrap();
-                let size = u64::from(element.size)
-                    .checked_mul(n)
-                    .filter(|n| *n <= i32::MAX as u64)
-                    .ok_or("native array exceeds supported object size")?
-                    as u32;
-                Layout {
-                    size,
-                    align: if size == 0 { 1 } else { element.align },
-                    fields: vec![],
-                    variants: vec![],
-                }
-            }
-            // a pointer, then a `usize` length
-            Type::Slice(_) => Layout {
-                size: 2 * word,
-                align: word,
-                fields: vec![0, word],
+
+    if out[t.0].is_some() {
+        return Ok(());
+    }
+    let word = p.pointer_bits() / 8;
+    let l = match p.types[t.0] {
+        Type::U32 => Layout::scalar(4),
+        Type::Integer { bits, .. } => Layout::scalar(bits / 8),
+        Type::Bool => Layout::scalar(1),
+        Type::Char => Layout::scalar(4),
+        Type::Float(w) => Layout::scalar(w / 8),
+        Type::Unit => Layout {
+            size: 0,
+            ..Layout::scalar(1)
+        },
+        Type::Pointer(_) | Type::FnPtr(..) => Layout::scalar(word),
+        Type::Array(t, n) => {
+            layout_for(t, p, out)?;
+            let element = out[t.0].as_ref().unwrap();
+            let size = u64::from(element.size)
+                .checked_mul(n)
+                .filter(|n| *n <= i32::MAX as u64)
+                .ok_or("native array exceeds supported object size")? as u32;
+            Layout {
+                size,
+                align: if size == 0 { 1 } else { element.align },
+                fields: vec![],
                 variants: vec![],
-            },
-            Type::Struct(s) => tuple(p.structs[s].fields.iter().map(|f| f.ty), p, out)?,
-            Type::Enum(e) => {
-                let mut l = Layout::scalar(4);
-                let mut union_size = 0;
-                let mut union_align = 1;
-                for v in &p.enums[e].variants {
-                    let v = tuple(v.fields.iter().copied(), p, out)?;
-                    union_align = union_align.max(v.align);
-                    union_size = union_size.max(v.size);
-                    l.variants.push(v.fields);
-                }
-                if p.enums[e].untagged {
-                    // A union stores no tag (`types.union`): its payloads
-                    // start at 0.
-                    l.align = union_align;
-                    l.size = align(union_size, union_align)?;
-                } else if union_size != 0 {
-                    let payload = align(4, union_align)?;
-                    l.align = l.align.max(union_align);
-                    l.size = align(
-                        payload
-                            .checked_add(union_size)
-                            .ok_or("native layout overflow")?,
-                        l.align,
-                    )?;
-                    for v in &mut l.variants {
-                        for field in v {
-                            *field += payload;
-                        }
+            }
+        }
+        // a pointer, then a `usize` length
+        Type::Slice(_) => Layout {
+            size: 2 * word,
+            align: word,
+            fields: vec![0, word],
+            variants: vec![],
+        },
+        Type::Struct(s) => tuple(p.structs[s].fields.iter().map(|f| f.ty), p, out)?,
+        Type::Enum(e) => {
+            let mut l = Layout::scalar(4);
+            let mut union_size = 0;
+            let mut union_align = 1;
+            for v in &p.enums[e].variants {
+                let v = tuple(v.fields.iter().copied(), p, out)?;
+                union_align = union_align.max(v.align);
+                union_size = union_size.max(v.size);
+                l.variants.push(v.fields);
+            }
+            if p.enums[e].untagged {
+                // A union stores no tag (`types.union`): its payloads
+                // start at 0.
+                l.align = union_align;
+                l.size = align(union_size, union_align)?;
+            } else if union_size != 0 {
+                let payload = align(4, union_align)?;
+                l.align = l.align.max(union_align);
+                l.size = align(
+                    payload
+                        .checked_add(union_size)
+                        .ok_or("native layout overflow")?,
+                    l.align,
+                )?;
+                for v in &mut l.variants {
+                    for field in v {
+                        *field += payload;
                     }
                 }
-                l
             }
-        };
-        out[t.0] = Some(l);
-        Ok(())
-    }
-    let mut out = vec![None; p.types.len()];
-    for i in 0..p.types.len() {
-        get(TypeId(i), p, &mut out)?;
-    }
-    Ok(out.into_iter().map(Option::unwrap).collect())
+            l
+        }
+    };
+    out[t.0] = Some(l);
+    Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
