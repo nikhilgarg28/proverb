@@ -646,6 +646,57 @@ theorem wrap_fits (h m : Nat) (hm : Nat.add h h = m) (h1 : Nat.le 1 h) (z : Int)
       rw [subNatNat_ofNat m (Nat.succ t) (lt_le _ _ jlt)]
       exact wrap_last h m (natMod (Nat.sub m (Nat.succ t)) m) hm h1 (mod_lt _ _ mpos)
 
+/-- The signed wrapping value of an unsigned `x`, `(x + h) % m - h` on
+`Nat` with `m = 2h`, fits: the residue is below `m`, and `h` taken off. -/
+theorem wrap_nat_fits (h m : Nat) (hm : Nat.add h h = m) (h1 : Nat.le 1 h) (x : Nat) :
+    Nat.le (Int.rec (motive := fun _ => Nat) (fun n => n) (fun n => n)
+      (subNatNat (natMod (Nat.add x h) m) h)) (Nat.pred h) := by
+  have hr := mod_lt (Nat.add x h) m (double_pos' h m hm h1)
+  cases h with
+  | zero => exact False.elim (not_succ_le_zero' 0 h1)
+  | succ k => exact wrap_last (Nat.succ k) m (natMod (Nat.add x (Nat.succ k)) m) hm h1 hr
+
+/-- The low `W` bits of any `z`, `((z % m) + m) % m` with `m = 2^W`, are
+not negative: the residue is made non-negative before the last `%`. -/
+theorem wrap_nonneg (m : Nat) (hm : Nat.le 1 m) (z : Int) :
+    intLe (Int.ofNat 0) (intTmod' (intAdd (intTmod' z (Int.ofNat m)) (Int.ofNat m)) (Int.ofNat m)) := by
+  cases z with
+  | ofNat k => exact zero_le' (natMod (Nat.add (natMod k m) m) m)
+  | negSucc k =>
+    show intLe (Int.ofNat 0)
+      (intTmod' (intAdd (intNegOfNat (natMod (Nat.succ k) m)) (Int.ofNat m)) (Int.ofNat m))
+    have jlt := mod_lt (Nat.succ k) m hm
+    cases e : natMod (Nat.succ k) m with
+    | zero => exact zero_le' (natMod (Nat.add 0 m) m)
+    | succ t =>
+      rw [e] at jlt
+      show intLe (Int.ofNat 0) (intTmod' (subNatNat m (Nat.succ t)) (Int.ofNat m))
+      rw [subNatNat_ofNat m (Nat.succ t) (lt_le _ _ jlt)]
+      exact zero_le' (natMod (Nat.sub m (Nat.succ t)) m)
+
+/-- The low `W` bits of any `z`, read as a `Nat`, are below `m = 2^W`:
+the unsigned wrapping value of a signed source fits. -/
+theorem wrap_lt (m : Nat) (hm : Nat.le 1 m) (z : Int)
+    (p : intLe (Int.ofNat 0)
+      (intTmod' (intAdd (intTmod' z (Int.ofNat m)) (Int.ofNat m)) (Int.ofNat m))) :
+    Nat.le (Nat.succ (intToNat
+      (intTmod' (intAdd (intTmod' z (Int.ofNat m)) (Int.ofNat m)) (Int.ofNat m)) p)) m := by
+  unfold intToNat
+  cases z with
+  | ofNat k => exact mod_lt (Nat.add (natMod k m) m) m hm
+  | negSucc k =>
+    show Nat.le (Nat.succ (Int.rec (motive := fun _ => Nat) (fun n => n) (fun _ => 0)
+      (intTmod' (intAdd (intNegOfNat (natMod (Nat.succ k) m)) (Int.ofNat m)) (Int.ofNat m)))) m
+    have jlt := mod_lt (Nat.succ k) m hm
+    cases e : natMod (Nat.succ k) m with
+    | zero => exact mod_lt (Nat.add 0 m) m hm
+    | succ t =>
+      rw [e] at jlt
+      show Nat.le (Nat.succ (Int.rec (motive := fun _ => Nat) (fun n => n) (fun _ => 0)
+        (intTmod' (subNatNat m (Nat.succ t)) (Int.ofNat m)))) m
+      rw [subNatNat_ofNat m (Nat.succ t) (lt_le _ _ jlt)]
+      exact mod_lt (Nat.sub m (Nat.succ t)) m hm
+
 /-! ## Bit operations
 
 The prelude's `Nat.bitwiseGo` and the three operations over it, and the
@@ -1139,7 +1190,7 @@ theorem bitLength_upper (w : Nat) : ∀ u, Nat.le (Nat.succ u) (pow2' w) →
       exact le_trans _ _ _ (le_of_eq' _ _ e2) k2
 
 #export_definitions exported [
-  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits;
+  "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits; "Int.wrap_nonneg", wrap_nonneg; "Int.wrap_nat_fits", wrap_nat_fits; "Int.wrap_lt", wrap_lt;
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
   "Int.land_fits", land_fits; "Int.lor_fits", lor_fits; "Int.xor_fits", xor_fits; "Int.lnot_fits", lnot_fits;
   "Int.fdivNat_fits", fdivNat_fits;

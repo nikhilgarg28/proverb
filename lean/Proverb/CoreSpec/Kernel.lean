@@ -623,6 +623,26 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
       [modM (apps (c "Int.add") [modM z, .app (c "Int.ofNat") lim]), .app (c "Int.ofNat") half]
     let one := apps (c "Nat.ble.sound") [.nat 1, half, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
     snap w true value (apps (c "Int.wrap_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, z])
+  -- The signed wrap of an unsigned `x`, `(x + h) % 2h - h` on `Nat` with
+  -- `h = 2^(W-1)`: the residue is already in `[0, 2h)`, so the outer
+  -- correction of `signedWrapped` is not needed. Fits by `Int.wrap_nat_fits`.
+  let natSignedWrapped (w : Nat) (x : KTm) : KTm :=
+    let lim : KTm := .nat (2 ^ w)
+    let half : KTm := .nat (2 ^ (w - 1))
+    let value := apps (c "Int.subNatNat")
+      [apps (c "Nat.mod") [apps (c "Nat.add") [x, half], lim], half]
+    let one := apps (c "Nat.ble.sound") [.nat 1, half, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+    snap w true value (apps (c "Int.wrap_nat_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, x])
+  -- The low `W` bits of a signed `x` as a `Nat`: `Int.toNat` of the
+  -- residue `((x % 2^W) + 2^W) % 2^W`, which is not negative by
+  -- `Int.wrap_nonneg` and below `2^W` by `Int.wrap_lt`.
+  let unsignedWrapped (w : Nat) (x : KTm) : KTm :=
+    let lim : KTm := .nat (2 ^ w)
+    let modM (t : KTm) := apps (c "Int.tmod") [t, .app (c "Int.ofNat") lim]
+    let res := modM (apps (c "Int.add") [modM x, .app (c "Int.ofNat") lim])
+    let one := apps (c "Nat.ble.sound") [.nat 1, lim, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+    let nonneg := apps (c "Int.wrap_nonneg") [lim, one, x]
+    fitting w (apps (c "Int.toNat") [res, nonneg]) (apps (c "Int.wrap_lt") [lim, one, x, nonneg])
   match i, ins, ret with
   -- A conversion between integers (`ops.int.convert`) that cannot fail
   -- keeps the value: it fits the wider range as it fits its own
@@ -634,13 +654,15 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
     let x := intModel ws sa a
     -- A wrapping conversion keeps the low `W` bits of the source's two's
     -- complement, read in the target's signedness (`ops.int.convert`): to
-    -- unsigned, `u % 2^W` of the source's bits `u` at the wider of the two
-    -- widths (`Int.toBits`), which fits by `Nat.mod_lt`; to signed, the
-    -- source's `Int` value wrapped into the target. Where every value of
+    -- unsigned, `x % 2^W` from an unsigned source, which fits by
+    -- `Nat.mod_lt`, and from a signed one the `Nat` of the non-negative
+    -- residue `((x % 2^W) + 2^W) % 2^W`; to signed, the source's value
+    -- wrapped into the target, `(x + h) % 2h - h` on `Nat` from unsigned. Where every value of
     -- the source fits the target, that is the value itself, stated as such.
     let wrapping : KTm :=
-      if st then signedWrapped wt (if sa then x else .app (c "Int.ofNat") x)
-      else wrapped wt (if sa then apps (c "Int.toBits") [.nat (2 ^ (max ws wt)), x] else x)
+      if st then (if sa then signedWrapped wt x else natSignedWrapped wt x)
+      else if sa then unsignedWrapped wt x
+      else wrapped wt x
     match sa, st, mode, proofs with
     | false, false, .wrapping, _ =>
       if wt < ws then some wrapping else
