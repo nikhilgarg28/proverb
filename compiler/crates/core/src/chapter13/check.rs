@@ -6063,16 +6063,35 @@ pub fn check_program_over(
     check_parallel(st, p, search, Some(library), 1)
 }
 
+/// Route a source body's proof obligations by its declaration identity.
+/// Elaborators can supply this mapping from their origins. Synthetic or
+/// hand-written Core without a source identity uses its canonical name.
+/// The identity only affects scheduling, never admission or proof reuse.
+#[derive(Clone, Copy)]
+pub struct BodySchedule<'a> {
+    pub schedule: proverb_work::Schedule<'a>,
+    pub identity: &'a dyn Fn(&str) -> Option<[u8; 32]>,
+}
+
+impl From<usize> for BodySchedule<'_> {
+    fn from(threads: usize) -> Self {
+        Self {
+            schedule: threads.into(),
+            identity: &|_| None,
+        }
+    }
+}
+
 /// The same global admission and body obligations as check_program_over.
 /// Only the final independent function judgments may run concurrently.
-pub fn check_parallel(
+pub fn check_parallel<'a>(
     st: &mut Store,
     p: &Program,
     search: Option<&dyn Search>,
     library: Option<&super::kernel::LibraryKernel>,
-    threads: usize,
+    schedule: impl Into<BodySchedule<'a>>,
 ) -> Chk<super::Fills> {
-    let fills = check_program_bodies(st, p, search, None, library, threads, None)?;
+    let fills = check_program_bodies(st, p, search, None, library, schedule.into(), None)?;
     Ok(named(p, fills))
 }
 
@@ -6111,7 +6130,7 @@ pub fn check_and_fill(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<()> {
-    let fills = check_program_bodies(st, p, Some(search), None, library, threads, None)?;
+    let fills = check_program_bodies(st, p, Some(search), None, library, threads.into(), None)?;
     apply_fills(st, p, fills);
     Ok(())
 }
@@ -6138,7 +6157,7 @@ pub fn check_program_each(
     search: Option<&dyn Search>,
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
-    let fills = check_program_bodies(st, p, search, Some(&mut failed), None, 1, None)?;
+    let fills = check_program_bodies(st, p, search, Some(&mut failed), None, 1.into(), None)?;
     Ok((named(p, fills), failed))
 }
 
@@ -6338,11 +6357,11 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
 
     /// Supply the unfilled revision each time. On success, write both
     /// retained and fresh solutions into this revision's own body slots.
-    pub fn check_and_fill(
+    pub fn check_and_fill<'a>(
         &mut self,
         st: &mut Store,
         p: &mut Program,
-        threads: usize,
+        schedule: impl Into<BodySchedule<'a>>,
     ) -> Chk<usize> {
         let fills = check_program_bodies(
             st,
@@ -6350,7 +6369,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             Some(&self.search),
             None,
             self.library,
-            threads,
+            schedule.into(),
             Some(&mut self.session),
         )?;
         apply_fills(st, p, fills);
@@ -6373,8 +6392,13 @@ impl Session {
     /// Re-run global checks even when every body is unchanged. Only a
     /// successful check replaces the previous snapshot. This entry has
     /// neither an external library prefix nor a proof-search callback.
-    pub fn check(&mut self, st: &mut Store, p: &Program, threads: usize) -> Chk<usize> {
-        check_program_bodies(st, p, None, None, None, threads, Some(self))?;
+    pub fn check<'a>(
+        &mut self,
+        st: &mut Store,
+        p: &Program,
+        schedule: impl Into<BodySchedule<'a>>,
+    ) -> Chk<usize> {
+        check_program_bodies(st, p, None, None, None, schedule.into(), Some(self))?;
         Ok(self.reused)
     }
 }
@@ -6439,7 +6463,7 @@ fn check_program_bodies(
     search: Option<&dyn Search>,
     failed: Option<&mut Vec<CoreError>>,
     library: Option<&super::kernel::LibraryKernel>,
-    threads: usize,
+    plan: BodySchedule<'_>,
     session: Option<&mut Session>,
 ) -> Chk<Answers> {
     let base = match library {
@@ -6589,7 +6613,7 @@ fn check_program_bodies(
                 }
             }
         }
-        let mut fills = check_local(st, k, bodies, search, None, threads)?;
+        let mut fills = check_local(st, k, bodies, search, None, plan)?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some(old) = previous {
@@ -6636,7 +6660,7 @@ fn check_program_bodies(
         fills.append(&mut replay);
         return Ok(fills);
     }
-    check_local(st, k, bodies, search, failed, threads)
+    check_local(st, k, bodies, search, failed, plan)
 }
 
 fn check_local(
@@ -6645,7 +6669,7 @@ fn check_local(
     bodies: Vec<Body<'_>>,
     search: Option<&dyn Search>,
     mut failed: Option<&mut Vec<CoreError>>,
-    threads: usize,
+    plan: BodySchedule<'_>,
 ) -> Chk<Answers> {
     let mut out = vec![];
     // A rejected body ends the check, or is recorded and the check goes on.
@@ -6656,8 +6680,9 @@ fn check_local(
         }
         None => Err(e),
     };
-    let workers = proverb_work::workers(threads);
-    if workers > 1 && bodies.iter().filter(|b| !b.checked).nth(1).is_some() {
+    let schedule = plan.schedule;
+    let reorder = schedule.requests.is_some() || proverb_work::workers(schedule.threads) > 1;
+    if reorder && bodies.iter().filter(|b| !b.checked).nth(1).is_some() {
         use super::ids::{Ids, Moved};
         use std::sync::Arc;
         let shared = Arc::new(std::mem::take(st));
@@ -6666,10 +6691,12 @@ fn check_local(
         jobs.retain(|b| !b.checked);
         let jobs = &jobs;
         let shared = &shared;
-        proverb_work::ordered_with(
+        schedule.ordered_with(
             jobs.len(),
-            workers,
-            |i| *blake3::hash(jobs[i].name.as_bytes()).as_bytes(),
+            |i| {
+                let name = jobs[i].name;
+                (plan.identity)(name).unwrap_or_else(|| *blake3::hash(name.as_bytes()).as_bytes())
+            },
             || {
                 // Fork the admitted logic once per worker. Its cached
                 // judgments and telescope never leave its own term store.

@@ -101,13 +101,13 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
 
     /// Preserve the checker's exact diagnostic. Clients can inspect the
     /// checked signatures and enforce warning policy before requesting IR.
-    pub fn check_and_fill<'s, 'p>(
+    pub fn check_and_fill<'s, 'p, 'a>(
         &'s mut self,
         st: &'p mut Store,
         program: &'p mut c::Program,
-        threads: usize,
+        schedule: impl Into<c::check::BodySchedule<'a>>,
     ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
-        let retained = self.checker.check_and_fill(st, program, threads)?;
+        let retained = self.checker.check_and_fill(st, program, schedule)?;
         Ok(self.link.prepare(
             Checked13 { st, program },
             retained,
