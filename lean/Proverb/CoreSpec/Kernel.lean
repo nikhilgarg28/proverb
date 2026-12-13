@@ -3213,13 +3213,19 @@ def Program.check (P : Program) : Chk Unit := do
         [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name)]
       unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
-  -- `core.check.call`: only a trusted function, which has no
-  -- body, gives logical results ahead of its result
+  -- `core.check.call`: a function's logical results, ahead of its
+  -- result, are among its `gives`, and each is a logical value
   for (name, sig) in P.fns do
+    if sig.results > sig.gives.length then
+      throw { decl := name, rule := "core.check.call",
+              detail := "a function gives more logical results than it gives" }
+    if (sig.gives.take sig.results).any (fun e => match e.2 with | .perm .. => true | _ => false) then
+      throw { decl := name, rule := "core.check.call",
+              detail := "a logical result is a permission" }
     if sig.results != 0 then
-      if (P.bodies.lookup name).isSome || sig.results > sig.gives.length then
+      if let .places _ := sig.ret then
         throw { decl := name, rule := "core.check.call",
-                detail := "a function with a body gives logical results ahead of its result" }
+                detail := "an accessor gives logical results" }
   for d in P.statics do
     let T ← (constTy d.init : Chk Ty)
     unless normTy P T == normTy P d.ty do

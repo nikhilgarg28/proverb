@@ -83,6 +83,13 @@ structure Inst (Tm LT : Type) where
 def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
   { σ with terms := (x, t) :: σ.terms }
 
+/-- The logical results a `return` gives, by name: each a term
+(`core.check.return`); `none` where one is not. -/
+def resultsInst : List (String × LT) → List (LArg Tm LT) → Option (Inst Tm LT)
+  | [], [] => some {}
+  | (y, _) :: ps, .term t :: as => (resultsInst ps as).map (·.bind y t)
+  | _, _ => none
+
 mutual
 /-- A runtime type with type parameters replaced, and with `tm` and `lt`
 applied to the terms and logical types in it. -/

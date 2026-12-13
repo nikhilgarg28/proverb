@@ -1311,6 +1311,16 @@ def leaves (sig : FnSig Tm LT) (S : State Tm LT) (σ0 : Inst Tm LT) (gs : List (
   let S2 ← jumpArgs K O S { σ with terms := σ0.terms ++ σ.terms } gs sig.gives
   need (noLinear K S2) (err "core.check.return" "a linear permission is left in L")
 
+/-- The leading `gives` of a `return` that are logical results, each term
+completed here at its type under the results before it; the rest as they
+are. -/
+def resultsHere (S : State Tm LT) (σ : Inst Tm LT) :
+    List (LArg Tm LT) → List (String × LT) → M Tm LT (List (LArg Tm LT))
+  | .term t :: as, (y, A) :: ps => do
+    let t ← termHere O S t (K.subst σ A)
+    return .term t :: (← resultsHere S (σ.bind y t) as ps)
+  | as, _ => pure as
+
 /-- Check the rest of a statement's chain, locating its errors
 (`CoreError.next`). -/
 def inRest (m : M Tm LT Unit) : M Tm LT Unit := tryCatch m fun e => throw e.here.next
@@ -1622,7 +1632,11 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .ret o gs => do
     let .owned R := sig.ret | throw (err "core.check.return" "an accessor returns places")
     let (T, t, S1) ← operand K D O S o
-    need (O.convTy S1.logic [] T R) (err "core.check.return" "the result has another type")
+    -- the logical results first, which the result's type may name
+    let gs ← resultsHere K O S1 {} gs (sig.gives.take sig.results)
+    let some σr := resultsInst (sig.gives.take sig.results) (gs.take sig.results)
+      | throw (err "core.check.return" "a logical result is not a term")
+    need (O.convTy S1.logic [] T (K.substTy σr R)) (err "core.check.return" "the result has another type")
     need (S1.locals.all fun e => !e.2.content.hasAnyOpen)
       (err "core.any.exit" "a trait value is still open at a return; pack it first")
     need (S1.locals.all fun e => e.2.access != .owned || discardable O e.2.ty e.2.content)

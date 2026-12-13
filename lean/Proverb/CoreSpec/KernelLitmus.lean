@@ -1985,7 +1985,21 @@ def freshTagBody (idx : KTm) : S :=
 
 def freshMainSig : Sig := { params := [], ret := .owned .bool }
 
+/-- `fn main() -> (k: Nat; Tag<; k>) { var r: Tag<; 3>; r := Tag { b: true };
+return copy r gives (<given>) }`: a body gives its logical result first,
+and the result's type is checked at it (`core.check.return`). -/
+def givesTagBody (k : KTm) : S :=
+  .var "r" (.named "Tag" [] [.nat 3])
+    (.assign (loc "r") (.struct (.named "Tag" [] [.nat 3]) [("b", .const (.bool true))] [])
+      (.ret (.move (loc "r")) [.term k]))
+
 def logicalResultCases : List Case := [
+  ⟨"a body gives the logical result its result's type names", freshTagSig, givesTagBody (.nat 3), "ok"⟩,
+  ⟨"a body gives another logical result than its result's type names", freshTagSig, givesTagBody (.nat 4),
+    "core.check.return"⟩,
+  ⟨"a body gives a permission as a logical result",
+    { params := [], ret := .owned .bool, gives := [("t", .perm "Token" .nil)], results := 1 },
+    .ret (.const (.bool true)) [.perm "t" .val], "core.check.return"⟩,
   ⟨"a call binds a logical result the result's type names", freshMainSig, freshTagBody (v "k"), "ok"⟩,
   ⟨"the result's type at another index than the logical result", freshMainSig, freshTagBody (.nat 0),
     "core.check.assign"⟩]

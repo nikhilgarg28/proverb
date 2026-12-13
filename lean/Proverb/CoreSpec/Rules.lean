@@ -992,12 +992,15 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   | break {J S l js args} :
       J.lookup (l ++ ".exit") = some js → Arrives K S js args →
       Checks J S (.break l args)
-  /-- `core.check.return`: the result checks; every `&mut` parameter is
+  /-- `core.check.return`: the result checks, at its type with the logical
+  results the `gives` arguments start with; every `&mut` parameter is
   whole; every owned local is discardable; no hold is in force; the `gives`
   arguments check with `final x` the current content of `x`; and no linear
   permission is left in `L`. -/
-  | ret {J S S1 S2 o T R t gives σ} :
-      sig.ret = .owned R → OperandOk K D S o T t S1 → K.convTy S1.logic [] T R →
+  | ret {J S S1 S2 o T R t gives σ σr} :
+      sig.ret = .owned R → OperandOk K D S o T t S1 →
+      resultsInst (sig.gives.take sig.results) (gives.take sig.results) = some σr →
+      K.convTy S1.logic [] T (K.substTy σr R) →
       ListedWhole S1 (mutParams sig) { terms := permFinals S1 } σ →
       (∀ e ∈ S1.locals, e.2.access = .owned → Discardable D e.2.ty e.2.content) →
       (∀ e ∈ S1.locals, e.2.content.hasAnyOpen = false) →

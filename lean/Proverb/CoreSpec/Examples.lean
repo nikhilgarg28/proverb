@@ -219,6 +219,7 @@ example : FnChecks toy decls mainSig useOnce := by
     · trivial
     · rfl
     · side
+  · rfl
   · side
   · exact ListedWhole.nil
   · intro e he
@@ -276,7 +277,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases hg0
   cases hg
   obtain ⟨_, _, _, _, _, _, rfl⟩ := hw
-  cases h with | ret _ ho _ _ _ _ _ _ hj _ hn =>
+  cases h with | ret _ ho _ _ _ _ _ _ _ hj _ hn =>
   cases ho with | copy _ _ _ _ =>
   cases hj
   have := hn ("k", { ty := .perm "Tok", snap := "k" })
@@ -344,6 +345,7 @@ example : FnChecks toy decls cellSig roundTrip := by
     · rfl
     · side
     · exact ⟨"b", _, _, rfl, rfl, Replace.here, rfl⟩
+  · rfl
   · side
   · exact ListedWhole.nil
   · intro e he
@@ -475,6 +477,7 @@ example : FnChecks toy decls pairSig takeApart := by
     · rfl
     · side
     · exact ⟨"p", _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩
+  · rfl
   · side
   · exact ListedWhole.nil
   · intro e he
@@ -587,6 +590,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
   · rfl
   · apply OperandOk.copy (PlaceOk.loc rfl) trivial rfl
     side
+  · rfl
   · side
   · exact ListedWhole.cons rfl rfl ListedWhole.nil
   · intro e he

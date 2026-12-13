@@ -3791,11 +3791,34 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckReturn, "an accessor returns places")
                 };
                 let (t, v, s1) = self.operand(&s, o)?;
+                // the logical results first, which the result's type may
+                // name (`core.check.return`)
+                let n = sig.results.min(sig.gives.len());
+                let mut results = Inst {
+                    types: vec![],
+                    terms: vec![],
+                    params: vec![],
+                };
+                let mut gives = gives.clone();
+                for (g, (y, a)) in gives.iter_mut().zip(&sig.gives[..n]) {
+                    let LArg::Term { t } = g else {
+                        fail!(Rule::CheckReturn, "a logical result is not a term")
+                    };
+                    let a = k.subst(self.st, &results, a);
+                    let here = self.term_here(&s1, t, &a)?;
+                    *t = here;
+                    results = results.bind(y, here);
+                }
+                if gives.len() < n {
+                    fail!(Rule::CheckReturn, "a logical result is not a term")
+                }
+                let r = k.subst_ty(self.st, &results, r);
                 need!(
-                    k.conv_ty(self.st, &t, r),
+                    k.conv_ty(self.st, &t, &r),
                     Rule::CheckReturn,
                     "the result has another type"
                 );
+                let gives = &gives;
                 need!(
                     s1.locals.iter().all(|e| !e.1.content.has_any_open()),
                     Rule::AnyExit,
@@ -6292,18 +6315,22 @@ fn check_program_bodies(
             );
         }
     }
-    // `core.check.call`: only a trusted function, which has no
-    // body, gives logical results ahead of its result
+    // `core.check.call`: a function's logical results, ahead of its
+    // result, are among its `gives`, and each is a logical value
     for (name, sig) in &p.fns {
-        if sig.results != 0
-            && (lookup(&p.bodies, name.as_str()).is_some() || sig.results > sig.gives.len())
+        let detail = if sig.results > sig.gives.len() {
+            "a function gives more logical results than it gives"
+        } else if sig.gives[..sig.results]
+            .iter()
+            .any(|(_, a)| matches!(a, LogicalTy::Perm { .. }))
         {
-            return Err(CoreError::new(
-                Rule::CheckCall,
-                "a function with a body gives logical results ahead of its result",
-            )
-            .in_decl(name));
-        }
+            "a logical result is a permission"
+        } else if sig.results != 0 && matches!(sig.ret, FnResult::Places { .. }) {
+            "an accessor gives logical results"
+        } else {
+            continue;
+        };
+        return Err(CoreError::new(Rule::CheckCall, detail).in_decl(name));
     }
     for d in &p.statics {
         let t = const_ty(&d.init)?;
