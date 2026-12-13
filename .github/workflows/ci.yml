@@ -42,9 +42,11 @@ jobs:
         working-directory: compiler
         env:
           ALLOW_EXPECTATION_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'expectation-change') }}
+          LANDING_STEP: ${{ contains(github.event.pull_request.labels.*.name, 'landing-step') }}
         run: |
           args=()
           if [ "$ALLOW_EXPECTATION_CHANGES" = true ]; then args+=(--allow-expectation-changes); fi
+          if [ "$LANDING_STEP" = true ]; then args+=(--allow-design-and-build); fi
           cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }} "${args[@]}"
 
   reproducible-linux-c:

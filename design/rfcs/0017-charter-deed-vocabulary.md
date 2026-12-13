@@ -1,6 +1,6 @@
 # RFC 0017: Charter, asset, deed and stake; `perm` records
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/charter-deed-vocabulary.md
 - **Supersedes:** none
 
