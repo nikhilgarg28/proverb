@@ -5140,6 +5140,12 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             false,
             Some("P0900"),
         ),
+        ("trust-roots/import-lists-abort.accept", false, None),
+        (
+            "trust-roots/call-without-abort.reject",
+            false,
+            Some("P0224"),
+        ),
         ("trust-roots/import-mints-root.reject", false, Some("P0115")),
         (
             "trust-roots/import-mints-root-in-field.reject",
