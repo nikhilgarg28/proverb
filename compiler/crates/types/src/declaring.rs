@@ -29,6 +29,117 @@ const SUBJECTS: [(&str, AdtKind, &str); 1] = [("macros.struct", AdtKind::Struct,
 /// The declaration results of a declaring macro, by language item.
 const DECLARING: [&str; 3] = ["macros.items", "macros.impl", "macros.struct"];
 
+/// The derive macro of each trait that has one, from the declarations
+/// `derive X using m;` (`macro.derive`), and why each that cannot be one
+/// is rejected: `X` is not a trait, or is declared in another package, or
+/// has one already; `m` is not a macro whose result is `Impl<S: X>`.
+pub(crate) fn derive_macros(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+) -> (crate::ty::FastMap<ItemId, FnId>, Vec<(FileId, Diagnostic)>) {
+    let world = &reader.resolved().world;
+    let mut found: crate::ty::FastMap<ItemId, FnId> = crate::ty::FastMap::default();
+    // where each trait's was declared, for a second one's report
+    let mut at: crate::ty::FastMap<ItemId, proverb_syntax::Span> = crate::ty::FastMap::default();
+    let mut diags = Vec::new();
+    for i in 0..world.files.len() {
+        let file = FileId(i as u32);
+        let root = reader.node(file, 0);
+        for d in root.children().filter(|c| c.kind() == K::DeriveItem) {
+            let paths: Vec<_> = d.children().filter(|c| c.kind() == K::PathType).collect();
+            let [interface, r#macro] = paths.as_slice() else {
+                continue;
+            };
+            let def = |p: proverb_syntax::Node<'_>| {
+                last_segment(p).and_then(|n| reader.def(file, n.index()))
+            };
+            let reject = |what: String, at: proverb_syntax::Span, label: &str| {
+                (
+                    file,
+                    Diagnostic::new(codes::MACRO_DERIVE_DECLARATION, what, at, label.to_string())
+                        .note("`derive X using m;` makes the macro `m`, whose result is `Impl<S: X>`, the derive macro of the trait `X`, in the package that declares `X`"),
+                )
+            };
+            let trait_name = interface.text(reader.text(file)).to_string();
+            let macro_name = r#macro.text(reader.text(file)).to_string();
+            let t = match def(*interface) {
+                Some(Def::Item(t))
+                    if world.item(t).kind == proverb_resolve::ItemKind::Interface =>
+                {
+                    t
+                }
+                Some(Def::Unresolved) | None => continue,
+                Some(_) => {
+                    diags.push(reject(
+                        format!("`{trait_name}` is not a trait"),
+                        interface.span(),
+                        "not a trait",
+                    ));
+                    continue;
+                }
+            };
+            let package = |f: FileId| world.module(world.file(f).module).package;
+            if package(world.item(t).file) != package(file) {
+                diags.push(reject(
+                    format!(
+                        "the derive macro of `{trait_name}` is declared where `{trait_name}` is"
+                    ),
+                    d.span(),
+                    "another package than the trait's",
+                ));
+                continue;
+            }
+            let m = match def(*r#macro) {
+                Some(Def::Item(id)) => sigs
+                    .fn_of_item
+                    .get(&id)
+                    .copied()
+                    .filter(|f| sigs.fns[f.0 as usize].is_macro),
+                Some(Def::Unresolved) | None => continue,
+                Some(_) => None,
+            };
+            let Some(m) = m else {
+                diags.push(reject(
+                    format!("`{macro_name}` is not a macro"),
+                    r#macro.span(),
+                    "not a macro",
+                ));
+                continue;
+            };
+            if sigs.fns[m.0 as usize]
+                .declares
+                .as_ref()
+                .map(|a| a.interface)
+                != Some(t)
+            {
+                diags.push(reject(
+                    format!("the result of `{macro_name}` is not `Impl<S: {trait_name}>`"),
+                    r#macro.span(),
+                    "does not implement the trait",
+                ));
+                continue;
+            }
+            if let Some(&first) = at.get(&t) {
+                diags.push((
+                    file,
+                    Diagnostic::new(
+                        codes::MACRO_DERIVE_DECLARATION,
+                        format!("`{trait_name}` has a derive macro already"),
+                        d.span(),
+                        "a second derive macro",
+                    )
+                    .also(first, "the first")
+                    .note("a trait has at most one derive macro"),
+                ));
+                continue;
+            }
+            at.insert(t, d.span());
+            found.insert(t, m);
+        }
+    }
+    (found, diags)
+}
+
 /// Every `#[derive(m)]` of a macro, in the order of the items, and why
 /// each that cannot be one is rejected (`macro.use.attribute`).
 pub(crate) fn uses(
@@ -39,7 +150,7 @@ pub(crate) fn uses(
     let mut subjects: Vec<ItemId> = sigs.adts.keys().copied().collect();
     subjects.sort_by_key(|id| id.0);
     let mut found = Vec::new();
-    let mut diags = Vec::new();
+    let (derivers, mut diags) = derive_macros(reader, sigs);
     for subject in subjects {
         let adt = &sigs.adts[&subject];
         let (file, node) = world.attributed(subject);
@@ -57,8 +168,35 @@ pub(crate) fn uses(
             let Some(Def::Item(id)) = reader.def(file, last.index()) else {
                 continue;
             };
-            let Some(&f) = sigs.fn_of_item.get(&id) else {
-                continue;
+            // a trait is derived by its derive macro (`macro.derive`); the
+            // compiler derives `Model`
+            let f = if world.item(id).kind == proverb_resolve::ItemKind::Interface {
+                if world.is_std_item(id, "logical", "Model") {
+                    continue;
+                }
+                match derivers.get(&id) {
+                    Some(&f) => f,
+                    None => {
+                        let name = last.text(reader.text(file));
+                        diags.push((
+                            file,
+                            Diagnostic::new(
+                                codes::NO_DERIVE_MACRO,
+                                format!("`{name}` has no derive macro"),
+                                path.span(),
+                                "cannot be derived",
+                            )
+                            .note("a trait is derived by the macro its package names with `derive X using m;`")
+                            .help(format!("write `impl {name} for {}`", adt.name)),
+                        ));
+                        continue;
+                    }
+                }
+            } else {
+                let Some(&f) = sigs.fn_of_item.get(&id) else {
+                    continue;
+                };
+                f
             };
             let m = &sigs.fns[f.0 as usize];
             if !m.is_macro {

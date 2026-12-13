@@ -2834,6 +2834,10 @@ impl<'w> R<'w> {
             self.header(n, DeclarationSite::Header);
             return;
         }
+        if n.kind() == Kind::DeriveItem {
+            self.walk(n);
+            return;
+        }
         if ItemKind::of(n.kind()).is_none() && n.kind() != Kind::ImplItem {
             return;
         }
@@ -3789,6 +3793,20 @@ impl<'w> R<'w> {
                         _ if !child.is_token() => self.walk(child),
                         _ => {}
                     }
+                }
+            }
+            // `derive X using m;` (`macro.derive`): the trait is a type, the
+            // macro a function's name
+            Kind::DeriveItem => {
+                let paths: Vec<_> = n
+                    .children()
+                    .filter(|c| c.kind() == Kind::PathType)
+                    .collect();
+                for (i, path) in paths.into_iter().enumerate() {
+                    let old = self.type_namespace;
+                    self.type_namespace = i == 0;
+                    self.path_type(path);
+                    self.type_namespace = old;
                 }
             }
             Kind::PathExpr | Kind::PathType => {

@@ -60,6 +60,25 @@ impl P<'_> {
         MacroItem
     }
 
+    /// `derive X using m;` (`macro.derive`): `derive` is a word only here,
+    /// before a path (`syntax.lex.contextual`).
+    pub(crate) fn at_derive_item(&self) -> bool {
+        self.at_word(0, "derive") && matches!(self.nth(1), Ident | ColonColon)
+    }
+
+    /// `derive X using m;`: the word, the trait, `using`, the macro. The
+    /// caller has opened the node.
+    pub(crate) fn derive_item(&mut self) -> Kind {
+        let word = self.open();
+        self.bump();
+        self.close(word, DeriveWord);
+        self.ty_no_arrow();
+        self.expect(Using, "`using` and the macro that derives the trait");
+        self.ty_no_arrow();
+        self.expect(Semi, "`;`");
+        DeriveItem
+    }
+
     /// At the type after `->` in the signature of a function: the
     /// category its name gives the templates in its body.
     pub(crate) fn written_result(&self) -> Option<Category> {

@@ -1527,6 +1527,11 @@ partial def visit (n : Nat) : M Unit := do
   | "ComputeProof" => pure ()
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
+  -- `derive X using m;` (`macro.derive`): the trait is a type, the macro a
+  -- function's name
+  | "DeriveItem" =>
+    let paths := (f.nodes n).filter (f.kind · == "PathType")
+    for (path, i) in paths.zipIdx do segPath path (i == 0)
   | "CallExpr" =>
     for c in f.nodes n do
       if f.kind c == "PathExpr" then calleePath c else visit c

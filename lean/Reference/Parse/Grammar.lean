@@ -245,6 +245,7 @@ def atItemStart : P Bool := do
     || ((← atWord 0 "derive") && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
     || ((← atWord 0 "macro") && (← nth 1) == "Fn")
+    || ((← atWord 0 "derive") && ["Ident", "ColonColon"].contains (← nth 1))
     || (← atSpecMod)
     || (← wordFromRust).isSome
 
@@ -566,6 +567,16 @@ partial def item : P Unit := do
         discard <| close w "MacroWord"
         discard function
         pure "MacroItem"
+      else if (← atWord 0 "derive") && ["Ident", "ColonColon"].contains (← nth 1) then
+        -- `derive X using m;`: the word, the trait, the macro (`macro.derive`)
+        let w ← openN
+        bump
+        discard <| close w "DeriveWord"
+        discard tyNoArrow
+        expect "Using"
+        discard tyNoArrow
+        expect "Semi"
+        pure "DeriveItem"
       else if ← atWord 0 "mod" then
         bump
         moduleRest

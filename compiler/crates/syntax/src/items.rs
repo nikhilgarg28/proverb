@@ -49,6 +49,7 @@ impl P<'_> {
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
             || self.at_macro_item()
+            || self.at_derive_item()
             || self.at_spec_mod()
             || self.word_from_rust().is_some()
     }
@@ -293,6 +294,7 @@ impl P<'_> {
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
             Ident if self.at_macro_item() => self.macro_item(),
+            Ident if self.at_derive_item() => self.derive_item(),
             Ident if self.explicit_modules && self.at_word(0, "mod") => {
                 self.bump();
                 self.module_rest();

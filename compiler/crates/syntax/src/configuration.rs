@@ -524,6 +524,7 @@ impl Selector<'_> {
             Kind::ModItem
                 | Kind::FnItem
                 | Kind::MacroItem
+                | Kind::DeriveItem
                 | Kind::StructItem
                 | Kind::EnumItem
                 | Kind::UnionItem

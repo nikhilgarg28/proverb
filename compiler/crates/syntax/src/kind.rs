@@ -7,7 +7,8 @@ macro_rules! kinds {
         nodes { $($node:ident,)* }
     ) => {
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-        #[repr(u8)]
+        // two bytes: the kinds outgrew one (an `Elem` is 16 bytes either way)
+        #[repr(u16)]
         pub enum Kind {
             $($tok,)*
             $($kw,)*
@@ -21,7 +22,7 @@ macro_rules! kinds {
         matches!(self, Self::ModItem | Self::SpecModItem | Self::ImplModItem)
     }
 
-            pub(crate) fn from_tag(tag: u8) -> Option<Self> {
+            pub(crate) fn from_tag(tag: u16) -> Option<Self> {
                 const ALL: &[Kind] = &[$(Kind::$tok,)* $(Kind::$kw,)* $(Kind::$node,)*];
                 ALL.get(usize::from(tag)).copied()
             }
@@ -356,6 +357,11 @@ kinds! {
         MacroItem,
         // the word `macro` before `fn`
         MacroWord,
+        // `derive X using m;` (`macro.derive`): a `DeriveWord`, the trait's
+        // `PathType`, `using`, the macro's `PathType`
+        DeriveItem,
+        // the word `derive` of a `DeriveItem`
+        DeriveWord,
         // code between backquotes (`macro.template`)
         TemplateExpr,
         // `$name` or `$( e )` in a template (`macro.template.splice`)

@@ -5787,7 +5787,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0256", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "P0279", "P0280", "P0281", "P0282", "P0283", "P0284", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0256", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "P0279", "P0280", "P0281", "P0282", "P0283", "P0284", "P0285", "P0286", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6435,8 +6435,40 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64)
           let some word := f.child a "Ident" | continue
           if f.text word != "derive" then
             out := out.modify fi fun r => {r with errors := r.errors.push ("P0240", f.line word)}
+  -- `derive X using m;` (`macro.derive`): `m`, whose result is
+  -- `Impl<S: X>`, derives the trait `X`, written in `X`'s package, once.
+  let mut derivers : Std.HashMap String String := {}
+  for fi in [:files.size] do
+    let tf := files[fi]!
+    let f := tf.src
+    for d in f.nodes 0 do
+      if f.kind d != "DeriveItem" then continue
+      let paths := (f.nodes d).filter (f.kind · == "PathType")
+      let (some ip, some mp) := (paths[0]?, paths[1]?) | continue
+      let defOf (p : Nat) : Option RDef := (segments f p).1.back?.bind (tf.names[·]?)
+      let bad (n : Nat) := out.modify fi fun r => {r with errors := r.errors.push ("P0285", f.line n)}
+      let t ← match defOf ip with
+        | some (.item k) => if w.kinds[k]? == some "TraitItem" then pure k else do out := bad ip; continue
+        | none | some .unresolved => continue
+        | some _ => do out := bad ip; continue
+      let samePackage := match w.locate t with
+        | some (tfi, _) => files[tfi]!.pkg == tf.pkg
+        | none => false
+      if !samePackage then out := bad d; continue
+      let m : Option String ← match defOf mp with
+        | some (.item k) => pure (match w.fnOf[k]? with
+          | some i => if w.fns[i]!.isMacro then some k else none
+          | none => none)
+        | none | some .unresolved => continue
+        | some _ => pure none
+      let some m := m | out := bad mp; continue
+      let declares := (w.fnOf[m]?).bind (fun i => w.fns[i]!.declares.map (·.key))
+      if declares != some t then out := bad mp; continue
+      if derivers.contains t then out := bad d; continue
+      derivers := derivers.insert t m
   -- A derive list's macro (`macro.use.attribute`): a macro whose result
-  -- is declarations and whose first parameter takes this kind of item.
+  -- is declarations and whose first parameter takes this kind of item; a
+  -- trait is derived by its derive macro (`macro.derive`).
   for fi in [:files.size] do
     let tf := files[fi]!
     let f := tf.src
@@ -6448,6 +6480,13 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64)
         let some path := f.child b "PathType" | continue
         let some name := (segments f path).1.back? | continue
         let some (.item key) := tf.names[name]? | continue
+        let key ← if w.kinds[key]? != some "TraitItem" then pure key
+          else if isModelTrait w (.item key) then continue
+          else match derivers[key]? with
+            | some m => pure m
+            | none =>
+              out := out.modify fi fun r => {r with errors := r.errors.push ("P0286", f.line path)}
+              continue
         let some i := w.fnOf[key]? | continue
         let m := w.fns[i]!
         if !m.isMacro then continue

@@ -1,0 +1,34 @@
+use std::macros::{Struct, Impl};
+use lib::{Same, Shown, shown};
+
+pub trait Other { fn other(&self) -> u32; }
+pub trait Plain { fn plain(&self) -> u32; }
+
+macro fn other<S>(_s: Struct<S>) -> Impl<S: Other> {
+    `impl Other for S { fn other(&self) -> u32 { 2u32 } }`
+}
+macro fn inherent<S>(_s: Struct<S>) -> Impl<S> {
+    `impl S { fn f(&self) {} }`
+}
+fn not_a_macro() {}
+
+derive Other using other;                // accept
+derive Other using other;                // reject: a second derive macro
+derive Shown using shown;                // reject: `Shown` is declared in `lib`
+derive Plain using inherent;             // reject: not `Impl<S: Plain>`
+derive Plain using other;                // reject: implements `Other`
+derive Plain using not_a_macro;          // reject: not a macro
+derive Point using other;                // reject: not a trait
+
+#[derive(Same, Other)]                   // accept: through `lib`'s and this package's
+struct P { a: u32 }
+
+#[derive(Plain)]                         // reject: no derive macro
+struct Point { x: u32 }
+
+fn of<T: Same>(t: &T) -> u32 { t.same() }
+
+fn main() -> u32 {
+    let p = P { a: 1u32 };
+    if of(&p) == 40u32 && p.other() == 2u32 { 43u32 } else { 1u32 }
+}

@@ -98,6 +98,11 @@ pub const MACRO_REQUIREMENT: Code = Code(283);
 /// than as the argument of a derive macro's result `Impl`, or a template
 /// that declares other than the implementation the result names.
 pub const MACRO_IMPL: Code = Code(284);
+/// `macro.derive`: a `derive X using m;` that cannot make `m` the derive
+/// macro of `X`.
+pub const MACRO_DERIVE_DECLARATION: Code = Code(285);
+/// `macro.derive`: `#[derive(X)]` of a trait with no derive macro.
+pub const NO_DERIVE_MACRO: Code = Code(286);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
 /// function, or a restating `impl` block, differs from the spec
 pub const SPEC_RESTATE: Code = Code(251);
@@ -181,6 +186,8 @@ pub const ALL: &[Code] = &[
     MACRO_REQUIRE,
     MACRO_REQUIREMENT,
     MACRO_IMPL,
+    MACRO_DERIVE_DECLARATION,
+    NO_DERIVE_MACRO,
     SPEC_RESTATE,
     SPEC_FIELDS,
     SPEC_INCOMPLETE,

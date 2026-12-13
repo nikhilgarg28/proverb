@@ -1,0 +1,19 @@
+//~ exit 43
+// A trait's derive macro (RFC 0016, `macro.derive`): `derive Same using
+// same;` makes `same` the derive macro of `Same`, so `#[derive(Same)]`
+// uses it, and the subject implements `Same` wherever it is used.
+use std::macros::{Struct, Impl};
+
+pub trait Same { fn same(&self) -> u32; }
+
+macro fn same<S>(_s: Struct<S>) -> Impl<S: Same> {
+    `impl Same for S { fn same(&self) -> u32 { 43u32 } }`
+}
+derive Same using same;
+
+fn of<T: Same>(t: &T) -> u32 { t.same() }
+
+#[derive(Same)]
+struct P { a: u32 }
+
+fn main() -> u32 { let p = P { a: 1u32 }; of(&p) }

@@ -58,7 +58,8 @@ r[syntax.lex.contextual]
 `needs`, `gives`, `by`, `take`, `derive`, `perm`, `mod`, `crate` and
 `super` are names except in the one position where each has a meaning:
 `needs` and `gives` before `(` after a signature, `by` after `prove`,
-`take` at the start of an operand, `derive` before `impl`, `perm` and
+`take` at the start of an operand, `derive` before `impl` or, where a
+declaration starts, before a path (`macro.derive`), `perm` and
 `mod` where a declaration starts, and `crate` and `super` at the start of
 a path or in a visibility. Elsewhere each is an ordinary name.
 *(change, RFC 0051)* `spec` is a word only where a declaration starts and
@@ -103,7 +104,7 @@ file        = item*
 item        = attr* vis? ( use | mod | spec-mod | impl-mod
                          | function | struct | enum | union
                          | trait | impl | type | const | static
-                         | prop | perm )
+                         | prop | perm | derive-item )
 vis         = `pub` ( `(` ( `crate` | `self` | `super`
                           | `in` path ) `)` )?           -- mod.vis
 use         = `use` use-tree `;`                        -- mod.use.forms
@@ -117,6 +118,7 @@ impl-mod    = `impl` `mod` name ( `;` | `{` item* `}` )  -- mod.spec.syntax
 type        = `type` name generics? (`:` bounds)? (`=` type)? `;`
 const       = `const` name `:` type `=` expr `;`
 static      = `static` `mut`? name `:` type `=` expr `;`
+derive-item = `derive` path-type `using` path-type `;`  -- macro.derive
 ```
 
 A declaration that is cut short, or lacks its name, is an error.
