@@ -379,6 +379,10 @@ structure Decls (Tm LT : Type) where
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → Option (FnSig Tm LT)
+  /-- A function's signature at a call's type arguments, with its entries
+  over types not yet known settled there (`core.entry.held`); the rest is
+  replaced by the call's substitution. -/
+  settle : FnSig Tm LT → List (CTy Tm LT) → FnSig Tm LT := fun s _ => s
   /-- The type implements the trait at the bound's arguments. -/
   implements : CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop

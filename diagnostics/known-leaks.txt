@@ -5,6 +5,14 @@ const-item/const-not-literal.reject.prvb:7 P0300 [word: core] the compiler canno
 const-item/const-not-literal.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a constant to the core yet
 core-case-consume/linear-payload-not-dropped.reject.prvb:1 P0301 [word: core] the core checker rejects this program: T: Discard is required
 core-semantics/empty-linear-discard.reject.prvb:5 P0301 [word: core] the core checker rejects this program: lose: at return, t still holds a value that cannot be discarded
+core-semantics/entry-kind-mismatch.reject.prvb:14 P0300 [word: core] the compiler cannot translate an associated definition with unsupported indices, requirements or value type to the core yet
+core-semantics/entry-kind-mismatch.reject.prvb:14 P0300 [word: elaboration] the compiler cannot translate an associated definition with unsupported indices, requirements or value type to the core yet
+core-semantics/entry-kind-mismatch.reject.prvb:15 P0300 [word: core] the compiler cannot translate unit inputs on this kind of function to the core yet
+core-semantics/entry-kind-mismatch.reject.prvb:15 P0300 [word: elaboration] the compiler cannot translate unit inputs on this kind of function to the core yet
+core-semantics/entry-kind-mismatch.reject.prvb:8 P0300 [word: core] the compiler cannot translate an indexed/default associated type or unsupported associated requirement to the core yet
+core-semantics/entry-kind-mismatch.reject.prvb:8 P0300 [word: elaboration] the compiler cannot translate an indexed/default associated type or unsupported associated requirement to the core yet
+core-semantics/entry-kind-mismatch.reject.prvb:9 P0300 [word: core] the compiler cannot translate a permission in a contract to the core yet
+core-semantics/entry-kind-mismatch.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate a permission in a contract to the core yet
 core-semantics/linear-double-move.reject.prvb:6 P0301 [word: core] the core checker rejects this program: twice: use of a place that is not whole: t
 core-semantics/linear-field-write-discard.reject.prvb:5 P0301 [word: core] the core checker rejects this program: lose: at return, t_1 still holds a value that cannot be discarded
 core-semantics/permission-struct-reuse.reject.prvb:5 P0300 [word: core] the compiler cannot translate a field of a type the core cannot hold yet to the core yet

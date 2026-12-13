@@ -1,0 +1,18 @@
+//~ question: Is an implementation refused whose entry is a value where its trait's is, at that implementation, a permission?
+//~ spec: core.entry.held
+//~ rfc: 0071
+
+use std::perm::{Abort, Fungible};
+
+trait Guard {
+    type Token: ?Discard + Fungible;
+    fn check(x: u32) -> u32 needs(&Self::Token);
+}
+
+struct Loud {}
+impl Guard for Loud {
+    type Token = Abort;
+    fn check(x: u32) -> u32 needs(&()) { x } //~ error[P0200]: this method's `needs` and `gives` are not the contract its trait declares
+}
+
+fn main() {}

@@ -21,6 +21,8 @@ core-semantics/element-replaced-generic.accept.prvb: 1 left out
 core-semantics/element-replaced.accept.prvb: core accepts
 core-semantics/empty-linear-consume.accept.prvb: core accepts
 core-semantics/empty-linear-discard.reject.prvb: core rejects
+core-semantics/entry-kind-mismatch.reject.prvb: 4 left out
+core-semantics/entry-over-associated-type.accept.prvb: 7 left out
 core-semantics/linear-double-move.reject.prvb: core rejects
 core-semantics/linear-field-write-discard.reject.prvb: core rejects
 core-semantics/linear-return-aggregate.accept.prvb: core accepts
