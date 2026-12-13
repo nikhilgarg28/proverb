@@ -2062,9 +2062,10 @@ structure Run where
   useNode : Nat
   /-- one for each of the template's own splices, in the order written -/
   parts : Array Placed := #[]
-  /-- the requirements the run stated (`macro.require`): the macro's
-  `j`th `require` call, in the order written, given field `k` -/
-  requires : Array (Nat × Nat) := #[]
+  /-- the requirements the run stated (`macro.require`): the `j`th
+  `require` call, in the order written, of the function whose key is
+  given, given field `k` -/
+  requires : Array (String × Nat × Nat) := #[]
   deriving Inhabited
 
 /-- The splices of a template that are its own, in the order written: a

@@ -2888,9 +2888,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "a place of permission type is not assigned"
                 );
                 let (t2, v, s1) = self.rval(&s, r)?;
-                if std::env::var("DBGARG").is_ok() && !k.conv_ty(self.st, &t2, &t) {
-                    eprintln!("DBG assign {t2:?} vs {t:?}");
-                }
                 need!(
                     k.conv_ty(self.st, &t2, &t),
                     Rule::CheckAssign,

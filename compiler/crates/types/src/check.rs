@@ -440,6 +440,11 @@ pub struct Body {
     /// Each type parameter a `let`'s `Some` makes, with the type it hides
     /// (`gen.some.let`), by parameter.
     pub let_hidden: Vec<(u32, Ty)>,
+    /// Each type parameter a compile-time call's `Some` result makes
+    /// (`gen.some.compile-time`): the parameter, the call's node and the
+    /// opaque type of the callee it stands for. What runs the macro's code
+    /// sees the callee's hidden type at the call's arguments.
+    pub call_opened: Vec<(u32, u32, u32)>,
     /// The trait values the body builds (`gen.any.construct`), by node,
     /// sorted.
     pub constructions: Vec<BodyConstruction>,
@@ -663,6 +668,8 @@ struct Fcx<'c, 'r> {
     spliced: FastMap<u32, Ty>,
     /// each requirement a `require` call states (`macro.require`)
     requires: Vec<(u32, Ty, u32)>,
+    /// each parameter a compile-time call's `Some` result makes
+    call_opened: Vec<(u32, u32, u32)>,
     /// the type a compile-time value held in a local carries, by the
     /// local: a field's, the same wherever it is placed
     /// (`macro.value.identity`)
@@ -941,6 +948,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             template: None,
             spliced: FastMap::default(),
             requires: Vec::new(),
+            call_opened: Vec::new(),
             carried: FastMap::default(),
             diags: Vec::new(),
             literals: Vec::new(),
@@ -3620,6 +3628,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 opened,
                 constructions,
                 let_hidden,
+                call_opened: self.call_opened,
                 spliced: {
                     let mut spliced: Vec<(u32, Ty)> = self.spliced.into_iter().collect();
                     spliced.sort_unstable_by_key(|(n, _)| *n);
@@ -7004,6 +7013,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let by: Vec<Ty> = (0..sig.opaques.len() as u32)
             .map(|k| self.mk(Kind::Param(first + k)))
             .collect();
+        self.call_opened
+            .extend((0..sig.opaques.len() as u32).map(|k| (first + k, n.index(), k)));
         for o in &sig.opaques {
             self.f.to_mut().generics.push(crate::items::Generic {
                 decl: u32::MAX,
@@ -7961,7 +7972,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The requirements the `require` calls of the body state
     /// (`macro.require`): each call's type argument must be the hidden type
-    /// of a binder of a `Some` a `let` states, which is then the field's
+    /// of a binder of a `Some` a `let` or the function's result states,
+    /// which is then the field's
     /// type the macro has not named (`Any`), and the binder's bound is
     /// checked at each use. A call whose result goes anywhere else states
     /// no requirement and is rejected.
@@ -7992,6 +8004,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             found = Some((some, i as u32));
                         }
                     }
+                }
+                // or of the function's own `Some` result: its binders, in
+                // order, are the opaque types `hiding` stands for
+                let mut first = 0;
+                for some in self.sig.somes.clone() {
+                    let Kind::Some(binders, _) = self.kind(some) else {
+                        continue;
+                    };
+                    let count = self.tys.list(binders).len();
+                    for i in 0..count {
+                        if let Some(&v) = self.hiding.get(first + i)
+                            && self.final_type(v) == t
+                        {
+                            found = Some((some, i as u32));
+                        }
+                    }
+                    first += count;
                 }
             }
             match (target, found) {
@@ -8145,6 +8174,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let n = self.tys.list(binders).len();
             let witnesses = hidden[first..first + n].to_vec();
             first += n;
+            // one a `require` call's result is hidden in is met at each
+            // use (`macro.require`)
+            if self.requires.iter().any(|&(_, s, _)| s == some) {
+                continue;
+            }
             self.hidden_witnesses(span, some, binders, &witnesses);
         }
         let _ = f;

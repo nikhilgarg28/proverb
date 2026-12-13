@@ -613,11 +613,15 @@ fn runs_json(r: &Resolved, case: &Case) -> Value {
                             proverb_types::Placed::Field(k) => json!(["field", k]),
                         })
                         .collect::<Vec<_>>(),
-                    // the requirements of the macro's own `require` calls
+                    // the requirements: the function whose `require` call
+                    // it is, the call, and the field
                     run.requires
                         .iter()
-                        .filter(|q| q.owner == u.r#macro)
-                        .map(|q| json!([q.call, q.field]))
+                        .map(|q| {
+                            let o = &checked.sigs.fns[q.owner.0 as usize];
+                            let (op, of) = file_key(w, o.file);
+                            json!([format!("{op}/{of}#{}", o.node), q.call, q.field])
+                        })
                         .collect::<Vec<_>>()
                 ])
             })

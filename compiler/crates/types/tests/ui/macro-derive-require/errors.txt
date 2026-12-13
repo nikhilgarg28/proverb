@@ -1,18 +1,18 @@
 error[P0282]: no type says what this `require` requires
-  --> app/main.prvb:22:22
+  --> app/main.prvb:35:22
    |
-22 |             let _g = f.require();
+35 |             let _g = f.require();
    |                      ^^^^^^^^^^^ its result goes where no `Some` type is written
    |
    = `require` gives the field as a value of a type that meets a bound, and the bound is the one the type written where the result goes states
 help: bind the result with `let`, writing its type: `let g: Some<|T: Clone| -> FieldOf<S, T>> = f.require();`
 
 error[P0283]: `on` of `Q` is a `bool`, which does not implement `PartialEq`
-  --> app/main.prvb:33:12
+  --> app/main.prvb:46:12
    |
-32 | #[derive(first_is)]
+45 | #[derive(first_is)]
    |          -------- required by this use of `first_is`
-33 | struct Q { on: bool }
+46 | struct Q { on: bool }
    |            ^^ `first_is` requires this field's type to implement `PartialEq`
    |
    = `first_is` gives the fields it is given to code that uses `PartialEq` of them

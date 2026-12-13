@@ -798,6 +798,7 @@ struct CheckedBody {
     /// the hidden types of a `Some` result
     hidden: Option<Vec<Ty>>,
     let_hidden: Vec<(u32, Ty)>,
+    call_opened: Vec<(u32, u32, u32)>,
     summaries: Vec<(Span, String, String)>,
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
@@ -926,6 +927,11 @@ pub(crate) fn encode_body(
     });
     let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
     let let_hidden = body.let_hidden.iter().map(|&(p, t)| (p, ty(t))).collect();
+    let call_opened = body
+        .call_opened
+        .iter()
+        .map(|&(p, n, k)| Some((p, node(n)?, k)))
+        .collect::<Option<_>>()?;
     let locals = sorted(&body.locals)
         .into_iter()
         .map(|(&index, value)| {
@@ -1057,6 +1063,7 @@ pub(crate) fn encode_body(
         constructions,
         hidden,
         let_hidden,
+        call_opened,
         summaries,
         warnings: checked
             .diags
@@ -1095,6 +1102,7 @@ pub(crate) fn decode_body(
         constructions,
         hidden,
         let_hidden,
+        call_opened,
         summaries,
         implementations,
         warnings,
@@ -1183,6 +1191,10 @@ pub(crate) fn decode_body(
     let let_hidden = let_hidden
         .into_iter()
         .map(|(p, t)| Some((p, ty(t)?)))
+        .collect::<Option<Vec<_>>>()?;
+    let call_opened = call_opened
+        .into_iter()
+        .map(|(p, n, k)| Some((p, node(n)?, k)))
         .collect::<Option<Vec<_>>>()?;
     let pats = pats
         .into_iter()
@@ -1290,6 +1302,7 @@ pub(crate) fn decode_body(
         opened,
         constructions,
         let_hidden,
+        call_opened,
     });
     let (body, logical) = if logical { (None, body) } else { (body, None) };
     let hidden = hidden.map(|types| crate::check::HiddenTypes::new(from, &types));

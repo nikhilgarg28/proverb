@@ -963,6 +963,28 @@ impl<'a> Emit<'a> {
             {
                 return self.ty_in(at, hidden, args);
             }
+            // what a compile-time call's `Some` result hides is the
+            // callee's hidden type at the call's arguments: the code that
+            // runs has it (`gen.some.compile`)
+            Kind::Param(i)
+                if matches!(self.form, Form::Run { .. })
+                    && let Some(&(_, node, k)) =
+                        self.body.call_opened.iter().find(|(p, _, _)| *p == i) =>
+            {
+                let Some(call) = self.body.calls.get(&node) else {
+                    return unsupported(at, "an opaque type of a call this stage did not resolve");
+                };
+                let Some(&hidden) = self
+                    .sigs
+                    .hidden
+                    .get(&call.function)
+                    .and_then(|types| types.get(k as usize))
+                else {
+                    return unsupported(at, "an opaque type whose hidden type is not known here");
+                };
+                let lowered = self.ty_list_in(at, &call.arguments.clone(), args)?;
+                return self.ty_in(at, hidden, Some(&lowered));
+            }
             Kind::Param(_) if matches!(self.form, Form::Run { .. }) => t::Ty::Tuple(Vec::new()),
             Kind::Param(i) if i as usize >= self.generics.len() => {
                 let Some(name) = self

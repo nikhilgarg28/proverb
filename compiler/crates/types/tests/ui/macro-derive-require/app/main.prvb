@@ -3,8 +3,21 @@
 // macro's `j`th `require` call was given field `k`). `Q`'s field does not
 // meet the bound; a `require` whose result has no `Some` type to say
 // what it requires is rejected.
-use std::macros::{Struct, Impl, FieldOf};
+use std::macros::{Struct, Impl, Field, FieldOf};
 use std::cmp::PartialEq;
+
+// a requirement a helper states, in its `Some` result
+fn comparable<S>(f: Field<S>) -> Some<|T: PartialEq| -> FieldOf<S, T>> { f.require() }
+
+macro fn second_is<S>(s: Struct<S>) -> Impl<S> {
+    match s.fields.get(1usize) {
+        Some(f) => {
+            let g = comparable(f);
+            `impl S { fn second_is(&self, v: $(g.ty)) -> bool { self.$g == v } }`
+        }
+        None => `impl S {}`,
+    }
+}
 
 macro fn first_is<S>(s: Struct<S>) -> Impl<S> {
     match s.fields.get(0usize) {
@@ -31,6 +44,9 @@ struct P { a: u32 }
 
 #[derive(first_is)]
 struct Q { on: bool }
+
+#[derive(second_is)]
+struct R { x: u32, y: u64 }
 
 fn main() -> u32 {
     let p = P { a: 43u32 };

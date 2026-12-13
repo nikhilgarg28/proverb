@@ -119,7 +119,7 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c :
         | none => pure #[]
         | some rs => (← rs.getArr?).mapM fun q => do
           let q ← q.getArr?
-          return (← q[0]!.getNat?, ← q[1]!.getNat?)
+          return (← q[0]!.getStr?, ← q[1]!.getNat?, ← q[2]!.getNat?)
       return ({ subject := ← r[0]!.getStr?, macroKey := ← r[1]!.getStr?, template := ← r[2]!.getNat?,
                 useFile := ← r[3]!.getStr?, useNode := ← r[4]!.getNat?, parts, requires } : Types.Run)
   let (results, unsupported) := Types.checkAll files alone pointerBits runs

@@ -5413,6 +5413,14 @@ def requireLinks (w : World) : B Unit := do
       for (_, some_, binders) in (← get).letSomes do
         for (_, v) in binders do
           if (← resolvedType (← zonk v)) == t then found := some some_
+      -- or of the function's own `Some` result, its binders in order
+      let mut first := 0
+      for some_ in (← read).sig.somes do
+        let .someType bs _ := some_ | continue
+        for i in [:bs.length] do
+          if let some v := (← get).hidingVars[first + i]? then
+            if (← resolvedType (← zonk v)) == t then found := some some_
+        first := first + bs.length
     match found with
     | some some_ =>
       let _ ← unify t (.adt anyKey [])
@@ -5464,7 +5472,9 @@ def hiddenResults (w : World) (lets : Array (Nat × Ty)) : B Unit := do
   let mut first := 0
   for some_ in s.somes do
     let .someType bs _ := some_ | continue
-    hiddenWitnesses w at_ some_ bs (hidden.extract first (first + bs.length))
+    -- one a `require` call's result is hidden in is met at each use
+    if !(← get).required.contains some_ then
+      hiddenWitnesses w at_ some_ bs (hidden.extract first (first + bs.length))
     first := first + bs.length
   modify fun st => { st with hidden := some hidden }
 
@@ -6403,21 +6413,25 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64)
   -- states, met by the field's type
   for r in runs do
     let some adt := w.adts[r.subject]? | continue
-    let some mi := w.fnOf[r.macroKey]? | continue
-    let m := w.fns[mi]!
-    let f := w.files[m.file]!.src
-    let stop := f.elems[m.node]!.next
-    let mut lets : Array (Nat × Nat) := #[]
-    for n in [m.node:stop] do
-      if f.kind n != "LetStmt" then continue
-      let parts := f.nodes n
-      let some ann := parts.find? (fun c => isType (f.kind c)) | continue
-      let some call := parts.find? (fun c => f.kind c == "MethodCall") | continue
-      let some name := (f.children call).find? (fun c => f.kind c == "Ident") | continue
-      if f.text name == "require" then lets := lets.push (call, ann)
-    lets := lets.qsort (fun a b => a.1 < b.1)
-    let sc : TyScope := { file := m.file, generics := m.generics, selfTy := none, someAt := .value }
-    for (j, k) in r.requires do
+    for (owner, j, k) in r.requires do
+      let some mi := w.fnOf[owner]? | continue
+      let m := w.fns[mi]!
+      let f := w.files[m.file]!.src
+      let stop := f.elems[m.node]!.next
+      -- the `require` calls of the function, each with the type written
+      -- where its result goes: a `let`'s, or the function's result's
+      let mut lets : Array (Nat × Nat) := #[]
+      for n in [m.node:stop] do
+        if f.kind n != "MethodCall" then continue
+        let some name := (f.children n).find? (fun c => f.kind c == "Ident") | continue
+        if f.text name != "require" then continue
+        let enclosing := (List.range n).reverse.find? fun p =>
+          f.kind p == "LetStmt" && p ≥ m.node && f.elems[p]!.next > n
+        let ann := match enclosing with
+          | some l => (f.nodes l).find? (fun c => isType (f.kind c))
+          | none => (f.child m.node "Ret").bind fun r => (f.nodes r)[0]?
+        if let some ann := ann then lets := lets.push (n, ann)
+      let sc : TyScope := { file := m.file, generics := m.generics, selfTy := none, someAt := .value }
       let (some (_, ann), some field) := (lets[j]?, adt.fields[k]?) | continue
       let .someType [.hidden entries flags] _ := readTy w sc ann | continue
       let mut required : Array TraitApplication := #[]
