@@ -20,6 +20,24 @@ use super::{
 use crate::ir::*;
 use crate::{IntegerValue, Result, map_items};
 
+pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) -> Result<Lowered> {
+    let shared = !inst.types.is_empty()
+        && inst.kind == Kind::Instance
+        && policy.compile(cx, &inst.name) == Compile::Shared;
+    let item = lower(cx, inst, shared).map_err(|mut e| {
+        e.function = Some(inst.name.clone());
+        e
+    })?;
+    if item
+        .callees
+        .iter()
+        .any(|callee| callee.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH))
+    {
+        return Err(unbounded(&inst.name));
+    }
+    Ok(item)
+}
+
 pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<(String, Vec<RTy>), usize> = FxMap::default();
@@ -46,23 +64,12 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
     while next < instances.len() {
         let end = instances.len();
         let round = map_items(end - next, threads, |i| {
-            let inst = &instances[next + i];
-            let shared = !inst.types.is_empty()
-                && inst.kind == Kind::Instance
-                && policy.compile(cx, &inst.name) == Compile::Shared;
-            lower(cx, inst, shared).map_err(|mut e| {
-                e.function = Some(inst.name.clone());
-                e
-            })
+            lower_one(cx, policy, &instances[next + i])
         });
-        for (i, l) in round.into_iter().enumerate() {
+        for l in round {
             let l = l?;
-            let caller = instances[next + i].name.clone();
             let mut map = vec![];
             for inst in &l.callees {
-                if inst.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH) {
-                    return Err(unbounded(&caller));
-                }
                 let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
                     instances.push(inst.clone());
                     instances.len() - 1

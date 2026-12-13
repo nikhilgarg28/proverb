@@ -14,8 +14,8 @@ use std::fmt;
 use super::{Cx, unsupported};
 use crate::Result;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum RTy {
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
+pub enum RTy {
     Int {
         bits: u32,
         signed: bool,

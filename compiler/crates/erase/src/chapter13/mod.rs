@@ -31,6 +31,9 @@
 
 mod body;
 mod link;
+mod request;
+pub use request::{DataRef, Erasure, LocalBody, Request};
+pub use ty::RTy as RuntimeType;
 mod ty;
 
 use proverb_core::chapter13 as c;
@@ -443,17 +446,7 @@ pub fn erase_with(
     policy: Specialization,
     threads: usize,
 ) -> Result<Program> {
-    if checked
-        .program
-        .pointer_width
-        .is_some_and(|w| w != target.pointer_width.bits())
-    {
-        return Err(unsupported(
-            "a program checked for a different pointer width",
-        ));
-    }
-    let cx = Cx::new(checked.st, checked.program, target)?;
-    link::link(&cx, policy, threads)
+    Erasure::new(checked, target, policy)?.collect(threads)
 }
 
 #[cfg(test)]
