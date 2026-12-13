@@ -87,6 +87,37 @@ pub fn declaration_errors(
             }
         }
     }
+    // Literal constants (including aliases of literals) are substituted
+    // at their uses. Validate their definitions even when there are none.
+    // Other data needs an evaluator or storage in the exported program.
+    let mut values = checked
+        .sigs
+        .values
+        .iter()
+        .filter(|(id, _)| !world.beside_std(world.item(**id).file))
+        .peekable();
+    if values.peek().is_some() {
+        let foreign = crate::foreign::Values::new(&checked.sigs);
+        let cx = crate::body_context(crate::Reader::new(resolved), &checked.sigs, &foreign, false);
+        for (&id, &ty) in values {
+            let item = world.item(id);
+            let diagnostics = crate::check::check_initializer(&cx, id, ty);
+            if diagnostics.iter().all(|(_, d)| d.is_warning())
+                && crate::check::const_value(&cx.reader, id).is_none()
+            {
+                errors.push((
+                    item.file,
+                    Diagnostic::new(
+                        Code(300),
+                        "Chapter 13 cannot yet emit this initializer",
+                        item.name_span,
+                        "only constants that resolve to literals are supported",
+                    ),
+                ));
+            }
+            errors.extend(diagnostics.into_iter().filter(|(_, d)| !d.is_warning()));
+        }
+    }
     errors.sort_by_key(|(file, d)| (file.0, d.primary.span.start));
     errors
 }

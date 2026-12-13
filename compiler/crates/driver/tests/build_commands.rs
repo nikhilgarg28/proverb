@@ -4484,3 +4484,32 @@ fn chapter13_accounts_for_declarations_before_export() {
     );
     success(w.run(&args));
 }
+
+#[test]
+fn chapter13_checks_unused_initializers() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "."];
+    for (src, code) in [
+        ("const BAD: u32 = true;", "P0200"),
+        ("static BAD: u32 = true;", "P0200"),
+        ("const BAD: u32 = 4u32 / 0u32;", "P0300"),
+        (
+            "#[derive(!Discard)] struct Ticket {} static T: Ticket = Ticket {};",
+            "P0227",
+        ),
+        ("static PENDING: u32 = 3u32;", "P0300"),
+    ] {
+        w.write("main.prvb", format!("{src}\nfn main() {{}}"));
+        let out = w.run(&args);
+        assert!(
+            out.status.code() == Some(1) && text(&out).contains(code),
+            "{src}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "main.prvb",
+        "const X: u32 = 42u32; const Y: u32 = X; fn main() {}",
+    );
+    success(w.run(&args));
+}

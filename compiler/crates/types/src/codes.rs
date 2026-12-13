@@ -36,6 +36,7 @@ pub const BLANKET_IMPL: Code = Code(238);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
+pub const STATIC_LINEAR: Code = Code(227);
 /// a C function called with nothing `trusted` to vouch for it
 /// (`trust.abi.call`)
 pub const UNTRUSTED_FOREIGN: Code = Code(231);
@@ -105,6 +106,7 @@ pub const ALL: &[Code] = &[
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
     FN_POINTER,
+    STATIC_LINEAR,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,
