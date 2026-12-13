@@ -568,6 +568,7 @@ logic fn new_live() -> (key: Lifetime, live: Deed<State>(key.asset, State::Live)
     let (asset, deed) = Deed<State>::create(State::Live, State::valid_live());
     let key = Lifetime { asset };
     // `key.asset` is `asset` by the projection of the record just built
+    let projection = prove(key.asset === asset);
     let live: Deed<State>(key.asset, State::Live) = deed;
     (key, live)
 }
