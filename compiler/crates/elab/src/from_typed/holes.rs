@@ -34,7 +34,12 @@ pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree)
     let go = |t: &c::TmTree| Box::new(map_free(t, d, f));
     let under = |t: &c::TmTree| Box::new(map_free(t, d + 1, f));
     let all = |ts: &[c::TmTree]| ts.iter().map(|t| map_free(t, d, f)).collect();
+    // a shape's types stand where the shape does: it binds nothing
+    let shape = |s: &c::ShapeTree| {
+        map_shape(s, &mut |t: &c::TmTree| Some(map_free(t, d, f))).expect("a total map")
+    };
     match t {
+        c::TmTree::ShapeTy { s } => c::TmTree::ShapeTy { s: shape(s) },
         c::TmTree::Bound { i } if *i >= d => f(i - d, d),
         c::TmTree::App { f: g, a } => c::TmTree::App { f: go(g), a: go(a) },
         c::TmTree::Lam { domain, body } => c::TmTree::Lam {
@@ -60,11 +65,11 @@ pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree)
             v: go(v),
         },
         c::TmTree::Record { s, values } => c::TmTree::Record {
-            s: s.clone(),
+            s: shape(s),
             values: all(values),
         },
         c::TmTree::Variant { s, v, values } => c::TmTree::Variant {
-            s: s.clone(),
+            s: shape(s),
             v: v.clone(),
             values: all(values),
         },
@@ -73,7 +78,7 @@ pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree)
             value: *value,
         },
         c::TmTree::Cases { s, t, r, arms } => c::TmTree::Cases {
-            s: s.clone(),
+            s: shape(s),
             t: go(t),
             r: go(r),
             arms: all(arms),
@@ -81,6 +86,33 @@ pub(super) fn map_free(t: &c::TmTree, d: u32, f: &dyn Fn(u32, u32) -> c::TmTree)
         c::TmTree::Model { t, r } => c::TmTree::Model { t: go(t), r: go(r) },
         _ => t.clone(),
     }
+}
+
+/// A shape with each of its scalar types mapped by `f`; none where `f`
+/// gives none for one.
+pub(super) fn map_shape(
+    s: &c::ShapeTree,
+    f: &mut dyn FnMut(&c::TmTree) -> Option<c::TmTree>,
+) -> Option<c::ShapeTree> {
+    Some(match s {
+        c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
+            r#type: Box::new(f(r#type)?),
+        },
+        c::ShapeTree::Record { name, fields } => c::ShapeTree::Record {
+            name: name.clone(),
+            fields: fields
+                .iter()
+                .map(|(n, s)| Some((n.clone(), map_shape(s, f)?)))
+                .collect::<Option<_>>()?,
+        },
+        c::ShapeTree::Enum { name, variants } => c::ShapeTree::Enum {
+            name: name.clone(),
+            variants: variants
+                .iter()
+                .map(|(n, s)| Some((n.clone(), map_shape(s, f)?)))
+                .collect::<Option<_>>()?,
+        },
+    })
 }
 
 /// `t` with its variables replaced by `s`'s terms, each moved under the

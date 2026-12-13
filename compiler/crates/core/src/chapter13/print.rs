@@ -715,6 +715,22 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 format!("select {} as {v} using {};", place(st, p), term(st, proof)),
                 rest,
             ),
+            Stmt::SelectVal {
+                o,
+                v,
+                proof,
+                h,
+                binds,
+                rest,
+            } => (
+                format!(
+                    "select {} as {v}({}) using {} as {h};",
+                    operand(st, o),
+                    binds.join(", "),
+                    term(st, proof)
+                ),
+                rest,
+            ),
             Stmt::Join {
                 j,
                 listed: ls,

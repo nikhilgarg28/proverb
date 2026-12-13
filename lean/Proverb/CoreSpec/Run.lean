@@ -549,6 +549,26 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
         names := (x, .at l U none) :: names
       exec P { fr with names := names } s
     | _, _ => stuck "a case on a value P that is not a tag or a bool"
+  -- `select o as V(x..)` by value: the payload's components become the
+  -- binders' locals, as in a `case` arm.
+  | .selectVal o v _ _ xs s => do
+    match o, ← operand P fr o with
+    | .copy p, .tag i :: cs | .move p, .tag i :: cs => do
+      let .at _ T _ ← place P fr p | stuck "a select of a tuple of places"
+      let some vs := variantsOf P T | stuck "a select of a value that is not a union"
+      -- the checker proved the variant: the interpreter, which keeps the
+      -- tag, confirms it
+      let some (w, us) := vs[i]? | stuck "a tag out of range"
+      if w != v then stuck s!"a select of {v} on a value of {w}"
+      let mut names := fr.names
+      let mut rest := cs
+      for (x, U) in xs.zip us do
+        let n ← sizeM P U
+        let l ← alloc (rest.take n)
+        rest := rest.drop n
+        names := (x, .at l U none) :: names
+      exec P { fr with names := names } s
+    | _, _ => stuck "a select of a value that is not a place"
   | .casePlace _ p _ arms => do
     let .at l T _ ← place P fr p | stuck "a case on a tuple of places"
     let name ← match T, ← readCells l 1 with

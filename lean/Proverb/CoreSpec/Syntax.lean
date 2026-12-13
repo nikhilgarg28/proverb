@@ -252,6 +252,11 @@ inductive Stmt (Tm LT : Type) where
   | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))
   /-- `select p as V using t; s` -/
   | select (p : Place Tm LT) (v : String) (proof : Tm) (rest : Stmt Tm LT)
+  /-- `select o as V(x..) using t as h; s`, by value: `t` fixes that the union
+  `o` is `V`, `o` is moved whole, its runtime payload is the new locals
+  `x..`, and `h : @(o === V(y..))` names the payload as in a `case` arm. -/
+  | selectVal (o : Operand Tm LT) (v : String) (proof : Tm) (h : String) (binds : List String)
+      (rest : Stmt Tm LT)
   /-- `join J[x -> v, ..](y: A, ..) = body in rest` -/
   | join (j : String) (listed : List (String × String)) (params : List (String × LT))
       (body : Stmt Tm LT) (rest : Stmt Tm LT)

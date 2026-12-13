@@ -301,8 +301,9 @@ structure Logic (Tm LT : Type) where
   array : CTy Tm LT → List Tm → Tm
   /-- `[t; n]`, of the element type given. -/
   repeated : CTy Tm LT → Tm → Nat → Tm
-  /-- `@(t === V(..))` -/
-  isVariant : Tm → String → LT
+  /-- `@(t === V(..))`, for a value of the type given: for an enum or
+  union, that `t`'s variant is `V` (`core.check.select`). -/
+  isVariant : CTy Tm LT → Tm → String → LT
   /-- `@(t === V(y..))`, for a value of the enum or `bool` type: the fact an
   arm of a `case` starts with, its payload named (`core.check.case`). -/
   variantEq : CTy Tm LT → Tm → String → List Tm → LT

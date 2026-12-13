@@ -274,6 +274,7 @@ types-logical/recursive-non-uniform.reject.prvb: 1 left out
 types-logical/recursive-proof-about-self.reject.prvb: 4 left out
 types-logical/recursive-proof-of-other-field.accept.prvb: 4 left out
 types-logical/size-declared-by-source.reject.prvb: 2 left out
+types-logical/size-equation.accept.prvb: 1 left out
 types-logical/snapshot-grants-nothing.reject.prvb: 1 left out
 types-logical/snapshot-numeral-field.accept.prvb: P0200
 types-logical/snapshot-numeral-inferred.accept.prvb: 1 left out

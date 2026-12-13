@@ -12,6 +12,9 @@ struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
 enum Opt { None, Some(bool) }
 
+#[plain]
+enum Slot<T> { Empty, Full(T) }
+
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
     type Out;
@@ -38,17 +41,12 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-#[intrinsic(convert wrapping)]
-fn op(a0: u16) -> (result: val u8);
+#[intrinsic(drop)]
+fn drop<T>(x: T) -> (result: val ());
 
-fn is(a0: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits a0) 200) -> (result: val u8);
-
-fn main() -> (result: val u8) {
-    var r: u8;
-    r := op(200u16);
-    var s: u8;
-    s := is(copy r; Eq.refl.{1} Nat 200);
-    return (copy s)
+fn main<T>(s: Slot<T>; h: Eq.{1} Bool cases s : Bool {Bool.false, fun _: Snap(T) => Bool.true} Bool.true) -> (result: val T) {
+    select move s as Full(x, y) using h as g;
+    return (move x)
 }
 
 @7e3c7ce4 := fun _: Bool => Bool.rec.{1} (fun _: Bool => Bool) #0 Bool.true #1

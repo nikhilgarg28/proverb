@@ -47,6 +47,7 @@ fn main() -> ExitCode {
                 &root,
                 &base,
                 args.iter().any(|a| a == "--allow-expectation-changes"),
+                args.iter().any(|a| a == "--allow-design-and-build"),
             )
         }
         Some("lean-compare") => match args.get(1) {
@@ -919,7 +920,12 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
+fn pr_check(
+    root: &Path,
+    base: &str,
+    allow_expectation_changes: bool,
+    allow_design_and_build: bool,
+) -> bool {
     let Some(merge_base) = git(root, &["merge-base", base, "HEAD"]) else {
         eprintln!("error: cannot find where this branch left `{base}`");
         return false;
@@ -942,7 +948,8 @@ fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
     let mut errors = Vec::new();
     let mut expectation = Vec::new();
 
-    // A branch changes the design or builds, not both.
+    // A branch changes the design or builds, not both. A landing step, which
+    // replays already reviewed history onto main, may carry both.
     let design: Vec<&String> = changed
         .iter()
         .map(|(_, p)| p)
@@ -953,7 +960,7 @@ fn pr_check(root: &Path, base: &str, allow_expectation_changes: bool) -> bool {
         .map(|(_, p)| p)
         .filter(|p| p.starts_with("compiler/crates/") || p.starts_with("lean/Proverb"))
         .collect();
-    if !design.is_empty() && !build.is_empty() {
+    if !design.is_empty() && !build.is_empty() && !allow_design_and_build {
         errors.push(format!(
             "this branch changes the design ({}, ...) and builds ({}, ...); split it",
             design[0], build[0]

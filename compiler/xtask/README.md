@@ -18,7 +18,10 @@ expectation-change guards still apply; this does not implement a grammar.
 `pr-check` compares committed HEAD with its merge base. Its structural
 errors always fail, even with `--allow-expectation-changes`. That flag
 allows only the separately reported expectation changes; CI supplies it
-when the owner's `expectation-change` label is present.
+when the owner's `expectation-change` label is present. The one structural
+exception is `--allow-design-and-build`, which lets a branch change both the
+design and the build; CI supplies it when the owner's `landing-step` label is
+present, for steps that replay already reviewed history onto `main`.
 
 Type-reference comparison runs the same corpus at pointer widths 32 and 64
 in separate batches. Each input serializes the selected standard libraries

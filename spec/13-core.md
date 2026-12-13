@@ -136,6 +136,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
     | select p as V using t; s                fix the variant of a union place; t proves it
+    | select o as V(x..) using t as h; s      move a union whose variant t proves; x.. take its payload
     | join J[x -> v, ..](y: A, ..) = s in s   a join point
     | jump J(t..)
     | loop L[x -> v, ..](y: A := t, ..)
@@ -690,6 +691,12 @@ G(p) = t        p : union        L |- t' : @(t === V(..))
 select p as V using t'   makes  p@V  usable in the rest of the statement
 ```
 
+By value, `select o as V(x..) using t as h; s` moves the union operand
+`o` whole, as an arm of a `case` by value with a binder list does: its
+runtime payload fields become the new locals `x..`, and `s` is checked as
+that arm's body, with the payload's logical names and
+`h: @(o === V(y..))`. Nothing of the union is left to drop.
+
 There is no `case` on a union: a union has no tag to branch on.
 
 r[core.check.join]
@@ -842,7 +849,13 @@ holds every value of the source's, signed to unsigned excluded) gives the
 snapshot of the same value, `Int.ofNat x` from unsigned to signed, whose
 fit follows from the source's bound, decided against the target's; a
 proved narrowing conversion from unsigned, or from signed to signed, does
-too, its fit following from its proof parameter.
+too, its fit following from its proof parameter. Any other wrapping
+conversion keeps the low `W` bits of the source's two's complement, read
+in the target's signedness: to an unsigned type, the source's bits at the
+wider of the two widths (the prelude's `Int.toBits` for a signed source)
+modulo `2^W`, which fits by `Nat.mod_lt`; to a signed type, the source's
+`Int` value wrapped as a wrapping signed `+` is, which fits by
+`Int.wrap_fits`.
 A primitive operation's declaration has no `gives`: what it gives is this
 value. Its result's content is a fresh variable `r`, defined in `L` as that
 value (`r : Snap T := t`, [core.ctx](#contexts)): the value mentions the

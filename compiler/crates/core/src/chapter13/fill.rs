@@ -222,6 +222,11 @@ impl Stmt {
                     *proof = m.tm(*proof);
                     rest
                 }
+                Stmt::SelectVal { o, proof, rest, .. } => {
+                    o.map(m);
+                    *proof = m.tm(*proof);
+                    rest
+                }
                 Stmt::Take { p, rest, .. }
                 | Stmt::Put { p, rest, .. }
                 | Stmt::Unpack { p, rest }

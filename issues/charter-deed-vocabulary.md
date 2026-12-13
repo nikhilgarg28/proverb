@@ -28,3 +28,8 @@ same conversation the owner chose `Asset<C>` over keeping `Loc`, decided
 that a permission record is always `Logical`, that every permission-sense
 "token" becomes "deed", that "resource step" becomes "permission step",
 and that the old record spelling is an error with no deprecation period.
+
+### 2026-12-13, acceptance
+
+The owner accepted RFC 0017 (question 1). Question 2, whether a redundant
+`#[derive(Logical)]` on a `perm` record is an error, stays open.

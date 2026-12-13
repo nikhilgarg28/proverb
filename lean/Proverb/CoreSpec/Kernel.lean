@@ -611,6 +611,18 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
   let mag (x : KTm) : KTm :=
     apps (c "Int.rec" [1]) [.lam (c "Int") (c "Nat"), .lam (c "Nat") (.bound 0),
       .lam (c "Nat") (.bound 0), x]
+  -- The two's-complement wrap of the `Int` `e` into the signed type of
+  -- width `w`, `((e + h) % 2h + 2h) % 2h - h` with `h = 2^(W-1)`, as the
+  -- `ops.int` wrapping rules state it, which fits by `Int.wrap_fits`.
+  let signedWrapped (w : Nat) (e : KTm) : KTm :=
+    let lim : KTm := .nat (2 ^ w)
+    let half : KTm := .nat (2 ^ (w - 1))
+    let z := apps (c "Int.add") [e, .app (c "Int.ofNat") half]
+    let modM (t : KTm) := apps (c "Int.tmod") [t, .app (c "Int.ofNat") lim]
+    let value := apps (c "Int.sub")
+      [modM (apps (c "Int.add") [modM z, .app (c "Int.ofNat") lim]), .app (c "Int.ofNat") half]
+    let one := apps (c "Nat.ble.sound") [.nat 1, half, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+    snap w true value (apps (c "Int.wrap_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, z])
   match i, ins, ret with
   -- A conversion between integers (`ops.int.convert`) that cannot fail
   -- keeps the value: it fits the wider range as it fits its own
@@ -620,22 +632,32 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
   | .convert mode, [(a, .int ws sa _)], .int wt st _ =>
     if ws == 0 || wt == 0 then none else
     let x := intModel ws sa a
+    -- A wrapping conversion keeps the low `W` bits of the source's two's
+    -- complement, read in the target's signedness (`ops.int.convert`): to
+    -- unsigned, `u % 2^W` of the source's bits `u` at the wider of the two
+    -- widths (`Int.toBits`), which fits by `Nat.mod_lt`; to signed, the
+    -- source's `Int` value wrapped into the target. Where every value of
+    -- the source fits the target, that is the value itself, stated as such.
+    let wrapping : KTm :=
+      if st then signedWrapped wt (if sa then x else .app (c "Int.ofNat") x)
+      else wrapped wt (if sa then apps (c "Int.toBits") [.nat (2 ^ (max ws wt)), x] else x)
     match sa, st, mode, proofs with
     | false, false, .wrapping, _ =>
-      if wt < ws then none else
+      if wt < ws then some wrapping else
       some (snap wt false x (apps (c "Nat.le_trans")
         [x, .nat (cap ws false), .nat (cap wt false), sndOf ws false a,
           decided (cap ws false) (cap wt false)]))
     | false, true, .wrapping, _ =>
-      if wt <= ws then none else
+      if wt <= ws then some wrapping else
       some (snap wt true (.app (c "Int.ofNat") x) (apps (c "Nat.le_trans")
         [x, .nat (cap ws false), .nat (cap wt true), sndOf ws false a,
           decided (cap ws false) (cap wt true)]))
     | true, true, .wrapping, _ =>
-      if wt < ws then none else
+      if wt < ws then some wrapping else
       some (snap wt true x (apps (c "Nat.le_trans")
         [mag x, .nat (cap ws true), .nat (cap wt true), sndOf ws true a,
           decided (cap ws true) (cap wt true)]))
+    | true, false, .wrapping, _ => some wrapping
     | false, false, .proved, [pf] => if wt < ws then some (exactly wt x pf) else none
     | false, true, .proved, [pf] =>
       if wt > ws then none else
@@ -967,6 +989,9 @@ structure EnumDecl where
   (`core.syntax.terms`), over the models of its type arguments: what its
   values are in a trait's logical members (`core.check.trait`). -/
   model : Option String := none
+  /-- A union (`types.union`): its tag is logical, so it has no `case`
+  (`core.check.select`) and holds no tag at run time. -/
+  union : Bool := false
 
 /-- A struct's own model (`types.logical.model.replace`): its model type,
 a term over the logical variables of the struct's type parameters (each
@@ -1837,6 +1862,8 @@ context, or for a variable the term binds, from the binder's domain
 (`bound`, innermost last). A binder's domain was written under the binders
 outside it, so its shape is read under the `i + 1` binders since. -/
 partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := []) : KTm → Except String Shape
+  -- the binder's shape, which may name binders outside it, moved to
+  -- where the variable stands
   | .bound i =>
     match bound.reverse[i]? with
     | some (some s) => pure (s.lift (i + 1) 0)
@@ -2239,7 +2266,21 @@ def logic (P : Program) : Logic KTm KTy where
     let E := image P U
     seqMk E (arrayRange E (.nat n)) (apps (c "List.replicate") [E, .nat n, t])
       (apps (c "List.length_replicate") [E, .nat n, t])
-  isVariant t v := .ty (.isBool t (v == "true"))
+  -- an enum's or union's variant: `cases` of `t` into `Bool`, `true` at
+  -- `V` and `false` elsewhere, is `true`
+  isVariant T t v :=
+    match T, shapeOfTy P fuel T with
+    | .bool, _ => .ty (.isBool t (v == "true"))
+    | _, some (.enum n vs) =>
+      let arms := vs.toList.map fun (w, p) =>
+        let comps := match p with
+          | .record _ fs => fs.toList.map (fun (e : String × Shape) => e.2)
+          | _ => []
+        comps.foldr (fun s body => .lam (.shapeTy s) body)
+          (c (if w == v then "Bool.true" else "Bool.false"))
+      .ty (apps (.const "Eq" [1])
+        [c "Bool", .cases (.enum n vs) t (c "Bool") (.ofList arms), c "Bool.true"])
+    | _, _ => .none
   variantEq T t v ys :=
     match T, shapeOfTy P fuel T with
     | .bool, _ => .ty (.isBool t (v == "true"))
@@ -2348,9 +2389,12 @@ def isDiscardF (P : Program) : Nat → Ty → Bool
       | some d, _ =>
         let σ := (d.typeParams.map (·.name)).zip args
         !d.linear && (d.drop.isSome || d.fields.all fun f => isDiscardF P n (f.2.subst σ id id))
+      -- a union is dropped only where its variant is known
+      -- (`values.drop.union`): implicitly, only when it is plain
       | none, some d =>
         let σ := (d.typeParams.map (·.name)).zip args
-        d.drop.isSome || d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
+        if d.union then d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (u.subst σ id id)
+        else d.drop.isSome || d.variants.all fun v => v.2.all fun u => isDiscardF P n (u.subst σ id id)
       | none, none => false
     | _ => true
 
@@ -2552,10 +2596,14 @@ def decls (P : Program) : Decls KTm KTy where
   variants
     | .bool => some [("true", []), ("false", [])]
     | .named n ts _ => do
-      let e ← P.enums.find? (·.name == n)
+      let e ← P.enums.find? (fun e => e.name == n && !e.union)
       e.variantsAt P (image P) ts
     | _ => none
-  union _ := none
+  union
+    | .named n ts _ => do
+      let e ← P.enums.find? (fun e => e.name == n && e.union)
+      e.variantsAt P (image P) ts
+    | _ => none
   statics x := (P.statics.find? fun d => d.name == x && !d.mutable).map fun d =>
     (d.ty, (logic P).const d.init)
   exitOf _ := none
@@ -2963,7 +3011,8 @@ partial def stmtTys : Stmt KTm KTy → List Ty
   | .var _ T s => T :: stmtTys s
   | .assign _ r s => rvalTys r ++ stmtTys s
   | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s => stmtTys s
+  | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
+  | .release _ _ s => stmtTys s
   | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => targetTys f ++ stmtTys s
   | .case _ _ arms => arms.flatMap fun a => stmtTys a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTys a.2
