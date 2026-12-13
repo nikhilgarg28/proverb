@@ -74,6 +74,9 @@ pub struct Chapter13 {
     pub origins: Vec<proverb_elab::from_typed::FnOrigins>,
     /// The name of the root package's `main`, when it has one.
     pub main: Option<String>,
+    /// Source visibility is separate from Core's C calling convention.
+    /// Map each public extern function's full path to its C name.
+    pub exports: std::collections::HashMap<String, String>,
 }
 pub struct Loaded {
     pub core: Core,
@@ -738,6 +741,27 @@ pub fn load(
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
+        let world = &resolved.world;
+        let exports = checked
+            .sigs
+            .fn_of_item
+            .iter()
+            .filter_map(|(&id, _)| {
+                let item = world.item(id);
+                if item.kind != proverb_resolve::ItemKind::Fn
+                    || item.vis != proverb_resolve::Vis::Public
+                    || world.module(item.module).package != world.root_package()
+                {
+                    return None;
+                }
+                let decl = world.file(item.file).parsed.tree.node(item.node);
+                decl.child(proverb_syntax::Kind::Extern)?;
+                Some((
+                    proverb_types::typed_out::item_path(&resolved, id),
+                    item.name.clone(),
+                ))
+            })
+            .collect();
         let width = options.target.pointer_width.bits();
         let library = timings.measure("std-load", || crate::sysroot::load(width))?;
         let library_fns = library.checked_fns();
@@ -796,6 +820,7 @@ pub fn load(
                 library_kernel: library.kernel.clone(),
                 origins,
                 main,
+                exports,
             })),
             files: source_files(resolved),
             locations: vec![],

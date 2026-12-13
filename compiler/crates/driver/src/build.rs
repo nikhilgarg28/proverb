@@ -348,7 +348,7 @@ fn build_chapter13(
         loaded.report_chapter13(&e, failure, options.json)
     };
     let executable;
-    let ordinary;
+    let mut ordinary;
     let (ir, entry) = if options.needs_entry() {
         let main = source.main.as_deref().ok_or_else(|| {
             Failure::new(
@@ -374,6 +374,16 @@ fn build_chapter13(
                 erase_with(&checked, options.target, policy, options.threads)
             })
             .map_err(unsupported)?;
+        // Only publish checked definitions. Backend preparation still
+        // validates the C interface, including duplicate and reserved names.
+        for f in &mut ordinary.functions {
+            if f.linkage == proverb_erase::Linkage::C
+                && f.body.is_some()
+                && let Some(name) = source.exports.get(&f.name)
+            {
+                f.linkage = proverb_erase::Linkage::Export(name.clone());
+            }
+        }
         (&ordinary, None)
     };
     emit(ir, entry, loaded, options, timings, toolchain)

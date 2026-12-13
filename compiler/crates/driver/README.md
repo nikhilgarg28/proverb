@@ -38,6 +38,9 @@ need no `main`. Object files are PIC; use the system linker to make shared
 libraries. Headers use the same extern admission/publication policy for all
 backends. Only approved pub extern definitions have public foreign names.
 Ordinary function layouts and calling conventions remain internal details.
+With `--chapter13`, library builds publish the root package's public
+extern free functions under their source names. The backend checks
+their C signatures and rejects duplicate or reserved export names.
 
 `--profile dev` defaults to Cranelift on Linux x86-64 and C elsewhere.
 `--profile release` defaults to LLVM on Linux x86-64 and C elsewhere. Explicit `--backend c|cranelift|llvm` overrides

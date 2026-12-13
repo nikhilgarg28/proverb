@@ -133,6 +133,59 @@ fn root() -> PathBuf {
 }
 
 #[test]
+fn chapter13_library_publishes_only_public_extern_functions() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "pub extern fn decrement(n: u32) -> u32 { if n > 0 { n - 1 } else { 0 } }
+         extern fn hidden() -> u32 { 2 }
+         pub fn ordinary() -> u32 { 3 }",
+    );
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--chapter13",
+        "--emit",
+        "header",
+        "-o",
+        "lib.h",
+    ]));
+    let header = fs::read_to_string(w.0.join("lib.h")).unwrap();
+    assert!(header.contains("decrement("), "{header}");
+    assert!(
+        !header.contains("hidden") && !header.contains("ordinary"),
+        "{header}"
+    );
+    w.write(
+        "call.c",
+        "#include \"lib.h\"\nint main(void) { return decrement(43) != 42 || decrement(0) != 0; }",
+    );
+    for backend in backends() {
+        success(w.run(&[
+            "build",
+            "main.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "release",
+            "--emit",
+            "obj",
+            "-o",
+            "lib.o",
+        ]));
+        success(
+            Command::new("cc")
+                .current_dir(&w.0)
+                .args(["call.c", "lib.o", "-o", "call"])
+                .output()
+                .unwrap(),
+        );
+        success(Command::new(w.0.join("call")).output().unwrap());
+    }
+}
+
+#[test]
 fn float_abi_limitation_is_reported_at_the_declaration() {
     let w = Workspace::new();
     for (source, label) in [
