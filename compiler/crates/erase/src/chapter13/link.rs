@@ -514,11 +514,6 @@ impl<'a, 'p> Types<'a, 'p> {
                 Data::Table(k) => tables[*k],
             })
             .collect();
-        let place = |p: &mut Place| {
-            if let Root::Static(i) = &mut p.root {
-                *i = data[*i];
-            }
-        };
         let mut types = vec![];
         for t in &l.types {
             types.push(self.id(t)?);
@@ -531,94 +526,17 @@ impl<'a, 'p> Types<'a, 'p> {
         for local in &mut f.locals {
             local.ty = ty(local.ty)?;
         }
-        let operand = |o: &mut Operand| -> Result<()> {
-            match o {
-                Operand::Function(i) => *i = callees[*i],
-                Operand::Read(p) => place(p),
-                Operand::SizeOf(t) | Operand::AlignOf(t) => *t = ty(*t)?,
-                _ => {}
-            }
-            Ok(())
-        };
-        for s in &mut f.statements {
-            match s {
-                Stmt::Assign(dest, v) => {
-                    place(dest);
-                    match v {
-                        Value::Use(o)
-                        | Value::CharConversion(o)
-                        | Value::FloatBitConversion(o)
-                        | Value::ArrayRepeat(o)
-                        | Value::Not(o)
-                        | Value::Count(_, o)
-                        | Value::Neg(_, o) => operand(o)?,
-                        Value::Convert(_, o, t) => {
-                            operand(o)?;
-                            *t = ty(*t)?;
-                        }
-                        Value::Prim(_, _, a, b) => {
-                            operand(a)?;
-                            operand(b)?;
-                        }
-                        Value::Call(g, args) => {
-                            *g = callees[*g];
-                            for a in args {
-                                match a {
-                                    Arg::Value(o) => operand(o)?,
-                                    Arg::Shared(p) | Arg::Mutable(p) => place(p),
-                                }
-                            }
-                        }
-                        Value::CallPtr(o, args) => {
-                            operand(o)?;
-                            for a in args {
-                                match a {
-                                    Arg::Value(o) => operand(o)?,
-                                    Arg::Shared(p) | Arg::Mutable(p) => place(p),
-                                }
-                            }
-                        }
-                        Value::Struct(sid, os) => {
-                            *sid = self.struct_index(&l.types[*sid])?;
-                            os.iter_mut().try_for_each(operand)?;
-                        }
-                        Value::Enum(eid, _, os) => {
-                            *eid = self.enum_index(&l.types[*eid])?;
-                            os.iter_mut().try_for_each(operand)?;
-                        }
-                        Value::Array(os) => os.iter_mut().try_for_each(operand)?,
-                        Value::PointerCast(o, t) => {
-                            operand(o)?;
-                            *t = ty(*t)?;
-                        }
-                        Value::Offset(a, b) | Value::Slot(a, b) => {
-                            operand(a)?;
-                            operand(b)?;
-                        }
-                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => place(p),
-                        Value::SlotMark | Value::Load(_) => {}
-                    }
+        for stmt in &mut f.statements {
+            stmt.try_for_each_global_mut(|reference| -> Result<()> {
+                match reference {
+                    GlobalRef::Function(i) => *i = callees[*i],
+                    GlobalRef::Static(i) => *i = data[*i],
+                    GlobalRef::Type(t) => *t = ty(*t)?,
+                    GlobalRef::Struct(i) => *i = self.struct_index(&l.types[*i])?,
+                    GlobalRef::Enum(i) => *i = self.enum_index(&l.types[*i])?,
                 }
-                Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => place(p),
-                Stmt::If(o, ..)
-                | Stmt::Case(o, _)
-                | Stmt::Return(o)
-                | Stmt::Assert(o)
-                | Stmt::SlotRelease(o)
-                | Stmt::Store(_, o) => operand(o)?,
-                Stmt::CopyBytes(a, b, n) => {
-                    operand(a)?;
-                    operand(b)?;
-                    operand(n)?;
-                }
-                Stmt::Block(_)
-                | Stmt::Loop(..)
-                | Stmt::Break(_)
-                | Stmt::Continue(_)
-                | Stmt::Unreachable
-                | Stmt::Abort
-                | Stmt::End(_) => {}
-            }
+                Ok(())
+            })?;
         }
         Ok(f)
     }
