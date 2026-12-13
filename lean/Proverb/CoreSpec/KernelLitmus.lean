@@ -1093,6 +1093,42 @@ def primCases : List TraitCase :=
           (.ret (.copy (loc "s")) [])))),
       expect }
   -- The same for an overflowing operation, whose flag is `over`.
+  -- `fn main(; h: P) -> R { r := op(a, ..; h); s := is(copy r; Eq.refl v);
+  -- return copy s }`: a primitive on constants, proved by `h` where it owes
+  -- `owed` (stated over its operands and, for `main`, over the constants),
+  -- computes `v` (`core.check.prim`).
+  let valued (name : String) (i : Intrinsic) (args : List (Int × Ty)) (r : Ty)
+      (owed : Option (KTm × KTm)) (value : Int) (expect : String) : TraitCase :=
+    let (rw, rs) : Nat × Bool := match r with
+      | .int w s _ => (w, s)
+      | _ => (8, true)
+    let (A, lit) : KTm × KTm :=
+      if rs then (c "Int", intLit value) else (c "Nat", .nat value.toNat)
+    let isSig : Sig :=
+      { params := [("a0", .val, r)], ret := .owned r,
+        needs := [{ name := "pf", ty := .ty (eq A (intModel rw rs "a0") lit) }] }
+    let const (a : Int) (t : Ty) : Const := match t with
+      | .int w s z => .int a w s z
+      | _ => .int a 8 true false
+    { name, fns := [("pair_get", pairGetSig),
+        ("op", primSig i (args.map (·.2)) r (match owed with | some (p, _) => proofOf p | none => [])),
+        ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned r,
+               needs := match owed with | some (_, q) => [{ name := "h", ty := .ty q }] | none => [] },
+      body := .var "r" r (.assign (loc "r")
+        (.call { callee := .fn "op" } (args.map fun (a, t) => .val (.const (const a t)))
+          (match owed with | some _ => [.term (v "h")] | none => []) [] [])
+        (.var "s" r (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))] [.term (refl A lit)] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
+  let divOwed (a b : Int) : KTm × KTm :=
+    let owes (x y : KTm) := andProp (notProp (eq (c "Int") y (intLit 0)))
+      (notProp (andProp (eq (c "Int") x i8Min) (eq (c "Int") y (intLit (-1)))))
+    (owes (intModel 8 true "a0") (intModel 8 true "a1"), owes (intLit a) (intLit b))
+  let negOwed (a : Int) : KTm × KTm :=
+    (notProp (eq (c "Int") (intModel 8 true "a0") i8Min), notProp (eq (c "Int") (intLit a) i8Min))
   let signedOver (name : String) (op : ArithOp) (a b value : Int) (over : Bool) (expect : String) :
       TraitCase :=
     let flag := c (if over then "Bool.true" else "Bool.false")
@@ -1238,6 +1274,42 @@ def primCases : List TraitCase :=
           (.ret (.copy (loc "s")) [])))),
       expect }
   [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
+    valued "a proved signed division truncates toward zero" (.arith .div .proved) [(-7, i8), (3, i8)] i8
+      (divOwed (-7) 3) (-2) "ok",
+    valued "a proved signed division does not round down" (.arith .div .proved) [(-7, i8), (3, i8)] i8
+      (divOwed (-7) 3) (-3) "core.check.call",
+    valued "a proved signed division by a negative divisor" (.arith .div .proved) [(-7, i8), (-3, i8)] i8
+      (divOwed (-7) (-3)) 2 "ok",
+    valued "a proved signed division of the minimum by one" (.arith .div .proved) [(-128, i8), (1, i8)] i8
+      (divOwed (-128) 1) (-128) "ok",
+    valued "a proved signed remainder takes the dividend's sign" (.arith .rem .proved) [(7, i8), (-3, i8)] i8
+      (divOwed 7 (-3)) 1 "ok",
+    valued "a proved signed remainder of a negative dividend" (.arith .rem .proved) [(-7, i8), (3, i8)] i8
+      (divOwed (-7) 3) (-1) "ok",
+    valued "a proved signed remainder is not the floor's" (.arith .rem .proved) [(-7, i8), (3, i8)] i8
+      (divOwed (-7) 3) 2 "core.check.call",
+    valued "a proved negation of a negative value" (.neg .proved) [(-5, i8)] i8 (negOwed (-5)) 5 "ok",
+    valued "a proved negation of the maximum" (.neg .proved) [(127, i8)] i8 (negOwed 127) (-127) "ok",
+    valued "a proved negation is not the operand" (.neg .proved) [(5, i8)] i8 (negOwed 5) 5 "core.check.call",
+    valued "a widening conversion from u8 to i16 keeps the value" (.convert .wrapping) [(200, u8)]
+      (.int 16 true false) none 200 "ok",
+    valued "a widening conversion from i8 to i16 keeps a negative value" (.convert .wrapping) [(-100, i8)]
+      (.int 16 true false) none (-100) "ok",
+    valued "a widening conversion from u8 to u16 keeps the value" (.convert .wrapping) [(200, u8)]
+      (.int 16 false false) none 200 "ok",
+    valued "a widening conversion is not another value" (.convert .wrapping) [(200, u8)]
+      (.int 16 false false) none 201 "core.check.call",
+    valued "a wrapping narrowing conversion's value is not known" (.convert .wrapping) [(200, .int 16 false false)]
+      u8 none 200 "core.check.call",
+    valued "a proved narrowing conversion from u16 to u8 keeps the value" (.convert .proved)
+      [(200, .int 16 false false)] u8
+      (some (natLt (intModel 16 false "a0") (.nat 256), natLt (.nat 200) (.nat 256))) 200 "ok",
+    valued "a proved conversion from u16 to i8 keeps the value" (.convert .proved)
+      [(100, .int 16 false false)] i8
+      (some (natLt (intModel 16 false "a0") (.nat 128), natLt (.nat 100) (.nat 128))) 100 "ok",
+    valued "a proved narrowing conversion from i16 to i8 keeps a negative value" (.convert .proved)
+      [(-100, .int 16 true false)] i8
+      (some (signedFits 8 (intModel 16 true "a0"), signedFits 8 (intLit (-100)))) (-100) "ok",
     character "a char before another compares less" .lt 97 98 true "ok",
     character "a char is not less than itself" .lt 97 97 true "core.check.call",
     character "equal chars compare equal" .eq 120 120 true "ok",

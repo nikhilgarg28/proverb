@@ -906,6 +906,114 @@ theorem fdivNat_fits (c p : Nat) (a : Int) (ha : Nat.le (mag a) c) : Nat.le (mag
   | ofNat m => exact le_trans _ _ _ (div_le m p) ha
   | negSucc m => exact le_trans _ _ _ (div_le m p) ha
 
+/-! ## Signed negation, division and remainder
+
+A proved `-x`, `x / y` and `x % y` on a signed snapshot give the prelude's
+`Int.neg`, `Int.tdiv` and `Int.tmod` (mirrored below by the same
+recursors), which keep the magnitude within the bound `c` the operand
+meets, except `-MIN` and `MIN / -1`, which the proofs the operations take
+rule out (`core.check.prim`). -/
+
+/-- The prelude's `Int.tdiv`. -/
+noncomputable def intTdiv' (a b : Int) : Int :=
+  Int.rec (motive := fun _ => Int)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => Int.ofNat (natDiv m n))
+      (fun n => intNegOfNat (natDiv m (Nat.succ n))) b)
+    (fun m => Int.rec (motive := fun _ => Int) (fun n => intNegOfNat (natDiv (Nat.succ m) n))
+      (fun n => Int.ofNat (natDiv (Nat.succ m) (Nat.succ n))) b) a
+
+/-- `m <= c` and `m != c` give `m + 1 <= c`. -/
+theorem succ_le_of_ne' (m c : Nat) (h : Nat.le m c) (ne : m = c → False) : Nat.le (Nat.succ m) c := by
+  induction c generalizing m with
+  | zero =>
+    cases m with
+    | zero => exact False.elim (ne (Eq.refl 0))
+    | succ k => exact False.elim (not_succ_le_zero' k h)
+  | succ d ih =>
+    cases m with
+    | zero => exact succ_le_succ' 0 d (zero_le' d)
+    | succ k =>
+      exact succ_le_succ' _ _ (ih k (le_of_succ_le_succ' k d h) (fun e => ne (congrArg' Nat Nat Nat.succ _ _ e)))
+
+/-- `-k` for `k <= c + 1` has magnitude at most `c`. -/
+theorem negOfNat_mag (k c : Nat) (h : Nat.le k (Nat.succ c)) : Nat.le (mag (intNegOfNat k)) c := by
+  cases k with
+  | zero => exact zero_le' c
+  | succ j => exact le_of_succ_le_succ' j c h
+
+/-- `-a` keeps the bound `a` meets unless `a` is `-(c + 1)`. -/
+theorem neg_fits (c : Nat) (a : Int) (ha : Nat.le (mag a) c) (hne : a = Int.negSucc c → False) :
+    Nat.le (mag (intNeg a)) c := by
+  cases a with
+  | ofNat m => exact negOfNat_mag m c (le_trans _ _ _ ha (Nat.le.step Nat.le.refl))
+  | negSucc m => exact succ_le_of_ne' m c ha (fun e => hne (congrArg' Nat Int Int.negSucc _ _ e))
+
+/-- `a % b` keeps the bound `a` meets. -/
+theorem tmod_fits (c : Nat) (a b : Int) (ha : Nat.le (mag a) c) : Nat.le (mag (intTmod' a b)) c := by
+  cases a with
+  | ofNat m =>
+    cases b with
+    | ofNat n => exact le_trans _ _ _ (mod_le m n) ha
+    | negSucc n => exact le_trans _ _ _ (mod_le m (Nat.succ n)) ha
+  | negSucc m =>
+    have hs : Nat.le (Nat.succ m) (Nat.succ c) := succ_le_succ' m c ha
+    cases b with
+    | ofNat n => exact negOfNat_mag _ c (le_trans _ _ _ (mod_le (Nat.succ m) n) hs)
+    | negSucc n => exact negOfNat_mag _ c (le_trans _ _ _ (mod_le (Nat.succ m) (Nat.succ n)) hs)
+
+/-- `x / 1` is `x`. -/
+theorem div_one' (x : Nat) : natDiv x 1 = x := by
+  have r : natMod x 1 = 0 := eq_zero_of_lt_one _ (mod_lt x 1 Nat.le.refl)
+  have e := div_mod_eq x 1
+  rw [r] at e
+  have h2 : Nat.add (Nat.mul (natDiv x 1) 1) 0 = natDiv x 1 := zero_add' _
+  exact (Eq.trans e h2).symm
+
+/-- `x / (n + 2)` is at most `x - 1` for `x >= 1`: twice the quotient is at
+most `x`. -/
+theorem div_two_le (m n : Nat) : Nat.le (natDiv (Nat.succ m) (Nat.succ (Nat.succ n))) m := by
+  apply le_of_not_lt
+  intro big
+  have e := div_mod_eq (Nat.succ m) (Nat.succ (Nat.succ n))
+  -- q * (n + 2) = (q * n + q) + q, at least q + q
+  have twice : Nat.le (Nat.add (natDiv (Nat.succ m) (Nat.succ (Nat.succ n)))
+      (natDiv (Nat.succ m) (Nat.succ (Nat.succ n))))
+      (Nat.mul (natDiv (Nat.succ m) (Nat.succ (Nat.succ n))) (Nat.succ (Nat.succ n))) := by
+    show Nat.le _ (Nat.add (Nat.add (Nat.mul _ n) _) _)
+    exact add_le_add_right' _ _ _ (le_trans _ _ _ (le_of_eq' _ _ (zero_add' _).symm)
+      (add_le_add_right' _ _ _ (zero_le' _)))
+  have k : Nat.le (Nat.add (natDiv (Nat.succ m) (Nat.succ (Nat.succ n)))
+      (natDiv (Nat.succ m) (Nat.succ (Nat.succ n)))) (Nat.succ m) :=
+    le_trans _ _ _ twice (le_trans _ _ _ (le_add _ _) (le_of_eq' _ _ e.symm))
+  -- with m + 1 <= q: (m + 1) + (m + 1) <= q + q <= m + 1
+  have k2 : Nat.le (Nat.add (Nat.succ m) (Nat.succ m)) (Nat.succ m) :=
+    le_trans _ _ _ (le_trans _ _ _ (add_le_add_right' _ _ _ big) (add_le_add_left' _ _ _ big)) k
+  have k3 : Nat.le (Nat.succ (Nat.succ m)) (Nat.add (Nat.succ m) (Nat.succ m)) := by
+    show Nat.le (Nat.succ (Nat.succ m)) (Nat.succ (Nat.add (Nat.succ m) m))
+    exact succ_le_succ' _ _ (le_add (Nat.succ m) m)
+  exact not_succ_le_self' _ (le_trans _ _ _ k3 k2)
+
+/-- `a / b` keeps the bound `a` meets unless it is `-(c + 1) / -1`. -/
+theorem tdiv_fits (c : Nat) (a b : Int) (ha : Nat.le (mag a) c)
+    (hne : And (a = Int.negSucc c) (b = Int.negSucc 0) → False) : Nat.le (mag (intTdiv' a b)) c := by
+  cases a with
+  | ofNat m =>
+    cases b with
+    | ofNat n => exact le_trans _ _ _ (div_le m n) ha
+    | negSucc n =>
+      exact negOfNat_mag _ c (le_trans _ _ _ (div_le m (Nat.succ n))
+        (le_trans _ _ _ ha (Nat.le.step Nat.le.refl)))
+  | negSucc m =>
+    cases b with
+    | ofNat n => exact negOfNat_mag _ c (le_trans _ _ _ (div_le (Nat.succ m) n) (succ_le_succ' m c ha))
+    | negSucc n =>
+      cases n with
+      | zero =>
+        show Nat.le (natDiv (Nat.succ m) 1) c
+        rw [div_one']
+        exact succ_le_of_ne' m c ha (fun e => hne (And.intro (congrArg' Nat Int Int.negSucc _ _ e) (Eq.refl _)))
+      | succ k => exact le_trans _ _ _ (div_two_le m k) ha
+
 /-! ## Bit counts
 
 The prelude's counts of a value's bits (`Integers.countDef`), and the bound
@@ -1035,6 +1143,7 @@ theorem bitLength_upper (w : Nat) : ∀ u, Nat.le (Nat.succ u) (pow2' w) →
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
   "Int.land_fits", land_fits; "Int.lor_fits", lor_fits; "Int.xor_fits", xor_fits; "Int.lnot_fits", lnot_fits;
   "Int.fdivNat_fits", fdivNat_fits;
+  "Int.neg_fits", neg_fits; "Int.tmod_fits", tmod_fits; "Int.tdiv_fits", tdiv_fits;
   "Nat.countOnes_le", countOnes_le; "Nat.bitLength_le", bitLength_le; "Nat.trailingZeros_le", trailingZeros_le;
   "Nat.bitLength_zero", bitLength_zero; "Nat.trailingZeros_zero", trailingZeros_zero;
   "Nat.bitLength_lower", bitLength_lower; "Nat.bitLength_upper", bitLength_upper;

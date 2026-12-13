@@ -679,9 +679,7 @@ impl Kernel {
             if let Some(&id) = self.primitive_types.get(&key) {
                 return Ok(Some(id));
             }
-            let ty = self
-                .recursor_type(t, b, *u)
-                .expect("an admitted type");
+            let ty = self.recursor_type(t, b, *u).expect("an admitted type");
             let id = self.input(&ty)?;
             self.primitive_types.insert(key, id);
             return Ok(Some(id));
