@@ -1026,6 +1026,7 @@ dependencies = [
  "proverb-testkit",
  "proverb-typed",
  "proverb-types",
+ "proverb-work",
  "semver",
  "serde",
  "serde_json",

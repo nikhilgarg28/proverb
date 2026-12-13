@@ -10,6 +10,7 @@ name = "proverb"
 path = "src/main.rs"
 
 [dependencies]
+proverb-work = { path = "../work" }
 proverb-package = { path = "../package" }
 proverb-target = { path = "../target_config" }
 proverb-store = { path = "../store" }

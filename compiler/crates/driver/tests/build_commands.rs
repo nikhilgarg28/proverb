@@ -4984,6 +4984,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     if jitter {
         args.push("--jitter");
     }
+    if persistent {
+        args.push("report");
+    }
     let log = w.0.join("stderr");
     let mut command = w.command(&args);
     if persistent {
@@ -5057,6 +5060,22 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         // Raw elaboration is reusable independently of proof admission.
         // Only production reached elaboration for the rejected edit, so
         // reverting it rebuilds one raw declaration there and none in tests.
+        let dispatch = done["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["stage"] == "priority-dispatch");
+        if persistent && i != 3 {
+            // Every request types or replays the selected test. The cold
+            // request also dispatches elaboration and proof checking.
+            let jobs = dispatch.unwrap()["jobs"].as_u64().unwrap();
+            assert!(jobs >= 1);
+            if i == 0 {
+                assert_eq!(jobs, 3);
+            }
+        } else {
+            assert!(dispatch.is_none());
+        }
         let raw = counts("elaborated-decl");
         match i {
             0 => assert_eq!(raw, [(0, 4), (0, 6)]),

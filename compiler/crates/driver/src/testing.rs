@@ -294,12 +294,7 @@ pub fn discover(
             }
             let report =
                 report.ok_or_else(|| fail("test does not have a checked report conversion"))?;
-            let prefix = world.module(file.module).path[1..].join("::");
-            let name = if prefix.is_empty() {
-                signature.name.clone()
-            } else {
-                format!("{prefix}::{}", signature.name)
-            };
+            let name = test_name(&world.module(file.module).path, &signature.name);
             tests.push(Test {
                 name,
                 bridge: report.name.clone(),
@@ -316,8 +311,17 @@ pub fn discover(
     Ok(tests)
 }
 
+fn test_name(module: &[String], name: &str) -> String {
+    let prefix = module[1..].join("::");
+    if prefix.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{prefix}::{name}")
+    }
+}
+
 #[derive(Default)]
-struct HarnessOptions {
+pub(crate) struct HarnessOptions {
     session: bool,
     #[cfg(feature = "jitter")]
     jitter: bool,
@@ -341,16 +345,46 @@ struct HarnessOptions {
 
 impl HarnessOptions {
     fn matches(&self, test: &Test) -> bool {
+        (!self.ignored || test.ignored) && self.matches_name(&test.name)
+    }
+
+    fn matches_name(&self, name: &str) -> bool {
         let matches_name = |filter: &String| {
             if self.exact {
-                *filter == test.name
+                filter == name
             } else {
-                test.name.contains(filter)
+                name.contains(filter)
             }
         };
-        (!self.ignored || test.ignored)
-            && (self.filters.is_empty() || self.filters.iter().any(matches_name))
+        (self.filters.is_empty() || self.filters.iter().any(matches_name))
             && !self.skips.iter().any(matches_name)
+    }
+
+    /// A filter can request bodies before discovery validates the test
+    /// registrations. It cannot remove any declarations from admission.
+    pub(crate) fn launch_roots(
+        &self,
+        wrappers: &ReportWrappers,
+        world: &proverb_resolve::World,
+    ) -> Vec<(proverb_resolve::FileId, u32)> {
+        if self.filters.is_empty() || wrappers.is_empty() || self.no_run {
+            return vec![];
+        }
+        let mut roots = Vec::new();
+        let files = world
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| world.module(f.module).package == world.root_package());
+        for ((i, file), wrappers) in files.zip(wrappers) {
+            for wrapper in wrappers {
+                let name = test_name(&world.module(file.module).path, &wrapper.test_name);
+                if self.matches_name(&name) {
+                    roots.push((proverb_resolve::FileId(i as u32), wrapper.declaration));
+                }
+            }
+        }
+        roots
     }
 
     fn summary(&self, target: &Options, passed: usize, failed: usize, ignored: usize) {
@@ -815,7 +849,7 @@ fn load(
             timings,
             inputs,
             Some(package),
-            Some(&mut session.target(options).frontend),
+            Some((session.flags, &mut session.target(options).frontend)),
         ),
         None => pipeline::load(options, timings, inputs, Some(package)),
     }
