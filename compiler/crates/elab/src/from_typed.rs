@@ -567,7 +567,11 @@ impl Env {
         // its own elaboration reports why.
         let mut ctors = vec![];
         for d in decls {
-            let tys = Types { env: &env, d };
+            let tys = Types {
+                env: &env,
+                d,
+                locals: None,
+            };
             if let Some(Ok(cs)) = tys.logical_ctors() {
                 ctors.push((d.path_of(d.path).to_string(), cs));
             }
@@ -587,7 +591,11 @@ impl Env {
             if d.path_of(tr.r#trait) != MODEL {
                 continue;
             }
-            let tys = Types { env: &env, d };
+            let tys = Types {
+                env: &env,
+                d,
+                locals: None,
+            };
             let params_of = |path: &str| {
                 decls
                     .iter()
@@ -678,7 +686,11 @@ impl Env {
                 let Some(iface) = env.interfaces.get(d.path_of(tr.r#trait)) else {
                     continue;
                 };
-                let tys = Types { env: &env, d };
+                let tys = Types {
+                    env: &env,
+                    d,
+                    locals: None,
+                };
                 if let Ok(w) = tys.witness(d.node, iface, i, tr) {
                     found.push((path.to_string(), w));
                 }
@@ -704,7 +716,13 @@ impl Env {
                 .and_then(bound_name)
                 .unwrap_or_else(|| path.clone());
             let names = local_names(f);
-            if let Ok(step) = (Types { env: &env, d }).step(st, f, &names, callee) {
+            if let Ok(step) = (Types {
+                env: &env,
+                d,
+                locals: None,
+            })
+            .step(st, f, &names, callee)
+            {
                 env.steps.insert(path, step);
             }
         }
@@ -719,7 +737,13 @@ impl Env {
                 continue;
             }
             let names = local_names(f);
-            if let Ok((sig, _)) = (Types { env: &env, d }).sig(st, f, &names) {
+            if let Ok((sig, _)) = (Types {
+                env: &env,
+                d,
+                locals: None,
+            })
+            .sig(st, f, &names)
+            {
                 let props = sig.needs[..proofs]
                     .iter()
                     .map(|q| match &q.ty {
@@ -806,7 +830,11 @@ impl Env {
                 if env.logic_types.contains_key(path) {
                     continue;
                 }
-                let tys = Types { env: &env, d };
+                let tys = Types {
+                    env: &env,
+                    d,
+                    locals: None,
+                };
                 if let Ok(ty) = tys.logic_fn_type(f, &local_names(f)) {
                     env.logic_types.insert(path.to_string(), ty);
                     added = true;
@@ -817,7 +845,11 @@ impl Env {
                 if env.logic_fns.contains_key(path) || !env.logic_types.contains_key(path) {
                     continue;
                 }
-                let tys = Types { env: &env, d };
+                let tys = Types {
+                    env: &env,
+                    d,
+                    locals: None,
+                };
                 if let Ok(v) = tys.logic_fn(f, &local_names(f)) {
                     env.logic_fns.insert(path.to_string(), v);
                     added = true;
@@ -1121,7 +1153,11 @@ pub struct PendingSig {
 
 /// Elaborate one declaration.
 pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
-    let tys = Types { env, d };
+    let tys = Types {
+        env,
+        d,
+        locals: None,
+    };
     let name = d.path_of(d.path).to_string();
     let wheres = match &d.kind {
         t::DeclKind::Fn(f) => &f.wheres,
@@ -1392,9 +1428,20 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     })
                     .collect::<R<_>>()?,
                 assocs: iface.map_or_else(|| tr.assocs.clone(), |i| i.assocs.clone()),
-                // the typed tree does not carry an associated type's logical
-                // parameters yet
-                assoc_params: vec![],
+                // an associated type's own logical parameters (`gen.assoc`)
+                assoc_params: tr
+                    .assoc_decls
+                    .iter()
+                    .filter(|a| !a.indices.is_empty())
+                    .map(|a| {
+                        let params = a
+                            .indices
+                            .iter()
+                            .map(|(x, ty)| Ok((x.clone(), tys.ty(st, d.node, *ty)?)))
+                            .collect::<R<Vec<_>>>()?;
+                        Ok((a.name.clone(), params))
+                    })
+                    .collect::<R<_>>()?,
                 members: vec![],
                 defaults: vec![],
             };
@@ -1445,6 +1492,23 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .iter()
                 .map(|(n, t)| Ok((n.clone(), tys.ty(st, d.node, *t)?)))
                 .collect::<R<Vec<_>>>()?;
+            // an associated type with its own logical parameters: its value
+            // over them, by the names its definition binds (`gen.assoc`)
+            let mut assoc_binders = Vec::new();
+            for a in &i.assoc_values {
+                let over = Types {
+                    locals: Some(&a.locals),
+                    ..tys
+                };
+                assoc_tys.push((a.name.clone(), over.ty(st, d.node, a.value)?));
+                assoc_binders.push((
+                    a.name.clone(),
+                    a.indices
+                        .iter()
+                        .map(|l| a.locals[l.0 as usize].name.clone())
+                        .collect(),
+                ));
+            }
             if let Some(iface) = env.interfaces.get(path) {
                 for (n, m) in iface.assocs.iter().zip(models) {
                     if !assoc_tys.iter().any(|(a, _)| a == n) {
@@ -1482,7 +1546,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     .map(|t| tys.ty(st, d.node, *t))
                     .collect::<R<Vec<_>>>()?,
                 assoc_tys,
-                assoc_binders: vec![],
+                assoc_binders,
                 members: i
                     .members
                     .iter()
@@ -1583,7 +1647,11 @@ fn build_interface(
         for (k, (w, (j, js, field))) in tr.wheres.iter().zip(bounds).enumerate() {
             // the `where` bounds before it, which its types may name
             env.interfaces.insert(path.clone(), iface.clone());
-            let tys = Types { env: &*env, d };
+            let tys = Types {
+                env: &*env,
+                d,
+                locals: None,
+            };
             let at = tys.image(d.node, w.ty).ok()?;
             let args = w
                 .bound
@@ -1620,7 +1688,13 @@ fn build_interface(
             let t::DeclKind::LogicFn(f) = &md.kind else {
                 continue;
             };
-            let ty = (Types { env: &*env, d: md }).member_type(f, &path).ok()?;
+            let ty = (Types {
+                env: &*env,
+                d: md,
+                locals: None,
+            })
+            .member_type(f, &path)
+            .ok()?;
             if matches!(md.ty(f.ret), t::Ty::Proof(_)) {
                 iface.laws.insert(m.clone());
             }
@@ -2622,6 +2696,9 @@ struct Element {
 struct Types<'a> {
     env: &'a Env,
     d: &'a t::TypedDecl,
+    /// The locals index terms read in place of the declaration's: an
+    /// associated type's value reads its own indices (`t::AssocValue`).
+    locals: Option<&'a [t::LocalDecl]>,
 }
 
 impl Types<'_> {
@@ -2735,6 +2812,14 @@ impl Types<'_> {
         let t::ExprKind::Local(l) = self.d.term(id).kind else {
             return unsupported(node, "an index term that is not a parameter");
         };
+        if let Some(locals) = self.locals {
+            return match locals.get(l.0 as usize) {
+                Some(local) => Ok(c::TmTree::Var {
+                    x: local.name.clone(),
+                }),
+                None => unsupported(node, "an index term outside a parameter's scope"),
+            };
+        }
         let name = match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => local_name(f, l.0 as usize),
             t::DeclKind::Struct(s) => s.locals[l.0 as usize].name.clone(),
