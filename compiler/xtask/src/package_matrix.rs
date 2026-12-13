@@ -31,22 +31,31 @@ fn matches_error(d: &Value, expected: &Value, root: &Path) -> bool {
             .is_some_and(|s| d["message"].as_str().is_some_and(|m| m.contains(s)))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Input {
+    Manifest,
+    Executable,
+    Loose,
+}
+
 fn check(
     compiler: &Path,
     root: &Path,
     case: &Value,
-    executable: bool,
+    input: Input,
     chapter13: bool,
 ) -> Result<Value> {
     let entry = case["entry"].as_str().ok_or("missing entry")?;
     let dir = materialize(root, entry, &serde_json::from_value(case["files"].clone())?)?;
     let mut cmd = Command::new(compiler);
-    cmd.current_dir(dir)
+    cmd.current_dir(&dir)
         .env("PROVERB_CACHE_DIR", root.join(".cache"))
-        .args(["check", "--offline", "--json", "--threads", "1"]);
-    if executable {
-        cmd.arg("--executable");
-    }
+        .args(["check", "--json", "--threads", "1"]);
+    match input {
+        Input::Loose => cmd.arg("--loose").arg(&dir),
+        Input::Manifest => cmd.arg("--offline"),
+        Input::Executable => cmd.args(["--offline", "--executable"]),
+    };
     if chapter13 {
         cmd.arg("--chapter13");
     }
@@ -81,7 +90,13 @@ fn check(
     }
 }
 
-pub fn run(root: &Path, compiler: &str, topic: Option<&str>) -> Result<bool> {
+pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
+    let loose = args.first().is_some_and(|a| a == "--loose");
+    let topic = match &args[usize::from(loose)..] {
+        [] => None,
+        [prefix] if !prefix.starts_with('-') => Some(prefix.as_str()),
+        _ => return Err("expected [--loose] [prefix]".into()),
+    };
     let compiler = fs::canonicalize(compiler)?;
     let fixtures = root.join("litmus-packages");
     let mut counts = BTreeMap::new();
@@ -114,15 +129,28 @@ pub fn run(root: &Path, compiler: &str, topic: Option<&str>) -> Result<bool> {
             *counts.entry("external URL").or_insert(0) += 1;
             continue;
         }
+        // These older fixtures put a single source beside the manifest.
+        // Probe its language rules separately, without claiming the package
+        // has a discoverable target or changing either file.
+        let input = if loose {
+            if files.len() != 2 || !files.contains_key(&format!("{entry}/main.prvb")) {
+                *counts.entry("not a standalone main.prvb").or_insert(0) += 1;
+                continue;
+            }
+            Input::Loose
+        } else if name.starts_with("fn-entry/main-") {
+            Input::Executable
+        } else {
+            Input::Manifest
+        };
         // Start both commands with the original files, even if one of them
         // creates a lockfile, generated sources or a build directory.
         let tmp =
             std::env::temp_dir().join(format!("proverb-matrix-{}-{checked}", std::process::id()));
         fs::create_dir(&tmp)?;
         let tmp = Scratch(tmp.canonicalize()?);
-        let executable = name.starts_with("fn-entry/main-");
         let observe = |mode, subdir| {
-            check(&compiler, &tmp.0.join(subdir), &case, executable, mode)
+            check(&compiler, &tmp.0.join(subdir), &case, input, mode)
                 .map_err(|e| format!("{name} ({subdir}): {e}"))
         };
         let current = observe(true, "chapter13")?;
@@ -133,7 +161,7 @@ pub fn run(root: &Path, compiler: &str, topic: Option<&str>) -> Result<bool> {
         }
         println!(
             "{}",
-            json!({"case": name, "expect_accept": accept, "executable": executable,
+            json!({"case": name, "expect_accept": accept, "executable": input == Input::Executable, "loose": loose,
             "chapter13": current, "legacy": legacy})
         );
     }
