@@ -613,6 +613,17 @@ pub enum Stmt {
         proof: Tm,
         rest: Box<Stmt>,
     },
+    /// `select o as V(x..) using t as h; s`, by value: `t` fixes that the
+    /// union `o` is `V`, `o` is moved whole, its runtime payload is the new
+    /// locals `x..`, and `h` names the payload as in a `case` arm.
+    SelectVal {
+        o: Operand,
+        v: String,
+        proof: Tm,
+        h: String,
+        binds: Vec<String>,
+        rest: Box<Stmt>,
+    },
     Join {
         j: String,
         listed: Vec<(String, String)>,
@@ -1105,6 +1116,10 @@ pub struct EnumDecl {
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
     pub model: Option<String>,
+    /// A union (`types.union`): its tag is logical, so it has no `case`
+    /// (`core.check.select`) and holds no tag at run time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub union: bool,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.
@@ -1135,6 +1150,23 @@ pub struct StructDecl {
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
     pub model: Option<String>,
+    /// Its own model, from its `Model` implementation, which replaces the
+    /// structural one wherever the struct is modeled
+    /// (`types.logical.model.replace`).
+    #[serde(default)]
+    pub own: Option<OwnModel>,
+}
+
+/// A struct's own model: its model type, a term over the logical
+/// variables of the struct's type parameters (each `a`'s snapshot type
+/// `a`, model type `a::model` and model function `a::model_of`), and the
+/// definition that reads a snapshot into it, which takes those variables in
+/// the order of the parameters, then the snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnModel {
+    pub ty: Tm,
+    #[serde(rename = "fn")]
+    pub r#fn: String,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical

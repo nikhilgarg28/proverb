@@ -96,7 +96,12 @@ pub fn layouts(p: &Program) -> Result<Vec<Layout>> {
                     union_size = union_size.max(v.size);
                     l.variants.push(v.fields);
                 }
-                if union_size != 0 {
+                if p.enums[e].untagged {
+                    // A union stores no tag (`types.union`): its payloads
+                    // start at 0.
+                    l.align = union_align;
+                    l.size = align(union_size, union_align)?;
+                } else if union_size != 0 {
                     let payload = align(4, union_align)?;
                     l.align = l.align.max(union_align);
                     l.size = align(

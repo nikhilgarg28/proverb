@@ -570,7 +570,8 @@ def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplic
   let ps ← parameters w callee.file callee.generics
   let ps := ps.zipIdx.map fun (p,i) => {p with discard := if traitScope && i == 0 then false else p.discard}
   let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,p.copy,p.discard)
-  let required := callee.bounds.map fun b => {b with
+  -- every type meets `Model` (`types.logical.model`): it asks nothing
+  let required := (callee.bounds.filter fun b => w.lang.get? "model" != some b.key).map fun b => {b with
     receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}
   checkRequirements w scope declared arguments required
 

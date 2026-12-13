@@ -321,6 +321,12 @@ impl Fx<'_, '_> {
         })
     }
 
+    /// A union type (`types.union`): an enum that stores no tag.
+    fn is_union(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Named { name, .. }
+            if self.cx.enums.get(name.as_str()).is_some_and(|d| d.union))
+    }
+
     /// The layout of a dynamic struct, tuple or enum, computed on entry once.
     fn layout(&mut self, t: &Ty) -> Result<Rc<Layout>> {
         if let Some((_, l)) = self.sh().layouts.iter().find(|(u, _)| u == t) {
@@ -342,6 +348,19 @@ impl Fx<'_, '_> {
                 for p in &payloads {
                     union_size = self.max(union_size, p.size.clone());
                     union_align = self.max(union_align, p.align.clone());
+                }
+                if self.is_union(t) {
+                    // A union stores no tag (`types.union`): its payloads
+                    // start at 0.
+                    let size = self.align_up(union_size, union_align.clone());
+                    let l = Rc::new(Layout {
+                        size,
+                        align: union_align,
+                        fields: vec![],
+                        variants: payloads.into_iter().map(|p| p.fields).collect(),
+                    });
+                    self.sh().layouts.push((t.clone(), l.clone()));
+                    return Ok(l);
                 }
                 let start = self.align_up(self.cx.usize_const(4), union_align.clone());
                 let align = self.max(self.cx.usize_const(4), union_align);
@@ -551,18 +570,21 @@ impl Fx<'_, '_> {
                     .iter()
                     .position(|(n, _)| n == v)
                     .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
-                let tag = self.offset(
-                    l,
-                    self.cx.usize_const(0),
-                    RTy::Int {
-                        bits: 32,
-                        signed: false,
-                    },
-                );
-                self.emit(Stmt::Assign(
-                    Place::local(tag).deref(),
-                    Value::Use(Operand::U32(vi as u32)),
-                ));
+                // a union stores no tag (`types.union`)
+                if !self.is_union(t) {
+                    let tag = self.offset(
+                        l,
+                        self.cx.usize_const(0),
+                        RTy::Int {
+                            bits: 32,
+                            signed: false,
+                        },
+                    );
+                    self.emit(Stmt::Assign(
+                        Place::local(tag).deref(),
+                        Value::Use(Operand::U32(vi as u32)),
+                    ));
+                }
                 let layout = self.layout(t)?;
                 for (j, (ft, o)) in variants[vi].1.iter().zip(fields).enumerate() {
                     if let Some(at) = layout.variants[vi][j].clone() {
@@ -2342,4 +2364,179 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         result,
         Some(body),
     ))
+}
+
+/// The call targets of a body, in order.
+fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
+    use c::Stmt as S;
+    match st {
+        S::Assign {
+            r: c::RVal::Call { f, .. },
+            rest,
+            ..
+        }
+        | S::HoldCall { f, rest, .. }
+        | S::Enter { f, rest, .. } => {
+            out.push(f);
+            body_targets(rest, out);
+        }
+        S::Var { rest, .. }
+        | S::Assign { rest, .. }
+        | S::LetE { rest, .. }
+        | S::Take { rest, .. }
+        | S::Put { rest, .. }
+        | S::Unpack { rest, .. }
+        | S::Destruct { rest, .. }
+        | S::Pack { rest, .. }
+        | S::Select { rest, .. }
+        | S::SelectVal { rest, .. }
+        | S::EndE { rest, .. }
+        | S::Clear { rest, .. }
+        | S::Hold { rest, .. }
+        | S::Release { rest, .. }
+        | S::OpenAny { body: rest, .. }
+        | S::AnyHold { rest, .. } => body_targets(rest, out),
+        S::Case { arms, .. } => {
+            for (_, (_, b)) in arms {
+                body_targets(b, out);
+            }
+        }
+        S::CasePlace { arms, .. } => {
+            for (_, b) in arms {
+                body_targets(b, out);
+            }
+        }
+        S::Join { body, rest, .. } | S::Loop { body, rest, .. } => {
+            body_targets(body, out);
+            body_targets(rest, out);
+        }
+        S::Jump { .. }
+        | S::Continue { .. }
+        | S::Break { .. }
+        | S::Ret { .. }
+        | S::RetPlaces { .. }
+        | S::Abort { .. }
+        | S::Absurd { .. } => {}
+    }
+}
+
+/// What a call target calls, for [`needs_specializing`].
+struct Called<'p> {
+    /// The function; none for a member called through its receiver's table.
+    g: Option<String>,
+    types: Vec<Ty>,
+    /// The type parameters whose bounds the call needs met.
+    params: &'p [c::TyParam],
+    /// The substitution those bounds are read under.
+    subst: Subst,
+}
+
+fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
+    let types: Vec<Ty> = f.types.iter().map(|t| cx.close(t, &vec![])).collect();
+    match &f.callee {
+        Callee::Fn { g } => {
+            let sig = cx.fns.get(g.as_str())?;
+            let subst = bind(&sig.type_params, &types).ok()?;
+            Some(Called {
+                g: Some(g.clone()),
+                types,
+                params: &sig.type_params,
+                subst,
+            })
+        }
+        Callee::Member {
+            r#trait, args, m, ..
+        } => {
+            let args: Vec<Ty> = args.iter().map(|t| cx.close(t, &vec![])).collect();
+            if let Some(Ty::Param { .. }) = args.first() {
+                // through the receiver's table: the member's own type
+                // parameters
+                let members = runtime_members(cx, r#trait).ok()?;
+                let (_, msig) = members.into_iter().find(|(n, _)| n == m)?;
+                let own = bind(&msig.type_params, &types).ok()?;
+                let mut subst = trait_subst(cx, r#trait, &args).ok()?;
+                subst.extend(own);
+                Some(Called {
+                    g: None,
+                    types,
+                    params: &msig.type_params,
+                    subst,
+                })
+            } else {
+                let (g, types) = member_fn(cx, r#trait, &args, m, types).ok()?;
+                let sig = cx.fns.get(g.as_str())?;
+                let subst = bind(&sig.type_params, &types).ok()?;
+                Some(Called {
+                    g: Some(g),
+                    types,
+                    params: &sig.type_params,
+                    subst,
+                })
+            }
+        }
+    }
+}
+
+/// Whether the call `f`, in the body of a generic function whose type
+/// parameters are not known, needs what that function's shared body cannot
+/// give it: the member table of a bound at a type that is not a type
+/// parameter but mentions one (a shared body has static tables for concrete
+/// types and its caller's for its type parameters), or the shared body of a
+/// function in `forced`, at type arguments that mention a type parameter.
+fn needs_specializing(cx: &Cx<'_>, forced: &HashSet<String>, f: &c::Target) -> bool {
+    let Some(Called {
+        g,
+        types: ts,
+        params,
+        subst: s,
+    }) = called(cx, f)
+    else {
+        return false;
+    };
+    let dynamic = ts.iter().any(mentions_param);
+    if dynamic && g.as_ref().is_some_and(|g| forced.contains(g)) {
+        return true;
+    }
+    (dynamic || g.is_none())
+        && params.iter().zip(&ts).any(|(p, u)| {
+            !matches!(u, Ty::Param { .. })
+                && bound_refs(cx, p).iter().any(|b| {
+                    mentions_param(u) || bound_at(cx, b, &s).args.iter().any(mentions_param)
+                })
+        })
+}
+
+/// The generic functions compiled once per argument whatever the policy:
+/// those with a call that [`needs_specializing`], to a fixed point, since a
+/// call at type arguments that mention a type parameter reaches its
+/// callee's shared body.
+pub(crate) fn forced_specialize(cx: &Cx<'_>) -> HashSet<String> {
+    let generic: Vec<(&str, Vec<&c::Target>)> =
+        cx.p.bodies
+            .iter()
+            .filter(|(n, _)| {
+                cx.fns
+                    .get(n.as_str())
+                    .is_some_and(|sig| !sig.type_params.is_empty())
+            })
+            .map(|(n, b)| {
+                let mut out = vec![];
+                body_targets(b, &mut out);
+                (n.as_str(), out)
+            })
+            .collect();
+    let mut forced = HashSet::new();
+    loop {
+        let more: Vec<String> = generic
+            .iter()
+            .filter(|(n, ts)| {
+                !forced.contains(*n) && ts.iter().any(|f| needs_specializing(cx, &forced, f))
+            })
+            .map(|(n, _)| (*n).to_string())
+            .collect();
+        if more.is_empty() {
+            return forced;
+        }
+        forced.extend(more);
+    }
 }

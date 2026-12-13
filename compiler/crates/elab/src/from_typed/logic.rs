@@ -528,7 +528,8 @@ impl Types<'_> {
             }
             t::Ty::Adt { path, .. }
                 if self.adt(self.d.path_of(*path)).is_some()
-                    || self.env.bound.contains_key(self.d.path_of(*path)) =>
+                    || self.env.bound.contains_key(self.d.path_of(*path))
+                    || self.env.own_models.contains_key(self.d.path_of(*path)) =>
             {
                 Sort::Other(ty)
             }
@@ -606,6 +607,13 @@ impl Types<'_> {
                 Some(_) => self.bound_assoc(node, self.d.path_of(*r#trait), args, name),
                 None => unsupported(node, "an associated type of a concrete type in logic"),
             },
+            // a struct with its own model is seen as that model
+            // (`types.logical.model.replace`)
+            t::Ty::Adt { path, args, .. }
+                if self.env.own_models.contains_key(self.d.path_of(*path)) =>
+            {
+                self.own_model_type(node, self.d.path_of(*path), args)
+            }
             t::Ty::Adt { indices, .. } if !indices.is_empty() => {
                 unsupported(node, "a logical type with indices")
             }
@@ -2804,14 +2812,22 @@ impl Types<'_> {
                 args,
                 indices,
             } => {
-                if !indices.is_empty() {
-                    return unsupported(node, "the snapshot type of an indexed type");
-                }
-                let args = args
+                let _ = indices;
+                let shapes = args
                     .iter()
                     .map(|a| self.snapshot_shape(node, *a, active))
                     .collect::<R<Vec<_>>>()?;
-                self.named_shape(node, &self.path(*path), &args, active)
+                // each argument's model type, or its snapshot type where it
+                // has none, for a field of a parameter's model type
+                let models: Vec<Option<c::TmTree>> = args
+                    .iter()
+                    .map(|a| {
+                        self.model_type(node, *a)
+                            .or_else(|_| self.snapshot_type(node, *a))
+                            .ok()
+                    })
+                    .collect();
+                self.named_shape_at(node, &self.path(*path), &shapes, &models, active)
             }
             _ => Ok(c::ShapeTree::Scalar {
                 r#type: Box::new(self.snapshot_type(node, ty)?),
@@ -2826,6 +2842,21 @@ impl Types<'_> {
         node: t::NodeId,
         name: &str,
         args: &[c::ShapeTree],
+        active: &mut Vec<String>,
+    ) -> R<c::ShapeTree> {
+        self.named_shape_at(node, name, args, &[], active)
+    }
+
+    /// [`Self::named_shape`] with the type arguments' model types, which a
+    /// logical field of a type parameter's model type (`ModelOf<a>`) has
+    /// (`Kernel.shapeOfTy`). A field's type that mentions an index is not
+    /// shaped here.
+    fn named_shape_at(
+        &self,
+        node: t::NodeId,
+        name: &str,
+        args: &[c::ShapeTree],
+        models: &[Option<c::TmTree>],
         active: &mut Vec<String>,
     ) -> R<c::ShapeTree> {
         if active.iter().any(|a| a == name) {
@@ -2853,19 +2884,56 @@ impl Types<'_> {
                 variants,
             })
         } else if let Some(d) = structs.iter().find(|d| d.name == name) {
-            if !d.indices.is_empty() {
-                return unsupported(node, "the snapshot type of an indexed type");
-            }
             let sub: Vec<(&str, &c::ShapeTree)> = d
                 .type_params
                 .iter()
                 .map(|q| q.name.as_str())
                 .zip(args)
                 .collect();
+            // a logical field's type, each type parameter replaced by the
+            // argument's snapshot type and its model variable by the
+            // argument's model type
+            let mut terms: Vec<(String, c::TmTree)> = sub
+                .iter()
+                .map(|(q, a)| (q.to_string(), shape_type((*a).clone())))
+                .collect();
+            terms.extend(
+                d.type_params
+                    .iter()
+                    .zip(models)
+                    .filter_map(|(q, m)| Some((k::model_name(&q.name), m.clone()?))),
+            );
+            let logical = self.env.logical_fields.get(name);
             let fields = d
                 .fields
                 .iter()
-                .map(|(f, u)| Ok((f.clone(), self.core_shape(node, u, &sub, active)?)))
+                .map(|(f, u)| {
+                    let written = logical.and_then(|fs| fs.iter().find(|(g, _)| g == f));
+                    if let Some((_, ty)) = written {
+                        let open = |x: &str| {
+                            d.indices.iter().any(|i| i == x)
+                                || d.type_params.iter().enumerate().any(|(j, q)| {
+                                    k::model_name(&q.name) == x
+                                        && models.get(j).is_none_or(Option::is_none)
+                                })
+                        };
+                        if ty.any_var(&open) {
+                            return unsupported(node, "the snapshot type of an indexed type");
+                        }
+                        return Ok((
+                            f.clone(),
+                            c::ShapeTree::Scalar {
+                                r#type: Box::new(ty.subst(&terms)),
+                            },
+                        ));
+                    }
+                    if !d.indices.is_empty()
+                        && matches!(u, c::Ty::Named { indices, .. } if !indices.is_empty())
+                    {
+                        return unsupported(node, "the snapshot type of an indexed type");
+                    }
+                    Ok((f.clone(), self.core_shape(node, u, &sub, active)?))
+                })
                 .collect::<R<Vec<_>>>()?;
             Ok(c::ShapeTree::Record {
                 name: name.to_string(),
@@ -2992,6 +3060,20 @@ impl Types<'_> {
                 t: Box::new(at),
                 r: Box::new(self.model_type(node, ty)?),
             },
+            // a struct's own model: its definition at the type arguments'
+            // snapshot types, model types and model functions, then the
+            // snapshot (`Kernel.modelFn`)
+            t::Ty::Adt { path, args, .. }
+                if self.env.own_models.contains_key(self.d.path_of(*path)) =>
+            {
+                let own = &self.env.own_models[self.d.path_of(*path)];
+                let mut xs = vec![];
+                for a in args {
+                    xs.extend(self.type_arg_terms(node, *a)?);
+                }
+                xs.push(at);
+                t_::apps(t_::c(&own.r#fn, &[]), xs)
+            }
             t::Ty::Adt { path, .. } if self.env.models.contains_key(self.d.path_of(*path)) => {
                 c::TmTree::Model {
                     t: Box::new(at),
@@ -3684,6 +3766,22 @@ impl Types<'_> {
         node: t::NodeId,
         params: &[t::TyParam],
     ) -> R<Vec<(String, c::TmTree)>> {
+        // a struct's own model function: each parameter's snapshot type,
+        // model type and model function (`types.logical.model.replace`)
+        if self.env.own_model_fns.contains(self.d.path_of(self.d.path)) {
+            if params.iter().any(|q| !q.bounds.is_empty()) {
+                return unsupported(node, "a `Model` implementation with bounds");
+            }
+            let var = |x: String| c::TmTree::Var { x };
+            let mut out = vec![];
+            for q in params {
+                let m = k::model_name(&q.name);
+                out.push((q.name.clone(), c::TmTree::Sort { u: 1 }));
+                out.push((m.clone(), c::TmTree::Sort { u: 1 }));
+                out.push((k::model_fn_name(&q.name), pi(var(q.name.clone()), var(m))));
+            }
+            return Ok(out);
+        }
         let mut out: Vec<(String, c::TmTree)> = params
             .iter()
             .map(|q| (q.name.clone(), c::TmTree::Sort { u: 1 }))
@@ -4249,9 +4347,14 @@ impl Types<'_> {
         // over those before it (`logic.fn`).
         let mut domains = vec![];
         let mut locals: Vec<t::LocalId> = vec![];
+        // a struct's own model function reads the snapshot alone: its
+        // implementation's indices, which the snapshot does not depend on,
+        // are not its parameters (`types.logical.model.replace`)
+        let own = self.env.own_model_fns.contains(self.d.path_of(self.d.path));
         for x in f
             .generic
             .iter()
+            .filter(|_| !own)
             .map(|(x, _)| *x)
             .chain(f.params.iter().map(|q| q.local))
         {
@@ -4885,6 +4988,54 @@ impl Types<'_> {
             _ if self.perm_ty(ty) => Ok(t_::unit_ty()),
             _ => self.logical_type(node, ty),
         }
+    }
+
+    /// The own model type of the struct `path` at `args`: its model type
+    /// with each type parameter's snapshot and model variables replaced
+    /// by the argument's (`Kernel.modelOfTy`).
+    fn own_model_type(&self, node: t::NodeId, path: &str, args: &[t::TyId]) -> R<c::TmTree> {
+        let own = &self.env.own_models[path];
+        let Some(d) = self.env.adts.0.iter().find(|d| d.name == path) else {
+            return unsupported(node, "a struct's own model before its declaration");
+        };
+        let mut sigma = vec![];
+        for (q, a) in d.type_params.iter().zip(args) {
+            let [snapshot, model, _] = self.type_arg_terms(node, *a)?;
+            sigma.push((q.name.clone(), snapshot));
+            sigma.push((k::model_name(&q.name), model));
+        }
+        Ok(own.ty.subst(&sigma))
+    }
+
+    /// A type argument's snapshot type, model type and model function, as
+    /// Core instantiates a type parameter's three variables
+    /// (`Kernel.typeVarTerms`). A logic fn's own type parameter stands
+    /// for its model: it is all three, its function the identity.
+    fn type_arg_terms(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 3]> {
+        let var = |x: String| c::TmTree::Var { x };
+        if let t::Ty::Param(n) = self.d.ty(a) {
+            if self.logic_generic(n) {
+                let id = c::TmTree::Lam {
+                    domain: Box::new(var(n.clone())),
+                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                };
+                return Ok([var(n.clone()), var(n.clone()), id]);
+            }
+            return Ok([
+                var(n.clone()),
+                var(k::model_name(n)),
+                var(k::model_fn_name(n)),
+            ]);
+        }
+        let snapshot = self.snapshot_type(node, a)?;
+        let model = self
+            .model_type(node, a)
+            .unwrap_or_else(|_| snapshot.clone());
+        let f = c::TmTree::Lam {
+            domain: Box::new(snapshot.clone()),
+            body: Box::new(self.model_of(node, a, c::TmTree::Bound { i: 0 })?),
+        };
+        Ok([snapshot, model, f])
     }
 
     /// A logical struct or enum as an inductive type of the kernel

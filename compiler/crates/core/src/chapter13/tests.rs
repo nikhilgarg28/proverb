@@ -72,7 +72,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         count += 1;
     }
 
-    assert_eq!(count, 738);
+    assert_eq!(count, 776);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -208,7 +208,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
         }
     }
 
-    assert_eq!(paths.len(), 738);
+    assert_eq!(paths.len(), 776);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",
@@ -259,7 +259,7 @@ fn an_exact_result_snapshot_checks() {
                 op,
                 mode: OpMode::Proved,
             };
-            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &["pf"]).expect("a value");
+            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &["pf"]).expect("a value");
             assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "width {w}");
         }
     }
@@ -291,14 +291,14 @@ fn a_wrapping_result_snapshot_checks() {
             op: ArithOp::Shr,
             mode: OpMode::Wrapping,
         };
-        let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+        let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
         assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "Shr width {w}");
         for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Shl] {
             let i = Intrinsic::Arith {
                 op,
                 mode: OpMode::Wrapping,
             };
-            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
             assert_eq!(k.check(&mut st, &l, &v, &snap), Ok(()), "{op:?} width {w}");
             let i = Intrinsic::Arith {
                 op,
@@ -307,7 +307,7 @@ fn a_wrapping_result_snapshot_checks() {
             let pair = Ty::Tuple {
                 elems: vec![t.clone(), Ty::Bool],
             };
-            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &[]).expect("a value");
+            let v = prim_value(&mut st, i, &[("x", &t), ("y", &t)], &t, &[]).expect("a value");
             let pair = k.snap(&mut st, &pair);
             assert_eq!(
                 k.check(&mut st, &l, &v, &pair),

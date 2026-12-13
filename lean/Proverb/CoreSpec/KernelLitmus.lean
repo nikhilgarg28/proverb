@@ -730,6 +730,61 @@ def pickTuple (w : KTm) (expect : String) (name : String) : TraitCase :=
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
     impls := [flagImpl, { pickImpl tup with witness := w }] }
 
+/-- `Wrap<T>`'s own model, `T::model`, read by `wrap_model`, a definition
+over `T`'s three logical variables and a snapshot that reads its field `v`
+by `T::model_of` (`types.logical.model.replace`). -/
+def wrapModelDef : ProofKernel.Definition :=
+  let L := typeVarContext "T"
+  let (names, types) := telescope [] L
+  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.var "T"))])
+  let value := lower [] L names [] (.lam (.shapeTy shape) (.app (.var (modelFnName "T")) (.field (.bound 0) "v")))
+  let type := lower [] L names [] (.pi (.shapeTy shape) (.var (modelName "T")))
+  match value, type with
+  | .ok v, .ok t => { name := "wrap_model", type := closePi types t, value := closeLam types v }
+  | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
+
+/-- `wrap_model` written with bound variables only, as elaboration writes a
+definition: the snapshot's field type names `T` by the index it has at the
+snapshot binder, one binder outside the body that reads the field. -/
+def wrapModelBoundDef : ProofKernel.Definition :=
+  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.bound 2))])
+  let telescope (body : KTm) (last : KTm → KTm → KTm) :=
+    KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1)) (last (.shapeTy shape) body)))
+  let value := lower [] [] [] [] (telescope (.app (.bound 1) (.field (.bound 0) "v")) .lam)
+  let type := lower [] [] [] []
+    (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.shapeTy shape) (.bound 2)))))
+  match value, type with
+  | .ok v, .ok t => { name := "wrap_model", type := t, value := v }
+  | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
+
+def ownWrap : StructDecl :=
+  { wrapDecl with own := some { ty := .var (modelName "T"), fn := "wrap_model" } }
+
+/-- `Pick` at a `Wrap<u8>` argument whose interface is its model: with its
+own model, the model of `u8`. -/
+def pickOwn (w : KTm) (expect : String) (name : String) (decl : StructDecl := ownWrap)
+    (defn : ProofKernel.Definition := wrapModelDef) : TraitCase :=
+  let arg := wrapOf u8
+  { pickCase name [] pair arg "p" expect (sig := concreteSig) with
+    traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
+    impls := [flagImpl, { pickImpl arg with witness := w }],
+    structs := [decl], definitions := [defn] }
+
+/-- `struct Cap<T> { captured: ModelOf<T> }`: a logical field of its type
+parameter's model type (`types.logical.model`). -/
+def capDecl : StructDecl :=
+  { name := "Cap", typeParams := [{ name := "T" }],
+    fields := [("captured", .logical (.ty (.var (modelName "T"))))], plain := true }
+
+/-- `fn main(c: Cap<u8>) -> (bool; pf: @(c.captured === c.captured : A))`
+proved by reflexivity at `A`: the field is the model of `u8`, a `Nat`,
+not its snapshot type. -/
+def capCase (A : KTm) (expect : String) (name : String) : TraitCase :=
+  let cap := KTm.field (v "c") "captured"
+  { name, structs := [capDecl], expect, body := .ret (.const (.bool true)) [.term (refl A cap)],
+    sig := { params := [("c", .val, .named "Cap" [u8] [])], ret := .owned .bool
+             gives := [("pf", .ty (eq A cap cap))] } }
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
@@ -822,6 +877,18 @@ def heldCases : List TraitCase :=
         body := throughOf (.term (c "PUnit.unit" [1])), expect := "core.check.call" } ]
 
 def traitCases : List TraitCase := [
+  capCase (c "Nat") "ok" "a field of a type parameter's model type is the type argument's model",
+  capCase (intTy 8 false) "core.check.join"
+    "a field of a type parameter's model type is not the type argument's snapshot",
+  pickOwn (.nat 0) "ok"
+    "an implementation's witness at a struct with its own model is a value of that model",
+  pickOwn (.nat 0) "ok" (defn := wrapModelBoundDef)
+    "a struct's own model read by a definition whose binders are indices",
+  pickOwn (.nat 0) "core.check.trait" (decl := wrapDecl)
+    "an implementation's witness at a struct without its own model is not its argument's model",
+  pickOwn (c "Bool.true") "core.check.trait"
+    (decl := { wrapDecl with own := some { ty := boolTy, fn := "wrap_model" } })
+    "a struct's own model read by a definition of another type",
   pickTuple (tupleModel (.nat 0)) "ok"
     "an implementation's witness at a tuple argument is a tuple of its components' models",
   pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"
@@ -1156,6 +1223,42 @@ def primCases : List TraitCase :=
           (.ret (.copy (loc "s")) [])))),
       expect }
   -- The same for an overflowing operation, whose flag is `over`.
+  -- `fn main(; h: P) -> R { r := op(a, ..; h); s := is(copy r; Eq.refl v);
+  -- return copy s }`: a primitive on constants, proved by `h` where it owes
+  -- `owed` (stated over its operands and, for `main`, over the constants),
+  -- computes `v` (`core.check.prim`).
+  let valued (name : String) (i : Intrinsic) (args : List (Int × Ty)) (r : Ty)
+      (owed : Option (KTm × KTm)) (value : Int) (expect : String) : TraitCase :=
+    let (rw, rs) : Nat × Bool := match r with
+      | .int w s _ => (w, s)
+      | _ => (8, true)
+    let (A, lit) : KTm × KTm :=
+      if rs then (c "Int", intLit value) else (c "Nat", .nat value.toNat)
+    let isSig : Sig :=
+      { params := [("a0", .val, r)], ret := .owned r,
+        needs := [{ name := "pf", ty := .ty (eq A (intModel rw rs "a0") lit) }] }
+    let const (a : Int) (t : Ty) : Const := match t with
+      | .int w s z => .int a w s z
+      | _ => .int a 8 true false
+    { name, fns := [("pair_get", pairGetSig),
+        ("op", primSig i (args.map (·.2)) r (match owed with | some (p, _) => proofOf p | none => [])),
+        ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned r,
+               needs := match owed with | some (_, q) => [{ name := "h", ty := .ty q }] | none => [] },
+      body := .var "r" r (.assign (loc "r")
+        (.call { callee := .fn "op" } (args.map fun (a, t) => .val (.const (const a t)))
+          (match owed with | some _ => [.term (v "h")] | none => []) [] [])
+        (.var "s" r (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))] [.term (refl A lit)] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
+  let divOwed (a b : Int) : KTm × KTm :=
+    let owes (x y : KTm) := andProp (notProp (eq (c "Int") y (intLit 0)))
+      (notProp (andProp (eq (c "Int") x i8Min) (eq (c "Int") y (intLit (-1)))))
+    (owes (intModel 8 true "a0") (intModel 8 true "a1"), owes (intLit a) (intLit b))
+  let negOwed (a : Int) : KTm × KTm :=
+    (notProp (eq (c "Int") (intModel 8 true "a0") i8Min), notProp (eq (c "Int") (intLit a) i8Min))
   let signedOver (name : String) (op : ArithOp) (a b value : Int) (over : Bool) (expect : String) :
       TraitCase :=
     let flag := c (if over then "Bool.true" else "Bool.false")
@@ -1301,6 +1404,42 @@ def primCases : List TraitCase :=
           (.ret (.copy (loc "s")) [])))),
       expect }
   [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
+    valued "a proved signed division truncates toward zero" (.arith .div .proved) [(-7, i8), (3, i8)] i8
+      (divOwed (-7) 3) (-2) "ok",
+    valued "a proved signed division does not round down" (.arith .div .proved) [(-7, i8), (3, i8)] i8
+      (divOwed (-7) 3) (-3) "core.check.call",
+    valued "a proved signed division by a negative divisor" (.arith .div .proved) [(-7, i8), (-3, i8)] i8
+      (divOwed (-7) (-3)) 2 "ok",
+    valued "a proved signed division of the minimum by one" (.arith .div .proved) [(-128, i8), (1, i8)] i8
+      (divOwed (-128) 1) (-128) "ok",
+    valued "a proved signed remainder takes the dividend's sign" (.arith .rem .proved) [(7, i8), (-3, i8)] i8
+      (divOwed 7 (-3)) 1 "ok",
+    valued "a proved signed remainder of a negative dividend" (.arith .rem .proved) [(-7, i8), (3, i8)] i8
+      (divOwed (-7) 3) (-1) "ok",
+    valued "a proved signed remainder is not the floor's" (.arith .rem .proved) [(-7, i8), (3, i8)] i8
+      (divOwed (-7) 3) 2 "core.check.call",
+    valued "a proved negation of a negative value" (.neg .proved) [(-5, i8)] i8 (negOwed (-5)) 5 "ok",
+    valued "a proved negation of the maximum" (.neg .proved) [(127, i8)] i8 (negOwed 127) (-127) "ok",
+    valued "a proved negation is not the operand" (.neg .proved) [(5, i8)] i8 (negOwed 5) 5 "core.check.call",
+    valued "a widening conversion from u8 to i16 keeps the value" (.convert .wrapping) [(200, u8)]
+      (.int 16 true false) none 200 "ok",
+    valued "a widening conversion from i8 to i16 keeps a negative value" (.convert .wrapping) [(-100, i8)]
+      (.int 16 true false) none (-100) "ok",
+    valued "a widening conversion from u8 to u16 keeps the value" (.convert .wrapping) [(200, u8)]
+      (.int 16 false false) none 200 "ok",
+    valued "a widening conversion is not another value" (.convert .wrapping) [(200, u8)]
+      (.int 16 false false) none 201 "core.check.call",
+    valued "a wrapping narrowing conversion's value is not known" (.convert .wrapping) [(200, .int 16 false false)]
+      u8 none 200 "core.check.call",
+    valued "a proved narrowing conversion from u16 to u8 keeps the value" (.convert .proved)
+      [(200, .int 16 false false)] u8
+      (some (natLt (intModel 16 false "a0") (.nat 256), natLt (.nat 200) (.nat 256))) 200 "ok",
+    valued "a proved conversion from u16 to i8 keeps the value" (.convert .proved)
+      [(100, .int 16 false false)] i8
+      (some (natLt (intModel 16 false "a0") (.nat 128), natLt (.nat 100) (.nat 128))) 100 "ok",
+    valued "a proved narrowing conversion from i16 to i8 keeps a negative value" (.convert .proved)
+      [(-100, .int 16 true false)] i8
+      (some (signedFits 8 (intModel 16 true "a0"), signedFits 8 (intLit (-100)))) (-100) "ok",
     character "a char before another compares less" .lt 97 98 true "ok",
     character "a char is not less than itself" .lt 97 97 true "core.check.call",
     character "equal chars compare equal" .eq 120 120 true "ok",
@@ -1671,6 +1810,8 @@ def copyCases : List TraitCase :=
     case_ "a struct declared Copy at a type parameter not bounded Copy" (twoOf T) [{ name := "T" }]
       "core.check.copy" [two true],
     case_ "a struct not declared Copy" (twoOf u8) [] "core.check.copy" [two false],
+    case_ "a struct declared Copy with a logical field" (.named "Noted" [] []) [] "ok"
+      [{ name := "Noted", fields := [("a", u8), ("n", .logical (.ty (c "Nat")))], plain := true, copy := true }],
     case_ "a struct declared Copy and with cleanup" (twoOf u8) [] "core.check.copy" [two true (plain := false)],
     case_ "a struct declared Copy and !Discard" (twoOf u8) [] "core.check.copy" [two true (linear := true)],
     case_ "a type parameter bounded Copy and ?Discard" T [{ name := "T", copy := true, maybeLinear := true }]
@@ -2300,6 +2441,62 @@ def replaceCases : List TraitCase :=
    { name := "a variant fact about an element is used before a write at another index term"
      enums := [plainOpt], sig := twoIndexSig, body := caseThenReplace true, expect := "ok" }]
 
+/-! ## Unions (`types.union`, `core.check.select`) -/
+
+/-- `union Slot<T> { Empty, Full(T) }`, at `t`. -/
+def slotDecl (plain : Bool) : EnumDecl :=
+  { name := "Slot", typeParams := [{ name := "T" }], variants := [("Empty", []), ("Full", [.param "T"])],
+    plain, union := true }
+def slot (t : Ty) : Ty := .named "Slot" [t] []
+
+/-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
+`cases` into `Bool` is `true` (`isVariant`). -/
+def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
+  let shape : Shape := .enum "Slot" (.ofList
+    [("Empty", positional "Slot::Empty" []), ("Full", positional "Slot::Full" [.scalar A])])
+  let arm (w : String) (fields : List KTm) : KTm :=
+    fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
+  .ty (eq (c "Bool") (.cases shape s (c "Bool") (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
+    (c "Bool.true"))
+
+def unionCases : List TraitCase :=
+  let readSig (want : String) : Sig :=
+    { params := [("s", .val, slot .bool)], needs := [{ name := "h", ty := slotIs boolTy (v "s") want }]
+      ret := .owned .bool }
+  let read : S := .var "r" .bool (.assign (loc "r")
+    (.use (.copy (.field (.payload (loc "s") "Full") "0"))) (.ret (.copy (loc "r")) []))
+  let takeSig : Sig :=
+    { typeParams := [{ name := "T" }], params := [("s", .val, slot (.param "T"))]
+      needs := [{ name := "h", ty := slotIs (.var "T") (v "s") "Full" }], ret := .owned (.param "T") }
+  let case_ (name : String) (decl : EnumDecl) (sig : Sig) (body : S) (expect : String) : TraitCase :=
+    { name, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], sig, body, expect }
+  [ case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
+      (.select (loc "s") "Full" (v "h") read) "ok",
+    case_ "a union's payload read with no variant fixed" (slotDecl true) (readSig "Full") read
+      "core.check.select",
+    case_ "a union's variant fixed by a proof of another variant" (slotDecl true) (readSig "Empty")
+      (.select (loc "s") "Full" (v "h") read) "core.check.select",
+    case_ "a case on a union" (slotDecl true) (readSig "Full")
+      (.case (.move (loc "s")) "g" [("Empty", none, retBool true), ("Full", some ["x"], retBool true)])
+      "core.check.case",
+    case_ "a union's payload moved out by a select by value" (slotDecl true) takeSig
+      (.selectVal (.move (loc "s")) "Full" (v "h") "g" ["x"] (.ret (.move (loc "x")) [])) "ok",
+    case_ "a union selected by value with a name for no payload" (slotDecl true) takeSig
+      (.selectVal (.move (loc "s")) "Full" (v "h") "g" ["x", "y"] (.ret (.move (loc "x")) []))
+      "core.check.select",
+    case_ "a union selected by value, then read" (slotDecl true) takeSig
+      (.selectVal (.move (loc "s")) "Full" (v "h") "g" ["x"]
+        (.ret (.move (.field (.payload (loc "s") "Full") "0")) [])) "core.check.case",
+    case_ "a union selected by value with a proof of another variant" (slotDecl true)
+      { takeSig with needs := [{ name := "h", ty := slotIs (.var "T") (v "s") "Empty" }] }
+      (.selectVal (.move (loc "s")) "Full" (v "h") "g" ["x"] (.ret (.move (loc "x")) []))
+      "core.check.select",
+    case_ "a union with a payload that is not plain dropped" (slotDecl true)
+      { takeSig with ret := .owned (.tuple []) }
+      (.select (loc "s") "Full" (v "h") (.var "u" (.tuple [])
+        (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
+          (.ret (.const .unit) [])))) "core.ctx.drop" ]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -2319,7 +2516,8 @@ def programs (base : Program) : List (String × Program) :=
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
-  replaceCases.map fun t => (s!"replace, {t.name}", traitProgram P t)
+  replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
+  unionCases.map fun t => (s!"unions, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

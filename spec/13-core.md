@@ -136,6 +136,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
     | select p as V using t; s                fix the variant of a union place; t proves it
+    | select o as V(x..) using t as h; s      move a union whose variant t proves; x.. take its payload
     | join J[x -> v, ..](y: A, ..) = s in s   a join point
     | jump J(t..)
     | loop L[x -> v, ..](y: A := t, ..)
@@ -338,7 +339,8 @@ only if every payload is. A type parameter is plain only when it is bounded
 `Copy`.
 
 A type is *Copy* when a value of it may be copied: a primitive, a pointer,
-a function pointer, a tuple or array of Copy types, a type parameter
+a function pointer, a proof or logical value other than a permission, which
+holds nothing, a tuple or array of Copy types, a type parameter
 bounded `Copy`, or a struct or enum declared `Copy` whose fields or
 payloads are Copy at its arguments. A Copy type has no cleanup: a program
 that declares a struct or enum `Copy` and `!Discard`, or `Copy` with a
@@ -689,6 +691,12 @@ G(p) = t        p : union        L |- t' : @(t === V(..))
 select p as V using t'   makes  p@V  usable in the rest of the statement
 ```
 
+By value, `select o as V(x..) using t as h; s` moves the union operand
+`o` whole, as an arm of a `case` by value with a binder list does: its
+runtime payload fields become the new locals `x..`, and `s` is checked as
+that arm's body, with the payload's logical names and
+`h: @(o === V(y..))`. Nothing of the union is left to drop.
+
 There is no `case` on a union: a union has no tag to branch on.
 
 r[core.check.join]
@@ -831,6 +839,17 @@ or `<<` on unsigned operands gives the snapshot of the result modulo `2^W`
 (`x - y` as `(x + 2^W) - y`), whose fit follows from the prelude's
 `Nat.mod_lt`; an overflowing one gives that snapshot paired with whether it
 differs from the mathematical result (`2^W <= x + y`, or `x < y` for `-`).
+A proved signed `/` or `%` gives the snapshot of the prelude's `Int.tdiv`
+or `Int.tmod` of its operands (truncating toward zero), and a proved `-x`
+that of `Int.neg x`: each keeps the bound the operand's snapshot meets,
+by the prelude's `Int.tdiv_fits`, `Int.tmod_fits` and `Int.neg_fits`,
+except `MIN / -1` and `-MIN`, which their proof parameters rule out. A
+conversion between integer types that cannot fail (to a type whose range
+holds every value of the source's, signed to unsigned excluded) gives the
+snapshot of the same value, `Int.ofNat x` from unsigned to signed, whose
+fit follows from the source's bound, decided against the target's; a
+proved narrowing conversion from unsigned, or from signed to signed, does
+too, its fit following from its proof parameter.
 A primitive operation's declaration has no `gives`: what it gives is this
 value. Its result's content is a fresh variable `r`, defined in `L` as that
 value (`r : Snap T := t`, [core.ctx](#contexts)): the value mentions the
@@ -955,8 +974,18 @@ function `a::model_of : a -> a::model`; logic reads a value of `a` as
 `a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
 `T`'s snapshot type, model type and `fun x => model x : M` (the identity
 where the two types agree), so that at `u32` the model of a value is its
-`Nat`. A struct or enum whose declaration names no model, or a type that
-holds one, is seen by its snapshot type. An implementation's function has
+`Nat`. A logical field of a struct may have the model type `a::model` of
+one of its type parameters (`ModelOf<a>`); at type arguments it has the
+argument's model type. A struct or enum whose declaration names no model,
+or a type that holds one, is seen by its snapshot type. A struct whose declaration gives
+its own model, from its `Model` implementation
+([types.logical.model.replace](02-types.md)), is seen instead as that
+model type, a type over its type parameters' snapshot and model types, at
+its type arguments; its model function is the model definition the
+declaration names, at its type arguments' three variables and then the
+snapshot. The program is rejected unless that definition reads a snapshot
+of the struct into the model type under its type parameters' variables.
+An implementation's function has
 its member's signature with `Self` and the trait's parameters replaced:
 its parameter and result types are the same, and each of its generic
 parameters, `needs` and `gives` entries converts to the member's under the

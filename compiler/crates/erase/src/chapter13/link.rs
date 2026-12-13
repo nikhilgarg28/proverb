@@ -55,10 +55,14 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                 e
             })
         });
-        for l in round {
+        for (i, l) in round.into_iter().enumerate() {
             let l = l?;
+            let caller = instances[next + i].name.clone();
             let mut map = vec![];
             for inst in &l.callees {
+                if inst.types.iter().any(|t| ty_depth(t) > INSTANCE_DEPTH) {
+                    return Err(unbounded(&caller));
+                }
                 let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
                     instances.push(inst.clone());
                     instances.len() - 1
@@ -527,10 +531,12 @@ impl<'a, 'p> Types<'a, 'p> {
                 }
                 let e = self.program.enums.len();
                 let id = self.reserve(t, Type::Enum(e));
+                let untagged = self.cx.enums.get(name.as_str()).is_some_and(|d| d.union);
                 self.program.enums.push(Enum {
                     name: t.to_string(),
                     linkage: crate::Linkage::Internal,
                     variants: vec![],
+                    untagged,
                 });
                 let mut variants = vec![];
                 for (v, payload) in self.cx.enum_variants(&ty)? {
@@ -691,5 +697,42 @@ pub(crate) fn mode(m: c::Mode) -> Mode {
         c::Mode::Val => Mode::Value,
         c::Mode::Shr => Mode::Shared,
         c::Mode::Mut => Mode::Mutable,
+    }
+}
+
+/// How deeply a type nests: 1 for a type with no type in it.
+fn ty_depth(t: &Ty) -> usize {
+    1 + match t {
+        Ty::Ptr { target } => ty_depth(target),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => ty_depth(elem),
+        Ty::Tuple { elems } => elems.iter().map(ty_depth).max().unwrap_or(0),
+        Ty::Named { args, .. } | Ty::Assoc { args, .. } => {
+            args.iter().map(ty_depth).max().unwrap_or(0)
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => params
+            .iter()
+            .chain(std::iter::once(&**ret))
+            .map(ty_depth)
+            .max()
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// The deepest type argument an instance may take. A generic function that
+/// calls itself at ever larger types would ask for instances without end,
+/// so compiling it once per argument stops here.
+const INSTANCE_DEPTH: usize = 64;
+
+/// The error of an instance whose function asks for instances at ever
+/// larger types.
+fn unbounded(f: &str) -> crate::Error {
+    crate::Error {
+        kind: crate::ErrorKind::Unsupported,
+        function: None,
+        message: format!(
+            "{f} is called at ever larger types, so it cannot be compiled once per type"
+        ),
+        path: vec![],
     }
 }

@@ -75,11 +75,11 @@ def toy : Logic String LTy where
   tuple _ ts := "(" ++ ", ".intercalate ts ++ ")"
   array _ ts := "[" ++ ", ".intercalate ts ++ "]"
   repeated _ t n := "[" ++ t ++ "; " ++ toString n ++ "]"
-  isVariant t v := .prop (t ++ " is " ++ v)
+  isVariant _ t v := .prop (t ++ " is " ++ v)
   variantEq _ t v _ := .prop (t ++ " is " ++ v)
   falseProp := .prop "false"
   indexModel _ i := i
-  primValue _ _ _ := none
+  primValue _ _ _ _ := none
   defined A _ := A
   inBounds i n := .prop (i ++ " < " ++ n)
   rangeIn lo hi n := .prop (lo ++ " <= " ++ hi ++ " <= " ++ n)
