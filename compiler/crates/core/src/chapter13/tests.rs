@@ -143,10 +143,25 @@ fn check_corpus(parallel: bool) {
                     fixture.name
                 );
                 let expected = match &got {
-                    Ok(fs) => whole.filled(&mut st, fs),
-                    Err(_) => whole,
+                    Ok(fs) => whole.clone().filled(&mut st, fs),
+                    Err(_) => whole.clone(),
                 };
                 assert_eq!(direct, expected, "{}", fixture.name);
+                let mut session = super::check::FillingSession::new(NewestFact, None);
+                for threads in [2, 1] {
+                    let mut live = whole.clone();
+                    let outcome = session.check_and_fill(&mut st, &mut live, threads);
+                    assert_eq!(
+                        outcome.as_ref().err(),
+                        got.as_ref().err(),
+                        "{}",
+                        fixture.name
+                    );
+                    if let Ok(reused) = outcome {
+                        assert_eq!(reused > 0, threads == 1, "{}", fixture.name);
+                    }
+                    assert_eq!(live, expected, "{}", fixture.name);
+                }
             }
             let same = match &got {
                 Ok(fs) => fixture.error.is_none() && fs == want,

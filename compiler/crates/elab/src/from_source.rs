@@ -506,6 +506,58 @@ mod tests {
     }
 
     #[test]
+    fn live_search_tracks_the_called_contract_across_source_edits() {
+        use crate::from_typed::FactSearch;
+        let st = &mut c::new_store();
+        let mut live = c::check::FillingSession::new(FactSearch, None);
+        let mut total = 0;
+        // The caller stays byte-for-byte unchanged on the bad edit.
+        for (i, (needs, arg, leaf)) in [
+            (true, true, true),
+            (true, true, false),
+            (false, true, false),
+            (true, true, false),
+            (false, false, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = format!(
+                "fn require(x: bool) needs(@(x === {needs})) {{}}
+                 fn call() {{ require({arg}); }}
+                 fn unrelated() -> bool {{ {leaf} }}"
+            );
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).unwrap();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).unwrap();
+            let mut p = p.after(c::prelude());
+            let mut control = p.clone();
+            let fresh = c::check::check_and_fill(st, &mut control, &FactSearch, None, 1);
+            assert_eq!(fresh.is_err(), i == 2);
+            if fresh.is_ok() {
+                assert_ne!(control, p, "expected an actual proof hole");
+            }
+            let result = live.check_and_fill(st, &mut p, 2);
+            assert_eq!(result.as_ref().err(), fresh.as_ref().err());
+            assert_eq!(p, control);
+            match i {
+                0 => {
+                    assert_eq!(result.unwrap(), 0);
+                    total = p.bodies.len() + p.erased_fns.len();
+                }
+                1 => assert_eq!(result.unwrap(), total - 1),
+                2 => assert_eq!(result.unwrap_err().rule, c::error::Rule::ElabHole),
+                3 => assert_eq!(result.unwrap(), total),
+                4 => assert_eq!(result.unwrap(), 0),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
     fn an_unused_proof_binder_still_requires_evidence_at_an_opening() {
         for code in [
             "fn bad(x: u32) needs(@(unfold!(pred(x)) <= x)) {}",
