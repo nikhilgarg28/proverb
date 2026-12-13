@@ -6236,16 +6236,44 @@ impl Snapshot {
             bodies,
         }
     }
-    fn matches(&self, next: &Self) -> bool {
+    fn matches(&self, st: &Store, p: &Program) -> bool {
         // Store layers only grow. Equal numeric IDs in sibling layers
         // cannot stand for one another.
-        self.lineage.len() <= next.lineage.len()
-            && self
+        let lineage = st.lineage();
+        if self.lineage.len() > lineage.len()
+            || self
                 .lineage
                 .iter()
-                .zip(&next.lineage)
-                .all(|(a, b)| a.serial == b.serial)
-            && self.environment == next.environment
+                .zip(lineage)
+                .any(|(a, b)| a.serial != b.serial)
+        {
+            return false;
+        }
+        // Compare borrowed declarations. The exhaustive pattern makes
+        // adding a Program field without deciding its role a build error.
+        macro_rules! same_environment {
+            ($($field:ident),+ $(,)?) => {{
+                let Program { bodies: _, $($field),+ } = p;
+                true $(&& $field == &self.environment.$field)+
+            }};
+        }
+        same_environment!(
+            pointer_width,
+            inductives,
+            definitions,
+            structs,
+            enums,
+            traits,
+            impls,
+            perms,
+            records,
+            fns,
+            trusted,
+            erased_fns,
+            statics,
+            bound,
+            reserved,
+        )
     }
 }
 
@@ -6380,20 +6408,39 @@ fn check_program_bodies(
     if let Some(session) = session {
         // Only complete checks without external evidence may issue receipts.
         assert!(search.is_none() && failed.is_none() && library.is_none());
-        let current = Snapshot::capture(st, p);
+        let previous = session.previous.as_mut().filter(|old| old.matches(st, p));
+        let mut changed = Vec::new();
         let mut reused = 0;
-        if let Some(old) = &session.previous
-            && old.matches(&current)
-        {
-            for job in &mut bodies {
+        if let Some(old) = &previous {
+            // function_bodies puts the separate erased declarations first.
+            // Only the ordinary body list participates in this cache.
+            for job in bodies.iter_mut().skip(p.erased_fns.len()) {
                 if old.bodies.get(job.name) == Some(job.body) {
                     job.checked = true;
                     reused += 1;
+                } else {
+                    changed.push((job.name, job.body));
                 }
             }
         }
         let fills = check_local(st, k, bodies, None, None, threads)?;
-        session.previous = Some(current);
+        // Commit only after success. A changed body can refer to a new
+        // layer, so even partial updates must advance the store lineage.
+        if let Some(old) = previous {
+            if !changed.is_empty() {
+                old.lineage = st.lineage();
+                for (name, body) in changed {
+                    old.bodies.insert(name.to_owned(), body.clone());
+                }
+            }
+            if old.bodies.len() != p.bodies.len() {
+                let live: std::collections::HashSet<_> =
+                    p.bodies.iter().map(|(n, _)| n.as_str()).collect();
+                old.bodies.retain(|name, _| live.contains(name.as_str()));
+            }
+        } else {
+            session.previous = Some(Snapshot::capture(st, p));
+        }
         session.reused = reused;
         return Ok(fills);
     }
