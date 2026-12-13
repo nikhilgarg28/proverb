@@ -63,6 +63,7 @@ struct Loader<'a> {
     out: OrganizedCrate,
     ancestors: Vec<PathBuf>,
     definitions: BTreeSet<Vec<String>>,
+    companions: crate::partial::Exports,
     /// the loaded blocks of each module with a spec, and the file each
     /// loaded from, if any
     blocks: BTreeMap<Vec<String>, Vec<(BlockKind, Option<PathBuf>)>>,
@@ -155,19 +156,6 @@ impl Loader<'_> {
             }
         };
         let parsed = select((self.parse)(&canonical, &text), &text, self.configuration);
-        // Expand only selected root declarations. Appending keeps the
-        // user's source offsets stable and the parse cache source-only.
-        let extra = crate::partial::companions(&parsed, &text).map_err(invalid)?;
-        let (text, parsed) = if extra.is_empty() {
-            (text, parsed)
-        } else {
-            let mut text = text;
-            let offset = text.len() as u32;
-            text.push_str(&extra);
-            let mut parsed = select(parse_module(&text), &text, self.configuration);
-            parsed.expansion_start = Some(offset);
-            (text, parsed)
-        };
         let embedded_manifest = parsed
             .tree
             .root()
@@ -180,6 +168,7 @@ impl Loader<'_> {
                 file.display()
             )));
         }
+        let entry = self.out.modules.len();
         self.ancestors.push(canonical);
         let result = self.items(
             &text,
@@ -193,7 +182,30 @@ impl Loader<'_> {
             block,
         );
         self.ancestors.pop();
-        result
+        result?;
+        // The selected child files now have their public companion
+        // paths. Expand the file root only. Keeping the suffix separate
+        // from the parse cache preserves user offsets and item indices.
+        let module = &self.out.modules[entry];
+        let extra = crate::partial::companions(
+            &parsed,
+            &text,
+            &module.logical_path,
+            module.block.is_none(),
+            &mut self.companions,
+        )
+        .map_err(invalid)?;
+        if !extra.is_empty() {
+            let text = &mut self.out.source.files[entry].1;
+            let offset = text.len() as u32;
+            text.push_str(&extra);
+            let mut expanded = select(parse_module(text), text, self.configuration);
+            expanded.tree = expanded.tree.module_items(expanded.tree.root());
+            expanded.expansion_start = Some(offset);
+            expanded.comments.clear();
+            self.out.parsed[entry] = expanded;
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -623,6 +635,7 @@ fn load(
         embedded,
         ancestors: vec![],
         definitions: BTreeSet::new(),
+        companions: BTreeMap::new(),
         blocks: BTreeMap::new(),
         declaring: None,
         texts: BTreeMap::new(),

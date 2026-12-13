@@ -176,9 +176,19 @@ fn main() -> u32 {
 
 Use `point.open()` for the reverse direction. Derivation supports
 named fields, type parameters, tuples, small fixed arrays and other
-derived products in the same module file. A field declared as a type
-parameter `T` stores one `Slot<T>`. A field declared as a local derived
-product `Pair<T>` stores its companion `PartialPair<T>`.
+derived products. A field declared as a type parameter `T` stores one
+`Slot<T>`. A field declared as a local derived product `Pair<T>` stores
+its companion `PartialPair<T>`.
+
+A qualified field such as `pair: owner::Pair<T>` can use the public
+companion in a child module file. If that module derives `Partible`
+for a public pair with public fields `x` and `y`, the caller can write
+`p.pair.x.write(6)` before initializing `p.pair.y`. Finishing the outer
+product requires both writes. A private field anywhere along the
+derived paths keeps the child product opaque across that boundary.
+Use the qualified path directly in the field declaration. Import
+aliases are outside this expansion.
+
 The generated conversions have the product's visibility only if every
 field is public. A private field keeps those methods private.
 

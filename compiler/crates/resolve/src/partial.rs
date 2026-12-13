@@ -2,9 +2,9 @@
 //! generated constructor, payload access and method body goes through the
 //! usual visibility, ownership and proof checks. There is no cast here.
 //!
-//! The initial expansion covers named products in the same module file.
-//! Other leaves are opaque. Do not inspect a definition in another module
-//! or widen the visibility of one of its fields.
+//! A child module can supply the public paths of a derived companion.
+//! Qualified names still go through ordinary resolution. Private fields
+//! and companions without public constructors stay behind the boundary.
 use proverb_syntax::{Kind as K, Node, Parsed};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -40,8 +40,14 @@ pub(super) type Products<'a> = BTreeMap<&'a str, Product<'a>>;
 // named component has its own methods. A tuple or fixed array has no
 // declaration to attach those methods to, so generate component expressions
 // in place. The checked implementation validates the resulting types again.
+// Module path followed by the name in the declaring file. The table
+// belongs to one crate load, after configuration selection.
+pub(super) type Exports = BTreeMap<Vec<String>, Vec<String>>;
+type Children<'a, 'm> = Option<(&'m [String], &'a Exports)>;
+
 enum Shape<'a> {
     Named(&'a str, &'a str),
+    Child(&'a str, String, &'a [String]),
     Tuple(Vec<Shape<'a>>),
     Array(Box<Shape<'a>>, usize),
 }
@@ -55,23 +61,39 @@ enum Form {
 }
 
 impl<'a> Shape<'a> {
-    fn read(n: Node<'a>, text: &'a str) -> Option<Self> {
+    fn read(n: Node<'a>, text: &'a str, children: Children<'a, '_>) -> Option<Self> {
         match n.kind() {
             K::PathType => {
-                let mut segments = n.children().filter(|c| c.kind() == K::PathSeg);
-                let head = segments.next().and_then(|s| s.child(K::Ident));
-                // Only an unqualified name can select a local companion.
-                let key = if segments.next().is_none() {
-                    head.map_or(n.text(text), |s| s.text(text))
-                } else {
-                    n.text(text)
+                let mut segments = n
+                    .children()
+                    .filter(|c| c.kind() == K::PathSeg)
+                    .filter_map(|s| s.child(K::Ident));
+                let first = segments.next()?;
+                let Some(second) = segments.next() else {
+                    return Some(Self::Named(n.text(text), first.text(text)));
                 };
-                Some(Self::Named(n.text(text), key))
+                if let Some((module, exports)) = children {
+                    let mut path = module.to_vec();
+                    path.push(first.text(text).into());
+                    let mut name = second;
+                    for segment in segments {
+                        path.push(name.text(text).into());
+                        name = segment;
+                    }
+                    path.push(name.text(text).into());
+                    if let Some(leaves) = exports.get(&path) {
+                        let mut partial = n.text(text).to_owned();
+                        partial
+                            .insert_str((name.span().start - n.span().start) as usize, "Partial");
+                        return Some(Self::Child(n.text(text), partial, leaves));
+                    }
+                }
+                Some(Self::Named(n.text(text), n.text(text)))
             }
             K::TupleType => Some(Self::Tuple(
                 n.children()
                     .filter(|c| !c.is_token())
-                    .map(|t| Self::read(t, text))
+                    .map(|t| Self::read(t, text, children))
                     .collect::<Option<_>>()?,
             )),
             K::ArrayType => {
@@ -83,7 +105,10 @@ impl<'a> Shape<'a> {
                     .replace('_', "")
                     .parse()
                     .ok()?;
-                Some(Self::Array(Box::new(Self::read(element, text)?), len))
+                Some(Self::Array(
+                    Box::new(Self::read(element, text, children)?),
+                    len,
+                ))
             }
             _ => None,
         }
@@ -98,6 +123,7 @@ impl<'a> Shape<'a> {
         depth: usize,
         remaining: &mut usize,
         out: &mut Vec<String>,
+        public_only: bool,
     ) -> Option<()> {
         *remaining = remaining.checked_sub(1)?;
         if depth > 32 {
@@ -110,17 +136,28 @@ impl<'a> Shape<'a> {
                 depth + 1,
                 remaining,
                 out,
+                public_only,
             )
         };
         match self {
             Self::Named(_, name) => {
                 if let Some(product) = products.get(name) {
+                    if public_only
+                        && (product.visibility != "pub"
+                            || product.fields.iter().any(|f| f.visibility != "pub"))
+                    {
+                        return None;
+                    }
                     for f in &product.fields {
                         visit(&f.ty, format!(".{}", f.name))?;
                     }
                 } else {
                     out.push(path.to_string());
                 }
+            }
+            Self::Child(_, _, leaves) => {
+                *remaining = remaining.checked_sub(leaves.len())?;
+                out.extend(leaves.iter().map(|suffix| format!("{path}{suffix}")));
             }
             Self::Tuple(ts) => {
                 for (i, t) in ts.iter().enumerate() {
@@ -138,6 +175,12 @@ impl<'a> Shape<'a> {
 
     fn render(&self, products: &Products<'_>, form: Form, place: &str) -> String {
         match self {
+            Self::Child(t, partial, _) => match form {
+                Form::Type => partial.clone(),
+                Form::Empty => format!("{t}::uninit()"),
+                Form::Open => format!("{place}.open()"),
+                Form::Finish => format!("{place}.finish()"),
+            },
             Self::Named(t, key) => match (form, products.contains_key(key)) {
                 (Form::Type, true) => format!("Partial{t}"),
                 (Form::Type, false) => format!("std::partial::Slot<{t}>"),
@@ -262,30 +305,57 @@ impl{generics} Partial{name}{args} {{
     Some(())
 }
 
-pub(super) fn companions(parsed: &Parsed, text: &str) -> Result<String, String> {
+pub(super) fn companions(
+    parsed: &Parsed,
+    text: &str,
+    module: &[String],
+    publish: bool,
+    exports: &mut Exports,
+) -> Result<String, String> {
     if !parsed.diags.is_empty() {
         return Ok(String::new());
     }
     if !text.contains("Partible") && !text.contains("Slot") && !text.contains("Partial") {
         return Ok(String::new());
     }
-    let products = products(parsed.tree.root(), text)?;
+    let products = products_in(parsed.tree.root(), text, Some((module, exports)))?;
+    let mut visible = vec![];
     let mut generated = String::new();
     crate::partial_aggregate::generate(parsed, text, &products, &mut generated);
     for (name, p) in &products {
         generate(&products, name, p, &mut generated)
             .ok_or_else(|| format!("the Partible companion of {name} is recursive or too large"))?;
+        if publish && !module.is_empty() {
+            let mut fields = vec![];
+            if Shape::Named(name, name)
+                .leaves(&products, "", 0, &mut 1024, &mut fields, true)
+                .is_some()
+            {
+                let mut key = module.to_vec();
+                key.push((*name).to_owned());
+                visible.push((key, fields));
+            }
+        }
     }
+    exports.extend(visible);
     Ok(generated)
 }
 
 pub(super) fn paths(products: &Products<'_>, name: &str) -> Option<Vec<String>> {
     let mut paths = vec![];
-    Shape::Named(name, name).leaves(products, "", 0, &mut 1024, &mut paths)?;
+    Shape::Named(name, name).leaves(products, "", 0, &mut 1024, &mut paths, false)?;
     Some(paths)
 }
 
 pub(super) fn products<'a>(root: Node<'a>, text: &'a str) -> Result<Products<'a>, String> {
+    products_in(root, text, None)
+}
+
+fn products_in<'a>(
+    root: Node<'a>,
+    text: &'a str,
+    children: Children<'a, '_>,
+) -> Result<Products<'a>, String> {
     let mut products = Products::new();
     if !text.contains("Partible") {
         return Ok(products);
@@ -321,7 +391,7 @@ pub(super) fn products<'a>(root: Node<'a>, text: &'a str) -> Result<Products<'a>
                     .ok_or_else(unsupported)?;
                 Ok(Field {
                     name: n.child(K::Ident).ok_or_else(unsupported)?.text(text),
-                    ty: Shape::read(ty, text).ok_or_else(unsupported)?,
+                    ty: Shape::read(ty, text, children).ok_or_else(unsupported)?,
                     visibility: visibility(n, text),
                 })
             })

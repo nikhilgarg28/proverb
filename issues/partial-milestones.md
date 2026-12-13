@@ -21,8 +21,11 @@ conversion. The caller cannot supply a representation witness.
 - [x] Derive generic named products with nested companions in the same
   file, preserving type arguments and private fields. Test local aliases,
   public conversions across modules and the opaque leaf default.
-- [ ] Generalize nested shapes across module boundaries, parameterized
-  aliases and dependent generic uses.
+- [x] Expand public companions for qualified fields from child module
+  files. Verify nested generic products, missing writes and a private
+  field after reloading the same package.
+- [ ] Generalize nested shapes through imports, parameterized aliases
+  and dependent generic uses.
 - [ ] Exercise the relation through generic calls and the associated
   type of every Partible implementation.
 - [x] Compare release objects against direct scalar, record and array
@@ -107,3 +110,15 @@ The [runtime comparison](../perf/runtime/SLOTS.md#quantified-pushes)
 checks the same inputs and result for both builders and direct
 arithmetic. LLVM emitted identical code. Cranelift eliminated the branch
 in the quantified version but retained the calls and stack traffic.
+
+
+### 2026-12-13, qualified child products
+
+A child file makes public field paths available after configuration
+selection. The parent derives against those paths and still calls the
+checked methods of the child. The driver test for
+`Packet<T> { pair: owner::Pair<T>, z: u32 }` writes individual nested
+fields, finishes, opens, replaces one field, then finishes again. The
+result is 20 on both native release backends. The same program fails
+when a write is missing or a child field becomes private. An import
+alias, a re-export or a separate package still needs resolved metadata.

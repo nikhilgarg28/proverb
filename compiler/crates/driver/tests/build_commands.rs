@@ -5520,6 +5520,66 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_nested_public_child_companions() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"packets\"\n");
+    let owner = r#"use std::partial::Partible;
+#[derive(Partible)]
+pub struct Pair<T: Copy> { pub x: T, pub y: T }
+"#;
+    w.write("src/owner.prvb", owner);
+    let program = r#"mod owner;
+use std::partial::{Partible, Partial, finish};
+#[derive(Partible)]
+struct Packet<T: Copy> { pair: owner::Pair<T>, z: u32 }
+fn main() -> u32 {
+    let mut p: Partial<Packet<u32>> = Packet::uninit();
+    p.pair.x.write(6);
+    p.pair.y.write(12);
+    p.z.write(1);
+    let a = p.finish();
+    let mut b = a.open();
+    let x = b.pair.x.take();
+    b.pair.x.write(x.wrapping_add(1));
+    let q = finish<Partial<Packet<u32>>, Packet<u32>>(b);
+    q.pair.x.wrapping_add(q.pair.y).wrapping_add(q.z)
+}
+"#;
+    w.write("src/main.prvb", program);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "packet",
+        ]));
+        let status = Command::new(w.0.join("packet")).status().unwrap();
+        assert_eq!(status.code(), Some(20), "{backend}");
+    }
+    w.write("src/main.prvb", program.replace("p.pair.y.write(12);", ""));
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("P0312") && why.contains("p.finish()"),
+        "{why}"
+    );
+    // A re-load must not reuse a previously visible field.
+    w.write("src/main.prvb", program);
+    w.write("src/owner.prvb", owner.replace("pub y: T", "y: T"));
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("P0203") && why.contains("p.pair.x.write"),
+        "{why}"
+    );
+}
+
+#[test]
 fn partial_values_aliases_preserve_resolved_shape() {
     let w = Workspace::new();
     let src = r#"
