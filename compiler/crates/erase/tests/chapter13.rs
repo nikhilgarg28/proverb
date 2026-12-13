@@ -421,3 +421,88 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
         proverb_erase::chapter13::erase_with(live.checked(), target, AlwaysSpecialize, 1).unwrap()
     );
 }
+
+#[test]
+fn live_static_edits_recheck_readers_and_relink_without_relowering() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize, erase_with};
+    use proverb_target::Target;
+    use std::sync::Arc;
+
+    let mut st = c::new_store();
+    let fixture: Fixture = read(
+        &mut st,
+        &corpus().join("statics-a-static-s-value-is-its-initializer.accept.json"),
+    );
+    let mut p = fixture.whole(&mut st, c::prelude());
+    let limit = p.statics.iter().position(|d| d.name == "LIMIT").unwrap();
+    let mut other = p.statics[limit].clone();
+    other.name = "OTHER".into();
+    let extra = p.statics.len();
+    p.statics.push(other);
+    let set = |p: &mut Program, index: usize, n: &str| {
+        let c::Const::Int { value, .. } = &mut p.statics.make_mut()[index].init else {
+            unreachable!()
+        };
+        *value = n.parse().unwrap();
+    };
+    let target = Target::LITTLE_64;
+    let mut session = LiveSession::default();
+    let cold = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 3)
+        .unwrap();
+    let pinned = cold.ir().clone();
+    let total = cold.lowered_instances;
+    let checks = p.bodies.len() + p.erased_fns.len();
+    set(&mut p, extra, "9");
+    let unused = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    assert_eq!(unused.retained_checks, checks);
+    assert_eq!(
+        (unused.retained_instances, unused.lowered_instances),
+        (total, 0)
+    );
+    assert_ne!(unused.ir(), &pinned);
+    assert_eq!(
+        **unused.ir(),
+        erase_with(unused.checked(), target, AlwaysSpecialize, 1).unwrap()
+    );
+    let accepted = unused.ir().clone();
+
+    // main promises the value 5. A stale judgment here would admit 6.
+    set(&mut p, limit, "6");
+    let clean = Checked13::new(&mut st, &p).err().expect("invalid proof");
+    let rejected = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .err()
+        .expect("invalid proof");
+    assert_eq!(rejected, clean);
+    set(&mut p, limit, "5");
+    let restored = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    assert_eq!(restored.retained_checks, checks);
+    assert!(Arc::ptr_eq(restored.ir(), &accepted));
+
+    // Remove the postcondition and its proof, keeping the same static read.
+    let main = p.fns.iter().position(|(n, _)| n == "main").unwrap();
+    p.fns.make_mut()[main].1.gives.clear();
+    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    let c::Stmt::Ret { gives, .. } = &mut p.bodies.make_mut()[main].1 else {
+        unreachable!()
+    };
+    gives.clear();
+    session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    set(&mut p, limit, "7");
+    let changed = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 3)
+        .unwrap();
+    assert_eq!(changed.retained_checks, checks - 1);
+    assert_eq!(changed.lowered_instances, 0);
+    assert_eq!(
+        **changed.ir(),
+        erase_with(changed.checked(), target, AlwaysSpecialize, 1).unwrap()
+    );
+}

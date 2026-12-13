@@ -257,6 +257,22 @@ pub struct Checker<'k, 'p, 'x> {
     /// With no search a program holding one is rejected.
     search: Option<&'k dyn Search>,
     fills: Vec<(u32, Tm)>,
+    reads: StaticReads,
+}
+
+#[derive(Default)]
+struct StaticReads {
+    names: Vec<String>,
+    // A search extension receives the entire kernel. There is no guarantee
+    // it limits its observations to the places read in this body.
+    searched: bool,
+}
+
+type Dependencies = crate::intern::FxMap<String, StaticReads>;
+
+struct BodyResult {
+    fills: Vec<(u32, Tm)>,
+    reads: StaticReads,
 }
 
 /// Elaboration's search for the proofs it leaves as holes (`elab.hole`):
@@ -296,6 +312,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             diffs: vec![],
             search: None,
             fills: vec![],
+            reads: StaticReads::default(),
         }
     }
 
@@ -385,6 +402,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             if known.len() == open.len() {
                 return Ok(t.fill(self.st, &known));
             }
+            self.reads.searched = true;
             let found = self
                 .search
                 .and_then(|f| f.complete(self.k, self.st, &s.logic, &t, a));
@@ -402,6 +420,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         if let Some((_, p)) = self.fills.iter().find(|(i, _)| *i == id) {
             return Ok(*p);
         }
+        self.reads.searched = true;
         let found = self
             .search
             .and_then(|f| f.solve(self.k, self.st, &s.logic, a));
@@ -1044,7 +1063,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 None => fail!(Rule::Ctx, "no local {x}"),
             },
             Place::Stat { x } => match k.statics(self.st, x) {
-                Some((t, v)) => Ok((RPlace::root(Root::Stat(x.clone())), t, Content::Whole(v))),
+                Some((t, v)) => {
+                    if !self.reads.names.contains(x) {
+                        self.reads.names.push(x.clone());
+                    }
+                    Ok((RPlace::root(Root::Stat(x.clone())), t, Content::Whole(v)))
+                }
                 None => fail!(Rule::CheckStatic, "no static {x}"),
             },
             Place::Field { p, f } => {
@@ -4239,6 +4263,16 @@ pub fn check_fn_with<'k>(
     body: &Stmt,
     search: Option<&'k dyn Search>,
 ) -> Chk<Vec<(u32, Tm)>> {
+    check_recorded(k, st, sig, body, search).map(|r| r.fills)
+}
+
+fn check_recorded<'k>(
+    k: &'k Kernel<'_>,
+    st: &mut Store,
+    sig: &FnSig,
+    body: &Stmt,
+    search: Option<&'k dyn Search>,
+) -> Chk<BodyResult> {
     if sig.erased {
         erase::erased_sig(k, sig)?;
         erase::erased_body(k, st, body)?;
@@ -4248,7 +4282,10 @@ pub fn check_fn_with<'k>(
     c.search = search;
     c.check_stmt(sig, Joins::Nil, entry, body)
         .map_err(CoreError::here)?;
-    Ok(c.fills)
+    Ok(BodyResult {
+        fills: c.fills,
+        reads: c.reads,
+    })
 }
 
 /// The state a function body is checked from (`FnChecks`).
@@ -6323,13 +6360,22 @@ fn function_bodies<'a>(
 #[derive(Default)]
 pub struct Session {
     previous: Option<Snapshot>,
-    changed: Option<std::collections::HashSet<String>>,
+    changed: Option<Changes>,
     reused: usize,
+}
+
+/// Delta from the last successful revision in the same store. A scalar
+/// initializer changes linked data even if no function mentions it.
+#[derive(Default)]
+pub struct Changes {
+    pub bodies: std::collections::HashSet<String>,
+    pub initializers: bool,
 }
 
 struct Snapshot {
     lineage: Vec<proverb_store::terms::Layer>,
     environment: Program,
+    reads: Dependencies,
     bodies: crate::intern::FxMap<String, Stmt>,
     // Sparse. Store only solutions that escaped checking, keyed by
     // declaration name. Hole numbers and body positions are both local.
@@ -6376,16 +6422,15 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         Ok(self.session.reused)
     }
 
-    pub fn changed_bodies(&self) -> Option<&std::collections::HashSet<String>> {
-        self.session.changed_bodies()
+    pub fn changes(&self) -> Option<&Changes> {
+        self.session.changes()
     }
 }
 
 impl Session {
-    /// Ordinary definitions added, edited or removed between the two
-    /// most recent successful checks. None requires full invalidation,
-    /// including on a change to any interface or store ancestry.
-    pub fn changed_bodies(&self) -> Option<&std::collections::HashSet<String>> {
+    /// Changes since the last successful check. None requires full
+    /// invalidation, including on an interface or store ancestry change.
+    pub fn changes(&self) -> Option<&Changes> {
         self.changed.as_ref()
     }
 
@@ -6412,11 +6457,16 @@ impl Snapshot {
         Self {
             lineage: st.lineage(),
             environment,
+            reads: Dependencies::default(),
             bodies,
             solutions: Default::default(),
         }
     }
-    fn matches(&self, st: &Store, p: &Program) -> bool {
+    fn modified_statics<'p>(
+        &self,
+        st: &Store,
+        p: &'p Program,
+    ) -> Option<std::collections::HashSet<&'p str>> {
         // Store layers only grow. Equal numeric IDs in sibling layers
         // cannot stand for one another.
         let lineage = st.lineage();
@@ -6427,17 +6477,17 @@ impl Snapshot {
                 .zip(lineage)
                 .any(|(a, b)| a.serial != b.serial)
         {
-            return false;
+            return None;
         }
         // Compare borrowed declarations. The exhaustive pattern makes
         // adding a Program field without deciding its role a build error.
         macro_rules! same_environment {
             ($($field:ident),+ $(,)?) => {{
-                let Program { bodies: _, $($field),+ } = p;
+                let Program { bodies: _, statics: _, $($field),+ } = p;
                 true $(&& $field == &self.environment.$field)+
             }};
         }
-        same_environment!(
+        if !same_environment!(
             pointer_width,
             inductives,
             definitions,
@@ -6450,10 +6500,32 @@ impl Snapshot {
             fns,
             trusted,
             erased_fns,
-            statics,
             bound,
             reserved,
-        )
+        ) || p.statics.len() != self.environment.statics.len()
+        {
+            return None;
+        }
+        let mut changed = std::collections::HashSet::new();
+        for (old, new) in self.environment.statics.iter().zip(p.statics.iter()) {
+            if old == new {
+                continue;
+            }
+            // A string's byte length enters lowering. Keep non-scalar
+            // storage and any change in identity or type on the cold path.
+            let scalar = |d: &super::StaticDecl| {
+                !d.mutable
+                    && matches!(
+                        d.init,
+                        Const::Bool { .. } | Const::Int { .. } | Const::Char { .. } | Const::Unit
+                    )
+            };
+            if old.name != new.name || old.ty != new.ty || !scalar(old) || !scalar(new) {
+                return None;
+            }
+            changed.insert(new.name.as_str());
+        }
+        Some(changed)
     }
 }
 
@@ -6590,11 +6662,16 @@ fn check_program_bodies(
         // A partial, diagnostic-only pass must never publish judgments.
         assert!(failed.is_none());
         let prefix = base.map_or(0, |b| b.bodies.len());
-        let previous = session.previous.as_mut().filter(|old| old.matches(st, p));
+        let previous = session
+            .previous
+            .as_mut()
+            .and_then(|old| old.modified_statics(st, p).map(|data| (old, data)));
+        let mut invalidated = Vec::new();
+        let mut reads = Dependencies::default();
         let mut changed = Vec::new();
         let mut replay = Answers::new();
         let mut reused = 0;
-        if let Some(old) = &previous {
+        if let Some((old, data)) = &previous {
             for job in &mut bodies {
                 if job.checked {
                     continue; // the validated library prefix is never a client result
@@ -6603,6 +6680,14 @@ fn check_program_bodies(
                 // row, including its body. Ordinary bodies compare by name.
                 if matches!(job.slot, Slot::Erased(_)) || old.bodies.get(job.name) == Some(job.body)
                 {
+                    if !data.is_empty()
+                        && old.reads.get(job.name).is_some_and(|r| {
+                            r.searched || r.names.iter().any(|n| data.contains(n.as_str()))
+                        })
+                    {
+                        invalidated.push(job.name);
+                        continue;
+                    }
                     job.checked = true;
                     reused += 1;
                     if let Some(terms) = old.solutions.get(job.name) {
@@ -6613,12 +6698,28 @@ fn check_program_bodies(
                 }
             }
         }
-        let mut fills = check_local(st, k, bodies, search, None, plan)?;
+        let track = (!p.statics.is_empty()).then_some(&mut reads);
+        let mut fills = check_local(st, k, bodies, search, None, plan, track)?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
-        if let Some(old) = previous {
+        if let Some((old, data)) = previous {
             let mut edits = std::collections::HashSet::new();
-            if !changed.is_empty() {
+            if !data.is_empty() {
+                old.environment.statics = p.statics.clone();
+                // A fresh judgment for the same syntax can keep its
+                // lowering when all filled terms are unchanged too.
+                let fresh: crate::intern::FxMap<_, _> = fills
+                    .iter()
+                    .map(|(slot, terms)| (slot.name(p), terms))
+                    .collect();
+                for name in invalidated {
+                    old.reads.remove(name);
+                    if old.solutions.get(name) != fresh.get(name).copied() {
+                        edits.insert(name.to_owned());
+                    }
+                }
+            }
+            if !data.is_empty() || !changed.is_empty() {
                 old.lineage = st.lineage();
                 for (name, body) in changed {
                     edits.insert(name.to_owned());
@@ -6644,13 +6745,18 @@ fn check_program_bodies(
             // A body can lose its last hole or disappear altogether.
             for name in &edits {
                 old.solutions.remove(name);
+                old.reads.remove(name);
             }
-            session.changed = Some(edits);
+            session.changed = Some(Changes {
+                bodies: edits,
+                initializers: !data.is_empty(),
+            });
         } else {
             session.changed = None;
             session.previous = Some(Snapshot::capture(st, p, prefix));
         }
         let snapshot = session.previous.as_mut().unwrap();
+        snapshot.reads.extend(reads);
         for (slot, terms) in &fills {
             snapshot
                 .solutions
@@ -6660,7 +6766,7 @@ fn check_program_bodies(
         fills.append(&mut replay);
         return Ok(fills);
     }
-    check_local(st, k, bodies, search, failed, plan)
+    check_local(st, k, bodies, search, failed, plan, None)
 }
 
 fn check_local(
@@ -6670,7 +6776,15 @@ fn check_local(
     search: Option<&dyn Search>,
     mut failed: Option<&mut Vec<CoreError>>,
     plan: BodySchedule<'_>,
+    mut dependencies: Option<&mut Dependencies>,
 ) -> Chk<Answers> {
+    let mut record = |name: &str, reads: StaticReads| {
+        if (reads.searched || !reads.names.is_empty())
+            && let Some(map) = &mut dependencies
+        {
+            map.insert(name.to_owned(), reads);
+        }
+    };
     let mut out = vec![];
     // A rejected body ends the check, or is recorded and the check goes on.
     let mut reject = |e: CoreError| match failed.as_deref_mut() {
@@ -6707,10 +6821,10 @@ fn check_local(
                     move |i: usize| {
                         let job = &jobs[i];
                         kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
-                        let mut fills =
-                            check_fn_with(&kernel, &mut local, job.sig, job.body, search)?;
+                        let BodyResult { mut fills, reads } =
+                            check_recorded(&kernel, &mut local, job.sig, job.body, search)?;
                         if fills.is_empty() {
-                            return Ok(None);
+                            return Ok((reads, None));
                         }
                         // Only escaping terms need to leave the worker.
                         // Keep checking other bodies while the reducer
@@ -6720,21 +6834,22 @@ fn check_local(
                         for (_, term) in &mut fills {
                             *term = moved.tm(*term);
                         }
-                        Ok(Some((terms, fills)))
+                        Ok((reads, Some((terms, fills))))
                     }
                 }
             },
             |i, result: Chk<_>| {
                 let job = &jobs[i];
                 match result {
-                    Ok(Some((terms, mut fills))) => {
+                    Ok((reads, Some((terms, mut fills)))) => {
+                        record(job.name, reads);
                         let mut moved = Moved::new(&terms, st);
                         for (_, term) in &mut fills {
                             *term = moved.tm(*term);
                         }
                         out.push((job.slot, fills));
                     }
-                    Ok(None) => {}
+                    Ok((reads, None)) => record(job.name, reads),
                     Err(e) => reject(e.in_decl(job.name))?,
                 }
                 Ok::<_, CoreError>(())
@@ -6754,9 +6869,13 @@ fn check_local(
             continue;
         }
         k.scope = super::any::fn_scope(st, sig, body);
-        match check_fn_with(&k, st, sig, body, search) {
-            Ok(fs) if !fs.is_empty() => out.push((slot, fs)),
-            Ok(_) => {}
+        match check_recorded(&k, st, sig, body, search) {
+            Ok(BodyResult { fills, reads }) => {
+                record(name, reads);
+                if !fills.is_empty() {
+                    out.push((slot, fills));
+                }
+            }
             Err(e) => reject(e.in_decl(name))?,
         }
     }
