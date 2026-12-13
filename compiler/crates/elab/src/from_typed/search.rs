@@ -1832,12 +1832,56 @@ fn int_nonneg(
         }
         ("Int.tmod", _, args) => {
             let [x, y] = args.as_slice() else { return None };
-            let h = int_nonneg(k, st, l, x)?;
-            apps(konst("Int.tmod_nonneg"), [(*x).clone(), (*y).clone(), h])
+            match wrapped_residue(x, y) {
+                // the low bits of any `z`, `((z % m) + m) % m` with `m` a
+                // positive numeral: what Core's signed to unsigned
+                // conversion states (`Int.wrap_nonneg`)
+                Some((z, m)) => {
+                    let one = apps(
+                        konst("Nat.ble.sound"),
+                        [
+                            c::TmTree::Nat { n: "1".into() },
+                            m.clone(),
+                            apps(
+                                c::tree::c("Eq.refl", &[1]),
+                                [c::tree::bool_ty(), konst("Bool.true")],
+                            ),
+                        ],
+                    );
+                    apps(konst("Int.wrap_nonneg"), [m, one, z])
+                }
+                None => {
+                    let h = int_nonneg(k, st, l, x)?;
+                    apps(konst("Int.tmod_nonneg"), [(*x).clone(), (*y).clone(), h])
+                }
+            }
         }
         _ => return None,
     };
     has_type(k, st, l, &proof, &goal).then_some(proof)
+}
+
+/// `(z % m) + m` and `m`, with `m = Int.ofNat n` for a numeral `n`, as
+/// `(z, n)`: the residue a wrapping conversion takes `% m` of.
+fn wrapped_residue(x: &c::TmTree, y: &c::TmTree) -> Option<(c::TmTree, c::TmTree)> {
+    let numeral_of = |t: &c::TmTree| match spine(t) {
+        Some(("Int.ofNat", _, a)) if matches!(a.as_slice(), [c::TmTree::Nat { .. }]) => {
+            Some(a[0].clone())
+        }
+        _ => None,
+    };
+    let n = numeral_of(y)?;
+    let ("Int.add", _, sum) = spine(x)? else {
+        return None;
+    };
+    let [r, m] = sum.as_slice() else { return None };
+    let ("Int.tmod", _, inner) = spine(r)? else {
+        return None;
+    };
+    let [z, m2] = inner.as_slice() else {
+        return None;
+    };
+    (numeral_of(m)? == n && numeral_of(m2)? == n).then(|| ((*z).clone(), n))
 }
 
 fn int_zero() -> c::TmTree {
