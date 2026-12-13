@@ -386,16 +386,12 @@ structure TyScope where
 A declared logical type says so with `#[derive(Logical)]`. -/
 def logicalBuiltins : List String := ["Nat", "Int", "Set", "Prop", "Snap", "Held"]
 
-/-- Provisional: names `std` is still to declare as logical types. -/
-def logicalPlanned : List String := ["AllocId"]
-
 /-- Whether a name of `std` with no source is a logical type. -/
 def logicalStdDef : RDef → Bool
   | .builtin "logical" name => logicalBuiltins.contains name
-  | .planned _ name => logicalPlanned.contains name
   | _ => false
 
-def logicalStd : List String := logicalBuiltins ++ logicalPlanned
+def logicalStd : List String := logicalBuiltins
 
 /-- The names of a path written as `PathSeg` nodes, with the generic
 arguments of the last. -/
