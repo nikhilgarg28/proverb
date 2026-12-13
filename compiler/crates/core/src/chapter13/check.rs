@@ -5028,14 +5028,51 @@ fn prim_value_tree(
             ))
         };
         // A wrapping conversion keeps the low `W` bits of the source's two's
-        // complement, read in the target's signedness: to unsigned, `u % 2^W`
-        // of the source's bits `u` at the wider of the two widths
-        // (`Int.toBits`); to signed, the source's `Int` value wrapped into the
-        // target (`Int.wrap_fits`). Where every value of the source fits the
+        // complement, read in the target's signedness: to unsigned, `x % 2^W`
+        // from an unsigned source and the `Nat` of the residue
+        // `((x % 2^W) + 2^W) % 2^W` from a signed one; to signed, from an
+        // unsigned source `(x + h) % 2h - h` on `Nat` (`Int.wrap_nat_fits`),
+        // and from a signed one its value wrapped (`Int.wrap_fits`). Where every value of the source fits the
         // target, that is the value itself, stated as such below.
         let wrapping = || -> Option<TT> {
-            if st {
-                let e = if sa { x.clone() } else { int_of_nat(x.clone()) };
+            if st && !sa {
+                // `(x + h) % 2h - h` on `Nat`: the residue is already in
+                // `[0, 2h)` (`Int.wrap_nat_fits`).
+                let (lim, half) = (pow2(wt), pow2(wt - 1));
+                let value = apps(
+                    c("Int.subNatNat", &[]),
+                    [
+                        apps(
+                            c("Nat.mod", &[]),
+                            [
+                                apps(c("Nat.add", &[]), [x.clone(), half.clone()]),
+                                lim.clone(),
+                            ],
+                        ),
+                        half.clone(),
+                    ],
+                );
+                let one = apps(
+                    c("Nat.ble.sound", &[]),
+                    [
+                        nat(1),
+                        half.clone(),
+                        apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+                    ],
+                );
+                let fits = apps(
+                    c("Int.wrap_nat_fits", &[]),
+                    [
+                        half,
+                        lim.clone(),
+                        apps(c("Eq.refl", &[1]), [c("Nat", &[]), lim]),
+                        one,
+                        x.clone(),
+                    ],
+                );
+                snap(wt, true, value, fits)
+            } else if st {
+                let e = x.clone();
                 let (lim, half) = (pow2(wt), pow2(wt - 1));
                 let z = apps(c("Int.add", &[]), [e, int_of_nat(half.clone())]);
                 let mod_m = |t: TT| apps(c("Int.tmod", &[]), [t, int_of_nat(lim.clone())]);
@@ -5068,13 +5105,31 @@ fn prim_value_tree(
                     ],
                 );
                 snap(wt, true, value, fits)
+            } else if sa {
+                // `Int.toNat` of the residue `((x % 2^W) + 2^W) % 2^W`, not
+                // negative by `Int.wrap_nonneg`, below `2^W` by `Int.wrap_lt`.
+                let lim = pow2(wt);
+                let mod_m = |t: TT| apps(c("Int.tmod", &[]), [t, int_of_nat(lim.clone())]);
+                let res = mod_m(apps(
+                    c("Int.add", &[]),
+                    [mod_m(x.clone()), int_of_nat(lim.clone())],
+                ));
+                let one = apps(
+                    c("Nat.ble.sound", &[]),
+                    [
+                        nat(1),
+                        lim.clone(),
+                        apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+                    ],
+                );
+                let nonneg = apps(
+                    c("Int.wrap_nonneg", &[]),
+                    [lim.clone(), one.clone(), x.clone()],
+                );
+                let pf = apps(c("Int.wrap_lt", &[]), [lim, one, x.clone(), nonneg.clone()]);
+                fitting(wt, apps(c("Int.toNat", &[]), [res, nonneg]), pf)
             } else {
-                let u = if sa {
-                    apps(c("Int.toBits", &[]), [pow2(ws.max(wt)), x.clone()])
-                } else {
-                    x.clone()
-                };
-                wrapped(wt, u)
+                wrapped(wt, x.clone())
             }
         };
         return match (sa, st, mode, proofs) {

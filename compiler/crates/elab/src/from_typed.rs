@@ -2430,12 +2430,10 @@ fn prim_sig(
 fn convert_sig(st: &mut Store, from: &c::Ty, to: &c::Ty) -> Option<(String, c::FnSig)> {
     let mode = |mode| c::Intrinsic::Convert { mode };
     let from = std::slice::from_ref(from);
-    let (name, sig) = match intrinsic_sig(st, "convert.proved", mode(c::OpMode::Proved), from, to) {
-        Some(x) => x,
-        None => intrinsic_sig(st, "convert", mode(c::OpMode::Wrapping), from, to)?,
-    };
-    // Named by the destination too: `$convert.u32.to.u8`.
-    Some((format!("{name}.to.{}", c::print::ty(st, to)), sig))
+    match intrinsic_sig(st, "convert.proved", mode(c::OpMode::Proved), from, to) {
+        Some(x) => Some(x),
+        None => intrinsic_sig(st, "convert", mode(c::OpMode::Wrapping), from, to),
+    }
 }
 
 /// The intrinsic an operator on primitive operands is, and the key its
@@ -2494,6 +2492,16 @@ fn intrinsic_sig(
     for u in ins {
         name.push('.');
         name.push_str(&c::print::ty(st, u));
+    }
+    // A conversion is named by its destination too (`$convert.u32.to.u8`):
+    // two conversions from one type are different functions.
+    if let c::Intrinsic::Convert { .. } = i {
+        let to = match ret {
+            c::Ty::Tuple { elems } if !elems.is_empty() => &elems[0],
+            _ => ret,
+        };
+        name.push_str(".to.");
+        name.push_str(&c::print::ty(st, to));
     }
     let params: Vec<(String, (c::Mode, c::Ty))> = ins
         .iter()
