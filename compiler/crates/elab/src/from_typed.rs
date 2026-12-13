@@ -3997,15 +3997,12 @@ impl Types<'_> {
                 name,
                 args,
                 indices,
-            } if indices.is_empty() => c::Ty::Assoc {
+            } => c::Ty::Assoc {
                 r#trait: self.path(*r#trait),
                 name: name.clone(),
                 args: self.tys(st, node, args)?,
-                indices: vec![],
+                indices: self.index_ids(st, node, indices)?,
             },
-            t::Ty::Assoc { .. } => {
-                return unsupported(node, "an associated type with index terms");
-            }
             t::Ty::FnPtr { modes, params, ret } => c::Ty::FnPtr {
                 modes: modes.iter().map(|m| mode(*m)).collect(),
                 params: self.tys(st, node, params)?,
