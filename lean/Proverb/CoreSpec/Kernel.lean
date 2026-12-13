@@ -1878,6 +1878,9 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     pure s
   | .setField t _ _ => shapeOf L bound t
   | .record s _ | .variant s _ _ => pure s
+  -- a tuple's model, whose type is the snapshot type of its components'
+  -- models (`modelOfTy`)
+  | .model _ (.shapeTy s) => pure s
   | _ => throw "the type of this term is not a struct's snapshot type"
 
 /-- The index of the variable among the binders: the names of `L` outermost

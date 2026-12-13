@@ -785,6 +785,17 @@ def capCase (A : KTm) (expect : String) (name : String) : TraitCase :=
     sig := { params := [("c", .val, .named "Cap" [u8] [])], ret := .owned .bool
              gives := [("pf", .ty (eq A cap cap))] } }
 
+/-- `fn main(p: (u8, bool)) -> (bool; pf: @((model p).0 === (model p).0 : A))`
+proved by reflexivity at `A`: a field of a tuple's model, whose type is the
+snapshot type of its components' models, is the first component's model, a
+`Nat`. -/
+def tupleModelField (A : KTm) (expect : String) (name : String) : TraitCase :=
+  let M : KTm := .shapeTy (positional "()" [.scalar (c "Nat"), .scalar boolTy])
+  let fld := KTm.field (.model (v "p") M) "0"
+  { name, expect, body := .ret (.const (.bool true)) [.term (refl A fld)],
+    sig := { params := [("p", .val, .tuple [u8, .bool])], ret := .owned .bool
+             gives := [("pf", .ty (eq A fld fld))] } }
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
@@ -877,6 +888,9 @@ def heldCases : List TraitCase :=
         body := throughOf (.term (c "PUnit.unit" [1])), expect := "core.check.call" } ]
 
 def traitCases : List TraitCase := [
+  tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
+  tupleModelField (intTy 8 false) "core.check.join"
+    "a field of a tuple's model is not its component's snapshot",
   capCase (c "Nat") "ok" "a field of a type parameter's model type is the type argument's model",
   capCase (intTy 8 false) "core.check.join"
     "a field of a type parameter's model type is not the type argument's snapshot",

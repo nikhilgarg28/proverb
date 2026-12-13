@@ -4160,6 +4160,12 @@ impl Lo<'_> {
             }
             View::SetField { t, .. } => self.shape_of(bound, t),
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, 0)),
+            // a tuple's model, whose type is the snapshot type of its
+            // components' models (`model_of_ty`)
+            View::Model { r, .. } => match self.st.tm_view(r) {
+                View::ShapeTy { s } => Ok((s, 0)),
+                _ => Err("the type of this term is not a struct's snapshot type".into()),
+            },
             _ => Err("the type of this term is not a struct's snapshot type".into()),
         }
     }
