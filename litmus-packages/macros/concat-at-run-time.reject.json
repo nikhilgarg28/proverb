@@ -1,0 +1,16 @@
+{
+  "question": "Is a function that computes a `Name` rejected when run-time code calls it?",
+  "spec": [
+    "macro.fn",
+    "macro.value.name"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "runs only at compile time"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, Name, concat};\nfn with(name: Name) -> Name { concat(\"with_\", name) }\n\nfn main() { let s: Name = with(\"x\"); }\n"
+  }
+}
