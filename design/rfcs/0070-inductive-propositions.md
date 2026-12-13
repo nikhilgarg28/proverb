@@ -31,7 +31,7 @@ This RFC proposes:
    `logic.prop.match.parts`): the operands of the `&&` chain of an arm's
    condition. The build form gains a stated meaning for `@ (step, rest)`,
    and the proof pattern gains the same form, so each part of a matched
-   proof can be named (decision D4).
+   proof can be named (decision D4, decided).
 3. **Where a proposition may refer to itself** (`logic.prop.decl.recursive`,
    `.uniform`, `.mutual`): only as a whole part, possibly under `forall`
    and the right side of `==>` (D3, decided); type parameters unchanged; no
@@ -330,9 +330,8 @@ by recursion on the predicate's derivation. F*'s inductive propositions.
 ## Unresolved questions
 
 Decisions D1 to D5 are in
-[inductive-propositions](../../issues/inductive-propositions.md). D1 to D3
-are decided; D4 and D5 are asked, and the rules assume the
-recommendations.
+[inductive-propositions](../../issues/inductive-propositions.md). D1 to D4
+are decided; D5 is asked, and the rules assume its recommendation.
 
 Implementation sequence after acceptance and the merge, model first:
 

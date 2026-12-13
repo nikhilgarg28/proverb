@@ -6,8 +6,8 @@ and are not in force until the owner accepts it. On acceptance the
 `core.decl.prop` to chapter 13 beside `core.decl.inductive`
 ([chapter 33](33-proposed-recursive-logical-types.md)). Decisions D1 to D5
 of [inductive-propositions](../issues/inductive-propositions.md) are
-written here with the options the owner chose (D1, D2) or the recommended
-ones (D3 to D5). The revisions to existing rules are listed at the end.
+written here with the options the owner chose (D1 to D4) or the recommended
+one (D5). The revisions to existing rules are listed at the end.
 
 ## The parts of an arm's condition
 
