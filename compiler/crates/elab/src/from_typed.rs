@@ -3692,6 +3692,14 @@ enum Frame {
         ty: c::LogicalTy,
         value: c::Tm,
     },
+    /// One arm exits. The continuation is in the other arm, where
+    /// the checker still has the case evidence (logic.facts.flow).
+    Guard {
+        o: c::Operand,
+        h: String,
+        continues_on_true: bool,
+        exit: Closed,
+    },
     /// A join point: the rest of the block is its body.
     Join {
         j: String,
@@ -3798,6 +3806,22 @@ struct ResultGives {
     gives: Vec<(String, c::LogicalTy)>,
 }
 
+/// Keep arm origins in the same order as Core's alternatives, even when
+/// one of them contains the continuation of the enclosing block.
+fn bool_case(o: c::Operand, h: String, yes: Closed, no: Closed) -> (c::Stmt, Vec<Vec<Origin>>) {
+    (
+        c::Stmt::Case {
+            o,
+            h,
+            arms: vec![
+                ("true".into(), (None, yes.0)),
+                ("false".into(), (None, no.0)),
+            ],
+        },
+        vec![yes.1, no.1],
+    )
+}
+
 fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
     frames
         .into_iter()
@@ -3882,6 +3906,20 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 ),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
+                }
+                Frame::Guard {
+                    o,
+                    h,
+                    continues_on_true,
+                    exit,
+                } => {
+                    let live = (*rest, chain);
+                    let (stmt, children) = if continues_on_true {
+                        bool_case(o, h, live, exit)
+                    } else {
+                        bool_case(o, h, exit, live)
+                    };
+                    (stmt, children, vec![])
                 }
                 Frame::Join {
                     j,
@@ -6424,47 +6462,69 @@ impl<'a> Body<'a> {
         self.result_join(&j, &dest);
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
-        let (((s1, w1), (s2, w2)), arrivals) = self.with_drops(&j, &base.scope, |fx| {
-            let (s1, a1, w1) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
-                name_fact(fx, true);
-                fx.block(then, dest.clone())
-            })?;
-            let (s2, a2, w2) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
-                name_fact(fx, false);
-                match els {
-                    Some(e) => fx.expr_into(e, dest.clone()),
-                    None => {
-                        fx.unit_into(dest.clone());
-                        Ok(())
+        let ((s1, w1, s2, w2, then_arrives), arrivals) =
+            self.with_drops(&j, &base.scope, |fx| {
+                let (s1, a1, w1) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
+                    name_fact(fx, true);
+                    fx.block(then, dest.clone())
+                })?;
+                let (s2, a2, w2) = fx.arm(depth, Exit::Jump(j.clone()), |fx| {
+                    name_fact(fx, false);
+                    match els {
+                        Some(e) => fx.expr_into(e, dest.clone()),
+                        None => {
+                            fx.unit_into(dest.clone());
+                            Ok(())
+                        }
                     }
-                }
+                })?;
+                Ok((
+                    (s1, w1, s2, w2, a1.is_some()),
+                    a1.into_iter().chain(a2).collect(),
+                ))
             })?;
-            Ok((((s1, w1), (s2, w2)), a1.into_iter().chain(a2).collect()))
-        })?;
-        let case = c::Stmt::Case {
-            o,
-            h,
-            arms: vec![
-                ("true".into(), (None, s1.0)),
-                ("false".into(), (None, s2.0)),
-            ],
-        };
-        let children = vec![s1.1, s2.1];
-        let written: BTreeSet<String> = w1.union(&w2).cloned().collect();
-        self.seg.written.extend(written.iter().cloned());
-        if arrivals.is_empty() {
-            self.end_with(case, children);
-            return Ok(());
-        }
-        let (flow, listed) = self.merge(&base.scope, &arrivals, &written);
-        let rest = (
-            case,
-            vec![Origin {
-                node: self.at,
-                children,
-            }],
-        );
+        self.seg.written.extend(w1.union(&w2).cloned());
         let params = self.join_proofs.remove(&j).unwrap_or_default();
+        let (rest, written) = if let [arrival] = arrivals.as_slice() {
+            // A join outside the case forgets the guard. Keep the join
+            // inside the surviving arm, so the checker's existing case
+            // proof is in scope. Only writes on that path version locals.
+            let (live, exit, written) = if then_arrives {
+                (s1, s2, w1)
+            } else {
+                (s2, s1, w2)
+            };
+            self.push(Frame::Guard {
+                o,
+                h,
+                continues_on_true: then_arrives,
+                exit,
+            });
+            // A bare jump has no arm-local state to close or merge.
+            if matches!(&live.0, c::Stmt::Jump { j: target, args } if target == &j && args.is_empty())
+            {
+                self.seg.flow = arrival.clone();
+                return Ok(());
+            }
+            (live, written)
+        } else {
+            let (case, children) = bool_case(o, h, s1, s2);
+            if arrivals.is_empty() {
+                self.end_with(case, children);
+                return Ok(());
+            }
+            (
+                (
+                    case,
+                    vec![Origin {
+                        node: self.at,
+                        children,
+                    }],
+                ),
+                w1.union(&w2).cloned().collect(),
+            )
+        };
+        let (flow, listed) = self.merge(&base.scope, &arrivals, &written);
         self.push(Frame::Join {
             j,
             listed,
@@ -6902,15 +6962,8 @@ impl<'a> Body<'a> {
         let tail = exit.tail.take().expect("a loop's exit ends");
         let s2 = close(exit.frames, tail);
         let h = self.fresh("h");
-        let case = c::Stmt::Case {
-            o,
-            h,
-            arms: vec![
-                ("true".into(), (None, s1.0)),
-                ("false".into(), (None, s2.0)),
-            ],
-        };
-        self.end_with(case, vec![s1.1, s2.1]);
+        let (case, children) = bool_case(o, h, s1, s2);
+        self.end_with(case, children);
         Ok(())
     }
 

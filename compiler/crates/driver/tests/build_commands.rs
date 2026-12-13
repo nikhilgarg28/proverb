@@ -5140,6 +5140,7 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             false,
             Some("P0900"),
         ),
+        ("surface-grammar/early-return-fact.accept", false, None),
         ("code-organization/logical-prove.accept", false, None),
         (
             "code-organization/logical-prove.reject",

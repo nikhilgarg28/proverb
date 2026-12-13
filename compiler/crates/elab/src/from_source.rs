@@ -464,6 +464,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_single_surviving_arm_keeps_its_guard() {
+        for (body, valid) in [
+            ("if d == 0 { return 0; } n / d", true),
+            ("if d != 0 { } else { return 0; } n / d", true),
+            (
+                "if d == 0 { return 0; } if n == 0 { return 0; } (d / n) / d",
+                true,
+            ),
+            (
+                "let mut x = n; if d == 0 { return 0; } else { x = 1; } x / d",
+                true,
+            ),
+            ("let mut x = d; if x == 0 { x = 1; return 0; } n / x", true),
+            (
+                "let mut x = d; if x == 0 { return 0; } else { x = 0; } n / x",
+                false,
+            ),
+            ("if d == 0 { } n / d", false),
+            ("if d != 0 { return 0; } n / d", false),
+            ("let mut x = d; if x == 0 { return 0; } x = 0; n / x", false),
+        ] {
+            let text = format!("fn divide(n: u32, d: u32) -> u32 {{ {body} }}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+            assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect(&text);
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).expect(&text);
+            let mut program = p.after(c::prelude());
+            let verified = crate::from_typed::fill_holes(st, &mut program);
+            if valid {
+                assert!(verified.is_ok(), "{text}: {verified:?}");
+            } else {
+                assert_eq!(
+                    verified.unwrap_err().rule,
+                    c::error::Rule::ElabHole,
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn named_computation_does_not_use_assumptions() {
         for (text, valid) in [
             ("fn same(x: u32) { prove!(x == x) by compute; }", true),
