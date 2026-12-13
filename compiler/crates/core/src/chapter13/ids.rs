@@ -135,6 +135,7 @@ impl Bound {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         types(&mut self.args, m);
         terms(&mut self.indices, m);
+        named(&mut self.bindings, m, Ty::ids);
     }
 }
 
@@ -167,6 +168,7 @@ impl FnSig {
         logical(&mut self.generic, m);
         named(&mut self.params, m, |(_, t), m| t.ids(m));
         self.needs.iter_mut().for_each(|n| n.ids(m));
+        named(&mut self.held, m, Ty::ids);
         match &mut self.ret {
             FnResult::Owned { ty } => ty.ids(m),
             FnResult::Places { components } => components.iter_mut().for_each(|(_, t)| t.ids(m)),
