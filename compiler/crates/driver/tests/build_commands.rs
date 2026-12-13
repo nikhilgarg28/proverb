@@ -4951,7 +4951,10 @@ fn chapter13_test_entries_only_grant_explicit_roots() {
     let caller = w.run(&["test", "--chapter13", "ok"]);
     assert!(!caller.status.success());
     assert!(
-        text(&caller).contains("permission the caller does not hold"),
+        text(&caller)
+            .contains("error[P0224]: no permission of type Abort is in scope for this call")
+            && text(&caller).contains("Ask the caller for `Abort`")
+            && caller.stdout.is_empty(),
         "{}",
         text(&caller)
     );
