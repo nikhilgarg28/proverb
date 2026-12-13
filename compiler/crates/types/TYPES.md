@@ -35,6 +35,14 @@ is checked against the signatures alone, never against another body
 (`mod.check`). Bodies do not depend on each other, so they are checked in
 parallel, and so are the files whose signatures are read.
 
+A signature containing `unfold!` has a separate visibility check
+(`logic.unfold.privacy`). Workers report the selected openings in signatures
+and direct references to restricted fields and helpers in logic bodies.
+The ordered collector checks one layer of these references against the
+audience of the signature and its receiver. A replayed opening refers to
+the current definition by identity, so a change in that definition can
+invalidate the signature even when the caller's types are reused.
+
 With a checked standard library, `check_for_export` exports each client
 function on the worker that checked or replayed it. `ExportRequests::check`
 also lets a consumer receive the provisional typed tree there. The
