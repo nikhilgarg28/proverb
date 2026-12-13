@@ -247,3 +247,75 @@ measure the full builder, dev mode, shared generic bodies or arbitrary
 surrounding code. In particular, the Cranelift storage optimization
 conservatively declines aliases when a reference may escape or control
 flow would require a liveness analysis.
+
+## Quantified construction
+
+[The four-slot example](quantified.prvb) verifies a single indexed
+write using a length, full prefix and empty suffix. The constructor
+proves every in-range read of the repeated value is empty. An index in
+the initial prefix would have to be less than zero. After an update,
+the proof splits on equality with the written index and transports
+the tag through the corresponding list lemma. All of this logic is
+checked at compile time. The program still uses a literal capacity.
+
+To repeat the [two-push compile-time probe](checks-push2.json) with a
+warm release compiler, run from the repository root. The final read
+forces a concrete instantiation. This probe measures checking only.
+
+```sh
+sed -e 's/4usize/2usize/g' -e 's/; 4]/; 2]/g' -e 's/j < 4/j < 2/g' \
+    perf/partial/quantified.prvb > /tmp/push2.prvb
+cat >> /tmp/push2.prvb <<'PRVB'
+fn main() -> u32 {
+    let mut b: Filling<u32> = Filling::new();
+    b.push(1);
+    b.push(2);
+    let ys = b.complete();
+    ys[0]
+}
+PRVB
+compiler/target/release/proverb check /tmp/push2.prvb --chapter13 \
+    --profile release --backend llvm --timings-json /tmp/push2.json
+```
+
+One warm check took 21.20 s, including 20.91 s in Chapter 13.
+Skipping unrelated tag predicates before proving their numeric bounds
+reduced the measured CPU cost from 49.39 s to 21.24 s in two development
+snapshots with release optimizations. Load differed between those runs.
+Even after filtering, verifying a sequence of pushes is too expensive.
+The small two-step builder in the ordinary compile-time comparison
+uses separate proofs for each index. It does not exercise this problem.
+
+## Compile-time controls for owned arrays
+
+The previous release driver matches the SHA-256 recorded in
+[filling-release.json](../runtime/records/filling-release.json). The
+new driver includes the compiler changes through `5ad66bb7`. Both
+drivers used their own warm standard library on the same four-core
+allocation of an AMD EPYC 9V74 VM. Values are median process CPU seconds.
+The [default run](checks-owned.json) used three batches, or six checks
+per driver per program. A [second run](checks-owned-pinned.json) used
+`taskset -c 2` and four batches, or eight checks each.
+
+| Program | Default before → after | CPU 2 before → after |
+|---|---:|---:|
+| Constant | 0.433 → 0.403 | 0.653 → 0.369 |
+| Packet | 0.976 → 0.626 | 0.581 → 0.623 |
+| Tuple and array | 1.262 → 0.876 | 1.013 → 1.062 |
+| Two-step builder | 0.519 → 0.577 | 0.479 → 0.475 |
+
+The direction changes across runs for three programs. Even the
+constant program has large outliers. On CPU 2, Chapter 13 elapsed
+times for packet, tuple and array, and two-step builder rose from
+249 to 262 ms, 580 to 610 ms and 154 to 160 ms. Keep watching this
+cost. These timings give no reliable evidence of a general speedup.
+
+The [compile-time log](../log.jsonl) records the 750,031-statement
+interned checker at 240.30 → 267.74 ms with one worker and 70.97 →
+82.67 ms with automatic workers. In a separate [alternating
+comparison](large-owned.json) of an earlier saved release xtask and
+the new xtask on the identical input, the medians of four
+`bench-one target/bench/large.json interned` invocations per tool
+were 209.63 → 212.56 ms with one worker and 64.82 → 69.28 ms with
+automatic workers. The artifact identifies both tools by hash. These
+wall times do not measure the instruction-count gate.

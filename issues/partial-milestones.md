@@ -82,3 +82,10 @@ programs with matched direct controls in both LLVM and Cranelift. The
 [quantified builder](../perf/partial/quantified.prvb) still fixes its
 capacity in the source. Investigate repeated pushes and nested cleanup
 as separate compile-time workloads.
+
+The [two-push probe](../perf/partial/README.md#quantified-construction)
+takes 21.20 seconds with a warm release compiler, including 20.91 seconds
+inside Chapter 13. Investigate repeated instantiation and comparison of
+quantified premises at call sites. Keep this distinct from the
+[two-input runtime measurement](../perf/runtime/SLOTS.md#after-native-conversion-forwarding),
+which exercises the existing fixed-step builder.

@@ -236,3 +236,32 @@ python3 perf/runtime/compare_filling.py compiler/target/release/proverb \
 objdump -d perf/runtime/build/filling/push-llvm.o
 objdump -d perf/runtime/build/filling/push-cranelift
 ```
+
+### After native conversion forwarding
+
+[The rerun](records/filling-owned.json) uses the same two-input program
+on CPU 2. Each backend was built with the release profile. The harness
+verified both boundary cases and the checksums used during timing.
+
+| Backend | Direct | Two pushes and complete |
+|---|---:|---:|
+| LLVM | 1.98 ns | 2.00 ns |
+| Cranelift | 5.92 ns | 32.47 ns |
+
+Both LLVM text sections are still the same 12 bytes. The Cranelift
+builder's entire text section fell from 26,922 to 26,841 bytes. That
+size includes code outside the timed path. The direct code did not
+change on either backend. Variation in the direct times across runs
+makes it unsafe to infer a speedup from the previous builder time.
+
+In the Cranelift object the exported wrapper calls `pv_f559`. For
+direct arithmetic this body has no further calls. For the builder
+it calls the constructor, the push helper twice and the completion
+helper. The two arms of push each retain a call to a write helper.
+Completion itself now contains no calls. The
+[isolated conversions](../partial/forward.prvb) match their direct
+controls. Achieving parity for the entire builder will also require
+eliminating the helper calls, branches on the known lengths and
+intermediate stack traffic. This benchmark still measures
+[in_place.prvb](../partial/in_place.prvb) with its two explicit
+cases. It does not time the quantified prefix proof.
