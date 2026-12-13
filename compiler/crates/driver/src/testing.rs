@@ -4,7 +4,7 @@ use crate::build::{Scratch, backend_error, cranelift_objects};
 use crate::build_options::{Backend, Mode, Options};
 use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
-use crate::pipeline::{self, Failure, Loaded, PackageInput, Result};
+use crate::pipeline::{self, Core, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_resolve::Resolved;
 use proverb_syntax::{Kind, Node, Span, parse_module};
@@ -580,11 +580,11 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
                 graph: &graph,
                 root,
             };
-            let loaded = pipeline::load(config, timings, &mut inputs, Some(package))?;
-            check(&loaded, config, timings)?;
+            let mut loaded = pipeline::load(config, timings, &mut inputs, Some(package))?;
+            check(&mut loaded.core, &loaded.metadata, config, timings)?;
         }
     }
-    let mut plans = Vec::new();
+    let mut pending = Vec::new();
     if !targets.is_empty() {
         let graph = PackageGraph::load(&targets, &resolution)?;
         for (root, (config, directory)) in targets.into_iter().zip(directories).enumerate() {
@@ -594,16 +594,17 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
                 root,
             };
             let loaded = pipeline::load(&config, timings, &mut inputs, Some(package))?;
-            plans.push((loaded, config, directory));
+            pending.push((loaded, config, directory));
         }
     }
-    let mut checked = Vec::with_capacity(plans.len());
-    for (loaded, config, _) in &plans {
-        checked.push(check(loaded, config, timings)?);
+    let mut plans = Vec::with_capacity(pending.len());
+    for (loaded, config, directory) in &mut pending {
+        let checked = check(&mut loaded.core, &loaded.metadata, config, timings)?;
+        plans.push((&loaded.metadata, &*config, &*directory, checked));
     }
     let count = plans
         .iter()
-        .map(|(loaded, _, _)| loaded.tests.iter().filter(|t| flags.matches(t)).count())
+        .map(|(loaded, _, _, _)| loaded.tests.iter().filter(|t| flags.matches(t)).count())
         .sum::<usize>();
     if count == 0 {
         if flags.require_match {
@@ -626,7 +627,7 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
         }
     }
     let mut results = true;
-    for ((loaded, config, directory), checked) in plans.iter().zip(checked) {
+    for (loaded, config, directory, checked) in plans {
         let selected: Vec<_> = loaded
             .tests
             .iter()
@@ -759,15 +760,16 @@ fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()
 }
 
 fn check<'p>(
-    loaded: &'p Loaded,
+    core: &'p mut Core,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
 ) -> Result<CheckedTarget<'p>> {
-    if let crate::pipeline::Core::Chapter13(source) = &loaded.core {
+    if let Core::Chapter13(input) = core {
         // Diagnose invalid declarations before the generated call can
         // fail (e.g. trying to forward the same root twice). The bridge
         // is still checked normally before we publish any entry.
-        let fns = &source.program.fns;
+        let fns = &input.program.fns;
         let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
         for (test, i) in loaded.tests.iter().zip(&indices) {
             proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
@@ -779,12 +781,17 @@ fn check<'p>(
                     )
                 })?;
         }
-        let mut joined = source.program.clone();
-        let mut st = proverb_store::terms::Store::over_sealed(source.store.clone());
-        let checked =
-            crate::build::check_chapter13(source, loaded, options, timings, &mut st, &mut joined)?;
-        for i in indices {
-            if checked.program().fns.get(i) != Some(&fns[i]) {
+        let bridges: Vec<_> = indices.into_iter().map(|i| (i, fns[i].clone())).collect();
+        let checked = crate::build::check_chapter13(
+            &input.source,
+            loaded,
+            options,
+            timings,
+            &mut input.store,
+            &mut input.program,
+        )?;
+        for (i, signature) in bridges {
+            if checked.program().fns.get(i) != Some(&signature) {
                 return Err(backend_error(
                     "test bridge signature changed during proof filling".into(),
                 ));
@@ -808,7 +815,7 @@ fn check<'p>(
             .map_err(backend_error)?;
         return Ok(CheckedTarget::Chapter13(ir));
     }
-    let crate::pipeline::Core::Legacy(program) = &loaded.core else {
+    let Core::Legacy(program) = core else {
         unreachable!()
     };
     loaded
@@ -834,7 +841,7 @@ fn check<'p>(
 }
 
 fn run_target(
-    loaded: &Loaded,
+    loaded: &Metadata,
     checked: &CheckedTarget<'_>,
     (tests, ignored): (&[usize], usize),
     directory: &Path,
@@ -1013,7 +1020,7 @@ enum Runner {
 }
 
 fn build(
-    loaded: &Loaded,
+    loaded: &Metadata,
     checked: &CheckedTarget<'_>,
     tests: &[usize],
     options: &Options,
