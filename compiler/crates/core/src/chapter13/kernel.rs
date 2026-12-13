@@ -1893,8 +1893,7 @@ impl<'p> Impls<'p, '_> {
                                         .zip(indices.iter().copied()),
                                 );
                                 u.subst(st, &s, &iota)
-                            })
-                        {
+                            }) {
                             Some(u) => self.norm_in(st, &u, seen),
                             None => kept(),
                         }
@@ -2194,6 +2193,20 @@ impl<'p> Kernel<'p> {
                 None => n.clone(),
             })
             .collect();
+        out.gives = sig
+            .gives
+            .iter()
+            .map(|g| match lookup(&sig.held, g.0.as_str()) {
+                Some(t) => {
+                    let u = t.subst(st, &types, &s);
+                    let u = self.norm_ty(st, &u);
+                    let (g, still) = held_give(u, g.clone());
+                    out.held.extend(still.map(|t| (g.0.clone(), t)));
+                    g
+                }
+                None => g.clone(),
+            })
+            .collect();
         out
     }
 
@@ -2229,10 +2242,7 @@ impl<'p> Kernel<'p> {
             .map(|n| {
                 let n = super::NeedsParam {
                     ty: n.ty.subst(st, &s),
-                    after: n
-                        .after
-                        .as_ref()
-                        .map(|a| a.subst(st, &s)),
+                    after: n.after.as_ref().map(|a| a.subst(st, &s)),
                     ..n.clone()
                 };
                 match lookup(&sig.held, n.name.as_str()) {
@@ -2255,7 +2265,18 @@ impl<'p> Kernel<'p> {
         out.gives = sig
             .gives
             .iter()
-            .map(|(x, a)| (x.clone(), a.subst(st, &s)))
+            .map(|(x, a)| {
+                let g = (x.clone(), a.subst(st, &s));
+                match lookup(&sig.held, x.as_str()) {
+                    Some(t) => {
+                        let t = ty(st, t);
+                        let (g, still) = held_give(t, g);
+                        out.held.extend(still.map(|t| (g.0.clone(), t)));
+                        g
+                    }
+                    None => g,
+                }
+            })
             .collect();
         out
     }
@@ -4030,9 +4051,11 @@ impl<'p> Kernel<'p> {
                 indices: indices.clone(),
             },
             Callee::Fn { g } => {
-                let d = self.program.impls.iter().find(|d| {
-                    &d.r#trait == i && lookup(&d.members, "enter") == Some(g)
-                })?;
+                let d = self
+                    .program
+                    .impls
+                    .iter()
+                    .find(|d| &d.r#trait == i && lookup(&d.members, "enter") == Some(g))?;
                 Callee::Fn {
                     g: lookup(&d.members, "exit")?.clone(),
                 }
@@ -4945,6 +4968,20 @@ fn ty_known(t: &Ty) -> bool {
             ty_known(ret) && params.iter().all(ty_known)
         }
         _ => true,
+    }
+}
+
+/// `core.entry.held` for a `gives` entry over the runtime type `t`: a
+/// permission where `t` is a permission type, a logical value of the model
+/// type where `t` is known, and still opaque, with its type, otherwise.
+fn held_give(t: Ty, g: (String, LogicalTy)) -> ((String, LogicalTy), Option<Ty>) {
+    match (t, &g.1) {
+        (Ty::Logical { ty }, _) => ((g.0, ty), None),
+        (t, LogicalTy::Held { model }) if ty_known(&t) => {
+            let ty = LogicalTy::Ty { r#type: *model };
+            ((g.0, ty), None)
+        }
+        (t, _) => (g, Some(t)),
     }
 }
 

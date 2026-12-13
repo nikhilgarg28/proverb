@@ -4035,7 +4035,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (fs, inst, s2, ws, used, pu) = self.passes(&s, f, args, largs, apart)?;
                 need!(
-                    !self.k.scope_enter(self.st, &f.callee) && !self.k.scope_exit(self.st, &f.callee),
+                    !self.k.scope_enter(self.st, &f.callee)
+                        && !self.k.scope_exit(self.st, &f.callee),
                     Rule::CheckEnter,
                     "a scope function is not called as an accessor"
                 );
@@ -6102,41 +6103,59 @@ pub fn check_program_each(
 
 /// Each opaque premise has one declared type. No other premise may
 /// acquire a different type or permission mode during call substitution.
+/// A row's model is the variable for its type's model, applied to the index
+/// terms of an associated type that takes them; a `gives` entry may be
+/// opaque as a `needs` entry may (`core.entry.held`).
 fn held_rows_ok(st: &mut Store, sig: &FnSig) -> bool {
-    let mut count = 0;
-    for n in &sig.needs {
-        let LogicalTy::Held { model } = n.ty else {
-            continue;
-        };
-        count += 1;
-        if !n.perm
-            || n.after.is_some()
-            || sig.needs.iter().filter(|q| q.name == n.name).count() != 1
-        {
-            return false;
-        }
-        let variable = match lookup(&sig.held, n.name.as_str()) {
-            Some(Ty::Param { name }) => name.clone(),
+    let describes = |st: &mut Store, model: Tm, name: &str| -> bool {
+        let (variable, indices) = match lookup(&sig.held, name) {
+            Some(Ty::Param { name }) => (name.clone(), vec![]),
             Some(Ty::Assoc {
                 r#trait,
                 name,
                 args,
-                ..
+                indices,
             }) => {
                 let Some(Ty::Param { name: a }) = args.first() else {
                     return false;
                 };
-                super::kernel::assoc_name(a, r#trait, name)
+                (super::kernel::assoc_name(a, r#trait, name), indices.clone())
             }
             _ => return false,
         };
-        if model != mk::var(st, &variable)
-            && model != mk::var(st, &super::kernel::model_name(&variable))
+        let plain = mk::var(st, &variable);
+        let plain = mk::apps(st, plain, indices.iter().copied());
+        let modelled = mk::var(st, &super::kernel::model_name(&variable));
+        let modelled = mk::apps(st, modelled, indices.iter().copied());
+        model == plain || model == modelled
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for n in &sig.needs {
+        let LogicalTy::Held { model } = n.ty else {
+            continue;
+        };
+        names.push(n.name.as_str());
+        if !n.perm
+            || n.after.is_some()
+            || sig.needs.iter().filter(|q| q.name == n.name).count() != 1
+            || !describes(st, model, n.name.as_str())
         {
             return false;
         }
     }
-    count == sig.held.len()
+    for (x, a) in &sig.gives {
+        let LogicalTy::Held { model } = *a else {
+            continue;
+        };
+        names.push(x.as_str());
+        if !describes(st, model, x.as_str()) {
+            return false;
+        }
+    }
+    let mut distinct = names.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    distinct.len() == names.len() && names.len() == sig.held.len()
 }
 
 /// Normalize the two serialized body representations before checking any

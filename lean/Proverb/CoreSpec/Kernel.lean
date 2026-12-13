@@ -2506,6 +2506,15 @@ def heldEntry (T : Ty) (n : NeedsParam KTy) : NeedsParam KTy × Option Ty :=
     else ({ n with perm := true }, some T)
   | T, _ => (n, some T)
 
+/-- `core.entry.held` for a `gives` entry over the runtime type `T`: a
+permission where `T` is a permission type, a logical value of the model
+type where `T` is known, and still opaque otherwise. -/
+def heldGive (T : Ty) (g : String × KTy) : (String × KTy) × Option Ty :=
+  match T, g.2 with
+  | .logical A, _ => ((g.1, A), none)
+  | T, .held m => if tyKnown T then ((g.1, .ty m), none) else (g, some T)
+  | T, _ => (g, some T)
+
 /-- `sig` at a call's type arguments `types`, with each entry over a type
 not yet known settled where that type now is (`core.entry.held`); the call's
 substitution replaces the rest. -/
@@ -2519,7 +2528,14 @@ def settleSig (P : Program) (sig : FnSig KTm KTy) (types : List Ty) : FnSig KTm 
       let (n, T) := heldEntry (ty T) n
       (n, T.map (n.name, ·))
     | none => (n, none)
-  { sig with needs := needs.map (·.1), held := needs.filterMap (·.2) }
+  let gives := sig.gives.map fun g =>
+    match sig.held.lookup g.1 with
+    | some T =>
+      let (g, T) := heldGive (ty T) g
+      (g, T.map (g.1, ·))
+    | none => (g, none)
+  { sig with needs := needs.map (·.1), gives := gives.map (·.1),
+             held := needs.filterMap (·.2) ++ gives.filterMap (·.2) }
 
 /-- A signature with type parameters replaced by types, and the logical
 variables of those parameters (their snapshot types and dictionaries) by
@@ -2537,15 +2553,22 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
       let (n, T) := heldEntry (ty T) n
       (n, T.map (n.name, ·))
     | none => (n, none)
+  let gives := sig.gives.map fun g =>
+    let g := (g.1, lt g.2)
+    match sig.held.lookup g.1 with
+    | some T =>
+      let (g, T) := heldGive (ty T) g
+      (g, T.map (g.1, ·))
+    | none => (g, none)
   { sig with
     generic := sig.generic.map fun e => (e.1, lt e.2)
     params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
     needs := needs.map (·.1)
-    held := needs.filterMap (·.2)
+    held := needs.filterMap (·.2) ++ gives.filterMap (·.2)
     ret := match sig.ret with
       | .owned T => .owned (ty T)
       | .places cs => .places (cs.map fun c => (c.1, ty c.2))
-    gives := sig.gives.map fun e => (e.1, lt e.2) }
+    gives := gives.map (·.1) }
 
 /-- The name of the function that runs the member `m` (`enter` or `exit`)
 of the built-in implementation of `Scope` for tuples of `n` scopes
@@ -3248,18 +3271,28 @@ def Program.boundOk (P : Program) : Chk Unit := do
 /-- The serialized held rows describe exactly the opaque premises.
 A row cannot change an ordinary term or permission at a call site. -/
 def heldRowsOk (sig : FnSig KTm KTy) : Bool :=
-  let opaqueEntries := sig.needs.filter fun n => n.ty matches .held _
-  sig.held.length == opaqueEntries.length &&
-    opaqueEntries.all fun n =>
+  let opaqueNeeds := sig.needs.filter fun n => n.ty matches .held _
+  let opaqueGives := sig.gives.filter fun g => g.2 matches .held _
+  -- a row's model is the variable for its type's model, applied to the
+  -- index terms of an associated type that takes them (`core.entry.held`)
+  let describes (m : KTm) (T : Ty) : Bool :=
+    let named (a : String) (is : List KTm) :=
+      m == apps (.var a) is || m == apps (.var (modelName a)) is
+    match T with
+    | .param a => named a []
+    | .assoc I N (.param a :: _) is => named (assocName a I N) is
+    | _ => false
+  let names := opaqueNeeds.map (·.name) ++ opaqueGives.map (·.1)
+  sig.held.length == names.length && names.eraseDups.length == names.length &&
+    (opaqueNeeds.all fun n =>
       n.perm && n.after.isNone && (sig.needs.filter (·.name == n.name)).length == 1 &&
       match n.ty, sig.held.lookup n.name with
-      | .held (.var m), some T =>
-        let describes (a : String) := m == a || m == modelName a
-        match T with
-        | .param a => describes a
-        | .assoc I N (.param a :: _) _ => describes (assocName a I N)
-        | _ => false
-      | _, _ => false
+      | .held m, some T => describes m T
+      | _, _ => false) &&
+    (opaqueGives.all fun g =>
+      match g.2, sig.held.lookup g.1 with
+      | .held m, some T => describes m T
+      | _, _ => false)
 
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
