@@ -135,17 +135,13 @@ where
     Init: FnOnce() -> Worker + Send,
     Worker: FnMut(usize) -> T,
 {
-    // Multiple jobs can share an owner, for example associated items of
-    // an implementation. Their source positions are still distinct.
-    // Keep a chain of positions for each identity in a single array.
-    // Most keys have just one job. The end of a chain is `count`.
-    let mut jobs = HashMap::with_capacity(count);
-    let mut links = vec![count; count];
-    for i in (0..count).rev() {
-        if let Some(next) = jobs.insert(key(i), i) {
-            links[i] = next;
-        }
-    }
+    // A queue can stay idle for the entire pass. Index the undispatched
+    // suffix once, when a subscriber first needs it. Save the routing byte
+    // alongside each link so the dispatcher never recomputes an identity.
+    let mut jobs = HashMap::new();
+    let mut links = vec![];
+    let mut lanes = vec![];
+    let mut first = count;
     let mut front = 0;
     let mut pulled = BTreeSet::new();
     // Keep the extra reorder buffer bounded even if the consumer asks
@@ -158,6 +154,25 @@ where
             front += 1;
         }
         let mut state = requests.state.lock().unwrap();
+        if first == count && !state.active.is_empty() {
+            // A key can be expensive or itself register interest. Do not
+            // hold the ticket lock during lookup. Re-read the priorities
+            // after indexing in case a client promoted or cancelled a job.
+            drop(state);
+            first = front;
+            jobs.reserve(count - first);
+            links.resize(count - first, count);
+            lanes.resize(count - first, 0);
+            for i in (first..count).rev() {
+                let k = key(i);
+                lanes[i - first] = super::owner(&k);
+                // Associated items may share a key. Link them in source order.
+                if let Some(next) = jobs.insert(k, i) {
+                    links[i - first] = next;
+                }
+            }
+            state = requests.state.lock().unwrap();
+        }
         if generation != state.generation {
             generation = state.generation;
             candidate = state.active.keys().next_back().copied();
@@ -171,11 +186,11 @@ where
             if let Some(head) = jobs.get_mut(&k) {
                 while *head < count {
                     let i = *head;
-                    *head = links[i];
+                    *head = links[i - first];
                     if i >= front {
                         pulled.insert(i);
                         state.dispatched += 1;
-                        return i;
+                        return (i, lanes[i - first]);
                     }
                 }
             }
@@ -185,21 +200,29 @@ where
                 .next_back()
                 .map(|(k, _)| *k);
         }
+        drop(state);
         let i = front;
         front += 1;
-        i
+        let lane = if first != count {
+            lanes[i - first]
+        } else if budget > 1 && count > 1 {
+            super::owner(&key(i))
+        } else {
+            0
+        };
+        (i, lane)
     });
     let mut waiting = BTreeMap::new();
     let mut next = 0;
     super::dispatch(
         roots,
         threads,
-        |i| super::owner(&key(*i)),
+        |(_, lane)| *lane,
         || {
             let init = fork();
             move || {
                 let mut work = init();
-                move |i| (i, work(i))
+                move |(i, _)| (i, work(i))
             }
         },
         |_, (i, result), _| {
@@ -330,5 +353,96 @@ mod tests {
             assert_eq!(next, 512);
             assert!(longest >= 512 / threads);
         }
+    }
+
+    #[test]
+    fn a_late_pull_only_indexes_work_still_waiting_for_dispatch() {
+        for threads in [1, 4] {
+            let queue = Requests::default();
+            let reads = std::cell::RefCell::new([0; 128]);
+            let started = Mutex::new(Vec::new());
+            let mut published = Vec::new();
+            Schedule {
+                threads,
+                requests: Some(&queue),
+            }
+            .ordered(
+                128,
+                |i| {
+                    reads.borrow_mut()[i] += 1;
+                    key(i)
+                },
+                |i| {
+                    started.lock().unwrap().push(i);
+                    i
+                },
+                |i, v| {
+                    assert_eq!(i, v);
+                    published.push(v);
+                    if i == 7 {
+                        // No ticket yet. Even the parallel route only looks
+                        // up jobs in the bounded window ahead of us.
+                        assert_eq!(reads.borrow()[127], 0);
+                        queue.add(key(127), Priority::Blocking);
+                    }
+                    Ok::<_, ()>(())
+                },
+            )
+            .unwrap();
+            assert_eq!(queue.dispatched(), 1);
+            assert_eq!(published, (0..128).collect::<Vec<_>>());
+            assert!(reads.into_inner().iter().all(|&n| n <= 1));
+            if threads == 1 {
+                assert_eq!(started.into_inner().unwrap()[8], 127);
+            }
+        }
+    }
+
+    #[test]
+    fn indexing_observes_cancellation_and_replacement_before_dispatch() {
+        let queue = Requests::default();
+        let original = std::cell::Cell::new(Some(queue.request(key(9), Priority::Blocking)));
+        let order = Mutex::new(Vec::new());
+        Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .ordered(
+            10,
+            |i| {
+                if i == 5 {
+                    // Simulate a client changing interest during lookup.
+                    drop(original.take());
+                    queue.add(key(7), Priority::Launch);
+                }
+                key(i)
+            },
+            |i| order.lock().unwrap().push(i),
+            |_, ()| Ok::<_, ()>(()),
+        )
+        .unwrap();
+        assert_eq!(queue.dispatched(), 1);
+        assert_eq!(order.into_inner().unwrap(), [7, 0, 1, 2, 3, 4, 5, 6, 8, 9]);
+    }
+
+    #[test]
+    fn idle_serial_queue_does_not_read_any_identities() {
+        let queue = Requests::default();
+        drop(queue.request(key(7), Priority::Edit));
+        Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .ordered(
+            128,
+            |_| panic!("no subscriber and no routing"),
+            |i| i,
+            |i, v| {
+                assert_eq!(i, v);
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(queue.dispatched(), 0);
     }
 }
