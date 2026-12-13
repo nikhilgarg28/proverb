@@ -231,6 +231,17 @@ impl<K: Ord + Clone + Borrow<Q>, V: Clone, Q: Ord + ?Sized> std::ops::Index<&Q>
 
 impl<K: Ord + Clone, V: Clone + PartialEq> PartialEq for LayeredMap<K, V> {
     fn eq(&self, other: &Self) -> bool {
+        // Common case for two revisions over the same frozen library.
+        // Arc equality skips shared Eq rows but preserves PartialEq (NaN).
+        // Different overlays can still expose the same entries, including
+        // when a hidden base value is unequal to itself.
+        if Arc::ptr_eq(&self.base, &other.base)
+            && self.gone == other.gone
+            && self.own == other.own
+            && self.base == other.base
+        {
+            return true;
+        }
         self.iter().eq(other.iter())
     }
 }
@@ -624,6 +635,29 @@ mod tests {
         assert_eq!(m, flat);
         m.insert(5, "E");
         assert_eq!(m.get(&5), Some(&"E"));
+    }
+
+    #[test]
+    fn map_equality_checks_overrides_removals_and_visible_values() {
+        let mut first: LayeredMap<_, _> = [(1, 10), (2, 20)].into_iter().collect();
+        first.freeze();
+        let mut second = first.clone();
+        second.insert(2, 20);
+        assert_eq!(first, second);
+        second.insert(2, 21);
+        assert_ne!(first, second);
+        first.insert(2, 21);
+        assert_eq!(first, second);
+        first.remove(&1);
+        assert_ne!(first, second);
+        second.remove(&1);
+        assert_eq!(first, second);
+
+        let mut hidden: LayeredMap<_, _> = [(1, f32::NAN)].into_iter().collect();
+        hidden.freeze();
+        assert_ne!(hidden, hidden.clone());
+        hidden.insert(1, 0.0);
+        assert_eq!(hidden, hidden.clone());
     }
 
     #[test]
