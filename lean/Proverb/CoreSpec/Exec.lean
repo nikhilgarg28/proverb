@@ -954,7 +954,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
   | .use o => operand K D O S o
   | .call f as ls binds us => do
     let some fs := D.sig f.callee | throw (noSig f.callee)
-    let S ← if fs.scopeExit then do
+    let S ← if D.scopeExit f.callee then do
       -- `RValOk.exitCall`
       let [.shr (.loc x), .val (.move q)] := as
         | throw (err "core.check.enter.pinned" "exit is called with &x for the hold and the pinned place moved")
@@ -968,7 +968,7 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
         if h'.name == x then { h' with pinned := none, exited := true } else h' }
     else pure S
     let (fs, σ, S2, ws, _) ← passes K D O S f as ls us
-    need (fs.scopeEnter.isNone) (err "core.check.enter" "a function implementing Scope::enter is called only by enter")
+    need (!D.scopeEnter f.callee) (err "core.check.enter" "a function implementing Scope::enter is called only by enter")
     let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
     let S3 ← writesAll K D O S2 ws
     -- the logical results first, which the result's type may name
@@ -1670,7 +1670,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
   | .holdCall x f as ls ys us s => do
     let (fs, σ, S2, ws, used) ← passes K D O S f as ls us
-    need (fs.scopeEnter.isNone && !fs.scopeExit) (err "core.check.enter" "a scope function is not called as an accessor")
+    need (!D.scopeEnter f.callee && !D.scopeExit f.callee) (err "core.check.enter" "a scope function is not called as an accessor")
     let .places cs := fs.ret | throw (err "core.check.accessor" "the function does not yield places")
     need (!cs.isEmpty) (err "core.check.accessor" "the accessor yields no place")
     need (decide (x ∉ S2.names)) (err "core.check.accessor" s!"the name {x} is not fresh")
@@ -1692,8 +1692,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     inRest <| checkStmt sig J S1 s
   | .enter v f x key pin facts s => do
     let some fs := D.sig f.callee | throw (err "core.check.enter" "no such function")
-    let some exit := fs.scopeEnter | throw (err "core.check.enter" "the function does not implement Scope::enter")
-    need (!fs.scopeExit && fs.results == 1) (err "core.check.enter" "enter returns one logical key")
+    need (D.scopeEnter f.callee) (err "core.check.enter" "the function does not implement Scope::enter")
+    need (fs.results == 1) (err "core.check.enter" "enter returns one logical key")
     let σ0 ← instantiate K O S.logic fs.typeParams fs.generic f
     closedArgs K S fs f
     let some h := S.holds.find? (·.name == x) | throw (err "core.check.enter" s!"{x} is not bound by a hold")
@@ -1726,7 +1726,8 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         pure (S1.setContent v (.opened (fsT.map fun e =>
           (e.1, K.substTy (K.siblings (K.var v) fsT) e.2, .whole (K.part (K.var v) (.field e.1)))) (O.linear T)))
       | _ => throw (err "core.check.enter" "the pinned place is the result or one of its fields")
-    let target := { f with callee := .fn exit, indices := f.indices ++ [K.var key] }
+    let some target := D.exitOf f (K.var key)
+      | throw (err "core.check.enter.pinned" "the implementation names no exit")
     inRest <| checkStmt sig J
       { S1 with
         holds := S1.holds.map fun h' =>
@@ -1740,8 +1741,8 @@ def erasedSig (fs : FnSig Tm LT) : Chk Unit := do
     need (O.erasable q.2.2) (err "fn.erase.signature" s!"the parameter {q.1} has a runtime type")
   let .owned R := fs.ret | throw (err "fn.erase.signature" "an erased function yields no places")
   need (O.erasable R) (err "fn.erase.signature" "the result has a runtime type")
-  need (!fs.cAbi && fs.scopeEnter.isNone && !fs.scopeExit && !fs.dropDef)
-    (err "fn.erase.signature" "an erased function has no C ABI and implements no scope or drop")
+  need (!fs.cAbi && !fs.dropDef)
+    (err "fn.erase.signature" "an erased function has no C ABI and implements no drop")
 
 def noStatic (b : Bool) : Chk Unit :=
   need b (err "fn.erase.body" "a static or a function address in an erased body")

@@ -361,7 +361,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the result's type may name them (`core.check.call`). -/
   | call {S S2 S3 S3' S4 f args largs binds us fs σ σ1 σ' ws used R r} :
       Passes K D S f args largs us fs σ S2 ws used →
-      fs.scopeEnter = none → fs.scopeExit = false → fs.ret = .owned R →
+      D.scopeEnter f.callee = false → D.scopeExit f.callee = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
@@ -373,14 +373,14 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
   | exitCall {S S2 S3 S3' S4 f fs x q rq Tq cq h R r binds us σ σ1 σ' ws used} :
-      D.sig f.callee = some fs → fs.scopeExit = true →
+      D.sig f.callee = some fs → D.scopeExit f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = true →
       PlaceOk K D S q rq Tq cq → h.pinned = some rq → h.exitFn = some f →
       Passes K D
         { S with holds := S.holds.map fun h' =>
             if h'.name = x then { h' with pinned := none, exited := true } else h' }
         f [.shr (.loc x), .val (.move q)] [] us fs σ S2 ws used →
-      fs.scopeEnter = none → fs.ret = .owned R →
+      D.scopeEnter f.callee = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
@@ -609,7 +609,7 @@ only by `&`. -/
 def ErasedSig (fs : FnSig Tm LT) : Prop :=
   (∀ q ∈ fs.params, D.erasable q.2.2) ∧
   (∃ R, fs.ret = .owned R ∧ D.erasable R) ∧
-  fs.cAbi = false ∧ fs.scopeEnter = none ∧ fs.scopeExit = false ∧ fs.dropDef = false
+  fs.cAbi = false ∧ fs.dropDef = false
 
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
@@ -1037,7 +1037,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   mention `final` are bound now. -/
   | holdCall {J S S2 S3 x f args largs ys us fs σ σ' ws used cs es s} :
       Passes K D S f args largs us fs σ S2 ws used →
-      fs.scopeEnter = none → fs.scopeExit = false → fs.ret = .places cs → cs ≠ [] →
+      D.scopeEnter f.callee = false → D.scopeExit f.callee = false → fs.ret = .places cs → cs ≠ [] →
       es.length = cs.length → (x :: es).Nodup → (∀ e ∈ x :: es, S2.fresh e) →
       GivesOk K (S2.addLogic ((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))))
         (σ.bind fs.result (resultTerm K (yieldedLocal K σ cs es).ty (es.map K.var))) ys
@@ -1061,8 +1061,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   a call, and the place `pin` of the result, `v` or one of its fields, is
   pinned to the hold: held by `&` until the exit call moves it. A pinned
   field leaves `v` open one level. -/
-  | enter {J S S0 S1 S2 v f fs x key pin rq Tq cq facts exit σ1 h l t self P R σ0 σ' s} :
-      D.sig f.callee = some fs → fs.scopeEnter = some exit → fs.scopeExit = false → fs.results = 1 →
+  | enter {J S S0 S1 S2 v f fs x key pin rq Tq cq facts target σ1 h l t self P R σ0 σ' s} :
+      D.sig f.callee = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →
@@ -1078,11 +1078,12 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         (σ1.bind fs.result (K.var v)) facts (fs.gives.drop 1) S1 σ' →
       PlaceOk K D S1 pin rq Tq cq → rq.root = .loc v →
       PinOpens K D S1 v (K.substTy σ1 R) rq.path S2 →
+      D.exitOf f (K.var key) = some target →
       Checks J
         { S2 with
           holds := S2.holds.map fun h' =>
             if h'.name = x then
-              { h' with entered := true, pinned := some rq, exitFn := some { f with callee := .fn exit, indices := f.indices ++ [K.var key] } }
+              { h' with entered := true, pinned := some rq, exitFn := some target }
             else h' } s →
       Checks J S (.enter v f x key pin facts s)
 
