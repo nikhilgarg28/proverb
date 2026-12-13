@@ -1,6 +1,6 @@
-trees: 508
+trees: 510
 23: a type this stage does not check yet
-4: a call this stage did not resolve to a function
+5: a call this stage did not resolve to a function
 4: a declaration with a logical or const parameter
 4: an operator on a type that is not primitive
 3: a permission field
