@@ -120,6 +120,7 @@ def kty : KTy → String
   | .root .abort => "Abort"
   | .root .heap => "Heap"
   | .root .globals => "Globals"
+  | .held m => "held " ++ term m
   | .none => "none"
   | .defined A v => kty A ++ " := " ++ term v
 
