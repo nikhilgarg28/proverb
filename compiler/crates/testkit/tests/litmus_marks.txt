@@ -185,6 +185,8 @@ type-numeric/tuple-arity.reject.prvb:6 P0206: reported
 type-numeric/unsigned-negation.reject.prvb:5 P0206: reported
 type-numeric/zero-counts.reject.prvb:5 P0312: not yet: a call of a function of the standard library
 types-class/class-after-colon.reject.prvb:4 P0017: reported
+types-class/copy-not-discard.reject.prvb:5 P0215: reported
+types-class/copy-with-drop.reject.prvb:5 P0215: reported
 types-class/linear-field-undeclared.reject.prvb:7 P0216: reported
 types-class/literal-generic-argument.reject.prvb:8 P0262: stopped: P0100 on line 5
 types-class/literal-pointer-field.reject.prvb:6 P0260: stopped: P0100 on line 5
