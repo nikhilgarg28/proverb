@@ -699,6 +699,19 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy))
       | .le => ble x y
       | .gt => blt y x
       | .ge => ble y x
+  -- A comparison of `bool`s, `false` below `true`, by the prelude's
+  -- `Bool.not`, `Bool.xor`, `Bool.and` and `Bool.or`.
+  | .cmp op, [(a, .bool), (b, .bool)] =>
+    let lt (x y : KTm) := apps (c "Bool.and") [.app (c "Bool.not") x, y]
+    let le (x y : KTm) := apps (c "Bool.or") [.app (c "Bool.not") x, y]
+    let (x, y) := ((.var a : KTm), (.var b : KTm))
+    some <| match op with
+      | .eq => .app (c "Bool.not") (apps (c "Bool.xor") [x, y])
+      | .ne => apps (c "Bool.xor") [x, y]
+      | .lt => lt x y
+      | .le => le x y
+      | .gt => lt y x
+      | .ge => le y x
   | .not, [(a, .bool)] => some (.app (c "Bool.not") (.var a))
   -- `!x` is `Int.lnot x` signed, which keeps the magnitude
   -- (`Int.lnot_fits`), and `x ^ (2^W - 1)` unsigned, below `2^W` as both

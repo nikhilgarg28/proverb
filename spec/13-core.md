@@ -785,7 +785,10 @@ operands' models, a `Bool` that is `true` exactly when the comparison
 holds (`Nat.ble (a + 1) b` for `a < b` on unsigned operands, `Int.blt a b`
 on signed ones, `Bool.not` of the equality decider for `!=`), and `!` on a
 `bool` is `Bool.not` of its operand, and `&`, `|` and `^` on `bool` are
-`Bool.and`, `Bool.or` and the prelude's `Bool.xor` of theirs, so each arm of a `case` on the result
+`Bool.and`, `Bool.or` and the prelude's `Bool.xor` of theirs; a comparison of two
+`bool`s, with `false` below `true`, is `Bool.not (Bool.xor a b)` for `==`,
+`Bool.xor a b` for `!=`, `Bool.and (Bool.not a) b` for `<` and
+`Bool.or (Bool.not a) b` for `<=` (`>` and `>=` swap the operands), so each arm of a `case` on the result
 knows the comparison's outcome; the prelude's reflection lemmas turn such a
 fact into the comparison or its negation. The prelude's lemmas are checked
 definitions like any other: some are written as terms, and others are
