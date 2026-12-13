@@ -13,6 +13,21 @@ rejects a proof expression at that position. For example, a function returning
 applies to proposed `assume!` sites inside trusted bodies. The logical checker
 determines the precise proposition in proof contexts.
 
+Signature checks include associated permission types in unconditional
+`needs` and `gives` entries (`fn.contract.fungible`). The declaring
+interface must imply `std::perm::Fungible` for that projection. The check
+uses resolved bounds, including supertraits, and shares the answer across
+uses of the member during one check. It runs even for a method without
+a body. Conditional entries and types missing from the signature still
+need representation.
+
+The private trait query checks a direct `Logical` requirement on `Self`
+when every candidate's receiver is logical by its type structure. This
+includes `()`, used for `Iterator::Needs` by ranges. The query keeps
+the associated bound and checks each implementation. Receivers requiring
+additional evidence, such as an abstract type parameter, remain unsupported
+in this query. Witness bodies are checked during elaboration.
+
 ## Input and output
 
 The input is what name resolution made. The output is a list of errors

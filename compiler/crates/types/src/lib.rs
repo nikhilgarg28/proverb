@@ -964,6 +964,46 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
 /// What the reporting passes over every declaration find of those they
 /// have not been through (`Sigs::done`). What they find of a done file's
 /// declarations reads only done files', and was found with them.
+/// Check represented permission types even for a trait method with no
+/// body. The result belongs to the projection declaration and is shared by
+/// every use of that declaration in this signature environment.
+fn associated_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut checked = FastMap::default();
+    let mut out = Vec::new();
+    for f in &sigs.fns {
+        if f.contract_tys.is_empty() || sigs.done(f.file) {
+            continue;
+        }
+        for entry in &f.contract_tys {
+            let Kind::Associated(owner, token, _) = sigs.interner.global_kind(entry.ty) else {
+                continue;
+            };
+            let Some(member) = sigs
+                .traits
+                .get(&owner)
+                .and_then(|tr| tr.associated.iter().find(|a| a.token == token))
+            else {
+                continue;
+            };
+            if *checked
+                .entry((owner, token))
+                .or_insert_with(|| queries::fungible_projection(reader, sigs, owner, member))
+            {
+                continue;
+            }
+            let diagnostic = Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("{} is not bounded by Fungible", member.name),
+                reader.node(f.file, entry.node).span(),
+                "this permission needs a Fungible bound",
+            )
+            .help("add a Fungible bound, or use an ordinary parameter or result");
+            out.push((f.file, diagnostic));
+        }
+    }
+    out
+}
+
 fn reports(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -978,6 +1018,7 @@ fn reports(
         .chain(defaults::check(reader, sigs))
         .chain(foreign::types(reader, foreign))
         .chain(foreign::trusted_roots(reader, sigs))
+        .chain(associated_permissions(reader, sigs))
         .filter(|(file, _)| !sigs.done(*file))
         .collect()
 }
