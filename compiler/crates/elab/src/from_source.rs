@@ -172,7 +172,7 @@ pub fn std_library(
 /// [`std_library`] made it, and `std_env`, its view as [`std_env`] made
 /// it: only the program's own declarations are elaborated, and they
 /// follow the library. Check the result with
-/// [`c::check::check_program_after`], naming the library's functions.
+/// [`c::check::check_program_over`], with the library's admitted environment.
 pub fn chapter13_program_after(
     st: &mut Store,
     resolved: &Resolved,

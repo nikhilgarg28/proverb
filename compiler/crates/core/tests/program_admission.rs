@@ -148,3 +148,46 @@ fn slice_length_and_its_proof_use_the_checked_target() {
     p["pointerWidth"] = json!(17);
     rejected(p, "unsupported pointer width");
 }
+
+#[test]
+fn cached_library_requires_its_declarations_and_store() {
+    let mut st = c::new_store();
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
+    )).unwrap();
+    let mut base = read(&mut st, fixture["program"].take()).after(c::prelude());
+    c::check::check_program(&mut st, &base).unwrap();
+    base.freeze();
+    let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+    let mut st = Store::over_sealed(std::sync::Arc::new(st));
+    let p = c::Program::default().after(&base);
+    c::check::check_program_over(&mut st, &p, None, &library).unwrap();
+    let mismatch = |st: &mut Store, p: &c::Program| {
+        let err = c::check::check_program_over(st, p, None, &library).unwrap_err();
+        assert!(err.to_string().contains("does not extend"), "{err}");
+    };
+    mismatch(&mut c::new_store(), &p);
+    let mut altered = p.clone();
+    altered.bodies.make_mut()[0].1 = p.bodies.iter().last().unwrap().1.clone();
+    mismatch(&mut st, &altered);
+    let mut altered = p.clone();
+    altered.definitions.make_mut()[0].opaque_body ^= true;
+    mismatch(&mut st, &altered);
+
+    // A client implementation is new even if all its methods refer to
+    // library functions. It still has to name an actual trait.
+    let mut client = p;
+    client.impls.push(c::Impl {
+        r#trait: "UnknownTrait".into(),
+        ty: c::Ty::Bool,
+        members: vec![("run".into(), "main".into())],
+        witness: c::terms::mk::c(&mut st, "True", &[]),
+        type_params: vec![],
+        indices: vec![],
+        args: vec![],
+        trait_indices: vec![],
+        assoc_tys: vec![],
+    });
+    let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();
+    assert!(err.to_string().contains("no trait UnknownTrait"), "{err}");
+}

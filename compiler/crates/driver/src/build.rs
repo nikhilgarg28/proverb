@@ -277,7 +277,6 @@ fn build_chapter13(
             Checked13::filling_after(
                 &mut st,
                 &mut joined,
-                &|n| source.checked.contains(n),
                 &proverb_elab::from_typed::FactSearch,
                 source.library_kernel.as_deref(),
             )

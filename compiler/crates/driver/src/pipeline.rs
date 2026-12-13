@@ -74,10 +74,8 @@ pub struct Chapter13 {
     /// library's, which checking extends with a layer of its own.
     pub store: std::sync::Arc<proverb_store::terms::Store>,
     /// The program after the toolchain's checked standard library (and
-    /// the prelude), whose functions `checked` names.
+    /// the prelude).
     pub program: proverb_core::chapter13::Program,
-    /// The functions whose bodies are checked already (`core.syntax.decls`).
-    pub checked: std::collections::HashSet<String>,
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
@@ -857,10 +855,6 @@ pub fn load(
             core: Core::Chapter13(Box::new(Chapter13 {
                 store: std::sync::Arc::new(st),
                 program,
-                checked: library
-                    .as_ref()
-                    .map(|l| l.checked_fns())
-                    .unwrap_or_default(),
                 library_kernel: library.and_then(|l| l.kernel.clone()),
                 origins,
                 main,
