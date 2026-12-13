@@ -2791,7 +2791,13 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
     return .bool
   if ["<<", ">>"].contains op then
     let a ← expr l exp
-    let _ ← expr r (some (.int "u32"))
+    -- a count of any unsigned integer type keeps its width; an
+    -- unconstrained literal is a `u32` (`ops.int.bits`)
+    let c ← expr r none
+    let unsigned := match ← shallow c with
+      | .int s => ["u8", "u16", "u32", "u64", "u128", "usize"].contains s
+      | _ => false
+    if !unsigned then expect r c (some (.int "u32"))
     if !(← numeric a false false) then
       report "P0206" n
       return .error
@@ -5546,6 +5552,18 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let sig := w.fns[id]!
       let source := w.files[sig.file]!
       if source.pkg != declared.pkg || source.src.dirs != declared.src.dirs then continue
+      -- a logical type's size and its equations are the compiler's
+      -- (`types.logical.size`): only those it has are taken
+      let sizeMember := hasClass w adt.file adt.node "Logical" &&
+        (sig.name == "size_by" || (sig.name == "size" && adt.generics.isEmpty) ||
+          (match sig.name.dropPrefix? "size_eq_" with
+           | some v => adt.variants.any (·.1 == v.toString) ||
+               (adt.kind == "StructItem" && v.toString == adt.name)
+           | none => false))
+      if sizeMember then
+        let tok := (source.src.child sig.node "Ident").getD sig.node
+        out := out.modify sig.file fun r => {r with errors := r.errors.push ("P0219",source.src.line tok)}
+        continue
       if seen.contains sig.name then
         let tok := (source.src.child sig.node "Ident").getD sig.node
         out := out.modify sig.file fun r => {r with errors := r.errors.push ("P0219",source.src.line tok)}
