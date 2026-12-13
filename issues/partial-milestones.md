@@ -24,8 +24,10 @@ conversion. The caller cannot supply a representation witness.
 - [x] Expand public companions for qualified fields from child module
   files. Verify nested generic products, missing writes and a private
   field after reloading the same package.
-- [ ] Generalize nested shapes through imports, parameterized aliases
-  and dependent generic uses.
+- [x] Support explicit child type imports, grouped renames and module
+  aliases. Preserve the type arguments and the child’s visibility.
+- [ ] Generalize nested shapes through globs, re-exports, parameterized
+  aliases and dependent generic uses.
 - [ ] Exercise the relation through generic calls and the associated
   type of every Partible implementation.
 - [x] Compare release objects against direct scalar, record and array
@@ -227,3 +229,13 @@ can call `write` from the cursor bound alone. It needs no proof binding
 at the loop head. Both use Copy data, a literal length and a local array
 during push. General lengths and non-Copy construction remain separate
 steps.
+
+### 2026-12-13, imported child products
+
+The nested packet also works with `use owner::Pair`, `use owner as child`
+and `use owner::{Pair as Coords}`. The same use-tree traversal supplies
+the spelling during expansion and the path during name resolution.
+The owner still controls which companions it exposes. The renamed
+packet returned 20 on LLVM and Cranelift in release mode. Both the
+qualified and renamed versions reject a missing write and reject field
+access after a public field is made private.

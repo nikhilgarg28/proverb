@@ -5561,22 +5561,42 @@ fn main() -> u32 {
         let status = Command::new(w.0.join("packet")).status().unwrap();
         assert_eq!(status.code(), Some(20), "{backend}");
     }
-    w.write("src/main.prvb", program.replace("p.pair.y.write(12);", ""));
-    let out = w.run(&["check", "--chapter13"]);
-    let why = text(&out);
-    assert!(
-        !out.status.success() && why.contains("P0312") && why.contains("p.finish()"),
-        "{why}"
-    );
+    // Derive using all three spellings after reloading the same file.
+    // The owner still decides which fields can participate.
+    let imported = |use_item: &str, path: &str| {
+        program
+            .replace("owner::Pair<T>", path)
+            .replace("mod owner;", &format!("mod owner;\n{use_item}"))
+    };
+    for (use_item, path) in [
+        ("use owner::Pair;", "Pair<T>"),
+        ("use owner as child;", "child::Pair<T>"),
+        ("use owner::{Pair as Coords};", "Coords<T>"),
+    ] {
+        w.write("src/main.prvb", imported(use_item, path));
+        success(w.run(&["check", "--chapter13"]));
+    }
+    let renamed = imported("use owner::{Pair as Coords};", "Coords<T>");
+    for source in [program, &renamed] {
+        w.write("src/main.prvb", source.replace("p.pair.y.write(12);", ""));
+        let out = w.run(&["check", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains("p.finish()"),
+            "{why}"
+        );
+    }
     // A re-load must not reuse a previously visible field.
-    w.write("src/main.prvb", program);
     w.write("src/owner.prvb", owner.replace("pub y: T", "y: T"));
-    let out = w.run(&["check", "--chapter13"]);
-    let why = text(&out);
-    assert!(
-        !out.status.success() && why.contains("P0203") && why.contains("p.pair.x.write"),
-        "{why}"
-    );
+    for source in [program, &renamed] {
+        w.write("src/main.prvb", source);
+        let out = w.run(&["check", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0203") && why.contains("p.pair.x.write"),
+            "{why}"
+        );
+    }
 }
 
 #[test]

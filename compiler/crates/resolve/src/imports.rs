@@ -200,6 +200,41 @@ fn leaves<'s>(
     removal: Span,
     out: &mut Vec<Leaf<'s>>,
 ) {
+    visit_paths(tree, prefix, parent_absolute, removal, &mut |entry| {
+        out.push(Leaf {
+            file: site.file,
+            path: entry.path,
+            alias: entry.alias,
+            at: entry.at,
+            absolute: entry.absolute,
+            types_only: entry.types_only,
+            glob: entry.glob,
+            audience: site.audience,
+            reexport: site.reexport,
+            removal: entry.removal,
+        })
+    });
+}
+
+/// Import syntax shared by resolution and expansion before the world exists.
+/// The visitor does not assign identities or grant visibility.
+struct Entry<'s> {
+    path: Path<'s>,
+    alias: Option<Node<'s>>,
+    at: Node<'s>,
+    absolute: bool,
+    types_only: bool,
+    glob: bool,
+    removal: Span,
+}
+
+fn visit_paths<'s>(
+    tree: Node<'s>,
+    prefix: &Path<'s>,
+    parent_absolute: bool,
+    removal: Span,
+    visit: &mut impl FnMut(Entry<'s>),
+) {
     let mut path = prefix.clone();
     let (mut group, mut star, mut alias, mut after_as) = (None, false, None, false);
     let mut absolute = parent_absolute;
@@ -236,7 +271,7 @@ fn leaves<'s>(
                 // the only entry: deleting it deletes what holds it
                 (None, None) => removal,
             };
-            leaves(entry, &path, absolute, site, removal, out);
+            visit_paths(entry, &path, absolute, removal, visit);
             before = Some(entry);
         }
         return;
@@ -249,18 +284,46 @@ fn leaves<'s>(
     if types_only {
         path.pop();
     }
-    out.push(Leaf {
-        file: site.file,
+    visit(Entry {
         path,
         alias,
         at: tree,
         absolute,
         types_only,
         glob: star,
-        audience: site.audience,
-        reexport: site.reexport,
         removal,
     });
+}
+
+/// Explicit relative paths written at this file root. Expansion can use
+/// these spellings to propose a public child companion. The generated
+/// paths and the original use item still undergo normal name resolution.
+pub(super) fn explicit_paths<'a>(root: Node<'a>, text: &'a str) -> HashMap<&'a str, Vec<&'a str>> {
+    let mut paths = HashMap::new();
+    for item in root
+        .children()
+        .filter(|n| n.kind() == Kind::UseItem && !n.has_error())
+    {
+        let Some(tree) = item.child(Kind::UseTree) else {
+            continue;
+        };
+        visit_paths(tree, &Path::new(tree), false, item.span(), &mut |entry| {
+            if entry.absolute || entry.glob {
+                return;
+            }
+            let Some(local) = entry.alias.or_else(|| entry.path.last().copied()) else {
+                return;
+            };
+            if local.kind() != Kind::Ident || entry.path.iter().any(|n| n.kind() != Kind::Ident) {
+                return;
+            }
+            paths.insert(
+                local.text(text),
+                entry.path.iter().map(|n| n.text(text)).collect(),
+            );
+        });
+    }
+    paths
 }
 
 /// What the leaves binding one name in one namespace bind, by leaf, held

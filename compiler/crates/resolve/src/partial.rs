@@ -6,7 +6,7 @@
 //! Qualified names still go through ordinary resolution. Private fields
 //! and companions without public constructors stay behind the boundary.
 use proverb_syntax::{Kind as K, Node, Parsed};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 pub(super) struct Product<'a> {
@@ -45,6 +45,12 @@ pub(super) type Products<'a> = BTreeMap<&'a str, Product<'a>>;
 pub(super) type Exports = BTreeMap<Vec<String>, Vec<String>>;
 type Children<'a, 'm> = Option<(&'m [String], &'a Exports)>;
 
+struct Names<'a, 'm> {
+    children: Children<'a, 'm>,
+    imports: &'m HashMap<&'a str, Vec<&'a str>>,
+    generics: Option<Node<'a>>,
+}
+
 enum Shape<'a> {
     Named(&'a str, &'a str),
     Child(&'a str, String, &'a [String]),
@@ -61,39 +67,63 @@ enum Form {
 }
 
 impl<'a> Shape<'a> {
-    fn read(n: Node<'a>, text: &'a str, children: Children<'a, '_>) -> Option<Self> {
+    fn read(n: Node<'a>, text: &'a str, names: &Names<'a, '_>) -> Option<Self> {
         match n.kind() {
             K::PathType => {
-                let mut segments = n
+                let path: Vec<_> = n
                     .children()
                     .filter(|c| c.kind() == K::PathSeg)
-                    .filter_map(|s| s.child(K::Ident));
-                let first = segments.next()?;
-                let Some(second) = segments.next() else {
-                    return Some(Self::Named(n.text(text), first.text(text)));
+                    .filter_map(|s| s.child(K::Ident))
+                    .collect();
+                let first = path.first()?.text(text);
+                let last = path.last()?;
+                let plain = Self::Named(
+                    n.text(text),
+                    if path.len() == 1 { first } else { n.text(text) },
+                );
+                let Some((module, exports)) = names.children else {
+                    return Some(plain);
                 };
-                if let Some((module, exports)) = children {
-                    let mut path = module.to_vec();
-                    path.push(first.text(text).into());
-                    let mut name = second;
-                    for segment in segments {
-                        path.push(name.text(text).into());
-                        name = segment;
-                    }
-                    path.push(name.text(text).into());
-                    if let Some(leaves) = exports.get(&path) {
-                        let mut partial = n.text(text).to_owned();
-                        partial
-                            .insert_str((name.span().start - n.span().start) as usize, "Partial");
-                        return Some(Self::Child(n.text(text), partial, leaves));
-                    }
+                // A type parameter can shadow a module-level import.
+                if names.generics.is_some_and(|g| {
+                    g.children()
+                        .any(|p| p.child(K::Ident).is_some_and(|id| id.text(text) == first))
+                }) {
+                    return Some(plain);
                 }
-                Some(Self::Named(n.text(text), n.text(text)))
+                let imported = names
+                    .imports
+                    .get(first)
+                    .filter(|_| path[0].span().start == n.span().start);
+                let mut relative = imported.cloned().unwrap_or_else(|| vec![first]);
+                relative.extend(path[1..].iter().map(|n| n.text(text)));
+                if relative.len() < 2 {
+                    return Some(plain);
+                }
+                let key: Vec<_> = module
+                    .iter()
+                    .cloned()
+                    .chain(relative.iter().map(|x| x.to_string()))
+                    .collect();
+                let Some(leaves) = exports.get(&key) else {
+                    return Some(plain);
+                };
+                if imported.is_none() {
+                    let mut partial = n.text(text).to_owned();
+                    partial.insert_str((last.span().start - n.span().start) as usize, "Partial");
+                    return Some(Self::Child(n.text(text), partial, leaves));
+                }
+                // Keep the supplied type arguments exactly as written, and
+                // name the companion in the module of the imported product.
+                let (product, prefix) = relative.split_last()?;
+                let suffix = &n.text(text)[(last.span().end - n.span().start) as usize..];
+                let partial = format!("{}::Partial{product}{suffix}", prefix.join("::"));
+                Some(Self::Child(n.text(text), partial, leaves))
             }
             K::TupleType => Some(Self::Tuple(
                 n.children()
                     .filter(|c| !c.is_token())
-                    .map(|t| Self::read(t, text, children))
+                    .map(|t| Self::read(t, text, names))
                     .collect::<Option<_>>()?,
             )),
             K::ArrayType => {
@@ -106,7 +136,7 @@ impl<'a> Shape<'a> {
                     .parse()
                     .ok()?;
                 Some(Self::Array(
-                    Box::new(Self::read(element, text, children)?),
+                    Box::new(Self::read(element, text, names)?),
                     len,
                 ))
             }
@@ -360,7 +390,13 @@ fn products_in<'a>(
     if !text.contains("Partible") {
         return Ok(products);
     }
+    let imports = crate::imports::explicit_paths(root, text);
     for item in root.children().filter(|i| derives_partible(*i, text)) {
+        let names = Names {
+            children,
+            imports: &imports,
+            generics: item.child(K::Generics),
+        };
         let unsupported = || {
             "Partible currently requires a struct with type parameters only and named fields of named types, tuples or fixed arrays".to_string()
         };
@@ -391,7 +427,7 @@ fn products_in<'a>(
                     .ok_or_else(unsupported)?;
                 Ok(Field {
                     name: n.child(K::Ident).ok_or_else(unsupported)?.text(text),
-                    ty: Shape::read(ty, text, children).ok_or_else(unsupported)?,
+                    ty: Shape::read(ty, text, &names).ok_or_else(unsupported)?,
                     visibility: visibility(n, text),
                 })
             })
