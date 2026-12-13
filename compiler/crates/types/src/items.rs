@@ -431,6 +431,7 @@ pub struct Sigs {
     /// constants and statics
     pub values: crate::record::ItemTable<Ty>,
     /// the parameter types of declared propositions (`logic.prop.decl`)
+    /// and of opaque permissions, `perm Alive(k: Lifetime);`
     #[serde(default)]
     pub props: crate::record::ItemTable<Vec<Ty>>,
     /// the impls whose type is an ADT of the program, by the ADT
@@ -463,6 +464,19 @@ pub struct Sigs {
 }
 
 impl Sigs {
+    /// Whether a value of this kind is a logical value (`types.logical`):
+    /// a logical primitive, a model `ModelOf<T>` (the `Model` trait's
+    /// projection) or a logical struct or enum. A field of such a type
+    /// holds nothing at run time.
+    pub fn logical_value(&self, kind: Kind) -> bool {
+        match kind {
+            k if k.logical() => true,
+            Kind::Associated(tr, ..) => Some(tr) == self.model_trait,
+            Kind::Adt(id, _) => self.adts.get(&id).is_some_and(|d| d.logical),
+            _ => false,
+        }
+    }
+
     /// Whether the passes over every declaration have been through `file`.
     pub(crate) fn done(&self, file: FileId) -> bool {
         file.0 < self.done_files
@@ -3397,13 +3411,16 @@ fn collect_file(
         sigs.values.insert(id, ty);
     }
 
-    // declared propositions: their parameters' types
+    // declared propositions and opaque permissions (a `perm` with no
+    // fields): their parameters' types
     for &id in items {
         let item = world.item(id);
-        if item.kind != ItemKind::Prop {
+        let decl = reader.node(item.file, item.node);
+        let opaque_perm =
+            item.kind == ItemKind::Perm && !decl.children().any(|c| c.kind() == K::LBrace);
+        if item.kind != ItemKind::Prop && !opaque_perm {
             continue;
         }
-        let decl = reader.node(item.file, item.node);
         let Some(params) = prop_parameters(decl) else {
             continue;
         };

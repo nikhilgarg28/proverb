@@ -276,6 +276,7 @@ types-logical/snapshot-grants-nothing.reject.prvb: 1 left out
 types-logical/snapshot-numeral-field.accept.prvb: P0200
 types-logical/snapshot-numeral-inferred.accept.prvb: 1 left out
 types-logical/snapshot-numeral-limits.accept.prvb: P0200
+types-logical/structural-length.accept.prvb: 2 left out
 types-param/copy-param-used-twice.accept.prvb: 2 left out
 types-param/generic-discards-param.reject.prvb: core rejects
 types-param/linear-elements-consumed.accept.prvb: 1 left out

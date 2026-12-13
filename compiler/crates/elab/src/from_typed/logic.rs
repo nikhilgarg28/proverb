@@ -1936,7 +1936,23 @@ impl Types<'_> {
             {
                 match root_perm(self.d.path_of(*path)) {
                     Some(r) if args.is_empty() && indices.is_empty() => Ok((Entry::Root(r), true)),
-                    _ => unsupported(node, "a permission in a contract"),
+                    Some(_) => unsupported(node, "a permission in a contract"),
+                    // a declared opaque permission at its indices
+                    // (`perm Alive(k: Lifetime);`)
+                    None if args.is_empty() => {
+                        let indices = indices
+                            .iter()
+                            .map(|i| self.term(self.d.term(*i), s))
+                            .collect::<R<Vec<_>>>()?;
+                        Ok((
+                            Entry::Perm {
+                                name: self.path(*path),
+                                indices,
+                            },
+                            true,
+                        ))
+                    }
+                    None => unsupported(node, "a permission with type arguments in a contract"),
                 }
             }
             // the unit permission holds nothing: an entry of the unit type,
@@ -2081,8 +2097,14 @@ impl Types<'_> {
                 Ok(f)
             }
             K::Unfold { call } => self.unfold(call, s),
-            // the Core form of a declared proposition is not settled
-            K::PropApp { .. } => unsupported(e.node, "a declared proposition"),
+            // an opaque proposition at its arguments (`logic.prop.opaque`)
+            K::PropApp { prop, args } => {
+                let mut f = t_::c(self.d.path_of(*prop), &[]);
+                for a in args {
+                    f = t_::app(f, self.term(a, s)?);
+                }
+                Ok(f)
+            }
             K::Final(x) => self.final_value(e, *x, s),
             K::Struct { fields, base: None } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;

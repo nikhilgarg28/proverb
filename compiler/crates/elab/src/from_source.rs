@@ -275,7 +275,7 @@ fn core_checks_covered(
             let by_path = || {
                 decls.iter().position(|(k, d)| {
                     d.is_ok()
-                        && ["fn ", "type ", "trait ", "prop "]
+                        && ["fn ", "type ", "trait ", "prop ", "perm "]
                             .iter()
                             .any(|p| k.strip_prefix(p) == Some(e.decl.as_str()))
                 })
@@ -356,7 +356,7 @@ fn uses_only_covered(
     // inherent one is keyed by its type, which other uses name, so not
     // that.
     let target = |key: &str| {
-        ["fn ", "type ", "trait ", "prop "]
+        ["fn ", "type ", "trait ", "prop ", "perm "]
             .iter()
             .find_map(|k| key.strip_prefix(k))
             .or_else(|| {

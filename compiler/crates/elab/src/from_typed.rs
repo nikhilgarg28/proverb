@@ -906,6 +906,9 @@ pub enum Elaborated {
     /// written, for Core to check (`core.check.bound`): each prelude
     /// declaration's name with std's (a trait's comes with its interface).
     Bound(Vec<(String, c::BoundDecl)>),
+    /// An opaque permission type, with whether it is linear
+    /// (`perm.linear`).
+    Perm(String, bool),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -939,6 +942,7 @@ impl Elaborated {
             Elaborated::Definition(_)
             | Elaborated::Pending(_)
             | Elaborated::Inductive(_)
+            | Elaborated::Perm(..)
             | Elaborated::Nothing => {}
         }
     }
@@ -1358,8 +1362,42 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     .collect(),
             }))
         }
-        // the Core form of a declared proposition is not settled
-        t::DeclKind::Prop { .. } => unsupported(d.node, "a declared proposition"),
+        // An opaque proposition, `prop Dead(k: Lifetime);`
+        // (`logic.prop.opaque`, RFC 0063): a definition of type
+        // `Π params. Prop` whose value is `True`, marked opaque so that
+        // neither the kernel nor search unfolds it. Only trusted rules
+        // give its proofs.
+        // An opaque permission, `perm Alive(k: Lifetime);`: a permission
+        // type of the program that only trusted rules give.
+        t::DeclKind::Perm(p) if p.fields.is_empty() && p.type_params.is_empty() => {
+            Ok(Elaborated::Perm(name, p.linear))
+        }
+        t::DeclKind::Prop { params } => {
+            let domains = params
+                .iter()
+                .map(|p| tys.model_type(d.node, p.ty))
+                .collect::<R<Vec<_>>>()?;
+            let ty = domains
+                .iter()
+                .rev()
+                .fold(c::TmTree::Sort { u: 0 }, |r, a| c::tree::pi(a.clone(), r));
+            let value = domains
+                .iter()
+                .rev()
+                .fold(c::tree::c("True", &[]), |r, a| c::tree::lam(a.clone(), r));
+            let lower = |t: &c::TmTree| {
+                c::tree::lower_closed(t)
+                    .or_else(|_| unsupported(d.node, "a proposition the kernel does not represent"))
+            };
+            Ok(Elaborated::Definition(
+                proverb_core::proof_kernel::Definition {
+                    name,
+                    r#type: lower(&ty)?,
+                    value: lower(&value)?,
+                    opaque_body: true,
+                },
+            ))
+        }
         _ => unsupported(d.node, "this kind of declaration"),
     }
 }
@@ -1633,6 +1671,7 @@ fn elaborate_program_over(
             Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
+            Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
             Elaborated::Nothing => {}
         }
     }
@@ -2205,6 +2244,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
             Elaborated::Pending(d) => pending.push(*d),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
+            Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
             Elaborated::Fn(f) if !f.sig_holes.is_empty() => {
                 sigs.push(PendingSig {
                     name: f.name.clone(),
