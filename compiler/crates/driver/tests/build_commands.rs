@@ -4398,7 +4398,13 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
     let report = read();
     assert_eq!(report["pipeline"], "chapter13");
     assert_eq!(report["scope"], "all-declarations");
-    assert!(!report["assumptions"].as_array().unwrap().is_empty());
+    let assumptions = report["assumptions"].as_array().unwrap();
+    assert!(!assumptions.is_empty());
+    assert!(assumptions.iter().all(|a| {
+        a["signature_json"]
+            .as_str()
+            .is_some_and(|s| s.starts_with('{'))
+    }));
     assert_eq!(report["grants"], json!([]));
     w.write("proofs.json", "stale");
     let mut executable = args.to_vec();

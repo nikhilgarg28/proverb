@@ -405,9 +405,16 @@ fn chapter13_report(
         .iter()
         .map(|(name, _)| name.as_str())
         .collect();
+    // The Core term tree can exceed a consumer's default JSON nesting
+    // limit even for std. Keep the exact wire signature as a field that
+    // can be decoded independently of the assumption inventory.
+    let signature = |sig: &proverb_core::chapter13::FnSig| {
+        serde_json::to_string(sig).expect("a checked signature serializes in its store")
+    };
     let mut assumptions = Vec::new();
     for (name, sig) in &program.trusted {
-        assumptions.push(json!({"name": name, "kind": "trusted", "signature": sig}));
+        assumptions
+            .push(json!({"name": name, "kind": "trusted", "signature_json": signature(sig)}));
     }
     let mut grants = Vec::new();
     for (name, sig) in &program.fns {
@@ -422,7 +429,7 @@ fn chapter13_report(
             } else {
                 "bodyless"
             };
-            assumptions.push(json!({"name": name, "kind": kind, "signature": sig}));
+            assumptions.push(json!({"name": name, "kind": kind, "signature_json": signature(sig)}));
         }
     }
     json!({
