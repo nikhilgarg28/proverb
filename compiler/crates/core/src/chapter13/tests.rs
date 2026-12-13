@@ -104,6 +104,15 @@ impl super::check::Search for NewestFact {
 
 #[test]
 fn the_checker_agrees_with_the_model_on_every_program() {
+    check_corpus(false);
+}
+
+#[test]
+fn parallel_checking_preserves_the_models_verdicts_messages_and_fills() {
+    check_corpus(true);
+}
+
+fn check_corpus(parallel: bool) {
     let prelude = super::prelude();
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
@@ -118,7 +127,11 @@ fn the_checker_agrees_with_the_model_on_every_program() {
         let whole = fixture.program.after(prelude);
         if let Some(want) = &fixture.fills {
             // A program to fill in: the fill's verdict, and what it resolves to.
-            let got = super::check::check_program_with(&mut st, &whole, Some(&NewestFact));
+            let got = if parallel {
+                super::check::check_parallel(&mut st, &whole, Some(&NewestFact), None, 2)
+            } else {
+                super::check::check_program_with(&mut st, &whole, Some(&NewestFact))
+            };
             let same = match &got {
                 Ok(fs) => fixture.error.is_none() && fs == want,
                 Err(e) => fixture.error.as_ref() == Some(e) && want.is_empty(),
@@ -131,7 +144,11 @@ fn the_checker_agrees_with_the_model_on_every_program() {
             }
             continue;
         }
-        let verdict = super::check::check_program(&mut st, &whole);
+        let verdict = if parallel {
+            super::check::check_parallel(&mut st, &whole, None, None, 2).map(|_| ())
+        } else {
+            super::check::check_program(&mut st, &whole)
+        };
         if verdict.as_ref().err() != fixture.error.as_ref() {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
