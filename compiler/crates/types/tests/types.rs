@@ -874,3 +874,44 @@ fn replayed_opening_checks_the_current_definition() {
         }
     }
 }
+
+#[test]
+fn exporting_a_type_cannot_drop_a_requested_implementation() {
+    use proverb_types::typed_out::emit_all;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../litmus-packages/impl-termination/derive-field-without.reject.json"
+    ))
+    .unwrap();
+    let source = fixture["files"]["app/src/lib.prvb"].as_str().unwrap();
+    for (text, missing) in [
+        (source, Some("Clone")),
+        (
+            "use std::clone::Clone as Duplicate; #[derive(Duplicate)] struct S {}",
+            Some("Duplicate"),
+        ),
+        ("trait Copy {} #[derive(Copy)] struct S {}", Some("Copy")),
+        (
+            "use std::marker::Copy as Duplicate; #[derive(Duplicate)] struct S {}",
+            None,
+        ),
+        ("#[derive(Model, Copy)] struct S { x: u32 }", None),
+        ("#[derive(Logical)] struct S { n: Nat }", None),
+        ("#[derive(!Discard)] struct S {}", None),
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+        assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
+        let failures: Vec<_> = emit_all(&resolved, &checked)
+            .into_iter()
+            .filter_map(|(_, t)| t.err())
+            .collect();
+        assert_eq!(
+            failures.len(),
+            usize::from(missing.is_some()),
+            "{text}: {failures:?}"
+        );
+        if let Some(name) = missing {
+            assert!(failures[0].what.contains(name), "{text}: {failures:?}");
+        }
+    }
+}
