@@ -4596,3 +4596,27 @@ fn chapter13_distinguishes_possible_assignment_from_definite_initialization() {
         }
     }
 }
+
+#[test]
+fn chapter13_requires_consumption_before_automatic_field_cleanup() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "."];
+    let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
+    for body in [
+        "fn lose(t: Ticket) {}",
+        "struct Auto { t: Ticket } impl Drop for Auto { fn drop(&mut self) {} }",
+    ] {
+        w.write("main.prvb", format!("{ticket}\n{body}"));
+        let out = w.run(&args);
+        assert!(
+            out.status.code() == Some(1) && text(&out).contains("P0311"),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "main.prvb",
+        include_str!("../../../../litmus/values-drop/drop-wraps-linear.accept.prvb"),
+    );
+    success(w.run(&args));
+}

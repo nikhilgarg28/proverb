@@ -4330,18 +4330,17 @@ impl<'a> Body<'a> {
 
     /// A struct declared `!Discard`, which only `destruct` takes apart.
     fn linear_struct(&self, ty: &t::TyId) -> bool {
-        match self.tys.d.ty(*ty) {
-            t::Ty::Adt { path, .. } => {
-                let name = self.tys.d.path_of(*path);
-                self.tys
-                    .env
-                    .adts
-                    .0
-                    .iter()
-                    .any(|s| s.name == name && s.linear)
-            }
-            _ => false,
-        }
+        matches!(self.tys.d.ty(*ty), t::Ty::Adt {path, ..}
+            if self.linear_struct_named(self.tys.d.path_of(*path)))
+    }
+
+    fn linear_struct_named(&self, name: &str) -> bool {
+        self.tys
+            .env
+            .adts
+            .0
+            .iter()
+            .any(|s| s.name == name && s.linear)
     }
 
     /// Core's Copy (`core.check.copy`) in this function.
@@ -4925,6 +4924,24 @@ impl<'a> Body<'a> {
         }
         if self.drop_impl(ty).is_some() {
             return self.drop_call(p, ty);
+        }
+        // A whole explicitly linear struct needs a source consumption.
+        // Automatically unpacking its fields cannot discharge the outer
+        // obligation, even if all the fields are plain.
+        if let c::Ty::Named { name, .. } = ty
+            && self.linear_struct_named(name)
+        {
+            return Err(Unsupported {
+                node: self.at,
+                construct: "an unconsumed linear value",
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: 311,
+                    message: "a linear value would be discarded here",
+                    help: "Move the value into a consuming call or explicitly take it apart before leaving this scope.".into(),
+                }),
+                internal: false,
+            });
         }
         match ty {
             c::Ty::Param { .. } => self.drop_call(p, ty),
