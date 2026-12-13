@@ -94,10 +94,20 @@ fn filled_erased_step_replays_in_a_new_store_without_search() {
     let fills = c::check::check_program_with(&mut st, &full, Some(&Intro)).unwrap();
     assert_eq!(fills.len(), 1);
     let sealed = p.filled(&mut st, &fills);
-    let value = c::terms::with_store(&mut st, || serde_json::to_value(sealed).unwrap());
+    let value = c::terms::with_store(&mut st, || serde_json::to_value(&sealed).unwrap());
     let mut fresh = c::new_store();
     let replay = read(&mut fresh, value).after(c::prelude());
     c::check::check_program(&mut fresh, &replay).unwrap();
+    let mut live = c::check::Session::default();
+    let filled = sealed.after(c::prelude());
+    assert_eq!(live.check(&mut st, &filled, 2).unwrap(), 0);
+    assert_eq!(
+        live.check(&mut st, &filled, 1).unwrap(),
+        filled.bodies.len() + filled.erased_fns.len()
+    );
+    // Reintroducing the hole in the erased row invalidates the environment
+    // even when every ordinary body matches the last successful revision.
+    assert!(live.check(&mut st, &full, 2).is_err());
 }
 
 #[test]
