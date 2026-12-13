@@ -667,31 +667,56 @@ fn decided_both_ways(
     direct: bool,
 ) -> Option<c::TmTree> {
     let known = facts(st, l);
-    for (h, b) in known.iter().cloned() {
-        let (t, value) = match &b {
-            c::TmTree::IsBool { t, value } => ((**t).clone(), *value),
-            _ => match spine(&b) {
+    let decided = |b: &c::TmTree| -> Option<(c::TmTree, bool)> {
+        match b {
+            c::TmTree::IsBool { t, value } => Some(((**t).clone(), *value)),
+            _ => match spine(b) {
                 Some(("Eq", [1], args)) if args.len() == 3 && *args[0] == konst("Bool") => {
                     match args[2] {
                         c::TmTree::Const { name, .. } if name == "Bool.true" => {
-                            ((*args[1]).clone(), true)
+                            Some(((*args[1]).clone(), true))
                         }
                         c::TmTree::Const { name, .. } if name == "Bool.false" => {
-                            ((*args[1]).clone(), false)
+                            Some(((*args[1]).clone(), false))
                         }
-                        _ => continue,
+                        _ => None,
                     }
                 }
-                _ => continue,
+                _ => None,
             },
-        };
+        }
+    };
+    // the facts that decide a `bool`, as `t = v`
+    let bools: Vec<(c::TmTree, c::TmTree, bool)> = known
+        .iter()
+        .filter_map(|(h, b)| decided(b).map(|(t, v)| (h.clone(), t, v)))
+        .collect();
+    for (h, t, value) in bools.iter().cloned() {
         let other = c::tree::eq(konst("Bool"), t.clone(), bool_const(!value));
         // A fact in scope as written, or by rewriting alone, so the search
-        // does not chain through facts.
+        // does not chain through facts; else one deciding the opposite of
+        // a term the kernel converts to `t` (a definition read through,
+        // a component of a pair written out).
         let stated = known
             .iter()
             .find(|(_, u)| *u == other)
-            .map(|(q, _)| q.clone());
+            .map(|(q, _)| q.clone())
+            .or_else(|| {
+                let opposite: Vec<&(c::TmTree, c::TmTree, bool)> = bools
+                    .iter()
+                    .filter(|(_, u, v)| *v != value && *u != t)
+                    .collect();
+                if opposite.is_empty() {
+                    return None;
+                }
+                let cands: Vec<c::TmTree> = opposite
+                    .iter()
+                    .map(|(_, u, v)| c::tree::eq(konst("Bool"), u.clone(), bool_const(*v)))
+                    .collect();
+                let refs: Vec<&c::TmTree> = cands.iter().collect();
+                let i = first_same(k, st, l, &other, &refs)?;
+                Some(opposite[i].0.clone())
+            });
         let p = stated.or_else(|| reflexivity(k, st, l, &other));
         let Some(p) = p.or_else(|| (!direct).then(|| rewrite(k, st, l, &other)).flatten()) else {
             continue;
@@ -1637,6 +1662,7 @@ pub(super) fn derive(
         .or_else(|| reflect(k, st, l, goal))
         .or_else(|| bool_branch(k, st, l, goal))
         .or_else(|| double_negation(k, st, l, goal))
+        .or_else(|| not_both(k, st, l, goal))
         .or_else(|| unfolded(k, st, l, goal))
         .or_else(|| modus_ponens(k, st, l, goal))
         .or_else(|| rewrite(k, st, l, goal))
@@ -3193,6 +3219,43 @@ fn fold_bool(t: &c::TmTree) -> c::TmTree {
         _ => None,
     };
     value.map_or(t, bool_const)
+}
+
+/// `!(p && q)` from `!p`, else from `!q`: `fun h => n (And.left h)`.
+fn not_both(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    let c::TmTree::Pi { domain, body } = goal else {
+        return None;
+    };
+    if **body != konst("False") {
+        return None;
+    }
+    let Some(("And", _, args)) = spine(domain) else {
+        return None;
+    };
+    let [p, q] = args.as_slice() else {
+        return None;
+    };
+    let not = |t: &c::TmTree| c::TmTree::Pi {
+        domain: Box::new(t.clone()),
+        body: Box::new(konst("False")),
+    };
+    let (side, n) = match derive_t(k, st, l, &not(p)) {
+        Some(n) => ("And.left", n),
+        None => ("And.right", derive_t(k, st, l, &not(q))?),
+    };
+    let part = apps(
+        konst(side),
+        [(*p).clone(), (*q).clone(), c::TmTree::Bound { i: 0 }],
+    );
+    Some(c::TmTree::Lam {
+        domain: domain.clone(),
+        body: Box::new(c::tree::app(super::holes::shift(&n, 1), part)),
+    })
 }
 
 /// Any goal from facts `n : P -> False` and `p : P` both in scope (the
