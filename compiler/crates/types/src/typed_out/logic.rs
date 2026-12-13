@@ -1137,6 +1137,10 @@ impl<'a> Emit<'a> {
         // an operator on operands other than numbers: its trait's member
         // (`ops.trait.logic`)
         if self.body.calls.contains_key(&n.index()) {
+            let token = self.operator_token(n).unwrap_or("");
+            if matches!(token, "<" | "<=" | ">" | ">=") {
+                return self.logic_order(n, token, a, b);
+            }
             let (sig, callee) = self.any_callee(n)?;
             let args = vec![self.term(a)?, self.term(b)?];
             let needs = self.call_needs(n, sig, &callee.types)?;
@@ -1181,6 +1185,32 @@ impl<'a> Emit<'a> {
             vec![self.term(a)?, self.term(b)?]
         };
         Ok(t::ExprKind::LogicOp { op, args })
+    }
+
+    /// An order between operands other than numbers, through the model's
+    /// `PartialOrder` member the typer called at `n` (`logic.eq.equiv`):
+    /// `a < b` is `lt(a, b)` and `a <= b` is `le(a, b)`; `>` and `>=` swap
+    /// the operands.
+    fn logic_order(
+        &mut self,
+        n: Node<'a>,
+        token: &str,
+        a: Node<'a>,
+        b: Node<'a>,
+    ) -> R<t::ExprKind> {
+        let (sig, callee) = self.any_callee(n)?;
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        let (a, b) = (self.term(a)?, self.term(b)?);
+        let args = if matches!(token, ">" | ">=") {
+            vec![b, a]
+        } else {
+            vec![a, b]
+        };
+        Ok(t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        })
     }
 
     /// A chain of `&&`, `||` or `==>` that names an operand, right-nested

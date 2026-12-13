@@ -2,6 +2,8 @@
 // so that library code relies on it by proof (`gen.std.logical`). In a
 // contract, `a == b` is the model's equivalence (`logic.eq.equiv`).
 
+use std::logical::{ModelOf, PartialOrder};
+
 pub enum Ordering {
     Less,
     Equal,
@@ -21,21 +23,39 @@ pub trait PartialEq: Model {
 pub trait Eq: PartialEq {}
 
 // `a < b` calls `lt`, and `<=`, `>`, `>=` call `le`, `gt`, `ge`
-// (`ops.trait.compare`). They are provided from `partial_cmp` and are not
-// overridden; `PartialOrd` names no order on the model yet, so they state
-// nothing more than `partial_cmp` does.
-pub trait PartialOrd: PartialEq {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>);
-    fn lt(&self, other: &Self) -> bool {
+// (`ops.trait.compare`). `partial_cmp` agrees with the model's order,
+// `PartialOrder` (`gen.std`): its result states each of `<`, `<=` both
+// ways on the models, so the provided comparisons follow from it with no
+// law of the order. They are provided and are not overridden.
+pub trait PartialOrd: PartialEq
+where
+    ModelOf<Self>: PartialOrder,
+{
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }));
+    fn lt(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self < other))
+    {
         match self.partial_cmp(&other) { Some(Ordering::Less) => true, _ => false }
     }
-    fn le(&self, other: &Self) -> bool {
+    fn le(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self <= other))
+    {
         match self.partial_cmp(&other) { Some(Ordering::Less) => true, Some(Ordering::Equal) => true, _ => false }
     }
-    fn gt(&self, other: &Self) -> bool {
+    fn gt(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self > other))
+    {
         match self.partial_cmp(&other) { Some(Ordering::Greater) => true, _ => false }
     }
-    fn ge(&self, other: &Self) -> bool {
+    fn ge(&self, other: &Self) -> (r: bool)
+        gives(@(r <==> self >= other))
+    {
         match self.partial_cmp(&other) { Some(Ordering::Greater) => true, Some(Ordering::Equal) => true, _ => false }
     }
 }
@@ -58,7 +78,14 @@ impl PartialEq for bool {
 impl Eq for bool {}
 
 impl PartialOrd for bool {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self == other { Some(Ordering::Equal) }
         else if other { Some(Ordering::Less) }
         else { Some(Ordering::Greater) }
@@ -84,7 +111,14 @@ impl PartialEq for char {
 impl Eq for char {}
 
 impl PartialOrd for char {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
