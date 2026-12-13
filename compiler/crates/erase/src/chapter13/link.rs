@@ -257,6 +257,11 @@ fn to_ty(t: &RTy) -> Ty {
             signed: *signed,
             size: false,
         },
+        RTy::Size { bits, signed } => Ty::Int {
+            width: *bits,
+            signed: *signed,
+            size: true,
+        },
         RTy::Bool => Ty::Bool,
         RTy::Char => Ty::Char,
         RTy::Float(w) => Ty::Float { width: *w },
@@ -347,6 +352,12 @@ impl<'a, 'p> Types<'a, 'p> {
         }
         let node = match t {
             RTy::Erased => return Ok(None),
+            RTy::Size { bits, signed } => {
+                return self.id(&RTy::Int {
+                    bits: *bits,
+                    signed: *signed,
+                });
+            }
             RTy::Int {
                 bits: 32,
                 signed: false,

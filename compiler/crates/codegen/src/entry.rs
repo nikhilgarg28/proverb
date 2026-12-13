@@ -90,6 +90,9 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
         let mut roots = vec![];
         for n in &sig.needs {
             match (&n.mode, &n.ty) {
+                (c::Mode::Val, c::LogicalTy::Root { .. }) if !n.perm || n.after.is_some() => {
+                    return Err("each root must be a by-value permission".into());
+                }
                 (c::Mode::Val, c::LogicalTy::Root { r }) if !roots.contains(r) => roots.push(*r),
                 (c::Mode::Val, c::LogicalTy::Root { .. }) => {
                     return Err("executable main may need each root permission only once".into());

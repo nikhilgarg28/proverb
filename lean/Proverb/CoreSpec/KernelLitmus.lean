@@ -1859,6 +1859,8 @@ def dropDefCases : List TraitCase :=
   [ case_ "a drop at the type's bounded parameter" [flag] [flag] "ok",
     case_ "a drop at an unbounded parameter" [{ name := "T" }] [{ name := "T" }] "ok",
     case_ "a drop that leaves out the type's bound" [flag] [{ name := "T" }] "core.check.drop-def",
+    case_ "a drop that adds Copy" [flag] [{ flag with copy := true }] "core.check.drop-def",
+    case_ "a drop that changes Discard" [{ flag with maybeLinear := true }] [flag] "core.check.drop-def",
     case_ "a drop that adds a bound the type does not declare" [{ name := "T" }] [flag] "core.check.drop-def",
     case_ "a drop of a type declared with no cleanup" [flag] [flag] "core.check.drop-def" (plain := true),
     case_ "a drop not marked as a Drop implementation's" [flag] [flag] "core.check.drop-def" (dropDef := false) ]
@@ -2367,13 +2369,25 @@ def putSig : Sig :=
   { params := [("x", .mut, u32)], ret := .owned (.tuple [])
     gives := [("pf", .ty (eq (intTy 32 false) (v (finalName "x")) (intConst 9 32 false)))] }
 
+/-- Test both the machine result and the range proof in the snapshot. -/
+def sliceLengthAt (width : Nat) : TraitCase :=
+  let E := intTy 8 false
+  let n := listLen E (seqList E (sliceRange width E) (v "s"))
+  let size := CTy.int width false true
+  { name := s!"slice length at {width} bits"
+    sig := { params := [("s", .shr, .slice u8)], ret := .owned size
+             gives := [("pf", .ty (eq (c "Nat") (intModel width false "result") n))] }
+    body := .var "r" size (.assign (loc "r") (.len (loc "s"))
+      (.ret (.copy (loc "r")) [.term (refl (c "Nat") n)]))
+    expect := "ok" }
+
 /-- The contents of slices, ranges and array values (`core.check.len`,
 `core.check.element`): lists of the prelude, which the kernel computes
 where they are built of constants. -/
 def seqCases : List TraitCase :=
   let E8 := intTy 8 false
   let E32 := intTy 32 false
-  let sList := seqList E8 (sliceRange E8) (v "s")
+  let sList := seqList E8 (sliceRange 64 E8) (v "s")
   let lenSig (want : KTm) : Sig :=
     { params := [("s", .shr, .slice u8)], ret := .owned usz
       gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") want))] }
