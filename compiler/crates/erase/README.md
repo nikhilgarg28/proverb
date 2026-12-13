@@ -117,6 +117,14 @@ specialization, reuse unchanged local instances with matching inputs and
 relink and verify the result. The threshold decision depends on the
 instance's own definition. Changing the declaration environment, store
 ancestry, target, policy or forced set prevents reuse of local instances.
+An initializer edit to an immutable scalar with the same name, type and
+position causes a fresh check of its readers. Bodies that invoked proof
+search are rechecked too, since a search can inspect the whole program.
+Unchanged bodies with identical filled terms can retain their lowering.
+The linker always rebuilds the data, even if no body used it. A change
+to string storage can affect the length in a function and therefore
+still invalidates the environment.
+
 A rejected check leaves the last successful pair intact. If erasure fails
 after checking advances, discard the old IR before the next edit.
 
