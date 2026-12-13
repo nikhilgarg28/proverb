@@ -1,0 +1,444 @@
+//! Prove that a private, verified function returns its sole input in
+//! place. This does not grant a source-level conversion. It recognizes
+//! an existing checked conversion by following its actual computations.
+//! Every output component must originate at the corresponding input
+//! path, with the same offset. No other computations may be discarded.
+use crate::native_layout::Layout;
+use proverb_erase::*;
+
+#[derive(Default)]
+pub struct Forward {
+    // None = not examined. Mark a function false before descending into
+    // callees so a recursive call cannot justify its own removal.
+    functions: Vec<Option<bool>>,
+    /// For each union, the only nonempty variant if it consists of
+    /// a single field occupying the entire representation.
+    payloads: Vec<Option<usize>>,
+}
+
+impl Forward {
+    pub fn analyze(p: &Program, layouts: &[Layout]) -> Self {
+        let mut payloads = vec![None; p.enums.len()];
+        for (ty, l) in p.types.iter().zip(layouts) {
+            let Type::Enum(e) = *ty else { continue };
+            let decl = &p.enums[e];
+            if !decl.untagged {
+                continue;
+            }
+            let mut variants = decl
+                .variants
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| !v.fields.is_empty());
+            if let Some((index, v)) = variants.next()
+                && variants.next().is_none()
+                && let [t] = v.fields.as_slice()
+                && l.variants[index] == [0]
+                && (l.size, l.align) == (layouts[t.0].size, layouts[t.0].align)
+            {
+                payloads[e] = Some(index);
+            }
+        }
+        let mut out = Self {
+            payloads,
+            functions: vec![None; p.functions.len()],
+        };
+        for id in 0..p.functions.len() {
+            out.check(p, layouts, id, 0);
+        }
+        out
+    }
+
+    pub fn input<'a>(&self, v: &'a Value) -> Option<&'a Operand> {
+        if let Value::Enum(e, variant, fields) = v
+            && self.payloads.get(*e) == Some(&Some(*variant))
+            && let [input] = fields.as_slice()
+        {
+            return Some(input);
+        }
+        if let Value::Call(id, args) = v
+            && self.functions.get(*id) == Some(&Some(true))
+            && let [Arg::Value(o)] = args.as_slice()
+        {
+            Some(o)
+        } else {
+            None
+        }
+    }
+
+    /// In a straight-line body two immutable values related by a proven
+    /// identity may share storage. Never merge a local with an observable
+    /// address or a write through a projection, even after its last read.
+    pub fn aliases(&self, f: &Function) -> Vec<Option<LocalId>> {
+        if self.functions.is_empty()
+            || !f
+                .statements
+                .iter()
+                .any(|s| matches!(s, Stmt::Assign(_, v) if self.input(v).is_some()))
+        {
+            return vec![];
+        }
+        let mut definitions = vec![0usize; f.locals.len()];
+        let mut aliases = vec![None; f.locals.len()];
+        for param in &f.params {
+            definitions[param.local.0] = if param.mode == Mode::Value { 1 } else { 2 };
+        }
+        for stmt in &f.statements {
+            match stmt {
+                Stmt::Assign(dst, v) => {
+                    if let Some(x) = dst.as_local() {
+                        definitions[x.0] += 1;
+                        if let Some(y) = self
+                            .input(v)
+                            .and_then(Operand::as_place)
+                            .and_then(Place::as_local)
+                            && y.0 < x.0
+                        {
+                            aliases[x.0] = Some(y);
+                        }
+                    } else {
+                        return vec![];
+                    }
+                    match v {
+                        Value::Address(_) | Value::Range(..) => return vec![],
+                        Value::Call(_, args) | Value::CallPtr(_, args)
+                            if args.iter().any(|a| !matches!(a, Arg::Value(_))) =>
+                        {
+                            return vec![];
+                        }
+                        _ => (),
+                    }
+                }
+                Stmt::Block(_) | Stmt::End(_) | Stmt::Return(_) => (),
+                _ => return vec![],
+            }
+        }
+        for (x, source) in aliases.iter_mut().enumerate() {
+            if definitions[x] != 1 || source.is_some_and(|y| definitions[y.0] != 1) {
+                *source = None;
+            }
+        }
+        aliases
+    }
+
+    fn check(&mut self, p: &Program, layouts: &[Layout], id: usize, depth: usize) -> bool {
+        if let Some(result) = self.functions[id] {
+            return result;
+        }
+        if depth > 64 {
+            return false;
+        }
+        self.functions[id] = Some(false);
+        let f = &p.functions[id];
+        let [
+            Param {
+                local,
+                mode: Mode::Value,
+            },
+        ] = f.params.as_slice()
+        else {
+            return false;
+        };
+        let Some(body) = f.body else { return false };
+        let a = &layouts[f.locals[local.0].ty.0];
+        let b = &layouts[f.result.0];
+        if !f.linkage.is_internal() || (a.size, a.align) != (b.size, b.align) {
+            return false;
+        }
+        let mut proof = Proof {
+            p,
+            f,
+            layouts,
+            origins: vec![None; f.locals.len()],
+        };
+        proof.origins[local.0] = Some(Origin::default());
+        let result = matches!(proof.run(body, self, depth), Some(Exit::Return));
+        self.functions[id] = Some(result);
+        result
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct Origin {
+    path: Vec<(Proj, u64)>,
+    offset: u32,
+}
+
+struct Proof<'a> {
+    p: &'a Program,
+    f: &'a Function,
+    layouts: &'a [Layout],
+    origins: Vec<Option<Origin>>,
+}
+
+enum Exit {
+    Next,
+    Break(usize),
+    Return,
+}
+
+impl Proof<'_> {
+    fn origin(&self, calls: &Forward, o: &Operand) -> Option<Origin> {
+        let place = o.as_place()?;
+        let Root::Local(x) = place.root else {
+            return None;
+        };
+        let mut from = self.origins[x.0].clone()?;
+        let mut ty = self.f.locals[x.0].ty;
+        for &step in &place.path {
+            let next = self.p.project(ty, step)?;
+            match step {
+                Proj::Payload { variant, field: 0 } if matches!(self.p.types[ty.0], Type::Enum(e) if calls.payloads[e] == Some(variant)) =>
+                    {}
+                Proj::Field(i) => {
+                    from.path
+                        .push((step, self.layouts[ty.0].fields.len() as u64));
+                    from.offset = from.offset.checked_add(self.layouts[ty.0].fields[i])?;
+                }
+                Proj::Element(Index::Literal(i)) if matches!(self.p.types[ty.0],Type::Array(_, n) if i < n) =>
+                {
+                    let Type::Array(_, n) = self.p.types[ty.0] else {
+                        return None;
+                    };
+                    from.path.push((step, n));
+                    from.offset = from
+                        .offset
+                        .checked_add(self.layouts[next.0].size.checked_mul(i.try_into().ok()?)?)?;
+                }
+                _ => return None,
+            }
+            ty = next;
+        }
+        Some(from)
+    }
+
+    fn product(&self, calls: &Forward, ty: TypeId, fields: &[Operand]) -> Option<Origin> {
+        // The empty product has no payload or argument to read.
+        if fields.is_empty() && self.layouts[ty.0].size == 0 {
+            return Some(Origin::default());
+        }
+        let mut parent = None;
+        for (i, o) in fields.iter().enumerate() {
+            let mut path = self.origin(calls, o)?;
+            let (step, offset) = match self.p.types[ty.0] {
+                Type::Struct(_) => (Proj::Field(i), self.layouts[ty.0].fields[i]),
+                Type::Array(t, _) => (
+                    Proj::Element(Index::Literal(i as u64)),
+                    self.layouts[t.0].size.checked_mul(i.try_into().ok()?)?,
+                ),
+                _ => return None,
+            };
+            if path.path.pop() != Some((step, fields.len() as u64)) {
+                return None;
+            }
+            path.offset = path.offset.checked_sub(offset)?;
+            if parent.as_ref().is_some_and(|p| *p != path) {
+                return None;
+            }
+            parent = Some(path);
+        }
+        parent
+    }
+
+    fn run(&mut self, id: StmtId, calls: &mut Forward, depth: usize) -> Option<Exit> {
+        match &self.f.statements[id.0] {
+            Stmt::Block(items) => {
+                for &child in items {
+                    match self.run(child, calls, depth)? {
+                        Exit::Next => (),
+                        exit => return Some(exit),
+                    }
+                }
+            }
+            // Selection of a proved union variant erases to one
+            // straight-line block, ending in a jump to the continuation.
+            Stmt::Loop(label, body) => match self.run(*body, calls, depth)? {
+                Exit::Break(l) if l == *label => (),
+                _ => return None,
+            },
+            Stmt::Break(l) => return Some(Exit::Break(*l)),
+            Stmt::End(x) => self.origins[x.0] = None,
+            Stmt::Assign(place, v) => {
+                let x = place.as_local()?;
+                let ty = self.f.locals[x.0].ty;
+                let from = match v {
+                    Value::Use(o) => self.origin(calls, o)?,
+                    Value::Enum(..) => self.origin(calls, calls.input(v)?)?,
+                    Value::Struct(_, os) | Value::Array(os) => self.product(calls, ty, os)?,
+                    Value::Call(g, _) if calls.check(self.p, self.layouts, *g, depth + 1) => {
+                        self.origin(calls, calls.input(v)?)?
+                    }
+                    _ => return None,
+                };
+                self.origins[x.0] = Some(from);
+            }
+            Stmt::Return(o) if self.origin(calls, o)? == Origin::default() => {
+                return Some(Exit::Return);
+            }
+            _ => return None,
+        }
+        Some(Exit::Next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(x: usize) -> Operand {
+        Operand::Read(Place::local(LocalId(x)))
+    }
+
+    fn call(f: usize, x: usize) -> Value {
+        Value::Call(f, vec![Arg::Value(read(x))])
+    }
+
+    fn unary(from: usize, to: usize, v: Value) -> Function {
+        Function {
+            name: "conversion".into(),
+            linkage: Linkage::Internal,
+            params: vec![Param {
+                local: LocalId(0),
+                mode: Mode::Value,
+            }],
+            result: TypeId(to),
+            locals: [from, to]
+                .map(|t| Local {
+                    name: String::new(),
+                    ty: TypeId(t),
+                })
+                .to_vec(),
+            body: Some(StmtId(2)),
+            statements: vec![
+                Stmt::Assign(Place::local(LocalId(1)), v),
+                Stmt::Return(read(1)),
+                Stmt::Block(vec![StmtId(0), StmtId(1)]),
+            ],
+        }
+    }
+
+    fn plan(p: &Program) -> Forward {
+        Forward::analyze(p, &crate::native_layout::layouts(p).unwrap())
+    }
+
+    #[test]
+    fn opening_and_finishing_qualify_independently() {
+        let full = Proj::Payload {
+            variant: 1,
+            field: 0,
+        };
+        let mut p = Program {
+            types: vec![Type::U32, Type::Enum(0)],
+            enums: vec![Enum {
+                name: "Wrapper".into(),
+                linkage: Linkage::Internal,
+                untagged: true,
+                variants: vec![
+                    Variant {
+                        name: "Empty".into(),
+                        fields: vec![],
+                    },
+                    Variant {
+                        name: "Full".into(),
+                        fields: vec![TypeId(0)],
+                    },
+                ],
+            }],
+            functions: vec![
+                unary(0, 1, Value::Enum(0, 1, vec![read(0)])),
+                unary(
+                    1,
+                    0,
+                    Value::Use(Operand::Read(Place::local(LocalId(0)).then(full))),
+                ),
+                unary(0, 1, call(0, 0)),
+            ],
+            ..Program::default()
+        };
+        for id in 0..3 {
+            let proof = plan(&p);
+            assert_eq!(proof.input(&call(id, 0)), Some(&read(0)));
+        }
+        p.enums[0].untagged = false;
+        assert!(plan(&p).input(&call(0, 0)).is_none());
+        p.enums[0].untagged = true;
+        p.functions[0].statements[0] =
+            Stmt::Assign(Place::local(LocalId(1)), Value::Enum(0, 0, vec![]));
+        assert!(plan(&p).input(&call(2, 0)).is_none());
+    }
+
+    #[test]
+    fn equal_size_cannot_hide_an_omitted_field() {
+        let record = |fields: &[usize]| Struct {
+            name: "Record".into(),
+            linkage: Linkage::Internal,
+            copy: true,
+            discard: true,
+            has_erased_fields: false,
+            fields: fields
+                .iter()
+                .enumerate()
+                .map(|(i, t)| Field {
+                    name: i.to_string(),
+                    ty: TypeId(*t),
+                })
+                .collect(),
+        };
+        let field = |i| Operand::Read(Place::local(LocalId(0)).then(Proj::Field(i)));
+        let p = Program {
+            types: vec![
+                Type::U32,
+                Type::Bool,
+                Type::Struct(0),
+                Type::Struct(1),
+                Type::Array(TypeId(0), 0),
+            ],
+            structs: vec![record(&[0, 1, 1]), record(&[0, 1])],
+            functions: vec![
+                unary(2, 3, Value::Struct(1, vec![field(0), field(1)])),
+                unary(4, 4, Value::Array(vec![])),
+            ],
+            ..Program::default()
+        };
+        let layouts = crate::native_layout::layouts(&p).unwrap();
+        assert_eq!(layouts[2].size, layouts[3].size);
+        let proof = Forward::analyze(&p, &layouts);
+        assert!(proof.input(&call(0, 0)).is_none());
+        assert!(proof.input(&call(1, 0)).is_some());
+    }
+
+    #[test]
+    fn inspect_every_path_and_preserve_effects() {
+        let at = |i| Operand::Read(Place::local(LocalId(0)).then(Proj::Element(Index::Literal(i))));
+        let mut p = Program {
+            types: vec![Type::U32, Type::Array(TypeId(0), 2)],
+            functions: vec![
+                unary(1, 1, Value::Array(vec![at(0), at(1)])),
+                unary(1, 1, Value::Array(vec![at(1), at(0)])),
+                unary(1, 1, Value::Array(vec![at(0), at(0)])),
+                unary(1, 1, call(3, 0)),
+                unary(1, 1, call(0, 0)),
+            ],
+            ..Program::default()
+        };
+        let proof = plan(&p);
+        assert!(proof.input(&call(0, 0)).is_some());
+        for id in 1..=3 {
+            assert!(proof.input(&call(id, 0)).is_none());
+        }
+        let f = &mut p.functions[4];
+        assert_eq!(proof.aliases(f), [None, Some(LocalId(0))]);
+        f.statements
+            .push(Stmt::Assign(Place::local(LocalId(0)), Value::Use(read(1))));
+        assert!(proof.aliases(f).iter().all(Option::is_none));
+        f.statements[3] = Stmt::Assign(
+            Place::local(LocalId(1)),
+            Value::Call(0, vec![Arg::Mutable(Place::local(LocalId(0)))]),
+        );
+        assert!(proof.aliases(f).is_empty());
+        let f = &mut p.functions[0];
+        f.statements.push(Stmt::Abort);
+        f.statements[2] = Stmt::Block(vec![StmtId(0), StmtId(3), StmtId(1)]);
+        assert!(plan(&p).input(&call(0, 0)).is_none());
+    }
+}

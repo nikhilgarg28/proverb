@@ -14,6 +14,7 @@ struct Val {
     v: String,
 }
 struct Lower<'a> {
+    forward: &'a proverb_codegen::forward::Forward,
     p: &'a Program,
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
@@ -808,7 +809,11 @@ impl Lower<'_> {
                     None => v,
                 };
                 let (_, t) = self.place(&p);
-                let v = self.value(&v, t);
+                let v = if let Some(input) = self.forward.input(&v) {
+                    self.operand(input)
+                } else {
+                    self.value(&v, t)
+                };
                 let (ptr, _) = self.place(&p);
                 self.store(&ptr, &v);
             }
@@ -1030,6 +1035,7 @@ pub(crate) fn function(
     type_ids: &HashMap<&Type, TypeId>,
     id: usize,
     optimize: bool,
+    forward: &proverb_codegen::forward::Forward,
 ) -> Result<String> {
     let p = prepared.program();
     let f = &p.functions[id];
@@ -1037,6 +1043,7 @@ pub(crate) fn function(
         return Ok(String::new());
     }
     let make = |foreign: bool| Lower {
+        forward,
         p,
         type_ids,
         layouts,

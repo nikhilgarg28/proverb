@@ -1267,7 +1267,17 @@ impl Lower<'_, '_> {
                 self.place(p);
             }
             Stmt::Assign(p, v) => {
-                let value = self.value(v, self.place_type(p))?;
+                let value = if let Some(input) = self.shared.forward.input(v) {
+                    if let Some(a) = input.as_place().and_then(Place::as_local)
+                        && let Some(b) = p.as_local()
+                        && self.locals[a.0] == self.locals[b.0]
+                    {
+                        return Ok(true);
+                    }
+                    self.operand(input)
+                } else {
+                    self.value(v, self.place_type(p))?
+                };
                 let (ptr, _) = self.place(p);
                 self.store(ptr, value);
             }
@@ -1469,8 +1479,12 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             .collect(),
     };
     if !matches!(job.kind, Kind::Entry(_)) {
-        for l in &f.locals {
-            let ptr = lower.stack(l.ty)?;
+        let aliases = shared.forward.aliases(f);
+        for (i, l) in f.locals.iter().enumerate() {
+            let ptr = match aliases.get(i) {
+                Some(Some(src)) => lower.locals[src.0],
+                _ => lower.stack(l.ty)?,
+            };
             lower.locals.push(ptr);
         }
     }

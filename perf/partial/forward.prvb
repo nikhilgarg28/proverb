@@ -1,0 +1,49 @@
+use std::partial::{Slot, Partible, finish, open};
+#[derive(Partible, Copy)]
+pub struct Pair { pub x: u32, pub y: u32 }
+pub extern fn record(x: u32, y: u32) -> u32 {
+    let p = Pair { x, y };
+    let s = p.open();
+    let q = s.finish();
+    q.x.wrapping_add(q.y)
+}
+pub extern fn array(x: u32, y: u32) -> u32 {
+    let a = [x, y];
+    let s = open<[Slot<u32>; 2], [u32; 2]>(a);
+    let b = finish<[Slot<u32>; 2], [u32; 2]>(s);
+    b[0].wrapping_add(b[1])
+}
+pub extern fn leaf(x: u32) -> u32 {
+    let s = open<u32>(x);
+    finish<u32>(s)
+}
+pub extern fn record_direct(x: u32, y: u32) -> u32 {
+    let q = Pair { x, y };
+    q.x.wrapping_add(q.y)
+}
+pub extern fn array_direct(x: u32, y: u32) -> u32 {
+    let b = [x, y];
+    b[0].wrapping_add(b[1])
+}
+pub extern fn leaf_direct(x: u32) -> u32 { x }
+
+// An actual by-value consumer keeps the opened value observable. Its
+// arithmetic prevents the identity proof from eliminating the consumer.
+fn consume(s: Slot<u32>) -> u32
+    needs(@(matches!(s, Slot::Full(_))))
+{ s.get().wrapping_add(7) }
+
+pub extern fn open_only(x: u32) -> u32 {
+    let s = open<u32>(x);
+    consume(s)
+}
+pub extern fn open_only_direct(x: u32) -> u32 {
+    let s = Slot::Full(x);
+    consume(s)
+}
+
+pub extern fn finish_only(x: u32) -> u32 {
+    let s = Slot::Full(x);
+    finish<u32>(s)
+}
+pub extern fn finish_only_direct(x: u32) -> u32 { x }

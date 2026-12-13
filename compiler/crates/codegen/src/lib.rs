@@ -1,6 +1,7 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
 mod entry;
 mod foreign;
+pub mod forward;
 pub mod native_layout;
 pub use entry::{Entry, EntrySource, EntrySource13, Executable};
 mod verify;

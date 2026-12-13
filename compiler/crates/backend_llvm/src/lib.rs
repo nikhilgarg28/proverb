@@ -261,8 +261,13 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         .enumerate()
         .map(|(i, t)| (t, TypeId(i)))
         .collect::<HashMap<_, _>>();
+    let forward = if native.optimize {
+        proverb_codegen::forward::Forward::analyze(p, &layouts)
+    } else {
+        Default::default()
+    };
     let results = map_items(p.functions.len(), prepared.options().threads, |id| {
-        lower::function(prepared, &layouts, &type_ids, id, native.optimize)
+        lower::function(prepared, &layouts, &type_ids, id, native.optimize, &forward)
     });
     for result in results {
         ir.push_str(&result?);
