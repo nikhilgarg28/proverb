@@ -241,3 +241,51 @@ logical definitions and other non-function declarations as a shared environment.
 `abort!()` is available in source builds. It has type `!` and lowers to process
 termination in each backend. The compiler also supports `cfg!(...)` in selected
 manifest source and the existing logical `unfold!(...)` form.
+
+## Chapter 13 test execution
+
+`proverb test --chapter13` elaborates the generated report wrappers in their
+own modules. The compiler checks production and test feature unions before
+applying filters. It checks each report's two fields and retains the verified
+runtime interface for root selection. A selected static brings its stored
+function addresses into the executable closure.
+
+From `compiler/`, build the driver with one of these optional features.
+
+```sh
+cargo build --release -p proverb-driver --features kv
+cargo build --release -p proverb-driver --features jitter
+```
+
+The first enables the [shared KV store](../../../jitter/store/src/lib.rs)
+without LLVM. The second also includes the [Jitter runtime](../../../jitter/README.md)
+on Linux x86-64 with LLVM 19. Set `PROVERB_KV_DIR` to a trusted, private
+directory on a local filesystem to persist intermediate and native artifacts.
+Keep LMDB locking enabled. Never replace, truncate or edit its files while
+the environment is open. A missing setting keeps compiler file caches and
+uses in-memory storage for Jitter. A failed cache open emits a warning.
+
+From a Proverb package, run these commands with the resulting driver on PATH.
+
+```sh
+export PROVERB_KV_DIR="$HOME/.cache/proverb/local"
+proverb test --chapter13 --verify-incremental --timings
+proverb test --jitter --timings
+proverb test --jitter --release --timings
+```
+
+`--jitter` selects Chapter 13 and Cranelift. Release keeps its specialization
+policy and requests optimized code. An existing matching executable takes
+precedence. Otherwise the driver checks the selected closure before it
+creates an image. Direct calls, unit, boolean, character, u32 and small
+struct and enum values are supported for a subset of operations. A target
+with a runtime binding, static data, indirect call, slot stack, explicit
+abort, assertion or other unsupported instruction uses AOT. So does
+`--no-run`. A failure after launch never causes an AOT retry.
+
+Look for `jitter-object` and `jitter-ir` in the timing report.
+`jitter-fallback` indicates selection of AOT before execution. A native
+hit skips the IR lookup. Checking and batch erasure still precede launch.
+The IR cache currently saves serialization on a native miss. The backend
+uses the already indexed local body after validating the cached bytes.
+The driver makes no persistent acceptance decisions from this store.
