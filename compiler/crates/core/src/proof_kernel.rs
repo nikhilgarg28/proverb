@@ -187,6 +187,10 @@ struct Admitted {
     /// (`prelude::quotient_definitions`), whose `Nat.div` and `Nat.mod`
     /// the kernel computes natively on two numerals.
     native: bool,
+    /// One more than the greatest height of the definitions its value
+    /// names, `0` above none: of two different definitions heading the
+    /// sides of a comparison, the taller is unfolded first.
+    height: u32,
 }
 
 /// Hash-consed terms and normalization caches live for one checked logical
@@ -1352,6 +1356,38 @@ impl Kernel {
                 return Ok(true);
             }
         }
+        // Lean's lazy delta reduction: first reduce both sides without
+        // unfolding any definition (beta, `let`, a recursor on a
+        // constructor, primitives); then, of two different definitions at
+        // the heads, unfold the taller once and compare again. A term then
+        // meets one defined in terms of it without either being reduced to
+        // normal form, which on a stuck numeral expression counts the
+        // numeral down one unit at a time.
+        if !self.preserve_definitions {
+            self.preserve_definitions = true;
+            let ra = self.whnf(context, a);
+            let rb = self.whnf(context, b);
+            self.preserve_definitions = false;
+            let (ra, rb) = (ra?, rb?);
+            if (ra, rb) != (a, b) {
+                return self.equal(context, ra, rb);
+            }
+            let (fa, _) = self.spine(a);
+            let (fb, _) = self.spine(b);
+            if let (Node::Constant(na, _), Node::Constant(nb, _)) = (self.node(fa), self.node(fb))
+                && na != nb
+                && let (Some(ha), Some(hb)) = (self.unfoldable(&na)?, self.unfoldable(&nb)?)
+                && ha != hb
+            {
+                return if ha > hb {
+                    let a = self.delta_once(a, &na)?;
+                    self.equal(context, a, b)
+                } else {
+                    let b = self.delta_once(b, &nb)?;
+                    self.equal(context, a, b)
+                };
+            }
+        }
         let a = self.whnf(context, a)?;
         let b = self.whnf(context, b)?;
         if a == b {
@@ -1481,6 +1517,7 @@ impl Kernel {
         };
         let ty = self.input(&d.r#type)?;
         let value = self.input(&d.value)?;
+        let height = self.height_of(value)?;
         self.definitions.insert(
             d.name.clone(),
             Admitted {
@@ -1488,9 +1525,62 @@ impl Kernel {
                 value,
                 opaque: d.opaque_body,
                 native: false,
+                height,
             },
         );
         Ok(())
+    }
+
+    /// One more than the greatest height of the definitions `value` names.
+    fn height_of(&mut self, value: Id) -> Result<u32> {
+        let mut seen = HashSet::new();
+        let mut todo = vec![value];
+        let mut h = 0;
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.node(e) {
+                Node::Constant(n, _) => {
+                    self.read_in(&n)?;
+                    if let Some(d) = self.definitions.get(n.as_str()) {
+                        h = h.max(d.height + 1);
+                    }
+                }
+                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => todo.extend([a, b]),
+                Node::Let(a, b, c) => todo.extend([a, b, c]),
+                Node::Sort(_) | Node::Bound(_) | Node::Nat(_) => {}
+            }
+        }
+        Ok(h)
+    }
+
+    /// The height of the definition `name`, when a comparison may unfold
+    /// it.
+    fn unfoldable(&mut self, name: &str) -> Result<Option<u32>> {
+        if self.preserve_definitions {
+            return Ok(None);
+        }
+        self.read_in(name)?;
+        Ok(self
+            .definitions
+            .get(name)
+            .filter(|d| !d.opaque)
+            .map(|d| d.height))
+    }
+
+    /// `e`, an application of the definition `name`, with its head
+    /// unfolded once and the arguments it takes substituted.
+    fn delta_once(&mut self, e: Id, name: &str) -> Result<Id> {
+        let (_, args) = self.spine(e);
+        let mut v = self.definitions[name].value;
+        for a in args {
+            v = match self.node(v) {
+                Node::Lam(_, b) => self.subst(b, a, 0)?,
+                _ => self.app(v, a),
+            };
+        }
+        Ok(v)
     }
 
     fn admit(&mut self, d: &Definition) -> Result<()> {
@@ -1504,6 +1594,7 @@ impl Kernel {
         let ty = self.input(&d.r#type)?;
         let value = self.input(&d.value)?;
         self.check(value, ty)?;
+        let height = self.height_of(value)?;
         // The native computation stands for the prelude's definitions only:
         // the body must be theirs, and so must the recursion it names.
         let native = !d.opaque_body
@@ -1526,6 +1617,7 @@ impl Kernel {
                 value,
                 opaque: d.opaque_body,
                 native,
+                height,
             },
         );
         Ok(())
