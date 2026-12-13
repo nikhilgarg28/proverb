@@ -312,6 +312,16 @@ def mixAtBody (R : Ty) (w : Nat) : S :=
     (.call { callee := .member "Mix" [T, R] "mix" } [.shr (loc "x"), .val (int 1 w false)] [] [] [])
     (.ret (.copy (loc "r")) []))
 
+/-- `fn pair_sum<T: Val>(p: &GPair<T>) -> u32 { sum::<GPair<T>>(p, p) }`: a
+call that needs the member table of `GPair<T>: Val` at its unknown `T`,
+which a shared body cannot make, so `pair_sum` is compiled once per
+argument whatever the policy. -/
+def pairSumSig : Sg :=
+  { typeParams := [{ name := "T", bounds := ["Val"] }], params := [("p", .shr, gpair T)], ret := .owned u32 }
+def pairSumBody : S :=
+  .var "r" u32 (.assign (loc "r") (call "sum" [gpair T] [.shr (loc "p"), .shr (loc "p")])
+    (.ret (.copy (loc "r")) []))
+
 /-- The generic functions every program declares. -/
 def generics : List (String × Sg × S) :=
   [("id", idSig, idBody), ("mk", mkSig, mkBody), ("swap", swapSig, swapBody), ("nest", nestSig, nestBody),
@@ -322,7 +332,8 @@ def generics : List (String × Sg × S) :=
    ("pass_dyn", passDynSig, passDynBody), ("pass_u32", passU32Sig, passU32Body),
    ("keep_dyn", keepDynSig, keepDynBody),
    ("by_byte", mixAtSig u8, mixAtBody u8 8), ("by_half", mixAtSig u16, mixAtBody u16 16),
-   ("gfirst", gfirstSig, gfirstBody), ("gget_or", ggetOrSig, ggetOrBody), ("gval", gvalSig, gvalBody)]
+   ("gfirst", gfirstSig, gfirstBody), ("gget_or", ggetOrSig, ggetOrBody), ("gval", gvalSig, gvalBody),
+   ("pair_sum", pairSumSig, pairSumBody)]
   ++ droppers
 
 def withGenerics (P : Program) : Program :=
@@ -437,6 +448,10 @@ def cases : List (String × Ty × S) := [
   ("a member called through a bound at an instance of a generic implementation", u32,
     .var "p" (gpair u64) (.assign (loc "p") (call "mk" [u64] [.val (int 1 64 false), .val (int 2 64 false)])
       (.var "x" u32 (.assign (loc "x") (call "sum" [gpair u64] [.shr (loc "p"), .shr (loc "p")])
+        (.ret (.copy (loc "x")) []))))),
+  ("a generic body calling a function bounded at a compound type of its own parameter", u32,
+    .var "p" (gpair u64) (.assign (loc "p") (call "mk" [u64] [.val (int 1 64 false), .val (int 2 64 false)])
+      (.var "x" u32 (.assign (loc "x") (call "pair_sum" [u64] [.shr (loc "p")])
         (.ret (.copy (loc "x")) []))))),
   ("a struct whose field's type implements Drop, dropped", u32,
     .var "g" guard (.assign (loc "g") (.struct guard [("n", int 3 32 false)] [])
