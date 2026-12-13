@@ -1127,6 +1127,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the bounds are not unsigned integers of one type"
                     )
                 };
+                need!(
+                    iw <= k.usize(),
+                    Rule::CheckElement,
+                    "the range bound type is wider than usize"
+                );
                 let fits = k.index_fits(self.st, iw, &hi);
                 let (lo, hi) = (
                     k.index_model(self.st, iw, &lo),
@@ -4301,19 +4306,14 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// gives every associated type, and names for each runtime member a function
 /// whose signature is the member's (`Kernel.Program.implsOk`).
 /// The trait and implementation rules (`core.check.trait`), except for
-/// what a library checked when it was built: a default body or an
-/// implementation whose functions are all the library's (`checked`). An
-/// implementation of the program's own is still checked against every
-/// other, the library's included, for overlap.
-fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
+/// the actual defaults and implementations of the checked prefix.
+/// Each new implementation is checked for overlap against all others.
+fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
     let p = k.program;
     // A default body is a function over `Self: I` and the trait's
     // parameters, then the member's own, with the member's signature.
-    for t in &p.traits {
+    for t in p.traits.iter().skip(base.map_or(0, |b| b.traits.len())) {
         for (m, f) in &t.defaults {
-            if checked(f) {
-                continue;
-            }
             (|st: &mut Store| -> Chk<()> {
                 let Some(msig) = lookup(&t.members, m.as_str()) else {
                     fail!(
@@ -4377,10 +4377,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
         })(st)
         .map_err(|e| e.or_decl(&t.name))?;
     }
-    for i in &p.impls {
-        if !i.members.is_empty() && i.members.iter().all(|(_, f)| checked(f)) {
-            continue;
-        }
+    for i in p.impls.iter().skip(base.map_or(0, |b| b.impls.len())) {
         let owner = i
             .members
             .first()
@@ -5972,12 +5969,7 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         };
         let unit =
             matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
-        if !sig
-            .type_params
-            .iter()
-            .map(|q| (&q.name, &q.bounds))
-            .eq(ps.iter().map(|q| (&q.name, &q.bounds)))
-        {
+        if &sig.type_params != ps {
             return bad(
                 "its drop does not take the type's own type parameters, with the bounds the type declares",
             );
@@ -6028,35 +6020,18 @@ pub fn check_program_with(
     p: &Program,
     search: Option<&dyn Search>,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, &|_| false, None)
+    check_program_bodies(st, p, search, None, None)
 }
 
-/// `check_program_with` on a program that adds declarations to a library
-/// already checked with its own (`core.syntax.decls`): the bodies of the
-/// functions `checked` names, the default bodies they are, and the
-/// implementations whose functions they all are, are not checked again.
-/// Admission, the program's own implementations (against every other,
-/// for overlap) and every other body are.
-pub fn check_program_after(
-    st: &mut Store,
-    p: &Program,
-    checked: &dyn Fn(&str) -> bool,
-    search: Option<&dyn Search>,
-) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, checked, None)
-}
-
-/// [`check_program_after`], admitting the program's logical declarations
-/// from `library`'s admitted environment when the program starts with
-/// them ([`super::kernel::LibraryKernel`]).
+/// Check a program that extends a checked library in its original
+/// store. Only declarations in the validated prefix get skipped.
 pub fn check_program_over(
     st: &mut Store,
     p: &Program,
-    checked: &dyn Fn(&str) -> bool,
     search: Option<&dyn Search>,
     library: &super::kernel::LibraryKernel,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, checked, Some(library))
+    check_program_bodies(st, p, search, None, Some(library))
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -6068,8 +6043,150 @@ pub fn check_program_each(
     search: Option<&dyn Search>,
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
-    let fills = check_program_bodies(st, p, search, Some(&mut failed), &|_| false, None)?;
+    let fills = check_program_bodies(st, p, search, Some(&mut failed), None)?;
     Ok((fills, failed))
+}
+
+/// Each opaque premise has one declared type. No other premise may
+/// acquire a different type or permission mode during call substitution.
+fn held_rows_ok(st: &mut Store, sig: &FnSig) -> bool {
+    let mut count = 0;
+    for n in &sig.needs {
+        let LogicalTy::Held { model } = n.ty else {
+            continue;
+        };
+        count += 1;
+        if !n.perm
+            || n.after.is_some()
+            || sig.needs.iter().filter(|q| q.name == n.name).count() != 1
+        {
+            return false;
+        }
+        let variable = match lookup(&sig.held, n.name.as_str()) {
+            Some(Ty::Param { name }) => name.clone(),
+            Some(Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            }) => {
+                let Some(Ty::Param { name: a }) = args.first() else {
+                    return false;
+                };
+                super::kernel::assoc_name(a, r#trait, name)
+            }
+            _ => return false,
+        };
+        if model != mk::var(st, &variable)
+            && model != mk::var(st, &super::kernel::model_name(&variable))
+        {
+            return false;
+        }
+    }
+    count == sig.held.len()
+}
+
+/// Normalize the two serialized body representations before checking any
+/// calls. No declaration can shadow another source of callable signatures.
+struct Body<'a> {
+    name: &'a str,
+    sig: &'a FnSig,
+    body: &'a Stmt,
+    checked: bool,
+}
+
+fn function_bodies<'a>(
+    st: &mut Store,
+    p: &'a Program,
+    base: Option<&Program>,
+) -> Chk<Vec<Body<'a>>> {
+    use std::collections::{HashMap, HashSet};
+    need!(
+        matches!(p.pointer_width, None | Some(32 | 64)),
+        Rule::SyntaxDecls,
+        "unsupported pointer width"
+    );
+    let records: Vec<_> = p
+        .records
+        .iter()
+        .flat_map(|r| super::kernel::record_fns(st, r))
+        .collect();
+    let mut names = HashSet::new();
+    for name in p
+        .fns
+        .iter()
+        .chain(&p.trusted)
+        .chain(&records)
+        .map(|e| &e.0)
+        .chain(p.erased_fns.iter().map(|e| &e.0))
+    {
+        if !names.insert(name) {
+            return Err(
+                CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
+            );
+        }
+    }
+    for (name, sig) in p
+        .fns
+        .iter()
+        .chain(&p.trusted)
+        .chain(&records)
+        .chain(p.traits.iter().flat_map(|t| &t.members))
+        .map(|(n, sig)| (n, sig))
+        .chain(p.erased_fns.iter().map(|(n, (sig, _))| (n, sig)))
+    {
+        if !held_rows_ok(st, sig) {
+            return Err(CoreError::new(
+                Rule::SyntaxFunctions,
+                "the held types do not match the opaque premises",
+            )
+            .in_decl(name));
+        }
+    }
+    let signatures: HashMap<_, _> = p.fns.iter().map(|(name, sig)| (name, sig)).collect();
+    let mut seen = HashSet::new();
+    let mut bodies = Vec::with_capacity(p.erased_fns.len() + p.bodies.len());
+    for (i, (name, (sig, body))) in p.erased_fns.iter().enumerate() {
+        if !sig.erased {
+            return Err(CoreError::new(
+                Rule::SyntaxFunctions,
+                "an erased declaration has a runtime signature",
+            )
+            .in_decl(name));
+        }
+        let Some(body) = body else {
+            return Err(CoreError::new(
+                Rule::SyntaxFunctions,
+                "no body, and not a trusted declaration",
+            )
+            .in_decl(name));
+        };
+        bodies.push(Body {
+            name,
+            sig,
+            body,
+            checked: base.is_some_and(|b| i < b.erased_fns.len()),
+        });
+    }
+    for (i, (name, body)) in p.bodies.iter().enumerate() {
+        if !seen.insert(name) {
+            return Err(
+                CoreError::new(Rule::SyntaxFunctions, "duplicate function body").in_decl(name),
+            );
+        }
+        let Some(&sig) = signatures.get(name) else {
+            return Err(
+                CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
+            );
+        };
+        bodies.push(Body {
+            name,
+            sig,
+            body,
+            checked: base.is_some_and(|b| i < b.bodies.len()),
+        });
+    }
+    Ok(bodies)
 }
 
 fn check_program_bodies(
@@ -6077,7 +6194,6 @@ fn check_program_bodies(
     p: &Program,
     search: Option<&dyn Search>,
     mut failed: Option<&mut Vec<CoreError>>,
-    checked: &dyn Fn(&str) -> bool,
     library: Option<&super::kernel::LibraryKernel>,
 ) -> Chk<super::Fills> {
     let mut out = vec![];
@@ -6089,9 +6205,19 @@ fn check_program_bodies(
         }
         None => Err(e),
     };
+    let base = match library {
+        None => None,
+        Some(lib) => Some(lib.prefix(st, p).ok_or_else(|| {
+            CoreError::new(
+                Rule::SyntaxDecls,
+                "the program does not extend this checked library in its store",
+            )
+        })?),
+    };
+    let bodies = function_bodies(st, p, base)?;
     // `core.any.kernel`: the constants of the trait value types it writes
     let p = &*super::any::with_any_types(st, p);
-    let mut k = Kernel::new_over(st, p, checked, library);
+    let mut k = Kernel::new_over(st, p, library);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }
@@ -6190,43 +6316,27 @@ fn check_program_bodies(
             );
         }
     }
-    let mut erased_bodies = vec![];
-    for (name, (_, body)) in &p.erased_fns {
-        let Some(body) = body else {
-            return Err(CoreError::new(
-                Rule::SyntaxFunctions,
-                "no body, and not a trusted declaration",
-            )
-            .in_decl(name));
-        };
-        erased_bodies.push((name.as_str(), body));
-    }
+    // Check one graph, including erased permission steps stored in bodies.
+    let erased_bodies: Vec<_> = bodies
+        .iter()
+        .filter(|b| b.sig.erased)
+        .map(|b| (b.name, b.body))
+        .collect();
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    impls_ok(&k, st, checked)?;
-    for (name, (sig, body)) in &p.erased_fns {
-        if let Some(body) = body
-            && !checked(name)
-        {
-            k.scope = super::any::fn_scope(st, sig, body);
-            match check_fn_with(&k, st, sig, body, search) {
-                Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
-                Ok(_) => {}
-                Err(e) => reject(e.in_decl(name))?,
-            }
-        }
-    }
-    for (name, body) in &p.bodies {
-        let Some(sig) = lookup(&p.fns, name.as_str()) else {
-            return Err(
-                CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
-            );
-        };
-        if checked(name) {
+    impls_ok(&k, st, base)?;
+    for Body {
+        name,
+        sig,
+        body,
+        checked,
+    } in bodies
+    {
+        if checked {
             continue;
         }
         k.scope = super::any::fn_scope(st, sig, body);
         match check_fn_with(&k, st, sig, body, search) {
-            Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
+            Ok(fs) if !fs.is_empty() => out.push((name.to_owned(), fs)),
             Ok(_) => {}
             Err(e) => reject(e.in_decl(name))?,
         }

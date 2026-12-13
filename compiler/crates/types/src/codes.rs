@@ -36,6 +36,7 @@ pub const BLANKET_IMPL: Code = Code(238);
 pub const GENERIC_REQUIREMENT: Code = Code(225);
 /// a function whose name cannot give a function pointer (`fn.pointer.from`)
 pub const FN_POINTER: Code = Code(226);
+pub const STATIC_LINEAR: Code = Code(227);
 /// a C function called with nothing `trusted` to vouch for it
 /// (`trust.abi.call`)
 pub const UNTRUSTED_FOREIGN: Code = Code(231);
@@ -74,7 +75,11 @@ pub const UNUSED_LOCAL: Code = Code::warning(3);
 /// (RFC 0050 G5). `W0004` is kept for an unused `needs` entry.
 pub const BINDING_NAMED_AS_VARIANT: Code = Code::warning(5);
 
-/// Every code this crate reports.
+/// Only the Chapter 13 path emits these. Its diagnostic examples run
+/// in xtask and the CLI suite, outside the default pipeline UI tests.
+pub const CHAPTER13_ONLY: &[Code] = &[STATIC_LINEAR];
+
+/// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
     MISMATCH,
     WRONG_COUNT,

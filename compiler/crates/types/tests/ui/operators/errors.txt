@@ -15,26 +15,6 @@ error[P0206]: `==` is not defined for `Point`
   = equality is defined on primitive types, and on types that implement `PartialEq`
 help: implement `PartialEq` for `Point`
 
-error[P0200]: expected `u32`, found `u8`
- --> app/main.prvb:9:22
-  |
-9 |     let sh = 1u32 << 3u8;
-  |                   -- a shift amount is a `u32`
-  |                      ^^^ this is `u8`
-help: write it as a `u32`
-  |
-9 |     let sh = 1u32 << 3u32;
-
-error[P0200]: expected `u32`, found `usize`
-  --> app/main.prvb:10:24
-   |
-10 |     let wide = 1u64 << 2usize;
-   |                     -- a shift amount is a `u32`
-   |                        ^^^^^^ this is `usize`
-help: write it as a `u32`
-   |
-10 |     let wide = 1u64 << 2usu32;
-
 error[P0206]: `&` is not defined for `f32`
   --> app/main.prvb:11:19
    |
@@ -49,7 +29,7 @@ error[P0206]: `<<` is not defined for `bool`
 12 |     let bshift = flag << 1;
    |                       ^^ `<<` on `bool`
    |
-   = `<<` and `>>` shift an integer by a `u32`
+   = `<<` and `>>` shift an integer by an unsigned count
 
 error[P0206]: `-` is not defined for the unsigned type `u32`
   --> app/main.prvb:13:15

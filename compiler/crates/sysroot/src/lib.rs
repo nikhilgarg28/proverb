@@ -110,18 +110,6 @@ impl Library {
             ],
         ))
     }
-
-    /// The names of the library's functions, whose bodies are checked
-    /// already, and of its logical definitions, admitted without checking.
-    pub fn checked_fns(&self) -> std::collections::HashSet<String> {
-        self.program
-            .fns
-            .iter()
-            .map(|(n, _)| n.clone())
-            .chain(self.program.erased_fns.iter().map(|(n, _)| n.clone()))
-            .chain(self.program.definitions.iter().map(|d| d.name.clone()))
-            .collect()
-    }
 }
 
 /// The standard library resolved and its signatures collected, for a
