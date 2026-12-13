@@ -42,8 +42,12 @@ pub const WIDTHS: [u32; 1] = [64];
 
 /// The checked standard library for one pointer width.
 pub struct Library {
-    /// The store of the library's terms, over the prelude's, sealed: a
-    /// build's store is a layer over it ([`Library::new_store`]).
+    /// The store of the library's own terms, over the prelude's, sealed:
+    /// what is stored.
+    terms: Arc<Store>,
+    /// `terms` with a layer over it in which [`Library::kernel`] admitted
+    /// the library's logical declarations, sealed: a build's store is a
+    /// layer over it ([`Library::new_store`]).
     pub store: Arc<Store>,
     /// The library's Core program, checked, stored without its proofs.
     pub program: c::Program,
@@ -69,6 +73,7 @@ impl Library {
             .ok()
             .map(Arc::new);
         Library {
+            terms,
             store: Arc::new(top),
             program,
             env,
@@ -88,8 +93,8 @@ impl Library {
     /// ids), and its program and elaboration's view in postcard, each term
     /// written as its id in that store ([`c::terms::with_ids`]).
     fn write(&self, width: u32) -> Result<Vec<u8>, postcard::Error> {
-        let terms = self.store.write();
-        let mut st = self.new_store();
+        let terms = self.terms.write();
+        let mut st = Store::over_sealed(self.terms.clone());
         let (program, env) = c::terms::with_ids(&mut st, || {
             Ok::<_, postcard::Error>((
                 postcard::to_allocvec(&self.program)?,
@@ -250,7 +255,24 @@ fn made(width: u32) -> Result<(Store, c::Program, proverb_elab::from_typed::Env)
     let program = proverb_elab::from_source::std_library(&mut st, &resolved, &checked, width)?
         .stored_library(&mut st)?;
     let env = proverb_elab::from_source::std_env(&mut st, &resolved, &checked, width)?;
-    Ok(Library::new(st, program, env))
+    Ok((st, program, env))
+}
+
+impl Library {
+    /// The library of `program` and `env`, whose terms are in `st`, with
+    /// only the terms they hold copied into a store of its own: what
+    /// elaborating and checking made on the way is left behind.
+    fn kept(
+        st: &Store,
+        mut program: c::Program,
+        mut env: proverb_elab::from_typed::Env,
+    ) -> Library {
+        let mut kept = c::new_store();
+        let mut m = c::ids::Moved::new(st, &mut kept);
+        program.ids(&mut m);
+        env.ids(&mut m);
+        Library::new(kept, program, env)
+    }
 }
 
 /// Make the library and store it under this compiler's stamp, replacing
@@ -310,21 +332,18 @@ fn decode(bytes: Bytes, width: u32) -> Option<Library> {
         std::thread::Builder::new()
             .stack_size(1 << 30)
             .spawn_scoped(s, || {
-                let mut de = rmp_serde::Deserializer::from_read_ref(bytes);
-                de.set_max_depth(usize::MAX);
-                let mut st = c::new_store();
-                let read = c::terms::with_store(&mut st, || Read::deserialize(&mut de)).ok()?;
-                Some(Library::new(st, read.program, read.env))
+                c::terms::with_ids(&mut st, || {
+                    Some((
+                        postcard::from_bytes::<c::Program>(&bytes[program]).ok()?,
+                        postcard::from_bytes::<proverb_elab::from_typed::Env>(&bytes[env]).ok()?,
+                    ))
+                })
             })
             .ok()?
             .join()
             .ok()?
     })?;
-    Some(Library {
-        store: Arc::new(st),
-        program,
-        env,
-    })
+    Some(Library::new(st, program, env))
 }
 
 #[cfg(test)]
@@ -352,7 +371,8 @@ mod tests {
     fn a_stored_library_reads_back() {
         let (mut st, program, env) = made(64).expect("the standard library is made");
         let library = Library::kept(&st, program.clone(), env.clone());
-        assert!(library.store.len() < st.len());
+        assert!(library.terms.len() < st.len());
+        assert!(library.kernel.is_some(), "the library is admitted");
         std::thread::scope(|s| {
             std::thread::Builder::new()
                 .stack_size(1 << 30)

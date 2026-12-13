@@ -7926,6 +7926,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // logical values are compared in the logic, not at run time
             Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
+            Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
+            // function pointers are not compared (`fn.pointer.limits`)
+            Kind::FnPtr(..) | Kind::Lent(..) => false,
+            // a trait value implements no comparison (`gen.any.no-impl`)
+            Kind::Any(..)
+            | Kind::Hidden(..)
+            | Kind::HiddenValue(_)
+            | Kind::Trait(..)
+            | Kind::Equal(..)
+            | Kind::BoundVar(..) => false,
             // std ships tuple comparisons for `()` and 1 to 12 components
             // only (gen.std.tuple-impl).
             Kind::Tuple(l) => {
