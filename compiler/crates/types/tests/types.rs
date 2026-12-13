@@ -915,3 +915,89 @@ fn exporting_a_type_cannot_drop_a_requested_implementation() {
         }
     }
 }
+
+#[test]
+fn trusted_returns_require_the_same_root_by_value() {
+    let package = |name: &str| {
+        let text = fs::read_to_string(
+            here().join(format!("../../../litmus-packages/trust-roots/{name}.json")),
+        )
+        .unwrap();
+        let fixture: serde_json::Value = serde_json::from_str(&text).unwrap();
+        fixture["files"]["app/src/lib.prvb"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let grant = package("import-mints-root.reject");
+    let wrapper = package("import-mints-root-in-field.reject");
+    let returned = package("import-returns-root-taken.accept");
+    for (text, root) in [
+        (grant.clone(), Some("Abort")),
+        (wrapper.clone(), Some("Abort")),
+        (returned, None),
+        (grant.replace("gives", "needs(&Abort) gives"), Some("Abort")),
+        (grant.replace("gives", "needs(Heap) gives"), Some("Abort")),
+        (grant.replace("Abort", "Globals"), Some("Globals")),
+        (grant.replace("Abort", "Heap"), Some("Heap")),
+        (
+            format!(
+                "use std::perm::Abort as Stop; {}",
+                grant.replace("Abort", "Stop")
+            ),
+            Some("Abort"),
+        ),
+        (format!("struct Abort {{}} {grant}"), None),
+        (
+            format!(
+                "struct Wrap<T> {{ value: T }} {}",
+                grant.replace("gives(Abort)", "-> Wrap<Heap>")
+            ),
+            Some("Heap"),
+        ),
+        (wrapper.replace("authority: Abort", "authority: u32"), None),
+        (
+            wrapper.replace("-> CanStop", "-> CanStop needs(Abort)"),
+            None,
+        ),
+        (
+            grant.replace("gives", "needs(&mut Abort) gives"),
+            Some("Abort"),
+        ),
+        (
+            grant.replace("gives(Abort)", "-> (u32, Heap)"),
+            Some("Heap"),
+        ),
+        (
+            format!(
+                "enum E {{ Empty, Full(Globals) }} {}",
+                grant.replace("gives(Abort)", "-> E")
+            ),
+            Some("Globals"),
+        ),
+        (
+            format!(
+                "use std::mem::Ptr; struct Wrap<T> {{ ptr: Ptr<T> }} {}",
+                grant.replace("gives(Abort)", "-> Wrap<Heap>")
+            ),
+            None,
+        ),
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+        let report = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(root.is_some()),
+            "{text}: {report}"
+        );
+        if let Some(name) = root {
+            assert!(
+                report.contains(&format!(
+                    "a trusted declaration cannot give {name} it does not take"
+                )),
+                "{text}: {report}"
+            );
+        }
+    }
+}
