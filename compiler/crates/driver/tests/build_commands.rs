@@ -4704,3 +4704,71 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
         text(&invalid)
     );
 }
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let run = || {
+        w.command(&[
+            "test",
+            "--jitter",
+            "--release",
+            "--timings",
+            "probe",
+            "--",
+            "--exact",
+            "--require-match",
+            "--format",
+            "json",
+        ])
+        .env("PROVERB_KV_DIR", w.0.join("db"))
+        .output()
+        .unwrap()
+    };
+    let edit = |body: &str, other: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                r#"
+        {other}
+        fn leaf() -> u32 {{ {body} }}
+        fn caller() -> u32 {{ leaf() }}
+        #[test] fn probe() -> Result<(),u32> {{ Err(caller()) }}
+    "#
+            ),
+        )
+    };
+    edit("37u32", "");
+    let cold = run();
+    let report = |out: &Output, code: u32| {
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(&format!("\"code\":{code}")),
+            "{}",
+            text(out)
+        );
+    };
+    report(&cold, 37);
+    let (hits, compiled) = reuse_counts(&cold, "jitter-object");
+    assert_eq!(hits, 0);
+    assert!(compiled >= 3);
+    let warm = run();
+    report(&warm, 37);
+    assert_reuse(&warm, "jitter-object", compiled, 0);
+    edit("4294967295u32", "fn unrelated() {}");
+    let changed = run();
+    report(&changed, u32::MAX);
+    assert_reuse(&changed, "jitter-object", compiled - 1, 1);
+    edit("42u32", "fn invalid() -> u32 { 4294967295u32 + 1u32 }");
+    let invalid = run();
+    assert!(
+        !invalid.status.success() && text(&invalid).contains("P0312"),
+        "{}",
+        text(&invalid)
+    );
+    assert!(invalid.stdout.is_empty());
+    assert!(!text(&invalid).contains("jitter-prepare"));
+}
