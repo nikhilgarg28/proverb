@@ -2068,6 +2068,11 @@ impl Types<'_> {
                         x: s.names[x.0 as usize].clone(),
                     });
                 }
+                // a run-time local of a logical type (a `Nat` a call
+                // returned) holds its own snapshot and model
+                if self.logical_value(e.ty) {
+                    return self.snapshot(e, s);
+                }
                 unsupported(e.node, "a run-time value in logic outside `Model`")
             }
             K::Model(inner) => self.model(inner, s),
@@ -2199,6 +2204,12 @@ impl Types<'_> {
             {
                 self.term(place, s)
             }
+            // A read of a run-time place of a logical type (a `Nat`
+            // parameter) is its content, which is its own snapshot and
+            // model (`types.logical.snapshot`): logic moves nothing.
+            K::Use { place, .. } if self.logical_value(e.ty) => {
+                self.snapshot(place, s)
+            }
             // A proof left to the search: `prove!(p)`, or `_` where a proof
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {
@@ -2271,7 +2282,13 @@ impl Types<'_> {
             let c::TmTree::Pi { domain, body } = ty else {
                 return unsupported(e.node, "a proof applied to more arguments than it takes");
             };
-            let mut t = self.term(a, s)?;
+            // `_` for a premise: a hole for the premise at the arguments
+            // before it, which the statement's own domain states
+            // (`logic.prop.forall`, `logic.hole`)
+            let mut t = match &a.kind {
+                t::ExprKind::Hole => self.hole(a.node, (*domain).clone(), "", s)?,
+                _ => self.term(a, s)?,
+            };
             if *domain == t_::c("Int", &[]) && self.sort(a.node, a.ty)? == Sort::Nat {
                 t = t_::int_of_nat(t);
             }
@@ -2349,19 +2366,15 @@ impl Types<'_> {
     /// it is, if any.
     fn hole(&self, node: t::NodeId, goal: c::TmTree, callee: &str, s: &mut Scope) -> R<c::TmTree> {
         let Some(holes) = &mut s.holes else {
-            // In a run-time body, a proof outside any binder of the logic
-            // is a hole the checker's fill pass gives the search, with the
-            // term it stands in (`elab.hole`).
-            if let Some(id) = s.next_id
-                && s.binders.is_empty()
-            {
-                s.next_id = Some(id + 1);
-                return Ok(super::holes::written(goal, id));
-            }
-            return unsupported(
-                node,
-                "a proof left to find under a binder outside a logic fn",
-            );
+            // In a run-time body, a proof is a hole the checker's fill
+            // pass gives the search, with the term it stands in; one under
+            // a binder of the logic is solved with the binders around it
+            // as locals (`elab.hole`).
+            let Some(id) = s.next_id else {
+                return unsupported(node, "a proof left to find here");
+            };
+            s.next_id = Some(id + 1);
+            return Ok(super::holes::written(goal, id));
         };
         let id = holes.len() as u32;
         holes.push(super::holes::Hole {
@@ -2641,6 +2654,12 @@ impl Types<'_> {
             return self.model(inner, s);
         }
         self.snapshot(inner, s)
+    }
+
+    /// A value of `ty` is a logical value, its own snapshot and model, also
+    /// where run-time code holds it (`types.logical.snapshot`).
+    fn logical_value(&self, ty: t::TyId) -> bool {
+        matches!(self.d.ty(ty), t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop)
     }
 
     /// The place `e` is a field path from a binder of the logic, whose

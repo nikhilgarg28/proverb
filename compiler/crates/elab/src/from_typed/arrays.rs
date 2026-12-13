@@ -62,7 +62,8 @@ fn array_list(t: &c::TmTree) -> Option<(c::TmTree, c::TmTree, c::TmTree)> {
 }
 
 /// `len(M, xs) = n` where `xs` is an array's list or its elements mapped
-/// to their models, with its proof: `(n, proof)`. `len` is the prelude's
+/// to their models, with its proof: `(n, proof)`. Where `xs` maps a list
+/// that is no array's, `n` is that list's length. `len` is the prelude's
 /// `List.length`, or a function the kernel computes to it at `M` and `xs`
 /// (std's `len`, an ordinary logic fn with the same recursion).
 fn array_length(
@@ -93,19 +94,25 @@ fn array_length(
     let [e, _, _, cons, inner] = ra[..] else {
         return None;
     };
-    let (e2, n, x) = array_list(inner)?;
-    if e2 != *e {
-        return None;
-    }
     let f = mapped_fn(cons)?;
     if t_::list_map(e.clone(), m.clone(), f.clone(), inner.clone()) != *xs || !is_length(st) {
         return None;
     }
-    // len M (map f l) = len E l, then = n
+    // len M (map f l) = len E l
     let kept = c::TmTree::App {
         f: Box::new(map_keeps_length(e, m, &f)),
         a: Box::new(inner.clone()),
     };
+    // a list that is no array's (a slice's elements): its mapped list
+    // is as long as it is, the length a slice's `len` states
+    // (`core.check.len`)
+    let Some((e2, n, x)) = array_list(inner) else {
+        return Some((t_::list_len(e.clone(), inner.clone()), kept));
+    };
+    if e2 != *e {
+        return None;
+    }
+    // then = n
     let nat = t_::c("Nat", &[]);
     let motive = c::TmTree::Lam {
         domain: Box::new(nat.clone()),
