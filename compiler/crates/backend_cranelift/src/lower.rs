@@ -1095,8 +1095,11 @@ impl Lower<'_, '_> {
                 let ty = self.type_id(Type::Enum(*e));
                 let ptr = self.stack(ty)?;
                 self.zero(ptr, self.shared.layouts[ty.0].size);
-                let tag = self.b.ins().iconst(types::I32, *variant as i64);
-                self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
+                // a union stores no tag (`types.union`)
+                if !self.shared.p.enums[*e].untagged {
+                    let tag = self.b.ins().iconst(types::I32, *variant as i64);
+                    self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
+                }
                 for (i, field) in fields.iter().enumerate() {
                     let value = self.operand(field);
                     let dest = self.offset(ptr, self.shared.layouts[ty.0].variants[*variant][i]);

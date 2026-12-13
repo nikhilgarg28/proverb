@@ -310,10 +310,20 @@ impl Canon<'_> {
                 }),
             );
         }
+        // the unions, which store no tag, by name
+        let mut untagged: Vec<&str> = self
+            .p
+            .enums
+            .iter()
+            .filter(|e| e.untagged)
+            .map(|e| e.name.as_str())
+            .collect();
+        untagged.sort_unstable();
         Ok(json!({
             "statics": statics,
             "structs": structs.into_values().collect::<Vec<_>>(),
             "enums": enums.into_values().collect::<Vec<_>>(),
+            "untagged": untagged,
             "functions": functions.into_values().collect::<Vec<_>>(),
         }))
     }

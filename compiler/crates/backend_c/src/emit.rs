@@ -270,6 +270,17 @@ impl Emit<'_> {
                     }
                 )
             }
+            Value::Enum(id, v, fields) if self.p.enums[*id].untagged => {
+                // a union stores no tag (`types.union`)
+                let fs = fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !self.p.zero_sized(self.p.enums[*id].variants[*v].fields[*i]))
+                    .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+            }
             Value::Enum(id, v, fields) => {
                 if self.p.enums[*id].variants[*v]
                     .fields
