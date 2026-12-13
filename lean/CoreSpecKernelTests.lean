@@ -99,7 +99,7 @@ def main : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + 9
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + 9
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.

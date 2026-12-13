@@ -188,6 +188,9 @@ std/option/option.prvb:
   57:19 other: Option<T>, held by `&`
   61:18 a: T, held by `&`
   61:71 b: T, held by `&`
+std/perm/perm.prvb:
+  11:19 a: (), held by `&`
+  11:29 b: (), held by `&`
 std/prim/i128.prvb:
   163:12 self: i128, held by `&`
   163:18 other: i128, held by `&`

@@ -160,7 +160,7 @@ pub type Covered = Result<proverb_typed::TypedDecl, (&'static str, String)>;
 /// Functions, types and traits are what a use can name; an inherent
 /// implementation is not a declaration of the core, and shares its type's
 /// path.
-fn uses_only_covered(decls: &mut [(String, StdOutcome)]) {
+fn uses_only_covered(decls: &mut [(String, Covered)]) {
     let target = |key: &str| {
         ["fn ", "type ", "trait "]
             .iter()
