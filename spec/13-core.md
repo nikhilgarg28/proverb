@@ -830,9 +830,9 @@ each parameter taken by value, to be moved-out or plain, every linear
 variable in `L` to be used, and no hold to be in force. Its `t..` check
 against `gives` with each `final x` replaced by the current content of `x`.
 When the function has logical results, the first of `t..` are terms for
-them, in order: each is completed at its type with the earlier ones in
-place, and the result's type and the later entries are checked with all of
-them in place.
+them, in order, which elaboration writes: each is checked at its type with
+the earlier ones in place, and the result's type and the later entries are
+checked with all of them in place.
 `return places (p..; t..)` is only for an accessor. It checks the declared
 component modes, origins and complete restoration by
 [core.check.accessor-def](#checking-statements) and

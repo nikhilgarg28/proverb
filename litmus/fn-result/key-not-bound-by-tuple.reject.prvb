@@ -1,0 +1,16 @@
+//~ question: Does a tuple pattern leave a call's key unbound?
+//~ spec: fn.result.logical
+//~ rfc: 0077
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive(key));
+}
+
+fn take<M: Mint>(m: &M) -> u32 {
+    let (_k, _r) = m.mint(); //~ error[P0200]: the call's value is the reference alone
+    0
+}
+
+fn main() {}

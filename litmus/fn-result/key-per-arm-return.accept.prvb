@@ -1,0 +1,18 @@
+//~ question: May each arm return its own call's key with `return`?
+//~ spec: fn.result.logical, fn.contract.return
+//~ rfc: 0077
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive(key));
+}
+
+fn pick<M: Mint>(m: &M, n: &M, c: bool) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive(k)) {
+    if c {
+        return m.mint();
+    }
+    n.mint()
+}
+
+fn main() {}
