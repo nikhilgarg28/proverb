@@ -5,6 +5,15 @@ only the current rules; the history lives here.
 
 ## 2026-12-13
 
+### Arguments choose among the implementations of one trait (RFC 0073)
+
+- When every same-named candidate of a call is a member of one trait at
+  different trait arguments, the call is that trait's member, with the
+  trait's arguments found from the call's: `u16::truncate(3u8)` is
+  `<u16 as Truncate<u8>>::truncate(3u8)`. Before, the call was ambiguous
+  (P0219). Members of different traits still clash; an unsuffixed literal
+  argument stays `i32` (`mod.method.clash`, `gen.member.qualified`).
+
 ### Accepted after their build landed (RFCs 0059, 0065, 0067, 0071)
 
 The owner accepted these four RFCs on 2026-12-13. Their builds were already
