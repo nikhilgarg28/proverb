@@ -250,6 +250,13 @@ applying filters. It checks each report's two fields and retains the verified
 runtime interface for root selection. A selected static brings its stored
 function addresses into the executable closure.
 
+A Chapter 13 test can list the root permissions it needs, once each by
+value, just like `main`. For example, `#[test] fn check() needs(Abort) {
+assert(true); }` uses `std::perm::Abort`. The generated wrapper forwards
+those permissions and is checked as an ordinary caller. Calling the test
+from source still requires the declared permissions. Invalid roots fail
+even for an ignored or filtered test.
+
 From `compiler/`, build the driver with one of these optional features.
 
 ```sh

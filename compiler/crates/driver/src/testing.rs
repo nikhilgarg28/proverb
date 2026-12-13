@@ -59,6 +59,7 @@ fn wrappers_of<'a>(
 // and core passes. No source identifier can refer to a generated wrapper.
 pub fn add_report_wrappers(
     input: &mut proverb_resolve::organization::OrganizedCrate,
+    chapter13: bool,
 ) -> Result<ReportWrappers> {
     let prefix = "proverb_test_bridge_";
     let mut used = std::collections::HashSet::new();
@@ -85,7 +86,7 @@ pub fn add_report_wrappers(
                 || !has_attr(item, text, "test")
                 || item.child(Kind::Block).is_none()
                 || item.child(Kind::Extern).is_some()
-                || item.child(Kind::Needs).is_some()
+                || (!chapter13 && item.child(Kind::Needs).is_some())
                 || item.child(Kind::Gives).is_some()
             {
                 continue;
@@ -108,10 +109,17 @@ pub fn add_report_wrappers(
             while !used.insert(name.clone()) {
                 name.push('_');
             }
+            // A root-requiring bridge is ordinary checked code. It must
+            // forward its own declared roots to the test, and only obtains
+            // external entry linkage after validating the Core signature.
+            let (abi, needs) = match item.child(Kind::Needs) {
+                Some(n) => ("", n.text(text)),
+                None => ("extern ", ""),
+            };
             let start = text.len() + suffix.len();
             writeln!(
                 suffix,
-                "\npub extern fn {name}() -> ::std::test::NumericReport {{ ::std::test::__encode_report(::std::test::Termination::report(self::{test_name}())) }}"
+                "\npub {abi}fn {name}() -> ::std::test::NumericReport {needs} {{ ::std::test::__encode_report(::std::test::Termination::report(self::{test_name}())) }}"
             ).unwrap();
             let end = text.len() + suffix.len();
             module_wrappers.push(ReportWrapper {
@@ -237,6 +245,7 @@ pub fn discover(
         .enumerate()
         .filter(|(_, f)| world.module(f.module).package == world.root_package())
     {
+        let wrappers = wrappers_of(wrappers, world, file_id);
         for node in file
             .parsed
             .tree
@@ -268,22 +277,21 @@ pub fn discover(
                 return Err(fail("#[test] requires a named module-level function"));
             };
             let signature = &checked.sigs.fns[id.0 as usize];
+            let report = wrappers.iter().find(|w| w.declaration == node.index());
             if signature.logic
                 || node.child(Kind::Extern).is_some()
                 || !signature.params.is_empty()
                 || !signature.generics.is_empty()
                 || node.child(Kind::Block).is_none()
-                || node.child(Kind::Needs).is_some()
+                || (node.child(Kind::Needs).is_some() && report.is_none())
                 || node.child(Kind::Gives).is_some()
             {
                 return Err(fail(
                     "#[test] requires an ordinary function without arguments, generics or contracts",
                 ));
             }
-            let report = wrappers_of(wrappers, world, file_id)
-                .iter()
-                .find(|wrapper| wrapper.declaration == node.index())
-                .ok_or_else(|| fail("test does not have a checked report conversion"))?;
+            let report =
+                report.ok_or_else(|| fail("test does not have a checked report conversion"))?;
             let prefix = world.module(file.module).path[1..].join("::");
             let name = if prefix.is_empty() {
                 signature.name.clone()
@@ -690,15 +698,43 @@ enum CheckedTarget<'p> {
     Chapter13(proverb_codegen::VerifiedProgram),
 }
 
+// Resolve exactly once per stage in test order. The index stays proportional
+// to the test count, even with a large library and a single test.
+fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> Result<Vec<usize>> {
+    if tests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut wanted: std::collections::HashMap<_, _> =
+        tests.iter().map(|t| (t.path.as_str(), None)).collect();
+    for (i, name) in names.enumerate() {
+        if let Some(index) = wanted.get_mut(name)
+            && index.replace(i).is_some()
+        {
+            return Err(backend_error(format!(
+                "duplicate checked test bridge {name}"
+            )));
+        }
+    }
+    tests
+        .iter()
+        .map(|t| {
+            wanted
+                .remove(t.path.as_str())
+                .flatten()
+                .ok_or_else(|| backend_error(format!("missing checked test bridge for {}", t.name)))
+        })
+        .collect()
+}
+
 // The source wrapper has passed the same checks as the test. Publish only
 // that exact definition, after checking the two words our launcher reads.
 fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
     use proverb_erase::{Linkage, Type};
-    for test in tests {
+    let indices = bridge_indices(tests, ir.functions.iter().map(|f| f.name.as_str()))?;
+    for (test, i) in tests.iter().zip(indices) {
         let invalid = || backend_error(format!("invalid checked report bridge for {}", test.name));
-        let mut matches = ir.functions.iter_mut().filter(|f| f.name == test.path);
-        let f = matches.next().ok_or_else(invalid)?;
-        if matches.next().is_some() || f.body.is_none() || !f.params.is_empty() {
+        let f = &mut ir.functions[i];
+        if f.body.is_none() || !f.params.is_empty() {
             return Err(invalid());
         }
         let Type::Struct(i) = ir.types[f.result.0] else {
@@ -728,10 +764,32 @@ fn check<'p>(
     timings: &mut Timings,
 ) -> Result<CheckedTarget<'p>> {
     if let crate::pipeline::Core::Chapter13(source) = &loaded.core {
+        // Diagnose invalid declarations before the generated call can
+        // fail (e.g. trying to forward the same root twice). The bridge
+        // is still checked normally before we publish any entry.
+        let fns = &source.program.fns;
+        let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
+        for (test, i) in loaded.tests.iter().zip(&indices) {
+            proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
+                .map_err(|message| {
+                    Failure::new(
+                        904,
+                        message,
+                        "List each required root once by value in `needs`. Construct other resources in the test.",
+                    )
+                })?;
+        }
         let mut joined = source.program.clone();
         let mut st = proverb_store::terms::Store::over_sealed(source.store.clone());
         let checked =
             crate::build::check_chapter13(source, loaded, options, timings, &mut st, &mut joined)?;
+        for i in indices {
+            if checked.program().fns.get(i) != Some(&fns[i]) {
+                return Err(backend_error(
+                    "test bridge signature changed during proof filling".into(),
+                ));
+            }
+        }
         let mut ir = timings
             .measure("test-erase", || {
                 proverb_erase::chapter13::erase_with(
