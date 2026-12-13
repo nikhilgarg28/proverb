@@ -3044,7 +3044,14 @@ fn abort_borrows_the_root_held() {
     let p = checks(&[stop_fn(true)]);
     assert_eq!(body_of(&p, "app::stop"), &c::Stmt::Abort { k: "ab".into() });
     let decls = [stop_fn(false)];
-    assert!(elab_program(&env(&decls), &decls).is_err());
+    let err = elab_program(&env(&decls), &decls).unwrap_err();
+    let d = err.diagnostic.unwrap();
+    assert_eq!(d.code, 224);
+    assert_eq!(
+        d.message.render("abort()"),
+        "no permission of type Abort is in scope for this call"
+    );
+    assert!(d.help.contains("&Abort"));
 }
 
 /// `#[derive(Logical)] struct Credits { n: Nat }`, or as `enum Opt<A> {
