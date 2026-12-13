@@ -4493,6 +4493,47 @@ fn chapter13_accounts_for_declarations_before_export() {
 }
 
 #[test]
+fn test_build_json_includes_diagnostics_and_never_runs_a_guest() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    for chapter13 in [false, true] {
+        let mut args = vec!["test", "--json", "--no-run", "--offline"];
+        if chapter13 {
+            args.push("--chapter13");
+        }
+        w.write("src/lib.prvb", "fn outer() { #[test] fn inner() {} }");
+        let rejected = w.run(&args);
+        assert_eq!(rejected.status.code(), Some(1), "{}", text(&rejected));
+        let events = |out: &Output| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            events(&rejected).iter().any(|d| {
+                d["code"] == "P0018"
+                    && d["file"]
+                        .as_str()
+                        .is_some_and(|f| f.ends_with("src/lib.prvb"))
+            }),
+            "{}",
+            text(&rejected)
+        );
+        w.write("src/lib.prvb", "#[test] fn passes() {}");
+        let built = success(w.run(&args));
+        let rows = events(&built);
+        assert!(
+            rows.iter().any(|d| d["event"] == "built"),
+            "{}",
+            text(&built)
+        );
+        assert!(rows.iter().all(|d| d["event"] != "finished"));
+    }
+}
+
+#[test]
 fn chapter13_checks_unused_initializers() {
     let w = Workspace::new();
     let args = ["check", "--chapter13", "--loose", "."];
