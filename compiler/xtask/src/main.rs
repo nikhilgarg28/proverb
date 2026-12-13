@@ -181,7 +181,7 @@ fn usage() -> bool {
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
-         \x20 package-matrix <compiler> [--loose] [prefix]   compare checks and errors\n\
+         \x20 package-matrix <compiler> [--loose|--test] [prefix]   compare checks and errors\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\

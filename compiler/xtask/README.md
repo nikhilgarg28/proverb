@@ -246,6 +246,7 @@ cargo build --release -p proverb-driver --features jitter
 cargo xtask package-matrix target/release/proverb > /tmp/packages.jsonl
 cargo xtask package-matrix target/release/proverb fn-entry/main-
 cargo xtask package-matrix target/release/proverb --loose > /tmp/sources.jsonl
+cargo xtask package-matrix target/release/proverb --test > /tmp/test-builds.jsonl
 ```
 
 An optional prefix selects names under `litmus-packages/`. Each decided
@@ -260,6 +261,12 @@ This selects fixtures containing just the entry manifest and its sibling
 `main.prvb`. Both compilers check the original directory as loose source,
 bypassing manifest resolution. The JSON field `loose` distinguishes these
 observations. A source success leaves the manifest result unchanged.
+
+Use `--test` to build the test targets of fixtures citing a `test.*` rule.
+Each driver runs `test --offline --no-run --json` with one job in a fresh
+directory. The field `test_build` distinguishes these rows. A build event
+cannot satisfy a diagnostic expectation. No guest tests run. Filters,
+platforms and other steps described in a scenario are outside this check.
 
 The command exits unsuccessfully for a Chapter 13 verdict or diagnostic
 mismatch. The summary counts these and the skipped cases. A missing corpus,

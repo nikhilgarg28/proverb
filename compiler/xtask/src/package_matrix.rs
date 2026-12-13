@@ -36,6 +36,7 @@ enum Input {
     Manifest,
     Executable,
     Loose,
+    Tests,
 }
 
 fn check(
@@ -49,9 +50,12 @@ fn check(
     let dir = materialize(root, entry, &serde_json::from_value(case["files"].clone())?)?;
     let mut cmd = Command::new(compiler);
     cmd.current_dir(&dir)
-        .env("PROVERB_CACHE_DIR", root.join(".cache"))
-        .args(["check", "--json", "--threads", "1"]);
+        .env("PROVERB_CACHE_DIR", root.join(".cache"));
+    if input != Input::Tests {
+        cmd.args(["check", "--json", "--threads", "1"]);
+    }
     match input {
+        Input::Tests => cmd.args(["test", "--no-run", "--offline", "--json", "-j", "1"]),
         Input::Loose => cmd.arg("--loose").arg(&dir),
         Input::Manifest => cmd.arg("--offline"),
         Input::Executable => cmd.args(["--offline", "--executable"]),
@@ -67,6 +71,9 @@ fn check(
             let mut matched = false;
             for line in std::str::from_utf8(&out.stdout)?.lines() {
                 let d: Value = serde_json::from_str(line)?;
+                if input == Input::Tests && d.get("event").is_some() {
+                    continue;
+                }
                 if d["severity"] != "warning" {
                     codes.push(d["code"].as_str().ok_or("missing error code")?.to_owned());
                     matched |= matches_error(&d, &case["error"], root);
@@ -92,10 +99,11 @@ fn check(
 
 pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
     let loose = args.first().is_some_and(|a| a == "--loose");
-    let topic = match &args[usize::from(loose)..] {
+    let tests = args.first().is_some_and(|a| a == "--test");
+    let topic = match &args[usize::from(loose || tests)..] {
         [] => None,
         [prefix] if !prefix.starts_with('-') => Some(prefix.as_str()),
-        _ => return Err("expected [--loose] [prefix]".into()),
+        _ => return Err("expected [--loose|--test] [prefix]".into()),
     };
     let compiler = fs::canonicalize(compiler)?;
     let fixtures = root.join("litmus-packages");
@@ -115,6 +123,15 @@ pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
             continue;
         }
         let case: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        if tests
+            && !case["spec"].as_array().is_some_and(|spec| {
+                spec.iter()
+                    .any(|r| r.as_str().is_some_and(|id| id.starts_with("test.")))
+            })
+        {
+            *counts.entry("no test rule").or_insert(0) += 1;
+            continue;
+        }
         let files = case["files"].as_object().ok_or("missing virtual files")?;
         let entry = case["entry"].as_str().ok_or("missing entry")?;
         if !files.contains_key(&format!("{entry}/Proverb.toml")) {
@@ -138,6 +155,8 @@ pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
                 continue;
             }
             Input::Loose
+        } else if tests {
+            Input::Tests
         } else if name.starts_with("fn-entry/main-") {
             Input::Executable
         } else {
@@ -161,7 +180,7 @@ pub fn run(root: &Path, compiler: &str, args: &[String]) -> Result<bool> {
         }
         println!(
             "{}",
-            json!({"case": name, "expect_accept": accept, "executable": input == Input::Executable, "loose": loose,
+            json!({"case": name, "expect_accept": accept, "executable": input == Input::Executable, "loose": loose, "test_build": tests,
             "chapter13": current, "legacy": legacy})
         );
     }
