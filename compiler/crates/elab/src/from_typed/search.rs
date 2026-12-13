@@ -43,6 +43,16 @@ pub(super) fn prop_of(st: &Store, a: &c::LogicalTy) -> Option<c::TmTree> {
     }
 }
 
+/// [`prop_of`] by its id: a proof's proposition, a defined proof's too
+/// (`core.ctx`).
+fn prop_id(a: &c::LogicalTy) -> Option<c::Tm> {
+    match a {
+        c::LogicalTy::Ty { r#type } => Some(*r#type),
+        c::LogicalTy::Defined { r#type, .. } => prop_id(r#type),
+        _ => None,
+    }
+}
+
 /// `L |- t : a`.
 pub(super) fn has_type(
     k: &c::kernel::Kernel<'_>,
@@ -277,9 +287,9 @@ fn fact(
     let mut proofs: Vec<c::TmTree> = vec![];
     let mut props: Vec<c::Tm> = vec![];
     for (x, b) in l.iter().rev() {
-        if let c::LogicalTy::Ty { r#type } = b {
+        if let Some(r#type) = prop_id(b) {
             proofs.push(c::TmTree::Var { x: x.clone() });
-            props.push(*r#type);
+            props.push(r#type);
         }
     }
     for (p, b) in &parts {
