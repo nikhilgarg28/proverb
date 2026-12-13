@@ -49,6 +49,13 @@ target and reports errors in source order. The provisional tree carries
 no proof of acceptance. Elaboration waits for the declaration environment,
 and only Core can admit the result.
 
+Direct export releases each function's expression types, local maps and
+implementation evidence once the worker has built its tree. The tree
+itself retains the evidence for elaboration. Call sites and selected
+callees still feed the checks for unused imports and calls to foreign
+functions without a trust reason. Clients that need the original maps
+can request a batch check with locals.
+
 Block-local function signatures use the declaration index produced during
 name resolution. Finding those declarations requires no additional walk of
 function bodies in this stage.

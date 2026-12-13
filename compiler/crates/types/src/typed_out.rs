@@ -4782,8 +4782,16 @@ pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Expor
     let Some(functions) = checked.exported.take() else {
         return emit_all(resolved, &checked);
     };
+    with_functions(resolved, &checked, functions)
+}
+
+fn with_functions(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+    functions: Vec<Export>,
+) -> Vec<Export> {
     let mut trees: Vec<_> =
-        non_functions(resolved, &checked, |file| !resolved.world.beside_std(file))
+        non_functions(resolved, checked, |file| !resolved.world.beside_std(file))
             .into_iter()
             .map(|(file, _, tree)| (file, tree))
             .collect();
@@ -4796,6 +4804,9 @@ pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Expor
 /// blocks, then functions, in the order of the signatures. Each is a tree
 /// or why there is none.
 pub fn emit_all(resolved: &Resolved, checked: &crate::Checked) -> Vec<(u32, R<t::TypedDecl>)> {
+    if let Some(functions) = &checked.exported {
+        return with_functions(resolved, checked, functions.clone());
+    }
     emit_where(resolved, checked, |file| !resolved.world.beside_std(file))
         .into_iter()
         .map(|(file, _, tree)| (file, tree))

@@ -591,6 +591,11 @@ fn exporting_on_the_body_worker_matches_the_batch_walk() {
     for workers in [1, 4] {
         let (checked, _) = proverb_types::check_for_export(types, &resolved, workers, target, None);
         assert_eq!(checked.exported_functions(), 5);
+        assert!(checked.bodies.is_empty() && checked.logical.is_empty());
+        assert_eq!(
+            proverb_types::typed_out::emit_all(&resolved, &checked),
+            expected
+        );
         let actual = proverb_types::typed_out::into_trees(&resolved, checked);
         assert_eq!(actual, expected);
     }
@@ -676,4 +681,76 @@ fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
     assert_eq!(checked.exported_functions(), 0);
     assert_eq!(checked.errors(), reference.errors());
     assert_eq!(checked.render(&resolved), reference.render(&resolved));
+}
+
+#[test]
+fn foreign_call_errors_survive_releasing_the_type_maps() {
+    use proverb_types::typed_out::declaration_errors;
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(
+        r#"use "cache.h" { fn reset_cache(); fn unused(); }
+        fn reset_twice() { reset_cache(); reset_cache(); }
+        fn main() {}"#,
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+    assert_eq!(batch.errors(), 0, "{}", batch.render(&resolved));
+    let expected = declaration_errors(&resolved, &batch);
+    assert_eq!(expected.len(), 2);
+    assert!(
+        expected
+            .iter()
+            .all(|(_, d)| d.code == codes::UNTRUSTED_FOREIGN)
+    );
+    // Exercise typed replay independently of the driver's decision to
+    // publish a package's pending artifacts only after admission.
+    use proverb_types::identity::Identity;
+    use proverb_types::replay::{Revision, SourceCache};
+    type Key = (&'static str, Identity, Identity, Revision);
+    #[derive(Default)]
+    struct Memory(std::sync::Mutex<std::collections::HashMap<Key, Vec<u8>>>);
+    impl SourceCache for Memory {
+        fn read(
+            &self,
+            stage: &'static str,
+            archive: Identity,
+            slot: Identity,
+            revision: Revision,
+        ) -> Option<Vec<u8>> {
+            self.0
+                .lock()
+                .unwrap()
+                .get(&(stage, archive, slot, revision))
+                .cloned()
+        }
+        fn write(
+            &self,
+            stage: &'static str,
+            archive: Identity,
+            slot: Identity,
+            revision: Revision,
+            bytes: Vec<u8>,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .insert((stage, archive, slot, revision), bytes);
+        }
+    }
+    let cache = Memory::default();
+    for (workers, hits) in [(1, 0), (4, 2)] {
+        let (checked, reuse) = proverb_types::check_for_export(
+            types,
+            &resolved,
+            workers,
+            target,
+            Some((&cache, true)),
+        );
+        assert_eq!(reuse.bodies.reused, hits);
+        assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+        assert!(checked.bodies.is_empty() && checked.logical.is_empty());
+        assert_eq!(declaration_errors(&resolved, &checked), expected);
+    }
 }
