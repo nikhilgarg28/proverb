@@ -327,6 +327,43 @@ impl Fx<'_, '_> {
             if self.cx.enums.get(name.as_str()).is_some_and(|d| d.union))
     }
 
+    /// Dynamic repetitions are erased before codegen can see the
+    /// adjacent empty-union pattern in emitted_block. It is sound to
+    /// skip just this write: the constructor has no live bytes, both
+    /// places are whole locals, and no intervening code can alias them.
+    pub(super) fn empty_repeat(&self, prev: &c::Stmt, next: &c::Stmt) -> bool {
+        let c::Stmt::Assign {
+            p: c::Place::Loc { x },
+            r: c::RVal::Variant { ty, fields, .. },
+            ..
+        } = prev
+        else {
+            return false;
+        };
+        let c::Stmt::Assign {
+            p: c::Place::Loc { x: dest },
+            r:
+                c::RVal::Repeated {
+                    o:
+                        c::Operand::Copy {
+                            p: c::Place::Loc { x: src },
+                        }
+                        | c::Operand::Move {
+                            p: c::Place::Loc { x: src },
+                        },
+                    ..
+                },
+            ..
+        } = next
+        else {
+            return false;
+        };
+        x == src
+            && fields.is_empty()
+            && self.is_union(ty)
+            && matches!(self.names.get(dest), Some(Bind::Dyn(_, Ty::Array { .. })))
+    }
+
     /// The layout of a dynamic struct, tuple or enum, computed on entry once.
     fn layout(&mut self, t: &Ty) -> Result<Rc<Layout>> {
         if let Some((_, l)) = self.sh().layouts.iter().find(|(u, _)| u == t) {

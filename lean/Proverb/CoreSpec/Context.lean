@@ -283,6 +283,9 @@ structure Logic (Tm LT : Type) where
   count : CTy Tm LT → Tm → Tm
   /-- The length an array type gives. -/
   lenOf : Len → Tm
+  /-- Literal bound for an entry enumerated by destructing an owned
+  fixed array. The caller supplies only indices from List.range n. -/
+  literalBound : Nat → Nat → Tm
   /-- The content of the element at the index model `i` of an array or a
   slice of content `t`, given `h : @(i < len)` (`core.check.element`). -/
   elem : CTy Tm LT → Tm → Tm → Tm → Tm

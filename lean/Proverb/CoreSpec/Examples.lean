@@ -67,6 +67,7 @@ def toy : Logic String LTy where
   lenOf
     | .lit n => toString n
     | .param n => n
+  literalBound i n := s!"{i} < {n}"
   elem _ t i _ := t ++ "[" ++ i ++ "]"
   range _ t lo hi _ := t ++ "[" ++ lo ++ ".." ++ hi ++ "]"
   indexFits _ t := t ++ " fits"

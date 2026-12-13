@@ -252,6 +252,11 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
     | none => stuck s!"{x} is not a static"
   | .field p f => do
     match ← place P fr p with
+    | .at l (.array U (.lit n)) _ => do
+      let some i := f.toNat? | stuck "invalid array component"
+      if i ≥ n then stuck "array component out of bounds"
+      let stride ← sizeM P U
+      pure (.at ⟨l.block, l.off + i * stride⟩ U none)
     | .at l T _ => do
       let (off, U) ← component P T f
       pure (.at ⟨l.block, l.off + off⟩ U none)

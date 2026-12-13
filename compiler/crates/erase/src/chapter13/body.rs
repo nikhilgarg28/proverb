@@ -192,6 +192,32 @@ impl Fx<'_, '_> {
                 }
             }
             c::Place::Field { p, f } => match self.place(p)? {
+                PlaceL::Whole(
+                    path,
+                    Ty::Array {
+                        elem,
+                        len: c::Len::Lit { n },
+                    },
+                ) => {
+                    let i = tuple_index(f)? as u64;
+                    if i >= n {
+                        return Err(unsupported("array component out of range"));
+                    }
+                    PlaceL::Whole(path.then(Proj::Element(Index::Literal(i))), *elem)
+                }
+                PlaceL::Dyn(
+                    l,
+                    Ty::Array {
+                        elem,
+                        len: c::Len::Lit { n },
+                    },
+                ) => {
+                    let i = tuple_index(f)? as u64;
+                    if i >= n {
+                        return Err(unsupported("array component out of range"));
+                    }
+                    self.dyn_element(l, *elem, self.cx.usize_const(i))?
+                }
                 PlaceL::Whole(path, t) => self.field(path, &t, f)?,
                 PlaceL::Dyn(l, t) => self.dyn_field(l, &t, f)?,
                 PlaceL::Split(parts, t) => {
@@ -249,13 +275,7 @@ impl Fx<'_, '_> {
                         Index::Deref(x) => Operand::Read(Place::local(x).deref()),
                         Index::Literal(n) => self.cx.usize_const(n),
                     };
-                    let (size, _) = self.witness(&elem)?;
-                    let off = self.temp(self.cx.usize_rty());
-                    self.emit(Stmt::Assign(
-                        Place::local(off),
-                        Value::Prim(Op::Mul, Overflow::Proved, ix, size),
-                    ));
-                    return self.dyn_part(l, Operand::Read(Place::local(off)), elem);
+                    return self.dyn_element(l, elem, ix);
                 }
                 let PlaceL::Whole(path, t) = base else {
                     return Err(unsupported("an element of a place that is not whole"));
@@ -340,6 +360,16 @@ impl Fx<'_, '_> {
         } else {
             PlaceL::Erased(ti)
         })
+    }
+
+    fn dyn_element(&mut self, l: LocalId, elem: Ty, ix: Operand) -> Result<PlaceL> {
+        let (size, _) = self.witness(&elem)?;
+        let off = self.temp(self.cx.usize_rty());
+        self.emit(Stmt::Assign(
+            Place::local(off),
+            Value::Prim(Op::Mul, Overflow::Proved, ix, size),
+        ));
+        self.dyn_part(l, Operand::Read(Place::local(off)), elem)
     }
 
     fn index(&mut self, o: &c::Operand) -> Result<Index> {
@@ -1282,7 +1312,16 @@ impl Fx<'_, '_> {
         let mut n = 0;
         loop {
             match self.step(s, &mut out) {
-                Ok(Some(rest)) => (s, n) = (rest, n + 1),
+                Ok(Some(rest)) => {
+                    if self.shared.is_some()
+                        && let c::Stmt::Assign { rest: after, .. } = rest
+                        && self.empty_repeat(s, rest)
+                    {
+                        (s, n) = (after.as_ref(), n + 2);
+                    } else {
+                        (s, n) = (rest, n + 1);
+                    }
+                }
                 Ok(None) => break,
                 Err(e) => {
                     let mut e = e.here();

@@ -1398,13 +1398,19 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .destruct p s => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.destruct" "the place is not whole")
-    let some fs := D.fieldsOf T | throw (err "core.check.destruct" "not a struct")
-    need (O.destructible T) (err "core.check.destruct" "the fields may not be taken apart here")
+
     need (match rp.root with
         | .loc x => (S.lookup x).any fun l => l.access == .owned
         | .stat _ => false)
       (err "core.check.destruct" "the struct is not owned")
     need (canWrite K S rp) (err "core.check.hold" "the place is held")
+    if let .array E (.lit n) := T then
+      need (n ≤ 1024) (err "core.check.destruct" "array decomposition exceeds the expansion limit")
+      let S1 ← writes K D O S rp (.opened ((List.range n).map fun i =>
+        (toString i, E, .whole (K.elem T t (K.lenOf (.lit i)) (K.literalBound i n)))) false)
+      return ← inRest (checkStmt sig J S1 s)
+    let some fs := D.fieldsOf T | throw (err "core.check.destruct" "not a struct")
+    need (O.destructible T) (err "core.check.destruct" "the fields may not be taken apart here")
     let S1 ← writes K D O S rp
       (.opened (fs.map fun e =>
         (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) false)

@@ -84,6 +84,16 @@ theorem length_replicate (T : Type) (n : Nat) (v : T) : length (replicate n v) =
   | zero => exact Eq.refl _
   | succ k ih => exact congrArg (fun n => Nat.add n 1) ih
 
+/-- Every in-bounds read of a repeated value yields that value. -/
+theorem get_replicate (T : Type) (n : Nat) (v : T) (j : Nat)
+    (h : j < length (replicate n v)) : get (replicate n v) j h = v := by
+  induction n generalizing j with
+  | zero => exact False.elim (not_succ_le_zero' j h)
+  | succ n ih =>
+    cases j with
+    | zero => exact Eq.refl _
+    | succ j => exact ih j (le_of_succ_le_succ' (Nat.succ j) (length (replicate n v)) h)
+
 theorem take_le {T : Type} (l : PList T) : (n : Nat) → Nat.le (length (take n l)) n := by
   induction l with
   | Nil => intro n; exact zero_le' n
@@ -142,11 +152,43 @@ theorem get_modify (T : Type) (l : PList T) (i : Nat) (f : T → T) (j : Nat)
           (le_of_succ_le_succ' (Nat.succ m) (length (modify r k f)) h)
           (le_of_succ_le_succ' (Nat.succ m) (length r) old)
 
+/-- Specialize the read-back theorem without reducing a symbolic index. -/
+theorem at_same (T : Type) (i : Nat) (f : T → T) (x : T) :
+    atIndex T i i f x = f x := by
+  induction i with
+  | zero => exact Eq.refl _
+  | succ _ ih => exact ih
+
+theorem at_other (T : Type) (i j : Nat) (f : T → T) (x : T)
+    (apart : i = j → False) : atIndex T i j f x = x := by
+  induction i generalizing j with
+  | zero =>
+    cases j with
+    | zero => exact False.elim (apart (Eq.refl _))
+    | succ _ => exact Eq.refl _
+  | succ i ih =>
+    cases j with
+    | zero => exact Eq.refl _
+    | succ j => exact ih j (fun h => apart (congrArg Nat.succ h))
+
+theorem get_same (T : Type) (l : PList T) (i : Nat) (f : T → T) (j : Nat)
+    (h : j < length (modify l i f)) (old : j < length l) (same : i = j) :
+    get (modify l i f) j h = f (get l j old) :=
+  (get_modify T l i f j h old).trans
+    (Eq.rec (motive := fun k _ => atIndex T i k f (get l j old) = f (get l j old))
+      (at_same T i f (get l j old)) same)
+
+theorem get_other (T : Type) (l : PList T) (i : Nat) (f : T → T) (j : Nat)
+    (h : j < length (modify l i f)) (old : j < length l) (apart : i = j → False) :
+    get (modify l i f) j h = get l j old :=
+  (get_modify T l i f j h old).trans (at_other T i j f _ apart)
+
 #export_definitions exported [
   "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
   "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate;
-  "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le; "List.index_lt", index_lt;
-  "List.atIndex", atIndex; "List.before_modify", before_modify; "List.get_modify", get_modify]
+  "List.get_replicate", get_replicate; "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le; "List.index_lt", index_lt;
+  "List.atIndex", atIndex; "List.before_modify", before_modify; "List.get_modify", get_modify;
+  "List.at_same", at_same; "List.at_other", at_other; "List.get_same", get_same; "List.get_other", get_other]
 
 /-- The exported operations and lemmas, each after the library constants
 it uses. -/

@@ -2224,6 +2224,8 @@ def logic (P : Program) : Logic KTm KTy where
   lenOf
     | .lit n => .nat n
     | .param n => .var n
+  literalBound i n := apps (c "Nat.ble.sound")
+    [.nat (i+1), .nat n, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
   elem T t i h :=
     match seqParts P T with
     | some (E, R, _, n) =>

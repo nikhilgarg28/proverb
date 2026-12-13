@@ -3225,14 +3225,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Content::Whole(w) = c else {
                     fail!(Rule::CheckDestruct, "the place is not whole")
                 };
-                let Some(fs) = k.fields_of(self.st, &t) else {
-                    fail!(Rule::CheckDestruct, "not a struct")
-                };
-                need!(
-                    k.destructible(&t),
-                    Rule::CheckDestruct,
-                    "the fields may not be taken apart here"
-                );
                 let owned = match &rp.root {
                     Root::Loc(x) => s.lookup(x).is_some_and(|l| l.access == Access::Owned),
                     Root::Stat(_) => false,
@@ -3242,6 +3234,48 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     self.can_write(&s, &rp),
                     Rule::CheckHold,
                     "the place is held"
+                );
+                // Whole-array destruction creates exactly one owned field
+                // per element. No projected move from a whole array and no
+                // access through a loan can produce these fields.
+                if let Ty::Array {
+                    elem,
+                    len: super::Len::Lit { n },
+                } = &t
+                {
+                    use super::tree::{apps, c, id, nat};
+                    need!(
+                        *n <= 1024,
+                        Rule::CheckDestruct,
+                        "array decomposition exceeds the expansion limit"
+                    );
+                    let mut parts = Vec::new();
+                    for i in 0..*n {
+                        let h = id(
+                            self.st,
+                            &apps(
+                                c("Nat.ble.sound", &[]),
+                                [
+                                    nat(u128::from(i) + 1),
+                                    nat(u128::from(*n)),
+                                    apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+                                ],
+                            ),
+                        );
+                        let index = super::kernel::nat(self.st, i.into());
+                        let value = k.elem(self.st, &t, &w, &index, h);
+                        parts.push((i.to_string(), (**elem).clone(), Content::Whole(value)));
+                    }
+                    let s1 = self.writes(s, &rp, Content::Opened(parts, false))?;
+                    return Ok(Some((s1, rest)));
+                }
+                let Some(fs) = k.fields_of(self.st, &t) else {
+                    fail!(Rule::CheckDestruct, "not a struct")
+                };
+                need!(
+                    k.destructible(&t),
+                    Rule::CheckDestruct,
+                    "the fields may not be taken apart here"
                 );
                 let sib = self.siblings(&w, &fs);
                 let opened = Content::Opened(

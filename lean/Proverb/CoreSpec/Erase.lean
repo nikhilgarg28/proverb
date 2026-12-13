@@ -1421,6 +1421,18 @@ partial def place : Place KTm KTy → LM PlaceL
     | _ => pure (.whole ⟨.static x, []⟩ d.ty)
   | .field p f => do
     match ← place p with
+    | .whole path (.array e (.lit n)) => do
+      let i ← liftE (tupleIndex f)
+      if i ≥ n then throwE (unsupported "array component out of range")
+      pure (.whole (path.then (.element (.literal i))) e)
+    | .dyn l (.array e (.lit n)) => do
+      let i ← liftE (tupleIndex f)
+      if i ≥ n then throwE (unsupported "array component out of range")
+      let ix ← liftM (wordC i)
+      let (size, _) ← liftM (witness P e)
+      let off ← liftM (temp (← liftM wordR))
+      emit (.assign ⟨off, []⟩ (.prim .mul .proved ix size))
+      dynPart P l (.read ⟨off, []⟩) e
     | .whole path t => field path t f
     | .dyn l t => dynField P l t f
     | .split parts t => do

@@ -874,6 +874,18 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) false) S1 →
       Checks J S1 s →
       Checks J S (.destruct p s)
+  /-- RFC 0075. Decompose the entire owned array at once. The
+  components use decimal field names only while open. A normal element
+  place still requires a whole array and cannot move out of it. -/
+  | destructArray {J S S1 p rp E n t s} :
+      PlaceOk K D S p rp (.array E (.lit n)) (.whole t) → n ≤ 1024 →
+      S.owned rp → S.canWrite K rp →
+      Writes K D S rp
+        (.opened ((List.range n).map fun i =>
+          (toString i, E, .whole (K.elem (.array E (.lit n)) t
+            (K.lenOf (.lit i)) (K.literalBound i n)))) false) S1 →
+      Checks J S1 s →
+      Checks J S (.destruct p s)
   /-- `core.check.pack`: no field is moved-out, and each field's type equals
   its declared type at the fields' values, given the proofs. -/
   | pack {J S S1 p rp T cs ob fs ts proofs s} :

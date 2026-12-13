@@ -51,4 +51,22 @@ accepted, the `callBoth []` guard fails. -/
 #guard verdict pickSig (callBoth ["pn"]) == "ok"
 #guard verdict pickSig (callBoth []) == "core.check.apart"
 
+/-! RFC 0075. Decomposition consumes a whole owned fixed array. The
+fields are distinct even though their element types are identical. -/
+private def cells (n : Nat) : FnSig String LTy :=
+  { params := [("p", .val, .array cell (.lit n))], ret := .owned cell }
+
+private def consumeCells (i j : Nat) : Stmt String LTy :=
+  .destruct (.loc "p") (.var "t" .bool (.assign (.loc "t")
+    (.call { callee := .fn "sink" } [.val (.move (.field (.loc "p") (toString i)))] [] [] [])
+    (.endE "t" (.ret (.move (.field (.loc "p") (toString j))) []))))
+
+#guard verdict (cells 2) (consumeCells 1 0) == "ok"
+#guard verdict (cells 2) (consumeCells 0 1) == "ok"
+#guard verdict (cells 2) (consumeCells 1 1) != "ok"
+#guard verdict (cells 2) (consumeCells 0 2) != "ok"
+#guard verdict (cells 3) (consumeCells 0 1) == "core.check.return"
+#guard verdict { (cells 2) with params := [("p", .mut, .array cell (.lit 2))] }
+  (consumeCells 0 1) == "core.check.destruct"
+
 end Proverb.CoreSpec.Examples
