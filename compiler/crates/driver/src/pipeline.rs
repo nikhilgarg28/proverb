@@ -499,16 +499,15 @@ pub fn load(
             report_wrappers: wrappers,
         } = read_manifest_sources(options, &package, &graph, timings, protected)?;
         report_wrappers = wrappers;
-        if cache.is_some()
-            && !options.types
-            && !options.chapter13
-            && parsed.iter().all(|p| p.diags.is_empty())
-        {
+        if cache.is_some() && !options.types && parsed.iter().all(|p| p.diags.is_empty()) {
             frontend_key = Some(timings.measure("selected-source-key", || {
                 selected_source_key(&sources, &parsed, &organization)
             }));
         }
-        if let (Some(key), Some(target_cache)) = (frontend_key, &cache) {
+        // Only legacy Core has a serialized whole-front-end fast path.
+        if !options.chapter13
+            && let (Some(key), Some(target_cache)) = (frontend_key, &cache)
+        {
             let remembered: Option<Frontend> = timings.measure("frontend-cache-read", || {
                 target_cache.read_keyed("frontend.json", key)
             });
@@ -645,6 +644,18 @@ pub fn load(
     }
     let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
+            if options.chapter13
+                && let Some(prefix) = &prefix
+            {
+                return proverb_types::check_cached_beside_prefix(
+                    &prefix.types,
+                    &resolved,
+                    options.threads,
+                    options.target,
+                    cache,
+                    options.verify_incremental,
+                );
+            }
             proverb_types::check_with_cache(
                 &resolved,
                 options.threads,
@@ -693,6 +704,13 @@ pub fn load(
         timings.measure("typecheck", || match &prefix {
             // the library's bodies are checked too: the stages after this
             // lower some of them from source
+            Some(prefix) if options.chapter13 => proverb_types::check_beside_prefix(
+                &prefix.types,
+                &resolved,
+                options.threads,
+                true,
+                options.target,
+            ),
             Some(prefix) => proverb_types::check_with_prefix(
                 &prefix.types,
                 &resolved,
@@ -866,6 +884,12 @@ pub fn load(
                 help,
             ));
         }
+        if let Some(c) = &cache {
+            timings.measure("source-artifacts-write", || c.publish_source_artifacts());
+        }
+        // Separate the runner namespace even if both pipelines read identical source.
+        let frontend_key =
+            frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v1", &key));
         return Ok(Loaded {
             core: Core::Chapter13(Box::new(Chapter13 {
                 store: std::sync::Arc::new(st),
@@ -878,8 +902,8 @@ pub fn load(
             locations: vec![],
             tests,
             inputs,
-            cache: None,
-            frontend_key: None,
+            cache,
+            frontend_key,
         });
     }
     let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
