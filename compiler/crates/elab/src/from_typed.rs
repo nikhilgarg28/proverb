@@ -1886,6 +1886,29 @@ impl Types<'_> {
         if f.attrs.trusted {
             return unsupported(node, "a trusted item");
         }
+        // A function of `std` that is a primitive of the core carries its
+        // language item and has no body (`core.check.intrinsic`).
+        let intrinsic = match &f.attrs.lang {
+            None => None,
+            Some(item) => match intrinsic_of_lang_item(item) {
+                Some((i, ty))
+                    if f.body.is_none()
+                        && matches!(
+                            self.d.ty(f.params.first().map_or(f.ret, |p| p.ty)),
+                            t::Ty::Int(x) if *x == ty
+                        ) =>
+                {
+                    Some(i)
+                }
+                Some(_) => {
+                    return unsupported(
+                        node,
+                        "a primitive operation with a body or of another type",
+                    );
+                }
+                None => return unsupported(node, "a language item this stage does not bind"),
+            },
+        };
         // A proof parameter is a `needs` entry of Core's signature, before
         // the declared ones: proofs are erased (`types.proof`).
         let (proofs, runtime) = proof_params(self.d, f);
@@ -4270,6 +4293,37 @@ impl<'a> Body<'a> {
         Ok(t)
     }
 
+    /// `t` with each current value `Now` given a fresh number, the same for
+    /// the same number in `ids`.
+    fn renumber_now(&mut self, t: &c::Tm, ids: &mut BTreeMap<u32, u32>) -> c::Tm {
+        match t {
+            c::Tm::Now { id, x } => {
+                let id = *ids.entry(*id).or_insert_with(|| {
+                    self.next_id += 1;
+                    self.next_id - 1
+                });
+                c::Tm::Now { id, x: x.clone() }
+            }
+            c::Tm::App { f, a } => c::Tm::App {
+                f: Box::new(self.renumber_now(f, ids)),
+                a: Box::new(self.renumber_now(a, ids)),
+            },
+            c::Tm::Lam { domain, body } => c::Tm::Lam {
+                domain: Box::new(self.renumber_now(domain, ids)),
+                body: Box::new(self.renumber_now(body, ids)),
+            },
+            c::Tm::Pi { domain, body } => c::Tm::Pi {
+                domain: Box::new(self.renumber_now(domain, ids)),
+                body: Box::new(self.renumber_now(body, ids)),
+            },
+            c::Tm::Field { t, f } => c::Tm::Field {
+                t: Box::new(self.renumber_now(t, ids)),
+                f: f.clone(),
+            },
+            t => t.clone(),
+        }
+    }
+
     fn args<'e>(&mut self, es: impl IntoIterator<Item = &'e t::Expr>) -> R<Vec<c::Arg>> {
         let mut args = vec![];
         for e in es {
@@ -4561,6 +4615,18 @@ enum ArmExit {
 
 impl<'a> Body<'a> {
     fn match_(&mut self, scrutinee: &t::Expr, arms: &[t::Arm], dest: Dest) -> R<()> {
+        let names: Vec<_> = arms.iter().map(|a| a.name.map(|h| (h, true))).collect();
+        self.match_named(scrutinee, arms, &names, dest)
+    }
+
+    /// A `match` whose arms carry the given names.
+    fn match_named(
+        &mut self,
+        scrutinee: &t::Expr,
+        arms: &[t::Arm],
+        names: &[Option<(t::LocalId, bool)>],
+        dest: Dest,
+    ) -> R<()> {
         // `match p {}` on a proof of `False` ends the path
         // (`core.check.absurd`, `logic.unreachable`).
         if arms.is_empty() && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Proof(_)) {

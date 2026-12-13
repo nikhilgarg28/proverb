@@ -2558,8 +2558,7 @@
     "self_calls::E::left",
     "self_calls::E",
     "self_calls::Join::join",
-    "self_calls::impl#3",
-    "std::logical::Model"
+    "self_calls::impl#3"
   ],
   "file": 0,
   "node": 657,
@@ -2569,15 +2568,6 @@
         "path": 1,
         "args": [],
         "indices": []
-      }
-    },
-    {
-      "assoc": {
-        "trait": 4,
-        "name": "M",
-        "args": [
-          0
-        ]
       }
     },
     "prop",
@@ -2591,7 +2581,7 @@
   "terms": [
     {
       "node": 676,
-      "ty": 2,
+      "ty": 1,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -2655,19 +2645,12 @@
             },
             {
               "node": 698,
-              "ty": 1,
+              "ty": 0,
               "role": "term",
               "kind": {
-                "model": {
-                  "node": 698,
-                  "ty": 0,
-                  "role": "runtime",
-                  "kind": {
-                    "variant": {
-                      "variant": "A",
-                      "fields": []
-                    }
-                  }
+                "variant": {
+                  "variant": "A",
+                  "fields": []
                 }
               }
             }
@@ -2677,7 +2660,7 @@
     },
     {
       "node": 713,
-      "ty": 2,
+      "ty": 1,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -2741,19 +2724,12 @@
             },
             {
               "node": 735,
-              "ty": 1,
+              "ty": 0,
               "role": "term",
               "kind": {
-                "model": {
-                  "node": 735,
-                  "ty": 0,
-                  "role": "runtime",
-                  "kind": {
-                    "variant": {
-                      "variant": "A",
-                      "fields": []
-                    }
-                  }
+                "variant": {
+                  "variant": "A",
+                  "fields": []
                 }
               }
             }
@@ -2774,7 +2750,7 @@
         }
       ],
       "needs": [],
-      "ret": 3,
+      "ret": 2,
       "result": null,
       "gives": [],
       "attrs": {
@@ -2793,16 +2769,16 @@
       ],
       "body": {
         "node": 705,
-        "ty": 4,
+        "ty": 3,
         "stmts": [],
         "tail": {
           "node": 708,
-          "ty": 4,
+          "ty": 3,
           "role": "proof",
           "kind": {
             "prove": {
               "node": 713,
-              "ty": 2,
+              "ty": 1,
               "role": "prop",
               "kind": {
                 "logicOp": {
@@ -2866,19 +2842,12 @@
                     },
                     {
                       "node": 735,
-                      "ty": 1,
+                      "ty": 0,
                       "role": "term",
                       "kind": {
-                        "model": {
-                          "node": 735,
-                          "ty": 0,
-                          "role": "runtime",
-                          "kind": {
-                            "variant": {
-                              "variant": "A",
-                              "fields": []
-                            }
-                          }
+                        "variant": {
+                          "variant": "A",
+                          "fields": []
                         }
                       }
                     }
