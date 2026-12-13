@@ -975,6 +975,7 @@ pub enum SourceMessage {
     Unsupported(Box<str>),
     Plain(&'static str),
     CannotCompute,
+    MissingRoot(&'static str),
 }
 
 impl SourceMessage {
@@ -985,6 +986,9 @@ impl SourceMessage {
             }
             Self::Plain(text) => (*text).to_owned(),
             Self::CannotCompute => format!("cannot prove {source} by compute"),
+            Self::MissingRoot(name) => {
+                format!("no permission of type {name} is in scope for this call")
+            }
         }
     }
 }
@@ -6236,7 +6240,7 @@ impl<'a> Body<'a> {
                     .iter()
                     .find(|(_, ty)| self.tys.root_of(*ty) == Some(c::RootPerm::Abort));
                 let Some((x, _)) = held else {
-                    return unsupported(e.node, "aborting without the `Abort` permission");
+                    return Err(self.missing_root(e.node, c::RootPerm::Abort, t::Mode::Shr));
                 };
                 let k = self.names[x.0 as usize].clone();
                 if !self.ended() {
@@ -7511,6 +7515,32 @@ impl<'a> Body<'a> {
         }
     }
 
+    fn missing_root(&self, node: t::NodeId, root: c::RootPerm, mode: t::Mode) -> Unsupported {
+        let name = match root {
+            c::RootPerm::Abort => "Abort",
+            c::RootPerm::Heap => "Heap",
+            c::RootPerm::Globals => "Globals",
+        };
+        let borrow = match mode {
+            t::Mode::Val => "",
+            t::Mode::Shr => "&",
+            t::Mode::Mut => "&mut ",
+        };
+        Unsupported {
+            node,
+            construct: "a missing root permission",
+            internal: false,
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::MissingRoot(name),
+                help: format!(
+                    "Ask the caller for `{borrow}{name}` in this function's `needs` block."
+                ),
+            }),
+        }
+    }
+
     /// The logical arguments of a call, one per entry of the callee's
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
@@ -7566,7 +7596,12 @@ impl<'a> Body<'a> {
                         k: self.names[x.0 as usize].clone(),
                         mode: mode(*m),
                     },
-                    None => return unsupported(node, "a permission the caller does not hold"),
+                    None => {
+                        if let Some(root) = self.tys.root_of(*ty) {
+                            return Err(self.missing_root(node, root, *m));
+                        }
+                        return unsupported(node, "a permission the caller does not hold");
+                    }
                 },
             });
         }
