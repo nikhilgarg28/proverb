@@ -4933,7 +4933,7 @@ fn chapter13_test_entries_only_grant_explicit_roots() {
     assert!(!invalid.status.success());
     assert!(
         text(&invalid).contains("P0904")
-            && text(&invalid).contains("test `check` may need only root permissions"),
+            && text(&invalid).contains("test `check` takes its roots by value"),
         "{}",
         text(&invalid)
     );
@@ -4943,7 +4943,7 @@ fn chapter13_test_entries_only_grant_explicit_roots() {
     assert!(!duplicate.status.success());
     assert!(
         text(&duplicate).contains("P0904")
-            && text(&duplicate).contains("test `check` may need each root permission only once"),
+            && text(&duplicate).contains("test `check` may list each root once"),
         "{}",
         text(&duplicate)
     );
@@ -5126,4 +5126,65 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     }
     drop(input);
     assert!(child.wait().unwrap().success());
+}
+
+/// Keep the manifest, root module, and executable selection intact. A
+/// library check does not ask the launcher to grant any permissions.
+#[test]
+fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
+    for (name, executable, code) in [
+        ("fn-entry/main-lists-roots.accept", true, None),
+        ("fn-entry/main-borrows-a-root.reject", true, Some("P0902")),
+        (
+            "fn-entry/main-lists-a-root-twice.reject",
+            true,
+            Some("P0902"),
+        ),
+        ("fn-entry/main-lists-a-proof.reject", true, Some("P0902")),
+        (
+            "fn-determined/expected-result-does-not-fix.reject",
+            false,
+            Some("P0201"),
+        ),
+    ] {
+        let w = Workspace::new();
+        let fixture: Value =
+            serde_json::from_slice(&fs::read(fixtures.join(format!("{name}.json"))).unwrap())
+                .unwrap();
+        let entry = proverb_testkit::package_fixture::materialize(
+            &w.0.join("case"),
+            fixture["entry"].as_str().unwrap(),
+            &serde_json::from_value(fixture["files"].clone()).unwrap(),
+        )
+        .unwrap();
+        let mut command = w.command(&["check", "--chapter13", "--threads", "1", "--json"]);
+        command.current_dir(entry);
+        if executable {
+            command.arg("--executable");
+        }
+        let out = command.output().unwrap();
+        let Some(code) = code else {
+            assert!(out.status.success(), "{name}: {}", text(&out));
+            continue;
+        };
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+        let diagnostic: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("{name}: {}", text(&out)));
+        let expected = &fixture["error"];
+        assert_eq!(diagnostic["code"], code, "{name}: {diagnostic}");
+        assert!(
+            std::path::Path::new(diagnostic["file"].as_str().unwrap())
+                .ends_with(expected["path"].as_str().unwrap()),
+            "{name}: {diagnostic}"
+        );
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected["contains"].as_str().unwrap()),
+            "{name}: {diagnostic}"
+        );
+    }
 }
