@@ -5,6 +5,8 @@ perm record Box(x: Asset Bool) { tag: Bool; d: Deed(Bool, @b3c4ae0d, x, Bool.tru
 #[plain]
 struct Pair { a: bool, b: bool }
 
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
 enum Opt { None, Some(bool) }
 
 trait Flag {
