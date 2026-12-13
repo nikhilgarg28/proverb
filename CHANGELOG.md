@@ -3,6 +3,17 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-13
+
+### Arguments choose among the implementations of one trait (RFC 0073)
+
+- When every same-named candidate of a call is a member of one trait at
+  different trait arguments, the call is that trait's member, with the
+  trait's arguments found from the call's: `u16::truncate(3u8)` is
+  `<u16 as Truncate<u8>>::truncate(3u8)`. Before, the call was ambiguous
+  (P0219). Members of different traits still clash; an unsuffixed literal
+  argument stays `i32` (`mod.method.clash`, `gen.member.qualified`).
+
 ## 2026-12-12
 
 ### Tuple comparisons in the library (RFC 0064)

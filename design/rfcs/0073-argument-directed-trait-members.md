@@ -1,6 +1,6 @@
 # RFC 0073: Arguments choose among the implementations of one trait
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/argument-directed-trait-members.md
 - **Supersedes:** none
 
