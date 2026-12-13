@@ -328,7 +328,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "tempfile",
  "tokio",
 ]
 
@@ -339,12 +338,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "blake3",
- "heed",
  "jitter",
- "libc",
- "llvm-sys",
- "object",
- "rustix",
  "serde",
  "serde_json",
  "tempfile",

@@ -1,11 +1,11 @@
-use anyhow::Result;
-use async_trait::async_trait;
-use jitter::{
+use crate::{
     Bytes, ChannelCompiler, Codegen, Compiler, Config, Function,
     Priority::{Demand, Prefetch},
     Service, demo,
     store::Memory,
 };
+use anyhow::Result;
+use async_trait::async_trait;
 use std::{
     sync::{Arc, atomic::Ordering::Relaxed},
     time::Duration,
@@ -157,7 +157,7 @@ impl Compiler for Version {
     fn identity(&self) -> &str {
         self.0
     }
-    async fn compile(&self, f: Function, p: jitter::Priority) -> Result<Bytes> {
+    async fn compile(&self, f: Function, p: crate::Priority) -> Result<Bytes> {
         demo::compiler().compile(f, p).await
     }
 }
@@ -247,7 +247,7 @@ async fn changed_declaration_environment_is_a_cache_miss() {
 
 #[tokio::test]
 async fn demand_joining_prefetch_only_records_its_own_wait() {
-    use jitter::{Origin, Source, Timings};
+    use crate::{Origin, Source, Timings};
     let (compiler, mut queue) = ChannelCompiler::channel("controlled".into(), 4);
     let s = Service::start(
         Config::default(),

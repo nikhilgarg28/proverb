@@ -1,4 +1,4 @@
-//! A deliberately tiny compiler adapter. Replace this module when integrating Proverb.
+//! A small unary language used by the example CLI and engine tests.
 use crate::{Bytes, ChannelCompiler, Function, Program, hash, valid_name};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
