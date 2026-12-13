@@ -1,0 +1,163 @@
+//! Jitter. Lazy linking and sharded artifact resolution.
+#[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+compile_error!("Jitter targets x86-64 Linux with LLVM 19.");
+pub mod demo;
+mod engine;
+pub mod isolate;
+mod orc;
+pub mod store;
+mod timing;
+use anyhow::{Context, Result, ensure};
+use async_trait::async_trait;
+pub use engine::{Client, Config, Service, Stats};
+pub use orc::Execution;
+use std::{collections::BTreeMap, sync::Arc};
+pub use timing::{Origin, Source, Stages, Timing, Timings};
+use tokio::sync::{mpsc, oneshot};
+
+pub type Bytes = Arc<[u8]>;
+pub type Key = [u8; 32];
+pub const ABI: &str = "x86_64-unknown-linux-gnu/sysv/u64-u64/v1";
+
+fn hash(fields: &[&[u8]]) -> Key {
+    let mut h = blake3::Hasher::new();
+    for part in fields {
+        h.update(&(part.len() as u64).to_le_bytes());
+        h.update(part);
+    }
+    h.finalize().into()
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    Demand,
+    Prefetch,
+}
+#[derive(Debug, Clone)]
+pub struct Function {
+    name: Arc<str>,
+    source: Bytes,
+    source_digest: Key,
+    environment: Key,
+}
+impl Function {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn source(&self) -> &[u8] {
+        &self.source
+    }
+    pub fn environment(&self) -> Key {
+        self.environment
+    }
+    pub fn body(&self) -> String {
+        format!("jitter_body_{}", self.name)
+    }
+    pub fn gate(&self) -> String {
+        format!("jitter_call_{}", self.name)
+    }
+    fn keys(&self, compiler: &str, backend: &str) -> (Key, Key) {
+        let ir = hash(&[
+            b"jitter/ir/v1",
+            compiler.as_bytes(),
+            self.name.as_bytes(),
+            &self.source_digest,
+            &self.environment,
+        ]);
+        (
+            ir,
+            hash(&[b"jitter/object/v1", &ir, ABI.as_bytes(), backend.as_bytes()]),
+        )
+    }
+}
+#[derive(Clone)]
+pub struct Program {
+    digest: Key,
+    functions: Arc<BTreeMap<String, Function>>,
+}
+impl Program {
+    /// Environment must account for dependencies beyond this function's source.
+    pub fn new(sources: BTreeMap<String, Bytes>, environment: Key) -> Result<Self> {
+        ensure!(!sources.is_empty(), "empty program");
+        let mut functions = BTreeMap::new();
+        let mut digest = blake3::Hasher::new();
+        digest.update(&environment);
+        for (name, source) in sources {
+            ensure!(valid_name(&name), "invalid symbol {name:?}");
+            let f = Function {
+                name: name.as_str().into(),
+                source_digest: blake3::hash(&source).into(),
+                source,
+                environment,
+            };
+            // BTreeMap gives a canonical order. Each entry has a fixed width.
+            digest.update(&hash(&[name.as_bytes(), &f.source_digest]));
+            functions.insert(name, f);
+        }
+        Ok(Self {
+            functions: Arc::new(functions),
+            digest: digest.finalize().into(),
+        })
+    }
+    pub fn get(&self, name: &str) -> Result<Function> {
+        self.functions
+            .get(name)
+            .cloned()
+            .with_context(|| format!("unknown symbol {name}"))
+    }
+    /// Compare inputs for two snapshots of the same compiler/backend service.
+    /// The environment digest must include all external dependencies.
+    pub fn differs_from(&self, f: &Function) -> bool {
+        self.functions.get(f.name()).is_none_or(|prior| {
+            prior.source_digest != f.source_digest || prior.environment != f.environment
+        })
+    }
+    pub fn functions(&self) -> impl Iterator<Item = &Function> {
+        self.functions.values()
+    }
+}
+fn valid_name(s: &str) -> bool {
+    (1..=128).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+#[async_trait]
+pub trait Compiler: Send + Sync + 'static {
+    fn identity(&self) -> &str;
+    async fn compile(&self, function: Function, priority: Priority) -> Result<Bytes>;
+}
+/// Emit one PIC ELF object exporting function.body(). Calls use jitter_call_NAME.
+pub trait Codegen: Send + Sync + 'static {
+    fn identity(&self) -> &str;
+    fn emit(&self, function: &Function, erased: &[u8]) -> Result<Vec<u8>>;
+}
+pub struct CompileRequest {
+    pub function: Function,
+    pub priority: Priority,
+    pub reply: oneshot::Sender<Result<Bytes>>,
+}
+pub struct ChannelCompiler {
+    identity: String,
+    send: mpsc::Sender<CompileRequest>,
+}
+impl ChannelCompiler {
+    pub fn channel(identity: String, capacity: usize) -> (Self, mpsc::Receiver<CompileRequest>) {
+        let (send, recv) = mpsc::channel(capacity);
+        (Self { identity, send }, recv)
+    }
+}
+#[async_trait]
+impl Compiler for ChannelCompiler {
+    fn identity(&self) -> &str {
+        &self.identity
+    }
+    async fn compile(&self, function: Function, priority: Priority) -> Result<Bytes> {
+        let (reply, rx) = oneshot::channel();
+        self.send
+            .send(CompileRequest {
+                function,
+                priority,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("compiler disconnected"))?;
+        rx.await.context("compiler dropped response")?
+    }
+}
