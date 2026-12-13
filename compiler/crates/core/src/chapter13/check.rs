@@ -5222,6 +5222,22 @@ fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) ->
         });
     }
     match (i, ins) {
+        // a `char`'s snapshot is its scalar value, a `Nat`
+        // (`core.syntax.types`)
+        (I::Cmp { op }, [(a, Ty::Char), (b, Ty::Char)]) => {
+            let (x, y) = (super::tree::var(a), super::tree::var(b));
+            let beq = |x, y| apps(c("Nat.beq", &[]), [x, y]);
+            let ble = |x, y| apps(c("Nat.ble", &[]), [x, y]);
+            let blt = |x, y| apps(c("Nat.ble", &[]), [app(c("Nat.succ", &[]), x), y]);
+            Some(match op {
+                C::Eq => beq(x, y),
+                C::Ne => app(c("Bool.not", &[]), beq(x, y)),
+                C::Lt => blt(x, y),
+                C::Le => ble(x, y),
+                C::Gt => blt(y, x),
+                C::Ge => ble(y, x),
+            })
+        }
         (I::Cmp { op }, [(a, ta), (b, tb)]) => {
             let (w, s) = int_of(ta)?;
             if int_of(tb)? != (w, s) {

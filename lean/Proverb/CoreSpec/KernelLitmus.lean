@@ -1097,7 +1097,29 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [boolTy, lit])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
+  -- `fn main() -> bool { r := cmp(a, b); s := is(copy r; Eq.refl v); return copy s }`:
+  -- a `char` comparison on constants compares their scalar values
+  -- (`core.check.prim`; a `char`'s snapshot is its scalar value).
+  let character (name : String) (op : CmpOp) (a b : Nat) (value : Bool) (expect : String) : TraitCase :=
+    let lit := c (if value then "Bool.true" else "Bool.false")
+    let isSig : Sig :=
+      { params := [("a0", .val, .bool)], ret := .owned .bool,
+        needs := [{ name := "pf", ty := .ty (eq boolTy (v "a0") lit) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.cmp op) [.char, .char] .bool),
+        ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned .bool },
+      body := .var "r" .bool (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.char a)), .val (.const (.char b))] [] [] [])
+        (.var "s" .bool (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [boolTy, lit])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
   [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
+    character "a char before another compares less" .lt 97 98 true "ok",
+    character "a char is not less than itself" .lt 97 97 true "core.check.call",
+    character "equal chars compare equal" .eq 120 120 true "ok",
     boolean "an and of booleans is false when one is" .and true false false "ok",
     boolean "an or of booleans is true when one is" .or false true true "ok",
     boolean "an xor of equal booleans is false" .xor true true false "ok",

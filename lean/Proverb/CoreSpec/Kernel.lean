@@ -685,6 +685,16 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy))
         (.ofList [value, over])
   | _, _, _ =>
   match i, ins with
+  -- a `char`'s snapshot is its scalar value, a `Nat` (`core.syntax.types`)
+  | .cmp op, [(a, .char), (b, .char)] =>
+    let (x, y) : KTm × KTm := (.var a, .var b)
+    some <| match op with
+      | .eq => apps (c "Nat.beq") [x, y]
+      | .ne => .app (c "Bool.not") (apps (c "Nat.beq") [x, y])
+      | .lt => apps (c "Nat.ble") [.app (c "Nat.succ") x, y]
+      | .le => apps (c "Nat.ble") [x, y]
+      | .gt => apps (c "Nat.ble") [.app (c "Nat.succ") y, x]
+      | .ge => apps (c "Nat.ble") [y, x]
   | .cmp op, [(a, .int w s _), (b, .int w' s' _)] =>
     if w != w' || s != s' then none else
     let (x, y) := (intModel w s a, intModel w s b)
@@ -1378,6 +1388,7 @@ bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
 def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .bool => some (.scalar boolTy)
+  | _, .char => some (.scalar (c "Nat"))
   | _, .tuple [] => some (.scalar unitTy)
   | _, .int w s _ => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
@@ -1892,7 +1903,7 @@ def logic (P : Program) : Logic KTm KTy where
   const
     | .int v w s _ => intConst v w s
     | .bool b => c (if b then "Bool.true" else "Bool.false")
-    | .char _ => .unrepresented "a char"
+    | .char n => .nat n
     | .unit => c "PUnit.unit" [1]
     | .str _ => .unrepresented "a string"
   fnAddr _ := .unrepresented "a function pointer"
