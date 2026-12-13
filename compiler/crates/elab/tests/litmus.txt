@@ -104,6 +104,7 @@ mem-alloc/free-with-wrong-allocator.reject.prvb: 1 left out
 mem-containers/container-not-released.reject.prvb: 1 left out
 mem-containers/deinit-nonempty.reject.prvb: 1 left out
 mem-frac/write-with-half.reject.prvb: 1 left out
+mod-method/one-trait-arguments-choose.accept.prvb: core accepts
 mod-prelude/prelude-name-hidden.accept.prvb: 1 left out
 mod-prelude/prelude-names-need-no-import.accept.prvb: 1 left out
 mod-std/interface-for-primitive.accept.prvb: core accepts
