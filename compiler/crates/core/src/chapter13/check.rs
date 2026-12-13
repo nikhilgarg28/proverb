@@ -6070,6 +6070,45 @@ pub fn check_program_each(
     Ok((fills, failed))
 }
 
+/// Each opaque premise has one declared type. No other premise may
+/// acquire a different type or permission mode during call substitution.
+fn held_rows_ok(st: &mut Store, sig: &FnSig) -> bool {
+    let mut count = 0;
+    for n in &sig.needs {
+        let LogicalTy::Held { model } = n.ty else {
+            continue;
+        };
+        count += 1;
+        if !n.perm
+            || n.after.is_some()
+            || sig.needs.iter().filter(|q| q.name == n.name).count() != 1
+        {
+            return false;
+        }
+        let variable = match lookup(&sig.held, n.name.as_str()) {
+            Some(Ty::Param { name }) => name.clone(),
+            Some(Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            }) => {
+                let Some(Ty::Param { name: a }) = args.first() else {
+                    return false;
+                };
+                super::kernel::assoc_name(a, r#trait, name)
+            }
+            _ => return false,
+        };
+        if model != mk::var(st, &variable)
+            && model != mk::var(st, &super::kernel::model_name(&variable))
+        {
+            return false;
+        }
+    }
+    count == sig.held.len()
+}
+
 /// Normalize the two serialized body representations before checking any
 /// calls. No declaration can shadow another source of callable signatures.
 type Body<'a> = (&'a str, &'a FnSig, &'a Stmt);
@@ -6094,6 +6133,23 @@ fn function_bodies<'a>(st: &mut Store, p: &'a Program) -> Chk<Vec<Body<'a>>> {
             return Err(
                 CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
             );
+        }
+    }
+    for (name, sig) in p
+        .fns
+        .iter()
+        .chain(&p.trusted)
+        .chain(&records)
+        .chain(p.traits.iter().flat_map(|t| &t.members))
+        .map(|(n, sig)| (n, sig))
+        .chain(p.erased_fns.iter().map(|(n, (sig, _))| (n, sig)))
+    {
+        if !held_rows_ok(st, sig) {
+            return Err(CoreError::new(
+                Rule::SyntaxFunctions,
+                "the held types do not match the opaque premises",
+            )
+            .in_decl(name));
         }
     }
     let signatures: HashMap<_, _> = p.fns.iter().map(|(name, sig)| (name, sig)).collect();
