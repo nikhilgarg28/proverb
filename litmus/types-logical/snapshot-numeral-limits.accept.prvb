@@ -1,0 +1,6 @@
+//~ question: Are a bounded integer type's extreme values written as numerals?
+//~ spec: types.logical.snapshot.int
+//~ rfc: 0068
+
+logic fn top() -> Snap<u8> { 255 }
+logic fn low() -> Snap<i8> { -128 }

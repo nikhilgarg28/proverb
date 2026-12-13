@@ -906,11 +906,138 @@ theorem fdivNat_fits (c p : Nat) (a : Int) (ha : Nat.le (mag a) c) : Nat.le (mag
   | ofNat m => exact le_trans _ _ _ (div_le m p) ha
   | negSucc m => exact le_trans _ _ _ (div_le m p) ha
 
+/-! ## Bit counts
+
+The prelude's counts of a value's bits (`Integers.countDef`), and the bound
+each snapshot of a count needs: at most the width. -/
+
+/-- The prelude's `Nat.countOnes`. -/
+noncomputable def countOnes (w : Nat) : Nat → Nat :=
+  Nat.rec (motive := fun _ => Nat → Nat) (fun _ => 0)
+    (fun _ ih u => Nat.add (ih (natDiv u 2)) (natMod u 2)) w
+
+/-- The prelude's `Nat.bitLength`. -/
+noncomputable def bitLength (w : Nat) : Nat → Nat :=
+  Nat.rec (motive := fun _ => Nat → Nat) (fun _ => 0)
+    (fun _ ih u => Bool.rec (motive := fun _ => Nat) (Nat.succ (ih (natDiv u 2))) 0 (Nat.beq u 0)) w
+
+/-- The prelude's `Nat.trailingZeros`. -/
+noncomputable def trailingZeros (w : Nat) : Nat → Nat :=
+  Nat.rec (motive := fun _ => Nat → Nat) (fun _ => 0)
+    (fun _ ih u => Bool.rec (motive := fun _ => Nat) 0 (Nat.succ (ih (natDiv u 2)))
+      (Nat.beq (natMod u 2) 0)) w
+
+theorem countOnes_le (w : Nat) : ∀ u, Nat.le (countOnes w u) w := by
+  induction w with
+  | zero => intro _; exact Nat.le.refl
+  | succ k ih =>
+    intro u
+    show Nat.le (Nat.add (countOnes k (natDiv u 2)) (natMod u 2)) (Nat.add k 1)
+    have bit : Nat.le (natMod u 2) 1 :=
+      le_of_succ_le_succ' _ _ (mod_lt u 2 (succ_le_succ' 0 1 (zero_le' 1)))
+    exact le_trans _ _ _ (add_le_add_right' _ _ _ (ih _)) (add_le_add_left' _ _ _ bit)
+
+theorem bitLength_le (w : Nat) : ∀ u, Nat.le (bitLength w u) w := by
+  induction w with
+  | zero => intro _; exact Nat.le.refl
+  | succ k ih =>
+    intro u
+    show Nat.le (Bool.rec (motive := fun _ => Nat) (Nat.succ (bitLength k (natDiv u 2))) 0
+      (Nat.beq u 0)) (Nat.succ k)
+    cases Nat.beq u 0 with
+    | true => exact zero_le' _
+    | false => exact succ_le_succ' _ _ (ih _)
+
+theorem trailingZeros_le (w : Nat) : ∀ u, Nat.le (trailingZeros w u) w := by
+  induction w with
+  | zero => intro _; exact Nat.le.refl
+  | succ k ih =>
+    intro u
+    show Nat.le (Bool.rec (motive := fun _ => Nat) 0 (Nat.succ (trailingZeros k (natDiv u 2)))
+      (Nat.beq (natMod u 2) 0)) (Nat.succ k)
+    cases Nat.beq (natMod u 2) 0 with
+    | false => exact zero_le' _
+    | true => exact succ_le_succ' _ _ (ih _)
+
+/-! The facts of the counts proof search states a `leading_zeros` or a
+`trailing_zeros` contract with. -/
+
+theorem bitLength_zero (w : Nat) : bitLength w 0 = 0 := by
+  cases w <;> rfl
+
+theorem trailingZeros_zero (w : Nat) : trailingZeros w 0 = w := by
+  induction w with
+  | zero => rfl
+  | succ k ih =>
+    show Nat.succ (trailingZeros k (natDiv 0 2)) = Nat.succ k
+    have h : natDiv 0 2 = 0 := rfl
+    rw [h, ih]
+
+/-- Twice the half is at most the whole. -/
+theorem twice_half_le (u : Nat) : Nat.le (Nat.mul 2 (natDiv u 2)) u := by
+  have e := div_mod_eq u 2
+  rw [mul_two'] at e
+  rw [two_mul']
+  exact le_trans _ _ _ (le_add _ (natMod u 2)) (le_of_eq' _ _ e.symm)
+
+theorem twice_le (a b : Nat) (h : Nat.le a b) : Nat.le (Nat.mul 2 a) (Nat.mul 2 b) := by
+  rw [two_mul', two_mul']
+  exact le_trans _ _ _ (add_le_add_right' a b a h) (add_le_add_left' b a b h)
+
+/-- A positive value is at least the power of two below its bit length. -/
+theorem bitLength_lower (w : Nat) : ∀ u, Nat.le 1 u → Nat.le (pow2' (Nat.sub (bitLength w u) 1)) u := by
+  induction w with
+  | zero => intro u h; exact h
+  | succ k ih =>
+    intro u h
+    cases u with
+    | zero => exact False.elim (not_succ_le_zero' 0 h)
+    | succ n =>
+      show Nat.le (pow2' (bitLength k (natDiv (Nat.succ n) 2))) (Nat.succ n)
+      have tq := twice_half_le (Nat.succ n)
+      have one : Nat.le 1 (Nat.succ n) := succ_le_succ' 0 n (zero_le' n)
+      cases hq : natDiv (Nat.succ n) 2 with
+      | zero => rw [bitLength_zero]; exact one
+      | succ m =>
+        rw [hq] at tq
+        have ih' := ih (Nat.succ m) (succ_le_succ' 0 m (zero_le' m))
+        cases hb : bitLength k (Nat.succ m) with
+        | zero => exact one
+        | succ b =>
+          rw [hb] at ih'
+          have ih'' : Nat.le (pow2' b) (Nat.succ m) := ih'
+          show Nat.le (Nat.mul 2 (pow2' b)) (Nat.succ n)
+          exact le_trans _ _ _ (twice_le _ _ ih'') tq
+
+/-- A value below `2^w` is below two to its bit length. -/
+theorem bitLength_upper (w : Nat) : ∀ u, Nat.le (Nat.succ u) (pow2' w) →
+    Nat.le (Nat.succ u) (pow2' (bitLength w u)) := by
+  induction w with
+  | zero => intro u h; exact h
+  | succ k ih =>
+    intro u h
+    cases u with
+    | zero => exact Nat.le.refl
+    | succ n =>
+      show Nat.le (Nat.succ (Nat.succ n)) (Nat.mul 2 (pow2' (bitLength k (natDiv (Nat.succ n) 2))))
+      have hh := ih _ (half_lt (Nat.succ n) _ h)
+      have two : Nat.le 1 2 := succ_le_succ' 0 1 (zero_le' 1)
+      have k2 := bit_add_lt (natMod (Nat.succ n) 2) (natDiv (Nat.succ n) 2) _ (mod_lt _ 2 two) hh
+      have e := div_mod_eq (Nat.succ n) 2
+      rw [mul_two'] at e
+      have e2 : Nat.succ (Nat.succ n) =
+          Nat.succ (Nat.add (natMod (Nat.succ n) 2) (Nat.mul 2 (natDiv (Nat.succ n) 2))) := by
+        rw [two_mul', add_comm', ← e]
+      exact le_trans _ _ _ (le_of_eq' _ _ e2) k2
+
 #export_definitions exported [
   "Nat.mod_lt", mod_lt; "Nat.div_mod_eq", div_mod_eq; "Int.ofBits_fits", ofBits_fits; "Nat.div_le", div_le; "Nat.mod_le", mod_le; "Int.fits_of_bounds", fits_of_bounds; "Int.wrap_fits", wrap_fits;
   "Nat.land_lt", land_lt; "Nat.lor_lt", lor_lt; "Nat.xor_lt", xor_lt;
   "Int.land_fits", land_fits; "Int.lor_fits", lor_fits; "Int.xor_fits", xor_fits; "Int.lnot_fits", lnot_fits;
   "Int.fdivNat_fits", fdivNat_fits;
+  "Nat.countOnes_le", countOnes_le; "Nat.bitLength_le", bitLength_le; "Nat.trailingZeros_le", trailingZeros_le;
+  "Nat.bitLength_zero", bitLength_zero; "Nat.trailingZeros_zero", trailingZeros_zero;
+  "Nat.bitLength_lower", bitLength_lower; "Nat.bitLength_upper", bitLength_upper;
 
   "Int.subNatNat_nonneg", subNatNat_nonneg; "Int.mul_ofNat_nonneg", mul_ofNat_nonneg;
   "Int.tmod_nonneg", tmod_nonneg; "Int.subNatNat_ofNat", subNatNat_ofNat; "Int.tmod_ofNat", tmod_ofNat;

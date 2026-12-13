@@ -935,6 +935,11 @@ pub struct FnSig {
     /// The name of the result in `gives`.
     pub result: String,
     pub gives: Vec<(String, LogicalTy)>,
+    /// How many of `gives`, from the first, are logical results: a call
+    /// binds them before the result, whose type may name them
+    /// (`core.check.logical-results`). Only a function with no body has any.
+    #[serde(default)]
+    pub results: usize,
     pub scope_enter: bool,
     pub scope_exit: bool,
     pub c_abi: bool,

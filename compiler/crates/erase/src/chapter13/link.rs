@@ -310,6 +310,7 @@ impl<'a, 'p> Types<'a, 'p> {
         t.node(Type::U32);
         t.node(Type::Bool);
         t.node(Type::Unit);
+        t.node(Type::Char);
         for bits in [8, 16, 32, 64] {
             for signed in [false, true] {
                 if bits != 32 || signed {

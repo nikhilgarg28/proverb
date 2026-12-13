@@ -159,6 +159,18 @@ trust-conditional/conditional-result-perm-unmatched.reject.prvb:7 P0300 [word: c
 trust-conditional/conditional-result-perm-unmatched.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 trust-import/import-without-trusted.reject.prvb:5 P0300 [word: core] the compiler cannot translate a function whose body is not checked to the core yet
 trust-import/import-without-trusted.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate a function whose body is not checked to the core yet
+type-numeric/accessor-dependent-parent.reject.prvb:5 P0300 [word: core] the compiler cannot translate proof or permission fields in a source struct to the core yet
+type-numeric/accessor-dependent-parent.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate proof or permission fields in a source struct to the core yet
+type-numeric/accessor-dependent-parent.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/accessor-dependent-parent.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/accessor-forward.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/accessor-forward.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/accessor-forward.reject.prvb:7 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/accessor-forward.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/accessor-replacement.reject.prvb:13 P0300 [word: core] the compiler cannot translate a `let` with a pattern other than a name to the core yet
+type-numeric/accessor-replacement.reject.prvb:13 P0300 [word: elaboration] the compiler cannot translate a `let` with a pattern other than a name to the core yet
+type-numeric/accessor-replacement.reject.prvb:9 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/accessor-replacement.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 type-numeric/bool-order.reject.prvb:5 P0300 [word: core] the compiler cannot translate a permission in a contract to the core yet
 type-numeric/bool-order.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate a permission in a contract to the core yet
 type-numeric/false-proof-hole.reject.prvb:5 P0300 [word: core] the compiler cannot translate proof or permission fields in a source struct to the core yet
@@ -177,6 +189,12 @@ type-numeric/lexicographic.reject.prvb:std P0300 [word: elaboration] the compile
 type-numeric/lexicographic.reject.prvb:std P0300 [word: elaboration] the compiler cannot translate unsupported implementation arguments to the core yet
 type-numeric/logical-division.reject.prvb:5 P0300 [word: core] the compiler cannot translate this logical expression to the core yet
 type-numeric/logical-division.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate this logical expression to the core yet
+type-numeric/nested-accessor.reject.prvb:11 P0300 [word: core] the compiler cannot translate a `let` with a pattern other than a name to the core yet
+type-numeric/nested-accessor.reject.prvb:11 P0300 [word: elaboration] the compiler cannot translate a `let` with a pattern other than a name to the core yet
+type-numeric/nested-accessor.reject.prvb:7 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/nested-accessor.reject.prvb:7 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/nested-accessor.reject.prvb:8 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/nested-accessor.reject.prvb:8 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 type-numeric/permission-field.reject.prvb:6 P0300 [word: core] the compiler cannot translate an Alive field outside a runtime struct declared `!Discard` to the core yet
 type-numeric/permission-field.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate an Alive field outside a runtime struct declared `!Discard` to the core yet
 type-numeric/permission-field.reject.prvb:8 P0300 [word: core] the compiler cannot translate storing Alive outside a runtime struct declared `!Discard` to the core yet
@@ -197,6 +215,8 @@ type-numeric/target-proof.reject.prvb:5 P0300 [word: core] the compiler cannot t
 type-numeric/target-proof.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate this path in a proposition to the core yet
 type-numeric/truncate.reject.prvb:5 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 type-numeric/truncate.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/tuple-accessor.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+type-numeric/tuple-accessor.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 type-numeric/zero-counts.reject.prvb:5 P0300 [word: core] the compiler cannot translate a call of a function of the standard library to the core yet
 type-numeric/zero-counts.reject.prvb:5 P0300 [word: elaboration] the compiler cannot translate a call of a function of the standard library to the core yet
 types-class/not-discard-dropped.reject.prvb:7 P0301 [word: core] the core checker rejects this program: lose: at return, t still holds a value that cannot be discarded
@@ -224,6 +244,7 @@ types-logical/size-declared-by-source.reject.prvb:9 P0300 [word: core] the compi
 types-logical/size-declared-by-source.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate this model type's logical or constant parameter to the core yet
 types-logical/snapshot-grants-nothing.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 types-logical/snapshot-grants-nothing.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
+types-logical/snapshot-numeral-sum.reject.prvb:6 P0200 [word: Operand] expected `Snap<u32>`, found `{integer}`
 types-param/generic-discards-param.reject.prvb:1 P0301 [word: core] the core checker rejects this program: $checked generic 1: at return, b still holds a value that cannot be discarded
 types-param/linear-in-unmarked-param.reject.prvb:8 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 types-param/linear-in-unmarked-param.reject.prvb:8 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet

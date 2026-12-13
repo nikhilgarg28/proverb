@@ -171,6 +171,24 @@ named logic functions:
 `==` on a bounded integer type is fixed to mean `===`. An aggregate
 snapshot has no `==`.
 
+An unsuffixed integer numeral, or the negation of one, may be a value of a
+bounded integer type. In logical code such a numeral has a numeric type
+that inference fixes from its uses, as an unsuffixed runtime literal has
+(`types.primitive`); a use as a bounded integer type gives it that type, in
+any position and on either side of `===` or `==`, and a numeral nothing
+fixes is a `Nat`, or an `Int` when negated (`types.logical`). Only the
+numeral itself qualifies, through parentheses: `1 + 1` is a `Nat`. Its value
+must be in the type's range, as `types.literal.range` checks a runtime
+literal, at the selected target's width for `Snap<usize>` and `Snap<isize>`
+(`types.target.proofs`); the negation of a numeral is not a value of an
+unsigned bounded type, as at run time. A numeral is not a value of
+`Snap<T>` for a type parameter `T`, nor a pattern for a bounded value. Its
+meaning is the bounded value of the numeral with the proof that it is in
+range, a comparison of numerals the kernel decides by evaluation. An
+equality between a bounded value and a numeral holds exactly when the
+value's mathematical value is that numeral, and proof search uses this
+fact (`logic.hole`). The numeral gives the type no operator.
+
 r[types.target.proofs]
 For target pointer width `W`, the snapshot of `usize` has mathematical
 range `0 <= n < 2^W`, and that of `isize` has range

@@ -1178,6 +1178,27 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [mt, lit])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
+  -- `fn main() -> u32 { r := op(a); s := is(copy r; Eq.refl v); return copy s }`:
+  -- a count of a constant's bits computes its value (`core.check.prim`,
+  -- `ops.int.bit-methods`).
+  let counted (name : String) (op : BitsOp) (t : Ty) (a : Int) (value : Nat) (expect : String) : TraitCase :=
+    let (w, sg) : Nat × Bool := match t with
+      | .int w s _ => (w, s)
+      | _ => (8, false)
+    let u32 : Ty := .int 32 false false
+    let isSig : Sig :=
+      { params := [("a0", .val, u32)], ret := .owned u32,
+        needs := [{ name := "pf", ty := .ty (eq (c "Nat") (intModel 32 false "a0") (.nat value)) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.bits op) [t] u32), ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned u32 },
+      body := .var "r" u32 (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.int a w sg false))] [] [] [])
+        (.var "s" u32 (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [c "Nat", .nat value])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
   -- `fn main() -> bool { r := op(a, b); s := is(copy r; Eq.refl v); return copy s }`:
   -- `&`, `|` and `^` on `bool` constants compute their value
   -- (`core.check.prim`, `ops.int.bits`).
@@ -1197,7 +1218,29 @@ def primCases : List TraitCase :=
             [.term (apps (c "Eq.refl" [1]) [boolTy, lit])] [] [])
           (.ret (.copy (loc "s")) [])))),
       expect }
+  -- `fn main() -> bool { r := cmp(a, b); s := is(copy r; Eq.refl v); return copy s }`:
+  -- a `char` comparison on constants compares their scalar values
+  -- (`core.check.prim`; a `char`'s snapshot is its scalar value).
+  let character (name : String) (op : CmpOp) (a b : Nat) (value : Bool) (expect : String) : TraitCase :=
+    let lit := c (if value then "Bool.true" else "Bool.false")
+    let isSig : Sig :=
+      { params := [("a0", .val, .bool)], ret := .owned .bool,
+        needs := [{ name := "pf", ty := .ty (eq boolTy (v "a0") lit) }] }
+    { name, fns := [("pair_get", pairGetSig), ("op", primSig (.cmp op) [.char, .char] .bool),
+        ("is", isSig)],
+      bodies := [("pair_get", pairGetBody)],
+      sig := { params := [], ret := .owned .bool },
+      body := .var "r" .bool (.assign (loc "r")
+        (.call { callee := .fn "op" } [.val (.const (.char a)), .val (.const (.char b))] [] [] [])
+        (.var "s" .bool (.assign (loc "s")
+          (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
+            [.term (apps (c "Eq.refl" [1]) [boolTy, lit])] [] [])
+          (.ret (.copy (loc "s")) [])))),
+      expect }
   [ signed "a signed wrapping addition past the maximum wraps to the minimum" .add 127 1 i8 (-128) "ok",
+    character "a char before another compares less" .lt 97 98 true "ok",
+    character "a char is not less than itself" .lt 97 97 true "core.check.call",
+    character "equal chars compare equal" .eq 120 120 true "ok",
     boolean "an and of booleans is false when one is" .and true false false "ok",
     boolean "an or of booleans is true when one is" .or false true true "ok",
     boolean "an xor of equal booleans is false" .xor true true false "ok",
@@ -1216,6 +1259,15 @@ def primCases : List TraitCase :=
     signed "a signed right shift of a negative value rounds down" .shr (-7) 1 u8 (-4) "ok",
     signed "a signed right shift does not truncate toward zero" .shr (-7) 1 u8 (-3) "core.check.call",
     complement "a signed complement is minus the value minus one" i8 5 (-6) "ok",
+    counted "a count of ones counts the one bits" .countOnes u8 0b1011 3 "ok",
+    counted "a count of ones is not the count of zeros" .countOnes u8 0b1011 5 "core.check.call",
+    counted "a count of zeros counts the zero bits of the width" .countZeros u8 0b1011 5 "ok",
+    counted "a count of a negative value's ones counts its two's complement bits" .countOnes i8 (-1) 8 "ok",
+    counted "leading zeros count the zero bits above the highest one" .leadingZeros u8 0b0001_0110 3 "ok",
+    counted "leading zeros of zero are the width" .leadingZeros u8 0 8 "ok",
+    counted "trailing zeros count the zero bits below the lowest one" .trailingZeros u8 0b0001_0100 2 "ok",
+    counted "trailing zeros of zero are the width" .trailingZeros u8 0 8 "ok",
+    counted "trailing zeros are not the leading zeros" .trailingZeros u8 0b0001_0100 3 "core.check.call",
     complement "a signed complement of the minimum is the maximum" i8 (-128) 127 "ok",
     complement "an unsigned complement flips every bit" u8 5 250 "ok",
     complement "an unsigned complement is not the operand" u8 5 5 "core.check.call",
@@ -1654,7 +1706,32 @@ def tupleMainBody (f : String) (arg : Arg KTm KTy) (out : String) : S :=
           (.assign (loc "r") (.call { callee := .fn f } [arg] [] ["h"] [])
             (.ret (.copy (loc out)) [.term (v "h")]))))))
 
+/-- `fn split(t: &mut (bool, bool)) -> (&mut bool, &mut bool)`: an accessor
+that yields a tuple of places (`fn.accessor.one`), here `(t.0, t.<j>)`. -/
+def splitSig : Sig :=
+  { params := [("t", .mut, boolPair)], ret := .places [(true, .bool), (true, .bool)] }
+def splitBody (j : String) : S :=
+  .retPlaces [.field (loc "t") "0", .field (loc "t") j] []
+
+/-- `struct Same { a: bool, b: bool, c: bool, same: @(a = b) }`: a field
+relating two others. -/
+def sameDecl : StructDecl :=
+  { name := "Same", fields := [("a", .bool), ("b", .bool), ("c", .bool),
+      ("same", .logical (.ty (eq boolTy (v "a") (v "b"))))] }
+
+/-- `fn part(t: &mut Same) -> &mut bool` (or `&bool`), yielding `t.<f>`. -/
+def fieldPartSig (ex : Bool) : Sig :=
+  { params := [("t", .mut, .named "Same" [] [])], ret := .places [(ex, .bool)] }
+def fieldPartBody (f : String) : S := .retPlaces [.field (loc "t") f] []
+
 def tupleCases : List Case := [
+  ⟨"an accessor yields by &mut a field another field depends on", fieldPartSig true, fieldPartBody "a",
+    "core.check.accessor-def"⟩,
+  ⟨"an accessor yields by & a field another field depends on", fieldPartSig false, fieldPartBody "a", "ok"⟩,
+  ⟨"an accessor yields by &mut a field no other field depends on", fieldPartSig true, fieldPartBody "c", "ok"⟩,
+  ⟨"an accessor yields two apart places of a tuple", splitSig, splitBody "1", "ok"⟩,
+  ⟨"an accessor yields one exclusive place twice", splitSig, splitBody "0",
+    "core.check.accessor-def"⟩,
   ⟨"a tuple of places lent by &mut, each part written back",
     tupleMainSig (v "y"), tupleMainBody "order" (.muts [loc "a", loc "b"]) "a", "ok"⟩,
   ⟨"the second part does not hold the first's new value",
@@ -1669,6 +1746,31 @@ def tupleCases : List Case := [
     tupleMainSig (c "Bool.true"), tupleMainBody "first_of" (.shrs [loc "a", loc "b"]) "r", "ok"⟩,
   ⟨"a tuple of places lent by &, the fact of another part",
     tupleMainSig (v "y"), tupleMainBody "first_of" (.shrs [loc "a", loc "b"]) "r", "core.check.join"⟩]
+
+/-! ## Logical results (`core.check.call`) -/
+
+/-- `struct Tag<; a: Nat> { b: bool }`. -/
+def tagStruct : StructDecl :=
+  { name := "Tag", indices := ["a"], fields := [("b", .bool)], plain := true }
+
+/-- `fn fresh_tag() -> (k: Nat; Tag<; k>)`, trusted: its logical result `k`
+is bound before the result, whose type names it. -/
+def freshTagSig : Sig :=
+  { params := [], ret := .owned (.named "Tag" [] [v "k"]), gives := [("k", .ty (c "Nat"))],
+    results := 1 }
+
+/-- `var r: Tag<; <idx>>; r := fresh_tag() -> (k); return true` -/
+def freshTagBody (idx : KTm) : S :=
+  .var "r" (.named "Tag" [] [idx])
+    (.assign (loc "r") (.call { callee := .fn "fresh_tag" } [] [] ["k"] [])
+      (.ret (.const (.bool true)) []))
+
+def freshMainSig : Sig := { params := [], ret := .owned .bool }
+
+def logicalResultCases : List Case := [
+  ⟨"a call binds a logical result the result's type names", freshMainSig, freshTagBody (v "k"), "ok"⟩,
+  ⟨"the result's type at another index than the logical result", freshMainSig, freshTagBody (.nat 0),
+    "core.check.assign"⟩]
 
 def cases : List Case := [
   ⟨"a field's value is proved at return", firstSig "a", firstBody, "ok"⟩,
@@ -1738,7 +1840,7 @@ def cases : List Case := [
   ⟨"a path ended by a proof of False", { callerSig with generic := [("no", .ty (c "False"))] },
     .absurd (v "no"), "ok"⟩,
   ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
-    .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases
+    .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases ++ logicalResultCases
 
 /-- `fn takes_true<p: @True>() -> bool`, a trusted declaration with a proof
 in its generic group, as a proved primitive has. -/
@@ -1749,10 +1851,11 @@ def takesTrueSig : Sig :=
 `check`, the record `Box` and a linear permission type `Token`. -/
 def withDecls (base : Program) : Program :=
   { base with
-    structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true }]
+    structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true },
+      tagStruct, sameDecl]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
     fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
-      ("takes_true", takesTrueSig)]
+      ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig)]
     records := base.records ++ [box]
     perms := base.perms ++ [("Token", true)] }
 

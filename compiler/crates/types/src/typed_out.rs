@@ -792,7 +792,9 @@ impl<'a> Emit<'a> {
             | Kind::Trait(..)
             | Kind::Equal(..)
             | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
-            Kind::Var(_) => return unsupported(at, "a type inference could not settle"),
+            // a type the type checker leaves to elaboration, which fixes it
+            // from the propositions of the proofs given
+            Kind::Var(_) => t::Ty::Infer,
             Kind::Unknown => return unsupported(at, "a type this stage does not check yet"),
             Kind::Error => return unsupported(at, "a type with an error"),
         };
@@ -923,8 +925,9 @@ impl<'a> Emit<'a> {
         if ret_mode != t::Mode::Val
             && let Some(block) = decl.child(K::Block)
         {
-            yielded(block, &mut self.yields);
-            returned(block, &mut self.yields);
+            let places = !f.ret_places.is_empty();
+            yielded(block, places, &mut self.yields);
+            returned(block, places, &mut self.yields);
         }
         // a written result type: a proof type takes its proposition from it
         let written_ret = decl
@@ -970,6 +973,7 @@ impl<'a> Emit<'a> {
             needs,
             ret,
             ret_mode,
+            ret_places: f.ret_places.iter().map(|m| mode(*m)).collect(),
             result,
             result_parts,
             logical_results,
@@ -1725,11 +1729,32 @@ impl<'a> Emit<'a> {
             None => None,
         };
         // a proof local takes its type, with its proposition, from its
-        // initializer
-        let proof = init
-            .as_ref()
-            .filter(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_)))
-            .map(|e| e.ty);
+        // written type `@(P)` (a kept binding's template, `logic.kept`),
+        // else from its initializer; `_` there proves the written `P`
+        let written = s
+            .children()
+            .skip_while(|c| c.index() != pattern.index())
+            .skip(1)
+            .take_while(|c| c.kind() != K::Eq)
+            .find(|c| c.kind() == K::ProofType);
+        let mut init = init;
+        let proof = match written {
+            Some(pt)
+                if init
+                    .as_ref()
+                    .is_none_or(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_))) =>
+            {
+                let ty = self.proof_ty(pt)?;
+                if let Some(e) = init.as_mut().filter(|e| e.kind == t::ExprKind::Hole) {
+                    e.ty = ty;
+                }
+                Some(ty)
+            }
+            _ => init
+                .as_ref()
+                .filter(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_)))
+                .map(|e| e.ty),
+        };
         let pat = match proof {
             Some(ty) => self.proof_pattern(pattern, ty)?,
             None => self.pattern(pattern)?,
@@ -2258,6 +2283,23 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// Whether `n` is a call of an accessor (`fn.accessor`).
+    fn accessor_call(&self, n: Node<'_>) -> bool {
+        // `f(..) # (h)`: the call, given its entries
+        if n.kind() == K::WithPerms {
+            return n
+                .children()
+                .find(|c| !c.is_token())
+                .is_some_and(|c| self.accessor_call(c));
+        }
+        matches!(n.kind(), K::CallExpr | K::MethodCall)
+            && self
+                .body
+                .calls
+                .get(&n.index())
+                .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
+    }
+
     /// Whether `n` is a place reached through a call of an accessor that
     /// yields its result by `&mut` (`fn.accessor`), or a field or index
     /// of one.
@@ -2551,6 +2593,14 @@ impl<'a> Emit<'a> {
             // included, is logical code: its value is a term or a proof
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
+                let was = std::mem::replace(&mut self.logic, true);
+                let e = self.term(n);
+                self.logic = was;
+                return e;
+            }
+            // `snap!(x)` in run-time code is logical: its value is a term
+            // (`logic.capture`)
+            K::SnapExpr => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;
@@ -4345,7 +4395,9 @@ impl<'a> Emit<'a> {
                     node: scrut.index(),
                     what: "a borrow of nothing".into(),
                 })?;
-            if !self.place_expr(inner) {
+            // the places an accessor call yields, which a pattern names
+            // (`values.alias.tuple`)
+            if !self.place_expr(inner) && !self.accessor_call(inner) {
                 return unsupported(scrut, "a borrow of a value that is not a place");
             }
             self.expr(inner)
@@ -4563,6 +4615,38 @@ pub fn emit_prop(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDe
     Ok(e.finish(path, it.file, it.node, t::DeclKind::Prop { params }))
 }
 
+/// An opaque permission, `perm Alive(k: Lifetime);` (`perm.record`
+/// without fields): its index parameters, each at its type.
+pub fn emit_perm(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDecl> {
+    let it = resolved.world.item(item);
+    let decl = resolved.world.file(it.file).parsed.tree.node(it.node);
+    let (Some(names), Some(tys)) = (crate::items::prop_parameters(decl), sigs.props.get(&item))
+    else {
+        return unsupported(decl, "a permission with type parameters or fields");
+    };
+    let empty = Body::default();
+    let mut e = Emit::new(resolved, sigs, &empty, &[], it.file);
+    let path = e.path(item_path(resolved, item));
+    let mut indices = Vec::new();
+    for (&(name, _), &ty) in names.iter().zip(tys) {
+        indices.push(t::LogicalParam {
+            name: e.text[name.span().start as usize..name.span().end as usize].to_string(),
+            ty: e.ty(name, ty)?,
+            default: None,
+            opaque: false,
+        });
+    }
+    let reader = crate::items::Reader::new(resolved);
+    let linear = crate::items::declared_class(&reader, item).1;
+    let kind = t::DeclKind::Perm(t::PermDecl {
+        type_params: vec![],
+        indices,
+        fields: vec![],
+        linear,
+    });
+    Ok(e.finish(path, it.file, it.node, kind))
+}
+
 pub fn emit_adt(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -4615,10 +4699,7 @@ pub fn emit_adt(
             let mut out = Vec::new();
             for (i, f) in adt.fields.iter().enumerate() {
                 let written = named.get(i).map(|&(_, ty)| ty);
-                let value = match e.view.kind(f.ty) {
-                    Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|a| a.logical),
-                    k => k.logical(),
-                };
+                let value = sigs.logical_value(e.view.kind(f.ty));
                 if f.logical && !f.proof && !value {
                     let at = written.unwrap_or(decl);
                     return unsupported(at, "a permission field");
@@ -4791,6 +4872,24 @@ fn emit_where(
             emit_prop(resolved, sigs, id),
         ));
     }
+    let mut perms: Vec<ItemId> = (0..world.items.len() as u32)
+        .map(ItemId)
+        // an opaque permission of the program; std's `Deed` is Core's own
+        // (`core.check.bound`)
+        .filter(|&id| {
+            world.item(id).kind == ItemKind::Perm
+                && wanted(world.item(id).file)
+                && sigs.props.get(&id).is_some()
+        })
+        .collect();
+    perms.sort_by_key(|id| id.0);
+    for id in perms {
+        out.push((
+            world.item(id).file.0,
+            format!("perm {}", item_path(resolved, id)),
+            emit_perm(resolved, sigs, id),
+        ));
+    }
     let empty = Body::default();
     for (i, f) in sigs.fns.iter().enumerate() {
         if !wanted(f.file) {
@@ -4850,7 +4949,10 @@ fn fully_named(p: &t::Pat) -> bool {
 
 /// The expressions whose value is the value of `n`: through blocks'
 /// tails, parentheses and the branches of `if` and `match`.
-fn yielded<'a>(n: Node<'a>, out: &mut HashSet<u32>) {
+/// The places an accessor's body yields; `places` where its result is a
+/// tuple of places, whose components a tuple expression yields one by one
+/// (`fn.accessor.one`).
+fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
     fn inner<'a>(n: Node<'a>) -> Option<Node<'a>> {
         n.children().find(|c| !c.is_token())
     }
@@ -4862,30 +4964,36 @@ fn yielded<'a>(n: Node<'a>, out: &mut HashSet<u32>) {
             match last.kind() {
                 K::ExprStmt if last.child(K::Semi).is_none() => {
                     if let Some(e) = inner(last) {
-                        yielded(e, out);
+                        yielded(e, places, out);
                     }
                 }
-                k if is_expr(k) => yielded(last, out),
+                k if is_expr(k) => yielded(last, places, out),
                 _ => {}
             }
         }
         K::ParenExpr => {
             if let Some(e) = inner(n) {
-                yielded(e, out);
+                yielded(e, places, out);
             }
         }
         K::IfExpr => {
             for c in n.children() {
                 if matches!(c.kind(), K::Block | K::IfExpr) {
-                    yielded(c, out);
+                    yielded(c, places, out);
                 }
             }
         }
         K::MatchExpr => {
             for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
                 if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
-                    yielded(body, out);
+                    yielded(body, places, out);
                 }
+            }
+        }
+        K::TupleExpr if places => {
+            out.insert(n.index());
+            for c in n.children().filter(|c| is_expr(c.kind())) {
+                out.insert(c.index());
             }
         }
         _ => {
@@ -4895,16 +5003,16 @@ fn yielded<'a>(n: Node<'a>, out: &mut HashSet<u32>) {
 }
 
 /// The value of each `return` in `n`, outside closures: what it yields.
-fn returned(n: Node<'_>, out: &mut HashSet<u32>) {
+fn returned(n: Node<'_>, places: bool, out: &mut HashSet<u32>) {
     for c in n.children() {
         match c.kind() {
             K::ClosureExpr => {}
             K::ReturnExpr => {
                 if let Some(v) = c.children().find(|c| !c.is_token()) {
-                    yielded(v, out);
+                    yielded(v, places, out);
                 }
             }
-            _ => returned(c, out),
+            _ => returned(c, places, out),
         }
     }
 }

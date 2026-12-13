@@ -694,6 +694,16 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy))
         (.ofList [value, over])
   | _, _, _ =>
   match i, ins with
+  -- a `char`'s snapshot is its scalar value, a `Nat` (`core.syntax.types`)
+  | .cmp op, [(a, .char), (b, .char)] =>
+    let (x, y) : KTm × KTm := (.var a, .var b)
+    some <| match op with
+      | .eq => apps (c "Nat.beq") [x, y]
+      | .ne => .app (c "Bool.not") (apps (c "Nat.beq") [x, y])
+      | .lt => apps (c "Nat.ble") [.app (c "Nat.succ") x, y]
+      | .le => apps (c "Nat.ble") [x, y]
+      | .gt => apps (c "Nat.ble") [.app (c "Nat.succ") y, x]
+      | .ge => apps (c "Nat.ble") [y, x]
   | .cmp op, [(a, .int w s _), (b, .int w' s' _)] =>
     if w != w' || s != s' then none else
     let (x, y) := (intModel w s a, intModel w s b)
@@ -745,6 +755,32 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy))
       let fits := apps (c "Nat.ble.sound") [e, .nat (lim - 1),
         apps (c "Nat.ble.complete") [.app (c "Nat.succ") e, .nat lim, pf]]
       some (apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits])
+  -- A count of the bits of `x` (`ops.int.bit-methods`) is the prelude's
+  -- count on the `W`-bit unsigned value `u` of its bits (`Int.toBits` of a
+  -- signed `x`), a `u32` as it is at most `W` (`Nat.countOnes_le` and the
+  -- rest, or `Nat.sub_le`).
+  | .bits op, [(a, .int w s _)] =>
+    let u := if s then apps (c "Int.toBits") [.nat (2 ^ w), intModel w true a] else intModel w false a
+    let width : KTm := .nat w
+    -- the count `e` and its proof of `e <= W`
+    let count : Option (KTm × KTm) := match op with
+      | .countOnes => some (apps (c "Nat.countOnes") [width, u], apps (c "Nat.countOnes_le") [width, u])
+      | .countZeros =>
+        let n := apps (c "Nat.countOnes") [width, u]
+        some (apps (c "Nat.sub") [width, n], apps (c "Nat.sub_le") [width, n])
+      | .leadingZeros =>
+        let n := apps (c "Nat.bitLength") [width, u]
+        some (apps (c "Nat.sub") [width, n], apps (c "Nat.sub_le") [width, n])
+      | .trailingZeros =>
+        some (apps (c "Nat.trailingZeros") [width, u], apps (c "Nat.trailingZeros_le") [width, u])
+      | _ => none
+    count.map fun (e, le) =>
+      let (domain, range) := intParts 32 false
+      let max : Nat := 2 ^ 32 - 1
+      let small := apps (c "Nat.ble.sound") [width, .nat max,
+        apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+      apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e,
+        apps (c "Nat.le_trans") [e, width, .nat max, le, small]]
   | _, _ => none
 
 /-- The proposition a proved primitive owes (`core.check.prim`), over its
@@ -1438,6 +1474,7 @@ bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
 def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .bool => some (.scalar boolTy)
+  | _, .char => some (.scalar (c "Nat"))
   | _, .tuple [] => some (.scalar unitTy)
   | _, .int w s _ => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
@@ -1959,7 +1996,7 @@ def logic (P : Program) : Logic KTm KTy where
   const
     | .int v w s _ => intConst v w s
     | .bool b => c (if b then "Bool.true" else "Bool.false")
-    | .char _ => .unrepresented "a char"
+    | .char n => .nat n
     | .unit => c "PUnit.unit" [1]
     | .str _ => .unrepresented "a string"
   fnAddr _ := .unrepresented "a function pointer"
@@ -2695,10 +2732,14 @@ def Program.implsOk (P : Program) : Chk Unit := do
                               generic := fs.generic.drop i.indices.length }
           let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) t.lead msig
             ((t.indices.map (·.1)).zip i.traitIndices)
-          let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy P q.2.2)
+          -- types are compared under the implementation's parameters and
+          -- bounds: an associated type at the receiver is the conditional
+          -- implementation's own (`core.ty.assoc`)
+          let Pi := { P with scope := i.typeParams ++ fs.typeParams }
+          let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
-            | .owned T => [(false, normTy P T)]
-            | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy P c.2)
+            | .owned T => [(false, normTy Pi T)]
+            | .places cs => (true, .never) :: cs.map fun c => (c.1, normTy Pi c.2)
           unless tys fs == tys exp && ret fs == ret exp &&
               fs.typeParams.length == exp.typeParams.length &&
               entriesConvert { P with scope := i.typeParams ++ fs.typeParams } fs exp i.indices do
@@ -2897,6 +2938,13 @@ def Program.check (P : Program) : Chk Unit := do
           unless accepted (convertible P L q.ty (.ty B)) do
             throw { decl := name, rule := "core.check.prim",
                     detail := "the proof parameter does not have the operation's obligation" }
+  -- `core.check.call`: only a trusted function, which has no
+  -- body, gives logical results ahead of its result
+  for (name, sig) in P.fns do
+    if sig.results != 0 then
+      if (P.bodies.lookup name).isSome || sig.results > sig.gives.length then
+        throw { decl := name, rule := "core.check.call",
+                detail := "a function with a body gives logical results ahead of its result" }
   for d in P.statics do
     let T ← (constTy d.init : Chk Ty)
     unless normTy P T == normTy P d.ty do

@@ -2208,11 +2208,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         fail!(Rule::CheckAccessor, "an accessor is called only by hold")
                     };
                     let s3 = self.writes_all(s2, &ws)?;
+                    // the logical results first, which the result's type may
+                    // name (`core.check.call`)
+                    let n = fs.results.min(fs.gives.len());
+                    let bn = n.min(binds.len());
+                    let (s3, inst) = self.gives(s3, inst, &binds[..bn], &fs.gives[..n])?;
                     let res = self.fresh(&s3)?;
                     let r = k.subst_ty(self.st, &inst, r);
                     let s3 = s3.add_logic([(res.clone(), self.result_ty(&fs, &inst, &r))]);
                     let v = var(self.st, &res);
-                    let (s4, _) = self.gives(s3, inst.bind(&fs.result, v), binds, &fs.gives)?;
+                    let (s4, _) =
+                        self.gives(s3, inst.bind(&fs.result, v), &binds[bn..], &fs.gives[n..])?;
                     // the names bound to results declared `Closed`
                     let closed = binds
                         .iter()
@@ -2718,6 +2724,32 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// `Depended`: `p` is, or is a part of, a field that another field of
+    /// its struct mentions, such as the fields a proof field relates. Any
+    /// write to it the result's mode permits could break that field, and no
+    /// signature form restores it yet (`fn.accessor.restore`).
+    fn depended(&mut self, s: &State, p: &Place) -> Chk<bool> {
+        match p {
+            Place::Loc { .. } | Place::Stat { .. } => Ok(false),
+            Place::Field { p: q, f } => {
+                let (_, t, _) = self.place(s, q)?;
+                let mentioned = self
+                    .k
+                    .fields_of(self.st, &t)
+                    .is_some_and(|fs| fs.iter().any(|(g, u)| g != f && u.mentions(self.st, f)));
+                if mentioned {
+                    Ok(true)
+                } else {
+                    self.depended(s, q)
+                }
+            }
+            Place::Elem { p: q, .. }
+            | Place::Range { p: q, .. }
+            | Place::Payload { p: q, .. }
+            | Place::AnyPayload { p: q } => self.depended(s, q),
+        }
+    }
+
     /// `Yields`.
     #[allow(clippy::type_complexity)]
     fn yields(
@@ -2746,6 +2778,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "a yielded place has another type"
                     );
                     hs.extend(self.rooted(sig, s, s.holds.len() + 1, &rp, *ex)?);
+                    if *ex {
+                        need!(
+                            !self.depended(s, p)?,
+                            Rule::CheckAccessorDef,
+                            "an exclusive yielded place is a field another field of its parent depends on"
+                        );
+                    }
                     need!(
                         s.opened.iter().all(|a| !t.mentions(self.st, &a.0)),
                         Rule::AnyExit,
@@ -2761,6 +2800,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::AnyExit,
                         "a place of a trait value opened with read access is returned by &mut"
                     );
+                    // coexisting yielded places, one of them exclusive,
+                    // are apart
+                    for (q, qex) in rps.clone() {
+                        need!(
+                            !(*ex || qex) || !self.overlaps(&rp, &q),
+                            Rule::CheckAccessorDef,
+                            "an exclusive yielded place overlaps another"
+                        );
+                    }
                     ts.push(w);
                     rps.push((rp, *ex));
                 }
@@ -4433,21 +4481,24 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
                 msig,
                 &super::kernel::index_names(&t.indices, &i.trait_indices),
             );
+            // types are compared under the implementation's parameters and
+            // bounds: an associated type at the receiver is the conditional
+            // implementation's own (`core.ty.assoc`)
+            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
             let tys = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
-                    .map(|(_, (m, t))| (*m, k.norm_ty(st, t)))
+                    .map(|(_, (m, t))| (*m, under.norm_ty(st, t)))
                     .collect()
             };
             let ret = |st: &mut Store, s: &FnSig| -> Vec<(bool, Ty)> {
                 match &s.ret {
-                    FnResult::Owned { ty } => vec![(false, k.norm_ty(st, ty))],
+                    FnResult::Owned { ty } => vec![(false, under.norm_ty(st, ty))],
                     FnResult::Places { components } => std::iter::once((true, Ty::Never))
-                        .chain(components.iter().map(|(b, t)| (*b, k.norm_ty(st, t))))
+                        .chain(components.iter().map(|(b, t)| (*b, under.norm_ty(st, t))))
                         .collect(),
                 }
             };
-            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
             if !(tys(st, &fs) == tys(st, &exp)
                 && ret(st, &fs) == ret(st, &exp)
                 && fs.type_params.len() == exp.type_params.len()
@@ -5238,6 +5289,22 @@ fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) ->
                 C::Ge => le(y, x),
             })
         }
+        // a `char`'s snapshot is its scalar value, a `Nat`
+        // (`core.syntax.types`)
+        (I::Cmp { op }, [(a, Ty::Char), (b, Ty::Char)]) => {
+            let (x, y) = (super::tree::var(a), super::tree::var(b));
+            let beq = |x, y| apps(c("Nat.beq", &[]), [x, y]);
+            let ble = |x, y| apps(c("Nat.ble", &[]), [x, y]);
+            let blt = |x, y| apps(c("Nat.ble", &[]), [app(c("Nat.succ", &[]), x), y]);
+            Some(match op {
+                C::Eq => beq(x, y),
+                C::Ne => app(c("Bool.not", &[]), beq(x, y)),
+                C::Lt => blt(x, y),
+                C::Le => ble(x, y),
+                C::Gt => blt(y, x),
+                C::Ge => ble(y, x),
+            })
+        }
         (I::Cmp { op }, [(a, ta), (b, tb)]) => {
             let (w, s) = int_of(ta)?;
             if int_of(tb)? != (w, s) {
@@ -5314,6 +5381,58 @@ fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) ->
                 ],
             );
             fitting(w, e, pf)
+        }
+        // A count of the bits of `x` (`ops.int.bit-methods`) is the
+        // prelude's count on the `W`-bit unsigned value `u` of its bits
+        // (`Int.toBits` of a signed `x`), a `u32` as it is at most `W`
+        // (`Nat.countOnes_le` and the rest, or `Nat.sub_le`).
+        (I::Bits { op }, [(a, ta)]) => {
+            use super::BitsOp as B;
+            let (w, s) = int_of(ta)?;
+            let u = if s {
+                apps(c("Int.toBits", &[]), [pow2(w), int_model(w, true, a)])
+            } else {
+                int_model(w, false, a)
+            };
+            let width = nat(u128::from(w));
+            let less = |n: TT| {
+                (
+                    apps(c("Nat.sub", &[]), [width.clone(), n.clone()]),
+                    apps(c("Nat.sub_le", &[]), [width.clone(), n]),
+                )
+            };
+            let (e, le) = match op {
+                B::CountOnes => (
+                    apps(c("Nat.countOnes", &[]), [width.clone(), u.clone()]),
+                    apps(c("Nat.countOnes_le", &[]), [width.clone(), u]),
+                ),
+                B::CountZeros => less(apps(c("Nat.countOnes", &[]), [width.clone(), u])),
+                B::LeadingZeros => less(apps(c("Nat.bitLength", &[]), [width.clone(), u])),
+                B::TrailingZeros => (
+                    apps(c("Nat.trailingZeros", &[]), [width.clone(), u.clone()]),
+                    apps(c("Nat.trailingZeros_le", &[]), [width.clone(), u]),
+                ),
+                _ => return None,
+            };
+            let (domain, range) = super::kernel::int_parts(32, false).ok()?;
+            let max = nat(u128::from(u32::MAX));
+            let small = apps(
+                c("Nat.ble.sound", &[]),
+                [
+                    width.clone(),
+                    max.clone(),
+                    apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+                ],
+            );
+            Some(apps(
+                c("PSigma.mk", &[1, 0]),
+                [
+                    embed(&domain),
+                    embed(&range),
+                    e.clone(),
+                    apps(c("Nat.le_trans", &[]), [e, width, max, le, small]),
+                ],
+            ))
         }
         _ => None,
     }
@@ -5711,6 +5830,19 @@ fn check_program_bodies(
             if i.proved() {
                 prim_bound_ok(&k, st, i, sig).map_err(|e| e.in_decl(name))?;
             }
+        }
+    }
+    // `core.check.call`: only a trusted function, which has no
+    // body, gives logical results ahead of its result
+    for (name, sig) in &p.fns {
+        if sig.results != 0
+            && (lookup(&p.bodies, name.as_str()).is_some() || sig.results > sig.gives.len())
+        {
+            return Err(CoreError::new(
+                Rule::CheckCall,
+                "a function with a body gives logical results ahead of its result",
+            )
+            .in_decl(name));
         }
     }
     for d in &p.statics {

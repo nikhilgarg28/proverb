@@ -79,7 +79,17 @@ pub(super) fn subst_logical(
 
 /// A statement whose rest is still to come.
 enum Frame {
-    Call { tmp: String, call: c::RVal },
+    Call {
+        tmp: String,
+        call: c::RVal,
+    },
+    /// A proof named by `let`, which the checker's fill pass finds where
+    /// it is left to the search (`elab.hole`).
+    Let {
+        x: String,
+        ty: c::LogicalTy,
+        value: c::Tm,
+    },
 }
 
 struct StepBody<'t, 'a> {
@@ -94,6 +104,11 @@ struct StepBody<'t, 'a> {
     deeds: BTreeMap<t::LocalId, (String, c::LogicalTy)>,
     frames: Vec<Frame>,
     fresh: u32,
+    /// The logical values the body names by `let`, each its Core name
+    /// and the term it stands for.
+    lets: Vec<(String, c::TmTree)>,
+    /// The number of the next proof left to the search.
+    next_id: u32,
 }
 
 impl Types<'_> {
@@ -128,6 +143,8 @@ impl Types<'_> {
             deeds,
             frames: vec![],
             fresh: 0,
+            lets: vec![],
+            next_id: 0,
         };
         let ret = body.block(b)?;
         Ok(body.close(ret))
@@ -146,7 +163,11 @@ impl StepBody<'_, '_> {
 
     fn term(&self, e: &t::Expr) -> R<c::TmTree> {
         let mut s = logic::Scope::new(&self.logical, &[], &self.names);
-        self.tys.term(e, &mut s)
+        let t = self.tys.term(e, &mut s)?;
+        Ok(match self.lets.is_empty() {
+            true => t,
+            false => holes::subst_under(&t, &self.lets),
+        })
     }
 
     /// The statements so far around `last`.
@@ -154,6 +175,12 @@ impl StepBody<'_, '_> {
         let mut out = last;
         while let Some(f) = self.frames.pop() {
             out = match f {
+                Frame::Let { x, ty, value } => c::Stmt::LetE {
+                    x,
+                    ty,
+                    value,
+                    rest: Box::new(out),
+                },
                 Frame::Call { tmp, call } => c::Stmt::Var {
                     x: tmp.clone(),
                     ty: c::Ty::Tuple { elems: vec![] },
@@ -237,6 +264,43 @@ impl StepBody<'_, '_> {
             && let Some(d) = self.deeds.remove(&from)
         {
             self.deeds.insert(*to, d);
+            return Ok(());
+        }
+        // a proof named: a `let` of Core, its proof found by the search
+        // where it is left to it
+        if let ([to], t::Ty::Proof(_)) = (binds.as_slice(), self.tys.d.ty(init.ty)) {
+            let mut scope = logic::Scope::in_body(&self.logical, &self.names, self.next_id);
+            let (goal, perm) = self.tys.entry_type(init.node, init.ty, &mut scope)?;
+            let value = self.tys.term(init, &mut scope)?;
+            self.next_id = scope.next_id.unwrap_or(self.next_id);
+            if perm {
+                return unsupported(
+                    init.node,
+                    "a permission named by `let` in a permission step",
+                );
+            }
+            let (goal, value) = match self.lets.is_empty() {
+                true => (goal.core(self.st), value),
+                false => {
+                    let v = holes::subst_under(&value, &self.lets);
+                    let g = goal.core(self.st);
+                    (subst_logical(self.st, &g, &self.lets), v)
+                }
+            };
+            let value = c::tree::id(self.st, &value);
+            let x = self.names[to.0 as usize].clone();
+            self.frames.push(Frame::Let { x, ty: goal, value });
+            self.logical.push(*to);
+            return Ok(());
+        }
+        // a logical value named: the term it stands for, wherever the
+        // body names it
+        if let [to] = binds.as_slice()
+            && Self::read_local(init).is_none_or(|l| !self.deeds.contains_key(&l))
+        {
+            let t = self.term(init)?;
+            self.logical.push(*to);
+            self.lets.push((self.names[to.0 as usize].clone(), t));
             return Ok(());
         }
         unsupported(init.node, "this value in a permission step")

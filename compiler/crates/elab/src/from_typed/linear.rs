@@ -1142,6 +1142,18 @@ fn nat_facts(
     {
         eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
     }
+    // A field of a defined variable's model (`core.ctx`), `rec .. x` with
+    // `x := v`: the field of `v`, as the kernel reduces it, when that is a
+    // number (`Eq.refl`).
+    if let Some((head, args)) = spine(a)
+        && head.ends_with(".rec")
+        && let Some(c::TmTree::Var { x }) = args.last()
+        && let Some(c::LogicalTy::Defined { .. }) = c::kernel::lookup(l, x.as_str())
+        && let Some(value) = super::search::reduce_head(k, st, l, a)
+        && numeral(&value).is_some()
+    {
+        eq_facts(a.clone(), value, refl_nat(a.clone()), taken);
+    }
     if let Some(("PSigma.fst", args)) = spine(a)
         && let [ty, fam, r] = args.as_slice()
         && let Some(bound) = unsigned_range_bound(fam)

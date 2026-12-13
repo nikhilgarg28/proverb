@@ -110,7 +110,7 @@ std/lifetime/lifetime.prvb:
   568:10 asset: Asset<State>
   568:17 deed: Deed<State>
   569:9 key: Lifetime
-  570:9 projection: @(..)
+  571:9 projection: @(..)
   572:9 live: Deed<State>
   576:19 key: Lifetime
   576:34 live: Deed<State>

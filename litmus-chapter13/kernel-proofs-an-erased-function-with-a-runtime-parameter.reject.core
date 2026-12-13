@@ -5,6 +5,11 @@ perm record Box(x: Asset Bool) { tag: Bool; d: Deed(Bool, @b3c4ae0d, x, Bool.tru
 #[plain]
 struct Pair { a: bool, b: bool }
 
+#[plain]
+struct Tag<; a> { b: bool }
+
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
 enum Opt { None, Some(bool) }
 
 fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
@@ -14,6 +19,8 @@ fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
 
 fn takes_true<; p: True>() -> (result: val bool);
+
+fn fresh_tag() -> (result: val Tag<; k>; k: Nat);
 
 #[erased]
 fn main<; x: Asset Bool, a: Bool, b: Bool>(n: bool; perm k: Deed(Bool, @b3c4ae0d, x, Charter.interface.rec.{1} Bool @a28f1f38 @d614ce12 @b3c4ae0d a b)) -> (result: val (); k2: Deed(Bool, @b3c4ae0d, x, Charter.interface.rec.{1} Bool @a28f1f38 @d614ce12 @b3c4ae0d a b)) {

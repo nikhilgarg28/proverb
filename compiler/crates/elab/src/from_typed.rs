@@ -111,6 +111,10 @@ pub struct Env {
     /// (`elab.accessor-extent`).
     #[serde(default)]
     pub accessors: LayeredSet<String>,
+    /// The accessors that yield a tuple of places (`fn.accessor.one`): a
+    /// call of one holds a tuple whose components are the places.
+    #[serde(default)]
+    pub tuple_accessors: LayeredSet<String>,
     /// The language item "unreachable": a call of it is Core's `absurd`.
     pub unreachable_fns: LayeredSet<String>,
     /// The logic fn that is the language item "logic.pow": the power Core
@@ -177,6 +181,7 @@ impl Env {
         self.gives.freeze();
         self.abort_fns.freeze();
         self.accessors.freeze();
+        self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
         self.interfaces.freeze();
         self.logic_decls.freeze();
@@ -332,6 +337,7 @@ pub fn drop_sig() -> c::FnSig {
         },
         result: "result".into(),
         gives: vec![],
+        results: 0,
         scope_enter: false,
         scope_exit: false,
         c_abi: false,
@@ -367,6 +373,7 @@ impl Env {
             gives: LayeredMap::new(),
             abort_fns: LayeredSet::new(),
             accessors: LayeredSet::new(),
+            tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
             pow_fn: None,
             interfaces: LayeredMap::new(),
@@ -411,6 +418,9 @@ impl Env {
                 && f.ret_mode != t::Mode::Val
             {
                 env.accessors.insert(path.clone());
+                if !f.ret_places.is_empty() {
+                    env.tuple_accessors.insert(path.clone());
+                }
             }
             if let t::DeclKind::Fn(f) = &d.kind
                 && f.attrs.lang.as_deref() == Some(UNREACHABLE)
@@ -898,6 +908,9 @@ pub enum Elaborated {
     /// written, for Core to check (`core.check.bound`): each prelude
     /// declaration's name with std's (a trait's comes with its interface).
     Bound(Vec<(String, c::BoundDecl)>),
+    /// An opaque permission type, with whether it is linear
+    /// (`perm.linear`).
+    Perm(String, bool),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -931,6 +944,7 @@ impl Elaborated {
             Elaborated::Definition(_)
             | Elaborated::Pending(_)
             | Elaborated::Inductive(_)
+            | Elaborated::Perm(..)
             | Elaborated::Nothing => {}
         }
     }
@@ -1004,9 +1018,11 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     }
     if let t::DeclKind::Fn(f) = &d.kind
         && !f.logical_results.is_empty()
+        && (!f.attrs.trusted || f.body.is_some())
     {
-        // Core's signatures have no logical results beside `gives` yet.
-        return unsupported(d.node, "a function with logical results");
+        // only a trusted function, which has no body, has logical results
+        // (`core.check.call`)
+        return unsupported(d.node, "logical results on a function with a body");
     }
     match &d.kind {
         // a trusted std rule bound to the prelude's by language item: its
@@ -1350,8 +1366,42 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     .collect(),
             }))
         }
-        // the Core form of a declared proposition is not settled
-        t::DeclKind::Prop { .. } => unsupported(d.node, "a declared proposition"),
+        // An opaque proposition, `prop Dead(k: Lifetime);`
+        // (`logic.prop.opaque`, RFC 0063): a definition of type
+        // `Π params. Prop` whose value is `True`, marked opaque so that
+        // neither the kernel nor search unfolds it. Only trusted rules
+        // give its proofs.
+        // An opaque permission, `perm Alive(k: Lifetime);`: a permission
+        // type of the program that only trusted rules give.
+        t::DeclKind::Perm(p) if p.fields.is_empty() && p.type_params.is_empty() => {
+            Ok(Elaborated::Perm(name, p.linear))
+        }
+        t::DeclKind::Prop { params } => {
+            let domains = params
+                .iter()
+                .map(|p| tys.model_type(d.node, p.ty))
+                .collect::<R<Vec<_>>>()?;
+            let ty = domains
+                .iter()
+                .rev()
+                .fold(c::TmTree::Sort { u: 0 }, |r, a| c::tree::pi(a.clone(), r));
+            let value = domains
+                .iter()
+                .rev()
+                .fold(c::tree::c("True", &[]), |r, a| c::tree::lam(a.clone(), r));
+            let lower = |t: &c::TmTree| {
+                c::tree::lower_closed(t)
+                    .or_else(|_| unsupported(d.node, "a proposition the kernel does not represent"))
+            };
+            Ok(Elaborated::Definition(
+                proverb_core::proof_kernel::Definition {
+                    name,
+                    r#type: lower(&ty)?,
+                    value: lower(&value)?,
+                    opaque_body: true,
+                },
+            ))
+        }
         _ => unsupported(d.node, "this kind of declaration"),
     }
 }
@@ -1625,6 +1675,7 @@ fn elaborate_program_over(
             Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
+            Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
             Elaborated::Nothing => {}
         }
     }
@@ -2197,6 +2248,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
             Elaborated::Pending(d) => pending.push(*d),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
+            Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
             Elaborated::Fn(f) if !f.sig_holes.is_empty() => {
                 sigs.push(PendingSig {
                     name: f.name.clone(),
@@ -2370,6 +2422,7 @@ fn intrinsic_sig(
         ret: c::FnResult::Owned { ty: ret.clone() },
         result: "result".into(),
         gives: vec![],
+        results: 0,
         scope_enter: false,
         scope_exit: false,
         c_abi: false,
@@ -2412,6 +2465,18 @@ fn local_names(f: &t::FnDecl) -> Vec<String> {
 
 // ---------------------------------------------------------------------------
 // Types and signatures
+
+/// What logic reads an element an alias is bound to as
+/// ([`Body::note_element`]).
+#[derive(Clone)]
+struct Element {
+    /// the snapshot type of the sequence's elements
+    snapshot: c::TmTree,
+    /// an array's length; `None` for a slice
+    len: Option<c::TmTree>,
+    /// the model of the frozen index, its current value numbered 0
+    i: c::TmTree,
+}
 
 #[derive(Clone, Copy)]
 struct Types<'a> {
@@ -2611,6 +2676,7 @@ impl Types<'_> {
                 ret: Box::new(self.ty(st, node, *ret)?),
             },
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
+            t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
             // parameter): its logical type (`core.syntax.types`).
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Arrow { .. } => c::Ty::Logical {
@@ -2881,6 +2947,7 @@ impl Types<'_> {
                 },
                 result: "result".into(),
                 gives,
+                results: 0,
                 scope_enter: false,
                 scope_exit: false,
                 c_abi: false,
@@ -3004,7 +3071,18 @@ impl Types<'_> {
                 after: None,
             });
         }
+        // the logical results come first: the result's type and the later
+        // entries name them (`core.check.call`)
         let mut gives = vec![];
+        for &x in &f.logical_results {
+            let l = &f.locals[x.0 as usize];
+            gives.push((
+                names[x.0 as usize].clone(),
+                c::LogicalTy::Ty {
+                    r#type: c::tree::id(st, &self.logical_type(l.node, l.ty)?),
+                },
+            ));
+        }
         for g in &f.gives {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             s.parts = f
@@ -3037,12 +3115,23 @@ impl Types<'_> {
                 t::Mode::Val => c::FnResult::Owned {
                     ty: self.ty(st, node, f.ret)?,
                 },
+                _ if !f.ret_places.is_empty() => {
+                    let t::Ty::Tuple(parts) = self.d.ty(f.ret).clone() else {
+                        return unsupported(node, "a tuple of places of another type");
+                    };
+                    let mut components = vec![];
+                    for (m, part) in f.ret_places.iter().zip(parts) {
+                        components.push((*m == t::Mode::Mut, self.ty(st, node, part)?));
+                    }
+                    c::FnResult::Places { components }
+                }
                 m => c::FnResult::Places {
                     components: vec![(m == t::Mode::Mut, self.ty(st, node, f.ret)?)],
                 },
             },
             result,
             gives,
+            results: f.logical_results.len(),
             scope_enter: false,
             scope_exit: false,
             c_abi: f.attrs.c_abi,
@@ -3213,6 +3302,7 @@ fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
         .map(|g| g.0)
         .chain(proof_params(d, f).0.iter().map(|p| p.local))
         .chain(f.needs.iter().map(|q| q.local))
+        .chain(f.logical_results.iter().copied())
         .chain(f.gives.iter().map(|g| g.local))
         .collect()
 }
@@ -3571,6 +3661,9 @@ struct LoopCx {
     l: String,
     dest: Dest,
     depth: usize,
+    /// The block depth the loop is at: an alias held inside its body is
+    /// released at each jump out of an iteration.
+    level: usize,
     conts: Vec<Flow>,
     breaks: Vec<Flow>,
     /// The propositions of the loop's `gives`, each exit's to prove
@@ -3581,6 +3674,12 @@ struct LoopCx {
     /// (`Carried`): the pass's `within` proof, once the pass has made
     /// it.
     carry: Vec<String>,
+    /// The kept bindings the loop carries: a parameter of its head and of
+    /// its exit for each, proving the binding's template there
+    /// (`logic.kept.loop`).
+    kept: Vec<t::LocalId>,
+    /// The kept bindings declared outside the loop that its body assigns.
+    kept_written: BTreeSet<t::LocalId>,
 }
 
 /// A `for` loop's parts (`t::ExprKind::For`).
@@ -3662,6 +3761,10 @@ struct Body<'a> {
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
     contract: Vec<t::LocalId>,
+    /// Each proof binding of the body, with the number of loops it is
+    /// declared in: one assigned in a loop it is declared outside of is
+    /// carried by that loop (`logic.kept.loop`).
+    kept: BTreeMap<t::LocalId, usize>,
     /// The permissions of the function's `needs`, with their types.
     perms: Vec<(t::LocalId, t::TyId)>,
     /// In the `drop` of a `Drop` implementation, `self`, whose remaining
@@ -3672,6 +3775,13 @@ struct Body<'a> {
     /// Locals a pattern binds by `&` or `&mut` (`ops.pat.modes`): each
     /// names the place it was bound from, as `p` itself would.
     aliases: BTreeMap<t::LocalId, c::Place>,
+    /// Temporaries an alias's place reads (a frozen index): they live to
+    /// the end of the block, as the alias does, not to the end of the
+    /// statement.
+    alias_temps: BTreeSet<String>,
+    /// Each element place an alias was bound to, by its sequence's place
+    /// and its frozen index: what logic reads the alias as.
+    elements: Vec<(c::Place, c::Operand, Element)>,
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
@@ -3687,9 +3797,26 @@ struct Body<'a> {
     result_temp: Option<String>,
     /// An accessor's body: its tails and returns yield places.
     accessor: bool,
+    /// How many places it yields, where its result is a tuple of them
+    /// (`fn.accessor.one`); 0 otherwise.
+    places: usize,
     /// The accessor calls held now, innermost last: each is released
     /// once the value read through it is copied out (`elab.accessor-extent`).
     holds: Vec<String>,
+    /// The accessor calls an alias names, each with the depth of the block
+    /// it is bound in: held to the end of that block and released before
+    /// each earlier exit from it (`elab.accessor-extent`), innermost last.
+    alias_holds: Vec<(usize, String)>,
+    /// The holds of accessor calls that yield a tuple of places: each is
+    /// a tuple open from the start, never packed (`fn.accessor.one`).
+    tuples: BTreeSet<String>,
+    /// How many blocks the current statement is inside.
+    level: usize,
+    /// The rewrites in force, each with the level of the block it ends
+    /// with, innermost last (`logic.rewrite`): each is a fact
+    /// `$rewrite{n} : t = u`, and `$rewrite{n}.end` marks where it ends,
+    /// which is how the search knows which are in force at a hole.
+    rewrites: Vec<(usize, String)>,
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
@@ -3698,13 +3825,25 @@ struct Body<'a> {
 /// The state of the locals `scope` that every flow in `arrivals` agrees on:
 /// whole at each, or open the same way at each. Any other is unavailable.
 fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
-    let whole = scope
-        .iter()
+    // the accessor calls aliases name are tracked too, though no scope
+    // lists them: each is released before its block ends
+    let held: Vec<String> = arrivals
+        .first()
+        .map(|a| {
+            a.whole
+                .iter()
+                .chain(a.open.keys())
+                .filter(|x| is_hold(x))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let names = || scope.iter().chain(&held);
+    let whole = names()
         .filter(|x| arrivals.iter().all(|a| a.whole.contains(*x)))
         .cloned()
         .collect();
-    let open = scope
-        .iter()
+    let open = names()
         .filter_map(|x| {
             let (first, rest) = arrivals.split_first()?;
             let o = first.open.get(x)?;
@@ -3719,6 +3858,14 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         open,
     }
 }
+
+/// The hold of an accessor call (`hold_call`).
+fn is_hold(x: &str) -> bool {
+    x.starts_with(HELD)
+}
+
+/// The prefix of the name of an accessor call's hold.
+const HELD: &str = "$held";
 
 /// Temporaries and elaboration's own names start with `$`, which no source
 /// name does.
@@ -3765,6 +3912,67 @@ impl<'a> Body<'a> {
         };
         let value = self.id(value);
         self.push(Frame::LetE { x, ty, value });
+    }
+
+    /// The proposition a proof binding `h` is declared to prove, its places
+    /// read at their current values: for a kept binding, its template
+    /// (`logic.kept`).
+    fn declared_prop(&mut self, h: t::LocalId) -> R<c::TmTree> {
+        let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) else {
+            return unsupported(self.at, "a proof binding of this type");
+        };
+        self.logic_term(self.tys.d.term(*p))
+    }
+
+    /// `h = e` for a kept binding `h`: a new proof of its template at the
+    /// current values, `e` or a hole the search fills (`logic.kept`). Each
+    /// loop it is declared outside of carries it from here.
+    fn kept_assign(&mut self, h: t::LocalId, value: &t::Expr) -> R<()> {
+        let prop = self.declared_prop(h)?;
+        let value = match value.kind {
+            t::ExprKind::Hole => {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::TmTree::Hole { id }
+            }
+            _ => self.logic_term(value)?,
+        };
+        let x = self.fresh(&self.local(h));
+        self.let_fact(x.clone(), &prop, &value);
+        self.names[h.0 as usize] = x;
+        let declared = self.kept[&h];
+        for l in self.loops.iter_mut().skip(declared) {
+            l.kept_written.insert(h);
+        }
+        Ok(())
+    }
+
+    /// The current proofs of the kept bindings loop `i` carries, its
+    /// carried terms first: the arguments of a jump to its head.
+    fn loop_args(&mut self, i: usize) -> Vec<c::LArg> {
+        let mut xs = self.loops[i].carry.clone();
+        xs.extend(self.kept_names(i));
+        xs.into_iter()
+            .map(|x| c::LArg::Term {
+                t: self.id(&c::TmTree::Var { x }),
+            })
+            .collect()
+    }
+
+    /// The current names of the kept bindings loop `i` carries.
+    fn kept_names(&self, i: usize) -> Vec<String> {
+        self.loops[i].kept.iter().map(|h| self.local(*h)).collect()
+    }
+
+    /// Whether `e` is `h = ..` for a kept binding `h`.
+    fn is_kept_assign(&self, e: &t::Expr) -> bool {
+        matches!(&e.kind, t::ExprKind::Assign { place, .. }
+            if matches!(place.kind, t::ExprKind::Local(h) if self.kept.contains_key(&h)))
+    }
+
+    /// The current name of each kept binding.
+    fn kept_now(&self) -> Vec<(t::LocalId, String)> {
+        self.kept.keys().map(|h| (*h, self.local(*h))).collect()
     }
 
     /// [`Self::logic_term`], interned.
@@ -3837,13 +4045,21 @@ impl<'a> Body<'a> {
             drop_self,
             next_id: 0,
             aliases: BTreeMap::new(),
+            alias_temps: BTreeSet::new(),
+            elements: vec![],
             gives: f.gives.len(),
             result_gives,
             result_temp: None,
             giving: None,
             accessor: f.ret_mode != t::Mode::Val,
+            places: f.ret_places.len(),
             holds: vec![],
+            alias_holds: vec![],
+            tuples: BTreeSet::new(),
+            level: 0,
+            rewrites: vec![],
             join_proofs: BTreeMap::new(),
+            kept: BTreeMap::new(),
         })
     }
 
@@ -3921,10 +4137,13 @@ impl<'a> Body<'a> {
     /// moved to a temporary first, outside the scope the drops end, so that
     /// no drop ends what it reads.
     fn ret(&mut self, o: c::Operand, ty: Option<c::Ty>) -> R<()> {
-        let drops = self.seg.flow.scope.iter().any(|x| {
-            (self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
-                && self.owned.get(x).is_some_and(|t| !self.plain(t))
-        });
+        // the value is read out before the drops and before the places
+        // aliases name are released
+        let drops = !self.alias_holds.is_empty()
+            || self.seg.flow.scope.iter().any(|x| {
+                (self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
+                    && self.owned.get(x).is_some_and(|t| !self.plain(t))
+            });
         let o = match (o, ty) {
             (o @ (c::Operand::Copy { .. } | c::Operand::Move { .. }), Some(ty)) if drops => {
                 let t = self.temp(ty.clone());
@@ -3944,6 +4163,7 @@ impl<'a> Body<'a> {
             Some(entries) => Some(self.entries(self.at, &entries)?),
             None => None,
         };
+        self.release_aliases(0);
         self.drop_all()?;
         let gives = match given {
             Some(gives) => gives,
@@ -3955,22 +4175,21 @@ impl<'a> Body<'a> {
 
     /// Yield the place `p` as the accessor's result, after dropping every
     /// owned local in scope (`core.check.accessor-def`).
-    fn yield_place(&mut self, p: c::Place) -> R<()> {
+    /// The accessor calls the places are reached through stay held: each
+    /// hold passes to the caller with the places (`core.check.accessor.pass`).
+    fn yield_places(&mut self, ps: Vec<c::Place>) -> R<()> {
         if self.ended() {
             return Ok(());
         }
-        if root(&p).is_some_and(|x| self.owned.contains_key(x)) {
+        if ps
+            .iter()
+            .any(|p| root(p).is_some_and(|x| self.owned.contains_key(x)))
+        {
             return unsupported(self.at, "an accessor yielding a place it owns");
-        }
-        if !self.holds.is_empty() {
-            return unsupported(
-                self.at,
-                "an accessor yielding a place another accessor yields",
-            );
         }
         self.drop_all()?;
         let gives = self.give_holes();
-        self.end_with(c::Stmt::RetPlaces { ps: vec![p], gives }, vec![]);
+        self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
     }
 
@@ -4015,7 +4234,15 @@ impl<'a> Body<'a> {
             .map(|_| self.fresh("given"))
             .collect();
         let args = self.args(args)?;
-        let x = self.fresh("held");
+        let x = self.fresh(&HELD[1..]);
+        if self
+            .tys
+            .env
+            .tuple_accessors
+            .contains(&self.tys.path(callee.item))
+        {
+            self.tuples.insert(x.clone());
+        }
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
@@ -4151,6 +4378,177 @@ impl<'a> Body<'a> {
             self.seg.written.insert(x);
         }
         self.push(Frame::Assign { p, r });
+    }
+
+    /// `p` with the index of its outermost element step read into a fresh
+    /// local of type `ty`, when it is not a constant.
+    fn frozen_index(&mut self, p: c::Place, ty: c::Ty) -> c::Place {
+        match p {
+            c::Place::Elem { p, index, proof } if !matches!(*index, c::Operand::Const { .. }) => {
+                let x = self.temp(ty);
+                self.alias_temps.insert(x.clone());
+                self.write(c::Place::Loc { x: x.clone() }, c::RVal::Use { o: *index });
+                c::Place::Elem {
+                    p,
+                    index: Box::new(c::Operand::Copy {
+                        p: c::Place::Loc { x },
+                    }),
+                    proof,
+                }
+            }
+            p => p,
+        }
+    }
+
+    /// `p` with a new hole for the bound of each element step: a place
+    /// bound by reference is used again where other facts hold.
+    fn fresh_bounds(&mut self, p: c::Place) -> c::Place {
+        match p {
+            c::Place::Elem { p, index, .. } => {
+                let p = self.fresh_bounds(*p);
+                let id = self.next_id;
+                self.next_id += 1;
+                c::Place::Elem {
+                    p: Box::new(p),
+                    index,
+                    proof: self.id(&c::TmTree::Hole { id }),
+                }
+            }
+            c::Place::Field { p, f } => c::Place::Field {
+                p: Box::new(self.fresh_bounds(*p)),
+                f,
+            },
+            c::Place::Payload { p, variant } => c::Place::Payload {
+                p: Box::new(self.fresh_bounds(*p)),
+                variant,
+            },
+            p => p,
+        }
+    }
+
+    /// Record what logic reads an element place `p` of `e` as, where an
+    /// alias is bound to it: its sequence's element snapshot type, its
+    /// length where it is an array's, and its index's model.
+    fn note_element(&mut self, e: &t::Expr, p: &c::Place) -> R<()> {
+        use t::ExprKind as K;
+        let (K::Index { base, index, .. }, c::Place::Elem { p, index: at, .. }) = (&e.kind, p)
+        else {
+            return Ok(());
+        };
+        let (elem, len) = match self.tys.d.ty(base.ty) {
+            t::Ty::Array { elem, len } => (*elem, Some(logic::len_tm(len))),
+            t::Ty::Slice(elem) => (*elem, None),
+            _ => return Ok(()),
+        };
+        let snapshot = self.tys.snapshot_type(e.node, elem)?;
+        let i = match &**at {
+            c::Operand::Copy {
+                p: c::Place::Loc { x },
+            } => self.tys.model_of(
+                index.node,
+                index.ty,
+                c::TmTree::Now {
+                    id: 0,
+                    x: x.clone(),
+                },
+            )?,
+            _ => self.tys.term(
+                index,
+                &mut logic::Scope::in_body(&self.contract, &self.names, 0),
+            )?,
+        };
+        self.elements
+            .push(((**p).clone(), (**at).clone(), Element { snapshot, len, i }));
+        Ok(())
+    }
+
+    /// The snapshot logic reads the alias of place `p` as, its current
+    /// values and the bounds of its elements numbered anew: `None` where
+    /// `p` is not a path logic follows.
+    fn place_snapshot(&mut self, p: &c::Place) -> Option<c::TmTree> {
+        match p {
+            // a `&mut` parameter's snapshot is its referent's
+            c::Place::Loc { x } => {
+                let id = self.next_id;
+                self.next_id += 1;
+                Some(c::TmTree::Now { id, x: x.clone() })
+            }
+            c::Place::Field { p, f } => Some(c::TmTree::Field {
+                t: Box::new(self.place_snapshot(p)?),
+                f: f.clone(),
+            }),
+            c::Place::Elem { p, index, .. } => {
+                let Element { snapshot, len, i } = self
+                    .elements
+                    .iter()
+                    .find(|(q, j, _)| q == &**p && j == &**index)
+                    .map(|(_, _, e)| e.clone())?;
+                let base = self.place_snapshot(p)?;
+                let mut ids = BTreeMap::new();
+                let i = self.renumber_now(&i, &mut ids);
+                let id = self.next_id;
+                self.next_id += 1;
+                let hole = |goal: c::TmTree| c::TmTree::LetE {
+                    ty: Box::new(goal),
+                    value: Box::new(c::TmTree::Hole { id }),
+                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                };
+                // as Core reads an element (`Kernel::elem`): an array's
+                // bound is its type's length, which its proof equates
+                // with its list's
+                let (xs, h) = match len {
+                    Some(n) => {
+                        let xs = proverb_core::chapter13::tree::array_list(
+                            snapshot.clone(),
+                            n.clone(),
+                            base.clone(),
+                        );
+                        let pf = proverb_core::chapter13::tree::apps(
+                            proverb_core::chapter13::tree::c("PSigma.snd", &[1, 0]),
+                            [
+                                proverb_core::chapter13::tree::list_ty(snapshot.clone()),
+                                proverb_core::chapter13::tree::array_range(
+                                    snapshot.clone(),
+                                    n.clone(),
+                                ),
+                                base,
+                            ],
+                        );
+                        let h = hole(proverb_core::chapter13::tree::nat_lt(i.clone(), n.clone()));
+                        let h = proverb_core::chapter13::tree::apps(
+                            proverb_core::chapter13::tree::c("List.index_lt", &[]),
+                            [snapshot.clone(), xs.clone(), i.clone(), n, h, pf],
+                        );
+                        (xs, h)
+                    }
+                    None => {
+                        let xs = proverb_core::chapter13::tree::slice_list(snapshot.clone(), base);
+                        let len =
+                            proverb_core::chapter13::tree::list_len(snapshot.clone(), xs.clone());
+                        (
+                            xs.clone(),
+                            hole(proverb_core::chapter13::tree::nat_lt(i.clone(), len)),
+                        )
+                    }
+                };
+                Some(proverb_core::chapter13::tree::apps(
+                    proverb_core::chapter13::tree::c("List.get", &[]),
+                    [snapshot, xs, i, h],
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// What each alias reads as in logic in the body: its place's
+    /// snapshot ([`logic::Scope::parts`]).
+    fn alias_parts(&mut self) -> Vec<(t::LocalId, c::TmTree)> {
+        let aliases: Vec<(t::LocalId, c::Place)> =
+            self.aliases.iter().map(|(x, p)| (*x, p.clone())).collect();
+        aliases
+            .iter()
+            .filter_map(|(x, p)| Some((*x, self.place_snapshot(p)?)))
+            .collect()
     }
 
     fn write_at(&mut self, at: t::NodeId, p: c::Place, r: c::RVal) {
@@ -4470,7 +4868,7 @@ impl<'a> Body<'a> {
                     _ => unreachable!("the path was opened"),
                 }
             }
-            if !open.is_empty() {
+            if !open.is_empty() || depth == 0 && self.tuples.contains(&x) {
                 break;
             }
             self.push(Frame::Pack { p: q.clone() });
@@ -4691,7 +5089,7 @@ impl<'a> Body<'a> {
     fn end_temps(&mut self, depth: usize) -> R<()> {
         let xs: Vec<String> = self.seg.flow.scope[depth..]
             .iter()
-            .filter(|x| is_temp(x))
+            .filter(|x| is_temp(x) && !self.alias_temps.contains(*x))
             .cloned()
             .collect();
         for x in xs.iter().rev() {
@@ -4711,11 +5109,17 @@ impl<'a> Body<'a> {
     ) -> R<(Closed, Option<Flow>, BTreeSet<String>)> {
         let child = Seg::new(self.seg.flow.clone());
         let parent = mem::replace(&mut self.seg, child);
+        // a kept binding assigned on the path is a proof the path's own
+        // scope holds: past its end, the binding is the earlier proof
+        let kept = self.kept_now();
         let r = f(self).and_then(|()| {
             if self.ended() {
                 return Ok(None);
             }
             if let Exit::Jump(j) = &exit {
+                if self.kept_now() != kept {
+                    return unsupported(self.at, "a kept binding assigned on some paths to a join");
+                }
                 self.drop_doomed(j)?;
             }
             self.end_to(depth)?;
@@ -4724,12 +5128,15 @@ impl<'a> Body<'a> {
                 Exit::Jump(j) => self.jump(j),
                 Exit::Continue(i) => c::Stmt::Continue {
                     l: self.loops[i].l.clone(),
-                    args: vec![],
+                    args: self.loop_args(i),
                 },
             };
             self.end_with(s, vec![]);
             Ok(Some(flow))
         });
+        for (h, x) in kept {
+            self.names[h.0 as usize] = x;
+        }
         let mut child = mem::replace(&mut self.seg, parent);
         let arrives = r?;
         let tail = child.tail.take().expect("an arm ends");
@@ -4832,7 +5239,46 @@ impl<'a> Body<'a> {
     fn stmt(&mut self, s: &t::Stmt) -> R<()> {
         let held = self.holds.len();
         self.stmt_inner(s)?;
+        // a `let` that names places an accessor call yields holds the call
+        // to the end of the block (`elab.accessor-extent`)
+        if let t::Stmt::Let { pat, .. } = s
+            && binds_alias(pat)
+        {
+            let level = self.level;
+            let named: Vec<String> = self.holds.drain(held..).collect();
+            // the flow follows what the body does to the places: a tuple's
+            // components are its fields
+            for h in &named {
+                if self.tuples.contains(h) {
+                    self.seg.flow.open.insert(h.clone(), Opened::new());
+                } else {
+                    self.seg.flow.whole.insert(h.clone());
+                }
+            }
+            self.alias_holds
+                .extend(named.into_iter().map(|h| (level, h)));
+        }
         self.released(held)
+    }
+
+    /// Release, innermost first, every accessor call an alias names that
+    /// was bound at block depth `level` or deeper, at an exit from those
+    /// blocks. The holds stay listed: each block forgets its own at its end.
+    fn release_aliases(&mut self, level: usize) {
+        if self.ended() {
+            return;
+        }
+        let xs: Vec<String> = self
+            .alias_holds
+            .iter()
+            .filter(|(l, _)| *l >= level)
+            .map(|(_, h)| h.clone())
+            .collect();
+        for x in xs.into_iter().rev() {
+            self.seg.flow.whole.remove(&x);
+            self.seg.flow.open.remove(&x);
+            self.push(Frame::Release { x });
+        }
     }
 
     /// Every accessor call held since `depth` is released by now: a place
@@ -4875,8 +5321,44 @@ impl<'a> Body<'a> {
                 self.fact(x, e)?;
                 // a logical local of the body from here on
                 self.contract.push(*local);
+                self.kept.insert(*local, self.loops.len());
             }
-            t::Stmt::Expr(e) if e.role == t::Role::Proof => {
+            // `let before = snap!(p);`: a logical value of the body, defined
+            // where it stands (`core.ctx`), from here on a logical local
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local, sub: None, ..
+                            },
+                        node,
+                        ty,
+                    },
+                init: Some(e),
+                els: None,
+                name: None,
+            } if e.role == t::Role::Term => {
+                let c::Ty::Logical { ty } = self.tys.ty(self.st, *node, *ty)? else {
+                    return unsupported(e.node, "a logical value of a run-time type");
+                };
+                // a snapshot of a struct, enum or tuple is of its shape
+                let ty = match &ty {
+                    c::LogicalTy::Ty { r#type } => match c::tree::tree(self.st, *r#type) {
+                        c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+                            s: c::tree::shape_id(self.st, &s),
+                        },
+                        _ => ty,
+                    },
+                    _ => ty,
+                };
+                let x = self.local(*local);
+                let value = self.logic_term(e)?;
+                let value = self.id(&value);
+                self.push(Frame::LetE { x, ty, value });
+                self.contract.push(*local);
+            }
+            t::Stmt::Expr(e) if e.role == t::Role::Proof && !self.is_kept_assign(e) => {
                 let x = self.fresh("fact");
                 self.fact(x, e)?;
             }
@@ -4909,8 +5391,8 @@ impl<'a> Body<'a> {
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
-            t::Stmt::Rewrite { from, .. } => {
-                return unsupported(from.node, "a rewrite in a run-time function");
+            t::Stmt::Rewrite { from, to, proof } => {
+                self.rewrite(from, to, proof.as_deref())?;
             }
         }
         if !self.ended() {
@@ -4921,19 +5403,82 @@ impl<'a> Body<'a> {
 
     fn block(&mut self, b: &t::Block, dest: Dest) -> R<()> {
         let depth = self.seg.flow.scope.len();
-        for s in &b.stmts {
-            self.stmt(s)?;
-        }
-        let held = self.holds.len();
-        match &b.tail {
-            Some(e) => self.expr_into(e, dest)?,
-            None => self.unit_into(dest),
-        }
-        self.released(held)?;
+        self.level += 1;
+        let level = self.level;
+        let r = (|| {
+            for s in &b.stmts {
+                self.stmt(s)?;
+            }
+            let held = self.holds.len();
+            match &b.tail {
+                Some(e) => self.expr_into(e, dest)?,
+                None => self.unit_into(dest),
+            }
+            self.released(held)
+        })();
+        // the accessor calls aliases in this block name end here, after
+        // the block's value is read and before its locals end
+        self.release_aliases(level);
+        self.alias_holds.retain(|(l, _)| *l < level);
+        self.level -= 1;
+        r?;
+        self.end_rewrites(level);
         if !self.ended() {
             self.end_to(depth)?;
         }
         Ok(())
+    }
+
+    /// `rewrite t => u using h;` in a run-time body (`logic.rewrite`):
+    /// the fact `$rewrite{n} : t = u`, by `h` or a hole for it, in force
+    /// to the end of the enclosing block. The search proves each goal
+    /// after it with the goal and the facts read along the rewrites in
+    /// force, in the order written (`search::rewrites`).
+    fn rewrite(&mut self, from: &t::Expr, to: &t::Expr, proof: Option<&t::Expr>) -> R<()> {
+        let prop = matches!(self.tys.d.ty(from.ty), t::Ty::Prop);
+        // propositions are rewritten along an equation of them; `<==>`
+        // would need propositional extensionality, which Core lacks
+        if prop
+            && let Some(p) = proof
+            && let t::Ty::Proof(q) = self.tys.d.ty(p.ty)
+            && matches!(
+                self.tys.d.term(*q).kind,
+                t::ExprKind::LogicOp {
+                    op: t::LogicOp::Iff,
+                    ..
+                }
+            )
+        {
+            return unsupported(from.node, "a rewrite of a proposition along `<==>`");
+        }
+        let ty = self.tys.logical_type(from.node, from.ty)?;
+        let t = self.logic_term(from)?;
+        let u = self.logic_term(to)?;
+        let h = match proof {
+            Some(p) => self.logic_term(p)?,
+            None => {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::TmTree::Hole { id }
+            }
+        };
+        let x = self.fresh("rewrite");
+        self.let_fact(x.clone(), &c::tree::eq(ty, t, u), &h);
+        self.rewrites.push((self.level, x));
+        Ok(())
+    }
+
+    /// The rewrites of the block at `level` end with it.
+    fn end_rewrites(&mut self, level: usize) {
+        while let Some((l, x)) = self.rewrites.last()
+            && *l >= level
+        {
+            let x = format!("{x}.end");
+            self.rewrites.pop();
+            if !self.ended() {
+                self.let_fact(x, &c::tree::c("True", &[]), &c::tree::c("True.intro", &[]));
+            }
+        }
     }
 
     fn unit_into(&mut self, dest: Dest) {
@@ -4959,10 +5504,19 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
+        use t::ExprKind as K;
+        // `h = e` for a kept proof binding `h` (`logic.kept`)
+        if let K::Assign { place, value } = &e.kind
+            && let K::Local(h) = place.kind
+            && self.kept.contains_key(&h)
+        {
+            self.kept_assign(h, value)?;
+            self.unit_into(dest);
+            return Ok(());
+        }
         if e.role != t::Role::Runtime {
             return unsupported(e.node, "a logical expression");
         }
-        use t::ExprKind as K;
         // `v # (p)` returning `v`: the entries go to the return
         if let K::Giving { value, entries } = &e.kind {
             self.giving = Some(entries.clone());
@@ -4979,8 +5533,38 @@ impl<'a> Body<'a> {
             if self.ty(e)? == c::Ty::Never {
                 return self.expr_into(e, Dest::Discard);
             }
+            // a tuple of places, each yielded in its own mode
+            // (`fn.accessor.one`)
+            if let K::Tuple(parts) = &e.kind
+                && self.places > 1
+                && parts.len() == self.places
+            {
+                let held = self.holds.len();
+                let mut ps = vec![];
+                for part in parts {
+                    ps.push(self.place(part)?);
+                }
+                self.yield_places(ps)?;
+                self.holds.truncate(held);
+                return Ok(());
+            }
+            let held = self.holds.len();
             let p = self.place(e)?;
-            return self.yield_place(p);
+            // a tuple of places another accessor yields: its components
+            let ps = match &p {
+                c::Place::Loc { x } if self.places > 1 && self.tuples.contains(x) => (0..self
+                    .places)
+                    .map(|i| c::Place::Field {
+                        p: Box::new(p.clone()),
+                        f: i.to_string(),
+                    })
+                    .collect(),
+                _ => vec![p],
+            };
+            self.yield_places(ps)?;
+            // the accessor calls the place is reached through stay held
+            self.holds.truncate(held);
+            return Ok(());
         }
         match &e.kind {
             K::Block(b) => self.block(b, dest),
@@ -5247,17 +5831,11 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
+        self.release_aliases(self.loops[i].level + 1);
         self.end_to(self.loops[i].depth)?;
         self.loops[i].conts.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
-        let args = self.loops[i]
-            .carry
-            .clone()
-            .into_iter()
-            .map(|x| c::LArg::Term {
-                t: self.id(&c::TmTree::Var { x }),
-            })
-            .collect();
+        let args = self.loop_args(i);
         self.end_with(c::Stmt::Continue { l, args }, vec![]);
         Ok(())
     }
@@ -5319,6 +5897,11 @@ impl<'a> Body<'a> {
             let t = self.id(&t);
             args.push(c::LArg::Term { t });
         }
+        for x in self.kept_names(i) {
+            let t = self.id(&c::TmTree::Var { x });
+            args.push(c::LArg::Term { t });
+        }
+        self.release_aliases(self.loops[i].level + 1);
         self.end_to(self.loops[i].depth)?;
         self.loops[i].breaks.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
@@ -5683,34 +6266,85 @@ impl<'a> Body<'a> {
         let base = self.seg.flow.clone();
         let fresh = self.fresh;
         let mut head = base.clone();
-        let (stmt, cx, written) = loop {
+        // the proofs of the kept bindings on entry: the body is run again
+        // with a parameter for each kept binding it is found to assign
+        let names = self.names.clone();
+        let mut kept: Vec<t::LocalId> = vec![];
+        let (stmt, cx, written, kept_params) = loop {
             self.fresh = fresh;
+            self.names = names.clone();
             self.loops.push(LoopCx {
                 label: label.clone(),
                 l: l.clone(),
                 dest: dest.clone(),
                 depth: base.scope.len(),
+                level: self.level,
                 conts: vec![],
                 breaks: vec![],
                 gives: gives_terms.clone(),
                 carry: vec![],
+                kept: kept.clone(),
+                kept_written: BTreeSet::new(),
             });
             let i = self.loops.len() - 1;
             let child = Seg::new(head.clone());
             let parent = mem::replace(&mut self.seg, child);
-            let r = body(self, i);
+            // each kept binding at the head: a parameter proving its
+            // template at the head's values
+            let mut params = vec![];
+            let r = kept
+                .iter()
+                .try_for_each(|h| {
+                    let r#type = self.declared_prop(*h)?;
+                    let r#type = self.id(&r#type);
+                    let x = self.fresh(&self.local(*h));
+                    params.push((x.clone(), c::LogicalTy::Ty { r#type }));
+                    self.names[h.0 as usize] = x;
+                    Ok(())
+                })
+                .and_then(|()| body(self, i));
             let mut child = mem::replace(&mut self.seg, parent);
             let cx = self.loops.pop().expect("the loop's context");
             r?;
             let mut seen = vec![head.clone()];
             seen.extend(cx.conts.iter().cloned());
             let next = agree(&base.scope, &seen);
-            if next == head {
+            let more: Vec<t::LocalId> = cx
+                .kept_written
+                .iter()
+                .filter(|h| !kept.contains(h))
+                .copied()
+                .collect();
+            if next == head && more.is_empty() {
                 let tail = child.tail.take().expect("a loop body ends");
-                break (close(child.frames, tail), cx, child.written);
+                break (close(child.frames, tail), cx, child.written, params);
             }
+            kept.extend(more);
             head = next;
         };
+        // the loop enters with each kept binding's proof before it; after
+        // it, each is its exit's parameter
+        let kept_inits: Vec<c::LArg> = kept
+            .iter()
+            .map(|h| c::LArg::Term {
+                t: c::tree::id(
+                    self.st,
+                    &c::TmTree::Var {
+                        x: names[h.0 as usize].clone(),
+                    },
+                ),
+            })
+            .collect();
+        self.names = names;
+        let mut kept_exit = vec![];
+        if !cx.breaks.is_empty() {
+            for h in &kept {
+                let r#type = self.declared_prop(*h)?;
+                let x = self.fresh(&self.local(*h));
+                kept_exit.push((x.clone(), r#type));
+                self.names[h.0 as usize] = x;
+            }
+        }
         self.seg.written.extend(written.iter().cloned());
         // the carried iterator's value at the head has the name its
         // passes already use
@@ -5729,6 +6363,7 @@ impl<'a> Body<'a> {
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
         let exit_params = gives_params
             .into_iter()
+            .chain(kept_exit)
             .chain(never.iter().map(|z| {
                 let r#type = c::TmTree::Const {
                     name: "False".into(),
@@ -5744,7 +6379,7 @@ impl<'a> Body<'a> {
         // the carried proof's proposition, at the head's value of its local
         // the origin, then `within(origin, it)` at the head's value of the
         // iterator
-        let (params, inits) = match carried {
+        let (mut params, mut inits) = match carried {
             Some(cr) => {
                 if !listed.iter().any(|(x, _)| *x == cr.local) {
                     return unsupported(cr.node, "a loop that does not step its iterator");
@@ -5764,6 +6399,8 @@ impl<'a> Body<'a> {
             }
             None => (vec![], vec![]),
         };
+        params.extend(kept_params);
+        inits.extend(kept_inits);
         self.push(Frame::Loop {
             l,
             listed,
@@ -6001,8 +6638,9 @@ impl<'a> Body<'a> {
             } if self.tys.env.accessors.contains(&self.tys.path(callee.item)) => {
                 self.hold_call(e, callee, args, needs)
             }
-            K::Local(l) => Ok(match self.aliases.get(l) {
-                Some(p) => p.clone(),
+            K::Local(l) => Ok(match self.aliases.get(l).cloned() {
+                // each use of an alias of an element proves its bound anew
+                Some(p) => self.fresh_bounds(p),
                 None => c::Place::Loc { x: self.local(*l) },
             }),
             K::Static(p) => Ok(c::Place::Stat {
@@ -6135,7 +6773,9 @@ impl<'a> Body<'a> {
             .iter()
             .filter(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
         for (a, pattern) in proofs.zip(props) {
+            let parts = self.alias_parts();
             let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+            s.parts = parts;
             let (given, _) = self.tys.entry_type(a.node, a.ty, &mut s)?;
             self.next_id = s.next_id.unwrap_or(self.next_id);
             if let logic::Entry::Ty(r#type) = given {
@@ -6406,7 +7046,9 @@ impl<'a> Body<'a> {
     /// Each `Nat` quotient it writes gives its facts, which join `L` here,
     /// before the term's use (see [`logic::quotients`]).
     fn logic_term(&mut self, e: &t::Expr) -> R<c::TmTree> {
+        let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
+        s.parts = parts;
         let t = self.tys.term(e, &mut s)?;
         self.next_id = s.next_id.unwrap_or(self.next_id);
         for (a, m) in logic::quotients(&t) {
@@ -6924,6 +7566,24 @@ impl<'a> Body<'a> {
                 (self.place(scrutinee)?, true)
             }
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
+                (self.place(scrutinee)?, false)
+            }
+            // an element: its index is read once, where it is matched or
+            // bound, so a later write to the index's local does not move a
+            // binding by reference (`values.alias`)
+            K::Index {
+                index, via: None, ..
+            } => {
+                let place = self.place(scrutinee)?;
+                let ty = self.ty(index)?;
+                let place = self.frozen_index(place, ty);
+                self.note_element(scrutinee, &place)?;
+                (place, false)
+            }
+            // the places an accessor call yields (`values.alias.tuple`)
+            K::Call { callee, .. }
+                if self.tys.env.accessors.contains(&self.tys.path(callee.item)) =>
+            {
                 (self.place(scrutinee)?, false)
             }
             K::Use {
@@ -8532,6 +9192,30 @@ fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {
             variant: v.to_string(),
         }),
         f: i.to_string(),
+    }
+}
+
+/// Whether a pattern binds an alias: a name bound by `&` or `&mut`.
+fn binds_alias(p: &t::Pat) -> bool {
+    match &p.kind {
+        t::PatKind::Bind { mode, sub, .. } => {
+            *mode != t::BindMode::ByValue || sub.as_deref().is_some_and(binds_alias)
+        }
+        t::PatKind::Tuple(ps) | t::PatKind::Variant { fields: ps, .. } | t::PatKind::Or(ps) => {
+            ps.iter().any(binds_alias)
+        }
+        t::PatKind::Struct { fields, .. } => fields.iter().any(|(_, p)| binds_alias(p)),
+        t::PatKind::Slice {
+            prefix,
+            rest,
+            suffix,
+        } => prefix
+            .iter()
+            .chain(suffix)
+            .chain(rest.as_deref())
+            .any(binds_alias),
+        t::PatKind::Deref(p) => binds_alias(p),
+        t::PatKind::Wild | t::PatKind::Lit(_) | t::PatKind::Range { .. } => false,
     }
 }
 

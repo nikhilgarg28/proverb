@@ -71,6 +71,7 @@ fn fields_left_out_of_json_read_back() {
         ret: c::FnResult::Owned { ty: u32_ty() },
         result: "r".into(),
         gives: vec![],
+        results: 0,
         scope_enter: false,
         scope_exit: false,
         c_abi: false,

@@ -49,6 +49,9 @@ structure BCx where
 structure BSt where
   vars : Array (Option Ty) := #[]
   vkinds : Array VKind := #[]
+  /-- numerals of logical code that no arithmetic used: they may be values
+  of a bounded integer type (`types.logical.snapshot.int`) -/
+  numerals : Std.HashSet Nat := {}
   locals : Std.HashMap Nat Local := {}
   exprs : Array (Nat × Ty) := #[]
   /-- Selected call modes in an accessor body, used when it yields a place. -/
@@ -194,6 +197,13 @@ def bind (i : Nat) (t : Ty) : B Unit :=
   modify fun s => { s with vars := s.vars.set! i (some t) }
 
 def isInt : Ty → Bool | .int _ => true | _ => false
+
+/-- The integer type whose range a literal of type `t` must fit: an
+integer type, or a bounded integer, the snapshot of one
+(`types.logical.snapshot.int`). -/
+def literalInt : Ty → Option String
+  | .int name | .snap (.int name) => some name
+  | _ => none
 def isFloat : Ty → Bool | .float _ => true | _ => false
 
 private partial def containsAssociated : Ty → Bool
@@ -366,10 +376,14 @@ partial def unify (a b : Ty) : B Bool := do
   | .var i, .var j =>
     if i == j then return true
     let (ki, kj) := ((← get).vkinds[i]!, (← get).vkinds[j]!)
+    let numerals := (← get).numerals
     if ki == .any then
       bind i b
       return true
     if kj == .any || ki == kj then
+      -- `j` stands for both: a numeral if each `.int` side is one
+      let numeral := numerals.contains i && (kj == .any || numerals.contains j)
+      modify fun s => { s with numerals := if numeral then s.numerals.insert j else s.numerals.erase j }
       bind j a
       return true
     return false
@@ -379,7 +393,13 @@ partial def unify (a b : Ty) : B Bool := do
       bind i t
       return true
     | .int =>
-      if isInt t || t == .nat || t == .logicInt then
+      -- a numeral where a bounded integer is expected is one
+      -- (`types.logical.snapshot.int`)
+      let numeral := (← get).numerals.contains i
+      let bounded := match t with
+        | .snap (.int _) => numeral
+        | _ => false
+      if isInt t || t == .nat || t == .logicInt || bounded then
         bind i t
         return true
       return false
@@ -1717,10 +1737,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       | none => pure .unknown
     expect n t exp
     return t
-  -- `snap!(x)` in logical code: the snapshot of the place's value, a
+  -- `snap!(x)`: the snapshot of the place's value, a
   -- `Snap<T>` (`logic.capture`)
   | "SnapExpr" =>
-    if !(← get).logic then return .unknown
     let t ← match parts[0]? with
       | some e => snapTy (← expr e none)
       | none => pure .unknown
@@ -1741,6 +1760,19 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     expect n t exp
     return t
   | "TupleExpr" =>
+    -- an accessor's result that is a tuple of places: each component is a
+    -- place yielded in its own mode (`fn.accessor.one`)
+    let modes := (← read).sig.retPlaces
+    if res && !modes.isEmpty && modes.length == parts.size then
+      let expParts : List (Option Ty) := match exp with
+        | some (.tuple ts) => if ts.length == parts.size then ts.map some else parts.toList.map (fun _ => none)
+        | _ => parts.toList.map (fun _ => none)
+      let mut ts := #[]
+      for ((p, e), m) in (parts.toList.zip expParts).zip modes do
+        ts := ts.push (← yieldedComponent p e m)
+      let t := Ty.tuple ts.toList
+      expect n t exp
+      return t
     let expParts : List (Option Ty) := match exp with
       | some (.tuple ts) => if ts.length == parts.size then ts.map some else parts.toList.map (fun _ => none)
       | _ => parts.toList.map (fun _ => none)
@@ -2161,6 +2193,8 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
         let v ← fresh .int
         if (← get).logic then
           modify fun st => { st with logicLiterals := st.logicLiterals.push (v, negative) }
+          if let .var i := v then
+            modify fun st => { st with numerals := st.numerals.insert i }
         pure v
     | "Float" => match suffix (f.text tok) with
       | some "f32" => pure (Ty.float 32)
@@ -2718,6 +2752,9 @@ partial def binary (n : Nat) (exp : Option Ty) : B Ty := do
         report "P0206" n
         expect n .error exp
         return .error
+      -- a result of arithmetic is not a numeral (`types.logical.snapshot.int`)
+      if let .var i ← shallow t then
+        modify fun s => { s with numerals := s.numerals.erase i }
       let t := if op == "-" && (match t with | .nat | .var _ => true | _ => false) then .logicInt else t
       expect n t exp
       return t
@@ -2912,7 +2949,8 @@ partial def prefixExpr (n : Nat) (exp : Option Ty) : B Ty := do
     -- a negative number is one literal
     let t ← if f.kind inner == "Lit" then literal inner exp true else expr inner exp
     match ← shallow t with
-    | .int _ | .var _ =>
+    -- a negated numeral may be a bounded integer (`types.logical.snapshot.int`)
+    | .int _ | .var _ | .snap (.int _) =>
       modify fun s => { s with negations := s.negations.push (n, t) }
       return t
     | .float _ | .unknown | .error | .param _ | .logicInt => return t
@@ -3003,6 +3041,23 @@ partial def borrowableResult (n : Nat) : B Bool := do
       (f.text tok).startsWith "\"" || (f.text tok).startsWith "r\""
   | "PrefixExpr" => return f.has n "Star"
   | _ => return false
+
+/-- One component of a tuple of places an accessor yields, in the mode its
+signature gives it (`fn.accessor.one`): a place, or a borrow of one in
+that mode. -/
+partial def yieldedComponent (p : Nat) (exp : Option Ty) (mode : Mode) : B Ty := do
+  let f ← file
+  if f.kind p == "RefExpr" then
+    let place := (f.nodes p)[0]!
+    let t ← exprR place exp false
+    let written := if f.has p "Mut" then Mode.mut else .shr
+    checkYieldedPlace place (written == .mut && mode == .mut)
+    if written != mode then report "P0202" p
+    record p t
+    return t
+  let t ← exprR p exp false
+  if t != .never && t != .error then checkYieldedPlace p (mode == .mut)
+  return t
 
 partial def checkYieldedPlace (place : Nat) (mutable : Bool) : B Unit := do
   let base := resultBase (← file) place
@@ -4523,10 +4578,10 @@ def finishChecks (w : World) (s : FnSig) (sc : TyScope) : B Unit := do
       report "P0206" n
       failed := group :: failed
   for (n, t) in (← get).negations do
-    if let .int name ← zonk t then
+    if let some name := literalInt (← zonk t) then
       if !signed name then report "P0206" n
   for (n, t, magnitude, negative) in (← get).literals do
-    if let .int name ← zonk t then
+    if let some name := literalInt (← zonk t) then
       -- The unsigned-minus error already explains this invalid operand.
       if !(negative && !signed name) && !literalFits name magnitude negative w.pointerBits then
         report "P0207" n
@@ -5275,7 +5330,7 @@ def memberErrors (w : World) : Array (Nat × String × Nat) := Id.run do
         if !same a.ty b.ty then out := out.push (i.file, "P0200", pos); found := true; break
       if found then continue
       let retAt := ((f.child m "Ret").bind fun r => (f.nodes r)[0]?).getD nameAt
-      if own.retMode != declared.retMode then out := out.push (i.file, "P0202", retAt); continue
+      if own.retMode != declared.retMode || own.retPlaces != declared.retPlaces then out := out.push (i.file, "P0202", retAt); continue
       if !same own.ret declared.ret then out := out.push (i.file, "P0200", retAt)
   return out
 

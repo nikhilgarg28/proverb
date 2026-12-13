@@ -1001,10 +1001,13 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm
       need (!fs.scopeEnter) (err "core.check.enter" "a function implementing Scope::enter is called only by enter")
       let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
       let S3 ← writesAll K D O S2 ws
+      -- the logical results first, which the result's type may name
+      -- (`core.check.call`)
+      let (S3, σ) ← gives K S3 σ (binds.take fs.results) (fs.gives.take fs.results)
       let r ← fresh S3
       let v := K.var r
       let (S4, _) ← gives K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result v)
-        binds fs.gives
+        (binds.drop fs.results) (fs.gives.drop fs.results)
       pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
   | .callPtr o as => do
     let (T, _, S1) ← operand K D O S o
@@ -1222,6 +1225,20 @@ def rooted (sig : FnSig Tm LT) (S : State Tm LT) : Nat → RPlace Tm → Bool �
           pure []
         | none => throw (err "core.check.accessor-def" "a local is not a root")
 
+/-- `Depended`: `p` is, or is a part of, a field that another field of its
+struct mentions, such as the fields a proof field relates. Any write to it
+the result's mode permits could break that field, and no signature form
+restores it yet (`fn.accessor.restore`). -/
+def depended (S : State Tm LT) : Place Tm LT → M Tm LT Bool
+  | .loc _ | .stat _ => pure false
+  | .field q f => do
+    let (_, T, _) ← place K D O S q
+    let mentioned := match D.fieldsOf T with
+      | some fs => fs.any fun (g, U) => g != f && mentionsName K U f
+      | none => false
+    if mentioned then pure true else depended S q
+  | .elem q _ _ | .range q _ _ _ | .payload q _ | .anyPayload q => depended S q
+
 /-- `Yields`. -/
 def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (Bool × CTy Tm LT) →
     M Tm LT (List Tm × List (RPlace Tm × Bool) × List String)
@@ -1231,6 +1248,9 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
     let .whole t := c | throw (err "core.check.accessor.pass" "a yielded place is not whole")
     need (O.convTy S.logic [] T U) (err "core.check.accessor.pass" "a yielded place has another type")
     let hs1 ← rooted sig S (S.holds.length + 1) rp ex
+    if ex then
+      need (!(← depended K D O S p))
+        (err "core.check.accessor-def" "an exclusive yielded place is a field another field of its parent depends on")
     need ((S.opened.map Prod.fst).all fun a => !mentionsName K T a)
       (err "core.any.exit" "the type of a place returned from an open trait value mentions an opened name")
     need (!ex || match rp.root with
@@ -1238,6 +1258,9 @@ def yields (sig : FnSig Tm LT) (S : State Tm LT) : List (Place Tm LT) → List (
         | .stat _ => true)
       (err "core.any.exit" "a place of a trait value opened with read access is returned by &mut")
     let (ts, rps, hs) ← yields sig S ps cs
+    -- coexisting yielded places, one of them exclusive, are apart
+    need (rps.all fun (q, qex) => !(ex || qex) || !overlaps K rp q)
+      (err "core.check.accessor-def" "an exclusive yielded place overlaps another")
     pure (t :: ts, (rp, ex) :: rps, hs1 ++ hs)
   | _, _ => throw (err "core.check.accessor.pass" "the places yielded differ in number from the result")
 
