@@ -612,6 +612,12 @@ fn runs_json(r: &Resolved, case: &Case) -> Value {
                             proverb_types::Placed::FieldType(k) => json!(["type", k]),
                             proverb_types::Placed::Field(k) => json!(["field", k]),
                         })
+                        .collect::<Vec<_>>(),
+                    // the requirements of the macro's own `require` calls
+                    run.requires
+                        .iter()
+                        .filter(|q| q.owner == u.r#macro)
+                        .map(|q| json!([q.call, q.field]))
                         .collect::<Vec<_>>()
                 ])
             })

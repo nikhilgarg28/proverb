@@ -212,6 +212,122 @@ pub struct Run {
     pub template: u32,
     /// what it placed at each of the template's own splices, in order
     pub parts: Vec<Placed>,
+    /// the requirements it stated (`macro.require`)
+    pub requires: Vec<Required>,
+}
+
+/// A requirement a run stated (`macro.require`): the `call`th `require`
+/// call of `owner`'s body, in the order written, was given the subject's
+/// field `field`, whose type must meet the bound the call's target states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Required {
+    pub owner: FnId,
+    pub call: u32,
+    pub field: u32,
+}
+
+/// Whether each field a run required meets what is required of it, against
+/// the implementations written and generated (`macro.require`): each that
+/// does not is reported at the field, naming the macro.
+pub(crate) fn requirements<'b>(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    uses: &[DeriveUse],
+    runs: &[Run],
+    body: &dyn Fn(FnId) -> Option<&'b crate::check::Body>,
+) -> Vec<(FileId, Diagnostic)> {
+    let world = &reader.resolved().world;
+    let mut out = Vec::new();
+    for run in runs {
+        let Some(u) = uses.get(run.use_index as usize) else {
+            continue;
+        };
+        let Some(adt) = sigs.adts.get(&u.subject) else {
+            continue;
+        };
+        for r in &run.requires {
+            let (Some(field), Some(b)) = (adt.fields.get(r.field as usize), body(r.owner)) else {
+                continue;
+            };
+            let Some(&(_, some, binder)) = b.requires.get(r.call as usize) else {
+                continue;
+            };
+            let mut tys = crate::ty::Types::with_local(&sigs.interner, b.local.clone());
+            let Kind::Some(binders, _) = tys.kind(some) else {
+                continue;
+            };
+            let Kind::Hidden(entries, _) = tys.kind(tys.at(binders, binder as usize)) else {
+                continue;
+            };
+            let count = tys.len(binders);
+            let witnesses = vec![field.ty; count];
+            let entries: Vec<crate::ty::Ty> = tys.list(entries).to_vec();
+            for e in entries {
+                let Kind::Trait(interface, args) = tys.kind(e) else {
+                    continue;
+                };
+                let arguments = tys
+                    .list(args)
+                    .to_vec()
+                    .into_iter()
+                    .map(|t| crate::items::instantiate(&mut tys, t, &witnesses, 0))
+                    .collect();
+                let wanted = crate::items::TraitApplication {
+                    interface,
+                    receiver: field.ty,
+                    arguments,
+                };
+                let owner = &sigs.fns[r.owner.0 as usize];
+                let met = crate::queries::parameter_requirements(
+                    reader,
+                    sigs,
+                    &tys,
+                    owner,
+                    (owner.file, &[]),
+                    &[],
+                    std::slice::from_ref(&wanted),
+                );
+                if !matches!(met, Ok(crate::queries::CallEvidence::Missing(_))) {
+                    continue;
+                }
+                let subject = world.item(u.subject);
+                let shown = crate::show_in(reader, &tys, &[], field.ty);
+                let name = &world.item(interface).name;
+                let m = &sigs.fns[u.r#macro.0 as usize].name;
+                let site = reader.node(u.file, u.node).span();
+                let d = Diagnostic::new(
+                    codes::MACRO_REQUIREMENT,
+                    format!(
+                        "`{}` of `{}` is a `{shown}`, which does not implement `{name}`",
+                        field.name, subject.name
+                    ),
+                    field.span,
+                    format!("`{m}` requires this field's type to implement `{name}`"),
+                );
+                let d = if u.file == subject.file {
+                    d.also(site, format!("required by this use of `{m}`"))
+                } else {
+                    let other = world.file(u.file);
+                    d.related(
+                        &proverb_syntax::Source::new(&other.path, &other.text),
+                        site,
+                        format!("required by this use of `{m}`"),
+                    )
+                };
+                out.push((
+                    subject.file,
+                    d.note(format!(
+                        "`{m}` gives the fields it is given to code that uses `{name}` of them"
+                    ))
+                    .help(format!(
+                        "implement `{name}` for `{shown}`, or do not derive `{m}` for `{}`",
+                        subject.name
+                    )),
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// What a run placed at a splice of a template of declarations
@@ -403,6 +519,10 @@ pub fn recorded_runs(resolved: &Resolved, checked: &crate::Checked, text: &str) 
         let Ok(template) = template.parse() else {
             continue;
         };
+        // `require:j:k`: the macro's `j`th `require` call was given the
+        // field `k`
+        let (requires, parts): (Vec<&str>, Vec<&str>) =
+            parts.iter().partition(|p| p.starts_with("require:"));
         let parts: Option<Vec<Placed>> = parts
             .iter()
             .map(|p| match p.split_once(':')? {
@@ -419,10 +539,23 @@ pub fn recorded_runs(resolved: &Resolved, checked: &crate::Checked, text: &str) 
                 && checked.sigs.fns[u.r#macro.0 as usize].name == m
         });
         if let Some(i) = found {
+            let owner = declaring.uses[i].r#macro;
+            let requires = requires
+                .iter()
+                .filter_map(|p| {
+                    let (call, field) = p.strip_prefix("require:")?.split_once(':')?;
+                    Some(Required {
+                        owner,
+                        call: call.parse().ok()?,
+                        field: field.parse().ok()?,
+                    })
+                })
+                .collect();
             out.push(Run {
                 use_index: i as u32,
                 template,
                 parts,
+                requires,
             });
         }
     }
@@ -455,6 +588,7 @@ pub fn fixed_runs(resolved: &Resolved, checked: &crate::Checked) -> Vec<Run> {
                 use_index: i as u32,
                 template,
                 parts: Vec::new(),
+                requires: Vec::new(),
             });
         }
     }

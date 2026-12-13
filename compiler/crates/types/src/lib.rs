@@ -28,7 +28,7 @@ pub mod ty;
 pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyConstruction, BodyLocal, BodyOpened, Lending};
-pub use declaring::{DeriveUse, Placed, Run, fixed_runs, recorded_runs};
+pub use declaring::{DeriveUse, Placed, Required, Run, fixed_runs, recorded_runs};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
@@ -566,6 +566,15 @@ fn run(
     {
         let reported = declaring::inject(&reader, &mut sigs, &declared.uses, &runs);
         sigs.diags.extend(reported);
+        // what the runs required of the subjects' fields, against the
+        // implementations written and generated (`macro.require`)
+        let body = |f: FnId| {
+            earlier_bodies
+                .get(f.0 as usize)
+                .and_then(|(b, _)| b.as_ref())
+        };
+        let unmet = declaring::requirements(&reader, &sigs, &declared.uses, &runs, &body);
+        sigs.diags.extend(unmet);
     }
     if let Some(declared) = &mut declared {
         declared.runs = runs;

@@ -1,0 +1,33 @@
+//~ exit 43
+// A requirement on a field's type (RFC 0016, `macro.require`):
+// `f.require()` gives the field as a value of a type the `let` states, a
+// `Some` whose bound the field's type must meet. The template uses the
+// bound's members (`==`) on the type it does not name; each use checks
+// the subject's field meets it.
+use std::macros::{Struct, Impl, FieldOf};
+use std::cmp::PartialEq;
+
+macro fn first_is<S>(s: Struct<S>) -> Impl<S> {
+    match s.fields.get(0usize) {
+        Some(f) => {
+            let g: Some<|T: PartialEq| -> FieldOf<S, T>> = f.require();
+            `impl S { fn first_is(&self, v: $(g.ty)) -> bool { self.$g == v } }`
+        }
+        None => `impl S {}`,
+    }
+}
+
+#[derive(first_is)]
+struct P { a: u32, b: bool }
+
+#[derive(first_is)]
+struct Q { n: u8 }
+
+fn main() -> u32 {
+    let p = P { a: 43u32, b: true };
+    let q = Q { n: 7u8 };
+    if !q.first_is(7u8) || p.first_is(42u32) {
+        return 1u32;
+    }
+    if p.first_is(43u32) { p.a } else { 2u32 }
+}

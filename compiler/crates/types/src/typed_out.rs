@@ -953,13 +953,18 @@ impl<'a> Emit<'a> {
                         what: "a type parameter out of place".into(),
                     });
             }
+            // a `let`'s opaque type is the type it hides: Core sees it
+            // (`gen.some.compile`), in a macro's own code too, where what a
+            // `require` gives hides `Any` (`macro.require`)
+            Kind::Param(i)
+                if i as usize >= self.generics.len()
+                    && let Some(&(_, hidden)) =
+                        self.body.let_hidden.iter().find(|(p, _)| *p == i) =>
+            {
+                return self.ty_in(at, hidden, args);
+            }
             Kind::Param(_) if matches!(self.form, Form::Run { .. }) => t::Ty::Tuple(Vec::new()),
             Kind::Param(i) if i as usize >= self.generics.len() => {
-                // a `let`'s opaque type is the type it hides: Core sees it
-                // (`gen.some.compile`)
-                if let Some(&(_, hidden)) = self.body.let_hidden.iter().find(|(p, _)| *p == i) {
-                    return self.ty_in(at, hidden, args);
-                }
                 let Some(name) = self
                     .body
                     .opened
@@ -1694,9 +1699,29 @@ impl<'a> Emit<'a> {
     /// The function a call at `n` calls, with every argument checking
     /// found for it.
     fn callee(&mut self, n: Node<'_>) -> R<(&'a FnSig, t::Callee)> {
-        let (sig, callee) = self.any_callee(n)?;
+        let (sig, mut callee) = self.any_callee(n)?;
         if sig.logic && !sig.permission_step {
             return unsupported(n, "a call of a logic function");
+        }
+        // in a macro's own code, a `require` call is a call of the function
+        // that stands for it, with no body: what runs the code records the
+        // field it was given (`macro.require`)
+        if let Some(j) = self
+            .body
+            .requires
+            .iter()
+            .position(|(c, _, _)| *c == n.index())
+        {
+            let Form::Run { path, .. } = &self.form else {
+                return unsupported(n, "a requirement outside the code of a macro");
+            };
+            let item = t::Macro::require_path(path, j);
+            callee = t::Callee {
+                item: self.path(item),
+                types: Vec::new(),
+                logical: Vec::new(),
+                impls: Vec::new(),
+            };
         }
         Ok((sig, callee))
     }
@@ -6074,6 +6099,27 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
             let ret = e.expr_ty(*template)?;
             let kind = made_fn(params, ret, std::mem::take(&mut e.locals));
             run.push(e.finish(own, f.file, template.index(), t::DeclKind::Fn(kind)));
+        }
+        // the function each `require` call is in that code: it has no
+        // body, and what runs the code gives back the field it is given
+        for (j, &(call, _, _)) in body.requires.iter().enumerate() {
+            let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+            e.form = form();
+            let own = e.path(t::Macro::require_path(&path, j));
+            let call = e.node(call);
+            let Some(receiver) = call.children().find(|c| is_expr(c.kind())) else {
+                return unsupported(call, "a `require` with no field");
+            };
+            let ty = e.expr_ty(receiver)?;
+            let local = e.declare(receiver, "field", ty, false);
+            let params = vec![t::Param {
+                local,
+                mode: t::Mode::Val,
+                ty,
+            }];
+            let ret = e.expr_ty(call)?;
+            let kind = made_fn(params, ret, std::mem::take(&mut e.locals));
+            run.push(e.finish(own, f.file, call.index(), t::DeclKind::Fn(kind)));
         }
         // the function each filler body is, and the one that places
         // nothing: none has a body, and what runs the code makes their

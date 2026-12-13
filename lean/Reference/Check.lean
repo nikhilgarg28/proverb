@@ -154,6 +154,11 @@ structure BSt where
   /-- The calls among `requirements` that a macro's own code makes, which
   runs while the program is compiled (`macro.value.type`). -/
   macroCalls : Array (Nat × FnSig × Array Ty) := #[]
+  /-- Each `require` call, with its type argument (`macro.require`). -/
+  requireCalls : Array (Nat × Ty) := #[]
+  /-- The `Some` types `let`s state that a `require` call's result is
+  hidden in: their bounds are met at each use (`macro.require`). -/
+  required : Array Ty := #[]
   /-- The explicit parameters of calls that take their defaults if the
   body leaves them unfixed: the variable, the default, the call
   (`gen.param.default.call`). -/
@@ -3896,6 +3901,11 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
   modify fun st => { st with lastCall := some (n, s) }
   let vs ← callTypes n s
   for (v,t) in vs.toList.zip application.toList do let _ ← unify v t
+  -- `Field::require` (`macro.require`)
+  if s.name == "require" &&
+      langAttr (← read).w.files[s.file]!.src s.node == some "macros.field.require" then
+    if let some t := vs.back? then
+      modify fun st => { st with requireCalls := st.requireCalls.push (n, t) }
   let ps := s.params.map fun p => (p.mode, p.ty.subst vs)
   let ps := if receiver then
       match s.receiver, s.writtenReceiver <|> s.owner with
@@ -5388,6 +5398,27 @@ partial def hiddenAs (key : String) (by_ : Array Ty) : Ty → Ty
   | .slice e => .slice (hiddenAs key by_ e)
   | t => t
 
+/-- The requirements the `require` calls state (`macro.require`): each
+call's type argument must be the hidden type of a binder of a `Some` a
+`let` states; it is then `Any`, and the bound is met at each use. Any
+other call is `P0282`. -/
+def requireLinks (w : World) : B Unit := do
+  let calls := (← get).requireCalls
+  if calls.isEmpty then return
+  let some anyKey := w.lang.get? "macros.any" | return
+  for (n, t) in calls do
+    let t ← resolvedType (← zonk t)
+    let mut found := none
+    if let .var _ := t then
+      for (_, some_, binders) in (← get).letSomes do
+        for (_, v) in binders do
+          if (← resolvedType (← zonk v)) == t then found := some some_
+    match found with
+    | some some_ =>
+      let _ ← unify t (.adt anyKey [])
+      modify fun st => { st with required := st.required.push some_ }
+    | none => report "P0282" n
+
 /-- The hidden types of the `Some` types `let`s state, once the body is
 typed: each meeting its binder's bound (`gen.some.hide`). Each binder's
 parameter, with its hidden type. -/
@@ -5396,7 +5427,10 @@ def letHidden (w : World) : B (Array (Nat × Ty)) := do
   for (n, some_, binders) in (← get).letSomes do
     let hidden ← binders.mapM fun (_, v) => do resolvedType (← zonk v)
     if hidden.any (fun h => match h with | .var _ | .unknown | .error => true | _ => false) then continue
-    if let .someType bs _ := some_ then hiddenWitnesses w n some_ bs hidden
+    -- one a `require` call's result is hidden in is met at each use
+    let required := (← get).required.contains some_
+    if let .someType bs _ := some_ then
+      if !required then hiddenWitnesses w n some_ bs hidden
     out := out ++ (binders.map (·.1)).zip hidden
   return out
 
@@ -5601,6 +5635,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     finishChecks w s sc
     -- the hidden types of `let`s' and of a result's `Some` types
     -- (`gen.some.let`, `gen.some.result`)
+    requireLinks w
     let lets ← letHidden w
     hiddenResults w lets
     if runtime.isSome then unusedLocals
@@ -5684,7 +5719,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0256", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "P0279", "P0280", "P0281", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0256", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "P0279", "P0280", "P0281", "P0282", "P0283", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6363,6 +6398,49 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64)
     let methods := (w.methods[key]?).getD #[]
     if !methods.contains id && methods.any (fun i => w.fns[i]!.name == sig.name) then
       out := out.modify fi fun r => {r with errors := r.errors.push ("P0281", w.files[fi]!.src.line node)}
+  -- what each run required of a subject's field (`macro.require`): the
+  -- bound of the `Some` the `let` of the macro's `j`th `require` call
+  -- states, met by the field's type
+  for r in runs do
+    let some adt := w.adts[r.subject]? | continue
+    let some mi := w.fnOf[r.macroKey]? | continue
+    let m := w.fns[mi]!
+    let f := w.files[m.file]!.src
+    let stop := f.elems[m.node]!.next
+    let mut lets : Array (Nat × Nat) := #[]
+    for n in [m.node:stop] do
+      if f.kind n != "LetStmt" then continue
+      let parts := f.nodes n
+      let some ann := parts.find? (fun c => isType (f.kind c)) | continue
+      let some call := parts.find? (fun c => f.kind c == "MethodCall") | continue
+      let some name := (f.children call).find? (fun c => f.kind c == "Ident") | continue
+      if f.text name == "require" then lets := lets.push (call, ann)
+    lets := lets.qsort (fun a b => a.1 < b.1)
+    let sc : TyScope := { file := m.file, generics := m.generics, selfTy := none, someAt := .value }
+    for (j, k) in r.requires do
+      let (some (_, ann), some field) := (lets[j]?, adt.fields[k]?) | continue
+      let .someType [.hidden entries flags] _ := readTy w sc ann | continue
+      let mut required : Array TraitApplication := #[]
+      for e in entries do
+        if let .trait key args := e then
+          required := required.push
+            { key, receiver := field.ty, arguments := (args.map (·.instantiate #[field.ty])).toArray }
+      let _ := flags
+      -- at the field, as written
+      let src := w.files[adt.file]!.src
+      let named := ((src.child adt.node "FieldList").map fun l =>
+        (src.nodes l).filter (fun c => src.kind c == "Field")).getD #[]
+      let at_ := (named[k]?.bind (src.child · "Ident")).getD adt.node
+      let line := src.line at_
+      match Queries.checkRequirements w sc #[] [] required with
+      | .ok (some _) =>
+        out := out.modify adt.file fun res => {res with errors := res.errors.push ("P0283", line)}
+      | .ok none => pure ()
+      -- a requirement the reference cannot decide leaves the field's
+      -- line uncompared
+      | .error _ =>
+        let skipped := (at_, at_ + 1, line, line, "generic call requirements use unrepresented metadata", false)
+        out := out.modify adt.file fun res => {res with skipped := res.skipped.push skipped}
   let (heads, _) := implementationHeads w
   for h in heads do
     if let some (.variable _) := h.parts.head? then

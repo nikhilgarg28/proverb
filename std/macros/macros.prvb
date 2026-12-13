@@ -61,6 +61,15 @@ pub struct Field<S> {
     pub ty: Type<Any>,
 }
 
+impl<S> Field<S> {
+    /// The same field, its type some `T` that meets what the place the
+    /// result goes requires: that place's type is
+    /// `Some<|T: X| -> FieldOf<S, T>>`, and each use checks the field's
+    /// type meets `X` (`macro.require`).
+    #[attr(Lang { item: "macros.field.require" })]
+    pub fn require<T>(self) -> FieldOf<S, T> { .. }
+}
+
 /// A field of the struct `S` of type `T` (`macro.require`).
 #[attr(Lang { item: "macros.field_of" })]
 #[derive(Copy)]

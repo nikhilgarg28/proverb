@@ -115,8 +115,13 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c :
           let part ← part.getArr?
           let k ← part[1]!.getNat?
           return (if (← part[0]!.getStr?) == "type" then Types.Placed.fieldType k else .field k)
+      let requires ← match r[6]? with
+        | none => pure #[]
+        | some rs => (← rs.getArr?).mapM fun q => do
+          let q ← q.getArr?
+          return (← q[0]!.getNat?, ← q[1]!.getNat?)
       return ({ subject := ← r[0]!.getStr?, macroKey := ← r[1]!.getStr?, template := ← r[2]!.getNat?,
-                useFile := ← r[3]!.getStr?, useNode := ← r[4]!.getNat?, parts } : Types.Run)
+                useFile := ← r[3]!.getStr?, useNode := ← r[4]!.getNat?, parts, requires } : Types.Run)
   let (results, unsupported) := Types.checkAll files alone pointerBits runs
   let files := results.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),

@@ -408,6 +408,11 @@ pub struct Body {
     /// In a macro's body, what each splice of a template places where a
     /// type or a field is named, by node, sorted (`macro.value.decl`).
     pub spliced: Vec<(u32, Ty)>,
+    /// In a macro's body, each requirement a `require` call states, by the
+    /// call's node, sorted: the `Some` type its result is hidden in, and
+    /// the binder whose bound the field's type must meet
+    /// (`macro.require`).
+    pub requires: Vec<(u32, Ty, u32)>,
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
@@ -656,6 +661,8 @@ struct Fcx<'c, 'r> {
     /// in a template of a declaration, the type each splice in type
     /// position places, by its node (`macro.template.splice`)
     spliced: FastMap<u32, Ty>,
+    /// each requirement a `require` call states (`macro.require`)
+    requires: Vec<(u32, Ty, u32)>,
     /// the type a compile-time value held in a local carries, by the
     /// local: a field's, the same wherever it is placed
     /// (`macro.value.identity`)
@@ -933,6 +940,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             loops: Vec::new(),
             template: None,
             spliced: FastMap::default(),
+            requires: Vec::new(),
             carried: FastMap::default(),
             diags: Vec::new(),
             literals: Vec::new(),
@@ -3234,6 +3242,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // the hidden types of `let`s' and of a result's `Some` types
         // (`gen.some.let`, `gen.some.result`)
+        self.requirements();
         let let_hidden = self.let_hidden();
         let hidden = self
             .hidden_results(&let_hidden)
@@ -3615,6 +3624,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let mut spliced: Vec<(u32, Ty)> = self.spliced.into_iter().collect();
                     spliced.sort_unstable_by_key(|(n, _)| *n);
                     spliced
+                },
+                requires: {
+                    let mut requires = self.requires;
+                    requires.sort_unstable_by_key(|(n, _, _)| *n);
+                    requires
                 },
             }),
             logical: None,
@@ -7932,12 +7946,88 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 continue;
             }
-            if let Kind::Some(list, _) = self.kind(some) {
+            // a binder a `require` call's result is hidden in is met at
+            // each use (`macro.require`)
+            let required = self.requires.iter().any(|&(_, s, _)| s == some);
+            if let Kind::Some(list, _) = self.kind(some)
+                && !required
+            {
                 self.hidden_witnesses(span, some, list, &hidden);
             }
             out.extend(binders.iter().map(|&(p, _)| p).zip(hidden));
         }
         out
+    }
+
+    /// The requirements the `require` calls of the body state
+    /// (`macro.require`): each call's type argument must be the hidden type
+    /// of a binder of a `Some` a `let` states, which is then the field's
+    /// type the macro has not named (`Any`), and the binder's bound is
+    /// checked at each use. A call whose result goes anywhere else states
+    /// no requirement and is rejected.
+    fn requirements(&mut self) {
+        let calls: Vec<(u32, Option<Ty>)> = self
+            .calls
+            .iter()
+            .filter(|(_, f, _)| self.is_require(*f))
+            .map(|(node, _, args)| (*node, args.last().copied()))
+            .collect();
+        if calls.is_empty() {
+            return;
+        }
+        let Some(any) = self.cx.reader.resolved().world.lang_item("macros.any") else {
+            return;
+        };
+        let empty = self.tys.mk_list(&[]);
+        let any = self.mk(Kind::Adt(any, empty));
+        for (node, arg) in calls {
+            let target = arg
+                .map(|t| self.final_type(t))
+                .filter(|t| matches!(self.kind(*t), Kind::Var(_)));
+            let mut found = None;
+            if let Some(t) = target {
+                for (_, some, binders) in self.let_somes.clone() {
+                    for (i, &(_, v)) in binders.iter().enumerate() {
+                        if self.final_type(v) == t {
+                            found = Some((some, i as u32));
+                        }
+                    }
+                }
+            }
+            match (target, found) {
+                (Some(t), Some((some, i))) => {
+                    self.unify(t, any);
+                    self.requires.push((node, some, i));
+                }
+                _ => {
+                    let span = self.cx.reader.node(self.file, node).span();
+                    self.report(
+                        Diagnostic::new(
+                            codes::MACRO_REQUIRE,
+                            "no type says what this `require` requires".to_string(),
+                            span,
+                            "its result goes where no `Some` type is written",
+                        )
+                        .note("`require` gives the field as a value of a type that meets a bound, and the bound is the one the type written where the result goes states")
+                        .help("bind the result with `let`, writing its type: `let g: Some<|T: Clone| -> FieldOf<S, T>> = f.require();`"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Whether `f` is `Field::require` (`macro.require`).
+    fn is_require(&self, f: FnId) -> bool {
+        let sig = &self.cx.sigs.fns[f.0 as usize];
+        if sig.name != "require" {
+            return false;
+        }
+        let reader = &self.cx.reader;
+        let world = &reader.resolved().world;
+        world.in_std(world.file(sig.file).module)
+            && proverb_resolve::lang_attr(reader.node(sig.file, sig.node), reader.text(sig.file))
+                .as_deref()
+                == Some("macros.field.require")
     }
 
     /// Make each opaque type of `f`'s own result, at its own parameters, a

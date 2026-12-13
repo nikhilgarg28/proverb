@@ -162,6 +162,19 @@ impl Macro {
         format!("{path}::template#{k}")
     }
 
+    /// The path of the function that stands for the `j`th `require` call
+    /// of the macro's code at `path`, its calls in the order written
+    /// (`macro.require`).
+    pub fn require_path(path: &str, j: usize) -> String {
+        format!("{path}::require#{j}")
+    }
+
+    /// The `require` call a function's path names, if it names one.
+    pub fn require_of(path: &str) -> Option<(&str, usize)> {
+        let (owner, j) = path.rsplit_once("::require#")?;
+        Some((owner, j.parse().ok()?))
+    }
+
     /// The path of the `b`th body of the `j`th filler of the template at
     /// `template`, its fillers counted in the order written.
     pub fn body_path(template: &str, j: usize, b: usize) -> String {

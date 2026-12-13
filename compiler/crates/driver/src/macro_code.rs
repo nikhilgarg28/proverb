@@ -23,6 +23,8 @@ pub struct MacroRun<'a> {
     program: Option<proverb_erase::Program>,
     /// the functions the compiler supplies, by path
     supplied: Vec<(String, Supplied)>,
+    /// the requirements the last run stated (`macro.require`)
+    required: Vec<(String, u32)>,
 }
 
 /// A function the compiler supplies while macro code runs
@@ -49,6 +51,7 @@ impl<'a> MacroRun<'a> {
             threads,
             program: None,
             supplied: Vec::new(),
+            required: Vec::new(),
         }
     }
 }
@@ -65,6 +68,8 @@ impl<'a> MacroRun<'a> {
 struct Templates<'a> {
     names: Vec<String>,
     supplied: &'a [(String, Supplied)],
+    /// each `require` call made, and the field it was given
+    required: Vec<(String, u32)>,
 }
 
 /// How many kinds of made values follow the functions.
@@ -124,6 +129,26 @@ impl Host for Templates<'_> {
                 },
                 (Supplied::Get, _) => return Some(Err(format!("{path} with no index"))),
             }));
+        }
+        // a `require` call gives back the field, and records it
+        // (`macro.require`)
+        if proverb_typed::Macro::require_of(name).is_some() {
+            let functions = self.names.len() as u32;
+            return Some(match args.as_slice() {
+                [Val::Struct(parts)] => match parts.as_slice() {
+                    [Val::Made(at, inner)] if inner.is_empty() => {
+                        match Made::kind(*at, functions) {
+                            Some(Made::FieldType(k)) => {
+                                self.required.push((name.to_string(), k));
+                                Ok(args[0].clone())
+                            }
+                            _ => Err(format!("{name} of a value it does not know")),
+                        }
+                    }
+                    _ => Err(format!("{name} of a value it does not know")),
+                },
+                _ => Err(format!("{name} of a value it does not know")),
+            });
         }
         let at = self.names.iter().position(|n| n == name)?;
         Some(Ok(Val::Made(at as u32, args)))
@@ -213,8 +238,10 @@ impl MacroCode for MacroRun<'_> {
         let mut host = Templates {
             names,
             supplied: &self.supplied,
+            required: Vec::new(),
         };
         let (result, _) = run_with(program, index, given, Budget::default(), &mut host);
+        self.required = host.required;
         let names = host.names;
         fn value(names: &[String], v: Val) -> Result<Value, String> {
             Ok(match v {
@@ -267,5 +294,9 @@ impl MacroCode for MacroRun<'_> {
                 .into(),
             )),
         }
+    }
+
+    fn required(&mut self) -> Vec<(String, u32)> {
+        std::mem::take(&mut self.required)
     }
 }

@@ -125,6 +125,12 @@ pub trait MacroCode {
     /// call in it of a function with no body yields
     /// [`Value::Template`] of that function's name and its arguments.
     fn run(&mut self, function: &str, args: Vec<Value>) -> Result<Value, Failed>;
+    /// The requirements the last `run` stated (`macro.require`): each
+    /// `require` call it made, by the path of the function that stands for
+    /// it, and the field of the subject it was given.
+    fn required(&mut self) -> Vec<(String, u32)> {
+        Vec::new()
+    }
 }
 
 /// Why the macros' own code is not a program to run.
@@ -561,6 +567,7 @@ pub fn run_declaring(
             None => continue,
         };
         let mut placed = Vec::new();
+        let mut required = Vec::new();
         let yielded = match &m.fixed {
             Some(t::Made::Template { template, .. }) => template.clone(),
             Some(_) => {
@@ -586,7 +593,26 @@ pub fn run_declaring(
                     .get(&u.subject)
                     .map_or(0, |a| a.fields.len() as u32);
                 args.push(Value::Subject { fields });
-                match code.run(&m.path, args) {
+                let result = code.run(&m.path, args);
+                // the requirements the run stated: each `require` call by
+                // the function whose body makes it (`macro.require`)
+                for (function, field) in code.required() {
+                    let Some((owner, call)) = t::Macro::require_of(&function) else {
+                        continue;
+                    };
+                    let Some(owner) = (0..checked.sigs.fns.len() as u32)
+                        .map(proverb_types::FnId)
+                        .find(|&f| typed_out::fn_path(resolved, &checked.sigs, f) == owner)
+                    else {
+                        continue;
+                    };
+                    required.push(proverb_types::Required {
+                        owner,
+                        call: call as u32,
+                        field,
+                    });
+                }
+                match result {
                     Ok(Value::Template(name, parts)) => {
                         let identity = parts
                             .iter()
@@ -655,6 +681,7 @@ pub fn run_declaring(
             use_index: i as u32,
             template,
             parts: placed,
+            requires: std::mem::take(&mut required),
         });
     }
     if !stopped.is_empty() {
