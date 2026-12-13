@@ -110,13 +110,12 @@ std/lifetime/lifetime.prvb:
   568:10 asset: Asset<State>
   568:17 deed: Deed<State>
   569:9 key: Lifetime
-  570:9 projection: @(..)
-  572:9 live: Deed<State>
-  576:19 key: Lifetime
-  576:34 live: Deed<State>
-  586:25 key: Lifetime
-  586:40 live: Deed<State>
-  589:9 ended: Deed<State>
+  571:9 live: Deed<State>
+  575:19 key: Lifetime
+  575:34 live: Deed<State>
+  585:25 key: Lifetime
+  585:40 live: Deed<State>
+  588:9 ended: Deed<State>
 std/logical/mod.prvb:
   23:18 b: Nat
   23:26 e: Nat

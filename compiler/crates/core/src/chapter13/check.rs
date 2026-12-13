@@ -2718,6 +2718,32 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// `Depended`: `p` is, or is a part of, a field that another field of
+    /// its struct mentions, such as the fields a proof field relates. Any
+    /// write to it the result's mode permits could break that field, and no
+    /// signature form restores it yet (`fn.accessor.restore`).
+    fn depended(&mut self, s: &State, p: &Place) -> Chk<bool> {
+        match p {
+            Place::Loc { .. } | Place::Stat { .. } => Ok(false),
+            Place::Field { p: q, f } => {
+                let (_, t, _) = self.place(s, q)?;
+                let mentioned = self.k.fields_of(self.st, &t).is_some_and(|fs| {
+                    fs.iter()
+                        .any(|(g, u)| g != f && u.mentions(self.st, f))
+                });
+                if mentioned {
+                    Ok(true)
+                } else {
+                    self.depended(s, q)
+                }
+            }
+            Place::Elem { p: q, .. }
+            | Place::Range { p: q, .. }
+            | Place::Payload { p: q, .. }
+            | Place::AnyPayload { p: q } => self.depended(s, q),
+        }
+    }
+
     /// `Yields`.
     #[allow(clippy::type_complexity)]
     fn yields(
@@ -2746,6 +2772,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "a yielded place has another type"
                     );
                     hs.extend(self.rooted(sig, s, s.holds.len() + 1, &rp, *ex)?);
+                    if *ex {
+                        need!(
+                            !self.depended(s, p)?,
+                            Rule::CheckAccessorDef,
+                            "an exclusive yielded place is a field another field of its parent depends on"
+                        );
+                    }
                     need!(
                         s.opened.iter().all(|a| !t.mentions(self.st, &a.0)),
                         Rule::AnyExit,
