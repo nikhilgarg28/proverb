@@ -489,6 +489,21 @@ def genericImplCases : List TraitCase :=
     dictCase "a generic implementation's witness that mentions a variable not in its scope"
       (v "U::Flag") star "core.check.trait" ]
 
+/-- A binder's snapshot type that names a binder outside it
+(`core.ty.shape`): `(fun (T : Type) (a : (T,)) => a.0) Nat (5,)` is `5`,
+the field's type read where the binder of `a` stands. -/
+def shapeLiftCases : List TraitCase :=
+  let one (A : KTm) : Shape := positional "()" [.scalar A]
+  let first : KTm := .lam (.sort 1) (.lam (.shapeTy (one (.bound 0))) (.field (.bound 0) "0"))
+  let at5 : KTm := apps first [c "Nat", .record (one (c "Nat")) (.cons (.nat 5) .nil)]
+  let case_ (name : String) (claim : KTm) (expect : String) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig)], bodies := [("pair_get", pairGetBody)]
+      sig := { ret := .owned .bool, gives := [("h", .ty (eq (c "Nat") at5 claim))] }
+      body := .ret (.const (.bool true)) [.term (apps (c "Eq.refl" [1]) [c "Nat", claim])], expect }
+  [ case_ "a binder's snapshot type naming an outer binder, read under the binder" (.nat 5) "ok",
+    case_ "a binder's snapshot type naming an outer binder gives that field, not another" (.nat 6)
+      "core.check.join" ]
+
 /-- `struct Owned<; a: Nat> { b: bool }`: an index outside type identity. -/
 def ownedDecl : StructDecl :=
   { name := "Owned", indices := ["a"], fields := [("b", .bool)], plain := true }
@@ -872,7 +887,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
+    expect := "fn.erase" }] ++ genericImplCases ++ shapeLiftCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

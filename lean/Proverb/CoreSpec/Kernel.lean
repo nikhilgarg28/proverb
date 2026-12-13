@@ -266,6 +266,36 @@ def Fields.loose (d : Nat) : Fields → Bool
 end
 
 mutual
+/-- The term moved under `n` more binders: each bound variable that points
+outside it, from `d` binders in, `n` further out. -/
+def KTm.lift (n d : Nat) : KTm → KTm
+  | .bound i => if i ≥ d then .bound (i + n) else .bound i
+  | .app f a => .app (f.lift n d) (a.lift n d)
+  | .lam A b => .lam (A.lift n d) (b.lift n (d + 1))
+  | .pi A b => .pi (A.lift n d) (b.lift n (d + 1))
+  | .letE A v b => .letE (A.lift n d) (v.lift n d) (b.lift n (d + 1))
+  | .field t f => .field (t.lift n d) f
+  | .isBool t b => .isBool (t.lift n d) b
+  | .setField t f v => .setField (t.lift n d) f (v.lift n d)
+  | .record s vs => .record (s.lift n d) (vs.lift n d)
+  | .variant s v vs => .variant (s.lift n d) v (vs.lift n d)
+  | .shapeTy s => .shapeTy (s.lift n d)
+  | .cases s t R arms => .cases (s.lift n d) (t.lift n d) (R.lift n d) (arms.lift n d)
+  | .model t R => .model (t.lift n d) (R.lift n d)
+  | t => t
+def KTms.lift (n d : Nat) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.lift n d) (rest.lift n d)
+def Shape.lift (n d : Nat) : Shape → Shape
+  | .scalar A => .scalar (A.lift n d)
+  | .record m fs => .record m (fs.lift n d)
+  | .enum m fs => .enum m (fs.lift n d)
+def Fields.lift (n d : Nat) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.lift n d) (rest.lift n d)
+end
+
+mutual
 /-- The term with every largest part that mentions no variable satisfying
 `p` (and is closed under its binders) replaced by a hole `_i`, the parts
 collected in order (`core.any.kernel`'s abstraction, for terms). The
@@ -1689,9 +1719,11 @@ def KTm.shape? : KTm → Option Shape
 context, or for a variable the term binds, from the binder's domain
 (`bound`, innermost last). -/
 partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := []) : KTm → Except String Shape
+  -- the binder's shape, which may name binders outside it, moved to
+  -- where the variable stands
   | .bound i =>
     match bound.reverse[i]? with
-    | some (some s) => pure s
+    | some (some s) => pure (s.lift (i + 1) 0)
     | _ => throw "a bound variable that is not a described runtime value"
   | .var x =>
     match L.lookup x with

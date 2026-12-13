@@ -790,6 +790,72 @@ impl Types<'_> {
             let Some(arm) = chosen else {
                 return unsupported(e.node, "a `match` in logic that misses a case");
             };
+            // An arm whose fields have patterns of their own: the arms
+            // that cover the constructor, matched on those fields in turn
+            // (`logic.match`).
+            let nested = match &arm.pat.kind {
+                t::PatKind::Variant { fields: ps, .. } => ps.iter().any(tests_a_shape),
+                t::PatKind::Struct { fields: ps, .. } => ps.iter().any(|(_, p)| tests_a_shape(p)),
+                _ => false,
+            };
+            if nested {
+                if proves || general.is_some() || refined.is_some() {
+                    return unsupported(arm.pat.node, "a nested pattern in a proof by `match`");
+                }
+                let mut rows = vec![];
+                let outer = s.binders.len();
+                for a in arms {
+                    let cols: Vec<Option<&t::Pat>> = match &a.pat.kind {
+                        t::PatKind::Variant {
+                            variant,
+                            fields: ps,
+                        } if variant == ctor => ps.iter().map(Some).collect(),
+                        t::PatKind::Variant { .. } => continue,
+                        t::PatKind::Struct { fields: ps, .. } => fields
+                            .iter()
+                            .map(|(f, _)| ps.iter().find(|(g, _)| g == f).map(|(_, q)| q))
+                            .collect(),
+                        t::PatKind::Wild => vec![None; fields.len()],
+                        _ => {
+                            return unsupported(
+                                a.pat.node,
+                                "a binding of the whole value beside nested patterns in logic",
+                            );
+                        }
+                    };
+                    if a.name.is_some() || cols.len() != fields.len() {
+                        return unsupported(a.pat.node, "this pattern in logic");
+                    }
+                    rows.push(Row {
+                        cols: cols
+                            .into_iter()
+                            .enumerate()
+                            .map(|(j, q)| (outer + j, q))
+                            .collect(),
+                        arm: a,
+                    });
+                }
+                let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+                s.binders
+                    .extend(std::iter::repeat_n(None, fields.len() + recursive));
+                let body = self.match_rows(e.node, rows, &result, outer, s);
+                s.binders.truncate(outer);
+                let mut minor = body?;
+                for _ in 0..recursive {
+                    minor = c::TmTree::Lam {
+                        domain: Box::new(result.clone()),
+                        body: Box::new(minor),
+                    };
+                }
+                for (_, ty) in fields.iter().rev() {
+                    minor = c::TmTree::Lam {
+                        domain: Box::new(ty.subst(&inst)),
+                        body: Box::new(minor),
+                    };
+                }
+                minors.push(minor);
+                continue;
+            }
             // The binder of each field, outermost first.
             let binders: Vec<Option<t::LocalId>> = match &arm.pat.kind {
                 t::PatKind::Variant { fields: ps, .. } => {
@@ -1257,6 +1323,123 @@ impl Types<'_> {
                 self.fields_prop(base + 1, more, prop, s, rest)
             }),
         }
+    }
+
+    /// The arms `rows` that remain, each with a pattern per column (a
+    /// binder position; `None` is `_`), as a value of type `result`,
+    /// whose free binders are those below `base`: the first arm whose
+    /// columns are all bindings or `_` gives it, else the first column
+    /// that arm tests is matched by its type's recursor, each case with
+    /// the arms that cover it and that column's fields as new columns.
+    fn match_rows(
+        &self,
+        node: t::NodeId,
+        rows: Vec<Row<'_>>,
+        result: &c::TmTree,
+        base: usize,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let Some(first) = rows.first() else {
+            return unsupported(node, "a `match` in logic that misses a case");
+        };
+        let depth = s.binders.len();
+        let shifted = |extra: usize| super::holes::shift(result, (extra - base) as u32);
+        let Some(&(pos, Some(p))) = first
+            .cols
+            .iter()
+            .find(|(_, q)| q.is_some_and(tests_a_shape))
+        else {
+            // every column a binding or `_`: the arm's body, each binding
+            // naming its column
+            let saved = s.binders.clone();
+            for (pos, q) in &first.cols {
+                match q.map(|q| &q.kind) {
+                    None | Some(t::PatKind::Wild) => {}
+                    Some(t::PatKind::Bind {
+                        local, sub: None, ..
+                    }) => s.binders[*pos] = Some(*local),
+                    Some(_) => return unsupported(node, "this pattern in logic"),
+                }
+            }
+            s.goal = None;
+            let body = self.term(&first.arm.body, s);
+            s.binders = saved;
+            return body;
+        };
+        let (path, adt, args) = self.adt_at(p.node, p.ty)?;
+        let inst: Vec<(String, c::TmTree)> = adt.params.iter().cloned().zip(args.clone()).collect();
+        let whole_decl = t_::apps(
+            t_::c(path, &[]),
+            adt.params.iter().map(|q| c::TmTree::Var { x: q.clone() }),
+        );
+        let whole = t_::apps(t_::c(path, &[]), args.clone());
+        let motive = c::TmTree::Lam {
+            domain: Box::new(whole),
+            body: Box::new(shifted(depth + 1)),
+        };
+        let mut minors = vec![];
+        for (ctor, fields) in &adt.ctors {
+            let nf = fields.len();
+            let mut cases = vec![];
+            for row in &rows {
+                let Some(at) = row.cols.iter().position(|(q, _)| *q == pos) else {
+                    return unsupported(node, "this pattern in logic");
+                };
+                let q = row.cols[at].1;
+                let parts: Vec<Option<&t::Pat>> = match q.map(|q| &q.kind) {
+                    None | Some(t::PatKind::Wild) | Some(t::PatKind::Bind { sub: None, .. }) => {
+                        vec![None; nf]
+                    }
+                    Some(t::PatKind::Variant {
+                        variant,
+                        fields: ps,
+                    }) if variant == ctor => ps.iter().map(Some).collect(),
+                    Some(t::PatKind::Variant { .. }) => continue,
+                    Some(t::PatKind::Struct { fields: ps, .. }) => fields
+                        .iter()
+                        .map(|(f, _)| ps.iter().find(|(g, _)| g == f).map(|(_, q)| q))
+                        .collect(),
+                    Some(_) => return unsupported(node, "this pattern in logic"),
+                };
+                if parts.len() != nf {
+                    return unsupported(node, "this pattern in logic");
+                }
+                // a binding of the column keeps naming it
+                let mut cols = row.cols.clone();
+                if q.is_some_and(tests_a_shape) {
+                    cols.remove(at);
+                }
+                cols.extend(parts.into_iter().enumerate().map(|(j, q)| (depth + j, q)));
+                cases.push(Row { cols, arm: row.arm });
+            }
+            let recursive = fields.iter().filter(|(_, ty)| *ty == whole_decl).count();
+            s.binders.extend(std::iter::repeat_n(None, nf + recursive));
+            let body = self.match_rows(node, cases, result, base, s);
+            s.binders.truncate(depth);
+            let mut minor = body?;
+            for r in (0..recursive).rev() {
+                minor = c::TmTree::Lam {
+                    domain: Box::new(shifted(depth + nf + r)),
+                    body: Box::new(minor),
+                };
+            }
+            for (_, ty) in fields.iter().rev() {
+                minor = c::TmTree::Lam {
+                    domain: Box::new(ty.subst(&inst)),
+                    body: Box::new(minor),
+                };
+            }
+            minors.push(minor);
+        }
+        Ok(t_::apps(
+            t_::c(&format!("{path}.rec"), &[1]),
+            args.into_iter()
+                .chain([motive])
+                .chain(minors)
+                .chain([c::TmTree::Bound {
+                    i: (depth - 1 - pos) as u32,
+                }]),
+        ))
     }
 
     /// The binder a field's pattern gives: a binding, or none for `_`.
@@ -2239,7 +2422,21 @@ impl Types<'_> {
                 let c::TmTree::ShapeTy { s: shape } = self.logical_type(e.node, e.ty)? else {
                     return unsupported(e.node, "this logical form");
                 };
-                let values = es.iter().map(|v| self.term(v, s)).collect::<R<Vec<_>>>()?;
+                // a component that reads a run-time place is that place's
+                // model, as the tuple's type is its components' models
+                let values = es
+                    .iter()
+                    .map(|v| match &v.kind {
+                        K::Use { .. }
+                            if !self.logical_value(v.ty)
+                                && !matches!(self.d.ty(v.ty), t::Ty::Param(_))
+                                && !self.rooted_in_binder(v, s) =>
+                        {
+                            self.model(v, s)
+                        }
+                        _ => self.term(v, s),
+                    })
+                    .collect::<R<Vec<_>>>()?;
                 Ok(c::TmTree::Record { s: shape, values })
             }
             K::Variant { variant, fields } => {
@@ -2263,6 +2460,15 @@ impl Types<'_> {
                     f: field.clone(),
                 })
             }
+            // a component of a tuple in logic: that field of its model,
+            // the positional record of its components' models
+            // (`Kernel::model_of_ty`)
+            K::Field { base, field } if matches!(self.d.ty(base.ty), t::Ty::Tuple(ts) if !ts.is_empty()) => {
+                Ok(c::TmTree::Field {
+                    t: Box::new(self.term(base, s)?),
+                    f: field.clone(),
+                })
+            }
             K::Field { base, field }
                 if matches!(self.sort(base.node, base.ty), Ok(Sort::Other(_))) =>
             {
@@ -2271,25 +2477,18 @@ impl Types<'_> {
             // A value of a type parameter is read as its model; a logic
             // fn's own parameter is its binder.
             K::Use { place, .. } if matches!(self.d.ty(e.ty), t::Ty::Param(_)) => {
-                match &place.kind {
-                    K::Local(x) if s.binders.contains(&Some(*x)) || s.logical.contains(x) => {
-                        self.term(place, s)
-                    }
-                    _ => {
-                        let at = self.snapshot(place, s)?;
-                        self.model_of(e.node, e.ty, at)
-                    }
+                if logical_place(place, s) {
+                    self.term(place, s)
+                } else {
+                    let at = self.snapshot(place, s)?;
+                    self.model_of(e.node, e.ty, at)
                 }
             }
             // A read of a model is that model: logic moves nothing.
             K::Use { place, .. } if matches!(place.kind, K::Model(_)) => self.term(place, s),
-            // A read of a logical local is the local.
-            K::Use { place, .. }
-                if matches!(&place.kind, K::Local(x)
-                    if s.binders.contains(&Some(*x)) || s.logical.contains(x)) =>
-            {
-                self.term(place, s)
-            }
+            // A read of a logical local is the local; of a component of
+            // one, that component.
+            K::Use { place, .. } if logical_place(place, s) => self.term(place, s),
             // A read of a run-time place of a logical type (a `Nat`
             // parameter) is its content, which is its own snapshot and
             // model (`types.logical.snapshot`): logic moves nothing.
@@ -2527,6 +2726,14 @@ impl Types<'_> {
         if let t::ExprKind::Field { base, field } = &place.kind
             && self.rooted_in_binder(base, s)
         {
+            // a tuple's model is the positional record of its components'
+            // models (`Kernel::model_of_ty`)
+            if matches!(self.d.ty(base.ty), t::Ty::Tuple(ts) if !ts.is_empty()) {
+                return Ok(c::TmTree::Field {
+                    t: Box::new(self.model(base, s)?),
+                    f: field.clone(),
+                });
+            }
             let (path, adt, args) = self.adt_at(base.node, base.ty)?;
             let [(_, fields)] = &adt.ctors[..] else {
                 return unsupported(e.node, "a field of a logical enum");
@@ -4696,5 +4903,31 @@ pub(super) fn len_tm(len: &t::LenKey) -> c::TmTree {
     match len {
         t::LenKey::Lit(n) => t_::nat(u128::from(*n)),
         t::LenKey::Param(x) => c::TmTree::Var { x: x.clone() },
+    }
+}
+
+/// An arm of a `match` in logic with a pattern per column, a binder
+/// position (`match_rows`).
+#[derive(Clone)]
+struct Row<'a> {
+    cols: Vec<(usize, Option<&'a t::Pat>)>,
+    arm: &'a t::Arm,
+}
+
+/// A pattern that tests its value's shape, beyond binding it or `_`.
+fn tests_a_shape(p: &t::Pat) -> bool {
+    !matches!(
+        p.kind,
+        t::PatKind::Wild | t::PatKind::Bind { sub: None, .. }
+    )
+}
+
+/// A logical local, or a tuple component of one (`a.0` of a logic fn's
+/// parameter `a: (Nat, Nat)`).
+fn logical_place(e: &t::Expr, s: &Scope) -> bool {
+    match &e.kind {
+        t::ExprKind::Local(x) => s.binders.contains(&Some(*x)) || s.logical.contains(x),
+        t::ExprKind::Field { base, .. } => logical_place(base, s),
+        _ => false,
     }
 }
