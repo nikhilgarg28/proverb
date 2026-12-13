@@ -977,6 +977,7 @@ fn reports(
         .chain(founded::requirements(reader, sigs))
         .chain(defaults::check(reader, sigs))
         .chain(foreign::types(reader, foreign))
+        .chain(foreign::trusted_roots(reader, sigs))
         .filter(|(file, _)| !sigs.done(*file))
         .collect()
 }
