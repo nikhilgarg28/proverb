@@ -1,5 +1,7 @@
 # Runtime comparison
 
+See [release measurements on main](RELEASE.md) for the CPU and initialization comparisons.
+
 Reproducible single-threaded integer benchmarks. See [the expanded suite and backend experiments](OPTIMIZATIONS.md),
 [the Chapter 13 comparison](CHAPTER13.md) for the initial three workloads, [the integer operations
 comparison](INTEGER-OPERATIONS.md) for PR #67 and [the original comparison](REPORT.md)

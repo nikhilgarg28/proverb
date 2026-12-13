@@ -2,6 +2,7 @@
 mod abi;
 mod llvm;
 mod lower;
+mod overwrite;
 use proverb_codegen::{Options, Prepared, Result, native_layout::layouts};
 use proverb_erase::*;
 use std::fmt::Write as _;
@@ -261,7 +262,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         .map(|(i, t)| (t, TypeId(i)))
         .collect::<HashMap<_, _>>();
     let results = map_items(p.functions.len(), prepared.options().threads, |id| {
-        lower::function(prepared, &layouts, &type_ids, id)
+        lower::function(prepared, &layouts, &type_ids, id, native.optimize)
     });
     for result in results {
         ir.push_str(&result?);

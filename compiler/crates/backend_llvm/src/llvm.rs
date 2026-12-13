@@ -264,14 +264,19 @@ mod tests {
     #[test]
     fn llvm_rejects_malformed_ir_without_aborting_the_compiler() {
         for optimize in [false, true] {
-            let error = super::compile("define i32 @bad() { ret void }", optimize, false)
-                .err()
-                .unwrap();
+            let error = super::compile(
+                "define i32 @bad() { ret void }",
+                optimize,
+                false,
+                crate::TargetCpu::default(),
+            )
+            .err()
+            .unwrap();
             assert!(
                 error.starts_with("compiler bug: LLVM parse failed:"),
                 "{error}"
             );
-            let error = super::compile("define i32 @bad(i1 %c) { entry: br i1 %c, label %a, label %b a: %x = add i32 1, 2 br label %b b: ret i32 %x }", optimize, false).err().unwrap();
+            let error = super::compile("define i32 @bad(i1 %c) { entry: br i1 %c, label %a, label %b a: %x = add i32 1, 2 br label %b b: ret i32 %x }", optimize, false, crate::TargetCpu::default()).err().unwrap();
             assert!(
                 error.starts_with("compiler bug: LLVM verification failed:"),
                 "{error}"
@@ -280,6 +285,7 @@ mod tests {
                 "target triple = \"x86_64-unknown-linux-gnu\"\ndefine i32 @good() { ret i32 42 }",
                 optimize,
                 true,
+                crate::TargetCpu::default(),
             )
             .unwrap();
             assert!(good.object.starts_with(b"\x7fELF"));

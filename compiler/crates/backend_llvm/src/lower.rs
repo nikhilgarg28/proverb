@@ -18,6 +18,7 @@ struct Lower<'a> {
     type_ids: &'a HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     f: &'a Function,
+    overwrite: crate::overwrite::Plan,
     abi: Abi,
     allocas: String,
     body: String,
@@ -794,6 +795,11 @@ impl Lower<'_> {
                 }
             }
             Stmt::Assign(p, v) => {
+                let v = match self.overwrite.edits.get(&id.0) {
+                    Some(None) => return true,
+                    Some(Some(o)) => Value::Use(o.clone()),
+                    None => v,
+                };
                 let (_, t) = self.place(&p);
                 let v = self.value(&v, t);
                 let (ptr, _) = self.place(&p);
@@ -1016,17 +1022,23 @@ pub(crate) fn function(
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
     id: usize,
+    optimize: bool,
 ) -> Result<String> {
     let p = prepared.program();
     let f = &p.functions[id];
     if f.body.is_none() && !prepared.called().contains(&id) {
         return Ok(String::new());
     }
-    let make = |foreign| Lower {
+    let make = |foreign: bool| Lower {
         p,
         type_ids,
         layouts,
         f,
+        overwrite: if optimize && !foreign {
+            crate::overwrite::plan(p, f)
+        } else {
+            Default::default()
+        },
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),
