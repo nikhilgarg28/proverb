@@ -1,5 +1,5 @@
 //~ question: Does a shared reference read give the model of the lent value?
-//~ spec: life.shared-model, life.alive-explicit, life.rules
+//~ spec: life.shared-model, life.alive-explicit, life.rules, core.ctx.own.cell
 //~ rfc: 0010
 
 fn example() -> u32 {
