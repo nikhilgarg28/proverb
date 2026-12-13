@@ -685,11 +685,14 @@ impl<'a> Emit<'a> {
         let call = self.term(c);
         self.logic = was;
         let call = call?;
-        if !matches!(call.kind, t::ExprKind::Call { .. }) {
+        let t::ExprKind::Call { callee, .. } = &call.kind else {
             return unsupported(
                 c,
                 "`unfold!` of something other than a call of a logic function",
             );
+        };
+        if !self.opened_bodies.contains(&callee.item) {
+            self.opened_bodies.push(callee.item);
         }
         Ok(t::Expr {
             node: t::NodeId(n.index()),
