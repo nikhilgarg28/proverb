@@ -1,10 +1,11 @@
 //! Narrow LLVM 19 C API boundary. Each invocation owns its context, module and
 //! target machine; only immutable function pointers and target registration are
 //! shared. No LLVM objects escape this module.
+use super::TargetCpu;
 use libloading::Library;
 use proverb_codegen::Result;
 use std::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, CString, c_char, c_void},
     sync::OnceLock,
     time::Instant,
 };
@@ -41,6 +42,12 @@ api! {
     LLVMDisposeMessage(*mut c_char) -> ();
     LLVMVerifyModule(Ptr, i32, *mut *mut c_char) -> i32;
     LLVMGetTargetFromTriple(*const c_char, *mut Ptr, *mut *mut c_char) -> i32;
+    LLVMGetHostCPUName() -> *mut c_char;
+    LLVMGetHostCPUFeatures() -> *mut c_char;
+    LLVMGetFirstFunction(Ptr) -> Ptr;
+    LLVMGetNextFunction(Ptr) -> Ptr;
+    LLVMIsDeclaration(Ptr) -> i32;
+    LLVMAddTargetDependentFunctionAttr(Ptr, *const c_char, *const c_char) -> ();
     LLVMCreateTargetMachine(Ptr, *const c_char, *const c_char, *const c_char, i32, i32, i32) -> Ptr;
     LLVMDisposeTargetMachine(Ptr) -> ();
     LLVMCreateTargetDataLayout(Ptr) -> Ptr;
@@ -92,7 +99,7 @@ pub(crate) struct Compiled {
     pub optimize_ms: f64,
     pub object_ms: f64,
 }
-pub(crate) fn compile(ir: &str, optimize: bool, retain: bool) -> Result<Compiled> {
+pub(crate) fn compile(ir: &str, optimize: bool, retain: bool, cpu: TargetCpu) -> Result<Compiled> {
     let started = Instant::now();
     let a = api()?;
     // SAFETY: buffers/strings remain alive for calls; LLVM consumes the parse
@@ -128,11 +135,49 @@ pub(crate) fn compile(ir: &str, optimize: bool, retain: bool) -> Result<Compiled
             if (a.LLVMGetTargetFromTriple)(triple.as_ptr(), &mut target, &mut error) != 0 {
                 return Err(message(a, error));
             }
+            let (name, features) = match cpu {
+                TargetCpu::X86_64 => (c"x86-64".to_owned(), CString::default()),
+                TargetCpu::V2 => (c"x86-64-v2".to_owned(), CString::default()),
+                TargetCpu::V3 => (c"x86-64-v3".to_owned(), CString::default()),
+                TargetCpu::V4 => (c"x86-64-v4".to_owned(), CString::default()),
+                TargetCpu::Native => {
+                    let name = message(a, (a.LLVMGetHostCPUName)());
+                    let features = message(a, (a.LLVMGetHostCPUFeatures)());
+                    if name.is_empty() || features.is_empty() {
+                        return Err("LLVM could not determine the host CPU and features".into());
+                    }
+                    (
+                        CString::new(name).map_err(|e| e.to_string())?,
+                        CString::new(features).map_err(|e| e.to_string())?,
+                    )
+                }
+            };
+            // Keep the same subtarget when the emitted IR is compiled separately.
+            if cpu != TargetCpu::X86_64 {
+                let mut f = (a.LLVMGetFirstFunction)(module);
+                while !f.is_null() {
+                    if (a.LLVMIsDeclaration)(f) == 0 {
+                        (a.LLVMAddTargetDependentFunctionAttr)(
+                            f,
+                            c"target-cpu".as_ptr(),
+                            name.as_ptr(),
+                        );
+                        if !features.as_bytes().is_empty() {
+                            (a.LLVMAddTargetDependentFunctionAttr)(
+                                f,
+                                c"target-features".as_ptr(),
+                                features.as_ptr(),
+                            );
+                        }
+                    }
+                    f = (a.LLVMGetNextFunction)(f);
+                }
+            }
             machine = (a.LLVMCreateTargetMachine)(
                 target,
                 triple.as_ptr(),
-                c"x86-64".as_ptr(),
-                c"".as_ptr(),
+                name.as_ptr(),
+                features.as_ptr(),
                 if optimize { 3 } else { 0 },
                 PIC,
                 DEFAULT_CODE_MODEL,

@@ -244,3 +244,7 @@ logical definitions and other non-function declarations as a shared environment.
 `abort!()` is available in source builds. It has type `!` and lowers to process
 termination in each backend. The compiler also supports `cfg!(...)` in selected
 manifest source and the existing logical `unfold!(...)` form.
+
+For LLVM builds and runs, `--target-cpu` accepts `x86-64` (portable default),
+`x86-64-v2`, `x86-64-v3`, `x86-64-v4` and `native`. Use `native` only for
+compatible hosts. For example, `proverb build --profile release --target-cpu native`.

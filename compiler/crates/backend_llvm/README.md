@@ -19,9 +19,13 @@ binding. Publication eligibility remains shared backend policy.
 
 Development uses LLVM's `default<O0>` pass pipeline and no machine optimization;
 release uses `default<O3>` and aggressive machine optimization. There is no
-fast math, LTO, host-specific CPU tuning, source debug information, unwind
+fast math, LTO, source debug information, unwind
 information, incremental cache or cross compilation. The x86-64 baseline CPU
 makes output independent of the build machine's optional instructions.
+Use `--target-cpu x86-64-v2`, `x86-64-v3`, or `x86-64-v4` for a fixed
+deployment level. `--target-cpu native` asks LLVM for the build host's CPU
+and feature overrides. Those binaries can require instructions unavailable
+on other machines. Both the target machine and retained IR use the selection.
 Objects retain frame pointers. Core target assumptions must match the host.
 
 Signed/unsigned overflow intrinsics preserve checked addition, subtraction

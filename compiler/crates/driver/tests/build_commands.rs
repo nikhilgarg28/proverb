@@ -4357,3 +4357,53 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     let out = w.run(&["check", "--std", "missing", "main.prvb"]);
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_target_cpu_is_opt_in_and_preserved_in_ir() {
+    let w = Workspace::new();
+    w.write("cpu.prvb", "pub extern fn probe(x: u32) -> u32 { x }");
+    let emit = |cpu: &str| {
+        success(w.run(&[
+            "build",
+            "cpu.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--emit=llvm-ir",
+            "-o",
+            "out.ll",
+            "--target-cpu",
+            cpu,
+        ]));
+        fs::read_to_string(w.0.join("out.ll")).unwrap()
+    };
+    for level in ["x86-64-v2", "x86-64-v3", "x86-64-v4"] {
+        assert!(emit(level).contains(&format!(r#""target-cpu"="{level}""#)));
+    }
+    assert!(emit("native").contains("\"target-features\"="));
+    let baseline = emit("x86-64");
+    success(w.run(&[
+        "build",
+        "cpu.prvb",
+        "--chapter13",
+        "--profile",
+        "release",
+        "--emit=llvm-ir",
+        "-o",
+        "out.ll",
+    ]));
+    assert_eq!(baseline, fs::read_to_string(w.0.join("out.ll")).unwrap());
+    for (backend, cpu) in [("cranelift", "native"), ("c", "native"), ("llvm", "bogus")] {
+        let out = w.run(&[
+            "build",
+            "cpu.prvb",
+            "--backend",
+            backend,
+            "--target-cpu",
+            cpu,
+        ]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains("target"), "{}", text(&out));
+    }
+}

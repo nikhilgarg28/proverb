@@ -1244,6 +1244,21 @@ impl Lower<'_, '_> {
                     }
                 }
             }
+            // Literal zero cannot alias the destination or run code. Emit the
+            // fill there, avoiding a second array on the stack and a copy.
+            Stmt::Assign(
+                p,
+                proverb_erase::Value::ArrayRepeat(
+                    Operand::U32(0)
+                    | Operand::Integer {
+                        value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+                        ..
+                    },
+                ),
+            ) => {
+                let (ptr, ty) = self.place(p);
+                self.zero(ptr, self.shared.layouts[ty.0].size);
+            }
             Stmt::Assign(p, v) => {
                 let value = self.value(v, self.place_type(p))?;
                 let (ptr, _) = self.place(p);

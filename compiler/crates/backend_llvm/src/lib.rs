@@ -15,6 +15,34 @@ pub struct NativeOptions {
     pub optimize: bool,
     pub retain_ir: bool,
 }
+/// Portable by default. Native includes feature overrides reported by LLVM,
+/// including facilities disabled by a hypervisor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TargetCpu {
+    #[default]
+    X86_64,
+    V2,
+    V3,
+    V4,
+    Native,
+}
+
+impl std::str::FromStr for TargetCpu {
+    type Err = String;
+    fn from_str(cpu: &str) -> Result<Self> {
+        match cpu {
+            "x86-64" => Ok(Self::X86_64),
+            "x86-64-v2" => Ok(Self::V2),
+            "x86-64-v3" => Ok(Self::V3),
+            "x86-64-v4" => Ok(Self::V4),
+            "native" => Ok(Self::Native),
+            _ => Err(format!(
+                "unknown target CPU {cpu:?}. Use x86-64, x86-64-v2, x86-64-v3, x86-64-v4 or native"
+            )),
+        }
+    }
+}
+
 pub struct Output {
     pub object: Vec<u8>,
     /// Verified, optimized LLVM IR (O0 in the development profile).
@@ -29,21 +57,27 @@ pub fn emit(p: &Program, options: &Options, native: &NativeOptions) -> Result<Ou
     emit_prepared(&Prepared::new(p, options)?, native)
 }
 pub fn emit_prepared(prepared: &Prepared<'_>, native: &NativeOptions) -> Result<Output> {
-    emit_impl(prepared, native, None)
+    emit_for_cpu(prepared, native, None, TargetCpu::default())
 }
 pub fn emit_executable_prepared(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
     entry: proverb_codegen::Entry<'_>,
 ) -> Result<Output> {
-    entry.check_program(prepared.program())?;
-    emit_impl(prepared, native, Some(entry.function()))
+    emit_for_cpu(prepared, native, Some(entry), TargetCpu::default())
 }
-fn emit_impl(
+pub fn emit_for_cpu(
     prepared: &Prepared<'_>,
     native: &NativeOptions,
-    entry: Option<usize>,
+    entry: Option<proverb_codegen::Entry<'_>>,
+    cpu: TargetCpu,
 ) -> Result<Output> {
+    let entry = if let Some(e) = entry {
+        e.check_program(prepared.program())?;
+        Some(e.function())
+    } else {
+        None
+    };
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the LLVM backend currently supports Linux x86-64 hosts only; use the C backend on this host".into());
     }
@@ -243,7 +277,7 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
         }
     }
     let lower_ms = start.elapsed().as_secs_f64() * 1000.0;
-    let out = llvm::compile(&ir, native.optimize, native.retain_ir)?;
+    let out = llvm::compile(&ir, native.optimize, native.retain_ir, cpu)?;
     Ok(Output {
         object: out.object,
         ir: out.ir,
