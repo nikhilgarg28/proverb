@@ -1,0 +1,30 @@
+//~ exit 2
+// A nested pattern in a logic `match` and in a run-time one, with a
+// contract stated by one (`logic.match`).
+enum Dir { Left, Right }
+logic fn code(r: Option<Dir>) -> Nat {
+    match r {
+        Some(Dir::Left) => 1,
+        Some(Dir::Right) => 2,
+        None => 3,
+    }
+}
+logic fn code2(r: Option<Option<Dir>>) -> Nat {
+    match r {
+        Some(Some(Dir::Right)) => 5,
+        Some(_x) => 6,
+        _ => 7,
+    }
+}
+fn pick(r: Option<Dir>) -> (n: u32) gives(@(match r { Some(Dir::Left) => n == 1, Some(Dir::Right) => n == 2, None => n == 3 })) {
+    match r {
+        Some(Dir::Left) => 1,
+        Some(Dir::Right) => 2,
+        None => 3,
+    }
+}
+fn main() -> u32 {
+    let h: @(code(Some(Dir::Right)) === 2) = prove!(code(Some(Dir::Right)) === unfold!(code(Some(Dir::Right))));
+    let k: @(code2(Some(None)) === 6) = prove!(code2(Some(None)) === unfold!(code2(Some(None))));
+    pick(Some(Dir::Right))
+}

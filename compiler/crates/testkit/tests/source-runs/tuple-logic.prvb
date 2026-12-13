@@ -1,0 +1,25 @@
+//~ exit 4
+// Tuples in logic: a component of a tuple, its model the positional
+// record of its components' models; a generic implementation over tuples
+// of its parameters; a tuple of run-time values read as their models.
+trait Below {
+    logic fn below(a: Self, b: Self) -> Prop;
+}
+impl Below for u32 {
+    logic fn below(a: u32, b: u32) -> Prop { a < b }
+}
+impl<A: Below> Below for (A,) {
+    logic fn below(a: (A,), b: (A,)) -> Prop { A::below(a.0, b.0) }
+}
+impl<A: Below, B: Below> Below for (A, B) {
+    logic fn below(a: (A, B), b: (A, B)) -> Prop { A::below(a.0, b.0) || (a.0 === b.0 && B::below(a.1, b.1)) }
+}
+logic fn below_of<T: Below>(a: T, b: T) -> Prop { T::below(a, b) }
+logic fn second(a: (Nat, Nat)) -> Nat { a.1 }
+fn main() -> u32 {
+    let x: u32 = 3;
+    let y: u32 = 4;
+    let g: @(below_of<(u32, u32)>((x, x), (x, y)) === unfold!(below_of<(u32, u32)>((x, x), (x, y)))) = prove!(below_of<(u32, u32)>((x, x), (x, y)) === unfold!(below_of<(u32, u32)>((x, x), (x, y))));
+    let j: @(second((3, 4)) === 4) = prove!(second((3, 4)) === unfold!(second((3, 4))));
+    y
+}
