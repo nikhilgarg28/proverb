@@ -467,7 +467,7 @@ def Specialization.shares (s : Specialization) (P : Kernel.Program) (forced : Li
   match s with
   | .alwaysSpecialize => false
   | .alwaysShare => true
-  | .threshold n => match P.bodies.lookup name with
+  | .threshold n => match P.bodyOf name with
     | some b => statementCount b > n
     | none => false
 
@@ -834,6 +834,10 @@ default, which takes the receiver and the trait's arguments first. -/
 def memberFn (I : String) (args : List Kernel.Ty) (m : String) (types : List Kernel.Ty) :
     Except String (String × List Kernel.Ty) := do
   let recv :: rest := args | throw (unsupported "a member call with no receiver")
+  -- `core.check.enter.tuple`: the built-in implementation for tuples
+  if let .tuple Us := recv then
+    if P.scopeTrait == some I && Us.length ≥ 2 && rest.isEmpty then
+      return (tupleScopeName Us.length m, Us ++ types)
   let some (i, σ, _) := implAt P recv I rest | throw (unsupported "a member call with no implementation")
   match i.members.lookup m with
   | some g =>
@@ -3005,7 +3009,7 @@ def lowerSpecialized (word : Nat) (inst : Instance) : Except EraseError Lowered 
     for (x, m, t) in params do
       out := out ++ (← bindParam P x m t)
     let result ← liftM (resultRty P ret)
-    let body ← match P.bodies.lookup inst.name with
+    let body ← match P.bodyOf inst.name with
       | some b => do pure (some (← block P b))
       | none => pure none
     pure (out, result, body)
@@ -3055,7 +3059,7 @@ def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
       loadWitness P name r
     for (x, l, t) in dynParams do
       modify fun fx => { fx with names := (x, .dyn l t) :: fx.names }
-    let some b := P.bodies.lookup inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
+    let some b := P.bodyOf inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
     let body ← block P b
     pure (params, result, .block ((← sh).prologue.toList ++ [body]))
   let ((ps, result, body), fx) ← go.run { types := [], word, scope := sig.typeParams }
