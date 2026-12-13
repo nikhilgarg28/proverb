@@ -1,6 +1,8 @@
 //! Push work to a declaration's preferred lane. An idle worker can pull
 //! from another lane. Only the reducer observes completion order, and it
 //! publishes in input order, including the first error.
+mod requests;
+pub use requests::{Priority, Requests, Schedule, Ticket};
 use std::collections::VecDeque;
 use std::sync::mpsc;
 
