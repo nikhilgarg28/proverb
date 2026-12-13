@@ -228,5 +228,19 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
     let mut changed = p.clone();
     changed["fns"][0][1]["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
     assert!(check(&mut st, &mut session, changed, 2).is_err());
+    // Reordering bodies preserves identity. A successful edit under a
+    // sealed extension must pin the new layer, even for a one-body delta.
+    p["bodies"].as_array_mut().unwrap().reverse();
+    assert_eq!(check(&mut st, &mut session, p.clone(), 1).unwrap(), total);
+    let base = std::sync::Arc::new(st);
+    let mut left = Store::over_sealed(base.clone());
+    let mut right = Store::over_sealed(base);
+    p["bodies"][0][1]["ret"]["o"]["const"]["c"]["bool"]["value"] = json!(true);
+    assert_eq!(
+        check(&mut left, &mut session, p.clone(), 1).unwrap(),
+        total - 1
+    );
+    assert_eq!(check(&mut left, &mut session, p.clone(), 1).unwrap(), total);
+    assert_eq!(check(&mut right, &mut session, p.clone(), 1).unwrap(), 0);
     assert_eq!(check(&mut c::new_store(), &mut session, p, 2).unwrap(), 0);
 }
