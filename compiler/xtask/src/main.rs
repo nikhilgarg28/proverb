@@ -3,6 +3,8 @@
 mod backend_bench;
 mod bench;
 mod configuration_reference;
+mod lean_erase;
+mod messages;
 mod parse_reference;
 mod pipeline;
 mod proof_control;

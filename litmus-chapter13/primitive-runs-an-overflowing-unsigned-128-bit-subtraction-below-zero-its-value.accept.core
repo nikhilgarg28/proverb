@@ -1,0 +1,13 @@
+#[intrinsic(sub overflowing)]
+fn op(a0: u128, a1: u128) -> (result: val (u128, bool));
+
+#[intrinsic(eq)]
+fn eq(a0: u128, a1: u128) -> (result: val bool);
+
+fn main() -> (result: val bool) {
+    var r: (u128, bool);
+    r := op(1u128, 2u128);
+    var b: bool;
+    b := eq(copy r.0, 340282366920938463463374607431768211455u128);
+    return (copy b)
+}

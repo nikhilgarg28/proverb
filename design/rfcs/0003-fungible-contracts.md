@@ -68,7 +68,7 @@ its `Budget` becomes a parameter. The memory primitives that leave `f`,
 `lo`, `hi` and `n` to the permission found (`mem.trusted`), and
 `Scope::exit`, keep their declarations, and each call fixes them with a
 generic argument or by passing the permission. One decided example is
-retired and six have a call rewritten; they are listed under Rules. The associated permission types `Needs` and `Token<k>` gain a
+retired and six have a call rewritten; they are listed under Rules. The associated permission types `Needs` and `Deed<k>` gain a
 bound. From the second part: the checked column of `ops.split` joins the
 proved column, which reverses the decision that arithmetic is checked at
 run time; `ops.checked.elide`, `compile.overflow` and `mem.containers.sys`

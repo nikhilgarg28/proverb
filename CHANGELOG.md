@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2026-12-09
 
+### Core forms for abort, absurd and proved-primitive obligations ([RFC 0038](design/rfcs/0038-core-abort-absurd-prim-bounds.md))
+
+- `abort &k` borrows the root permission `Abort`; `absurd t` ends a path
+  with a proof of `False` (`unreachable(p)`, a loop no `break` leaves).
+- A proved primitive's proof parameter must have the obligation of
+  `ops.by.prop`, which the core computes from the operation and operand
+  types (`core.check.prim`).
+
 ### Where the root permissions are declared
 
 - `mod.std.builtin` now names the module of `perm.root`'s root
@@ -36,6 +44,23 @@ only the current rules; the history lives here.
   a value is dropped at the end of the branch rather than of the scope.
 
 ## 2026-12-08
+
+### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)
+
+- Rename the permission algebra: `Resource` is `Charter`, `Loc<R>` is
+  `Asset<C>`, `Token<R>(loc, v)` is `Deed<C>(asset, stake)`, and a
+  contribution is a stake. The token rules are the deed rules. A resource
+  step is a permission step. `Scope::Token<k>` and `Assurance::Token` are
+  `Scope::Deed<k>` and `Assurance::Deed`.
+- Rename rule identifiers: `perm.resource`, `perm.resource.empty`,
+  `perm.loc`, `perm.token`, `logic.kept.token`, `ops.using.token`,
+  `mem.tokens` and `core.check.enter.token` become `perm.charter`,
+  `perm.charter.empty`, `perm.asset`, `perm.deed`, `logic.kept.deed`,
+  `ops.using.deed`, `mem.deeds` and `core.check.enter.pinned`.
+- Add `perm.record`: a record with indices is declared
+  `perm Name(indices) { fields }` and is always `Logical`. It was written
+  `#[derive(Logical)] struct Name(indices) { fields }`, which is now
+  rejected.
 
 ### Contracts, fungibility and capabilities ([RFC 0003](design/rfcs/0003-fungible-contracts.md))
 

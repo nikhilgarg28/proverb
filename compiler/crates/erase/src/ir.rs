@@ -221,6 +221,11 @@ pub enum Overflow {
     Proved,
     /// The mathematical result modulo `2^width`; division by zero aborts.
     Wrapping,
+    /// Not the result but a `bool`: whether the mathematical result does
+    /// not fit (the test `Checked` aborts on). Only `+ - * <<`, negation
+    /// and conversion take it. An overflowing chapter 13 operation is the
+    /// pair of its `Wrapping` and its `Flag` operation.
+    Flag,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Value {
