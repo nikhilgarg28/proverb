@@ -502,8 +502,6 @@ impl Stamps {
             return None;
         }
         let entries = records
-            .as_chunks::<28>()
-            .0
             .iter()
             .map(|record| {
                 let key: [u8; 16] = record[..16].try_into().unwrap();

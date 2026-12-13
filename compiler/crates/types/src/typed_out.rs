@@ -4159,9 +4159,11 @@ pub fn emit_adt(
     // its opaque indices (`types.logical.opaque`): locals first, which the
     // field types may name
     let indices = e.opaque_indices(decl, &adt.generics)?;
+    // each parameter with the bounds whose receiver it is (`Asset<C:
+    // Charter>`); a bound on another type has no place in a type's tree
     let (type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, false)?;
     if !wheres.is_empty() {
-        return unsupported(decl, "a declaration with bounds on types other than its parameters");
+        return unsupported(decl, "a type whose `where` bounds are on other types");
     }
     let kind = match adt.kind {
         crate::items::AdtKind::Struct => {

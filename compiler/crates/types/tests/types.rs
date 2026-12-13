@@ -272,7 +272,7 @@ fn the_litmus_programs_check_as_recorded() {
     let lines = proverb_resolve::in_parallel(paths.len(), 0, |i| {
         let path = &paths[i];
         let text = fs::read_to_string(path).unwrap();
-        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
+        let (_, checked) = after_prefix(PackageSource::from_example(&text));
         let found: Vec<String> = checked
             .files
             .iter()
@@ -548,8 +548,8 @@ fn checking_beside_the_prefix_is_checking_with_the_library() {
         let whole = resolve(sources.clone());
         let a = found(&whole, &beside_std(&whole, 1, true));
         let parsed = parse_all(sources, 1);
-        let resolved = proverb_resolve::resolve_beside(&std, sources.clone(), parsed, 1);
-        let checked = proverb_types::check_beside_prefix(&prefix, &resolved, 1, true, target);
+        let resolved = proverb_resolve::resolve_beside(std, sources.clone(), parsed, 1);
+        let checked = proverb_types::check_beside_prefix(prefix, &resolved, 1, true, target);
         let b = found(&resolved, &checked);
         if let Some(at) = a.iter().zip(&b).position(|(x, y)| x != y) {
             let around = |bytes: &[u8]| {
