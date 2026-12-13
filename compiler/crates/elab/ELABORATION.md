@@ -53,9 +53,22 @@ local of every body. The output is a core `Program` with runtime and generic
 declarations and checked logical definitions/certificates where supported. `proverb elab
 --core <dir>` prints it as JSON.
 
-The standard library is read with every program and is not translated: its
-functions are declared with their bodies still to be written
-(`mod.std.pending`).
+The legacy path declares the standard library functions without their
+bodies (`mod.std.pending`). With the built-in library, the Chapter 13
+driver loads the checked program and its elaboration environment as a
+prefix. The type worker exports each client function before releasing
+its expression tables.
+
+In a live session that worker also compares the typed tree against the
+previous input and prepares the matching raw declaration. The result
+travels with that revision's immutable export. Each slot belongs to one
+snapshot. If the session advanced in the meantime or two functions used
+the same slot, the reducer compares the trees again. Non-functions take
+the same comparison path. A different term store ancestry or elaboration
+environment invalidates the entire batch before any reuse. Fresh
+declarations then elaborate against the current environment. The reducer
+publishes both kinds of results in declaration order. Linking, proof
+filling and admission still follow.
 
 ## What is covered
 

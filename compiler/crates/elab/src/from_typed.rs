@@ -33,7 +33,8 @@ mod fuel;
 mod holes;
 mod linear;
 mod live;
-pub use live::ElaborationCache;
+pub(crate) use live::Replay;
+pub use live::{ElaborationCache, Exported};
 mod logic;
 mod opening;
 mod ranges;
@@ -1823,7 +1824,7 @@ pub(crate) fn after_with_workers(
     library: &c::Program,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
-    cache: Option<&mut ElaborationCache>,
+    cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     let (p, origins) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
     Ok((p.linked_after(library), origins))
@@ -1836,7 +1837,7 @@ fn elaborate_program_over(
     base: &c::Program,
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
-    cache: Option<&mut ElaborationCache>,
+    cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
