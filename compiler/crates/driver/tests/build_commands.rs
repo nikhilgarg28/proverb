@@ -5222,6 +5222,35 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
 }
 
 #[test]
+fn chapter13_abort_borrows_the_root_only_for_the_bang_form() {
+    let w = Workspace::new();
+    let check = |source: &str| {
+        w.write("main.prvb", source);
+        w.run(&["check", "--chapter13", "--loose", ".", "--json"])
+    };
+    success(check(
+        "fn abort() -> u32 { 7 } fn ordinary() -> u32 { abort() }",
+    ));
+    success(check("fn stop() needs(&Abort) { abort!() }"));
+    success(check("fn stop() -> u32 needs(Abort) { abort!(); }"));
+    for needs in ["", " needs(&Heap)"] {
+        let source = format!("fn bad(){needs} {{ abort!() }}");
+        let out = check(&source);
+        assert_eq!(out.status.code(), Some(1), "{source}: {}", text(&out));
+        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(d["code"], "P0224", "{source}: {d}");
+        assert_eq!(d["primary"]["start"], source.find("abort!").unwrap());
+        assert!(
+            d["message"]
+                .as_str()
+                .unwrap()
+                .contains("no permission of type Abort")
+        );
+        assert!(d["help"][0]["text"].as_str().unwrap().contains("`&Abort`"));
+    }
+}
+
+#[test]
 fn chapter13_locates_false_computations_in_logical_definitions() {
     let w = Workspace::new();
     w.write(

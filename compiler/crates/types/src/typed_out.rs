@@ -2559,6 +2559,7 @@ impl<'a> Emit<'a> {
                     entries,
                 }
             }
+            K::AbortExpr => t::ExprKind::Abort,
             K::ContinueExpr => t::ExprKind::Continue { label: None },
             K::ReturnExpr => {
                 let value = match n.children().find(|c| !c.is_token()) {
@@ -4515,6 +4516,7 @@ fn is_expr(k: K) -> bool {
             | K::LoopExpr
             | K::BreakExpr
             | K::ContinueExpr
+            | K::AbortExpr
             | K::ReturnExpr
             | K::AssignExpr
             | K::BinExpr
