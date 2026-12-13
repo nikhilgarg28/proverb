@@ -1,8 +1,9 @@
 # The modules that declare `Any` and `Closed`
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** acceptance of RFC 0059; the repository check of the trait values build branch
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-13, accepting RFC 0059
+- **Blocks:** nothing
 - **Rules:** `mod.prelude`, `mod.std.builtin`
 
 ## Scope
@@ -39,3 +40,7 @@ check's two-sided error is explained.
 Building `gen.any.closed` found that RFC 0053 gives `Closed` no module.
 Decision A2 was put to the owner on a card (recommended (a)); the RFC and
 chapter 16 are written with (a) until the owner chooses.
+
+### 2026-12-13, acceptance
+
+The owner accepted RFC 0059 on 2026-12-13, after its build had landed on main.

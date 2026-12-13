@@ -270,8 +270,7 @@ r[logic.hole]
 tries exactly three things, in order, and nothing else: a fact already known
 at that point, up to evaluation; the procedure `compute`; the procedure
 `linear`. Before them, the goal's array lengths are replaced by the arrays' types'
-lengths ([logic.hole.length](65-proposed-logical-twins.md), RFC 0065,
-proposed).
+lengths ([logic.hole.length](#holes)).
 
 r[logic.hole.fact]
 A fact is known when it follows from the facts in scope by their logical
@@ -290,6 +289,24 @@ logic fn either(p: bool, q: bool, r: bool,
                 h: @(p || q), hp: @(p ==> r), hq: @(q ==> r)) -> @(r) { _ }
 
 logic fn range(x: Nat, h: @(x === 1 || x === 2)) -> @(x <= 2) { _ }
+```
+
+r[logic.hole.length]
+Before the three things of `logic.hole`, the searcher replaces in the goal
+each length of an array's contents by the array's type's length, and
+searches for the goal so stated; if that fails, it searches for the goal
+as written. A length of an array's contents is `len(b)`, for `b` an
+expression of type `[T; N]` whose model is the array's list, where `len`
+is a logic fn whose application to that list is, after evaluation, the
+prelude's length of it (`std::logical::len` is one). The searcher builds
+the proof that the two lengths are one from the array's snapshot, which
+carries it, and the list's recursor; it assumes no lemma. Only the goal is
+rewritten: a fact about `len(b)` in scope is read as written.
+
+```proverb
+fn zeros(b: [u8; 4])
+    needs(@(forall |i: Nat| i < 4 ==> b[i] === 0))   // `b[i]` needs `i < len(b)`
+{}
 ```
 
 r[logic.hole.linear]
@@ -391,6 +408,11 @@ instantiates a quantifier. There is no procedure for sequences.
 r[logic.hole.store]
 A found proof is a term that calls no procedure. It may be stored so that a
 later build checks it without searching.
+
+r[logic.index.list]
+In logical code, `e[i]` for `e` whose model is a `List` (an array or a
+slice) is `std`'s `get(e, i)`, the logic fn with language item `list.get`,
+and owes its `needs`: `i < len(e)`.
 
 r[logic.unreachable]
 `fn unreachable(p: @False) -> !` is a library function whose body is the

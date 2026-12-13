@@ -1,0 +1,9 @@
+//~ question: Is a call whose arguments match no implementation of the one trait rejected?
+//~ spec: mod.method.clash
+//~ rfc: 0073
+
+trait Make<S> { fn make(x: S) -> Self; }
+impl Make<u8> for u16 { fn make(x: u8) -> u16 { 1 } }
+impl Make<bool> for u16 { fn make(x: bool) -> u16 { 2 } }
+
+fn wide() -> u16 { u16::make(3u32) } //~ error[P0225]: no implementation of `Make<u32>` for `u16`

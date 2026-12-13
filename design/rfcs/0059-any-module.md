@@ -1,6 +1,6 @@
 # RFC 0059: The modules that declare `Any` and `Closed`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/any-module.md
 - **Supersedes:** none
 

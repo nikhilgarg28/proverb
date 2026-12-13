@@ -243,6 +243,31 @@ static X: T = t;                              t a constant term
 static mut X: T = t;
 ```
 
+r[core.check.bound]
+Some declarations of the prelude have a readable declaration in `std`,
+bound to the prelude's by language item: the logical types `List`
+(language item `list`, the twin of array and slice contents) and `Asset`
+(`asset`), the trait `Charter` (`charter`) with its interface, and the
+trusted deed rules (`deed.create` and the others). `D` records each such
+declaration, as written, with the name of the prelude declaration it is
+bound to. Each must be the prelude's declaration of that name, or the
+program is rejected at it. "Be" means the same terms, compared as written:
+binders are by position, so the names of bound variables do not matter,
+and universe levels, constructor names and their order must match. A
+logical type has the same parameters, type and constructors; a trusted
+rule has the same signature, its logical arguments, `needs` and `gives`
+renamed in order; a trait has the same interface, parameters, indices,
+associated types, supertraits and members. Every use names the prelude's
+declaration; the library's is its source, and nothing of it is trusted.
+Only `std` declares language items (RFC 0018), so only `std` is bound.
+
+r[core.check.reserved]
+Some prelude inductive types are reserved to the prelude: `Asset`, which
+only the deed rules supply. A program may name such a type, but no term or
+definition of the program names its constructors or its recursor; the
+kernel admits them for the prelude and refuses them in a program. So no
+term outside the prelude builds a value of the type or takes one apart.
+
 r[core.syntax.none]
 The core has no methods, no operators with implicit
 obligations, no holes, no implicit drop, no `while` or `for`, no `?`, no
@@ -566,7 +591,7 @@ range place is copied, passed or held by `&` or `&mut`, or branched on by
 `case &` or `case &mut`. It is never the operand of `move`, the target of
 `:=`, opened by `unpack`, or the place of a `take` or `put`. Its whole
 changes only by [core.check.call.part](#checking-statements) or
-[core.check.replace](67-proposed-replace-in-place.md) (proposed, RFC 0067).
+[core.check.replace](#checking-statements).
 
 r[core.check.len]
 `len(&p)` is a primitive for `p` of type `[T]` or `str`, and its result's
@@ -574,6 +599,39 @@ content is the length of `p`'s content. A slice's content carries the proof
 that its length fits `usize` ([types.slice](02-types.md)), so that length
 is a `usize` value; a range's length is at most its upper bound, which is
 an unsigned value and so fits. The length of an array is its type's `n`.
+
+r[core.check.replace]
+`replace(&mut p, o)` writes a whole value into a place that holds one. It
+evaluates `o` first, then the index operands on `p`'s path, so `p` names
+the position they have after `o`. Then `p` must be whole and of a sized
+type `T` that is not logical (neither a permission nor a logical trait
+value), and `p` must be writable: rooted in an owned local, a parameter or
+hold name of mode `&mut`, or an exclusive component an accessor yielded,
+not rooted in a static, and not used against a hold in force
+([core.check.hold](13-core.md)). `o`'s type converts to `T`.
+
+Its value is `p`'s content at that point. It leaves the state that a call
+passing `p` by `&mut` leaves when the callee gives back `o`'s value
+(`Writes`, [core.check.call.part](13-core.md)): a payload that `case &mut`
+fixed, or a union payload that `select` made usable, first makes its
+enclosing place whole with the arm's value; the write is refused through a
+field that a sibling's type depends on; and the variant facts of every
+place `p` may meet are forgotten ([core.check.case](13-core.md)). It never
+drops: the old value, with everything `Held<T>` lists of it, is the result,
+owned by the target of the `:=` ([core.ctx.own](13-core.md)).
+
+Elaboration writes a place this way, and only this way, when the place is
+not a local or a field path of one: an element, a place under an element,
+and a payload. A local or a field path of one is moved out and assigned as
+before ([core.check.assign](13-core.md)).
+
+```
+o has type T' and value t under G, L, leaving G1, L1     T' converts to T
+G1(p) = t0      p : T, sized, not logical, writable
+Writes(G1, p, t) = G2
+----------------------------------------------
+replace(&mut p, o)  has type T and value t0, and leaves  G2
+```
 
 r[core.check.hold]
 `hold x = M p apart (us)` needs `p` whole and not used against a hold in

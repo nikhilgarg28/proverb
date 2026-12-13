@@ -20,3 +20,7 @@
   permission to have the unit model needs special casing; the answer was
   that the kind of an entry over an unknown type is the real question, and
   the owner chose option 2.
+
+### 2026-12-13, acceptance
+
+The owner accepted RFC 0071 on 2026-12-13, after its build had landed on main.

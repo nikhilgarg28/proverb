@@ -71,7 +71,8 @@ r[gen.member.qualified]
 `<S as Family<u32>>::Out` names the associated type of that full trait
 application; the same qualifier names a runtime or logical member call.
 A short form is admitted only when receiver information, visible
-declarations and declared bounds identify one trait application. The
+declarations and declared bounds identify one trait application, or one
+trait whose arguments the call's arguments find (`mod.method.clash`). The
 desired associated result is not used to select it. Qualification
 preserves visibility, coherence, bounds and logical-index obligations.
 
