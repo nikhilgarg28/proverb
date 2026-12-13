@@ -85,21 +85,41 @@ impl Schedule<'_> {
         work: impl Fn(usize) -> T + Sync,
         publish: impl FnMut(usize, T) -> Result<(), E>,
     ) -> Result<(), E> {
+        self.ordered_with(count, key, || || &work, publish)
+    }
+
+    /// As [`Self::ordered`], with one private worker per active lane. The
+    /// worker itself never crosses a thread boundary.
+    pub fn ordered_with<T: Send, E, Init, Worker>(
+        self,
+        count: usize,
+        key: impl Fn(usize) -> Key,
+        fork: impl FnMut() -> Init,
+        publish: impl FnMut(usize, T) -> Result<(), E>,
+    ) -> Result<(), E>
+    where
+        Init: FnOnce() -> Worker + Send,
+        Worker: FnMut(usize) -> T,
+    {
         match self.requests {
-            None => super::ordered(count, self.threads, key, work, publish),
-            Some(requests) => requested(count, self.threads, requests, key, work, publish),
+            None => super::ordered_with(count, self.threads, key, fork, publish),
+            Some(requests) => requested(count, self.threads, requests, key, fork, publish),
         }
     }
 }
 
-fn requested<T: Send, E>(
+fn requested<T: Send, E, Init, Worker>(
     count: usize,
     threads: usize,
     requests: &Requests,
     key: impl Fn(usize) -> Key,
-    work: impl Fn(usize) -> T + Sync,
+    mut fork: impl FnMut() -> Init,
     mut publish: impl FnMut(usize, T) -> Result<(), E>,
-) -> Result<(), E> {
+) -> Result<(), E>
+where
+    Init: FnOnce() -> Worker + Send,
+    Worker: FnMut(usize) -> T,
+{
     // Multiple jobs can share an owner, for example associated items of
     // an implementation. Their source positions are still distinct.
     // Keep a chain of positions for each identity in a single array.
@@ -155,11 +175,17 @@ fn requested<T: Send, E>(
     });
     let mut waiting = BTreeMap::new();
     let mut next = 0;
-    super::discover(
+    super::dispatch(
         roots,
         threads,
         |i| super::owner(&key(*i)),
-        |i| (i, work(i)),
+        || {
+            let init = fork();
+            move || {
+                let mut work = init();
+                move |i| (i, work(i))
+            }
+        },
         |_, (i, result), _| {
             if i != next {
                 waiting.insert(i, result);
@@ -197,10 +223,12 @@ mod tests {
         drop(withdrawn);
         let calls = Mutex::new(Vec::new());
         let mut ordered = vec![];
-        requested(
+        Schedule {
+            threads: 1,
+            requests: Some(&queue),
+        }
+        .ordered(
             64,
-            1,
-            &queue,
             key,
             |i| {
                 calls.lock().unwrap().push(i);
@@ -227,10 +255,12 @@ mod tests {
             let _background = queue.request(key(250), Priority::Edit);
             let calls = Mutex::new(Vec::new());
             let demand = Mutex::new(None);
-            let result = requested(
-                256,
+            let result = Schedule {
                 threads,
-                &queue,
+                requests: Some(&queue),
+            }
+            .ordered(
+                256,
                 key,
                 |i| {
                     if i == 0 {
@@ -256,13 +286,25 @@ mod tests {
             .collect();
         for threads in [1, 2, 8] {
             let mut next = 0;
-            requested(
-                512,
+            let mut longest = 0;
+            Schedule {
                 threads,
-                &queue,
+                requests: Some(&queue),
+            }
+            .ordered_with(
+                512,
                 |i| key(i / 2),
-                |i| i,
-                |i, v| {
+                || {
+                    || {
+                        let counter = std::rc::Rc::new(std::cell::Cell::new(0));
+                        move |i| {
+                            counter.set(counter.get() + 1);
+                            (i, counter.get())
+                        }
+                    }
+                },
+                |i, (v, n)| {
+                    longest = longest.max(n);
                     assert_eq!((i, v), (next, next));
                     next += 1;
                     Ok::<_, ()>(())
@@ -270,6 +312,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(next, 512);
+            assert!(longest >= 512 / threads);
         }
     }
 }

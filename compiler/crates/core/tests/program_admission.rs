@@ -254,3 +254,63 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
     assert_eq!(check(&mut right, &mut session, p.clone(), 1).unwrap(), 0);
     assert_eq!(check(&mut c::new_store(), &mut session, p, 2).unwrap(), 0);
 }
+
+#[test]
+fn requested_body_runs_first_but_cannot_change_the_first_rejection() {
+    use proverb_work::{Priority, Requests, Schedule};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Observe(Mutex<Vec<bool>>);
+    impl c::check::Search for Observe {
+        fn solve(
+            &self,
+            _: &c::kernel::Kernel<'_>,
+            st: &mut Store,
+            _: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let truth = c::LogicalTy::Ty {
+                r#type: c::terms::mk::c(st, "True", &[]),
+            };
+            self.0.lock().unwrap().push(*goal == truth);
+            None
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let signature = |goal: &str| {
+        let mut sig = p["fns"][0][1].clone();
+        sig["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+        sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":goal,"levels":[]}}}}]]);
+        sig
+    };
+    let body =
+        json!({"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}});
+    p["fns"] = json!([["first", signature("True")], ["second", signature("False")]]);
+    p["bodies"] = json!([["first", body], ["second", body]]);
+    p["erasedFns"] = json!([]);
+    let p = read(&mut st, p).after(c::prelude());
+    let serial =
+        c::check::check_parallel(&mut st, &p, Some(&Observe::default()), None, 1).unwrap_err();
+    assert_eq!(serial.decl, "first");
+    let requests = Requests::default();
+    let _ticket = requests.request([7; 32], Priority::Blocking);
+    for threads in [1, 4] {
+        let search = Observe::default();
+        let plan = c::check::BodySchedule {
+            schedule: Schedule {
+                threads,
+                requests: Some(&requests),
+            },
+            identity: &|name| (name == "second").then_some([7; 32]),
+        };
+        let error = c::check::check_parallel(&mut st, &p, Some(&search), None, plan).unwrap_err();
+        assert_eq!(error, serial);
+        let mut visits = search.0.into_inner().unwrap();
+        if threads > 1 {
+            visits.sort();
+        }
+        assert_eq!(visits, [false, true]);
+    }
+}
