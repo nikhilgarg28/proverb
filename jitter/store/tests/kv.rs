@@ -1,9 +1,6 @@
 //! Reusable backend conformance tests. Only open() depends on LMDB.
 use anyhow::Result;
-use jitter::{
-    Bytes, Key,
-    store::{Batch, Kv, Lmdb, Store},
-};
+use jitter_store::{Batch, Bytes, Key, Kv, Lmdb, Store};
 use std::{path::Path, process::Command, sync::Arc};
 
 async fn open(dir: &Path) -> Result<impl Kv> {
