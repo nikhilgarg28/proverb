@@ -1,0 +1,6 @@
+use std::partial::Slot;
+pub extern fn probe(v: u32) -> u32 {
+    let mut a: [Slot<u32>; 1024] = [Slot::Empty; 1024];
+    a[73].write(v);
+    a[73].take()
+}

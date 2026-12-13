@@ -1,0 +1,119 @@
+# Staged construction in release builds
+
+Use [the fixed-source comparisons](RELEASE.md) to evaluate avoiding initial
+array fills. These additional experiments measure the cost of expressing
+work with slots and structural partial values. They use the same Linux
+AMD EPYC 9V74 VM, the existing C harness, CPU 2, a 50 ms calibration target
+and nine rounds in shuffled order. Setup is inside each timed call.
+Timing on this shared machine varies even for identical code.
+
+## Dot product
+
+[Plain locals](candidates/dot-tiled.prvb), [four slots](candidates/dot-slots.prvb)
+and [a derived product](candidates/dot-partial.prvb) draw four inputs at a
+time, multiply two pairs and update the same two sums. The product variant
+calls `Tile::uninit()`, writes its fields independently and calls
+`finish()`. Each version passes the dot-product oracle including the timed
+checksums. See the [object hashes and samples](records/slot-dot.json).
+
+| LLVM target | Full arrays, text bytes | Plain tile | Slot tile | Partial tile |
+|---|---:|---:|---:|---:|
+| x86-64 | 561 | 114 | 114 | 114 |
+| native | 1,542 | 355 | 355 | 355 |
+
+All three tiles produced byte-identical objects within each target. The
+generated loop has no initialization flags or separate work for `finish`.
+Any advantage over [the arrays](dot/optimized.prvb) comes from changing
+the algorithm to produce and consume a tile in registers. Identical objects
+establish that the checked abstraction is free here. They give no reason
+to expect a speedup over hand-written locals.
+
+In the repeat under lighter load the portable medians were 1.681 µs
+for arrays, 1.434 for locals, 1.448 for slots and 1.429 for Partial.
+Native medians ranged from 1.422 to 1.493 µs across all four. In the
+[concurrent build run](records/slot-dot-loaded.json) the relative order
+of the native binaries changed. Avoid interpreting timing differences
+between the three identical tiles.
+
+## Sparse construction
+
+The [slot probe](candidates/slot-array.prvb) creates 1,024 empty slots,
+writes element 73, and takes its value. A [zero-filled array](candidates/zero-array.prvb)
+provides the control. Each function returns its input, so the comparison
+isolates the initialization and access path. Every binary is checked at 0,
+1 and the largest u32 before the timed checksums.
+
+Before recognizing empty repeats, Cranelift allocated two 4,096-byte stack
+areas in the probe body and emitted seven memmove calls plus small copies.
+The new lowering leaves the destination stack area and eliminates all those
+copies. Only a whole-local repeat of an immediately preceding empty,
+untagged constructor qualifies. Tagged constructors, payloads and writes
+between the statements retain the ordinary repeat semantics.
+
+| Release backend | Zero array before / after, ns | Slot array before / after, ns |
+|---|---:|---:|
+| Cranelift | 48.55 / 51.07 | 175.09 / 10.77 |
+| LLVM | 1.74 / 1.61 | 1.57 / 1.57 |
+
+These are [medians of the repeat](records/slot-array.json) on the same
+objects with lighter background load, after checking each hash. The
+[concurrent build run](records/slot-array-loaded.json) took 395 and 20 ns
+for the Cranelift slot probe. The unchanged zero-array object is a useful
+control for scheduling noise. The before build already skips individual
+empty assignments. The after build also omits the repeat.
+
+LLVM reduces all four combinations to identical objects. Its optimized
+function returns the input directly. This microbenchmark can expose a
+Cranelift regression, and offers no prediction about LLVM speedups in
+other programs.
+
+## Compilation
+
+[CPU time samples](records/slot-build-cpu.json) compare release-built drivers
+before and after the overwrite and initial Slot work. Each pair has a warm
+standard-library cache. Omit one warmup per driver, alternate the order of
+four measured builds, and sum user and system CPU time for the driver and
+its children. These are exploratory runs on a loaded VM. The later change
+to lowering repeated empty slots is measured separately above.
+
+| Source and profile | Before median CPU ms | After median CPU ms |
+|---|---:|---:|
+| Optimized dot product, release LLVM | 2,968 | 2,887 |
+| Idiomatic Fibonacci, development Cranelift | 431 | 385 |
+
+These short comparisons show no increase for the selected inputs. They do
+not cover a cold standard-library build or bound the cost of finding
+initialization proofs in general. In particular, checking an experimental
+two-element tile implemented with indexed slot arrays was slow enough to
+stop the experiment. The measured slot tile uses four distinct slots.
+
+The [compiler log](../log.jsonl) shows why the wall-time results are
+inconclusive. The two entries dated December 13 used the same machine
+during other builds. The first used 83eaf8ce. The second entry records the
+checkout at the end of the run. Its release executable predates the last
+element projection and derive changes.
+
+| Wall time | Before, one worker / automatic | After, one worker / automatic |
+|---|---:|---:|
+| Package type checking, s | 31.40 / 21.76 | 123.77 / 29.18 |
+| Package elaboration, s | 67.45 / 70.94 | 111.47 / 75.12 |
+| Large core check, ms | 310.80 / 98.94 | 1,396.43 / 139.00 |
+
+Repeating `xtask bench-run --only large` on the very same second executable
+with less contention gave 277.47 / 93.24 ms. The package times deserve
+a repeat on an idle host. The instruction gate requires Valgrind, which
+was unavailable here.
+
+## Reproduction
+
+Run from the repository root. Supply a driver on each side of the change
+to `emitted_block` for the array experiment. The two compilation inputs
+use the runtime branch at 83eaf8ce and a release build during the Slot
+implementation. Records include SHA-256 hashes of the actual drivers.
+Write each run to a new file.
+
+```sh
+python3 perf/runtime/compare_slots.py "$AFTER" --cpu 2 --output dot.json
+python3 perf/runtime/compare_slot_array.py --before "$BEFORE" --after "$AFTER" --cpu 2 --output array.json
+python3 perf/runtime/compare_build_cpu.py --before "$CPU_BASE" --after "$CPU_BUILD" --output build.json
+```

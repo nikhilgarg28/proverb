@@ -25,7 +25,7 @@ def main():
     command([cc, "-O3", "-c", HERE / "harness.c", "-o", out / "harness.o"])
     jobs = {}
     for label, source in [("arrays", "dot/optimized"), ("locals", "candidates/dot-tiled"),
-                          ("slots", "candidates/dot-slots")]:
+                          ("slots", "candidates/dot-slots"), ("partial", "candidates/dot-partial")]:
         for cpu in ("native", "x86-64"):
             name = f"{label}-{cpu}"
             exe = out / name

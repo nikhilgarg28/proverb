@@ -252,3 +252,7 @@ Validation without collecting a history point:
 python3 -m unittest discover -s perf/runtime -p 'test_*.py'
 python3 perf/runtime/run.py --proverb /path/to/proverb --validate-only
 ```
+
+[Staged construction](SLOTS.md) compares release code for plain locals,
+`Slot<T>`, `Partial<T>` and sparse array initialization. It includes a
+separate comparison of warm compiler CPU time.

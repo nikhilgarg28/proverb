@@ -1,0 +1,6 @@
+// Control for slot-array.prvb. Both functions return their argument.
+pub extern fn probe(v: u32) -> u32 {
+    let mut a = [0u32; 1024];
+    a[73] = v;
+    a[73]
+}
