@@ -186,6 +186,9 @@ impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         ty_params(&mut self.type_params, m);
         named(&mut self.fields, m, Ty::ids);
+        if let Some(o) = &mut self.own {
+            o.ty = m.tm(o.ty);
+        }
     }
 }
 
