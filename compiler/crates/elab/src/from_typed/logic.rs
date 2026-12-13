@@ -4307,7 +4307,7 @@ impl Types<'_> {
     /// The type of the model of a value of `ty` (`logic.model`): an
     /// integer's is `Nat` or `Int`, a `bool`'s `Bool`, a runtime struct's
     /// or enum's its model at the arguments' models, a type parameter's
-    /// the parameter, and a logical type's itself.
+    /// the parameter, a permission's `()`, and a logical type's itself.
     pub(super) fn model_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::TmTree> {
         match self.d.ty(ty) {
             t::Ty::Int(i) => Ok(t_::c(if self.int(*i).1 { "Int" } else { "Nat" }, &[])),
@@ -4318,6 +4318,8 @@ impl Types<'_> {
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
                 Ok(t_::list_ty(self.model_type(node, *elem)?))
             }
+            // a permission carries no value (`Kernel::model_of_ty`)
+            _ if self.perm_ty(ty) => Ok(t_::unit_ty()),
             _ => self.logical_type(node, ty),
         }
     }

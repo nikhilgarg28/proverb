@@ -1481,7 +1481,7 @@ def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
 
 /-- The model type of a runtime type (`types.logical.model.structural`),
 where it is represented: an integer's is `Nat` or `Int`, any other scalar
-and a logical type are their own, a struct or enum's is the inductive type
+and a logical type are their own, a permission's is `()`, a struct or enum's is the inductive type
 its declaration names as its model at its type arguments' models. A type
 parameter's, and an associated type's of one, is its model variable. -/
 def modelOfTy (P : Program) : Nat → Ty → Option KTm
@@ -1489,6 +1489,8 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .tuple [] => some unitTy
   | _, .int _ s _ => some (c (if s then "Int" else "Nat"))
   | _, .logical (.ty A) => some A
+  -- a permission carries no value: its model is `()` (owner 2026-12-12)
+  | _, .logical (.perm ..) | _, .logical (.root _) => some unitTy
   | _, .param a => some (.var (modelName a))
   | fuel + 1, .named n ts _ => do
     let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>

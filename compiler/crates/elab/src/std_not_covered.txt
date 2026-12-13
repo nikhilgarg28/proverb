@@ -7,7 +7,7 @@ impl std::lifetime::impl#2c8dfa03	elaboration: a type's own `Model` implementati
 impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::get`, which is not covered
 impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::deref`, which is not covered
 impl std::lifetime::RefMut	uses: it uses `std::lifetime::RefMut::deref_mut`, which is not covered
-impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
+impl std::ops::impl#a0950f3d	uses: it uses `std::ops::impl#a0950f3d::fail`, which is not covered
 prop std::lifetime::Dead	elaboration: a declared proposition is not supported yet
 fn std::cmp::impl#37e57329::eq	elaboration: the model of a value of this type is not supported yet
 fn std::cmp::impl#47d29a6b::cmp	elaboration: the model of a value of this type is not supported yet
@@ -25,4 +25,4 @@ fn std::lifetime::new_live	typed trees: a call this stage did not resolve to a f
 fn std::lifetime::certify_death	elaboration: a declared proposition is not supported yet
 fn std::lifetime::end_with_proof	elaboration: a declared proposition is not supported yet
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
-fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
+fn std::ops::impl#a0950f3d::fail	the chapter 13 checker: std::ops::impl#a0950f3d::fail does not have the signature of std::ops::Assurance::fail
