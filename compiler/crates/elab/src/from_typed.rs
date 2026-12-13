@@ -128,6 +128,10 @@ pub struct Env {
     /// Each implementation's members, by its path: member name to the
     /// path of the item that implements it.
     pub impl_members: LayeredMap<String, BTreeMap<String, String>>,
+    /// Ordinary client definitions. The flag requests a checked equation
+    /// alongside the opaque body when a client explicitly opens it.
+    #[serde(skip)]
+    source_logic: BTreeMap<String, bool>,
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
@@ -380,6 +384,34 @@ impl Env {
         Env::empty(pointer_width).with(st, decls)
     }
 
+    /// Mark the client declarations, separately from the checked library
+    /// whose definitions also implement the compiler's primitive reductions.
+    pub(crate) fn source(mut self, decls: &[t::TypedDecl]) -> Self {
+        for d in decls {
+            if matches!(d.kind, t::DeclKind::LogicFn(_)) {
+                self.source_logic
+                    .insert(d.path_of(d.path).to_string(), false);
+            }
+        }
+        // The implementation witness itself uses conversion between its
+        // logical fields and the trait interface.
+        for d in decls {
+            for &path in &d.opened_bodies {
+                if let Some(requested) = self.source_logic.get_mut(d.path_of(path)) {
+                    *requested = true;
+                }
+            }
+            if let t::DeclKind::Impl(i) = &d.kind
+                && i.r#trait.is_some()
+            {
+                for (_, f) in &i.members {
+                    self.source_logic.remove(d.path_of(*f));
+                }
+            }
+        }
+        self
+    }
+
     /// The view of no declarations.
     pub fn empty(pointer_width: u32) -> Env {
         Env {
@@ -406,6 +438,7 @@ impl Env {
             steps: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
             impl_members: LayeredMap::new(),
+            source_logic: BTreeMap::new(),
             witnesses: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
@@ -698,14 +731,14 @@ impl Env {
                 env.steps.insert(path, step);
             }
         }
-        // What a call infers a run-time fn's generic logical arguments from.
+        // Proof parameters for generic inference and folding written arguments.
         let mut fn_proofs = BTreeMap::new();
         for d in decls {
             let t::DeclKind::Fn(f) = &d.kind else {
                 continue;
             };
             let proofs = proof_params(d, f).0.len();
-            if f.generic.is_empty() || proofs == 0 {
+            if proofs == 0 {
                 continue;
             }
             let names = local_names(f);
@@ -899,6 +932,9 @@ pub struct LogicDef {
     /// Declared with its body elided: a language item, `value` the
     /// prelude definition it names (`logic_lang_item`). Nothing to open.
     pub elided: bool,
+    pub opaque: bool,
+    /// Parameter telescope, including generic binders and proof arguments.
+    arity: usize,
 }
 
 /// A form of the source this stage does not elaborate yet.
@@ -1001,8 +1037,8 @@ pub enum Elaborated {
     Trait(c::TraitDecl, Option<proverb_core::proof_kernel::Inductive>),
     /// An implementation of a trait.
     Impl(c::Impl),
-    /// A `logic fn`: a definition of the kernel (`logic.fn`).
-    Definition(proverb_core::proof_kernel::Definition),
+    /// A logical definition with its checked equation when requested.
+    Definitions(Vec<proverb_core::proof_kernel::Definition>),
     /// A `logic fn` whose body leaves proofs to the search: a definition
     /// once they are found, after the definitions it uses.
     Pending(Box<Pending>),
@@ -1046,7 +1082,7 @@ impl Elaborated {
                     }
                 }
             }
-            Elaborated::Definition(_)
+            Elaborated::Definitions(_)
             | Elaborated::Pending(_)
             | Elaborated::Inductive(_)
             | Elaborated::Perm(..)
@@ -1229,7 +1265,9 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     def,
                 })));
             }
-            let LogicDef { ty, value, .. } = def;
+            let LogicDef {
+                ty, value, opaque, ..
+            } = def;
             let lower = |t: &c::TmTree| {
                 c::tree::lower_closed(t)
                     .or_else(|_| unsupported(d.node, "a logic fn the kernel does not represent"))
@@ -1238,14 +1276,30 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             if constants(&value).contains(name.as_str()) {
                 return unsupported(d.node, "a recursive logic fn");
             }
-            Ok(Elaborated::Definition(
-                proverb_core::proof_kernel::Definition {
-                    name,
-                    r#type: lower(&ty)?,
-                    value,
-                    opaque_body: false,
-                },
-            ))
+            let definition = proverb_core::proof_kernel::Definition {
+                r#type: lower(&ty)?,
+                name,
+                value,
+                opaque_body: opaque,
+            };
+            if opaque && env.source_logic.get(&definition.name) == Some(&true) {
+                // Proof results live in Prop. Other logical results live in
+                // Type, with a higher function universe for type parameters.
+                let (level, result) = if matches!(d.ty(f.ret), t::Ty::Proof(_)) {
+                    (0, 0)
+                } else {
+                    (if f.type_params.is_empty() { 1 } else { 2 }, 1)
+                };
+                let ds = proverb_core::proof_kernel::unfold::definition(
+                    &definition,
+                    level,
+                    result,
+                    def.arity,
+                )
+                .or_else(|_| unsupported(d.node, "the equation of this logic fn"))?;
+                return Ok(Elaborated::Definitions(ds));
+            }
+            Ok(Elaborated::Definitions(vec![definition]))
         }
         // a logical type bound to a prelude inductive by language item
         // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
@@ -1512,14 +1566,14 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 c::tree::lower_closed(t)
                     .or_else(|_| unsupported(d.node, "a proposition the kernel does not represent"))
             };
-            Ok(Elaborated::Definition(
+            Ok(Elaborated::Definitions(vec![
                 proverb_core::proof_kernel::Definition {
                     name,
                     r#type: lower(&ty)?,
                     value: lower(&value)?,
                     opaque_body: true,
                 },
-            ))
+            ]))
         }
         _ => unsupported(d.node, "this kind of declaration"),
     }
@@ -1818,7 +1872,7 @@ fn elaborate_program_over(
                     p.inductives.extend(i);
                 }
                 Elaborated::Impl(i) => p.impls.push(i),
-                Elaborated::Definition(def) => p.definitions.push(def),
+                Elaborated::Definitions(ds) => p.definitions.extend(ds),
                 Elaborated::Pending(def) => pending.push(*def),
                 Elaborated::Inductive(i) => p.inductives.push(i),
                 Elaborated::Bound(b) => p.bound.extend(b),
@@ -2132,7 +2186,7 @@ pub(crate) fn fill_definitions(
             r#type: lower(&def.ty)?,
             value: lower(&value)?,
             name,
-            opaque_body: false,
+            opaque_body: def.opaque,
         };
         if k.admit_definition(st, d.clone()).is_err() {
             failed.push((d.name.clone(), not_admitted()));
@@ -2402,7 +2456,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
             Elaborated::Struct(s) => p.structs.push(s),
             Elaborated::Enum(e) => p.enums.push(e),
             Elaborated::Trait(_, i) => p.inductives.extend(i),
-            Elaborated::Definition(d) => p.definitions.push(d),
+            Elaborated::Definitions(ds) => p.definitions.extend(ds),
             Elaborated::Pending(d) => pending.push(*d),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
@@ -5686,6 +5740,7 @@ impl<'a> Body<'a> {
                             t::PatKind::Bind {
                                 local, sub: None, ..
                             },
+                        ty: written,
                         ..
                     },
                 init: Some(e),
@@ -5693,7 +5748,7 @@ impl<'a> Body<'a> {
                 name: None,
             } if e.role == t::Role::Proof => {
                 let x = self.local(*local);
-                self.fact(x, e)?;
+                self.fact(x, e, Some(*written))?;
                 // a logical local of the body from here on
                 self.contract.push(*local);
                 self.kept.insert(*local, self.loops.len());
@@ -5735,7 +5790,7 @@ impl<'a> Body<'a> {
             }
             t::Stmt::Expr(e) if e.role == t::Role::Proof && !self.is_kept_assign(e) => {
                 let x = self.fresh("fact");
-                self.fact(x, e)?;
+                self.fact(x, e, None)?;
             }
             t::Stmt::Let {
                 pat,
@@ -7408,13 +7463,23 @@ impl<'a> Body<'a> {
     /// A proof as a fact of the rest of the block: `prove!(P)` alone is a
     /// hole for `P` (`logic.prove`); any other proof is its term, at its
     /// proposition.
-    fn fact(&mut self, x: String, e: &t::Expr) -> R<()> {
-        let (prop, value) = match &e.kind {
+    fn fact(&mut self, x: String, e: &t::Expr, written: Option<t::TyId>) -> R<()> {
+        let (prop, value, opened) = match &e.kind {
             t::ExprKind::Prove(p) => {
-                let prop = self.logic_term(p)?;
-                let id = self.next_id;
-                self.next_id += 1;
-                (prop, c::TmTree::Hole { id })
+                let (prop, opened) = self.logic_with_openings(p)?;
+                let value = opened
+                    .iter()
+                    .find_map(|o| o.equation(&prop))
+                    .unwrap_or_else(|| {
+                        let id = self.next_id;
+                        self.next_id += 1;
+                        if opened.is_empty() {
+                            c::TmTree::Hole { id }
+                        } else {
+                            holes::written(prop.clone(), id)
+                        }
+                    });
+                (prop, value, opened)
             }
             _ => {
                 let t::Ty::Proof(p) = self.tys.d.ty(e.ty) else {
@@ -7438,10 +7503,24 @@ impl<'a> Body<'a> {
                     }
                     _ => self.logic_term(self.tys.d.term(*p))?,
                 };
-                (prop, value)
+                (prop, value, vec![])
             }
         };
-        self.let_fact(x, &prop, &value);
+        if let Some(written) = written
+            && written != e.ty
+            && let t::Ty::Proof(p) = self.tys.d.ty(written)
+            && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+        {
+            let (expected, openings) = self.logic_with_openings(self.tys.d.term(*p))?;
+            let proof = openings
+                .iter()
+                .chain(&opened)
+                .find_map(|o| o.cast(&prop, &expected, &value))
+                .unwrap_or(value);
+            self.let_fact(x, &expected, &proof);
+        } else {
+            self.let_fact(x, &prop, &value);
+        }
         Ok(())
     }
 
@@ -7463,11 +7542,16 @@ impl<'a> Body<'a> {
     /// Each `Nat` quotient it writes gives its facts, which join `L` here,
     /// before the term's use (see [`logic::quotients`]).
     fn logic_term(&mut self, e: &t::Expr) -> R<c::TmTree> {
+        self.logic_with_openings(e).map(|(t, _)| t)
+    }
+
+    fn logic_with_openings(&mut self, e: &t::Expr) -> R<(c::TmTree, Vec<opening::Opening>)> {
         let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         s.parts = parts;
         let t = self.tys.term(e, &mut s)?;
         self.next_id = s.next_id.unwrap_or(self.next_id);
+        let openings = s.openings;
         for (a, m) in logic::quotients(&t) {
             for (prop, proof) in logic::quotient_gives(&a, &m) {
                 // The fact stands before the term: its current values are
@@ -7479,7 +7563,7 @@ impl<'a> Body<'a> {
                 self.let_fact(x, &r#type, &value);
             }
         }
-        Ok(t)
+        Ok((t, openings))
     }
 
     /// `t` with each current value `Now` given a fresh number, the same for
@@ -7636,10 +7720,22 @@ impl<'a> Body<'a> {
                     .iter()
                     .partition(|a| matches!(self.tys.d.ty(a.ty), t::Ty::Proof(_)));
                 let mut largs = vec![];
-                for a in proofs {
-                    largs.push(c::LArg::Term {
-                        t: self.logic_id(a)?,
-                    });
+                let target = self.tys.path(callee.item);
+                for (i, a) in proofs.into_iter().enumerate() {
+                    let (value, openings) = self.logic_with_openings(a)?;
+                    let value = self
+                        .tys
+                        .env
+                        .fn_proofs
+                        .get(&target)
+                        .and_then(|(_, props)| props.get(i))
+                        .and_then(|expected| {
+                            openings
+                                .iter()
+                                .find_map(|o| o.fold_argument(expected, &value))
+                        })
+                        .unwrap_or(value);
+                    largs.push(c::LArg::Term { t: self.id(&value) });
                 }
                 largs.extend(self.entries(e.node, needs)?);
                 // A name for each fact the callee gives, which joins `L`
