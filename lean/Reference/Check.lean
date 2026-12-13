@@ -236,6 +236,12 @@ def modelHead : Ty → Option String
   | .prop => some "prop"
   | _ => none
 
+/-- The member `name` of `Model`, the trait every type meets
+(`types.logical.model`): `T::model(s)` reads `T`'s model. -/
+def modelTraitMember (w : World) (name : String) : Option Nat := do
+  let key ← w.lang.get? "model"
+  ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == name)
+
 /-- Whether some implementation of `Model` is written for the type's head:
 its structural model then does not apply (`types.logical.model.replace`). -/
 def replacedModel (w : World) (t : Ty) : Bool :=
@@ -3492,6 +3498,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             if let some i := found then
               checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
               return ← callSig n w.fns[i]! true exp
+            -- a member of `Model`, which every type meets (`types.logical.model`)
+            if let some i := modelTraitMember w (f.text last) then
+              checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+              return ← callSig n w.fns[i]! true exp #[.int integer]
             if ["truncate", "try_from", "narrow"].contains (f.text last) then
               unsupported "integer conversion method declarations await the conversion/generic work"
               unknownArgs n
@@ -3514,6 +3524,11 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             let candidates ← concreteMembers receiver name #[] #[]
             if candidates.size == 1 then
               return ← associatedConcreteCall n last receiver candidates[0]! exp
+            -- a member of `Model`, which every type meets (`types.logical.model`)
+            if candidates.isEmpty then
+              if let some i := modelTraitMember w name then
+                checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+                return ← callSig n w.fns[i]! true exp #[receiver]
       if ["lend", "lend_mut", "acquire", "release"].contains (f.text last) then
         unsupported "universal place-method signatures are not represented"
       unknownArgs n
