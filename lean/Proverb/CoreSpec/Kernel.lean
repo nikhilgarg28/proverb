@@ -3101,6 +3101,17 @@ def Program.boundOk (P : Program) : Chk Unit := do
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
+  -- A lookup must have one answer, independent of serialization order.
+  let mut seen : Std.HashSet String := {}
+  for (name, _) in P.sigs do
+    if seen.contains name then
+      throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function signature" }
+    seen := seen.insert name
+  let mut bodies : Std.HashSet String := {}
+  for (name, _) in P.bodies do
+    if bodies.contains name then
+      throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function body" }
+    bodies := bodies.insert name
   let P := P.withAnyTypes
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
@@ -3190,10 +3201,16 @@ def Program.check (P : Program) : Chk Unit := do
     unless normTy P T == normTy P d.ty do
       throw { decl := d.name, rule := "core.check.static", detail := "the initializer has another type" }
   let mut erasedBodies := []
-  for (name, _, body) in P.erasedFns do
+  for (name, sig, body) in P.erasedFns do
+    unless sig.erased do
+      throw { decl := name, rule := "core.syntax.functions", detail := "an erased declaration has a runtime signature" }
     let some body := body
       | throw { decl := name, rule := "core.syntax.functions", detail := "no body, and not a trusted declaration" }
     erasedBodies := erasedBodies ++ [(name, body)]
+  -- Permission steps can also occur among ordinary function bodies.
+  for (name, body) in P.bodies do
+    let some sig := P.fns.lookup name | throw { decl := name, rule := "core.syntax.functions", detail := "a body with no signature" }
+    if sig.erased then erasedBodies := erasedBodies ++ [(name, body)]
   erasedAcyclic P erasedBodies
   P.implsOk
   for (name, sig, body) in P.erasedFns do

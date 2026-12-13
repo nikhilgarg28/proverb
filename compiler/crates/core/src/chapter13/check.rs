@@ -6070,6 +6070,68 @@ pub fn check_program_each(
     Ok((fills, failed))
 }
 
+/// Normalize the two serialized body representations before checking any
+/// calls. No declaration can shadow another source of callable signatures.
+type Body<'a> = (&'a str, &'a FnSig, &'a Stmt);
+
+fn function_bodies<'a>(st: &mut Store, p: &'a Program) -> Chk<Vec<Body<'a>>> {
+    use std::collections::{HashMap, HashSet};
+    let records: Vec<_> = p
+        .records
+        .iter()
+        .flat_map(|r| super::kernel::record_fns(st, r))
+        .collect();
+    let mut names = HashSet::new();
+    for name in p
+        .fns
+        .iter()
+        .chain(&p.trusted)
+        .chain(&records)
+        .map(|e| &e.0)
+        .chain(p.erased_fns.iter().map(|e| &e.0))
+    {
+        if !names.insert(name) {
+            return Err(
+                CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
+            );
+        }
+    }
+    let signatures: HashMap<_, _> = p.fns.iter().map(|(name, sig)| (name, sig)).collect();
+    let mut seen = HashSet::new();
+    let mut bodies = Vec::with_capacity(p.erased_fns.len() + p.bodies.len());
+    for (name, (sig, body)) in &p.erased_fns {
+        if !sig.erased {
+            return Err(CoreError::new(
+                Rule::SyntaxFunctions,
+                "an erased declaration has a runtime signature",
+            )
+            .in_decl(name));
+        }
+        let Some(body) = body else {
+            return Err(CoreError::new(
+                Rule::SyntaxFunctions,
+                "no body, and not a trusted declaration",
+            )
+            .in_decl(name));
+        };
+        bodies.push((name.as_str(), sig, body));
+    }
+    for (name, body) in &p.bodies {
+        if !seen.insert(name) {
+            return Err(
+                CoreError::new(Rule::SyntaxFunctions, "duplicate function body").in_decl(name),
+            );
+        }
+        let Some(&sig) = signatures.get(name) else {
+            return Err(
+                CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
+            );
+        };
+        bodies.push((name.as_str(), sig, body));
+    }
+    Ok(bodies)
+}
+
 fn check_program_bodies(
     st: &mut Store,
     p: &Program,
@@ -6087,6 +6149,7 @@ fn check_program_bodies(
         }
         None => Err(e),
     };
+    let bodies = function_bodies(st, p)?;
     // `core.any.kernel`: the constants of the trait value types it writes
     let p = &*super::any::with_any_types(st, p);
     let mut k = Kernel::new_over(st, p, checked, library);
@@ -6188,43 +6251,21 @@ fn check_program_bodies(
             );
         }
     }
-    let mut erased_bodies = vec![];
-    for (name, (_, body)) in &p.erased_fns {
-        let Some(body) = body else {
-            return Err(CoreError::new(
-                Rule::SyntaxFunctions,
-                "no body, and not a trusted declaration",
-            )
-            .in_decl(name));
-        };
-        erased_bodies.push((name.as_str(), body));
-    }
+    // Check one graph, including erased permission steps stored in bodies.
+    let erased_bodies: Vec<_> = bodies
+        .iter()
+        .filter(|(_, sig, _)| sig.erased)
+        .map(|&(name, _, body)| (name, body))
+        .collect();
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     impls_ok(&k, st, checked)?;
-    for (name, (sig, body)) in &p.erased_fns {
-        if let Some(body) = body
-            && !checked(name)
-        {
-            k.scope = super::any::fn_scope(st, sig, body);
-            match check_fn_with(&k, st, sig, body, search) {
-                Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
-                Ok(_) => {}
-                Err(e) => reject(e.in_decl(name))?,
-            }
-        }
-    }
-    for (name, body) in &p.bodies {
-        let Some(sig) = lookup(&p.fns, name.as_str()) else {
-            return Err(
-                CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
-            );
-        };
+    for (name, sig, body) in bodies {
         if checked(name) {
             continue;
         }
         k.scope = super::any::fn_scope(st, sig, body);
         match check_fn_with(&k, st, sig, body, search) {
-            Ok(fs) if !fs.is_empty() => out.push((name.clone(), fs)),
+            Ok(fs) if !fs.is_empty() => out.push((name.to_owned(), fs)),
             Ok(_) => {}
             Err(e) => reject(e.in_decl(name))?,
         }

@@ -1347,6 +1347,8 @@ impl Program {
         for (name, fs) in fills {
             if let Some(b) = self.bodies.find_mut(|b| b.0 == *name) {
                 b.1.fill(st, fs);
+            } else if let Some((_, (_, Some(body)))) = self.erased_fns.find_mut(|b| b.0 == *name) {
+                body.fill(st, fs);
             }
         }
         self
