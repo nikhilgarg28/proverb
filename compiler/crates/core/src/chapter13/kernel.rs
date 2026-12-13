@@ -2301,6 +2301,10 @@ impl<'p> Kernel<'p> {
                 let b = bool_ty(st);
                 scalar(st, b)
             }
+            Ty::Char => {
+                let n = c(st, "Nat", &[]);
+                scalar(st, n)
+            }
             Ty::Tuple { elems } if elems.is_empty() => {
                 let u = unit_ty(st);
                 scalar(st, u)
@@ -3054,7 +3058,8 @@ impl<'p> Kernel<'p> {
                 ..
             } => int_const(st, *value, *width, *signed),
             Const::Bool { value } => c(st, if *value { "Bool.true" } else { "Bool.false" }, &[]),
-            Const::Char { .. } => mk::unrepresented(st, "a char"),
+            // a `char`'s snapshot is its scalar value (`core.syntax.types`)
+            Const::Char { scalar } => nat(st, u128::from(*scalar)),
             Const::Unit => c(st, "PUnit.unit", &[1]),
             Const::Str { .. } => mk::unrepresented(st, "a string"),
         }

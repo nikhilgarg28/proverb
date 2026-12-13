@@ -5267,20 +5267,20 @@ fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) ->
         });
     }
     match (i, ins) {
-        // A comparison of `bool`s, `false` below `true`, by the prelude's
-        // `Bool.not`, `Bool.xor`, `Bool.and` and `Bool.or`.
-        (I::Cmp { op }, [(a, Ty::Bool), (b, Ty::Bool)]) => {
-            let not = |x| app(c("Bool.not", &[]), x);
-            let lt = |x, y| apps(c("Bool.and", &[]), [not(x), y]);
-            let le = |x, y| apps(c("Bool.or", &[]), [not(x), y]);
+        // a `char`'s snapshot is its scalar value, a `Nat`
+        // (`core.syntax.types`)
+        (I::Cmp { op }, [(a, Ty::Char), (b, Ty::Char)]) => {
             let (x, y) = (super::tree::var(a), super::tree::var(b));
+            let beq = |x, y| apps(c("Nat.beq", &[]), [x, y]);
+            let ble = |x, y| apps(c("Nat.ble", &[]), [x, y]);
+            let blt = |x, y| apps(c("Nat.ble", &[]), [app(c("Nat.succ", &[]), x), y]);
             Some(match op {
-                C::Eq => not(apps(c("Bool.xor", &[]), [x, y])),
-                C::Ne => apps(c("Bool.xor", &[]), [x, y]),
-                C::Lt => lt(x, y),
-                C::Le => le(x, y),
-                C::Gt => lt(y, x),
-                C::Ge => le(y, x),
+                C::Eq => beq(x, y),
+                C::Ne => app(c("Bool.not", &[]), beq(x, y)),
+                C::Lt => blt(x, y),
+                C::Le => ble(x, y),
+                C::Gt => blt(y, x),
+                C::Ge => ble(y, x),
             })
         }
         (I::Cmp { op }, [(a, ta), (b, tb)]) => {
