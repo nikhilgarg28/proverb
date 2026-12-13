@@ -2,11 +2,11 @@
 //~ spec: mod.use.namespaces, mod.names.namespace
 
 use std::marker::{Copy as Duplicable, Logical as Erased};
-use std::lifetime::{Ref};
+use std::lifetime::{Lifetime, Ref};
 #[derive(Erased)]
 struct Key {}
 struct key {}
 #[derive(Duplicable)]
 struct Number { x: u32 }
 fn duplicate(x: Number) -> Number { let y = x; x }
-fn indexed<key: Key, T>(x: Ref<key, T>) {}
+fn indexed<key: Lifetime, T>(x: Ref<key, T>) {}
