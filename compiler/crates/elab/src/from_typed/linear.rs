@@ -1420,22 +1420,20 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
         let Fact::Ne(s, t, h) = facts[i].clone() else {
             unreachable!()
         };
+        if splits >= SPLITS {
+            return Err(GaveUp::Cap("splits", SPLITS));
+        }
         let mut rest = facts;
         rest.remove(i);
-        // `depth` None: the case closed by the facts alone, with no split
         let branch = |cmp: (c::TmTree, c::TmTree),
                       rest: &[Fact],
-                      fresh: &mut usize,
-                      depth: Option<usize>|
+                      fresh: &mut usize|
          -> Result<c::TmTree, GaveUp> {
             *fresh += 1;
             let x = format!("$lin.h{fresh}");
             let mut fs = rest.to_vec();
             fs.push(Fact::Le(cmp.0.clone(), cmp.1.clone(), var(&x)));
-            let body = match depth {
-                None => one_case(fs, fresh)?,
-                Some(d) => cases(fs, d, fresh)?,
-            };
+            let body = cases(fs, splits + 1, fresh)?;
             Ok(c::TmTree::Lam {
                 domain: Box::new(le(cmp.0, cmp.1)),
                 body: Box::new(
@@ -1443,27 +1441,8 @@ fn cases(facts: Vec<Fact>, splits: usize, fresh: &mut usize) -> Result<c::TmTree
                 ),
             })
         };
-        let (below, above) = ((succ(s.clone()), t.clone()), (succ(t.clone()), s.clone()));
-        // A side the other facts refute leaves one case: the `!=` is then an
-        // inequality, and the split counts for nothing.
-        let quick = (
-            branch(below.clone(), &rest, fresh, None).ok(),
-            branch(above.clone(), &rest, fresh, None).ok(),
-        );
-        let (k1, k2) = match quick {
-            (Some(k1), Some(k2)) => (k1, k2),
-            (Some(k1), None) => (k1, branch(above, &rest, fresh, Some(splits))?),
-            (None, Some(k2)) => (branch(below, &rest, fresh, Some(splits))?, k2),
-            (None, None) => {
-                if splits >= SPLITS {
-                    return Err(GaveUp::Cap("splits", SPLITS));
-                }
-                (
-                    branch(below, &rest, fresh, Some(splits + 1))?,
-                    branch(above, &rest, fresh, Some(splits + 1))?,
-                )
-            }
-        };
+        let k1 = branch((succ(s.clone()), t.clone()), &rest, fresh)?;
+        let k2 = branch((succ(t.clone()), s.clone()), &rest, fresh)?;
         return Ok(apps(konst("Lin.split_ne"), [s, t, h, k1, k2]));
     }
     let mut subs = vec![];
