@@ -1,5 +1,6 @@
 //~ question: In an arm of a `match` on a logical variable, does a fact the arm states about the variable hold at the arm's constructor?
-//~ spec: logic.match.refine
+//~ spec: logic.match.refine, logic.unreachable.logic
+//~ rfc: 0055
 
 #[derive(Logical)]
 pub enum Seq<T> {

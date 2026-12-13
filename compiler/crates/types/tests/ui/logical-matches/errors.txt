@@ -22,6 +22,15 @@ error[P0246]: a binding mode is not a pattern of logical code
    |
    = `matches!` in logical code matches a model, which is not borrowed, has no slices and holds no proofs
 
+warning[W0003]: `x` is never used
+  --> app/main.prvb:41:63
+   |
+41 | logic fn modes(m: Option<u32>) -> Prop { matches!(m, Some(mut x)) }
+   |                                                               ^ unused name
+help: begin the name with `_`, or remove it
+   |
+41 | logic fn modes(m: Option<u32>) -> Prop { matches!(m, Some(mut _x)) }
+
 error[P0244]: a `let` can be named only when its value is a place
   --> app/main.prvb:44:8
    |
@@ -38,6 +47,15 @@ error[P0241]: no value reaches the rest of `matches!`
 47 | fn cannot_fail(n: u32) -> bool { matches!(n, k) }
    |                                              ^ this pattern matches every value
 help: bind the value with `let p = e;`
+
+warning[W0003]: `k` is never used
+  --> app/main.prvb:47:46
+   |
+47 | fn cannot_fail(n: u32) -> bool { matches!(n, k) }
+   |                                              ^ unused name
+help: begin the name with `_`, or remove it
+   |
+47 | fn cannot_fail(n: u32) -> bool { matches!(n, _k) }
 
 error[P0244]: this arm's guard states no proposition, so a name cannot prove it
   --> app/main.prvb:51:9

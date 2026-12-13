@@ -2128,18 +2128,15 @@ impl Types<'_> {
 
     fn sig(&self, f: &t::FnDecl, names: &[String]) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
-        if f.attrs.trusted
-            || f.attrs
-                .lang
-                .as_deref()
-                .is_some_and(|l| l != ABORT && l != UNREACHABLE)
-        {
-            return unsupported(node, "a trusted or language item");
+        if f.attrs.trusted {
+            return unsupported(node, "a trusted item");
         }
         // A function of `std` that is a primitive of the core carries its
         // language item and has no body (`core.check.intrinsic`).
         let intrinsic = match &f.attrs.lang {
+            // `abort` is Core's statement, not a primitive operation
             None => None,
+            Some(item) if item == ABORT || item == UNREACHABLE => None,
             Some(item) => match intrinsic_of_lang_item(item) {
                 Some((i, ty))
                     if f.body.is_none()
@@ -2530,6 +2527,7 @@ enum Frame {
     Join {
         j: String,
         listed: Vec<(String, String)>,
+        /// The proofs each jump passes.
         params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     },
@@ -5150,6 +5148,13 @@ enum ArmExit {
 
 impl<'a> Body<'a> {
     fn match_(&mut self, scrutinee: &t::Expr, arms: &[t::Arm], dest: Dest) -> R<()> {
+        // `match p {}` on a proof of `False` ends the path
+        // (`core.check.absurd`, `logic.unreachable`).
+        if arms.is_empty() && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
+            let t = self.logic_term(scrutinee)?;
+            self.end_with(c::Stmt::Absurd { t }, vec![]);
+            return Ok(());
+        }
         let names: Vec<_> = arms.iter().map(|a| a.name.map(|h| (h, true))).collect();
         self.match_named(scrutinee, arms, &names, dest)
     }
@@ -5162,13 +5167,6 @@ impl<'a> Body<'a> {
         names: &[Option<(t::LocalId, bool)>],
         dest: Dest,
     ) -> R<()> {
-        // `match p {}` on a proof of `False` ends the path
-        // (`core.check.absurd`, `logic.unreachable`).
-        if arms.is_empty() && matches!(self.tys.d.ty(scrutinee.ty), t::Ty::Proof(_)) {
-            let t = self.logic_term(scrutinee)?;
-            self.end_with(c::Stmt::Absurd { t }, vec![]);
-            return Ok(());
-        }
         let (place, by_value) = self.matched(scrutinee)?;
         if self.ended() {
             return Ok(());
@@ -5833,7 +5831,7 @@ impl<'a> Body<'a> {
         self.push(Frame::Join {
             j: jk,
             listed,
-            params: vec![],
+            params,
             rest: tree,
         });
         self.seg.flow = flow;

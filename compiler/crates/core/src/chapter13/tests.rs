@@ -261,6 +261,7 @@ fn a_wrapping_result_snapshot_checks() {
         let t = Ty::Int {
             width: w,
             signed: false,
+            size: false,
         };
         let l = vec![("x".to_string(), k.snap(&t)), ("y".to_string(), k.snap(&t))];
         for op in [ArithOp::Add, ArithOp::Sub, ArithOp::Mul] {
