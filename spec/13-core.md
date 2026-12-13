@@ -849,7 +849,13 @@ holds every value of the source's, signed to unsigned excluded) gives the
 snapshot of the same value, `Int.ofNat x` from unsigned to signed, whose
 fit follows from the source's bound, decided against the target's; a
 proved narrowing conversion from unsigned, or from signed to signed, does
-too, its fit following from its proof parameter.
+too, its fit following from its proof parameter. Any other wrapping
+conversion keeps the low `W` bits of the source's two's complement, read
+in the target's signedness: to an unsigned type, the source's bits at the
+wider of the two widths (the prelude's `Int.toBits` for a signed source)
+modulo `2^W`, which fits by `Nat.mod_lt`; to a signed type, the source's
+`Int` value wrapped as a wrapping signed `+` is, which fits by
+`Int.wrap_fits`.
 A primitive operation's declaration has no `gives`: what it gives is this
 value. Its result's content is a fresh variable `r`, defined in `L` as that
 value (`r : Snap T := t`, [core.ctx](#contexts)): the value mentions the

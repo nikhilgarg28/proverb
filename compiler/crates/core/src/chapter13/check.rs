@@ -5027,6 +5027,56 @@ fn prim_value_tree(
                 ],
             ))
         };
+        // A wrapping conversion keeps the low `W` bits of the source's two's
+        // complement, read in the target's signedness: to unsigned, `u % 2^W`
+        // of the source's bits `u` at the wider of the two widths
+        // (`Int.toBits`); to signed, the source's `Int` value wrapped into the
+        // target (`Int.wrap_fits`). Where every value of the source fits the
+        // target, that is the value itself, stated as such below.
+        let wrapping = || -> Option<TT> {
+            if st {
+                let e = if sa { x.clone() } else { int_of_nat(x.clone()) };
+                let (lim, half) = (pow2(wt), pow2(wt - 1));
+                let z = apps(c("Int.add", &[]), [e, int_of_nat(half.clone())]);
+                let mod_m = |t: TT| apps(c("Int.tmod", &[]), [t, int_of_nat(lim.clone())]);
+                let value = apps(
+                    c("Int.sub", &[]),
+                    [
+                        mod_m(apps(
+                            c("Int.add", &[]),
+                            [mod_m(z.clone()), int_of_nat(lim.clone())],
+                        )),
+                        int_of_nat(half.clone()),
+                    ],
+                );
+                let one = apps(
+                    c("Nat.ble.sound", &[]),
+                    [
+                        nat(1),
+                        half.clone(),
+                        apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+                    ],
+                );
+                let fits = apps(
+                    c("Int.wrap_fits", &[]),
+                    [
+                        half,
+                        lim.clone(),
+                        apps(c("Eq.refl", &[1]), [c("Nat", &[]), lim]),
+                        one,
+                        z,
+                    ],
+                );
+                snap(wt, true, value, fits)
+            } else {
+                let u = if sa {
+                    apps(c("Int.toBits", &[]), [pow2(ws.max(wt)), x.clone()])
+                } else {
+                    x.clone()
+                };
+                wrapped(wt, u)
+            }
+        };
         return match (sa, st, mode, proofs) {
             (false, false, Wrapping, _) if wt >= ws => snap(wt, false, x.clone(), widened(x)?),
             (false, true, Wrapping, _) if wt > ws => {
@@ -5063,6 +5113,7 @@ fn prim_value_tree(
                 );
                 snap(wt, true, int_of_nat(x), fits)
             }
+            (_, _, Wrapping, _) => wrapping(),
             (true, true, Proved, [pf]) if wt < ws => signed_exact(wt, x, pf),
             _ => None,
         };
