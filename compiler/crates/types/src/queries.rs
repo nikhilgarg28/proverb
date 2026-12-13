@@ -756,14 +756,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         // run time and is copied and dropped freely: it adds no class
         // requirement; a permission or proof field is not represented
         let holds_nothing = |f: &crate::items::FieldSig| {
-            f.logical
-                && !f.proof
-                && match self.store.read_kind(f.ty) {
-                    k if k.logical() => true,
-                    Kind::Associated(tr, ..) => Some(tr) == self.sigs.model_trait,
-                    Kind::Adt(id, _) => self.sigs.adts.get(&id).is_some_and(|d| d.logical),
-                    _ => false,
-                }
+            f.logical && !f.proof && self.sigs.logical_value(self.store.read_kind(f.ty))
         };
         if a.kind == AdtKind::Union
             || a.logical

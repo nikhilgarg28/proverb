@@ -94,6 +94,9 @@ struct StepBody<'t, 'a> {
     deeds: BTreeMap<t::LocalId, (String, c::LogicalTy)>,
     frames: Vec<Frame>,
     fresh: u32,
+    /// The logical values the body names by `let`, each its Core name
+    /// and the term it stands for.
+    lets: Vec<(String, c::TmTree)>,
 }
 
 impl Types<'_> {
@@ -128,6 +131,7 @@ impl Types<'_> {
             deeds,
             frames: vec![],
             fresh: 0,
+            lets: vec![],
         };
         let ret = body.block(b)?;
         Ok(body.close(ret))
@@ -146,7 +150,11 @@ impl StepBody<'_, '_> {
 
     fn term(&self, e: &t::Expr) -> R<c::TmTree> {
         let mut s = logic::Scope::new(&self.logical, &[], &self.names);
-        self.tys.term(e, &mut s)
+        let t = self.tys.term(e, &mut s)?;
+        Ok(match self.lets.is_empty() {
+            true => t,
+            false => holes::subst_under(&t, &self.lets),
+        })
     }
 
     /// The statements so far around `last`.
@@ -237,6 +245,16 @@ impl StepBody<'_, '_> {
             && let Some(d) = self.deeds.remove(&from)
         {
             self.deeds.insert(*to, d);
+            return Ok(());
+        }
+        // a logical value named: the term it stands for, wherever the
+        // body names it
+        if let [to] = binds.as_slice()
+            && Self::read_local(init).is_none_or(|l| !self.deeds.contains_key(&l))
+        {
+            let t = self.term(init)?;
+            self.logical.push(*to);
+            self.lets.push((self.names[to.0 as usize].clone(), t));
             return Ok(());
         }
         unsupported(init.node, "this value in a permission step")
