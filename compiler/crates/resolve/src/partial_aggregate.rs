@@ -41,6 +41,46 @@ fn length(n: Node<'_>, text: &str) -> Option<usize> {
         .ok()
 }
 
+// Resolve local non-parameterized aliases only to choose an expansion.
+// The types stage still checks the actual identities of both sides.
+struct Names<'a> {
+    records: BTreeSet<&'a str>,
+    aliases: BTreeMap<&'a str, Node<'a>>,
+}
+
+impl<'a> Names<'a> {
+    fn read(root: Node<'a>, text: &'a str) -> Self {
+        let aliases = root
+            .children()
+            .filter(|n| n.kind() == K::TypeItem && n.child(K::Generics).is_none())
+            .filter_map(|n| {
+                let name = n.child(K::Ident)?.text(text);
+                let ty = n
+                    .children()
+                    .find(|c| matches!(c.kind(), K::ArrayType | K::TupleType | K::PathType))?;
+                Some((name, ty))
+            })
+            .collect();
+        Self {
+            records: local_records(root, text),
+            aliases,
+        }
+    }
+
+    fn expand(&self, mut t: Node<'a>, text: &'a str) -> Option<Node<'a>> {
+        for _ in 0..=32 {
+            if t.kind() != K::PathType {
+                return Some(t);
+            }
+            let Some(&next) = self.aliases.get(t.text(text)) else {
+                return Some(t);
+            };
+            t = next;
+        }
+        None
+    }
+}
+
 // A local record has a concrete snapshot shape. Keep it in the
 // contract instead of asking a call site to reconstruct that shape from
 // the abstract model of a generic payload. The record remains opaque.
@@ -55,12 +95,6 @@ fn local_records<'a>(root: Node<'a>, text: &'a str) -> BTreeSet<&'a str> {
                 )
             })
         })
-        .filter(|n| {
-            n.children()
-                .filter(|b| b.kind() == K::Bounds)
-                .flat_map(|b| b.children())
-                .any(|a| a.kind() == K::Bound && a.text(text) == "Copy")
-        })
         .filter_map(|n| n.child(K::Ident).map(|id| id.text(text)))
         .collect()
 }
@@ -73,14 +107,18 @@ impl PartialPlan {
         b: Node<'a>,
         text: &'a str,
         products: &Products<'_>,
-        records: &BTreeSet<&str>,
+        names: &Names<'a>,
         depth: u32,
+        budget: &mut usize,
     ) -> Option<Self> {
         if depth > 32 {
             return None;
         }
-        let slot = || Self::Slot(records.get(b.text(text)).map(|t| (*t).into()));
+        *budget = budget.checked_sub(1)?;
+        let b = names.expand(b, text)?;
+        let slot = || Self::Slot(names.records.get(b.text(text)).map(|t| (*t).into()));
         let a = if let Some(a) = a {
+            let a = names.expand(a, text)?;
             if a.text(text) == b.text(text) {
                 return Some(Self::Same);
             }
@@ -110,8 +148,9 @@ impl PartialPlan {
                         child,
                         text,
                         products,
-                        records,
+                        names,
                         depth + 1,
+                        budget,
                     )?);
                 }
                 if partial.is_some_and(|mut p| p.next().is_some()) {
@@ -131,7 +170,15 @@ impl PartialPlan {
                 };
                 let b = b.children().find(|t| !t.is_token())?;
                 Some(Self::Array(
-                    Box::new(Self::syntax(child, b, text, products, records, depth + 1)?),
+                    Box::new(Self::syntax(
+                        child,
+                        b,
+                        text,
+                        products,
+                        names,
+                        depth + 1,
+                        budget,
+                    )?),
                     n,
                 ))
             }
@@ -146,21 +193,22 @@ impl PartialPlan {
 
     pub fn request<'a>(written: Node<'a>, text: &'a str, root: Node<'a>) -> Option<Self> {
         let products = partial::products(root, text).ok()?;
-        Self::plan(written, text, &products, &local_records(root, text))
+        Self::plan(written, text, &products, &Names::read(root, text))
     }
 
     fn plan<'a>(
         written: Node<'a>,
         text: &'a str,
         products: &Products<'_>,
-        records: &BTreeSet<&str>,
+        names: &Names<'a>,
     ) -> Option<Self> {
         let mut ts = written.children().filter(|t| !t.is_token());
         let (a, b) = (ts.next()?, ts.next()?);
+        let b = names.expand(b, text)?;
         if ts.next().is_some() || !matches!(b.kind(), K::TupleType | K::ArrayType) {
             return None;
         }
-        let p = Self::syntax(Some(a), b, text, products, records, 0)?;
+        let p = Self::syntax(Some(a), b, text, products, names, 0, &mut 1024)?;
         matches!(p, Self::Tuple(_) | Self::Array(..)).then_some(p)
     }
 
@@ -175,7 +223,7 @@ impl PartialPlan {
         }
     }
 
-    fn types(&self, copy: bool, name: &mut String, params: &mut Vec<String>) -> (String, String) {
+    fn types(&self, name: &mut String, params: &mut Vec<String>) -> (String, String) {
         match self {
             Self::Slot(Some(t)) => {
                 write!(name, "r{}_{t}", t.len()).unwrap();
@@ -183,12 +231,7 @@ impl PartialPlan {
             }
             Self::Same | Self::Slot(None) => {
                 let v = format!("T{}", params.len());
-                let constraint = if copy {
-                    "std::marker::Copy"
-                } else {
-                    "?Discard"
-                };
-                params.push(format!("{v}: {constraint}"));
+                params.push(format!("{v}: ?Discard"));
                 if matches!(self, Self::Same) {
                     name.push('i');
                     (v.clone(), v)
@@ -203,14 +246,13 @@ impl PartialPlan {
             }
             Self::Tuple(ts) => {
                 name.push('t');
-                let (a, b): (Vec<_>, Vec<_>) =
-                    ts.iter().map(|t| t.types(copy, name, params)).unzip();
+                let (a, b): (Vec<_>, Vec<_>) = ts.iter().map(|t| t.types(name, params)).unzip();
                 name.push('e');
                 (tuple(a), tuple(b))
             }
             Self::Array(t, n) => {
                 write!(name, "a{n}_").unwrap();
-                let (a, b) = t.types(true, name, params);
+                let (a, b) = t.types(name, params);
                 (format!("[{a}; {n}]"), format!("[{b}; {n}]"))
             }
         }
@@ -266,7 +308,7 @@ impl PartialPlan {
         }
         .to_string();
         let mut params = vec![];
-        let (a, b) = self.types(false, &mut name, &mut params);
+        let (a, b) = self.types(&mut name, &mut params);
         let mut body = Body {
             opening,
             uses_input: false,
@@ -327,7 +369,7 @@ pub(super) fn generate(parsed: &Parsed, text: &str, products: &Products<'_>, out
         return;
     }
     let mut functions = BTreeMap::new();
-    let records = local_records(parsed.tree.root(), text);
+    let names = Names::read(parsed.tree.root(), text);
     for n in parsed.tree.all().filter(|n| n.kind() == K::CallExpr) {
         let Some(seg) = n
             .child(K::PathExpr)
@@ -342,7 +384,7 @@ pub(super) fn generate(parsed: &Parsed, text: &str, products: &Products<'_>, out
         };
         if let Some(pair) = seg
             .child(K::GenericArgs)
-            .and_then(|g| PartialPlan::plan(g, text, products, &records))
+            .and_then(|g| PartialPlan::plan(g, text, products, &names))
             && let Some((name, code)) = pair.function(opening)
         {
             functions.insert(name, code);

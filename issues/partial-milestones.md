@@ -1,0 +1,84 @@
+# Partial construction and conversion
+
+- **Kind:** task
+- **Status:** open
+- **Blocks:** general staged construction, heap cell conversion and vector spare capacity
+- **Rules:** `values.drop.union`, `core.check.destruct`, `core.check.element`, `core.check.hold`, `mem.retype`
+
+## Goal
+
+Finish the staged construction work approved in RFCs 0075 through 0077.
+Preserve private constructors, outstanding loans and all independent
+linear and destruction obligations. The compiler must validate each
+conversion. The caller cannot supply a representation witness.
+
+## Checklist
+
+### Structural conversion
+
+- [x] Check the standard slot, identity, fixed tuple and array cases and
+  designated product companions in checked source.
+- [x] Derive generic named products with nested companions in the same
+  file, preserving type arguments and private fields. Test local aliases,
+  public conversions across modules and the opaque leaf default.
+- [ ] Generalize nested shapes across module boundaries, parameterized
+  aliases and dependent generic uses.
+- [ ] Exercise the relation through generic calls and the associated
+  type of every Partible implementation.
+- [x] Compare release objects against direct scalar, record and array
+  controls on LLVM and Cranelift with `perf/partial/forward.py`.
+- [x] Compare open and finish separately for slots and products. Include
+  generic specialization, a zero-length array and an eight-element array.
+- [ ] Verify shared generic bodies, larger inputs and callers that
+  cannot share a stack slot.
+
+### Ownership and loans
+
+- [x] Construct, take, open and finish fixed non-Copy arrays without
+  duplication. Run a linear swap on all three backends in both profiles.
+- [x] Prove empty cleanup for fixed nested arrays and zero-sized slots.
+  Reject loss of a live payload and an index move in a handwritten body.
+- [ ] Extend recursive empty disposal to arbitrary lengths, overwritten
+  subobjects and dependent generic representations. Retain all independent
+  destruction and linear obligations.
+- [ ] Support same-mode loans through full products, arrays and slices.
+  Restore the final payload and retain the identity of every slot.
+  Reject holes, aliasing and weakening a mutable view.
+
+### Generic filling
+
+- [ ] Carry const lengths through Chapter 13 checking and erasure.
+- [x] Prove reads at a written index and preservation at a distinct
+  index. Check counterexamples with insufficient bounds or separation.
+- [x] Check an in-place push with a quantified full prefix and empty
+  suffix, including the previously vacuous prefix at construction.
+- [ ] Check a single in-place Filling implementation with a quantified
+  full prefix and empty suffix across lengths, including zero.
+
+### Storage, vectors and measurements
+
+- [ ] Implement RFC 0076 with preserved cell identities, fractions and
+  snapshots. Exercise init, take and retyping under exclusive ownership.
+- [ ] Implement RFC 0077 with ordered commit, correct cleanup and
+  allocator obligations.
+- [ ] Compare release benchmarks and compile times at each milestone.
+  Record backend differences and investigate regressions.
+- [ ] Run model, compiler, diagnostic, differential and repository checks.
+  Publish the evidence in the stacked pull requests.
+
+The separate [assignment decision](slot-assignment.md) does not block
+implementation. The lending accessors belong to a separate effort.
+
+## Log
+
+### 2026-12-13, PR #233
+
+Started tracking the implementation against the accepted design and
+the direct release controls. Keep an item open until it has positive and
+negative coverage appropriate to the rule.
+
+The native [release checks](../perf/partial/forward.py) compare ten
+programs with matched direct controls in both LLVM and Cranelift. The
+[quantified builder](../perf/partial/quantified.prvb) still fixes its
+capacity in the source. Investigate repeated pushes and nested cleanup
+as separate compile-time workloads.

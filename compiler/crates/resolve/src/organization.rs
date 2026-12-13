@@ -162,8 +162,10 @@ impl Loader<'_> {
             (text, parsed)
         } else {
             let mut text = text;
+            let offset = text.len() as u32;
             text.push_str(&extra);
-            let parsed = select(parse_module(&text), &text, self.configuration);
+            let mut parsed = select(parse_module(&text), &text, self.configuration);
+            parsed.expansion_start = Some(offset);
             (text, parsed)
         };
         let embedded_manifest = parsed
@@ -237,6 +239,7 @@ impl Loader<'_> {
             },
             comments: vec![],
             ordinals: parsed.ordinals.clone(),
+            expansion_start: parsed.expansion_start,
         });
         let entry = self.out.modules.len();
         let declared_in = self.declaring.take();

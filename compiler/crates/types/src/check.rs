@@ -6917,43 +6917,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let sigs = self.cx.sigs;
         let reader = self.cx.reader;
-        if !self.tys.list(xs).is_empty()
-            || !self.tys.list(ys).is_empty()
-            || !crate::items::partible_product(&reader, y)
-        {
+        if self.tys.list(xs) != self.tys.list(ys) || !crate::items::partible_product(&reader, y) {
             return None;
         }
         sigs.impls_of.get(&y)?.iter().any(|i| {
             let imp = &sigs.impls[i.0 as usize];
             matches!(imp.interface, Some((Def::Item(tr), _)) if reader.std().is_lang(tr, "partible"))
-                && imp.associated.iter().any(|a| a.name == "Partial" && a.value == Some(partial))
+                && imp.associated.iter().any(|a| a.name == "Partial" && a.value.is_some_and(|ty|
+                    matches!(sigs.interner.global_kind(ty), Kind::Adt(item, _) if item == x)))
         }).then_some((x, y))
-    }
-
-    // Screen out attempts to copy linear children at the user's call
-    // site. The ordinary call and body checks are still authoritative.
-    fn partial_array_element(&self, ty: Ty) -> bool {
-        match self.kind(ty) {
-            Kind::Array(t, _) => self.partial_array_element(t),
-            Kind::Tuple(ts) => self
-                .tys
-                .list(ts)
-                .iter()
-                .all(|&t| self.partial_array_element(t)),
-            Kind::Adt(id, args) if self.tys.list(args).is_empty() => {
-                self.cx.sigs.adts.get(&id).is_some_and(|a| a.copy)
-            }
-            _ => matches!(
-                crate::queries::class_evidence(
-                    self.cx.reader.resolved(),
-                    self.cx.sigs,
-                    &self.tys,
-                    &self.f,
-                    ty
-                ),
-                Ok((true, _))
-            ),
-        }
     }
 
     /// Infer payloads from both resolved types. A source spelling can
@@ -6979,9 +6951,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return false;
                     };
                     return self.tys.list(args).is_empty()
-                        && self.cx.sigs.adts.get(&item).is_some_and(|decl| {
-                            decl.file == self.file && decl.copy && &decl.name == name
-                        });
+                        && self
+                            .cx
+                            .sigs
+                            .adts
+                            .get(&item)
+                            .is_some_and(|decl| decl.file == self.file && &decl.name == name);
                 }
                 out.push(whole);
                 true
@@ -6994,13 +6969,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     })
             }
             (Plan::Array(t, n), Kind::Array(a, Some(m)), Kind::Array(b, Some(k))) => {
-                // This implementation indexes a whole array. Only select it
-                // when each read is legal. In particular, never synthesize
-                // a copy of a linear child, even for opening.
-                m == k
-                    && m == *n as u64
-                    && self.partial_arguments(t, a, b, out)
-                    && self.partial_array_element(b)
+                m == k && m == *n as u64 && self.partial_arguments(t, a, b, out)
             }
             (Plan::Tuple(ts), Kind::Tuple(xs), Kind::Tuple(ys)) => {
                 let (xs, ys) = (self.tys.list(xs), self.tys.list(ys));
@@ -7103,7 +7072,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
             match self.find_method(owner, method, at, true, Some(ty)) {
                 Method::Fn(fid, None) if sigs.fns[fid.0 as usize].file == sigs.adts[&y].file => {
                     self.spec_closed_member(at, fid, None);
-                    return Some(self.call_instantiated(n, fid, at, args, None, vec![]));
+                    let Kind::Adt(_, params) = self.kind(ty) else {
+                        return None;
+                    };
+                    return Some(self.call_instantiated(
+                        n,
+                        fid,
+                        at,
+                        args,
+                        None,
+                        self.tys.list(params).to_vec(),
+                    ));
                 }
                 Method::Missing => return Some(self.error_ty()),
                 _ => {}
@@ -7115,7 +7094,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             format!("no conversion to `{}` from `{}`", to.text(self.text), from.text(self.text)),
             written.span(),
             "these types have no checked conversion",
-        ).help("use the same type, one Slot layer, a declared companion, or matching tuples or arrays. Array elements currently require Copy"));
+        ).help("use the same type, one Slot layer, a declared companion, or matching tuples or arrays."));
         self.unchecked_args(args);
         Some(self.error_ty())
     }

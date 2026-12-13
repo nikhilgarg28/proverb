@@ -187,6 +187,10 @@ pub struct Give {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FnAttrs {
+    /// This body was synthesized by the checked partial expansion. It
+    /// consumes arrays as products, never through indexed source moves.
+    #[serde(default)]
+    pub partial_expansion: bool,
     pub erased: bool,
     pub trusted: bool,
     pub c_abi: bool,

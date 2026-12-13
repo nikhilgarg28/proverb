@@ -174,9 +174,11 @@ fn main() -> u32 {
 }
 ```
 
-Use `point.open()` for the reverse direction. The current derive handles
-non-generic structs with named fields, tuples, small fixed arrays of
-copyable elements and other derived products in the same module file.
+Use `point.open()` for the reverse direction. Derivation supports
+named fields, type parameters, tuples, small fixed arrays and other
+derived products in the same module file. A field declared as a type
+parameter `T` stores one `Slot<T>`. A field declared as a local derived
+product `Pair<T>` stores its companion `PartialPair<T>`.
 The generated conversions have the product's visibility only if every
 field is public. A private field keeps those methods private.
 
@@ -208,13 +210,15 @@ fn reopen(xs: [u32; 2]) -> [Slot<u32>; 2] {
 }
 ```
 
-Use the literal tuple or fixed array types at the conversion site.
+A tuple or fixed array can be written directly at the conversion site
+or named by a local type alias without parameters.
 For example, `finish<(Slot<u32>, bool), (u32, bool)>` checks the first
 field and preserves the second unchanged. An empty array requires no
-tag proof. Tuple elements may move linear values. The array implementation
-indexes by value and currently requires `Copy`. A nested product must have
-a companion in the same file. Type aliases hiding the shape, symbolic
-lengths and generic structural bounds are outside this implementation.
+tag proof. Tuple and fixed array conversions consume their input
+as one owned product. Each field or element can move exactly once,
+including a linear value. A nested product must have a companion in the
+same file. Imported array aliases, symbolic lengths and generic
+structural bounds remain outside this expansion.
 
 Indexing a partial array borrows just the selected component. Using the
 same `Point` declaration, the following program returns 9. Replacing the
@@ -252,8 +256,10 @@ fn packet(first: u32, second: u32) -> Packet {
 This expansion emits a contract per leaf. The 1,024-node expansion budget
 and depth limit of 32 protect the generator. Proof costs can become high
 well before those limits. Use a standalone array of slots for larger
-sparse construction. The current array-field methods index elements by
-value and require copies when moving out through an index is unavailable.
+sparse construction. For a linear payload, `[Slot::Empty; 2]` constructs
+two empty slots independently. At scope exit the checker needs proof
+that every such slot is empty. Use `take` to consume a payload through
+an index. The array stays whole and the slot becomes empty again.
 
 [An in-place builder for two slots](../perf/partial/in_place.prvb)
 uses a single `push(&mut self, x)` and a checked step per index. Its
@@ -262,3 +268,12 @@ The first push proves that the other slot stays empty. The second
 proves that the first slot keeps its value. After both pushes,
 `complete` returns a whole array. This example uses a fixed capacity
 and copyable elements.
+
+[The quantified version](../perf/partial/quantified.prvb) uses one
+indexed write for all positions. At `push`, every position below `len`
+is full and every in-bounds position at or above `len` is empty. The
+empty suffix permits the next write. The postcondition establishes the
+new prefix and suffix and records the value at the written index. At
+`complete`, the prefix covers every index. This example fixes the
+capacity at four and requires copyable elements. The tag invariant
+alone does not specify what values the earlier pushes wrote.

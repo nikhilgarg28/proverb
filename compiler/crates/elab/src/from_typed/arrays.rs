@@ -186,14 +186,25 @@ pub(super) fn literal_element(e: c::TmTree, x: c::TmTree, i: u128, n: u128) -> O
         t_::c("Nat.le_add", &[]),
         [t_::nat(i + 1), t_::nat(n - i - 1)],
     );
-    let (i, n) = (t_::nat(i), t_::nat(n));
+    Some(element(e, x, t_::nat(i), t_::nat(n), h))
+}
+
+/// Project first, then take the model, including for a symbolic index.
+/// The supplied proof must establish i < n in the current telescope.
+pub(super) fn element(
+    e: c::TmTree,
+    x: c::TmTree,
+    i: c::TmTree,
+    n: c::TmTree,
+    h: c::TmTree,
+) -> c::TmTree {
     let xs = t_::array_list(e.clone(), n.clone(), x.clone());
     let len = snd(&e, &n, &x);
     let bound = t_::apps(
         t_::c("List.index_lt", &[]),
         [e.clone(), xs.clone(), i.clone(), n, h, len],
     );
-    Some(t_::apps(t_::c("List.get", &[]), [e, xs, i, bound]))
+    t_::apps(t_::c("List.get", &[]), [e, xs, i, bound])
 }
 
 /// `fun xs => _ : len M (map f xs) = len E xs`, by the list's recursor:
@@ -348,7 +359,7 @@ fn projected(t: &c::TmTree) -> &c::TmTree {
     t
 }
 
-/// A tag test or a payload equation on a literal subscript after a write.
+/// A tag test or a payload equation on a subscript after a write.
 /// A write replaces just its own element. The prelude proof rewrites
 /// the read, even when the initial list came from a call and is opaque.
 pub(super) fn after_write(
@@ -387,16 +398,48 @@ pub(super) fn after_write(
     let [e, list, j, h] = args[..] else {
         return None;
     };
-    if !is_const(get, "List.get") {
+    if !is_const(get, "List.get") || has_loose(target) {
         return None;
     }
     let (modify, args) = spine(projected(list));
+    // Prove an empty suffix straight from [Slot::Empty; N]. This
+    // works for symbolic positions without recursing over N elements.
+    if is_const(modify, "List.replicate")
+        && let [_, n, v] = args[..]
+    {
+        let equation = t_::apps(
+            t_::c("List.get_replicate", &[]),
+            [e.clone(), n.clone(), v.clone(), j.clone(), h.clone()],
+        );
+        let body = abstract_term(&shift(goal, 2), target, 1)?;
+        let open = abstract_term(&shift(goal, 1), target, 0)?;
+        let proof = prove(super::holes::instantiate(&open, v))?;
+        return Some(transport(e, target, v, &equation, body, proof));
+    }
     let [_, xs, i, f] = args[..] else { return None };
-    if !is_const(modify, "List.modify") || has_loose(target) {
+    if !is_const(modify, "List.modify") {
         return None;
     }
-    let (T::Nat { n: write }, T::Nat { n: read }) = (projected(i), projected(j)) else {
-        return None;
+    // When both indices reduce to numerals, get_modify computes
+    // directly. For symbolic indices supply actual evidence to one
+    // of the two specialized prelude lemmas. A syntactic mismatch
+    // alone never tells us the two places are disjoint.
+    let mut split = false;
+    let (same, evidence) = match (projected(i), projected(j)) {
+        (T::Nat { n: write }, T::Nat { n: read }) => (write == read, None),
+        _ => {
+            let equality = t_::eq(t_::c("Nat", &[]), i.clone(), j.clone());
+            if let Some(h) = prove(equality.clone()) {
+                (true, Some(("List.get_same", h)))
+            } else if let Some(h) = prove(t_::not_prop(equality)) {
+                (false, Some(("List.get_other", h)))
+            } else if matches!(j,T::Var {x} if x.starts_with("$intro")) {
+                split = true;
+                (false, None)
+            } else {
+                return None;
+            }
+        }
     };
     let args = [
         e.clone(),
@@ -411,15 +454,80 @@ pub(super) fn after_write(
         t_::c("List.get", &[]),
         [e.clone(), xs.clone(), j.clone(), bound.clone()],
     );
-    let value = if write == read {
+    // Inside a quantified postcondition j can be either the updated
+    // position or an old one. Prove both smaller read goals separately.
+    // Bool.rec on Nat.beq is a proof term only. It emits no runtime test.
+    let body = abstract_term(&shift(goal, 2), target, 1)?;
+    let open = abstract_term(&shift(goal, 1), target, 0)?;
+    if split {
+        let eq = t_::eq(t_::c("Nat", &[]), i.clone(), j.clone());
+        let decision = t_::apps(t_::c("Nat.beq", &[]), [i.clone(), j.clone()]);
+        let is = |b| t_::eq(t_::bool_ty(), decision.clone(), b);
+        let pi = |d, b| T::Pi {
+            domain: Box::new(d),
+            body: Box::new(b),
+        };
+        let motive = t_::lam(t_::bool_ty(), pi(is(t_::bound(0)), shift(goal, 2)));
+        let mut branch = |same: bool| {
+            let (value, condition, decision_rule, read_rule, tag) = if same {
+                let T::Lam { body, .. } = f else { return None };
+                (
+                    super::holes::instantiate(body, &old),
+                    eq.clone(),
+                    "Nat.beq.sound",
+                    "List.get_same",
+                    "Bool.true",
+                )
+            } else {
+                (
+                    old.clone(),
+                    t_::not_prop(eq.clone()),
+                    "Nat.beq.refute",
+                    "List.get_other",
+                    "Bool.false",
+                )
+            };
+            let smaller = super::holes::instantiate(&open, &value);
+            let proof = prove(pi(condition.clone(), shift(&smaller, 1)))?;
+            let evidence = t_::apps(
+                t_::c(decision_rule, &[]),
+                [i.clone(), j.clone(), t_::bound(0)],
+            );
+            let argument = t_::var("$at_index");
+            let h = t_::apps(
+                t_::apps(t_::c(read_rule, &[]), args.clone()),
+                [bound.clone(), argument.clone()],
+            );
+            let term = transport(
+                e,
+                target,
+                &value,
+                &h,
+                body.clone(),
+                t_::app(proof, argument),
+            );
+            let result = super::search::abstract_var(&term, "$at_index", 0)?;
+            Some(t_::lam(
+                is(t_::c(tag, &[])),
+                t_::app(t_::lam(condition, result), evidence),
+            ))
+        };
+        let refl = t_::apps(t_::c("Eq.refl", &[1]), [t_::bool_ty(), decision.clone()]);
+        return Some(t_::apps(
+            t_::c("Bool.rec", &[0]),
+            [motive, branch(false)?, branch(true)?, decision, refl],
+        ));
+    }
+    let value = if same {
         let T::Lam { body, .. } = f else { return None };
         super::holes::instantiate(body, &old)
     } else {
         old
     };
-    let equation = t_::app(t_::apps(t_::c("List.get_modify", &[]), args), bound);
-    let body = abstract_term(&shift(goal, 2), target, 1)?;
-    let open = abstract_term(&shift(goal, 1), target, 0)?;
+    let equation = match evidence {
+        None => t_::app(t_::apps(t_::c("List.get_modify", &[]), args), bound),
+        Some((lemma, proof)) => t_::apps(t_::apps(t_::c(lemma, &[]), args), [bound, proof]),
+    };
     let p = prove(super::holes::instantiate(&open, &value))?;
     Some(transport(e, target, &value, &equation, body, p))
 }

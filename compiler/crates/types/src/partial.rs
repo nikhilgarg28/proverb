@@ -35,8 +35,9 @@ fn paired(reader: &Reader<'_>, sigs: &Sigs, partial: Ty, whole: Ty, depth: usize
             // whole type, by itself, never authorizes a lookalike.
             x.file == y.file
                 && x.name == format!("Partial{}", y.name)
-                && i.global_list(ap).is_empty()
-                && i.global_list(bp).is_empty()
+                && i.global_list(ap) == i.global_list(bp)
+                && x.generics.len() == y.generics.len()
+                && i.global_list(ap).len() == x.generics.len()
                 && [x, y].iter().all(|s| {
                     s.kind == AdtKind::Struct
                         && !s.tuple

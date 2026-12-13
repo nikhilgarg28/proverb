@@ -818,6 +818,85 @@ fn opening(
     has_type(k, st, l, &proof, &a).then_some(proof)
 }
 
+/// Specialize a bounded universal fact about an array at the index we
+/// actually need. Only numeric bounds are eligible as subgoals, so a fact
+/// about a read cannot recursively ask for evidence of the same read.
+fn bounded_read(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    fn numeric(t: &T) -> bool {
+        match spine(t) {
+            Some(("Nat.le", _, _)) => true,
+            Some(("And", _, args)) => args.iter().all(|a| numeric(a)),
+            _ => false,
+        }
+    }
+    let ("Eq", _, args) = spine(goal)? else {
+        return None;
+    };
+    let [_, T::Cases { t, arms, .. }, _] = args.as_slice() else {
+        return None;
+    };
+    let ("List.get", _, args) = spine(t)? else {
+        return None;
+    };
+    let [_, _, index, _] = args.as_slice() else {
+        return None;
+    };
+    for (x, ty) in l.iter().rev() {
+        let Some(T::Pi { domain, body }) = prop_of(st, ty) else {
+            continue;
+        };
+        if *domain != konst("Nat") {
+            continue;
+        }
+        let at = super::holes::instantiate(&body, index);
+        let T::Pi { domain, body } = at else { continue };
+        if !numeric(&domain) {
+            continue;
+        }
+        // Discard irrelevant predicates before trying to prove their
+        // bounds. A prefix goal should never start an arithmetic search
+        // for membership in the complementary suffix. The full proof
+        // still has to convert to the goal at the actual subscript.
+        let Some(("Eq", _, parts)) = spine(&body) else {
+            continue;
+        };
+        let [
+            _,
+            T::Cases {
+                arms: candidate, ..
+            },
+            _,
+        ] = parts.as_slice()
+        else {
+            continue;
+        };
+        if candidate != arms {
+            continue;
+        }
+        let Some(h) = solve_t(k, st, l, &domain) else {
+            continue;
+        };
+        let conclusion = super::holes::instantiate(&body, &h);
+        if same(k, st, l, &conclusion, goal) {
+            return Some(apps(c::tree::var(x), [(*index).clone(), h]));
+        }
+    }
+    // An empty prefix has no valid index. Ask the arithmetic prover
+    // for an actual contradiction, e.g. j < 0, before eliminating False.
+    // Avoid a linear search on ordinary, non-quantified tag tests.
+    if matches!(index, T::Var { x } if x.starts_with("$intro")) {
+        let proof = super::linear::prove(k, st, l, &konst("False")).ok()?;
+        return Some(apps(c::tree::c("False.elim", &[0]), [goal.clone(), proof]));
+    }
+    None
+}
+
 /// A proof of `a` from the facts `l`: the steps, then once more with the
 /// facts one forward step adds. The forward step is taken where the facts
 /// grow (here, under an [`intro`], in a case of [`bool_split`]), never in
@@ -871,9 +950,14 @@ pub(super) fn solve(
         _ => a,
     };
     // A slot may live inside an array obtained from a call. Reading
-    // through a literal update reduces the number of writes in the goal.
+    // through an indexed update reduces the number of writes in the goal.
     if let Some(g) = &goal
         && let Some(p) = super::arrays::after_write(g, &mut |next| solve_t(k, st, l, &next))
+    {
+        return Some(p);
+    }
+    if let Some(g) = &goal
+        && let Some(p) = bounded_read(k, st, l, g)
     {
         return Some(p);
     }

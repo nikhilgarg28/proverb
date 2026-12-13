@@ -11,6 +11,8 @@ use std::fmt::Write;
 
 pub(super) struct Product<'a> {
     copy: bool,
+    generics: &'a str,
+    args: String,
     visibility: &'a str,
     fields: Vec<Field<'a>>,
 }
@@ -39,7 +41,7 @@ pub(super) type Products<'a> = BTreeMap<&'a str, Product<'a>>;
 // declaration to attach those methods to, so generate component expressions
 // in place. The checked implementation validates the resulting types again.
 enum Shape<'a> {
-    Named(&'a str),
+    Named(&'a str, &'a str),
     Tuple(Vec<Shape<'a>>),
     Array(Box<Shape<'a>>, usize),
 }
@@ -55,7 +57,17 @@ enum Form {
 impl<'a> Shape<'a> {
     fn read(n: Node<'a>, text: &'a str) -> Option<Self> {
         match n.kind() {
-            K::PathType => Some(Self::Named(n.text(text))),
+            K::PathType => {
+                let mut segments = n.children().filter(|c| c.kind() == K::PathSeg);
+                let head = segments.next().and_then(|s| s.child(K::Ident));
+                // Only an unqualified name can select a local companion.
+                let key = if segments.next().is_none() {
+                    head.map_or(n.text(text), |s| s.text(text))
+                } else {
+                    n.text(text)
+                };
+                Some(Self::Named(n.text(text), key))
+            }
             K::TupleType => Some(Self::Tuple(
                 n.children()
                     .filter(|c| !c.is_token())
@@ -101,7 +113,7 @@ impl<'a> Shape<'a> {
             )
         };
         match self {
-            Self::Named(name) => {
+            Self::Named(_, name) => {
                 if let Some(product) = products.get(name) {
                     for f in &product.fields {
                         visit(&f.ty, format!(".{}", f.name))?;
@@ -126,7 +138,7 @@ impl<'a> Shape<'a> {
 
     fn render(&self, products: &Products<'_>, form: Form, place: &str) -> String {
         match self {
-            Self::Named(t) => match (form, products.contains_key(t)) {
+            Self::Named(t, key) => match (form, products.contains_key(key)) {
                 (Form::Type, true) => format!("Partial{t}"),
                 (Form::Type, false) => format!("std::partial::Slot<{t}>"),
                 (Form::Empty, true) => format!("{t}::uninit()"),
@@ -187,6 +199,8 @@ fn contract(paths: &[String], partial: &str, tag: Option<&str>, whole: Option<&s
 fn generate(products: &Products<'_>, name: &str, p: &Product<'_>, code: &mut String) -> Option<()> {
     let paths = paths(products, name)?;
     let vis = p.visibility;
+    let generics = p.generics;
+    let args = &p.args;
     let copy = if p.copy { "#[derive(Copy)]" } else { "" };
     let convert = if p.fields.iter().all(|f| f.visibility == "pub") {
         vis
@@ -216,21 +230,21 @@ fn generate(products: &Products<'_>, name: &str, p: &Product<'_>, code: &mut Str
         code,
         "
 {copy}
-{vis} struct Partial{name} {{ {} }}
-impl std::partial::Partible for {name} {{
-    type Partial = Partial{name};
+{vis} struct Partial{name}{generics} {{ {} }}
+impl{generics} std::partial::Partible for {name}{args} {{
+    type Partial = Partial{name}{args};
 }}
-impl {name} {{
-    {vis} fn uninit() -> (p: Partial{name})
+impl{generics} {name}{args} {{
+    {vis} fn uninit() -> (p: Partial{name}{args})
         {}
     {{ Partial{name} {{ {} }} }}
 
-    {convert} fn open(self) -> (p: Partial{name})
+    {convert} fn open(self) -> (p: Partial{name}{args})
         {}
     {{ Partial{name} {{ {} }} }}
 }}
-impl Partial{name} {{
-    {convert} fn finish(self) -> (w: {name})
+impl{generics} Partial{name}{args} {{
+    {convert} fn finish(self) -> (w: {name}{args})
         {}
         {}
     {{ {name} {{ {} }} }}
@@ -267,7 +281,7 @@ pub(super) fn companions(parsed: &Parsed, text: &str) -> Result<String, String> 
 
 pub(super) fn paths(products: &Products<'_>, name: &str) -> Option<Vec<String>> {
     let mut paths = vec![];
-    Shape::Named(name).leaves(products, "", 0, &mut 1024, &mut paths)?;
+    Shape::Named(name, name).leaves(products, "", 0, &mut 1024, &mut paths)?;
     Some(paths)
 }
 
@@ -278,13 +292,13 @@ pub(super) fn products<'a>(root: Node<'a>, text: &'a str) -> Result<Products<'a>
     }
     for item in root.children().filter(|i| derives_partible(*i, text)) {
         let unsupported = || {
-            "Partible currently requires a non-generic struct with named fields of named types, tuples or fixed arrays".to_string()
+            "Partible currently requires a struct with type parameters only and named fields of named types, tuples or fixed arrays".to_string()
         };
         if item.kind() != K::StructItem
             || item.children().any(|n| {
                 !matches!(
                     n.kind(),
-                    K::Bounds | K::Struct | K::Ident | K::FieldList | K::Vis
+                    K::Bounds | K::Struct | K::Ident | K::FieldList | K::Vis | K::Generics
                 )
             })
             || item
@@ -315,9 +329,23 @@ pub(super) fn products<'a>(root: Node<'a>, text: &'a str) -> Result<Products<'a>
         if fields.is_empty() {
             return Err(unsupported());
         }
+        let (generics, args) = if let Some(g) = item.child(K::Generics) {
+            let mut args = Vec::new();
+            for param in g.children().filter(|n| !n.is_token()) {
+                if param.kind() != K::GenericParam {
+                    return Err(unsupported());
+                }
+                args.push(param.child(K::Ident).ok_or_else(unsupported)?.text(text));
+            }
+            (g.text(text), format!("<{}>", args.join(", ")))
+        } else {
+            ("", String::new())
+        };
         products.insert(
             name,
             Product {
+                generics,
+                args,
                 copy: item
                     .children()
                     .filter(|b| b.kind() == K::Bounds)

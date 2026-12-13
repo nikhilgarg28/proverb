@@ -999,6 +999,13 @@ impl<'a> Emit<'a> {
             gives,
             decreases,
             attrs: t::FnAttrs {
+                partial_expansion: self
+                    .resolved
+                    .world
+                    .file(self.file)
+                    .parsed
+                    .expansion_start
+                    .is_some_and(|start| decl.span().start >= start),
                 lang: self.lang_item(decl),
                 trusted: decl.child(K::TrustedNote).is_some(),
                 c_abi: decl.child(K::Extern).is_some(),

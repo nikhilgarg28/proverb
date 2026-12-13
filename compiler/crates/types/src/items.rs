@@ -1181,8 +1181,9 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
 
     // The closed structural default of partial.partible. Only the standard
     // trait has this rule, including when reached through a type alias.
-    // A type parameter stays abstract. Product companions still go through
-    // ordinary associated-type resolution so their declaration is checked.
+    // A type parameter stays abstract. Derivation fixes the companion
+    // at the declaration. Preserve all actual arguments when projecting
+    // it. Checking the impl still validates the representation separately.
     fn partial_projection(&mut self, ty: Ty) -> Ty {
         let Kind::Associated(interface, member, parts) = self.interner.kind(ty) else {
             return ty;
@@ -1212,7 +1213,21 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 let args = self.interner.mk_list(&output);
                 self.mk(Kind::Tuple(args))
             }
-            Kind::Adt(id, _) if partible_product(self.reader, id) => ty,
+            Kind::Adt(id, args) if partible_product(self.reader, id) => {
+                let whole = self.reader.item(id);
+                let module = self.reader.resolved().world.module(whole.module);
+                let Some([companion]) = module
+                    .names
+                    .get(&format!("Partial{}", whole.name))
+                    .map(Vec::as_slice)
+                else {
+                    return ty;
+                };
+                if self.reader.item(*companion).file != whole.file {
+                    return ty;
+                }
+                self.mk(Kind::Adt(*companion, args))
+            }
             Kind::Int(_)
             | Kind::Float(_)
             | Kind::Char

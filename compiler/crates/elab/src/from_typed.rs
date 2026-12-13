@@ -110,6 +110,9 @@ pub struct Env {
     pub accessor_finals: LayeredMap<String, usize>,
     /// The functions that are the language item "abort", by path.
     pub abort_fns: LayeredSet<String>,
+    /// Only the standard slot has the empty-constructor repetition rule.
+    #[serde(default)]
+    pub slot_type: Option<String>,
     /// The accessors, by path: a call of one is a hold
     /// (`elab.accessor-extent`).
     #[serde(default)]
@@ -402,6 +405,7 @@ impl Env {
             gives: LayeredMap::new(),
             accessor_finals: LayeredMap::new(),
             abort_fns: LayeredSet::new(),
+            slot_type: None,
             accessors: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
@@ -432,6 +436,9 @@ impl Env {
         let mut env = self;
         for d in decls {
             let path = d.path_of(d.path).to_string();
+            if d.lang.as_deref() == Some("slot") {
+                env.slot_type = Some(path.clone());
+            }
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
                 env.bound.insert(path.clone(), core);
             }
@@ -4030,7 +4037,34 @@ enum Exit {
     Continue(usize),
 }
 
+// A checked generated conversion consumes the entire input. A literal
+// projection can name the corresponding owned field after destruction.
+// Core verifies the decomposition, bounds, ownership and each move.
+fn consumed_array_path(p: c::Place) -> c::Place {
+    match p {
+        c::Place::Elem { p, index, proof } => {
+            if let c::Operand::Const {
+                c: c::Const::Int { value, .. },
+            } = index.as_ref()
+                && let Some(i) = value.to_u128()
+            {
+                return c::Place::Field {
+                    p: Box::new(consumed_array_path(*p)),
+                    f: i.to_string(),
+                };
+            }
+            c::Place::Elem { p, index, proof }
+        }
+        c::Place::Field { p, f } => c::Place::Field {
+            p: Box::new(consumed_array_path(*p)),
+            f,
+        },
+        _ => p,
+    }
+}
+
 struct Body<'a> {
+    partial_expansion: bool,
     st: &'a mut Store,
     tys: Types<'a>,
     /// The node of the source form being elaborated.
@@ -4331,6 +4365,7 @@ impl<'a> Body<'a> {
             open: BTreeMap::new(),
         };
         Ok(Body {
+            partial_expansion: f.attrs.partial_expansion,
             st,
             tys,
             at,
@@ -5067,6 +5102,13 @@ impl<'a> Body<'a> {
         }
         match ty {
             c::Ty::Param { .. } => self.drop_call(p, ty),
+            c::Ty::Array {
+                len: c::Len::Lit { n: 0..=1024 },
+                ..
+            } => {
+                self.push(Frame::Destruct { p: p.clone() });
+                self.drop_open(p, ty, &Opened::new())
+            }
             c::Ty::Tuple { .. } => {
                 self.push(Frame::Unpack { p: p.clone() });
                 self.drop_open(p, ty, &Opened::new())
@@ -5115,6 +5157,10 @@ impl<'a> Body<'a> {
     /// The fields of a struct or tuple type, with their types.
     fn fields_of(&mut self, ty: &c::Ty) -> R<Vec<(String, c::Ty)>> {
         match ty {
+            c::Ty::Array {
+                elem,
+                len: c::Len::Lit { n },
+            } if *n <= 1024 => Ok((0..*n).map(|i| (i.to_string(), (**elem).clone())).collect()),
             c::Ty::Tuple { elems } => Ok(elems
                 .iter()
                 .enumerate()
@@ -5385,9 +5431,30 @@ impl<'a> Body<'a> {
         }
         open.insert(last.to_string(), Part::Moved);
         for p in unpacks {
-            self.push(Frame::Unpack { p });
+            if self.partial_expansion && self.owned_array(&p)? {
+                self.push(Frame::Destruct { p });
+            } else {
+                self.push(Frame::Unpack { p });
+            }
         }
         Ok(())
+    }
+
+    fn owned_array(&mut self, p: &c::Place) -> R<bool> {
+        let mut path = Vec::new();
+        let Some(mut ty) = field_path(p, &mut path)
+            .and_then(|x| self.owned.get(x))
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        for name in path {
+            let Some((_, field)) = self.fields_of(&ty)?.into_iter().find(|(f, _)| f == name) else {
+                return Ok(false);
+            };
+            ty = field;
+        }
+        Ok(matches!(ty, c::Ty::Array { .. }))
     }
 
     /// Open `p` (`values.open`): `unpack` it and each enclosing field
@@ -6954,6 +7021,11 @@ impl<'a> Body<'a> {
                 Ok(match mode {
                     t::UseMode::Copy => c::Operand::Copy { p },
                     t::UseMode::Move => {
+                        let p = if self.partial_expansion {
+                            consumed_array_path(p)
+                        } else {
+                            p
+                        };
                         self.moved(e.node, &p)?;
                         c::Operand::Move { p }
                     }
@@ -7659,6 +7731,22 @@ impl<'a> Body<'a> {
                 c::RVal::Array {
                     elem: *elem,
                     elems: self.operands(es)?,
+                }
+            }
+            // Independent constructions, never a repeated move. Only a
+            // bare payload-free constructor can be evaluated this way.
+            K::Repeat { value, len }
+                if *len <= 1024
+                    && matches!(&value.kind, K::Variant {fields, ..} if fields.is_empty())
+                    && let elem = self.ty(value)?
+                    && !self.copy(&elem)
+                    && matches!(&elem, c::Ty::Named { name, .. } if self.tys.env.slot_type.as_ref() == Some(name)) =>
+            {
+                c::RVal::Array {
+                    elem,
+                    elems: (0..*len)
+                        .map(|_| self.operand(value))
+                        .collect::<R<Vec<_>>>()?,
                 }
             }
             K::Repeat { value, len } => c::RVal::Repeated {
