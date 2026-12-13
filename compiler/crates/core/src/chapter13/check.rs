@@ -6018,7 +6018,7 @@ pub fn check_program_with(
     p: &Program,
     search: Option<&dyn Search>,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, None, 1, None)
+    check_parallel(st, p, search, None, 1)
 }
 
 /// Check a program that extends a checked library in its original
@@ -6029,7 +6029,7 @@ pub fn check_program_over(
     search: Option<&dyn Search>,
     library: &super::kernel::LibraryKernel,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, Some(library), 1, None)
+    check_parallel(st, p, search, Some(library), 1)
 }
 
 /// The same global admission and body obligations as check_program_over.
@@ -6041,7 +6041,54 @@ pub fn check_parallel(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, library, threads, None)
+    let fills = check_program_bodies(st, p, search, None, library, threads, None)?;
+    Ok(named(p, fills))
+}
+
+// Positions are local to this exact input. They never cross the checker
+// API. Only callers asking for the external format need owned names.
+#[derive(Clone, Copy)]
+enum Slot {
+    Ordinary(usize),
+    Erased(usize),
+}
+type Answers = Vec<(Slot, Vec<(u32, super::Tm)>)>;
+
+fn named(p: &Program, fills: Answers) -> super::Fills {
+    fills
+        .into_iter()
+        .map(|(slot, terms)| {
+            let name = match slot {
+                Slot::Ordinary(i) => &p.bodies[i].0,
+                Slot::Erased(i) => &p.erased_fns[i].0,
+            };
+            (name.clone(), terms)
+        })
+        .collect()
+}
+
+/// Write proofs into exactly the bodies that produced the obligations.
+/// On any error the input program remains unchanged. No name search or
+/// mutation of an already checked library prefix is needed.
+pub fn check_and_fill(
+    st: &mut Store,
+    p: &mut Program,
+    search: &dyn Search,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+) -> Chk<()> {
+    let fills = check_program_bodies(st, p, Some(search), None, library, threads, None)?;
+    for (slot, terms) in fills {
+        let body = match slot {
+            Slot::Ordinary(i) => &mut p.bodies[i].1,
+            Slot::Erased(i) => {
+                let (_, (_, body)) = &mut p.erased_fns[i];
+                body.as_mut().expect("admitted erased function has a body")
+            }
+        };
+        body.fill(st, &terms);
+    }
+    Ok(())
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -6054,7 +6101,7 @@ pub fn check_program_each(
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
     let fills = check_program_bodies(st, p, search, Some(&mut failed), None, 1, None)?;
-    Ok((fills, failed))
+    Ok((named(p, fills), failed))
 }
 
 /// Each opaque premise has one declared type. No other premise may
@@ -6099,6 +6146,7 @@ fn held_rows_ok(st: &mut Store, sig: &FnSig) -> bool {
 /// Normalize the two serialized body representations before checking any
 /// calls. No declaration can shadow another source of callable signatures.
 struct Body<'a> {
+    slot: Slot,
     name: &'a str,
     sig: &'a FnSig,
     body: &'a Stmt,
@@ -6172,6 +6220,7 @@ fn function_bodies<'a>(
             .in_decl(name));
         };
         bodies.push(Body {
+            slot: Slot::Erased(i),
             name,
             sig,
             body,
@@ -6190,6 +6239,7 @@ fn function_bodies<'a>(
             );
         };
         bodies.push(Body {
+            slot: Slot::Ordinary(i),
             name,
             sig,
             body,
@@ -6285,7 +6335,7 @@ fn check_program_bodies(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
     session: Option<&mut Session>,
-) -> Chk<super::Fills> {
+) -> Chk<Answers> {
     let base = match library {
         None => None,
         Some(lib) => Some(lib.prefix(st, p).ok_or_else(|| {
@@ -6412,9 +6462,10 @@ fn check_program_bodies(
         let mut changed = Vec::new();
         let mut reused = 0;
         if let Some(old) = &previous {
-            // function_bodies puts the separate erased declarations first.
-            // Only the ordinary body list participates in this cache.
-            for job in bodies.iter_mut().skip(p.erased_fns.len()) {
+            for job in &mut bodies {
+                if matches!(job.slot, Slot::Erased(_)) {
+                    continue;
+                }
                 if old.bodies.get(job.name) == Some(job.body) {
                     job.checked = true;
                     reused += 1;
@@ -6454,7 +6505,7 @@ fn check_local(
     search: Option<&dyn Search>,
     mut failed: Option<&mut Vec<CoreError>>,
     threads: usize,
-) -> Chk<super::Fills> {
+) -> Chk<Answers> {
     let mut out = vec![];
     // A rejected body ends the check, or is recorded and the check goes on.
     let mut reject = |e: CoreError| match failed.as_deref_mut() {
@@ -6464,77 +6515,67 @@ fn check_local(
         }
         None => Err(e),
     };
-    let workers = match threads {
-        0 => std::thread::available_parallelism().map_or(1, usize::from),
-        n => n,
-    }
-    .min(bodies.iter().filter(|b| !b.checked).count());
-    if workers > 1 {
+    let workers = proverb_work::workers(threads);
+    if workers > 1 && bodies.iter().filter(|b| !b.checked).nth(1).is_some() {
         use super::ids::{Ids, Moved};
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
+        use std::sync::Arc;
         let shared = Arc::new(std::mem::take(st));
         *st = Store::over_sealed(shared.clone());
-        let next = AtomicUsize::new(0);
-        // The environment is forked once per worker. Telescope, term
-        // scratch and discovery of proof candidates are entirely private.
-        let mut done = std::thread::scope(|scope| {
-            let mut handles = vec![];
-            for _ in 0..workers {
-                let (jobs, index, logic) = (&bodies, &next, k.worker());
-                let mut local = Store::over_sealed(shared.clone());
-                handles.push(scope.spawn(move || {
+        let mut jobs = bodies;
+        jobs.retain(|b| !b.checked);
+        let jobs = &jobs;
+        let shared = &shared;
+        proverb_work::ordered_with(
+            jobs.len(),
+            workers,
+            |i| *blake3::hash(jobs[i].name.as_bytes()).as_bytes(),
+            || {
+                // Fork the admitted logic once per worker. Its cached
+                // judgments and telescope never leave its own term store.
+                let logic = k.worker();
+                move || {
                     let mut kernel = logic();
-                    let mut results = vec![];
-                    loop {
-                        let i = index.fetch_add(1, Ordering::Relaxed);
-                        let Some(job) = jobs.get(i) else { break };
-                        if job.checked {
-                            continue;
-                        }
+                    let mut local = Store::over_sealed(shared.clone());
+                    move |i: usize| {
+                        let job = &jobs[i];
                         kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
-                        results.push((
-                            i,
-                            check_fn_with(&kernel, &mut local, job.sig, job.body, search),
-                        ));
+                        let mut fills =
+                            check_fn_with(&kernel, &mut local, job.sig, job.body, search)?;
+                        if fills.is_empty() {
+                            return Ok(None);
+                        }
+                        // Only escaping terms need to leave the worker.
+                        // Keep checking other bodies while the reducer
+                        // interns these terms in declaration order.
+                        let mut terms = Store::over_sealed(shared.clone());
+                        let mut moved = Moved::new(&local, &mut terms);
+                        for (_, term) in &mut fills {
+                            *term = moved.tm(*term);
+                        }
+                        Ok(Some((terms, fills)))
                     }
-                    (local, results)
-                }));
-            }
-            handles
-                .into_iter()
-                .map(|h| h.join().unwrap())
-                .collect::<Vec<_>>()
-        });
-        // Even failed jobs are reduced in declaration order. Term IDs
-        // are relocated only for retained fills, never for search scratch.
-        let mut ordered: Vec<_> = (0..bodies.len()).map(|_| None).collect();
-        for (worker, (_, results)) in done.iter_mut().enumerate() {
-            for (i, result) in results.drain(..) {
-                ordered[i] = Some((worker, result));
-            }
-        }
-        for (job, result) in bodies.iter().zip(ordered) {
-            let Some((worker, result)) = result else {
-                continue;
-            };
-            match result {
-                Ok(mut fills) if !fills.is_empty() => {
-                    let mut moved = Moved::new(&done[worker].0, st);
-                    for (_, term) in &mut fills {
-                        *term = moved.tm(*term);
-                    }
-                    out.push((job.name.to_owned(), fills));
                 }
-                Ok(_) => {}
-                Err(e) => reject(e.in_decl(job.name))?,
-            }
-        }
+            },
+            |i, result: Chk<_>| {
+                let job = &jobs[i];
+                match result {
+                    Ok(Some((terms, mut fills))) => {
+                        let mut moved = Moved::new(&terms, st);
+                        for (_, term) in &mut fills {
+                            *term = moved.tm(*term);
+                        }
+                        out.push((job.slot, fills));
+                    }
+                    Ok(None) => {}
+                    Err(e) => reject(e.in_decl(job.name))?,
+                }
+                Ok::<_, CoreError>(())
+            },
+        )?;
         return Ok(out);
     }
     for Body {
+        slot,
         name,
         sig,
         body,
@@ -6546,7 +6587,7 @@ fn check_local(
         }
         k.scope = super::any::fn_scope(st, sig, body);
         match check_fn_with(&k, st, sig, body, search) {
-            Ok(fs) if !fs.is_empty() => out.push((name.to_owned(), fs)),
+            Ok(fs) if !fs.is_empty() => out.push((slot, fs)),
             Ok(_) => {}
             Err(e) => reject(e.in_decl(name))?,
         }

@@ -504,7 +504,10 @@ impl<T: Clone> std::ops::Index<usize> for LayeredVec<T> {
 
 impl<T: Clone> std::ops::IndexMut<usize> for LayeredVec<T> {
     fn index_mut(&mut self, i: usize) -> &mut T {
-        &mut self.make_mut()[i]
+        match i.checked_sub(self.base.len()) {
+            None => &mut Arc::make_mut(&mut self.base)[i],
+            Some(j) => &mut self.own[j],
+        }
     }
 }
 
@@ -612,6 +615,10 @@ mod tests {
         let mut l: LayeredVec<u32> = vec![3].into();
         l = l.after(&first);
         assert!(Arc::ptr_eq(&l.base, &first.base));
+        l[2] = 4;
+        assert!(Arc::ptr_eq(&l.base, &first.base));
+        assert_eq!(l.to_vec(), [1, 2, 4]);
+        l[2] = 3;
         assert_eq!(l.to_vec(), [1, 2, 3]);
         assert_eq!((l[0], l[2], l.len()), (1, 3, 3));
         l.retain(|x| *x != 3);

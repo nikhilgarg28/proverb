@@ -162,10 +162,10 @@ pub fn std_library(
     let env = Env::of(st, pointer_width, &std);
     let (program, _) = elaborate_program_with_origins(st, &env, &std)
         .map_err(|e| format!("the standard library does not elaborate: {e}"))?;
-    let program = program.after(c::prelude());
-    let fills = c::check::check_program_with(st, &program, Some(&crate::from_typed::FactSearch))
+    let mut program = program.after(c::prelude());
+    crate::from_typed::fill_holes(st, &mut program)
         .map_err(|e| format!("the standard library does not check: {e}"))?;
-    Ok(program.filled(st, &fills))
+    Ok(program)
 }
 
 /// [`chapter13_program`] against `library`, the standard library as
