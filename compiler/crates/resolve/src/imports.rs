@@ -343,6 +343,10 @@ pub(crate) struct ImportIndex {
     pub(crate) read: Vec<bool>,
     /// the file each module-level entry is written in, by leaf
     pub(crate) leaf_files: Vec<FileId>,
+    /// each module-level entry whose own name was not found, by file and
+    /// name: the import's error is that name's error, so a later use of
+    /// the name in that file reports nothing more
+    pub(crate) failed: Vec<(FileId, String)>,
 }
 
 /// An import entry that is reported if nothing uses it (U1): the warning,
@@ -453,6 +457,8 @@ pub(crate) struct BlockImports {
     notes: Vec<Option<ImportNote>>,
     /// the entries something used, by leaf
     used: RefCell<Vec<bool>>,
+    /// the names of the entries whose own name was not found
+    pub(crate) failed: Vec<String>,
 }
 
 struct Lexical<'s> {
@@ -1154,6 +1160,9 @@ impl ImportIndex {
                     }
                 }
                 Err(error) => {
+                    if let Some(name) = error.leaf_name(world, leaf) {
+                        index.failed.push((leaf.file, name.to_owned()));
+                    }
                     output.diags.push(error.diagnostic(world, leaf));
                     if leaf.glob {
                         index.globs.push(glob(world, leaf, None));
@@ -1490,6 +1499,9 @@ impl BlockImports {
             let result = match result.expect("every leaf is resolved") {
                 Ok(result) => result,
                 Err(err) => {
+                    if let Some(name) = err.leaf_name(world, leaf) {
+                        scope.failed.push(name.to_owned());
+                    }
                     output.diags.push(err.diagnostic(world, leaf));
                     if leaf.glob {
                         output.diags.push(glob(world, leaf, None).error(&[]));
@@ -1549,6 +1561,19 @@ fn trait_id(world: &World, def: Def) -> Option<ItemId> {
 }
 
 impl ImportError {
+    /// The name the leaf would have bound, when what was not found is that
+    /// name itself rather than a module on the way to it.
+    fn leaf_name<'s>(&self, world: &'s World, leaf: &Leaf<'s>) -> Option<&'s str> {
+        let Self::Missing(span) = self else {
+            return None;
+        };
+        let last = leaf.path.last().copied()?;
+        if leaf.glob || last.span() != *span {
+            return None;
+        }
+        Some(leaf.text(world, leaf.alias.unwrap_or(last)))
+    }
+
     fn diagnostic(self, world: &World, leaf: &Leaf<'_>) -> Diagnostic {
         let source = &world.file(leaf.file).text;
         match self {

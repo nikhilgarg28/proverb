@@ -47,7 +47,7 @@ ops-union/union-unknown-variant.reject.prvb: Full
 ops-using/using-deed-ended.reject.prvb: end
 perm-record/struct-with-indices.reject.prvb: P0017
 static-class/static-literal-struct.accept.prvb: Literal
-text-lit/from-static.accept.prvb: std::text Static FromStatic
+text-lit/from-static.accept.prvb: std::text Static
 text-lit/read-without-permission.accept.prvb: Static
 types-class/class-after-colon.reject.prvb: P0017
 types-class/literal-generic-argument.reject.prvb: Literal

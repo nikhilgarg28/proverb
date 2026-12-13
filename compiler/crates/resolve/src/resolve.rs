@@ -281,6 +281,10 @@ struct R<'w> {
     uses: Vec<Use>,
     diags: Vec<Diagnostic>,
     missing: Vec<Missing<'w>>,
+    /// the names of the file's imports that were not found, other than
+    /// module-level ones of an organized module: each import's error
+    /// stands for its name
+    failed_imports: Vec<String>,
     /// the names a glob of the module would have supplied, by glob
     glob_names: Vec<(usize, String)>,
     /// the module-level import entries this file used, by leaf (U1)
@@ -574,6 +578,7 @@ impl<'w> R<'w> {
             uses: Vec::new(),
             diags: Vec::new(),
             missing: Vec::new(),
+            failed_imports: Vec::new(),
             glob_names: Vec::new(),
             used_imports: Vec::new(),
             import_uses: Vec::new(),
@@ -1234,7 +1239,10 @@ impl<'w> R<'w> {
             } else {
                 let old = self.type_namespace;
                 self.type_namespace = false;
-                self.member_of_module(module, name);
+                if self.member_of_module(module, name) == Def::Unresolved {
+                    // the import's error stands for the name it would bind
+                    self.failed_imports.push(self.text(target).to_owned());
+                }
                 self.type_namespace = old;
                 return;
             }
@@ -1560,7 +1568,15 @@ impl<'w> R<'w> {
         if let Some(def) = self.lookup_outer(name) {
             return def;
         }
-        if !self.quiet {
+        // a name whose own import failed: the import's error stands for it
+        let failed = self
+            .w
+            .imports
+            .failed
+            .iter()
+            .any(|(file, n)| *file == self.id && n == text)
+            || self.failed_imports.iter().any(|n| n == text);
+        if !self.quiet && !failed {
             match self.missing.iter_mut().find(|m| m.name == text) {
                 Some(m) => m.spans.push(name.span()),
                 None => {
@@ -3624,6 +3640,7 @@ impl<'w> R<'w> {
                 &self.locals[scope..],
                 &self.blocks,
             );
+            self.failed_imports.extend(imports.failed.iter().cloned());
             let traits = imports.method_traits(self.w, &self.locals[scope..]);
             if !traits.is_empty() {
                 self.block_traits.push((n.span(), traits));
