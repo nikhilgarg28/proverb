@@ -105,7 +105,11 @@ impl Emit<'_> {
             // 128-bit integers have helpers for every operation; a proved one
             // is its checked one, which cannot abort on the inputs it is given.
             Some((128, signed)) => {
-                let suffix = if mode == Overflow::Wrapping { "_w" } else { "" };
+                let suffix = match mode {
+                    Overflow::Wrapping => "_w",
+                    Overflow::Flag => "_o",
+                    Overflow::Checked | Overflow::Proved => "",
+                };
                 format!(
                     "pv_{name}{suffix}_{}128({x}, {y})",
                     if signed { "i" } else { "u" }
@@ -523,6 +527,7 @@ fn mode_suffix(mode: Overflow) -> &'static str {
         Overflow::Checked => "",
         Overflow::Wrapping => "_w",
         Overflow::Proved => "_p",
+        Overflow::Flag => "_o",
     }
 }
 

@@ -79,6 +79,7 @@ impl Canon<'_> {
             Overflow::Checked => "checked",
             Overflow::Proved => "proved",
             Overflow::Wrapping => "wrapping",
+            Overflow::Flag => "flag",
         }
     }
 
@@ -408,7 +409,7 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
             .and_then(|v| serde_json::from_value::<Fixture>(v).map_err(|e| e.to_string()))
         {
             Ok(f) => {
-                programs.insert(f.name.clone(), f.program.after(&prelude));
+                programs.insert(f.name.clone(), f.whole(&prelude));
             }
             Err(e) => {
                 eprintln!("error: {e}");

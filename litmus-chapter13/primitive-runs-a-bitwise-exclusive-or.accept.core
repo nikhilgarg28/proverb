@@ -1,4 +1,4 @@
-#[intrinsic(xor checked)]
+#[intrinsic(xor wrapping)]
 fn op(a0: u8, a1: u8) -> (result: val u8);
 
 fn main() -> (result: val u8) {

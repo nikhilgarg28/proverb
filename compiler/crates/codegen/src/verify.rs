@@ -482,6 +482,11 @@ impl Verify<'_> {
                 if !arithmetic && *mode != Overflow::Checked {
                     return Err("only arithmetic carries an overflow mode".into());
                 }
+                // A flag is whether `+ - * <<` overflowed.
+                let flag = *mode == Overflow::Flag;
+                if flag && !matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Shl) {
+                    return Err("only + - * << have an overflow flag".into());
+                }
                 // A shift's count is an integer of any type; its meaning is
                 // the mathematical one (issues/ir-primitive-modes.md).
                 if matches!(op, Op::Shl | Op::Shr) {
@@ -493,7 +498,7 @@ impl Verify<'_> {
                     if matches!(self.p.types[b.0], Type::Integer { bits: 128, .. }) {
                         return Err("a 128-bit shift count is not implemented yet".into());
                     }
-                    return Ok(a);
+                    return if flag { self.ty(Type::Bool) } else { Ok(a) };
                 }
                 self.expect(b, a)?;
                 let bitwise = matches!(op, Op::BitAnd | Op::BitOr | Op::BitXor);
@@ -503,7 +508,7 @@ impl Verify<'_> {
                 {
                     return Err("primitive type mismatch: requires integer operands (or bool for comparisons and bitwise operations)".into());
                 }
-                if op.is_comparison() {
+                if op.is_comparison() || flag {
                     self.ty(Type::Bool)
                 } else {
                     Ok(a)
@@ -517,15 +522,18 @@ impl Verify<'_> {
                     _ => Err("not requires an integer or bool".into()),
                 }
             }
-            Value::Neg(_, o) => {
+            Value::Neg(mode, o) => {
                 let t = self.operand(o)?;
                 self.narrow(t)?;
                 match self.p.types[t.0] {
+                    Type::Integer { signed: true, .. } if *mode == Overflow::Flag => {
+                        self.ty(Type::Bool)
+                    }
                     Type::Integer { signed: true, .. } => Ok(t),
                     _ => Err("negation requires a signed integer".into()),
                 }
             }
-            Value::Convert(_, o, to) => {
+            Value::Convert(mode, o, to) => {
                 let from = self.operand(o)?;
                 let integer = |t: TypeId| {
                     matches!(
@@ -538,7 +546,11 @@ impl Verify<'_> {
                 }
                 self.narrow(from)?;
                 self.narrow(*to)?;
-                Ok(*to)
+                if *mode == Overflow::Flag {
+                    self.ty(Type::Bool)
+                } else {
+                    Ok(*to)
+                }
             }
             Value::Call(id, args) => {
                 let f = self

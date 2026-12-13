@@ -747,11 +747,23 @@ impl<'w> R<'w> {
     /// The namespaces of the arguments of `Self::Name<..>` inside a trait
     /// or `impl` block that declares the associated type `Name`: those of
     /// its own parameters, which may be logical (`Self::Bound<p>`).
-    fn own_member_namespaces(&self, path: Node<'w>, seg: Node<'w>, target: Def) -> Option<Vec<bool>> {
+    fn own_member_namespaces(
+        &self,
+        path: Node<'w>,
+        seg: Node<'w>,
+        target: Def,
+    ) -> Option<Vec<bool>> {
         let container = self.container?;
-        let segs: Vec<_> = path.children().filter(|c| c.kind() == Kind::PathSeg).collect();
+        let segs: Vec<_> = path
+            .children()
+            .filter(|c| c.kind() == Kind::PathSeg)
+            .collect();
         let first = segs.first()?.children().find(|c| is_name(c.kind()))?;
-        if target != Def::Member || segs.len() != 2 || segs[1].index() != seg.index() || first.kind() != Kind::SelfUpper {
+        if target != Def::Member
+            || segs.len() != 2
+            || segs[1].index() != seg.index()
+            || first.kind() != Kind::SelfUpper
+        {
             return None;
         }
         let name = self.text(seg.children().find(|c| is_name(c.kind()))?);
@@ -2163,7 +2175,12 @@ impl<'w> R<'w> {
             }
         }
         self.leave(scope);
-        (self.signature, self.in_container, self.trusted_body, self.container) = outer;
+        (
+            self.signature,
+            self.in_container,
+            self.trusted_body,
+            self.container,
+        ) = outer;
         self.member_visibility = inherited;
     }
 

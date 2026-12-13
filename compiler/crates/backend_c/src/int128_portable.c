@@ -42,30 +42,6 @@ static inline pv_u128 pv_wide_sub_bits(pv_u128 a, pv_u128 b) {
 static inline pv_u128 pv_wide_neg_bits(pv_u128 a) {
     return pv_wide_sub_bits((pv_u128){0, 0}, a);
 }
-static inline pv_u128 pv_add_u128(pv_u128 a, pv_u128 b) {
-    pv_u128 r = pv_wide_add_bits(a, b);
-    if (pv_lt_u128(r, a)) pv_abort("integer addition overflow");
-    return r;
-}
-static inline pv_u128 pv_sub_u128(pv_u128 a, pv_u128 b) {
-    if (pv_lt_u128(a, b)) pv_abort("integer subtraction overflow");
-    return pv_wide_sub_bits(a, b);
-}
-static inline pv_i128 pv_add_i128(pv_i128 a, pv_i128 b) {
-    pv_i128 r = pv_wide_add_bits(a, b);
-    bool sign = pv_wide_negative(a);
-    if (sign == pv_wide_negative(b) && sign != pv_wide_negative(r))
-        pv_abort("integer addition overflow");
-    return r;
-}
-static inline pv_i128 pv_sub_i128(pv_i128 a, pv_i128 b) {
-    pv_i128 r = pv_wide_sub_bits(a, b);
-    bool sign = pv_wide_negative(a);
-    if (sign != pv_wide_negative(b) && sign != pv_wide_negative(r))
-        pv_abort("integer subtraction overflow");
-    return r;
-}
-
 /* Multiply two words exactly. Each intermediate sums at most a 32x32
  * product and one 32-bit carry, except for the final high word. */
 static inline pv_u128 pv_wide_mul_words(uint64_t a, uint64_t b) {
@@ -78,29 +54,9 @@ static inline pv_u128 pv_wide_mul_words(uint64_t a, uint64_t b) {
     uint64_t lo = (cross_b << 32) | (uint32_t)low_product;
     return (pv_u128){hi, lo};
 }
-static inline pv_u128 pv_mul_u128(pv_u128 a, pv_u128 b) {
-    if (a.hi != 0 && b.hi != 0) pv_abort("integer multiplication overflow");
-    pv_u128 r = pv_wide_mul_words(a.lo, b.lo);
-    /* At most one cross product can be nonzero after the high×high check. */
-    pv_u128 cross = a.hi != 0 ? pv_wide_mul_words(a.hi, b.lo)
-                              : pv_wide_mul_words(a.lo, b.hi);
-    if (cross.hi != 0 || cross.lo > UINT64_MAX - r.hi)
-        pv_abort("integer multiplication overflow");
-    r.hi += cross.lo;
-    return r;
-}
 static inline pv_u128 pv_wide_magnitude(pv_i128 a) {
     return pv_wide_negative(a) ? pv_wide_neg_bits(a) : a;
 }
-static inline pv_i128 pv_mul_i128(pv_i128 a, pv_i128 b) {
-    bool negative = pv_wide_negative(a) != pv_wide_negative(b);
-    pv_u128 magnitude = pv_mul_u128(pv_wide_magnitude(a), pv_wide_magnitude(b));
-    pv_u128 limit = negative ? (pv_u128){UINT64_C(1) << 63, 0}
-                             : (pv_u128){UINT64_MAX >> 1, UINT64_MAX};
-    if (pv_lt_u128(limit, magnitude)) pv_abort("integer multiplication overflow");
-    return negative ? pv_wide_neg_bits(magnitude) : magnitude;
-}
-
 /* The count is below 128 (the callers in lib.rs see to it). The split at 64 and the early return
  * ensure every individual C word shift uses a count in 0..63. */
 static inline pv_u128 pv_rawshl_u128(pv_u128 a, uint32_t count) {
@@ -206,3 +162,45 @@ static inline pv_i128 pv_mod_w_i128(pv_i128 a, pv_i128 b) {
     pv_u128 r = pv_mod_u128(pv_wide_magnitude(a), pv_wide_magnitude(pv_wide_nonzero(b)));
     return pv_wide_negative(a) ? pv_wide_neg_bits(r) : r;
 }
+
+/* Overflow flags: whether the exact result does not fit. The checked
+ * operation aborts on its flag (issues/ir-primitive-modes.md). */
+static inline bool pv_add_o_u128(pv_u128 a, pv_u128 b) { return pv_lt_u128(pv_wide_add_bits(a, b), a); }
+static inline bool pv_sub_o_u128(pv_u128 a, pv_u128 b) { return pv_lt_u128(a, b); }
+static inline bool pv_add_o_i128(pv_i128 a, pv_i128 b) {
+    bool sign = pv_wide_negative(a);
+    return sign == pv_wide_negative(b) && sign != pv_wide_negative(pv_wide_add_bits(a, b));
+}
+static inline bool pv_sub_o_i128(pv_i128 a, pv_i128 b) {
+    bool sign = pv_wide_negative(a);
+    return sign != pv_wide_negative(b) && sign != pv_wide_negative(pv_wide_sub_bits(a, b));
+}
+static inline bool pv_mul_o_u128(pv_u128 a, pv_u128 b) {
+    if (a.hi != 0 && b.hi != 0) return true;
+    pv_u128 r = pv_wide_mul_words(a.lo, b.lo);
+    /* At most one cross product can be nonzero after the high x high test. */
+    pv_u128 cross = a.hi != 0 ? pv_wide_mul_words(a.hi, b.lo)
+                              : pv_wide_mul_words(a.lo, b.hi);
+    return cross.hi != 0 || cross.lo > UINT64_MAX - r.hi;
+}
+static inline bool pv_mul_o_i128(pv_i128 a, pv_i128 b) {
+    pv_u128 x = pv_wide_magnitude(a), y = pv_wide_magnitude(b);
+    if (pv_mul_o_u128(x, y)) return true;
+    bool negative = pv_wide_negative(a) != pv_wide_negative(b);
+    pv_u128 limit = negative ? (pv_u128){UINT64_C(1) << 63, 0}
+                             : (pv_u128){UINT64_MAX >> 1, UINT64_MAX};
+    return pv_lt_u128(limit, pv_wide_mul_bits(x, y));
+}
+#define PV_WIDE_CHECKED(tag, ty) \
+static inline ty pv_add_##tag(ty a, ty b) { \
+    if (pv_add_o_##tag(a, b)) pv_abort("integer addition overflow"); return pv_add_w_##tag(a, b); \
+} \
+static inline ty pv_sub_##tag(ty a, ty b) { \
+    if (pv_sub_o_##tag(a, b)) pv_abort("integer subtraction overflow"); return pv_sub_w_##tag(a, b); \
+} \
+static inline ty pv_mul_##tag(ty a, ty b) { \
+    if (pv_mul_o_##tag(a, b)) pv_abort("integer multiplication overflow"); return pv_mul_w_##tag(a, b); \
+}
+PV_WIDE_CHECKED(u128, pv_u128)
+PV_WIDE_CHECKED(i128, pv_i128)
+#undef PV_WIDE_CHECKED

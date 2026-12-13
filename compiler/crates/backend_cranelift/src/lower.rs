@@ -188,7 +188,14 @@ impl Lower<'_, '_> {
         self.b.ins().iconcat(lo, hi)
     }
 
-    fn wide_add_sub(&mut self, op: Op, signed: bool, a: ir::Value, b: ir::Value) -> ir::Value {
+    /// A 128-bit `+` or `-`, wrapped, and whether the exact result fits.
+    fn wide_add_sub(
+        &mut self,
+        op: Op,
+        signed: bool,
+        a: ir::Value,
+        b: ir::Value,
+    ) -> (ir::Value, ir::Value) {
         let add = op == Op::Add;
         let result = if add {
             self.b.ins().iadd(a, b)
@@ -211,11 +218,16 @@ impl Lower<'_, '_> {
         } else {
             self.b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, a, b)
         };
-        self.require(fits, if add { 0 } else { 1 });
-        result
+        (result, fits)
     }
 
-    fn wide_mul(&mut self, signed: bool, mut a: ir::Value, mut b: ir::Value) -> ir::Value {
+    /// A 128-bit `*`, wrapped, and whether the exact result fits.
+    fn wide_mul(
+        &mut self,
+        signed: bool,
+        mut a: ir::Value,
+        mut b: ir::Value,
+    ) -> (ir::Value, ir::Value) {
         let negative = if signed {
             let sa = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, a, 0);
             let sb = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, b, 0);
@@ -244,21 +256,20 @@ impl Lower<'_, '_> {
             overflow = self.b.ins().bor(overflow, flag);
         }
         let fits = self.b.ins().icmp_imm_s(IntCC::Equal, overflow, 0);
-        self.require(fits, 2);
         let magnitude = self.b.ins().iconcat(lo, hi);
         if let Some(negative) = negative {
             let max = self.wide_constant(i128::MAX as u128);
             let min_magnitude = self.wide_constant(1u128 << 127);
             let limit = self.b.ins().select(negative, min_magnitude, max);
-            let fits = self
+            let in_range = self
                 .b
                 .ins()
                 .icmp(IntCC::UnsignedLessThanOrEqual, magnitude, limit);
-            self.require(fits, 2);
+            let fits = self.b.ins().band(fits, in_range);
             let negated = self.b.ins().ineg(magnitude);
-            self.b.ins().select(negative, negated, magnitude)
+            (self.b.ins().select(negative, negated, magnitude), fits)
         } else {
-            magnitude
+            (magnitude, fits)
         }
     }
 
@@ -333,16 +344,17 @@ impl Lower<'_, '_> {
             return self.b.ins().select(big, fill, r);
         }
         let r = self.b.ins().ishl(a, count);
-        if mode == Overflow::Checked {
+        let value = self.b.ins().select(big, zero, r);
+        if matches!(mode, Overflow::Checked | Overflow::Flag) {
             let back = right(self, r);
             let exact = self.b.ins().icmp(IntCC::Equal, back, a);
             let small = self.b.ins().bxor_imm_u(big, 1);
             let kept = self.b.ins().band(small, exact);
             let is_zero = self.b.ins().icmp(IntCC::Equal, a, zero);
             let fits = self.b.ins().bor(is_zero, kept);
-            self.require(fits, 12);
+            return self.overflow(mode, value, fits, 12);
         }
-        self.b.ins().select(big, zero, r)
+        value
     }
     fn div_rem(
         &mut self,
@@ -431,7 +443,12 @@ impl Lower<'_, '_> {
         } else {
             self.b.ins().uextend(types::I64, v.value)
         };
-        if mode == Overflow::Checked {
+        let value = if tb == 64 {
+            wide
+        } else {
+            self.b.ins().ireduce(target, wide)
+        };
+        if matches!(mode, Overflow::Checked | Overflow::Flag) {
             let max_t: u64 = if ts {
                 (1u64 << (tb - 1)) - 1
             } else if tb == 64 {
@@ -461,15 +478,13 @@ impl Lower<'_, '_> {
                     max_t as i64,
                 ));
             }
-            for f in fits {
-                self.require(f, 11);
-            }
+            let yes = self.b.ins().iconst(types::I8, 1);
+            let fits = fits
+                .into_iter()
+                .fold(yes, |all, f| self.b.ins().band(all, f));
+            return self.overflow(mode, value, fits, 11);
         }
-        if tb == 64 {
-            wide
-        } else {
-            self.b.ins().ireduce(target, wide)
-        }
+        value
     }
 
     fn operand(&mut self, o: &Operand) -> Value {
@@ -607,6 +622,25 @@ impl Lower<'_, '_> {
         self.b.switch_to_block(no);
         self.abort(message);
         self.b.switch_to_block(yes);
+    }
+    /// An operation's value under its mode, given whether its exact result
+    /// `fits`: a checked one aborts with `message` unless it does, and a
+    /// flag is whether it does not.
+    fn overflow(
+        &mut self,
+        mode: Overflow,
+        value: ir::Value,
+        fits: ir::Value,
+        message: usize,
+    ) -> ir::Value {
+        match mode {
+            Overflow::Flag => self.b.ins().bxor_imm_u(fits, 1),
+            Overflow::Checked => {
+                self.require(fits, message);
+                value
+            }
+            Overflow::Proved | Overflow::Wrapping => value,
+        }
     }
     /// Marshal through padded temporary storage: loading an entire eightbyte
     /// directly from a small struct field could read beyond its allocation.
@@ -842,32 +876,37 @@ impl Lower<'_, '_> {
                     Type::Integer { bits, .. } => bits,
                     _ => 32,
                 };
+                // A flag is a `bool`: whether the exact result does not fit.
+                let result_ty = if *mode == Overflow::Flag {
+                    Type::Bool
+                } else {
+                    operand_ty.clone()
+                };
                 let (value, ty) = match (op, mode) {
-                    (Op::Add | Op::Sub, Overflow::Checked) if bits == 128 => {
-                        (self.wide_add_sub(*op, signed, a, b), operand_ty)
-                    }
-                    (Op::Mul, Overflow::Checked) if bits == 128 => {
-                        (self.wide_mul(signed, a, b), operand_ty)
-                    }
-                    (Op::Add | Op::Sub | Op::Mul, Overflow::Checked) => {
-                        let (value, overflow) = match (op, signed) {
-                            (Op::Add, true) => self.b.ins().sadd_overflow(a, b),
-                            (Op::Add, false) => self.b.ins().uadd_overflow(a, b),
-                            (Op::Sub, true) => self.b.ins().ssub_overflow(a, b),
-                            (Op::Sub, false) => self.b.ins().usub_overflow(a, b),
-                            (Op::Mul, true) => self.b.ins().smul_overflow(a, b),
-                            _ => self.b.ins().umul_overflow(a, b),
+                    (Op::Add | Op::Sub | Op::Mul, Overflow::Checked | Overflow::Flag) => {
+                        let (value, fits) = match (op, signed) {
+                            (Op::Add | Op::Sub, _) if bits == 128 => {
+                                self.wide_add_sub(*op, signed, a, b)
+                            }
+                            (_, _) if bits == 128 => self.wide_mul(signed, a, b),
+                            _ => {
+                                let (value, overflow) = match (op, signed) {
+                                    (Op::Add, true) => self.b.ins().sadd_overflow(a, b),
+                                    (Op::Add, false) => self.b.ins().uadd_overflow(a, b),
+                                    (Op::Sub, true) => self.b.ins().ssub_overflow(a, b),
+                                    (Op::Sub, false) => self.b.ins().usub_overflow(a, b),
+                                    (Op::Mul, true) => self.b.ins().smul_overflow(a, b),
+                                    _ => self.b.ins().umul_overflow(a, b),
+                                };
+                                (value, self.b.ins().icmp_imm_s(IntCC::Equal, overflow, 0))
+                            }
                         };
-                        let fits = self.b.ins().icmp_imm_s(IntCC::Equal, overflow, 0);
-                        self.require(
-                            fits,
-                            match op {
-                                Op::Add => 0,
-                                Op::Sub => 1,
-                                _ => 2,
-                            },
-                        );
-                        (value, operand_ty)
+                        let message = match op {
+                            Op::Add => 0,
+                            Op::Sub => 1,
+                            _ => 2,
+                        };
+                        (self.overflow(*mode, value, fits, message), result_ty)
                     }
                     // Wrapping and proved arithmetic is the machine's.
                     (Op::Add, _) => (self.b.ins().iadd(a, b), operand_ty),
@@ -878,7 +917,7 @@ impl Lower<'_, '_> {
                     }
                     (Op::Shl | Op::Shr, _) => (
                         self.shift(*op, *mode, signed, bits, a, b, count_signed),
-                        operand_ty,
+                        result_ty,
                     ),
                     (Op::BitAnd, _) => (self.b.ins().band(a, b), operand_ty),
                     (Op::BitOr, _) => (self.b.ins().bor(a, b), operand_ty),
@@ -915,21 +954,29 @@ impl Lower<'_, '_> {
             }
             proverb_erase::Value::Neg(mode, o) => {
                 let v = self.operand(o);
-                if *mode == Overflow::Checked {
-                    let Type::Integer { bits, .. } = self.shared.p.types[v.ty.0] else {
-                        unreachable!("verified negation")
-                    };
-                    let min = -(1i128 << (bits - 1)) as i64;
-                    let fits = self.b.ins().icmp_imm_s(IntCC::NotEqual, v.value, min);
-                    self.require(fits, 10);
-                }
-                let value = self.b.ins().ineg(v.value);
-                Value { ty: v.ty, value }
+                let Type::Integer { bits, .. } = self.shared.p.types[v.ty.0] else {
+                    unreachable!("verified negation")
+                };
+                let min = -(1i128 << (bits - 1)) as i64;
+                let fits = self.b.ins().icmp_imm_s(IntCC::NotEqual, v.value, min);
+                let negated = self.b.ins().ineg(v.value);
+                let value = self.overflow(*mode, negated, fits, 10);
+                let ty = if *mode == Overflow::Flag {
+                    self.type_id(Type::Bool)
+                } else {
+                    v.ty
+                };
+                Value { ty, value }
             }
             proverb_erase::Value::Convert(mode, o, to) => {
                 let v = self.operand(o);
                 let value = self.convert(*mode, v, *to);
-                Value { ty: *to, value }
+                let ty = if *mode == Overflow::Flag {
+                    self.type_id(Type::Bool)
+                } else {
+                    *to
+                };
+                Value { ty, value }
             }
             proverb_erase::Value::Call(id, args) => {
                 let values = args
