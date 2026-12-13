@@ -317,7 +317,7 @@ impl Workers {
         &self,
         f: Function,
         p: Priority,
-        ir_key: Key,
+        slot: crate::IrSlot,
         key: Key,
         trace: Trace,
     ) -> Result<Bytes> {
@@ -336,7 +336,7 @@ impl Workers {
         }
         let cached = {
             let _lookup = Stage::start(&trace, |s| &mut s.ir_lookup_ns);
-            self.read(ir_key).await
+            self.read(slot.key()).await
         };
         let ir = if let Some(ir) = cached {
             if let Some(t) = &trace {
@@ -354,7 +354,9 @@ impl Workers {
                 self.compiler.compile(f.clone(), p).await?
             };
             let _write = Stage::start(&trace, |s| &mut s.cache_write_ns);
-            self.save(ir_key, ir.clone()).await;
+            if slot.publish(self.store.as_ref(), ir.clone()).await.is_err() {
+                self.stats.store_errors.fetch_add(1, Relaxed);
+            }
             ir
         };
         let queued = Stage::start(&trace, |s| &mut s.codegen_queue_ns);
