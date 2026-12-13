@@ -61,8 +61,8 @@ pub fn chapter13_program(
             Ok(d) => decls.push(d),
             Err(why) => {
                 return Err(Stop {
-                    stage,
-                    why: format!("the standard library's `{path}`: {why}"),
+                    stage: "typed trees",
+                    why: format!("the standard library's `{path}`: {}", why.what),
                     unproved: None,
                 });
             }

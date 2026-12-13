@@ -23,9 +23,9 @@ pub logic fn pow2(n: Nat) -> Nat { .. }
 // by search (issues/narrowing-conversions.md).
 #[attr(Lang { item: "int.to_nat" })]
 pub logic fn to_nat(i: Int) -> Nat needs(@(0 <= i)) { .. }
-pub logic fn bit_and(a: Nat, b: Nat) -> Nat { .. }
-pub logic fn bit_or(a: Nat, b: Nat) -> Nat { .. }
-pub logic fn bit_xor(a: Nat, b: Nat) -> Nat { .. }
+pub logic fn bit_and(a: Nat, b: Nat) -> Nat { a & b }
+pub logic fn bit_or(a: Nat, b: Nat) -> Nat { a | b }
+pub logic fn bit_xor(a: Nat, b: Nat) -> Nat { a ^ b }
 // the complement within `w` bits
 pub logic fn bit_not(a: Nat, w: Nat) -> Nat { .. }
 pub logic fn shl(a: Nat, n: Nat) -> Nat { a << n }
@@ -155,8 +155,7 @@ impl SymmetricDifference for Int { type Output = Int; logic fn symmetric_differe
 impl ShiftLeft<Nat> for Int { type Output = Int; logic fn shift_left(a: Int, n: Nat) -> Int { a << n } }
 impl ShiftRight<Nat> for Int { type Output = Int; logic fn shift_right(a: Int, n: Nat) -> Int { a >> n } }
 // `-a - 1`
-impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { .. } }
-
+impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { !a } }
 
 // The logical model of array and slice contents (RFC 0031): an ordinary
 // inductive list. The core snapshots an array or a slice to it, so it and
