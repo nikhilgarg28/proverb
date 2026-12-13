@@ -37,7 +37,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match owes {
             Owes::Proof => {}
             Owes::Nothing | Owes::Library => {
-                let shown = self.text[target.span().start as usize..target.span().end as usize].trim().to_string();
+                let shown = self.text[target.span().start as usize..target.span().end as usize]
+                    .trim()
+                    .to_string();
                 let span = n.span();
                 let d = match owes {
                     Owes::Library => Diagnostic::new(
@@ -118,7 +120,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ProveExpr => Owes::Proof,
             K::BinExpr | K::AssignExpr => {
                 let op = operator(target);
-                let op = op.strip_suffix('=').filter(|_| target.kind() == K::AssignExpr && op != "=").unwrap_or(&op);
+                let op = op
+                    .strip_suffix('=')
+                    .filter(|_| target.kind() == K::AssignExpr && op != "=")
+                    .unwrap_or(&op);
                 let Some(&lhs) = exprs(target).first() else {
                     return Owes::Nothing;
                 };
@@ -158,9 +163,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 match self.operand_ty(base).map(|t| self.kind(t)) {
                     Some(Kind::Array(..) | Kind::Slice(_)) => {
                         // `v[..]` is the whole and owes nothing
-                        let whole = index.is_some_and(|i| {
-                            i.kind() == K::RangeExpr && exprs(i).is_empty()
-                        });
+                        let whole =
+                            index.is_some_and(|i| i.kind() == K::RangeExpr && exprs(i).is_empty());
                         if whole { Owes::Nothing } else { Owes::Proof }
                     }
                     Some(Kind::Unknown | Kind::Error) | None => Owes::Nothing,
@@ -174,11 +178,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// Whether an operand is of a built-in scalar type, on which an
     /// operator is the built-in one (`ops.trait`).
     fn builtin_scalar(&self, n: Node<'r>) -> bool {
-        match self.operand_ty(n).map(|t| self.kind(t)) {
-            Some(Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char) => true,
-            Some(Kind::Unknown | Kind::Error | Kind::Var(_)) | None => true,
-            _ => false,
-        }
+        matches!(
+            self.operand_ty(n).map(|t| self.kind(t)),
+            Some(
+                Kind::Int(_)
+                    | Kind::Float(_)
+                    | Kind::Bool
+                    | Kind::Char
+                    | Kind::Unknown
+                    | Kind::Error
+                    | Kind::Var(_)
+            ) | None
+        )
     }
 
     /// `p`: `_`, a procedure, or a proof term (checked as logical code).
@@ -195,7 +206,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     s.check(p, Some(&exp));
                 });
                 if owed && let Some(bad) = self.unnamed_operand(target) {
-                    let shown = self.text[bad.span().start as usize..bad.span().end as usize].trim().to_string();
+                    let shown = self.text[bad.span().start as usize..bad.span().end as usize]
+                        .trim()
+                        .to_string();
                     self.report(
                         Diagnostic::new(
                             codes::UNNAMED_OPERAND,
