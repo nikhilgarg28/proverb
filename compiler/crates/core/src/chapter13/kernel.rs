@@ -1906,7 +1906,10 @@ impl<'p> Admission<'p> {
         } else {
             0
         };
-        Self(Kernel::from_admission(program, admit_after(st, program, prefix_len)))
+        Self(Kernel::from_admission(
+            program,
+            admit_after(st, program, prefix_len),
+        ))
     }
 
     /// Admit one more definition after the program's own: elaboration
@@ -1922,9 +1925,12 @@ impl<'p> Admission<'p> {
         })
     }
 
-
-    pub fn view(&self) -> &Kernel<'p> { &self.0 }
-    pub fn finish(self) -> Kernel<'p> { self.0 }
+    pub fn view(&self) -> &Kernel<'p> {
+        &self.0
+    }
+    pub fn finish(self) -> Kernel<'p> {
+        self.0
+    }
 }
 
 impl<'p> Kernel<'p> {
@@ -2783,15 +2789,30 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    pub fn infer_in_context(&self, st: &mut Store, domains: &[Term], term: &Term) -> Result<Term, String> {
+    pub fn infer_in_context(
+        &self,
+        st: &mut Store,
+        domains: &[Term],
+        term: &Term,
+    ) -> Result<Term, String> {
         self.with_env(st, |env| env.infer_in_context(domains, term))
     }
 
-    pub fn whnf_in_context(&self, st: &mut Store, domains: &[Term], term: &Term) -> Result<Term, String> {
+    pub fn whnf_in_context(
+        &self,
+        st: &mut Store,
+        domains: &[Term],
+        term: &Term,
+    ) -> Result<Term, String> {
         self.with_env(st, |env| env.whnf_in_context(domains, term))
     }
 
-    pub fn sort_in_context(&self, st: &mut Store, domains: &[Term], term: &Term) -> Result<u32, String> {
+    pub fn sort_in_context(
+        &self,
+        st: &mut Store,
+        domains: &[Term],
+        term: &Term,
+    ) -> Result<u32, String> {
         self.with_env(st, |env| env.sort_in_context(domains, term))
     }
 

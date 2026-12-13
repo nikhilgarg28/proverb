@@ -1675,7 +1675,7 @@ pub fn elaborate_program_with_origins(
     env: &Env,
     decls: &[t::TypedDecl],
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    elaborate_program_over(st, env, decls, c::prelude())
+    elaborate_program_over(st, env, decls, c::prelude(), 1, None)
 }
 
 /// The program of `decls` linked after `library`, a program already
@@ -1689,7 +1689,18 @@ pub fn elaborate_program_after(
     decls: &[t::TypedDecl],
     library: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    let (p, origins) = elaborate_program_over(st, env, decls, library)?;
+    after_with_workers(st, env, decls, library, 1, None)
+}
+
+pub(crate) fn after_with_workers(
+    st: &mut Store,
+    env: &Env,
+    decls: &[t::TypedDecl],
+    library: &c::Program,
+    threads: usize,
+    ids: Option<&proverb_types::identity::Identities>,
+) -> R<(c::Program, Vec<FnOrigins>)> {
+    let (p, origins) = elaborate_program_over(st, env, decls, library, threads, ids)?;
     Ok((p.linked_after(library), origins))
 }
 
@@ -1698,6 +1709,8 @@ fn elaborate_program_over(
     env: &Env,
     decls: &[t::TypedDecl],
     base: &c::Program,
+    threads: usize,
+    ids: Option<&proverb_types::identity::Identities>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
@@ -1720,10 +1733,24 @@ fn elaborate_program_over(
     // which declarations are elaborated.
     let shared = Arc::new(mem::take(st));
     *st = Store::over_sealed(shared.clone());
-    for d in decls {
+    // Bound retained scratch stores, even if an early declaration is slow.
+    // Only the ordered reducer below may allocate program-wide IDs.
+    use proverb_resolve::shards;
+    let workers = shards::workers(threads);
+    let results = decls.chunks(workers.saturating_mul(4)).flat_map(|batch| {
+        let route = |i: usize| {
+            let d = &batch[i];
+            ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
+                .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
+        };
+        shards::map(batch.len(), workers, route, |i| {
+            let mut own = Store::over_sealed(shared.clone());
+            elaborate(&mut own, env, &batch[i]).map(|item| (own, item))
+        })
+    });
+    for (d, result) in decls.iter().zip(results) {
         let path = d.path_of(d.path).to_string();
-        let mut own = Store::over_sealed(shared.clone());
-        let mut elaborated = elaborate(&mut own, env, d)?;
+        let (own, mut elaborated) = result?;
         elaborated.ids(&mut c::ids::Moved::new(&own, st));
         drop(own);
         if let Some(m) = env.members.get(&path)

@@ -9,7 +9,7 @@ use proverb_store::terms::Store;
 use proverb_types::typed_out;
 
 use crate::from_typed::{
-    Env, FnOrigins, elaborate, elaborate_program_after, elaborate_program_with_origins,
+    Env, FnOrigins, after_with_workers, elaborate, elaborate_program_with_origins,
 };
 
 /// Where a program stops before it is one chapter 13 program, and why.
@@ -180,9 +180,29 @@ pub fn chapter13_program_after(
     std_env: &Env,
     library: &c::Program,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+    chapter13_program_parallel(st, resolved, checked, std_env, library, 1)
+}
+
+/// Elaborate independent declarations against the same immutable environment.
+pub fn chapter13_program_parallel(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    std_env: &Env,
+    library: &c::Program,
+    threads: usize,
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let own = own_trees(resolved, checked)?;
     let env = std_env.clone().with(st, &own);
-    elaborate_program_after(st, &env, &own, library).map_err(elaboration_stop)
+    after_with_workers(
+        st,
+        &env,
+        &own,
+        library,
+        threads,
+        checked.identities.as_deref(),
+    )
+    .map_err(elaboration_stop)
 }
 
 /// Each declaration of the standard library by its kind and canonical

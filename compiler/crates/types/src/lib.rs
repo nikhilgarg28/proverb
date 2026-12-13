@@ -362,7 +362,13 @@ fn run(
     let current = incremental.map(|(_, revisions)| {
         keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
     });
-    let results = in_parallel(sigs.fns.len(), threads, |i| {
+    let route = |i: usize| {
+        let f = &sigs.fns[i];
+        identities
+            .of(f.file, f.node)
+            .unwrap_or_else(|| identities.file(f.file))
+    };
+    let results = proverb_resolve::shards::map(sigs.fns.len(), threads, route, |i| {
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
         let mut used: Option<Vec<keys::Key>> = None;

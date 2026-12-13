@@ -4686,7 +4686,7 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     let cold = success(check());
     let (_, typed) = reuse_counts(&cold, "typed-body");
     assert!(typed >= 2, "{}", text(&cold));
-    assert!(w.0.join("db/data.mdb").exists());
+    assert!(w.0.join("db/lmdb-v1/data.mdb").exists());
     assert_reuse(&success(check()), "typed-body", typed, 0);
     w.write(
         "src/lib.prvb",
