@@ -4065,6 +4065,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(e) => self.check(e, None),
                 None => self.unknown(),
             },
+            // `(h: c)`: of the type of `c`; `h` proves it, or its negation
+            // under `||`, in the later operands of its chain
+            // (`logic.facts.flow.named`), where resolution scopes it
+            K::NamedCond => {
+                let t = match first_expr(n) {
+                    Some(e) => self.check(e, None),
+                    None => self.unknown(),
+                };
+                if let Some(h) = n.child(K::Ident) {
+                    let proof = self.mk(Kind::Proof);
+                    self.bind(h, proof, false, Mode::Val);
+                }
+                t
+            }
             // `snap!(x)` in logical code: the snapshot of the place's value,
             // a `Snap<T>` (`logic.capture`)
             K::SnapExpr if self.logic => match first_expr(n) {

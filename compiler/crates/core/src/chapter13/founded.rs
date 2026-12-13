@@ -85,11 +85,18 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
 /// implementation.
 pub fn founded_ok(p: &Program) -> Chk<()> {
     for i in &p.impls {
+        // the error is the implementation's first member's, as the trait
+        // checks name it (`CoreError.orDecl`)
+        let owner = i
+            .members
+            .first()
+            .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
         let bad = |rule, detail: String| {
             Err(CoreError::new(
                 rule,
                 format!("the implementation of {}: {detail}", i.r#trait),
-            ))
+            )
+            .or_decl(owner))
         };
         let head: Vec<Ty> = std::iter::once(i.ty.clone())
             .chain(i.args.iter().cloned())
