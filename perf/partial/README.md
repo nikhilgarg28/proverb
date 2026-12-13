@@ -7,7 +7,7 @@ order. In [combo](combo.prvb) two tuple writes precede two array writes.
 These programs stress the terms that describe field updates. They do
 not measure execution of the generated program.
 
-The comparison uses two development drivers built on the same Linux VM
+The original comparison used two development drivers built on the same Linux VM
 with the following command from `compiler/`.
 
 ```sh
@@ -16,6 +16,7 @@ cargo build --locked -p proverb-driver \
     --config 'profile.dev.package.proverb-driver.opt-level=0'
 ```
 
+The current harness also collects [release stage timings](#what-costs-time-during-checking).
 Save each driver in a different directory alongside its own sysroot.
 An absent sysroot is built during warmup. Run from the repository root.
 
@@ -99,3 +100,78 @@ The two explicit steps allow each claim to mention one literal index.
 Generalizing this example to an arbitrary length needs const parameters
 in the Chapter 13 pipeline and a proof of the prefix and suffix across a
 dynamic write. The Lean model proves the prefix invariant for all lengths.
+
+## What costs time during checking
+
+A warm check of [combo](combo.prvb) with an optimized compiler at
+f86b4eeb spent 5.80 of 6.46 seconds in `chapter13-check`. This includes
+elaboration of proofs and checking them. The front end of Chapter 13 took
+3 ms and ordinary type checking took 87 ms. The driver did not emit
+machine code.
+
+A separate breakdown of that invocation comes from native stack samples
+taken every 5 ms of process CPU time on Linux. Of 1,255 samples, 1,084
+had a proof search frame. Within those, 947 were constructing or
+interning kernel terms, lowering models or checking context entries.
+Another 65 were elsewhere in the kernel, 14 in other term operations
+and 58 in the rest of search. These are stack classifications, so
+compiler inlining and the sampling interval limit the precision.
+The 58 include work other than selecting proofs. This profile does
+not measure a change in the number of candidate proofs over time.
+
+A field write preserves the old values of the other fields. Rebuilding a
+tree for each of those fields duplicates the previous writes. The cost
+compounds when a slot tag or a payload equation refers to that tree
+again. The checker now uses the shared term directly both when adding a
+definition to the proof context and when computing the model of a union.
+Each binder gets a fresh table because a variable can have a different
+index inside a binder. The kernel still checks every domain and every
+represented definition, including ones the current goal does not use.
+
+Build both compilers with `cargo build --release --locked -p proverb-driver`
+from `compiler/`, keeping the executables in separate directories. From
+the repository root, run
+
+```sh
+python3 perf/partial/compare.py --before /tmp/before/proverb \
+    --after /tmp/after/proverb --batches 2 --output /tmp/release-checks.json
+```
+
+The script now requests the release profile and LLVM on the `check`
+command. Each invocation reports its own stage timings. No application
+is linked or run. A [tiny control](control.prvb) that returns a constant
+includes process startup and loading the standard library. The earlier
+development samples above used the default dev profile. Each batch uses
+the same order as those measurements.
+
+[Release samples](checks-release.json) on the same EPYC VM compare
+f86b4eeb with 3c9b1b0d. Each column reports the median of four warm
+checks per driver. Other builds and tests were running. CPU time sums
+user and system time across workers. The stage column measures elapsed
+time, so subtracting it from process CPU time would be misleading.
+
+| Program | Process CPU before → after | Elapsed before → after | Chapter 13 elapsed before → after |
+|---|---:|---:|---:|
+| Constant | 0.415 → 0.430 s | 0.292 → 0.322 s | 4.3 → 4.7 ms |
+| Packet | 1.052 → 0.639 s | 0.943 → 0.546 s | 660 → 247 ms |
+| Tuple and array | 6.721 → 1.247 s | 6.621 → 1.137 s | 6,229 → 812 ms |
+| Two-step builder | 0.683 → 0.623 s | 1.376 → 1.067 s | 532 → 422 ms |
+
+On the combined example the same profiling method found 46 of 215
+samples in lowering or context work under search after the change.
+The largest improvement is on the program that repeatedly updates
+nested aggregates. Even the control uses about 0.4 CPU seconds while
+the Chapter 13 stage itself takes under 5 ms. Improving that fixed cost
+calls for measuring the driver's cache and library loading paths.
+
+The `package` control in [the compile-time log](../log.jsonl) measures
+a different workload. It repeats the litmus corpus 200 times, including
+rejected inputs, for 99,600 files and 995,800 source lines. Its
+`elab` stage invokes `proverb_elab::elaborate`. Sampling a one-worker
+`xtask bench-one target/bench/package elab 1 once` on the same optimized
+compiler gave 10,287 samples inside elaboration. Of those, 27.6% included
+logical method lookup and 24.0% included receiver matching. These
+overlap. None contained the Chapter 13 search frames counted above.
+`Traits::bound_traits` scans implementations and constructs candidate
+receiver patterns. An index by receiver type would still have to include
+generic implementations and preserve ambiguity diagnostics.
