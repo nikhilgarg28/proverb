@@ -105,7 +105,7 @@ impl Kv for Lmdb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::Store;
+    use crate::Store;
 
     #[tokio::test]
     async fn damaged_or_misplaced_records_are_rejected_and_repairable() -> Result<()> {

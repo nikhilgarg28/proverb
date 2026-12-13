@@ -1,5 +1,5 @@
 [package]
-name = "jitter"
+name = "jitter-spike"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -17,3 +17,8 @@ serde_json = "1"
 libc = "0.2"
 rustix = { version = "1", features = ["net","process"] }
 heed = { version = "0.22", default-features = false }
+jitter = { path = "../../jitter", features = ["demo"] }
+
+[[bin]]
+name = "jitter"
+path = "src/main.rs"
