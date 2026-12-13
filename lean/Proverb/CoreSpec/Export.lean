@@ -221,6 +221,7 @@ deriving instance ToJson, FromJson for BoundDecl
 
 /-- A program without the kernel's environment. -/
 structure Exported where
+  pointerWidth? : Option Nat := none
   inductives : List ProofKernel.Inductive := []
   definitions : List ProofKernel.Definition := []
   structs : List StructDecl := []
@@ -239,12 +240,12 @@ structure Exported where
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
-  { inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
+  { pointerWidth? := P.pointerWidth?, inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
     erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
-  { env, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
+  { env, pointerWidth? := E.pointerWidth?, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
     erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved }
 
@@ -258,6 +259,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     then pure (xs.drop ys.length)
     else throw s!"the program's {kind} do not begin with the prelude's"
   return {
+    pointerWidth? := E.pointerWidth?
     inductives := ← rest "inductives" E.inductives prelude.inductives
     definitions := ← rest "definitions" E.definitions prelude.definitions
     structs := ← rest "structs" E.structs prelude.structs

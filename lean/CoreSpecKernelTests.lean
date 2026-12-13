@@ -15,6 +15,15 @@ def main : IO UInt32 := do
   let base := Lists.withLists (Integers.withIntegers (Pointers.withPointers (DeedLitmus.withWitnesses (Deeds.withDeeds { env }))))
   let P := withDecls base
   let mut bad := 0
+  for target in [32, 64] do
+    for width in [32, 64] do
+      let test := sliceLengthAt width
+      let program := traitProgram { P with pointerWidth? := some target } test
+      let ok := match program.check with
+        | .ok _ => target == width
+        | .error e => target != width && e.rule == "core.check.assign"
+      unless ok do bad := bad + 1
+      IO.println s!"{if ok then "ok  " else "FAIL"} {test.name} on a {target}-bit target"
   for t in cases ++ arithCases ++ elemCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")

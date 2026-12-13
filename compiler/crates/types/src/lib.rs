@@ -265,6 +265,37 @@ pub struct SourceReuse {
     pub signatures_differ: Vec<FileId>,
 }
 
+fn body_context<'r>(
+    reader: Reader<'r>,
+    sigs: &'r Sigs,
+    foreign: &'r foreign::Values<'r>,
+    locals: bool,
+) -> check::Cx<'r> {
+    let resolved = reader.resolved();
+    let reference = |name| {
+        sigs.adts.iter().find_map(|(&id, declaration)| {
+            if resolved.world.is_std_item(id, "lifetime", name) {
+                declaration
+                    .generics
+                    .first()?
+                    .opaque_index
+                    .map(|key| (id, key))
+            } else {
+                None
+            }
+        })
+    };
+    check::Cx {
+        foreign,
+        reader,
+        sigs,
+        shared_reference: reference("Ref"),
+        mutable_reference: reference("RefMut"),
+        locals,
+        impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
+    }
+}
+
 fn run(
     resolved: &Resolved,
     threads: usize,
@@ -304,28 +335,7 @@ fn run(
     let reader = Reader::new(resolved);
     derive(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
-    let reference = |name| {
-        sigs.adts.iter().find_map(|(&id, declaration)| {
-            if resolved.world.is_std_item(id, "lifetime", name) {
-                declaration
-                    .generics
-                    .first()?
-                    .opaque_index
-                    .map(|key| (id, key))
-            } else {
-                None
-            }
-        })
-    };
-    let cx = check::Cx {
-        foreign: &foreign,
-        reader,
-        sigs: &sigs,
-        shared_reference: reference("Ref"),
-        mutable_reference: reference("RefMut"),
-        locals,
-        impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
-    };
+    let cx = body_context(reader, &sigs, &foreign, locals);
     let lookup = incremental.map(|_| replay::Lookup::new(&sigs));
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     let current = incremental.map(|(_, revisions)| {
@@ -1221,6 +1231,18 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
     out
 }
 
+/// The implicit declarations of a logical data type (types.logical.size).
+/// Reserve exactly the equations it has, so unrelated prefixes stay usable.
+fn size_member(adt: &AdtSig, name: &str) -> bool {
+    adt.logical
+        && (name == "size_by"
+            || (name == "size" && adt.generics.is_empty())
+            || name.strip_prefix("size_eq_").is_some_and(|variant| {
+                adt.variants.iter().any(|v| v.name == variant)
+                    || (adt.kind == AdtKind::Struct && variant == adt.name)
+            }))
+}
+
 /// Two own methods of a type with one name: an error at the later
 /// (`mod.method.clash`). A type's own methods are those of its `impl`
 /// blocks in the module that declares it, traits' included.
@@ -1243,6 +1265,22 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             }
             for f in &imp.methods {
                 let f = &sigs.fns[f.0 as usize];
+                if sigs.adts.get(adt).is_some_and(|a| size_member(a, &f.name)) {
+                    out.push((
+                        f.file,
+                        Diagnostic::new(
+                            codes::METHOD_CLASH,
+                            format!(
+                                "`{}` already has a logical size declaration named `{}`",
+                                world.item(*adt).name,
+                                f.name
+                            ),
+                            f.name_span,
+                            "this declaration is supplied by the compiler",
+                        ),
+                    ));
+                    continue;
+                }
                 match seen.iter().find(|g| g.name == f.name) {
                     Some(first) => {
                         let mut d = Diagnostic::new(
