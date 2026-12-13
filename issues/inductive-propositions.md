@@ -26,3 +26,23 @@ choices.
 Raised with RFC 0070 at the owner's request (2026-12-13 02:20Z: write the
 RFC now and aim to accept it; the build follows the merge). D1 decided
 (a) by the owner on 2026-12-13 02:25Z. D2 to D5 asked.
+
+D2 decided (a) by the owner at 02:41Z and D3 decided (a) at 02:46Z. D4
+asked.
+
+A fresh adversarial review of the first draft found 14 problems. The
+revision: replaces the opaque `step` call in examples with its body so
+search can close the holes; states one motive for induction that
+generalizes every other parameter with index equalities, and how a match
+below the top of the body finds its hypotheses; lists the revisions to
+existing rules (`syntax.pattern`, `ops.pat.bind`, `logic.prop.build`,
+`logic.prop.match`, `logic.prop.match.proof`, `logic.prop.exists`,
+`logic.fn.total`, `core.decl.inductive`, `core.syntax.decls`); defines
+parts by `logic.facts.flow`'s chains, with named operands and comparison
+chains, and the conversion for dependent parts; substitutes index
+equalities in witnesses' types too and forbids an index whose type
+mentions another; keeps `choose` unbuilt (no new trust); adds examples
+for `!`, `exists`, a logic fn argument, a parenthesized part, depth-two
+and forall-applied induction, a derived proof, a mention without a cycle
+and a one-arm proposition matched into a value; and puts the Lean model
+first in the build plan.

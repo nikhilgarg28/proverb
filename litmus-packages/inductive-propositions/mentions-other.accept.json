@@ -1,0 +1,11 @@
+{
+  "question": "May a proposition mention another declared proposition that does not mention it?",
+  "spec": [
+    "logic.prop.decl.mutual"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { middle === from + 1 && Reachable(middle, to) }\n}\n\nprop Loops(a: Nat) {\n    Back(b: Nat) => { Reachable(a, b) && Reachable(b, a) }\n}\n\nfn main() {}\n"
+  }
+}

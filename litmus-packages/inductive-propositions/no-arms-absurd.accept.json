@@ -1,7 +1,8 @@
 {
   "question": "Does a proof of a proposition with no arms rule out its path?",
   "spec": [
-    "core.decl.prop"
+    "core.decl.prop",
+    "logic.prop.match.proof"
   ],
   "rfc": "0070",
   "entry": "app",

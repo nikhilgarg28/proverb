@@ -1,0 +1,11 @@
+{
+  "question": "Is a recursive call on a forall part applied to arguments structural?",
+  "spec": [
+    "logic.fn.total.prop"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Acc(x: Nat) {\n    Intro => { forall |y: Nat| y < x ==> Acc(y) }\n}\n\nlogic fn again(x: Nat, h: @Acc(x)) -> @Acc(x) {\n    match h {\n        Acc::Intro @ all => Acc::Intro @ (|y, lt| again(y, all(y, lt))),\n    }\n}\n\nfn main() {}\n"
+  }
+}
