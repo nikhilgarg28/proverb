@@ -439,6 +439,7 @@ impl<'a> Emit<'a> {
                 },
                 args: vec![e],
                 needs: vec![t::Entry::Hole],
+                gives: Vec::new(),
             },
         }
     }
@@ -482,6 +483,7 @@ impl<'a> Emit<'a> {
                 },
                 args: vec![list, index],
                 needs: vec![t::Entry::Hole],
+                gives: Vec::new(),
             },
         })
     }
@@ -1247,6 +1249,7 @@ impl<'a> Emit<'a> {
             callee,
             args,
             needs,
+            gives: Vec::new(),
         })
     }
 
@@ -1266,6 +1269,7 @@ impl<'a> Emit<'a> {
                 callee,
                 args,
                 needs,
+                gives: Vec::new(),
             });
         }
         let token = self.operator_token(n).unwrap_or("");
@@ -1444,6 +1448,7 @@ impl<'a> Emit<'a> {
                 callee,
                 args,
                 needs,
+                gives: Vec::new(),
             });
         }
         let (op, arg) = match token {

@@ -6,3 +6,10 @@ error[P0200]: expected `Ref<_, u32>`, found `u32`
 12 |     c.v
    |     ^^^ this is `u32`
 
+error[P0200]: expected `(Lifetime, u32)`, found `u32`
+  --> app/main.prvb:39:44
+   |
+39 | fn lost(x: u32) -> (j: Lifetime, y: u32) { x }
+   |                    --------------------- the function returns `(Lifetime, u32)`
+   |                                            ^ this is `u32`
+

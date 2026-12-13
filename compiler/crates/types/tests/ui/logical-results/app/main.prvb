@@ -31,6 +31,13 @@ fn second<M: Mint>(m: &M, n: &M) -> (k: Key, t: Tagged<k>) {
     b
 }
 
+// a logical result given back by name, or read off the value's type
+fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) { (k, r) }
+fn same<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) { r }
+
+// a result whose type does not name the logical result: the body returns both
+fn lost(x: u32) -> (j: Lifetime, y: u32) { x }
+
 trait A { type In<k: Lifetime>; }
 struct S { }
 impl A for S { type In<k: Lifetime> = Ref<k, u32>; }

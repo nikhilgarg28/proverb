@@ -2368,6 +2368,7 @@ impl Types<'_> {
                 callee,
                 args,
                 needs,
+                ..
             } => {
                 // `unreachable(p)` proves what is due where it stands
                 s.goal = goal;

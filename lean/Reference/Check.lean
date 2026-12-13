@@ -1642,8 +1642,10 @@ def bodyType (f : SFile) (s : FnSig) (value : Option Nat) : Ty :=
   match s.bodyRet with
   | some (.tuple parts) =>
     match value with
-    | some v => if f.kind v == "TupleExpr" && (f.nodes v).size == parts.length then .tuple parts else s.ret
-    | none => s.ret
+    | some v =>
+      if (f.kind v == "TupleExpr" && (f.nodes v).size == parts.length) || !s.resultsNamed then .tuple parts
+      else s.ret
+    | none => if s.resultsNamed then s.ret else .tuple parts
   | _ => s.ret
 
 /-- The open names `t` mentions (`gen.any.closed`), each once, in the order
@@ -4825,7 +4827,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
         -- a logical result is a binder of the signature, not a part of
         -- its result
         let logicalResult (p : Nat) : Bool := !s.logic && ((f.child p "PathType").bind fun t => (segments f t).1.back?).any
-          fun tok => (opaqueIndexType w (w.files[s.file]!.names[tok]?.getD .unresolved)).isSome
+          fun tok => isKeyType w (w.files[s.file]!.names[tok]?.getD .unresolved)
         let names := ((f.nodes named).filter (fun p => f.kind p == "Param" && !logicalResult p)).filterMap (f.child · "Ident")
         let parts := match s.ret with
           | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]

@@ -4040,9 +4040,6 @@ struct Body<'a> {
     /// Each element place an alias was bound to, by its sequence's place
     /// and its frozen index: what logic reads the alias as.
     elements: Vec<(c::Place, c::Operand, Element)>,
-    /// The number of propositions the function gives: each return proves
-    /// them, by holes the checker fills.
-    gives: usize,
     /// The function's logical results (`fn.result.logical`): a returned
     /// value is a tuple of them and then the result, and each return
     /// gives them first (`core.check.return`).
@@ -4054,6 +4051,17 @@ struct Body<'a> {
     runtime_results: usize,
     /// The logical results of the return being elaborated, as terms.
     returning: Vec<c::LArg>,
+    /// Each logical result of the return being elaborated, as the typed
+    /// term it is, where one stands for it: the function's `gives` name
+    /// the results, and a permission there is found at its type with
+    /// these in their places (`fn.contract.return`).
+    result_terms: Vec<Option<t::ExprKind>>,
+    /// The permission each entry of the function's `gives` is, by its
+    /// type; `None` for a proposition.
+    give_perms: Vec<Option<t::TyId>>,
+    /// The permissions calls gave in this body, by name and type, in the
+    /// order given (`core.check.call`).
+    call_perms: Vec<(String, t::TyId)>,
     /// The entries written for the function's `gives` at the return being
     /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
     /// in place of its hole.
@@ -4273,12 +4281,6 @@ impl<'a> Body<'a> {
         let scope = sig.type_params.clone();
         let drop_def = sig.drop_def;
         let result_gives = result_gives(st, sig);
-        if f.gives
-            .iter()
-            .any(|g| !matches!(tys.d.ty(g.ty), t::Ty::Proof(_)))
-        {
-            return unsupported(at, "a function that gives a permission");
-        }
         let runtime = proof_params(tys.d, f).1;
         let params: Vec<String> = runtime
             .iter()
@@ -4328,12 +4330,18 @@ impl<'a> Body<'a> {
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
-            gives: f.gives.len(),
             results: f.logical_results.len(),
             ret_ty: f.ret,
             logical_results: f.logical_results.clone(),
             runtime_results: f.result_parts.len().max(1),
             returning: Vec::new(),
+            result_terms: Vec::new(),
+            give_perms: f
+                .gives
+                .iter()
+                .map(|g| (!matches!(tys.d.ty(g.ty), t::Ty::Proof(_))).then_some(g.ty))
+                .collect(),
+            call_perms: Vec::new(),
             result_gives: if f.logical_results.is_empty() {
                 result_gives
             } else {
@@ -4514,7 +4522,7 @@ impl<'a> Body<'a> {
         self.drop_all()?;
         let gives = match given {
             Some(gives) => gives,
-            None => self.give_holes(),
+            None => self.give_holes()?,
         };
         let mut gives = gives;
         if self.results != 0 {
@@ -4541,7 +4549,7 @@ impl<'a> Body<'a> {
             return unsupported(self.at, "an accessor yielding a place it owns");
         }
         self.drop_all()?;
-        let gives = self.give_holes();
+        let gives = self.give_holes()?;
         self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
     }
@@ -7066,6 +7074,7 @@ impl<'a> Body<'a> {
                 callee,
                 args,
                 needs,
+                ..
             } if self.tys.env.accessors.contains(&self.tys.path(callee.item)) => {
                 self.hold_call(e, callee, args, needs)
             }
@@ -7352,6 +7361,35 @@ impl<'a> Body<'a> {
     /// Two types of the declaration are the same: one type, or a struct,
     /// enum or permission of one path whose arguments are the same and
     /// whose index terms are written alike (`Alive(k)` twice).
+    /// An index term, with each of the function's logical results the
+    /// return being elaborated gives as the term it gives
+    /// (`fn.contract.return`).
+    fn index_kind<'k>(&'k self, e: &'k t::ExprKind) -> &'k t::ExprKind {
+        if let t::ExprKind::Local(l) = e
+            && let Some(k) = self.logical_results.iter().position(|r| r == l)
+            && let Some(Some(r)) = self.result_terms.get(k)
+        {
+            return r;
+        }
+        e
+    }
+
+    /// The name of a permission held here of exactly the type `ty`: the
+    /// latest a call gave, else one the function needs
+    /// (`fn.contract.find`).
+    fn held_perm(&self, ty: t::TyId) -> Option<String> {
+        if let Some((x, _)) = self
+            .call_perms
+            .iter()
+            .rev()
+            .find(|(_, u)| self.same_ty(*u, ty))
+        {
+            return Some(x.clone());
+        }
+        let (x, _) = self.perms.iter().find(|(_, u)| self.same_ty(*u, ty))?;
+        Some(self.names[x.0 as usize].clone())
+    }
+
     fn same_ty(&self, a: t::TyId, b: t::TyId) -> bool {
         if a == b {
             return true;
@@ -7376,7 +7414,8 @@ impl<'a> Body<'a> {
                     && xs.iter().zip(ys).all(|(x, y)| self.same_ty(*x, *y))
                     && is.iter().zip(js).all(|(i, j)| {
                         let (e, f) = (d.term(*i), d.term(*j));
-                        e.kind == f.kind && self.same_ty(e.ty, f.ty)
+                        self.index_kind(&e.kind) == self.index_kind(&f.kind)
+                            && self.same_ty(e.ty, f.ty)
                     })
             }
             _ => false,
@@ -7418,15 +7457,9 @@ impl<'a> Body<'a> {
                     ty,
                     mode: t::Mode::Shr,
                 } if !self.tys.perm_ty(*ty) && !self.tys.held_ty(*ty) => {
-                    match self.perms.iter().find(|(_, u)| self.same_ty(*u, *ty)) {
-                        Some((x, _)) => c::LArg::Term {
-                            t: c::tree::id(
-                                self.st,
-                                &c::TmTree::Var {
-                                    x: self.names[x.0 as usize].clone(),
-                                },
-
-                            ),
+                    match self.held_perm(*ty) {
+                        Some(x) => c::LArg::Term {
+                            t: c::tree::id(self.st, &c::TmTree::Var { x }),
                         },
                         None => {
                             return unsupported(node, "a permission the caller does not hold");
@@ -7441,11 +7474,8 @@ impl<'a> Body<'a> {
                         t: c::kernel::c(self.st, "PUnit.unit", &[1]),
                     }
                 }
-                t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| self.same_ty(*u, *ty)) {
-                    Some((x, _)) => c::LArg::Perm {
-                        k: self.names[x.0 as usize].clone(),
-                        mode: mode(*m),
-                    },
+                t::Entry::Perm { ty, mode: m } => match self.held_perm(*ty) {
+                    Some(k) => c::LArg::Perm { k, mode: mode(*m) },
                     None => return unsupported(node, "a permission the caller does not hold"),
                 },
             });
@@ -7512,6 +7542,10 @@ impl<'a> Body<'a> {
                 let mut found = vec![None; self.results];
                 self.results_in(self.ret_ty, e.ty, &mut found);
                 let mut results = Vec::new();
+                self.result_terms = found
+                    .iter()
+                    .map(|t| t.map(|t| self.tys.d.term(t).kind.clone()))
+                    .collect();
                 for t in found {
                     let Some(t) = t else {
                         return unsupported(
@@ -7530,12 +7564,14 @@ impl<'a> Body<'a> {
             }
         };
         let mut results = Vec::new();
+        self.result_terms = Vec::new();
         for item in &items[..self.results] {
             // a local given back is its value, read in logic
             let item = match &item.kind {
                 t::ExprKind::Use { place, .. } => place,
                 _ => item,
             };
+            self.result_terms.push(Some(item.kind.clone()));
             let t = self.logic_term(item)?;
             results.push(c::LArg::Term {
                 t: c::tree::id(self.st, &t),
@@ -7590,16 +7626,36 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn give_holes(&mut self) -> Vec<c::LArg> {
-        (0..self.gives)
-            .map(|_| {
-                let id = self.next_id;
-                self.next_id += 1;
-                c::LArg::Term {
-                    t: c::tree::id(self.st, &c::TmTree::Hole { id }),
+    /// The entries of a return that writes none: a hole for each
+    /// proposition, and each permission found by its exact type, with the
+    /// logical results the return gives in their places
+    /// (`fn.contract.return`).
+    fn give_holes(&mut self) -> R<Vec<c::LArg>> {
+        let mut out = Vec::with_capacity(self.give_perms.len());
+        for g in self.give_perms.clone() {
+            out.push(match g {
+                Some(ty) => match self.held_perm(ty) {
+                    Some(k) => c::LArg::Perm {
+                        k,
+                        mode: mode(t::Mode::Val),
+                    },
+                    None => {
+                        return unsupported(
+                            self.at,
+                            "a permission the function gives and does not hold",
+                        );
+                    }
+                },
+                None => {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    c::LArg::Term {
+                        t: c::tree::id(self.st, &c::TmTree::Hole { id }),
+                    }
                 }
-            })
-            .collect()
+            });
+        }
+        Ok(out)
     }
 
     /// A logical term of the body, its current values numbered on.
@@ -7771,6 +7827,7 @@ impl<'a> Body<'a> {
                 callee,
                 args,
                 needs,
+                gives: given,
             } => {
                 let indices = self.call_indices(e.node, callee, args)?;
                 let f = self.target_at(e.node, callee, indices)?;
@@ -7788,6 +7845,13 @@ impl<'a> Body<'a> {
                 // A name for each fact the callee gives, which joins `L`
                 // for what follows the call.
                 let binds = self.call_binds(e.node, callee);
+                // the permissions it gives, at their types here
+                let results = binds.len().saturating_sub(given.len());
+                for (x, g) in binds[results..].iter().zip(given) {
+                    if let t::Entry::Perm { ty, .. } = g {
+                        self.call_perms.push((x.clone(), *ty));
+                    }
+                }
                 let args = self.args(args)?;
                 let apart = (0..apart_pairs(&args, &largs))
                     .map(|_| {

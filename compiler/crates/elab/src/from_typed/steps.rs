@@ -350,6 +350,7 @@ impl StepBody<'_, '_> {
             callee,
             args,
             needs,
+            ..
         } = &e.kind
         else {
             return unsupported(node, "a step call");
