@@ -262,6 +262,37 @@ def Fields.loose (d : Nat) : Fields → Bool
 end
 
 mutual
+/-- The term with every bound variable that points outside it, from `c`
+binders in, moved `k` binders further out: the same term read under `k`
+more binders. -/
+def KTm.lift (k c : Nat) : KTm → KTm
+  | .bound i => .bound (if i ≥ c then i + k else i)
+  | .app f a => .app (f.lift k c) (a.lift k c)
+  | .lam A b => .lam (A.lift k c) (b.lift k (c + 1))
+  | .pi A b => .pi (A.lift k c) (b.lift k (c + 1))
+  | .letE A v b => .letE (A.lift k c) (v.lift k c) (b.lift k (c + 1))
+  | .field t f => .field (t.lift k c) f
+  | .setField t f v => .setField (t.lift k c) f (v.lift k c)
+  | .record s vs => .record (s.lift k c) (vs.lift k c)
+  | .variant s v vs => .variant (s.lift k c) v (vs.lift k c)
+  | .isBool t b => .isBool (t.lift k c) b
+  | .shapeTy s => .shapeTy (s.lift k c)
+  | .cases s t R arms => .cases (s.lift k c) (t.lift k c) (R.lift k c) (arms.lift k c)
+  | .model t R => .model (t.lift k c) (R.lift k c)
+  | t => t
+def KTms.lift (k c : Nat) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.lift k c) (rest.lift k c)
+def Shape.lift (k c : Nat) : Shape → Shape
+  | .scalar A => .scalar (A.lift k c)
+  | .record n fs => .record n (fs.lift k c)
+  | .enum n vs => .enum n (vs.lift k c)
+def Fields.lift (k c : Nat) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.lift k c) (rest.lift k c)
+end
+
+mutual
 /-- The term with every largest part that mentions no variable satisfying
 `p` (and is closed under its binders) replaced by a hole `_i`, the parts
 collected in order (`core.any.kernel`'s abstraction, for terms). The
@@ -1659,11 +1690,12 @@ def KTm.shape? : KTm → Option Shape
 
 /-- The shape of a term that names a struct or enum value, read from the
 context, or for a variable the term binds, from the binder's domain
-(`bound`, innermost last). -/
+(`bound`, innermost last). A binder's domain was written under the binders
+outside it, so its shape is read under the `i + 1` binders since. -/
 partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := []) : KTm → Except String Shape
   | .bound i =>
     match bound.reverse[i]? with
-    | some (some s) => pure s
+    | some (some s) => pure (s.lift (i + 1) 0)
     | _ => throw "a bound variable that is not a described runtime value"
   | .var x =>
     match L.lookup x with
@@ -2087,8 +2119,9 @@ def Program.inAny (P : Program) (bs : List (List (String × List Ty) × Bool)) :
 pointer or a function pointer; a tuple or array of Copy types; a type
 parameter bounded `Copy` (`core.check.generic`); or a struct or enum
 declared `Copy` whose fields or payloads, at its arguments, are Copy
-(`types.class.copy`). A permission or logical value is not. `fuel` only
-bounds a malformed program, as in `isPlainF`. -/
+(`types.class.copy`); a proof or logical value, which holds nothing. A
+permission is not. `fuel` only bounds a malformed program, as in
+`isPlainF`. -/
 def isCopyF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
   | n + 1, t =>
@@ -2097,6 +2130,8 @@ def isCopyF (P : Program) : Nat → Ty → Bool
     | .tuple ts => ts.all (isCopyF P n)
     | .array e _ => isCopyF P n e
     | .any bs _ body => isCopyF (P.inAny bs) n body
+    | .logical (.perm ..) => false
+    | .logical _ => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
     | .named nm args _ =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with

@@ -315,7 +315,8 @@ only if every payload is. A type parameter is plain only when it is bounded
 `Copy`.
 
 A type is *Copy* when a value of it may be copied: a primitive, a pointer,
-a function pointer, a tuple or array of Copy types, a type parameter
+a function pointer, a proof or logical value other than a permission, which
+holds nothing, a tuple or array of Copy types, a type parameter
 bounded `Copy`, or a struct or enum declared `Copy` whose fields or
 payloads are Copy at its arguments. A Copy type has no cleanup: a program
 that declares a struct or enum `Copy` and `!Discard`, or `Copy` with a

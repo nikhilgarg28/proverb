@@ -707,17 +707,32 @@ def wrapModelDef : ProofKernel.Definition :=
   | .ok v, .ok t => { name := "wrap_model", type := closePi types t, value := closeLam types v }
   | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
 
+/-- `wrap_model` written with bound variables only, as elaboration writes a
+definition: the snapshot's field type names `T` by the index it has at the
+snapshot binder, one binder outside the body that reads the field. -/
+def wrapModelBoundDef : ProofKernel.Definition :=
+  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.bound 2))])
+  let telescope (body : KTm) (last : KTm → KTm → KTm) :=
+    KTm.lam (.sort 1) (.lam (.sort 1) (.lam (.pi (.bound 1) (.bound 1)) (last (.shapeTy shape) body)))
+  let value := lower [] [] [] [] (telescope (.app (.bound 1) (.field (.bound 0) "v")) .lam)
+  let type := lower [] [] [] []
+    (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.shapeTy shape) (.bound 2)))))
+  match value, type with
+  | .ok v, .ok t => { name := "wrap_model", type := t, value := v }
+  | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
+
 def ownWrap : StructDecl :=
   { wrapDecl with own := some { ty := .var (modelName "T"), fn := "wrap_model" } }
 
 /-- `Pick` at a `Wrap<u8>` argument whose interface is its model: with its
 own model, the model of `u8`. -/
-def pickOwn (w : KTm) (expect : String) (name : String) (decl : StructDecl := ownWrap) : TraitCase :=
+def pickOwn (w : KTm) (expect : String) (name : String) (decl : StructDecl := ownWrap)
+    (defn : ProofKernel.Definition := wrapModelDef) : TraitCase :=
   let arg := wrapOf u8
   { pickCase name [] pair arg "p" expect (sig := concreteSig) with
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
     impls := [flagImpl, { pickImpl arg with witness := w }],
-    structs := [decl], definitions := [wrapModelDef] }
+    structs := [decl], definitions := [defn] }
 
 /-- `struct Cap<T> { captured: ModelOf<T> }`: a logical field of its type
 parameter's model type (`types.logical.model`). -/
@@ -746,6 +761,8 @@ def traitCases : List TraitCase := [
     "a field of a type parameter's model type is not the type argument's snapshot",
   pickOwn (.nat 0) "ok"
     "an implementation's witness at a struct with its own model is a value of that model",
+  pickOwn (.nat 0) "ok" (defn := wrapModelBoundDef)
+    "a struct's own model read by a definition whose binders are indices",
   pickOwn (.nat 0) "core.check.trait" (decl := wrapDecl)
     "an implementation's witness at a struct without its own model is not its argument's model",
   pickOwn (c "Bool.true") "core.check.trait"
@@ -1548,6 +1565,8 @@ def copyCases : List TraitCase :=
     case_ "a struct declared Copy at a type parameter not bounded Copy" (twoOf T) [{ name := "T" }]
       "core.check.copy" [two true],
     case_ "a struct not declared Copy" (twoOf u8) [] "core.check.copy" [two false],
+    case_ "a struct declared Copy with a logical field" (.named "Noted" [] []) [] "ok"
+      [{ name := "Noted", fields := [("a", u8), ("n", .logical (.ty (c "Nat")))], plain := true, copy := true }],
     case_ "a struct declared Copy and with cleanup" (twoOf u8) [] "core.check.copy" [two true (plain := false)],
     case_ "a struct declared Copy and !Discard" (twoOf u8) [] "core.check.copy" [two true (linear := true)],
     case_ "a type parameter bounded Copy and ?Discard" T [{ name := "T", copy := true, maybeLinear := true }]

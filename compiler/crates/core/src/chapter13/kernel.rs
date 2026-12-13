@@ -1068,6 +1068,11 @@ fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         | Ty::ExternFn { .. } => true,
         Ty::Tuple { elems } => elems.iter().all(copy),
         Ty::Array { elem, .. } => copy(&elem),
+        // a proof or logical value holds nothing; a permission is not Copy
+        Ty::Logical {
+            ty: LogicalTy::Perm { .. },
+        } => false,
+        Ty::Logical { .. } => true,
         Ty::Param { name } => c.param_copy(&name),
         Ty::Any { binders, body, .. } => {
             let scope = super::any::in_any(c.scope, &binders);
@@ -3868,12 +3873,16 @@ impl Lo<'_> {
 
     /// The shape of a term that names a struct value, read from the
     /// context.
-    fn shape_of(&self, bound: &[Option<Shape>], t: Tm) -> Result<Shape, String> {
+    /// With the shape, the number of binders between where it was written
+    /// and here: a binder's domain was written under the binders outside
+    /// it, so the shape of the variable `i` is `i + 1` binders out.
+    fn shape_of(&self, bound: &[Option<Shape>], t: Tm) -> Result<(Shape, u32), String> {
         match self.st.tm_view(t) {
             View::Bound { i } => (i as usize)
                 .checked_add(1)
                 .and_then(|j| bound.len().checked_sub(j))
                 .and_then(|j| bound[j])
+                .map(|s| (s, i + 1))
                 .ok_or_else(|| {
                     "a bound variable that is not a described runtime value".to_string()
                 }),
@@ -3881,19 +3890,21 @@ impl Lo<'_> {
                 let x = self.name(x);
                 lookup(self.l, x)
                     .and_then(LogicalTy::shape)
+                    .map(|s| (s, 0))
                     .ok_or_else(|| format!("{x} is not a described runtime value"))
             }
             View::Field { t, f } => {
                 let f = self.name(f);
-                let Some((_, fields)) = self.record(self.shape_of(bound, t)?) else {
+                let (s, k) = self.shape_of(bound, t)?;
+                let Some((_, fields)) = self.record(s) else {
                     return Err(format!("a field {f} of a value that is not a struct"));
                 };
                 lookup(&fields, f)
-                    .copied()
+                    .map(|s| (*s, k))
                     .ok_or_else(|| format!("no field {f}"))
             }
             View::SetField { t, .. } => self.shape_of(bound, t),
-            View::Record { s, .. } | View::Variant { s, .. } => Ok(s),
+            View::Record { s, .. } | View::Variant { s, .. } => Ok((s, 0)),
             _ => Err("the type of this term is not a struct's snapshot type".into()),
         }
     }
@@ -3905,34 +3916,61 @@ impl Lo<'_> {
     fn shapes(
         &self,
         bound: &[Option<Shape>],
+        k: u32,
         fields: &[(String, Shape)],
     ) -> Result<Vec<Term>, String> {
-        fields.iter().map(|e| self.shape(bound, e.1)).collect()
+        fields
+            .iter()
+            .map(|e| self.shape_at(bound, k, e.1))
+            .collect()
+    }
+
+    /// The binders outside the last `k`.
+    fn outer(bound: &[Option<Shape>], k: u32) -> Result<&[Option<Shape>], String> {
+        bound
+            .len()
+            .checked_sub(k as usize)
+            .map(|n| &bound[..n])
+            .ok_or_else(|| "a shape written outside the term".to_string())
+    }
+
+    /// `s`, written `k` binders out, as a type here.
+    fn shape_at(&self, bound: &[Option<Shape>], k: u32, s: Shape) -> Result<Term, String> {
+        let t = self.shape(Self::outer(bound, k)?, s)?;
+        runtime_model::shift(&t, k, 0)
+    }
+
+    /// `s`, written `k` binders out, with its kernel types here.
+    fn lowered_at(&self, bound: &[Option<Shape>], k: u32, s: Shape) -> Result<Lowered, String> {
+        self.lowered(Self::outer(bound, k)?, s)?.shift(k)
     }
 
     /// Field `f` of `inner`, a struct value.
     fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
-        let Some((name, fields)) = self.record(self.shape_of(bound, inner)?) else {
+        let (s, k) = self.shape_of(bound, inner)?;
+        let Some((name, fields)) = self.record(s) else {
             return Err(format!("a field {f} of a value that is not a struct"));
         };
         let i = fields
             .iter()
             .position(|e| e.0 == f)
             .ok_or_else(|| format!("no field {f}"))?;
-        let types = self.shapes(bound, &fields)?;
+        let types = self.shapes(bound, k, &fields)?;
         let tail = runtime_model::marker(&origin(&name))?.0;
         runtime_model::project(&types, &tail, self.tm(bound, inner)?, i)
     }
 
-    /// The struct value of shape `name { fields }` with `values`, lowered.
+    /// The struct value of shape `name { fields }`, written `k` binders
+    /// out, with `values`, lowered.
     fn product(
         &self,
         bound: &[Option<Shape>],
+        k: u32,
         name: &str,
         fields: &[(String, Shape)],
         values: &[Term],
     ) -> Result<Term, String> {
-        let types = self.shapes(bound, fields)?;
+        let types = self.shapes(bound, k, fields)?;
         let (tail, unit) = runtime_model::marker(&origin(name))?;
         runtime_model::product_value(&types, tail, values, unit)
     }
@@ -3988,7 +4026,8 @@ impl Lo<'_> {
             View::Field { t: inner, f } => self.field(bound, inner, self.name(f))?,
             View::SetField { t: inner, f, v } => {
                 let f = self.name(f);
-                let Some((name, fields)) = self.record(self.shape_of(bound, inner)?) else {
+                let (s, k) = self.shape_of(bound, inner)?;
+                let Some((name, fields)) = self.record(s) else {
                     return Err(format!("a field {f} of a value that is not a struct"));
                 };
                 if !fields.iter().any(|e| e.0 == f) {
@@ -4004,14 +4043,14 @@ impl Lo<'_> {
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                self.product(bound, &name, &fields, &values)?
+                self.product(bound, k, &name, &fields, &values)?
             }
             View::Record { s, values } => {
                 let Some((name, fields)) = self.record(s) else {
                     return Err("a struct value of a type that is not a struct".into());
                 };
                 let values = self.tms(bound, &st.tms_items(values))?;
-                self.product(bound, &name, &fields, &values)?
+                self.product(bound, 0, &name, &fields, &values)?
             }
             View::Variant { s, v, values } => {
                 let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
@@ -4060,7 +4099,8 @@ impl Lo<'_> {
                 // components' models, a component whose model type is its
                 // snapshot type kept as it is
                 Some(fields) => {
-                    let Some((_, sources)) = self.record(self.shape_of(bound, inner)?) else {
+                    let (s, k) = self.shape_of(bound, inner)?;
+                    let Some((_, sources)) = self.record(s) else {
                         return Err("the model of a tuple of a value that is not a tuple".into());
                     };
                     if sources.len() != fields.len() {
@@ -4073,18 +4113,18 @@ impl Lo<'_> {
                         };
                         let field = self.field(bound, inner, f)?;
                         let model = self.tm(bound, r#type)?;
-                        values.push(if self.shape(bound, *source)? == model {
+                        values.push(if self.shape_at(bound, k, *source)? == model {
                             field
                         } else {
-                            let x = self.lowered(bound, *source)?;
+                            let x = self.lowered_at(bound, k, *source)?;
                             model_term(self.inds, &x, field, &model)?
                         });
                     }
-                    self.product(bound, "()", &fields, &values)?
+                    self.product(bound, 0, "()", &fields, &values)?
                 }
                 None => {
-                    let s = self.shape_of(bound, inner)?;
-                    let shape = self.lowered(bound, s)?;
+                    let (s, k) = self.shape_of(bound, inner)?;
+                    let shape = self.lowered_at(bound, k, s)?;
                     let value = self.tm(bound, inner)?;
                     model_term(self.inds, &shape, value, &self.tm(bound, r)?)?
                 }
@@ -4118,7 +4158,7 @@ impl Lo<'_> {
         match self.st.shape_view(s) {
             ShapeView::Scalar { r#type } => self.tm(bound, r#type),
             ShapeView::Record { name, fields } => {
-                let types = self.shapes(bound, &mk::parts_named(self.st, fields))?;
+                let types = self.shapes(bound, 0, &mk::parts_named(self.st, fields))?;
                 runtime_model::product_type(
                     &types,
                     runtime_model::marker(&origin(self.name(name)))?.0,
@@ -4182,7 +4222,7 @@ impl Lo<'_> {
         let Some((_, fields)) = self.record(s) else {
             return Err("a payload that is not a record".into());
         };
-        self.shapes(bound, &fields)
+        self.shapes(bound, 0, &fields)
     }
 
     fn ty(&self, bound: &[Option<Shape>], a: &LogicalTy) -> Result<Term, String> {

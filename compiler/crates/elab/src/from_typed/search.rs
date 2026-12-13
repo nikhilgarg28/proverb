@@ -2464,11 +2464,11 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
             v: Box::new(abstract_term(v, target, depth)?),
         },
         c::TmTree::Record { s, values } => c::TmTree::Record {
-            s: s.clone(),
+            s: abstract_shape(s, target, depth)?,
             values: abstract_all(values, target, depth)?,
         },
         c::TmTree::Variant { s, v, values } => c::TmTree::Variant {
-            s: s.clone(),
+            s: abstract_shape(s, target, depth)?,
             v: v.clone(),
             values: abstract_all(values, target, depth)?,
         },
@@ -2477,16 +2477,41 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
             value: *value,
         },
         c::TmTree::Cases { s, t, r, arms } => c::TmTree::Cases {
-            s: s.clone(),
+            s: abstract_shape(s, target, depth)?,
             t: Box::new(abstract_term(t, target, depth)?),
             r: Box::new(abstract_term(r, target, depth)?),
             arms: abstract_all(arms, target, depth)?,
         },
+        // a snapshot type's parts may name the variable, as a generic
+        // struct's do its type parameters
+        c::TmTree::ShapeTy { s } => c::TmTree::ShapeTy {
+            s: abstract_shape(s, target, depth)?,
+        },
         // A hole names no variable: its goal, beside it, is abstracted.
-        c::TmTree::ShapeTy { .. } | c::TmTree::Unrepresented { .. } | c::TmTree::Hole { .. } => {
-            t.clone()
-        }
+        c::TmTree::Unrepresented { .. } | c::TmTree::Hole { .. } => t.clone(),
         _ => return None,
+    })
+}
+
+/// A shape with `target` abstracted in its scalars' types.
+fn abstract_shape(s: &c::ShapeTree, target: &c::TmTree, depth: u32) -> Option<c::ShapeTree> {
+    let parts = |fs: &[(String, c::ShapeTree)]| {
+        fs.iter()
+            .map(|(f, p)| Some((f.clone(), abstract_shape(p, target, depth)?)))
+            .collect::<Option<Vec<_>>>()
+    };
+    Some(match s {
+        c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
+            r#type: Box::new(abstract_term(r#type, target, depth)?),
+        },
+        c::ShapeTree::Record { name, fields } => c::ShapeTree::Record {
+            name: name.clone(),
+            fields: parts(fields)?,
+        },
+        c::ShapeTree::Enum { name, variants } => c::ShapeTree::Enum {
+            name: name.clone(),
+            variants: parts(variants)?,
+        },
     })
 }
 

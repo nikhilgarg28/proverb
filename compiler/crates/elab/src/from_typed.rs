@@ -149,6 +149,28 @@ pub struct Env {
     /// (`fn.erase`).
     #[serde(default)]
     pub steps: LayeredMap<String, PermStep>,
+    /// Each run-time struct's logical fields' types as trees, by its path:
+    /// what its snapshot's shape reads them at, a type parameter `a`'s
+    /// model type the variable `a::model` (`types.logical.model`).
+    #[serde(default)]
+    pub logical_fields: LayeredMap<String, Vec<(String, c::TmTree)>>,
+    /// Each struct with its own model, by its path: the model type over its
+    /// type parameters' variables and the definition that reads a snapshot
+    /// into it (`types.logical.model.replace`).
+    #[serde(default)]
+    pub own_models: LayeredMap<String, OwnModel>,
+    /// The `model` functions of the `Model` implementations that give
+    /// structs their own models: definitions over their type parameters'
+    /// snapshot types, model types and model functions.
+    #[serde(default)]
+    pub own_model_fns: LayeredSet<String>,
+}
+
+/// A struct's own model, as [`Env::own_models`] holds it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OwnModel {
+    pub ty: c::TmTree,
+    pub r#fn: String,
 }
 
 impl Env {
@@ -187,6 +209,9 @@ impl Env {
         self.trait_assocs.freeze();
         self.bound.freeze();
         self.steps.freeze();
+        self.logical_fields.freeze();
+        self.own_models.freeze();
+        self.own_model_fns.freeze();
     }
 
     /// Every term and shape id it holds, replaced as `m` says; the rest of
@@ -378,6 +403,9 @@ impl Env {
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
             trait_assocs: LayeredMap::new(),
+            logical_fields: LayeredMap::new(),
+            own_models: LayeredMap::new(),
+            own_model_fns: LayeredSet::new(),
         }
     }
 
@@ -511,6 +539,34 @@ impl Env {
         for (path, cs) in ctors {
             if let Some(a) = env.logical_adts.get_mut(&path) {
                 a.ctors = cs;
+            }
+        }
+        // A struct's own model, from its `Model` implementation, replaces
+        // its structural one (`types.logical.model.replace`).
+        for d in decls {
+            let t::DeclKind::Impl(i) = &d.kind else {
+                continue;
+            };
+            let Some(tr) = &i.r#trait else { continue };
+            if d.path_of(tr.r#trait) != MODEL {
+                continue;
+            }
+            let tys = Types { env: &env, d };
+            let params_of = |path: &str| {
+                decls
+                    .iter()
+                    .find(|e| e.path_of(e.path) == path)
+                    .and_then(|e| match &e.kind {
+                        t::DeclKind::Struct(s) if !s.logical => Some(&s.type_params),
+                        t::DeclKind::LogicFn(f) => Some(&f.type_params),
+                        _ => None,
+                    })
+                    .map(|ps| ps.iter().map(|q| q.name.clone()).collect::<Vec<_>>())
+            };
+            if let Some((target, own)) = tys.own_model(i, &params_of) {
+                env.models.remove(&target);
+                env.own_model_fns.insert(own.r#fn.clone());
+                env.own_models.insert(target, own);
             }
         }
         env.declare_models(decls);
@@ -676,7 +732,22 @@ impl Env {
         let mut adts = (vec![], vec![]);
         for d in decls {
             match elaborate(st, &env, d) {
-                Ok(Elaborated::Struct(s)) => adts.0.push(s),
+                Ok(Elaborated::Struct(s)) => {
+                    let logical: Vec<(String, c::TmTree)> = s
+                        .fields
+                        .iter()
+                        .filter_map(|(f, u)| match u {
+                            c::Ty::Logical {
+                                ty: c::LogicalTy::Ty { r#type },
+                            } => Some((f.clone(), c::tree::tree(st, *r#type))),
+                            _ => None,
+                        })
+                        .collect();
+                    if !logical.is_empty() {
+                        env.logical_fields.insert(s.name.clone(), logical);
+                    }
+                    adts.0.push(s)
+                }
                 Ok(Elaborated::Enum(e)) => adts.1.push(e),
                 _ => {}
             }
@@ -1191,9 +1262,13 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 })
                 .collect::<R<Vec<_>>>()?;
             let model = env.models.get(&name).map(|m| m.name.clone());
+            let own = env.own_models.get(&name).map(|o| c::OwnModel {
+                ty: c::tree::id(st, &o.ty),
+                r#fn: o.r#fn.clone(),
+            });
             Ok(Elaborated::Struct(c::StructDecl {
                 model,
-                own: None,
+                own,
                 name,
                 type_params: tys.ty_params(st, d.node, &s.type_params)?,
                 indices: s.indices.iter().map(|i| i.name.clone()).collect(),
@@ -1293,7 +1368,15 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // type is modeled, which elaboration does not do yet: refused,
             // never ignored.
             if tys.path(tr.r#trait) == MODEL {
-                return unsupported(d.node, "a type's own `Model` implementation");
+                // the struct's declaration carries it
+                let ours = i
+                    .members
+                    .iter()
+                    .any(|(m, f)| m == "model" && env.own_model_fns.contains(d.path_of(*f)));
+                if ours {
+                    return Ok(Elaborated::Nothing);
+                }
+                return unsupported(d.node, "this `Model` implementation");
             }
             // Core's name for the trait, and its path, by which the view
             // knows it
@@ -2463,6 +2546,41 @@ struct Types<'a> {
 }
 
 impl Types<'_> {
+    /// The struct a `Model` implementation gives its own model and that
+    /// model (`types.logical.model.replace`), where the implementation is
+    /// for the struct at its own type parameters, in order, and its `model`
+    /// function takes them in that order: the model type is then over the
+    /// struct's parameters' variables, and the function a definition over
+    /// them. `params_of` gives a struct's or logic fn's type parameters.
+    fn own_model(
+        &self,
+        i: &t::ImplDecl,
+        params_of: &dyn Fn(&str) -> Option<Vec<String>>,
+    ) -> Option<(String, OwnModel)> {
+        let t::Ty::Adt { path, args, .. } = self.d.ty(i.self_ty) else {
+            return None;
+        };
+        let target = self.d.path_of(*path).to_string();
+        let names: Vec<String> = args
+            .iter()
+            .map(|a| match self.d.ty(*a) {
+                t::Ty::Param(n) => Some(n.clone()),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let f = i
+            .members
+            .iter()
+            .find(|(m, _)| m == "model")
+            .map(|(_, f)| self.d.path_of(*f).to_string())?;
+        if params_of(&target)? != names || params_of(&f)? != names {
+            return None;
+        }
+        let (_, m) = i.assoc_tys.iter().find(|(n, _)| n == "M")?;
+        let ty = self.model_type(self.d.node, *m).ok()?;
+        Some((target, OwnModel { ty, r#fn: f }))
+    }
+
     /// A declaration's name in Core: its path, or the name of Core's own
     /// declaration a std language item binds it to.
     fn path(&self, p: t::PathId) -> String {
@@ -2484,6 +2602,13 @@ impl Types<'_> {
     /// model Core gives a variable of its own (`core.check.trait`).
     fn logic_generic(&self, a: &str) -> bool {
         match &self.d.kind {
+            // a struct's own model function is a definition over its type
+            // parameters' three variables (`types.logical.model.replace`)
+            t::DeclKind::LogicFn(_)
+                if self.env.own_model_fns.contains(self.d.path_of(self.d.path)) =>
+            {
+                false
+            }
             // a trait member's first parameters are the trait's
             t::DeclKind::LogicFn(f) => {
                 let own = match self.env.members.get(self.d.path_of(self.d.path)) {
@@ -2628,6 +2753,24 @@ impl Types<'_> {
                 }
             }
             t::Ty::Param(x) => c::Ty::Param { name: x.clone() },
+            // `ModelOf<X>` in a run-time position (a logical field): the
+            // model type of `X`, a type parameter's being its variable
+            // `a::model` (`types.logical.model`)
+            t::Ty::Assoc { r#trait, args, .. }
+                if self.path(*r#trait) == MODEL && args.len() == 1 =>
+            {
+                let r#type = match (self.d.ty(args[0]), &self.d.kind) {
+                    (t::Ty::Param(a), t::DeclKind::Struct(s)) if !s.logical => c::TmTree::Var {
+                        x: c::kernel::model_name(a),
+                    },
+                    _ => self.model_type(node, args[0])?,
+                };
+                c::Ty::Logical {
+                    ty: c::LogicalTy::Ty {
+                        r#type: c::tree::id(st, &r#type),
+                    },
+                }
+            }
             t::Ty::Assoc {
                 r#trait,
                 name,
@@ -6354,6 +6497,40 @@ impl<'a> Body<'a> {
         })
     }
 
+    /// Two types of the declaration are the same: one type, or a struct,
+    /// enum or permission of one path whose arguments are the same and
+    /// whose index terms are written alike (`Alive(k)` twice).
+    fn same_ty(&self, a: t::TyId, b: t::TyId) -> bool {
+        if a == b {
+            return true;
+        }
+        let d = self.tys.d;
+        match (d.ty(a), d.ty(b)) {
+            (
+                t::Ty::Adt {
+                    path: p,
+                    args: xs,
+                    indices: is,
+                },
+                t::Ty::Adt {
+                    path: q,
+                    args: ys,
+                    indices: js,
+                },
+            ) => {
+                d.path_of(*p) == d.path_of(*q)
+                    && xs.len() == ys.len()
+                    && is.len() == js.len()
+                    && xs.iter().zip(ys).all(|(x, y)| self.same_ty(*x, *y))
+                    && is.iter().zip(js).all(|(i, j)| {
+                        let (e, f) = (d.term(*i), d.term(*j));
+                        e.kind == f.kind && self.same_ty(e.ty, f.ty)
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// The logical arguments of a call, one per entry of the callee's
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
@@ -6387,7 +6564,7 @@ impl<'a> Body<'a> {
                     ty,
                     mode: t::Mode::Shr,
                 } if !self.tys.perm_ty(*ty) => {
-                    match self.perms.iter().find(|(_, u)| u == ty) {
+                    match self.perms.iter().find(|(_, u)| self.same_ty(*u, *ty)) {
                         Some((x, _)) => c::LArg::Term {
                             t: c::tree::id(
                                 self.st,
@@ -6410,7 +6587,7 @@ impl<'a> Body<'a> {
                         t: c::kernel::c(self.st, "PUnit.unit", &[1]),
                     }
                 }
-                t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| u == ty) {
+                t::Entry::Perm { ty, mode: m } => match self.perms.iter().find(|(_, u)| self.same_ty(*u, *ty)) {
                     Some((x, _)) => c::LArg::Perm {
                         k: self.names[x.0 as usize].clone(),
                         mode: mode(*m),
