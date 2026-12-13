@@ -1,10 +1,19 @@
 # Jitter
 
-[Compiler revisions and warm workers](Jitter-Revisions.html) · [Proverb test integration proposal](PROVERB-TEST.md) · [Method and prior results with rustc, Cargo, Wild and LLD](EDIT-LATENCY.md)
+**Can a checked program start executing before all its functions have native code?** Yes, in this prototype. Jitter resolves the bodies that a run reaches, caches relocatable objects across commands and shares linked code across isolated tests. The benefit depends on how much code is shared and how expensive it is to validate the program before execution.
 
-[See the measured promotion, prelinking and multi-image results](BENCHMARKS.md).
+Start with [the vision and compiler interface](VISION.md). This directory is an independent spike. Nothing in the Proverb build depends on it. The standalone engine runs a small unary language. The [earlier Cranelift experiment](studies/proverb-jit/README.md) runs a subset of actual Proverb, and the [compiler study](studies/pipeline/report.md) measures the existing AOT driver. End-to-end Proverb integration remains open.
 
-Jitter is a standalone Rust library and executable that lazily links per-function native objects through LLVM ORC. The example compiler accepts a small unary language so the runtime can be developed independently of Proverb. The design and integration constraints are in [DESIGN.md](DESIGN.md).
+| For a review of… | Start here |
+| --- | --- |
+| Runtime, isolation, revision lifetime and first-call timing | [Design](DESIGN.md) |
+| Compiler responsibilities and proposed rollout | [Vision](VISION.md) · [Test driver integration](PROVERB-TEST.md) |
+| Persistent artifacts, LMDB and replacing it with Gravel | [Storage](STORAGE.md) |
+| Prelinking, promotion, sharing and parallel tests | [Image experiments](BENCHMARKS.md) |
+| Edit to execution, AOT, Cargo, Wild and LLD | [Edit measurements](EDIT-LATENCY.md) |
+| Earlier prototypes, raw data, historical builds and reproduction | [Experiment index](EXPERIMENTS.md) |
+
+Run the commands below from `spikes/jitter`. For a first review, try the two-run example, then compare `--jobs 4` with and without `--no-promote`.
 
 ## Try it
 
@@ -19,7 +28,7 @@ cache=$(mktemp -d)
 ./target/release/jitter --cache "$cache" 20
 ```
 
-The prebuilt archive uses `./jitter` instead of `./target/release/jitter`. Use trusted input and a private cache directory. The default execution path runs in process, where a runaway recursion can terminate the host. Use the isolated suite mode below for crash containment. Both modes require trusted code. Neither provides a security sandbox.
+Use trusted input and a private cache directory. The default execution path runs in process, where a runaway recursion can terminate the host. Use the isolated suite mode below for crash containment. Both modes require trusted code. Neither provides a security sandbox.
 
 ```text
 main = ifzero zero work
@@ -32,7 +41,7 @@ unused = add 999
 
 Each line defines a function that accepts and returns a u64. Instructions chain left to right, passing the current value to the next operation. Arithmetic wraps. `ifzero` calls exactly one of its two named targets. The example returns 7 for 0 and 42 for 20. The compiler parses bodies on request. The fixture has no proofs or effects.
 
-In the default mode, inputs on one command line share an ORC session. `--runs 2` repeats the batch with a new ORC session and the same artifact store. The loaded list records materializations in each session. On the second run the linker still needs to load relocatable objects, but native cache hits avoid the compiler and code generator. Stats count aggregate requests per service. With no `--cache`, storage is memory only. Disk mode adds a write-through store behind the memory tier.
+In the default mode, inputs on one command line share an ORC session. `--runs 2` repeats the batch with a new ORC session and the same artifact store. The loaded list records materializations in each session. On the second run the linker still needs to load relocatable objects, but native cache hits avoid the compiler and code generator. Stats count aggregate requests per service. With no `--cache`, storage is memory only. With `--cache DIR`, Jitter uses LMDB in `DIR/lmdb-v1` and a bounded hot cache. Use a trusted private local directory and leave both database files intact while open. The former loose-file backend is available with `--cache-backend files`. Both can coexist in one directory. No old records are migrated. Building the bundled LMDB dependency requires a C compiler.
 
 ## Isolated test suites
 
@@ -116,9 +125,11 @@ let events = log.take();
 | File | Responsibility |
 |---|---|
 | [src/lib.rs](src/lib.rs) | Program manifest, identities, compiler channel and codegen traits |
+| [src/store/kv.rs](src/store/kv.rs) | Storage engine contract and artifact adapter |
+| [src/store/lmdb.rs](src/store/lmdb.rs) | LMDB transactions and environment |
 | [src/engine.rs](src/engine.rs) | Shard ownership, priority, coalescing, limits, shutdown |
 | [src/timing.rs](src/timing.rs) | Per-request timings and stage counters |
-| [src/store.rs](src/store.rs) | KV trait, bounded memory and atomic disk records |
+| [src/store.rs](src/store.rs) | Artifact store, bounded memory and legacy file records |
 | [src/orc.rs](src/orc.rs) | Application thread, ORC callbacks, lazy reexports, cleanup |
 | [src/isolate](src/isolate) | Image preparation, process control, lazy object transport and cancellation |
 | [src/watch.rs](src/watch.rs) | File watcher and selective warming |

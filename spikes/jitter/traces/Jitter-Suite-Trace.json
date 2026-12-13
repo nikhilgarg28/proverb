@@ -1,0 +1,253 @@
+{
+  "prelink": [
+    {
+      "function": "main",
+      "origin": "prelink",
+      "source": "compiler",
+      "object_ns": 4129004,
+      "orc_ns": 579218,
+      "total_ns": 4708222,
+      "stages": {
+        "queue_ns": 55655,
+        "native_lookup_ns": 1899,
+        "ir_lookup_ns": 130,
+        "compiler_ns": 111010,
+        "codegen_queue_ns": 182101,
+        "codegen_ns": 3165043,
+        "cache_write_ns": 4206,
+        "shared_wait_ns": 0
+      },
+      "error": null
+    },
+    {
+      "function": "work",
+      "origin": "prelink",
+      "source": "compiler",
+      "object_ns": 1454312,
+      "orc_ns": 102085,
+      "total_ns": 1556397,
+      "stages": {
+        "queue_ns": 49249,
+        "native_lookup_ns": 839,
+        "ir_lookup_ns": 309,
+        "compiler_ns": 118884,
+        "codegen_queue_ns": 38854,
+        "codegen_ns": 973805,
+        "cache_write_ns": 2187,
+        "shared_wait_ns": 0
+      },
+      "error": null
+    }
+  ],
+  "runs": [
+    {
+      "run": 1,
+      "events": [
+        {
+          "function": "twice",
+          "origin": "lazy",
+          "source": "compiler",
+          "object_ns": 1457354,
+          "orc_ns": 619278,
+          "total_ns": 2076632,
+          "stages": {
+            "queue_ns": 123562,
+            "native_lookup_ns": 759,
+            "ir_lookup_ns": 167,
+            "compiler_ns": 180805,
+            "codegen_queue_ns": 42224,
+            "codegen_ns": 812346,
+            "cache_write_ns": 1577,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        },
+        {
+          "function": "twice",
+          "origin": "lazy",
+          "source": "joined",
+          "object_ns": 1274288,
+          "orc_ns": 493650,
+          "total_ns": 1767938,
+          "stages": {
+            "queue_ns": 20280,
+            "native_lookup_ns": 0,
+            "ir_lookup_ns": 0,
+            "compiler_ns": 0,
+            "codegen_queue_ns": 0,
+            "codegen_ns": 0,
+            "cache_write_ns": 0,
+            "shared_wait_ns": 990170
+          },
+          "error": null
+        },
+        {
+          "function": "inc",
+          "origin": "lazy",
+          "source": "compiler",
+          "object_ns": 1058677,
+          "orc_ns": 130943,
+          "total_ns": 1189620,
+          "stages": {
+            "queue_ns": 14575,
+            "native_lookup_ns": 611,
+            "ir_lookup_ns": 216,
+            "compiler_ns": 127179,
+            "codegen_queue_ns": 14836,
+            "codegen_ns": 667192,
+            "cache_write_ns": 2611,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        },
+        {
+          "function": "zero",
+          "origin": "lazy",
+          "source": "compiler",
+          "object_ns": 1358126,
+          "orc_ns": 592800,
+          "total_ns": 1950926,
+          "stages": {
+            "queue_ns": 48043,
+            "native_lookup_ns": 701,
+            "ir_lookup_ns": 157,
+            "compiler_ns": 79090,
+            "codegen_queue_ns": 34736,
+            "codegen_ns": 866121,
+            "cache_write_ns": 2080,
+            "shared_wait_ns": 0
+          },
+          "error": null
+        }
+      ],
+      "cases": [
+        {
+          "entry": "twice",
+          "input": 6,
+          "result": {
+            "Ok": {
+              "value": 12,
+              "materialized": [
+                "twice"
+              ],
+              "timings": [
+                {
+                  "function": "twice",
+                  "origin": "lazy",
+                  "source": "compiler",
+                  "object_ns": 1457354,
+                  "orc_ns": 619278,
+                  "total_ns": 2076632,
+                  "stages": {
+                    "queue_ns": 123562,
+                    "native_lookup_ns": 759,
+                    "ir_lookup_ns": 167,
+                    "compiler_ns": 180805,
+                    "codegen_queue_ns": 42224,
+                    "codegen_ns": 812346,
+                    "cache_write_ns": 1577,
+                    "shared_wait_ns": 0
+                  },
+                  "error": null
+                }
+              ],
+              "queue_ns": 413,
+              "elapsed_ns": 3615927
+            }
+          }
+        },
+        {
+          "entry": "main",
+          "input": 20,
+          "result": {
+            "Ok": {
+              "value": 42,
+              "materialized": [
+                "twice",
+                "inc"
+              ],
+              "timings": [
+                {
+                  "function": "twice",
+                  "origin": "lazy",
+                  "source": "joined",
+                  "object_ns": 1274288,
+                  "orc_ns": 493650,
+                  "total_ns": 1767938,
+                  "stages": {
+                    "queue_ns": 20280,
+                    "native_lookup_ns": 0,
+                    "ir_lookup_ns": 0,
+                    "compiler_ns": 0,
+                    "codegen_queue_ns": 0,
+                    "codegen_ns": 0,
+                    "cache_write_ns": 0,
+                    "shared_wait_ns": 990170
+                  },
+                  "error": null
+                },
+                {
+                  "function": "inc",
+                  "origin": "lazy",
+                  "source": "compiler",
+                  "object_ns": 1058677,
+                  "orc_ns": 130943,
+                  "total_ns": 1189620,
+                  "stages": {
+                    "queue_ns": 14575,
+                    "native_lookup_ns": 611,
+                    "ir_lookup_ns": 216,
+                    "compiler_ns": 127179,
+                    "codegen_queue_ns": 14836,
+                    "codegen_ns": 667192,
+                    "cache_write_ns": 2611,
+                    "shared_wait_ns": 0
+                  },
+                  "error": null
+                }
+              ],
+              "queue_ns": 344,
+              "elapsed_ns": 4608183
+            }
+          }
+        },
+        {
+          "entry": "main",
+          "input": 0,
+          "result": {
+            "Ok": {
+              "value": 7,
+              "materialized": [
+                "zero"
+              ],
+              "timings": [
+                {
+                  "function": "zero",
+                  "origin": "lazy",
+                  "source": "compiler",
+                  "object_ns": 1358126,
+                  "orc_ns": 592800,
+                  "total_ns": 1950926,
+                  "stages": {
+                    "queue_ns": 48043,
+                    "native_lookup_ns": 701,
+                    "ir_lookup_ns": 157,
+                    "compiler_ns": 79090,
+                    "codegen_queue_ns": 34736,
+                    "codegen_ns": 866121,
+                    "cache_write_ns": 2080,
+                    "shared_wait_ns": 0
+                  },
+                  "error": null
+                }
+              ],
+              "queue_ns": 3607531,
+              "elapsed_ns": 4296760
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "prefetch": []
+}
