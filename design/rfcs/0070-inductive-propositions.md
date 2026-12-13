@@ -1,6 +1,6 @@
 # RFC 0070: Declared propositions in the core
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/inductive-propositions.md
 - **Supersedes:** none
 - **Depends on:** RFC 0031 (recursive logical types, accepted: `core.decl.inductive`, P0239, P0312),
@@ -35,7 +35,7 @@ This RFC proposes:
 3. **Where a proposition may refer to itself** (`logic.prop.decl.recursive`,
    `.uniform`, `.mutual`): only as a whole part, possibly under `forall`
    and the right side of `==>` (D3, decided); type parameters unchanged; no
-   cycles through other declarations (D5).
+   cycles through other declarations (D5, decided).
 4. **Induction** (`logic.fn.total.prop`): a recursive lemma is structural
    when it recurses on a named part that is a self-reference. It compiles
    to the recursor.
@@ -168,7 +168,7 @@ refers to itself where it cannot", covers propositions too; its page
 gains the cases and its title becomes "a declaration that refers to
 itself where it cannot".
 
-**No mutual propositions** (`.mutual`, decision D5). `Even`/`Odd` written in
+**No mutual propositions** (`.mutual`, decision D5, decided). `Even`/`Odd` written in
 terms of each other is P0239, as a cycle of logical types is under RFC
 0031. One family with an index says the same thing
 (`single-family-parity.accept`). Mutual blocks can come later for types and
@@ -307,11 +307,11 @@ written by hand. Until then `core.decl.prop`'s source-level rejection is
 - **Nested self-references** (D3, option B, not chosen): under `||`,
   `exists` or another proposition. Lean rejects nearly every useful case,
   and each has a direct spelling.
-- **A generated induction principle** (D4, option B): `Reachable::induct`
+- **A generated induction principle** (D4, option B, not chosen): `Reachable::induct`
   with an explicit motive, in place of structural recursion. Nameable, but
   a second way to do what recursion on a part already does, and it exposes
   motive syntax the language does not have.
-- **Mutual propositions now** (D5, option B): the kernels need mutual
+- **Mutual propositions now** (D5, option B, not chosen): the kernels need mutual
   blocks, which RFC 0031 also deferred. Better added for types and
   propositions together.
 - **Parts named only through search** (keep `@ h` only): no syntax change,
@@ -330,8 +330,8 @@ by recursion on the predicate's derivation. F*'s inductive propositions.
 ## Unresolved questions
 
 Decisions D1 to D5 are in
-[inductive-propositions](../../issues/inductive-propositions.md). D1 to D4
-are decided; D5 is asked, and the rules assume its recommendation.
+[inductive-propositions](../../issues/inductive-propositions.md). The owner
+decided all five (2026-12-13), each as recommended; the rules state them.
 
 Implementation sequence after acceptance and the merge, model first:
 
