@@ -1367,12 +1367,6 @@ end
 def implOf (P : Program) (recv : Ty) (I : String) (args : List Ty) : Option Impl :=
   (implAt P recv I args).map (·.1)
 
-/-- The dictionary of `T` for `I<args..>`. -/
-def witnessOf (P : Program) (T : Ty) (I : String) (args : List Ty) : Option KTm :=
-  match T with
-  | .param a => if implementsTy P T I args then some (.var (dictName a I)) else none
-  | _ => (implAt P T I args).map (·.1.witness)
-
 /-- The bounds a type parameter brings at the type arguments `types`: its
 declared bounds and their supertraits, with the arguments instantiated,
 once per trait. -/
@@ -1380,20 +1374,34 @@ def broughtAt (P : Program) (q : TyParam) (types : List (String × Ty)) (T : Ty)
   (q.bounds.flatMap fun b => P.closureAt T (b.subst types)).foldl
     (fun acc b => if acc.any (·.trait == b.trait) then acc else acc ++ [b]) []
 
+mutual
+/-- The dictionary of `T` for `I<args..>`: a bound's variable, or the
+witness of the implementation that applies, with its parameters' logical
+variables replaced as `vars` and the bounds give them
+(`core.check.trait`). -/
+partial def witnessOf (P : Program) (vars : String → Ty → List (String × KTm)) (T : Ty)
+    (I : String) (args : List Ty) : Option KTm :=
+  match T with
+  | .param a => if implementsTy P T I args then some (.var (dictName a I)) else none
+  | _ => (implAt P T I args).map fun (i, σ, _) =>
+    if i.typeParams.isEmpty then i.witness
+    else i.witness.subst (typeTermsWith P vars σ i.typeParams)
+
 /-- Type arguments as terms for the logical variables of the type
 parameters `params`: what `vars` gives for each parameter and for the
 associated types of each bound it brings, and the bound's dictionary. -/
-def typeTermsWith (P : Program) (vars : String → Ty → List (String × KTm))
+partial def typeTermsWith (P : Program) (vars : String → Ty → List (String × KTm))
     (types : List (String × Ty)) (params : List TyParam) : List (String × KTm) :=
   types.flatMap fun (a, T) =>
     let brought := match params.find? (·.name == a) with
       | some q => broughtAt P q types T
       | none => []
     vars a T ++ brought.flatMap fun b =>
-      match P.traits.find? (·.name == b.trait), witnessOf P T b.trait b.args with
+      match P.traits.find? (·.name == b.trait), witnessOf P vars T b.trait b.args with
       | some t, some w => (dictName a b.trait, w) ::
           t.assocs.flatMap fun N => vars (assocName a b.trait N) (.assoc b.trait N (T :: b.args) [])
       | _, _ => []
+end
 
 /-- The snapshot types alone, by `image`: what a declaration's field and
 payload types need for their shapes. -/
@@ -2857,8 +2865,6 @@ def Program.implsOk (P : Program) : Chk Unit := do
         (i.ty :: i.args).flatMap fun (p : Ty) => (indexPairs p p).map Prod.fst
       unless i.indices.all fun (e : String × KTy) => positions.contains (.var e.1) do
         throw (err "core.check.trait" s!"an index of an implementation of {i.trait} is not an index of its type, arguments or trait")
-      if !vars.isEmpty && i.witness.anyVar (fun _ => true) then
-        throw (err "core.check.trait" s!"a generic implementation of {i.trait} gives a witness that mentions a variable")
       if i.witness.anyVar (fun v => i.indices.any (·.1 == v)) then
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} mentions one of its indices; a logical member takes the trait's indices as its own first arguments")
       if (P.impls.filter fun j => j.overlaps i).length != 1 then
