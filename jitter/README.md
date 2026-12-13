@@ -13,7 +13,11 @@ linker and loader paths. The engine links libLLVM-19.so directly.
 cargo build --locked -p jitter
 cargo test --locked --workspace
 cargo test --locked -p jitter-store
+cargo run --locked --features demo --example embed
 ```
+
+The [embedding example](examples/embed.rs) runs two isolated calls and
+prints `main(20) = 42` and `main(0) = 7`. It uses an in-memory store.
 
 The [fixture CLI](../spikes/jitter/README.md) exercises the engine with a
 small unary language. Run its integration suite with
@@ -40,7 +44,8 @@ The optional `demo` feature provides the example compiler.
    per private local cache directory and share it across compiler queries
    and native requests. Give each stage a separate versioned namespace.
    Keep transactions short and revalidate inputs before using cached results.
-   See the [storage contract](../spikes/jitter/STORAGE.md).
+   See the [storage contract](store/README.md). The engine omits LMDB by
+   default. Enable its `lmdb` feature to use `jitter::store::Lmdb`.
 
 Language-specific checks, report encoding and decisions about AOT fallback
 belong to the embedding driver. See the [Proverb adapter](../compiler/crates/driver/src/jit.rs)

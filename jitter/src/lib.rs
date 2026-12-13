@@ -7,6 +7,8 @@ mod engine;
 pub mod isolate;
 mod orc;
 mod revision;
+#[cfg(test)]
+mod scheduler_tests;
 pub use jitter_store as store;
 pub use revision::{Revision, Snapshot};
 mod timing;

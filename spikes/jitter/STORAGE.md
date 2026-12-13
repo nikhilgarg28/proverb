@@ -1,6 +1,6 @@
 # Disk-first execution and the storage contract
 
-The Jitter CLI uses LMDB via heed 0.22 when given `--cache DIR`. The existing file store is available with `--cache-backend files`. Omitting the directory keeps a run in memory. The LMDB adapter opens a fresh environment below `DIR/lmdb-v1`. Existing loose files remain untouched. Use a private local filesystem and never move, truncate, edit or delete a live environment. Rebuild the CLI and library together. The Proverb compiler still has its own store. The disk-first example shows how an adapter can use the same database as Jitter.
+The Jitter CLI uses LMDB via heed 0.22 when given `--cache DIR`. The existing file store is available with `--cache-backend files`. Omitting the directory keeps a run in memory. The LMDB adapter opens a fresh environment below `DIR/lmdb-v1`. Existing loose files remain untouched. Use a private local filesystem and never move, truncate, edit or delete a live environment. Rebuild the CLI and library together. The [Proverb driver](../../compiler/crates/driver/README.md) can share a database with Jitter via `PROVERB_KV_DIR`. The disk-first example demonstrates the adapter pattern.
 
 ## What Gravel would implement
 
