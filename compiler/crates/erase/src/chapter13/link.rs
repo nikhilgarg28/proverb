@@ -595,7 +595,20 @@ impl<'a, 'p> Types<'a, 'p> {
     /// The lowered function with its own type and callee indices replaced
     /// by the program's.
     fn function(&mut self, l: Lowered, callees: &[usize], tables: &[usize]) -> Result<Function> {
-        let statics = self.cx.statics.len();
+        use super::body::Data;
+        let data: Vec<_> = l
+            .data
+            .iter()
+            .map(|item| match item {
+                Data::Static(name) => self.cx.static_ids[name.as_str()],
+                Data::Table(k) => self.cx.statics.len() + tables[*k],
+            })
+            .collect();
+        let place = |p: &mut Place| {
+            if let Root::Static(i) = &mut p.root {
+                *i = data[*i];
+            }
+        };
         let mut types = vec![];
         for t in &l.types {
             types.push(self.id(t)?);
@@ -611,6 +624,7 @@ impl<'a, 'p> Types<'a, 'p> {
         let operand = |o: &mut Operand| -> Result<()> {
             match o {
                 Operand::Function(i) => *i = callees[*i],
+                Operand::Read(p) => place(p),
                 Operand::SizeOf(t) | Operand::AlignOf(t) => *t = ty(*t)?,
                 _ => {}
             }
@@ -618,64 +632,64 @@ impl<'a, 'p> Types<'a, 'p> {
         };
         for s in &mut f.statements {
             match s {
-                Stmt::Assign(_, v) => match v {
-                    Value::Use(o)
-                    | Value::CharConversion(o)
-                    | Value::FloatBitConversion(o)
-                    | Value::ArrayRepeat(o)
-                    | Value::Not(o)
-                    | Value::Count(_, o)
-                    | Value::Neg(_, o) => operand(o)?,
-                    Value::Convert(_, o, t) => {
-                        operand(o)?;
-                        *t = ty(*t)?;
-                    }
-                    Value::Prim(_, _, a, b) => {
-                        operand(a)?;
-                        operand(b)?;
-                    }
-                    Value::Call(g, args) => {
-                        *g = callees[*g];
-                        for a in args {
-                            if let Arg::Value(o) = a {
-                                operand(o)?;
+                Stmt::Assign(dest, v) => {
+                    place(dest);
+                    match v {
+                        Value::Use(o)
+                        | Value::CharConversion(o)
+                        | Value::FloatBitConversion(o)
+                        | Value::ArrayRepeat(o)
+                        | Value::Not(o)
+                        | Value::Count(_, o)
+                        | Value::Neg(_, o) => operand(o)?,
+                        Value::Convert(_, o, t) => {
+                            operand(o)?;
+                            *t = ty(*t)?;
+                        }
+                        Value::Prim(_, _, a, b) => {
+                            operand(a)?;
+                            operand(b)?;
+                        }
+                        Value::Call(g, args) => {
+                            *g = callees[*g];
+                            for a in args {
+                                match a {
+                                    Arg::Value(o) => operand(o)?,
+                                    Arg::Shared(p) | Arg::Mutable(p) => place(p),
+                                }
                             }
                         }
-                    }
-                    Value::CallPtr(o, args) => {
-                        operand(o)?;
-                        for a in args {
-                            if let Arg::Value(o) = a {
-                                operand(o)?;
+                        Value::CallPtr(o, args) => {
+                            operand(o)?;
+                            for a in args {
+                                match a {
+                                    Arg::Value(o) => operand(o)?,
+                                    Arg::Shared(p) | Arg::Mutable(p) => place(p),
+                                }
                             }
                         }
-                    }
-                    Value::Struct(sid, os) => {
-                        *sid = self.struct_index(&l.types[*sid])?;
-                        os.iter_mut().try_for_each(operand)?;
-                    }
-                    Value::Enum(eid, _, os) => {
-                        *eid = self.enum_index(&l.types[*eid])?;
-                        os.iter_mut().try_for_each(operand)?;
-                    }
-                    Value::Array(os) => os.iter_mut().try_for_each(operand)?,
-                    Value::PointerCast(o, t) => {
-                        operand(o)?;
-                        *t = ty(*t)?;
-                    }
-                    Value::Offset(a, b) | Value::Slot(a, b) => {
-                        operand(a)?;
-                        operand(b)?;
-                    }
-                    Value::Address(p) => {
-                        if let Root::Static(i) = &mut p.root
-                            && *i >= statics
-                        {
-                            *i = statics + tables[*i - statics];
+                        Value::Struct(sid, os) => {
+                            *sid = self.struct_index(&l.types[*sid])?;
+                            os.iter_mut().try_for_each(operand)?;
                         }
+                        Value::Enum(eid, _, os) => {
+                            *eid = self.enum_index(&l.types[*eid])?;
+                            os.iter_mut().try_for_each(operand)?;
+                        }
+                        Value::Array(os) => os.iter_mut().try_for_each(operand)?,
+                        Value::PointerCast(o, t) => {
+                            operand(o)?;
+                            *t = ty(*t)?;
+                        }
+                        Value::Offset(a, b) | Value::Slot(a, b) => {
+                            operand(a)?;
+                            operand(b)?;
+                        }
+                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => place(p),
+                        Value::SlotMark | Value::Load(_) => {}
                     }
-                    Value::SlotMark | Value::Load(_) | Value::Range(..) | Value::Len(..) => {}
-                },
+                }
+                Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => place(p),
                 Stmt::If(o, ..)
                 | Stmt::Case(o, _)
                 | Stmt::Return(o)
@@ -688,9 +702,6 @@ impl<'a, 'p> Types<'a, 'p> {
                     operand(n)?;
                 }
                 Stmt::Block(_)
-                | Stmt::CasePlace(..)
-                | Stmt::CaseMove(..)
-                | Stmt::CaseShared(..)
                 | Stmt::Loop(..)
                 | Stmt::Break(_)
                 | Stmt::Continue(_)

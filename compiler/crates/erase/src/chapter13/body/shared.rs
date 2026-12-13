@@ -1309,10 +1309,8 @@ impl Fx<'_, '_> {
             }
         };
         let tmp = self.temp(RTy::Ptr(Box::new(rt)));
-        let s = self.emit(Stmt::Assign(
-            Place::local(tmp),
-            Value::Address(Place::static_(self.cx.statics.len() + k)),
-        ));
+        let table = self.data_place(super::Data::Table(k));
+        let s = self.emit(Stmt::Assign(Place::local(tmp), Value::Address(table)));
         (Operand::Read(Place::local(tmp)), s)
     }
 
@@ -1381,10 +1379,8 @@ impl Fx<'_, '_> {
                     self.tables.len() - 1
                 }
             };
-            self.entry_byte_cast(
-                Value::Address(Place::static_(self.cx.statics.len() + k)),
-                RTy::Record(0),
-            )
+            let table = self.data_place(super::Data::Table(k));
+            self.entry_byte_cast(Value::Address(table), RTy::Record(0))
         } else {
             let (size, align) = self.witness(t)?;
             let args: Vec<Ty> = match t {
@@ -1487,7 +1483,7 @@ impl Fx<'_, '_> {
                         self.tables.len() - 1
                     }
                 };
-                Value::Address(Place::static_(self.cx.statics.len() + k))
+                Value::Address(self.data_place(super::Data::Table(k)))
             }
             _ => {
                 return Err(unsupported(
