@@ -181,48 +181,49 @@ impl i128 {
 }
 
 // `i128::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^128, read as a `i128`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^128, read as a `i128`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for i128 {
-    logic fn truncated(x: ModelOf<u8>) -> Int { ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
+    logic fn truncated(x: ModelOf<u8>) -> Int { ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.i128" })]
     fn truncate(x: u8) -> (r: i128)
-        gives(@(r === ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
 }
 
 impl Truncate<u16> for i128 {
-    logic fn truncated(x: ModelOf<u16>) -> Int { ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
+    logic fn truncated(x: ModelOf<u16>) -> Int { ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.i128" })]
     fn truncate(x: u16) -> (r: i128)
-        gives(@(r === ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
 }
 
 impl Truncate<u32> for i128 {
-    logic fn truncated(x: ModelOf<u32>) -> Int { ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
+    logic fn truncated(x: ModelOf<u32>) -> Int { ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.i128" })]
     fn truncate(x: u32) -> (r: i128)
-        gives(@(r === ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
 }
 
 impl Truncate<u64> for i128 {
-    logic fn truncated(x: ModelOf<u64>) -> Int { ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
+    logic fn truncated(x: ModelOf<u64>) -> Int { ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.i128" })]
     fn truncate(x: u64) -> (r: i128)
-        gives(@(r === ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
 }
 
 impl Truncate<u128> for i128 {
-    logic fn truncated(x: ModelOf<u128>) -> Int { ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
+    logic fn truncated(x: ModelOf<u128>) -> Int { ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.i128" })]
     fn truncate(x: u128) -> (r: i128)
-        gives(@(r === ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
 }
 
 impl Truncate<usize> for i128 {
-    logic fn truncated(x: ModelOf<usize>) -> Int { ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
+    logic fn truncated(x: ModelOf<usize>) -> Int { ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.i128" })]
     fn truncate(x: usize) -> (r: i128)
-        gives(@(r === ((x + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 127)) % pow(2, 128) + pow(2, 128)) % pow(2, 128) - pow(2, 127)));
 }
 
 impl Truncate<i8> for i128 {
@@ -794,48 +795,49 @@ impl i16 {
 }
 
 // `i16::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^16, read as a `i16`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^16, read as a `i16`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for i16 {
-    logic fn truncated(x: ModelOf<u8>) -> Int { ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
+    logic fn truncated(x: ModelOf<u8>) -> Int { ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.i16" })]
     fn truncate(x: u8) -> (r: i16)
-        gives(@(r === ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
 }
 
 impl Truncate<u16> for i16 {
-    logic fn truncated(x: ModelOf<u16>) -> Int { ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
+    logic fn truncated(x: ModelOf<u16>) -> Int { ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.i16" })]
     fn truncate(x: u16) -> (r: i16)
-        gives(@(r === ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
 }
 
 impl Truncate<u32> for i16 {
-    logic fn truncated(x: ModelOf<u32>) -> Int { ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
+    logic fn truncated(x: ModelOf<u32>) -> Int { ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.i16" })]
     fn truncate(x: u32) -> (r: i16)
-        gives(@(r === ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
 }
 
 impl Truncate<u64> for i16 {
-    logic fn truncated(x: ModelOf<u64>) -> Int { ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
+    logic fn truncated(x: ModelOf<u64>) -> Int { ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.i16" })]
     fn truncate(x: u64) -> (r: i16)
-        gives(@(r === ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
 }
 
 impl Truncate<u128> for i16 {
-    logic fn truncated(x: ModelOf<u128>) -> Int { ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
+    logic fn truncated(x: ModelOf<u128>) -> Int { ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.i16" })]
     fn truncate(x: u128) -> (r: i16)
-        gives(@(r === ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
 }
 
 impl Truncate<usize> for i16 {
-    logic fn truncated(x: ModelOf<usize>) -> Int { ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
+    logic fn truncated(x: ModelOf<usize>) -> Int { ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.i16" })]
     fn truncate(x: usize) -> (r: i16)
-        gives(@(r === ((x + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)));
 }
 
 impl Truncate<i8> for i16 {
@@ -1407,48 +1409,49 @@ impl i32 {
 }
 
 // `i32::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^32, read as a `i32`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^32, read as a `i32`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for i32 {
-    logic fn truncated(x: ModelOf<u8>) -> Int { ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
+    logic fn truncated(x: ModelOf<u8>) -> Int { ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.i32" })]
     fn truncate(x: u8) -> (r: i32)
-        gives(@(r === ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
 }
 
 impl Truncate<u16> for i32 {
-    logic fn truncated(x: ModelOf<u16>) -> Int { ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
+    logic fn truncated(x: ModelOf<u16>) -> Int { ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.i32" })]
     fn truncate(x: u16) -> (r: i32)
-        gives(@(r === ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
 }
 
 impl Truncate<u32> for i32 {
-    logic fn truncated(x: ModelOf<u32>) -> Int { ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
+    logic fn truncated(x: ModelOf<u32>) -> Int { ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.i32" })]
     fn truncate(x: u32) -> (r: i32)
-        gives(@(r === ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
 }
 
 impl Truncate<u64> for i32 {
-    logic fn truncated(x: ModelOf<u64>) -> Int { ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
+    logic fn truncated(x: ModelOf<u64>) -> Int { ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.i32" })]
     fn truncate(x: u64) -> (r: i32)
-        gives(@(r === ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
 }
 
 impl Truncate<u128> for i32 {
-    logic fn truncated(x: ModelOf<u128>) -> Int { ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
+    logic fn truncated(x: ModelOf<u128>) -> Int { ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.i32" })]
     fn truncate(x: u128) -> (r: i32)
-        gives(@(r === ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
 }
 
 impl Truncate<usize> for i32 {
-    logic fn truncated(x: ModelOf<usize>) -> Int { ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
+    logic fn truncated(x: ModelOf<usize>) -> Int { ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.i32" })]
     fn truncate(x: usize) -> (r: i32)
-        gives(@(r === ((x + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)));
 }
 
 impl Truncate<i8> for i32 {
@@ -2020,48 +2023,49 @@ impl i64 {
 }
 
 // `i64::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^64, read as a `i64`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^64, read as a `i64`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for i64 {
-    logic fn truncated(x: ModelOf<u8>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u8>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.i64" })]
     fn truncate(x: u8) -> (r: i64)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<u16> for i64 {
-    logic fn truncated(x: ModelOf<u16>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u16>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.i64" })]
     fn truncate(x: u16) -> (r: i64)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<u32> for i64 {
-    logic fn truncated(x: ModelOf<u32>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u32>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.i64" })]
     fn truncate(x: u32) -> (r: i64)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<u64> for i64 {
-    logic fn truncated(x: ModelOf<u64>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u64>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.i64" })]
     fn truncate(x: u64) -> (r: i64)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<u128> for i64 {
-    logic fn truncated(x: ModelOf<u128>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u128>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.i64" })]
     fn truncate(x: u128) -> (r: i64)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<usize> for i64 {
-    logic fn truncated(x: ModelOf<usize>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<usize>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.i64" })]
     fn truncate(x: usize) -> (r: i64)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<i8> for i64 {
@@ -2633,48 +2637,49 @@ impl i8 {
 }
 
 // `i8::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^8, read as a `i8`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^8, read as a `i8`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for i8 {
-    logic fn truncated(x: ModelOf<u8>) -> Int { ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
+    logic fn truncated(x: ModelOf<u8>) -> Int { ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.i8" })]
     fn truncate(x: u8) -> (r: i8)
-        gives(@(r === ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
 }
 
 impl Truncate<u16> for i8 {
-    logic fn truncated(x: ModelOf<u16>) -> Int { ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
+    logic fn truncated(x: ModelOf<u16>) -> Int { ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.i8" })]
     fn truncate(x: u16) -> (r: i8)
-        gives(@(r === ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
 }
 
 impl Truncate<u32> for i8 {
-    logic fn truncated(x: ModelOf<u32>) -> Int { ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
+    logic fn truncated(x: ModelOf<u32>) -> Int { ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.i8" })]
     fn truncate(x: u32) -> (r: i8)
-        gives(@(r === ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
 }
 
 impl Truncate<u64> for i8 {
-    logic fn truncated(x: ModelOf<u64>) -> Int { ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
+    logic fn truncated(x: ModelOf<u64>) -> Int { ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.i8" })]
     fn truncate(x: u64) -> (r: i8)
-        gives(@(r === ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
 }
 
 impl Truncate<u128> for i8 {
-    logic fn truncated(x: ModelOf<u128>) -> Int { ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
+    logic fn truncated(x: ModelOf<u128>) -> Int { ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.i8" })]
     fn truncate(x: u128) -> (r: i8)
-        gives(@(r === ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
 }
 
 impl Truncate<usize> for i8 {
-    logic fn truncated(x: ModelOf<usize>) -> Int { ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
+    logic fn truncated(x: ModelOf<usize>) -> Int { ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.i8" })]
     fn truncate(x: usize) -> (r: i8)
-        gives(@(r === ((x + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
 }
 
 impl Truncate<i8> for i8 {
@@ -3246,48 +3251,49 @@ impl isize {
 }
 
 // `isize::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^64, read as a `isize`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^64, read as a `isize`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for isize {
-    logic fn truncated(x: ModelOf<u8>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u8>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.isize" })]
     fn truncate(x: u8) -> (r: isize)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<u16> for isize {
-    logic fn truncated(x: ModelOf<u16>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u16>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.isize" })]
     fn truncate(x: u16) -> (r: isize)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<u32> for isize {
-    logic fn truncated(x: ModelOf<u32>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u32>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.isize" })]
     fn truncate(x: u32) -> (r: isize)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<u64> for isize {
-    logic fn truncated(x: ModelOf<u64>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u64>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.isize" })]
     fn truncate(x: u64) -> (r: isize)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<u128> for isize {
-    logic fn truncated(x: ModelOf<u128>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<u128>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.isize" })]
     fn truncate(x: u128) -> (r: isize)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<usize> for isize {
-    logic fn truncated(x: ModelOf<usize>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    logic fn truncated(x: ModelOf<usize>) -> Int { ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.isize" })]
     fn truncate(x: usize) -> (r: isize)
-        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+        gives(@(r === ((widen<Nat, Int>(x) + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 impl Truncate<i8> for isize {
@@ -3831,48 +3837,49 @@ impl u128 {
 }
 
 // `u128::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^128, read as a `u128`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^128, read as a `u128`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for u128 {
-    logic fn truncated(x: ModelOf<u8>) -> Nat { (x % pow(2, 128) + pow(2, 128)) % pow(2, 128) }
+    logic fn truncated(x: ModelOf<u8>) -> Nat { x % pow(2, 128) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.u128" })]
     fn truncate(x: u8) -> (r: u128)
-        gives(@(r === (x % pow(2, 128) + pow(2, 128)) % pow(2, 128)));
+        gives(@(r === x % pow(2, 128)));
 }
 
 impl Truncate<u16> for u128 {
-    logic fn truncated(x: ModelOf<u16>) -> Nat { (x % pow(2, 128) + pow(2, 128)) % pow(2, 128) }
+    logic fn truncated(x: ModelOf<u16>) -> Nat { x % pow(2, 128) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.u128" })]
     fn truncate(x: u16) -> (r: u128)
-        gives(@(r === (x % pow(2, 128) + pow(2, 128)) % pow(2, 128)));
+        gives(@(r === x % pow(2, 128)));
 }
 
 impl Truncate<u32> for u128 {
-    logic fn truncated(x: ModelOf<u32>) -> Nat { (x % pow(2, 128) + pow(2, 128)) % pow(2, 128) }
+    logic fn truncated(x: ModelOf<u32>) -> Nat { x % pow(2, 128) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.u128" })]
     fn truncate(x: u32) -> (r: u128)
-        gives(@(r === (x % pow(2, 128) + pow(2, 128)) % pow(2, 128)));
+        gives(@(r === x % pow(2, 128)));
 }
 
 impl Truncate<u64> for u128 {
-    logic fn truncated(x: ModelOf<u64>) -> Nat { (x % pow(2, 128) + pow(2, 128)) % pow(2, 128) }
+    logic fn truncated(x: ModelOf<u64>) -> Nat { x % pow(2, 128) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.u128" })]
     fn truncate(x: u64) -> (r: u128)
-        gives(@(r === (x % pow(2, 128) + pow(2, 128)) % pow(2, 128)));
+        gives(@(r === x % pow(2, 128)));
 }
 
 impl Truncate<u128> for u128 {
-    logic fn truncated(x: ModelOf<u128>) -> Nat { (x % pow(2, 128) + pow(2, 128)) % pow(2, 128) }
+    logic fn truncated(x: ModelOf<u128>) -> Nat { x % pow(2, 128) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.u128" })]
     fn truncate(x: u128) -> (r: u128)
-        gives(@(r === (x % pow(2, 128) + pow(2, 128)) % pow(2, 128)));
+        gives(@(r === x % pow(2, 128)));
 }
 
 impl Truncate<usize> for u128 {
-    logic fn truncated(x: ModelOf<usize>) -> Nat { (x % pow(2, 128) + pow(2, 128)) % pow(2, 128) }
+    logic fn truncated(x: ModelOf<usize>) -> Nat { x % pow(2, 128) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.u128" })]
     fn truncate(x: usize) -> (r: u128)
-        gives(@(r === (x % pow(2, 128) + pow(2, 128)) % pow(2, 128)));
+        gives(@(r === x % pow(2, 128)));
 }
 
 impl Truncate<i8> for u128 {
@@ -4405,48 +4412,49 @@ impl u16 {
 }
 
 // `u16::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^16, read as a `u16`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^16, read as a `u16`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for u16 {
-    logic fn truncated(x: ModelOf<u8>) -> Nat { (x % pow(2, 16) + pow(2, 16)) % pow(2, 16) }
+    logic fn truncated(x: ModelOf<u8>) -> Nat { x % pow(2, 16) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.u16" })]
     fn truncate(x: u8) -> (r: u16)
-        gives(@(r === (x % pow(2, 16) + pow(2, 16)) % pow(2, 16)));
+        gives(@(r === x % pow(2, 16)));
 }
 
 impl Truncate<u16> for u16 {
-    logic fn truncated(x: ModelOf<u16>) -> Nat { (x % pow(2, 16) + pow(2, 16)) % pow(2, 16) }
+    logic fn truncated(x: ModelOf<u16>) -> Nat { x % pow(2, 16) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.u16" })]
     fn truncate(x: u16) -> (r: u16)
-        gives(@(r === (x % pow(2, 16) + pow(2, 16)) % pow(2, 16)));
+        gives(@(r === x % pow(2, 16)));
 }
 
 impl Truncate<u32> for u16 {
-    logic fn truncated(x: ModelOf<u32>) -> Nat { (x % pow(2, 16) + pow(2, 16)) % pow(2, 16) }
+    logic fn truncated(x: ModelOf<u32>) -> Nat { x % pow(2, 16) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.u16" })]
     fn truncate(x: u32) -> (r: u16)
-        gives(@(r === (x % pow(2, 16) + pow(2, 16)) % pow(2, 16)));
+        gives(@(r === x % pow(2, 16)));
 }
 
 impl Truncate<u64> for u16 {
-    logic fn truncated(x: ModelOf<u64>) -> Nat { (x % pow(2, 16) + pow(2, 16)) % pow(2, 16) }
+    logic fn truncated(x: ModelOf<u64>) -> Nat { x % pow(2, 16) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.u16" })]
     fn truncate(x: u64) -> (r: u16)
-        gives(@(r === (x % pow(2, 16) + pow(2, 16)) % pow(2, 16)));
+        gives(@(r === x % pow(2, 16)));
 }
 
 impl Truncate<u128> for u16 {
-    logic fn truncated(x: ModelOf<u128>) -> Nat { (x % pow(2, 16) + pow(2, 16)) % pow(2, 16) }
+    logic fn truncated(x: ModelOf<u128>) -> Nat { x % pow(2, 16) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.u16" })]
     fn truncate(x: u128) -> (r: u16)
-        gives(@(r === (x % pow(2, 16) + pow(2, 16)) % pow(2, 16)));
+        gives(@(r === x % pow(2, 16)));
 }
 
 impl Truncate<usize> for u16 {
-    logic fn truncated(x: ModelOf<usize>) -> Nat { (x % pow(2, 16) + pow(2, 16)) % pow(2, 16) }
+    logic fn truncated(x: ModelOf<usize>) -> Nat { x % pow(2, 16) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.u16" })]
     fn truncate(x: usize) -> (r: u16)
-        gives(@(r === (x % pow(2, 16) + pow(2, 16)) % pow(2, 16)));
+        gives(@(r === x % pow(2, 16)));
 }
 
 impl Truncate<i8> for u16 {
@@ -4979,48 +4987,49 @@ impl u32 {
 }
 
 // `u32::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^32, read as a `u32`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^32, read as a `u32`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for u32 {
-    logic fn truncated(x: ModelOf<u8>) -> Nat { (x % pow(2, 32) + pow(2, 32)) % pow(2, 32) }
+    logic fn truncated(x: ModelOf<u8>) -> Nat { x % pow(2, 32) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.u32" })]
     fn truncate(x: u8) -> (r: u32)
-        gives(@(r === (x % pow(2, 32) + pow(2, 32)) % pow(2, 32)));
+        gives(@(r === x % pow(2, 32)));
 }
 
 impl Truncate<u16> for u32 {
-    logic fn truncated(x: ModelOf<u16>) -> Nat { (x % pow(2, 32) + pow(2, 32)) % pow(2, 32) }
+    logic fn truncated(x: ModelOf<u16>) -> Nat { x % pow(2, 32) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.u32" })]
     fn truncate(x: u16) -> (r: u32)
-        gives(@(r === (x % pow(2, 32) + pow(2, 32)) % pow(2, 32)));
+        gives(@(r === x % pow(2, 32)));
 }
 
 impl Truncate<u32> for u32 {
-    logic fn truncated(x: ModelOf<u32>) -> Nat { (x % pow(2, 32) + pow(2, 32)) % pow(2, 32) }
+    logic fn truncated(x: ModelOf<u32>) -> Nat { x % pow(2, 32) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.u32" })]
     fn truncate(x: u32) -> (r: u32)
-        gives(@(r === (x % pow(2, 32) + pow(2, 32)) % pow(2, 32)));
+        gives(@(r === x % pow(2, 32)));
 }
 
 impl Truncate<u64> for u32 {
-    logic fn truncated(x: ModelOf<u64>) -> Nat { (x % pow(2, 32) + pow(2, 32)) % pow(2, 32) }
+    logic fn truncated(x: ModelOf<u64>) -> Nat { x % pow(2, 32) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.u32" })]
     fn truncate(x: u64) -> (r: u32)
-        gives(@(r === (x % pow(2, 32) + pow(2, 32)) % pow(2, 32)));
+        gives(@(r === x % pow(2, 32)));
 }
 
 impl Truncate<u128> for u32 {
-    logic fn truncated(x: ModelOf<u128>) -> Nat { (x % pow(2, 32) + pow(2, 32)) % pow(2, 32) }
+    logic fn truncated(x: ModelOf<u128>) -> Nat { x % pow(2, 32) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.u32" })]
     fn truncate(x: u128) -> (r: u32)
-        gives(@(r === (x % pow(2, 32) + pow(2, 32)) % pow(2, 32)));
+        gives(@(r === x % pow(2, 32)));
 }
 
 impl Truncate<usize> for u32 {
-    logic fn truncated(x: ModelOf<usize>) -> Nat { (x % pow(2, 32) + pow(2, 32)) % pow(2, 32) }
+    logic fn truncated(x: ModelOf<usize>) -> Nat { x % pow(2, 32) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.u32" })]
     fn truncate(x: usize) -> (r: u32)
-        gives(@(r === (x % pow(2, 32) + pow(2, 32)) % pow(2, 32)));
+        gives(@(r === x % pow(2, 32)));
 }
 
 impl Truncate<i8> for u32 {
@@ -5553,48 +5562,49 @@ impl u64 {
 }
 
 // `u64::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^64, read as a `u64`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^64, read as a `u64`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for u64 {
-    logic fn truncated(x: ModelOf<u8>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u8>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.u64" })]
     fn truncate(x: u8) -> (r: u64)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<u16> for u64 {
-    logic fn truncated(x: ModelOf<u16>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u16>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.u64" })]
     fn truncate(x: u16) -> (r: u64)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<u32> for u64 {
-    logic fn truncated(x: ModelOf<u32>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u32>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.u64" })]
     fn truncate(x: u32) -> (r: u64)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<u64> for u64 {
-    logic fn truncated(x: ModelOf<u64>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u64>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.u64" })]
     fn truncate(x: u64) -> (r: u64)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<u128> for u64 {
-    logic fn truncated(x: ModelOf<u128>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u128>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.u64" })]
     fn truncate(x: u128) -> (r: u64)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<usize> for u64 {
-    logic fn truncated(x: ModelOf<usize>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<usize>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.u64" })]
     fn truncate(x: usize) -> (r: u64)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<i8> for u64 {
@@ -6127,48 +6137,49 @@ impl u8 {
 }
 
 // `u8::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^8, read as a `u8`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^8, read as a `u8`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for u8 {
-    logic fn truncated(x: ModelOf<u8>) -> Nat { (x % pow(2, 8) + pow(2, 8)) % pow(2, 8) }
+    logic fn truncated(x: ModelOf<u8>) -> Nat { x % pow(2, 8) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.u8" })]
     fn truncate(x: u8) -> (r: u8)
-        gives(@(r === (x % pow(2, 8) + pow(2, 8)) % pow(2, 8)));
+        gives(@(r === x % pow(2, 8)));
 }
 
 impl Truncate<u16> for u8 {
-    logic fn truncated(x: ModelOf<u16>) -> Nat { (x % pow(2, 8) + pow(2, 8)) % pow(2, 8) }
+    logic fn truncated(x: ModelOf<u16>) -> Nat { x % pow(2, 8) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.u8" })]
     fn truncate(x: u16) -> (r: u8)
-        gives(@(r === (x % pow(2, 8) + pow(2, 8)) % pow(2, 8)));
+        gives(@(r === x % pow(2, 8)));
 }
 
 impl Truncate<u32> for u8 {
-    logic fn truncated(x: ModelOf<u32>) -> Nat { (x % pow(2, 8) + pow(2, 8)) % pow(2, 8) }
+    logic fn truncated(x: ModelOf<u32>) -> Nat { x % pow(2, 8) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.u8" })]
     fn truncate(x: u32) -> (r: u8)
-        gives(@(r === (x % pow(2, 8) + pow(2, 8)) % pow(2, 8)));
+        gives(@(r === x % pow(2, 8)));
 }
 
 impl Truncate<u64> for u8 {
-    logic fn truncated(x: ModelOf<u64>) -> Nat { (x % pow(2, 8) + pow(2, 8)) % pow(2, 8) }
+    logic fn truncated(x: ModelOf<u64>) -> Nat { x % pow(2, 8) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.u8" })]
     fn truncate(x: u64) -> (r: u8)
-        gives(@(r === (x % pow(2, 8) + pow(2, 8)) % pow(2, 8)));
+        gives(@(r === x % pow(2, 8)));
 }
 
 impl Truncate<u128> for u8 {
-    logic fn truncated(x: ModelOf<u128>) -> Nat { (x % pow(2, 8) + pow(2, 8)) % pow(2, 8) }
+    logic fn truncated(x: ModelOf<u128>) -> Nat { x % pow(2, 8) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.u8" })]
     fn truncate(x: u128) -> (r: u8)
-        gives(@(r === (x % pow(2, 8) + pow(2, 8)) % pow(2, 8)));
+        gives(@(r === x % pow(2, 8)));
 }
 
 impl Truncate<usize> for u8 {
-    logic fn truncated(x: ModelOf<usize>) -> Nat { (x % pow(2, 8) + pow(2, 8)) % pow(2, 8) }
+    logic fn truncated(x: ModelOf<usize>) -> Nat { x % pow(2, 8) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.u8" })]
     fn truncate(x: usize) -> (r: u8)
-        gives(@(r === (x % pow(2, 8) + pow(2, 8)) % pow(2, 8)));
+        gives(@(r === x % pow(2, 8)));
 }
 
 impl Truncate<i8> for u8 {
@@ -6701,48 +6712,49 @@ impl usize {
 }
 
 // `usize::truncate(x)` from every integer type (`ops.int.convert`, T20): the
-// value modulo 2^64, read as a `usize`; sign extension on widening a signed
-// source follows from taking the value, not the bits.
+// value modulo 2^64, read as a `usize`, so widening a signed source extends
+// its sign. Each result is written in the shape Core states the conversion
+// in: on `Nat` from an unsigned source, on `Int` from a signed one.
 impl Truncate<u8> for usize {
-    logic fn truncated(x: ModelOf<u8>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u8>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u8.usize" })]
     fn truncate(x: u8) -> (r: usize)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<u16> for usize {
-    logic fn truncated(x: ModelOf<u16>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u16>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u16.usize" })]
     fn truncate(x: u16) -> (r: usize)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<u32> for usize {
-    logic fn truncated(x: ModelOf<u32>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u32>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u32.usize" })]
     fn truncate(x: u32) -> (r: usize)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<u64> for usize {
-    logic fn truncated(x: ModelOf<u64>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u64>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u64.usize" })]
     fn truncate(x: u64) -> (r: usize)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<u128> for usize {
-    logic fn truncated(x: ModelOf<u128>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<u128>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.u128.usize" })]
     fn truncate(x: u128) -> (r: usize)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<usize> for usize {
-    logic fn truncated(x: ModelOf<usize>) -> Nat { (x % pow(2, 64) + pow(2, 64)) % pow(2, 64) }
+    logic fn truncated(x: ModelOf<usize>) -> Nat { x % pow(2, 64) }
     #[attr(Lang { item: "intrinsic.convert.wrapping.usize.usize" })]
     fn truncate(x: usize) -> (r: usize)
-        gives(@(r === (x % pow(2, 64) + pow(2, 64)) % pow(2, 64)));
+        gives(@(r === x % pow(2, 64)));
 }
 
 impl Truncate<i8> for usize {
