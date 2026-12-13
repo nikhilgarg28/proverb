@@ -447,12 +447,12 @@ std/partial/partial.prvb:
   44:25 self: Slot<T>, held by `&mut`
   44:35 v: T
   48:36 x: T, held by `&mut`
-  55:28 slot: Slot<T>
-  55:47 value: T
-  61:26 value: T
-  61:40 slot: Slot<T>
-  66:26 value: T
-  66:40 result: T
+  56:28 slot: Slot<T>
+  56:47 value: T
+  62:26 value: T
+  62:40 slot: Slot<T>
+  67:26 value: T
+  67:40 result: T
 std/perm/perm.prvb:
   11:19 a: (), held by `&`
   11:29 b: (), held by `&`
