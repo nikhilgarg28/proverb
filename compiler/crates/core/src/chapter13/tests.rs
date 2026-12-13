@@ -388,7 +388,11 @@ fn enum_cases_reduce_on_a_variant() {
     let cases = |t: Tm| Tm::Cases {
         s: shape.clone(),
         t: Box::new(t),
-        r: Box::new(nat.clone()),
+        r: Box::new(Tm::Lam {
+            domain: Box::new(Tm::ShapeTy { s: shape.clone() }),
+            body: Box::new(nat.clone()),
+        }),
+        u: 1,
         arms: vec![
             num("0"),
             Tm::Lam {

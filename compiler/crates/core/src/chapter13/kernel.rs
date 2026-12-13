@@ -3545,7 +3545,9 @@ impl<'p> Kernel<'p> {
             })
             .collect();
         let bool_ = c(st, "Bool", &[]);
-        let scrut = mk::cases(st, s, *t, bool_, &arms);
+        let snap = mk::shape_ty(st, s);
+        let family = mk::lam(st, snap, bool_);
+        let scrut = mk::cases(st, s, *t, family, 1, &arms);
         let tt = c(st, "Bool.true", &[]);
         LogicalTy::Ty {
             r#type: eq(st, bool_, scrut, tt),
@@ -4336,7 +4338,7 @@ impl Lo<'_> {
                 ],
             ),
             View::ShapeTy { s } => self.shape(bound, s)?,
-            View::Cases { s, t, r, arms } => {
+            View::Cases { s, t, r, u, arms } => {
                 let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
                     return Err("a case analysis of a value that is not an enum".into());
                 };
@@ -4348,6 +4350,7 @@ impl Lo<'_> {
                 runtime_model::enum_cases(
                     &payloads,
                     &self.tm(bound, r)?,
+                    u,
                     &arms,
                     self.tm(bound, t)?,
                 )?
@@ -4718,7 +4721,13 @@ fn model_term(
                 arms.push(arm);
             }
             let payloads: Vec<Vec<Term>> = variants.iter().map(|v| Lowered::types(v)).collect();
-            Ok(runtime_model::enum_cases(&payloads, r, &arms, value)?)
+            let family = Term::Lam {
+                domain: Box::new(x.ty.clone()),
+                body: Box::new(runtime_model::shift(r, 1, 0)?),
+            };
+            Ok(runtime_model::enum_cases(
+                &payloads, &family, 1, &arms, value,
+            )?)
         }
     }
 }
