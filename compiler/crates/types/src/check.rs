@@ -3122,8 +3122,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 named.children().filter(|c| c.kind() == K::Param).count() - f.logical_results.len()
             });
         // a value of the result's type alone leaves the logical results
-        // to what its type names, as a call it ends in gives them
-        if items.len() != f.logical_results.len() + runtime {
+        // to what its type names, as a call it ends in gives them; where
+        // the type does not name each, the body returns them all
+        let named = (0..f.logical_results.len())
+            .all(|j| crate::defaults::mentions(&self.tys, f.ret, (f.generics.len() + j) as u32));
+        if items.len() != f.logical_results.len() + runtime && named {
             return ret;
         }
         match self.kind(ret) {

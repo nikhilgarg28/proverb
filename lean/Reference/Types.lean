@@ -402,6 +402,9 @@ structure FnSig where
   (`fn.result.logical`): each of them, then the results; `none` when it is
   `ret`. -/
   bodyRet : Option Ty := none
+  /-- Whether the result's type names every logical result, so that a
+  body may return the result alone (`fn.result.logical`). -/
+  resultsNamed : Bool := true
   retMode : Mode
   /-- the mode of each component of a result that is a tuple of places
   (`fn.accessor.one`); empty for any other result -/
@@ -1563,14 +1566,19 @@ partial def opaqueIndexType (w : World) (d : RDef) (seen : List String := []) : 
     let privateField := fields.any fun c => f.kind c == "Field" && (f.child c "Vis").isNone
     if f.kind n == "StructItem" && privateField && hasClass w fi n "Logical" then some key else none
 
+/-- A key type: an opaque logical type declared `Copy`, such as
+`Lifetime`. A named result of one is a logical result of a run-time
+function (`fn.result.logical`). -/
+def isKeyType (w : World) (d : RDef) : Bool :=
+  ((opaqueIndexType w d).bind w.locate).any fun (fi', n) => hasClass w fi' n "Copy"
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
   let tf := w.files[fi]!
   let isLogicalResult (p : Nat) : Bool := !f.has n "Logic" && f.kind p == "Param" && (f.child p "Ident").isSome &&
     ((f.child p "PathType").bind fun t => (segments f t).1.back?).any fun tok =>
-      ((opaqueIndexType w (tf.names[tok]?.getD .unresolved)).bind w.locate).any fun (fi', d) =>
-        hasClass w fi' d "Copy"
+      isKeyType w (tf.names[tok]?.getD .unresolved)
   let mut gens := outer ++ genericsOf w fi n
   -- the parameters a `needs` or `gives` entry mentions
   for clause in (f.nodes n).filter (fun c => f.kind c == "Needs" || f.kind c == "Gives") do
@@ -1632,8 +1640,19 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     some (.tuple (tys.toList ++ (match ret with
       | .tuple ts => if runtime != 1 && ts.length == runtime then ts else [ret]
       | t => [t])))
+  let resultsNamed := match (f.child n "Ret").bind (f.child · "NamedRet") with
+    | none => true
+    | some nr =>
+      let runtimeTys := ((f.nodes nr).filter fun p => f.kind p == "Param" && !isLogicalResult p).filterMap fun p =>
+        (f.nodes p).find? (fun c => isType (f.kind c))
+      ((f.nodes nr).filter isLogicalResult).all fun p => match f.child p "Ident" with
+        | none => false
+        | some d => runtimeTys.any fun t => (List.range (f.elems[t]!.next - t)).any fun o =>
+            match tf.names[t + o]? with
+            | some (.loc d' _) => d' == d
+            | _ => false
   let name := (f.child n "Ident").map f.text |>.getD ""
-  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, bodyRet, retMode, retPlaces,
+  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, bodyRet, resultsNamed, retMode, retPlaces,
            logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc,
            equalities := declarationEqualities w sc n }
 
