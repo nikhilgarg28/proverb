@@ -232,6 +232,10 @@ impl LogicalTy {
                 RootPerm::Globals => "(root globals)".into(),
             },
             LogicalTy::Held { model } => format!("(held {})", key(st, *model)),
+            LogicalTy::Tuple { parts } => {
+                let parts: String = parts.iter().map(|a| format!(" {}", a.key(st))).collect();
+                format!("(tuple{parts})")
+            }
             LogicalTy::None => "(none)".into(),
             LogicalTy::Defined { r#type, value } => {
                 format!("(defined {} {})", r#type.key(st), key(st, *value))
@@ -250,6 +254,12 @@ impl LogicalTy {
             LogicalTy::Perm { name, indices } => LogicalTy::Perm {
                 name: name.clone(),
                 indices: indices.iter().map(|t| abstr(st, *t, p, holes)).collect(),
+            },
+            LogicalTy::Held { model } => LogicalTy::Held {
+                model: abstr(st, *model, p, holes),
+            },
+            LogicalTy::Tuple { parts } => LogicalTy::Tuple {
+                parts: parts.iter().map(|a| a.abstr(st, p, holes)).collect(),
             },
             _ => self.clone(),
         }

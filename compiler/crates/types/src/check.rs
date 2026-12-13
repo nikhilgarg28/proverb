@@ -932,6 +932,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         visibility_file: imp.file,
         generics: imp.generics.clone(),
         logical_results: Vec::new(),
+        logical_result_tys: Vec::new(),
         logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
@@ -1007,6 +1008,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         visibility_file: item.file,
         generics: Vec::new(),
         logical_results: Vec::new(),
+        logical_result_tys: Vec::new(),
         logical_tys: Vec::new(),
         receiver: None,
         written_receiver: None,
@@ -2183,12 +2185,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a logical result (`key: Lifetime` of a trusted std fn) is a
             // binder of the signature, not a part of its result type
             // a logical result is a value of its opaque type in the logic
-            for g in self.f.logical_results.clone() {
-                let Some(item) = g.opaque_index else {
-                    continue;
+            for (j, g) in self.f.logical_results.clone().into_iter().enumerate() {
+                let ty = match (g.opaque_index, self.f.logical_result_tys.get(j).copied().flatten()) {
+                    (Some(item), _) => {
+                        let none = self.tys.mk_list(&[]);
+                        self.mk(Kind::Adt(item, none))
+                    }
+                    (None, Some(ty)) => ty,
+                    (None, None) => continue,
                 };
-                let none = self.tys.mk_list(&[]);
-                let ty = self.mk(Kind::Adt(item, none));
                 let span = self.cx.reader.node(self.file, g.decl).span();
                 self.locals.insert(
                     g.decl,

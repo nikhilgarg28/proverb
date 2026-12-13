@@ -112,7 +112,7 @@ partial def shape : Shape → String
   | .enum n _ => n
 end
 
-def kty : KTy → String
+partial def kty : KTy → String
   | .ty A => term A
   | .snap s => "Snap(" ++ shape s ++ ")"
   | .perm n .nil => n
@@ -121,6 +121,7 @@ def kty : KTy → String
   | .root .heap => "Heap"
   | .root .globals => "Globals"
   | .held m => "held " ++ term m
+  | .tuple As => "(" ++ commas (As.toList.map kty) ++ ")"
   | .none => "none"
   | .defined A v => kty A ++ " := " ++ term v
 

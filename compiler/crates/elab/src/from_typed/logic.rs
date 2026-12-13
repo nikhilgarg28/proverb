@@ -588,25 +588,31 @@ impl Types<'_> {
                 super::holes::shift(&self.logical_type(node, *ret)?, 1),
             )),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
-            // for it (`core.ty.assoc`).
+            // for it (`core.ty.assoc`), applied to its own index terms
+            // where it takes them (`gen.assoc`)
             t::Ty::Assoc {
                 r#trait,
                 name,
                 args,
-                ..
-            } => match args.first().map(|a| self.d.ty(*a)) {
-                // `ModelOf<a>`: in logic a type parameter stands for its
-                // model, as the kernel's model of it does
-                // (`core.check.trait`).
-                Some(t::Ty::Param(a)) if self.d.path_of(*r#trait) == super::MODEL => {
-                    Ok(c::TmTree::Var {
-                        x: self.model_var(a),
-                    })
-                }
-                Some(t::Ty::Param(a)) => self.assoc_term(node, a, self.d.path_of(*r#trait), name),
-                Some(_) => self.bound_assoc(node, self.d.path_of(*r#trait), args, name),
-                None => unsupported(node, "an associated type of a concrete type in logic"),
-            },
+                indices,
+            } => {
+                let base = match args.first().map(|a| self.d.ty(*a)) {
+                    // `ModelOf<a>`: in logic a type parameter stands for its
+                    // model, as the kernel's model of it does
+                    // (`core.check.trait`).
+                    Some(t::Ty::Param(a)) if self.d.path_of(*r#trait) == super::MODEL => {
+                        Ok(c::TmTree::Var {
+                            x: self.model_var(a),
+                        })
+                    }
+                    Some(t::Ty::Param(a)) => {
+                        self.assoc_term(node, a, self.d.path_of(*r#trait), name)
+                    }
+                    Some(_) => self.bound_assoc(node, self.d.path_of(*r#trait), args, name),
+                    None => unsupported(node, "an associated type of a concrete type in logic"),
+                }?;
+                Ok(t_::apps(base, self.index_tms(node, indices)?))
+            }
             // a struct with its own model is seen as that model
             // (`types.logical.model.replace`)
             t::Ty::Adt { path, args, .. }

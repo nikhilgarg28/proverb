@@ -101,6 +101,7 @@ end
 deriving instance DecidableEq for KTm, KTms, Shape, Fields
 deriving instance Inhabited for KTm, KTms, Shape, Fields
 
+mutual
 /-- A logical type: a kernel type, the snapshot type of a runtime type, or
 a permission type. -/
 inductive KTy where
@@ -112,10 +113,26 @@ inductive KTy where
   /-- An opaque entry over a runtime type not yet known, whose snapshot is
   a value of the model type `model` (`core.entry.held`). -/
   | held (model : KTm)
+  /-- A tuple of permission types, itself a permission type (`perm.tuple`):
+  a scope's `Deed` at a tuple of scopes (`gen.scope.tuple`). -/
+  | tuple (parts : KTys)
   | none
   /-- A defined variable's type and value, `v : A := t` (`core.ctx`). -/
   | defined (type : KTy) (value : KTm)
-  deriving DecidableEq, Inhabited
+inductive KTys where
+  | nil
+  | cons (A : KTy) (rest : KTys)
+end
+deriving instance DecidableEq for KTy, KTys
+instance : Inhabited KTy := ⟨.none⟩
+
+def KTys.toList : KTys → List KTy
+  | .nil => []
+  | .cons A rest => A :: rest.toList
+
+def KTys.ofList : List KTy → KTys
+  | [] => .nil
+  | A :: As => .cons A (KTys.ofList As)
 
 /-- A name in a key, its length in bytes before it, so that a key reads in
 one way whatever the name holds. -/
@@ -158,7 +175,7 @@ def Fields.key : Fields → String
   | .cons f s rest => s!" {keyName f} {s.key}" ++ rest.key
 end
 
-def KTy.key : KTy → String
+partial def KTy.key : KTy → String
   | .ty A => s!"(ty {A.key})"
   | .snap s => s!"(snap {s.key})"
   | .perm n is => s!"(perm {keyName n}{is.key})"
@@ -166,6 +183,7 @@ def KTy.key : KTy → String
   | .root .heap => "(root heap)"
   | .root .globals => "(root globals)"
   | .held m => s!"(held {m.key})"
+  | .tuple As => s!"(tuple{String.join (As.toList.map fun A => s!" {A.key}")})"
   | .none => "(none)"
   | .defined A v => s!"(defined {A.key} {v.key})"
 
@@ -391,44 +409,49 @@ def Fields.holes : Fields → List (Nat × Option String)
   | .cons _ s rest => s.holes ++ rest.holes
 end
 
-def KTy.subst (σ : List (String × KTm)) : KTy → KTy
+partial def KTy.subst (σ : List (String × KTm)) : KTy → KTy
   | .ty A => .ty (A.subst σ)
   | .snap s => .snap (s.subst σ)
   | .perm n is => .perm n (is.subst σ)
   | .root r => .root r
   | .held m => .held (m.subst σ)
+  | .tuple As => .tuple (.ofList (As.toList.map (KTy.subst σ)))
   | .none => .none
   | .defined A v => .defined (A.subst σ) (v.subst σ)
 
-def KTy.fill (σ : List (Nat × KTm)) : KTy → KTy
+partial def KTy.fill (σ : List (Nat × KTm)) : KTy → KTy
   | .ty A => .ty (A.fill σ)
   | .snap s => .snap (s.fill σ)
   | .perm n is => .perm n (is.fill σ)
   | .held m => .held (m.fill σ)
+  | .tuple As => .tuple (.ofList (As.toList.map (KTy.fill σ)))
   | .defined A v => .defined (A.fill σ) (v.fill σ)
   | t => t
 
-def KTy.holes : KTy → List (Nat × Option String)
+partial def KTy.holes : KTy → List (Nat × Option String)
   | .ty A => A.holes
   | .snap s => s.holes
   | .perm _ is => is.holes
   | .held m => m.holes
+  | .tuple As => As.toList.flatMap KTy.holes
   | .defined A v => A.holes ++ v.holes
   | _ => []
 
-def KTy.abstr (p : String → Bool) : KTy → StateM (List KTm) KTy
+partial def KTy.abstr (p : String → Bool) : KTy → StateM (List KTm) KTy
   | .ty A => return .ty (← A.abstr p)
   | .snap s => return .snap (← s.abstr p)
   | .perm n is => return .perm n (← is.abstr p)
   | .held m => return .held (← m.abstr p)
+  | .tuple As => return .tuple (.ofList (← As.toList.mapM (KTy.abstr p)))
   | A => pure A
 
-def KTy.anyVar (p : String → Bool) : KTy → Bool
+partial def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .ty A => A.anyVar p
   | .snap s => s.anyVar p
   | .perm _ is => is.anyVar p
   | .root _ => false
   | .held m => m.anyVar p
+  | .tuple As => As.toList.any (KTy.anyVar p)
   | .none => false
   | .defined A v => A.anyVar p || v.anyVar p
 
@@ -1679,6 +1702,7 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   | _, .int w s _ => some (.scalar (intTy w s))
   | _, .logical (.ty A) => some (.scalar A)
   | _, .logical (.perm _ _) => some (.scalar unitTy)
+  | _, .logical (.tuple _) => some (.scalar unitTy)
   | _, .param a => some (.scalar (.var a))
   | fuel + 1, .ptr T =>
     some (.scalar (.app (.const "Ptr" []) (Shape.asType (shapeOfTy P fuel T))))
@@ -1732,7 +1756,7 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .int _ s _ => some (c (if s then "Int" else "Nat"))
   | _, .logical (.ty A) => some A
   -- a permission carries no value: its model is `()` (owner 2026-12-12)
-  | _, .logical (.perm ..) | _, .logical (.root _) => some unitTy
+  | _, .logical (.perm ..) | _, .logical (.root _) | _, .logical (.tuple _) => some unitTy
   | _, .param a => some (.var (modelName a))
   | fuel + 1, .named n ts _ => do
     -- a struct's own model, at its type arguments' snapshot and model
@@ -2044,6 +2068,7 @@ def lowerTy (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (name
   | .perm n _ => throw s!"the permission type {n} is not a type of the kernel"
   | .root _ => throw "a root permission type is not a type of the kernel"
   | .held _ => throw "an opaque entry's type is not a type of the kernel"
+  | .tuple _ => throw "a tuple of permission types is not a type of the kernel"
   | .none => throw "a type that is not represented in the kernel logic"
   | .defined A _ => lowerTy inds L names bound A
 
@@ -2135,7 +2160,7 @@ def sameTerm (P : Program) (types : List Entry) (a b : KTerm) : Except String Un
 permission types of one name whose indices the kernel converts pairwise,
 and other types where the kernel converts one to the other. An equality
 that needs a proof is a `cast` step, not this. -/
-def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except String Unit := do
+def convertibleOne (P : Program) (L : List (String × KTy)) (A B : KTy) : Except String Unit := do
   let L := scopeContext P ++ L
   let (names, types) := telescope P.inductives L
   match A, B with
@@ -2154,6 +2179,17 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
       { inductives := P.inductives, definitions := P.definitions, reserved := P.reserved
         term := closeLam types (.lam a (.bound 0))
         type := closePi types (.pi a (RuntimeModel.shift 1 b)) }
+
+/-- `convertibleOne`, and tuples of permission types part by part
+(`perm.tuple`). -/
+partial def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except String Unit :=
+  match A, B with
+  | .tuple As, .tuple Bs => do
+    let (As, Bs) := (As.toList, Bs.toList)
+    unless As.length == Bs.length do throw "tuples of permission types of different lengths"
+    for (A, B) in As.zip Bs do convertible P L A B
+  | .tuple _, _ | _, .tuple _ => throw "a tuple of permission types and another type"
+  | A, B => convertibleOne P L A B
 
 def accepted : Except String Unit → Bool
   | .ok _ => true
@@ -2194,6 +2230,36 @@ def partOf : KTm → RProj KTm → KTm
 /-- `usize`'s largest value. -/
 def Program.usizeMax (P : Program) : Nat := 2 ^ P.usize - 1
 
+/-- A permission type (`perm.tuple`: a tuple of them is one). -/
+partial def ktyIsPerm : KTy → Bool
+  | .perm _ _ | .root _ | .held _ => true
+  | .tuple As => As.toList.all ktyIsPerm
+  | _ => false
+
+/-- A permission that must be consumed: a tuple is when any part is. -/
+partial def ktyIsLinear (P : Program) : KTy → Bool
+  | .perm n _ =>
+    match P.records.find? (·.name == n) with
+    | some r => r.linear
+    | none => (P.perms.lookup n).getD true
+  -- an opaque entry may be a linear permission (`core.entry.held`)
+  | .held _ => true
+  | .tuple As => As.toList.any (ktyIsLinear P)
+  | _ => false
+
+/-- A permission's snapshot type. A tuple's is the unit only when each
+part's is: the parts' snapshots are not read through a tuple. -/
+partial def ktyPermSnap (P : Program) : KTy → KTy
+  | .perm n is =>
+    match P.records.find? (·.name == n) with
+    | some r => .snap (r.shape is.toList)
+    | none => .snap (.scalar unitTy)
+  | .root _ => .snap (.scalar unitTy)
+  | .held m => .ty m
+  | .tuple As =>
+    if As.toList.all (ktyPermSnap P · == .snap (.scalar unitTy)) then .snap (.scalar unitTy) else .none
+  | _ => .none
+
 def logic (P : Program) : Logic KTm KTy where
   var := .var
   hasType L t A := accepted (check P L t A) = true
@@ -2201,29 +2267,13 @@ def logic (P : Program) : Logic KTm KTy where
     match shapeOfTy P fuel T with
     | some s => .snap s
     | none => .none
-  isPerm
-    | .perm _ _ | .root _ | .held _ => true
-    | _ => false
+  isPerm := ktyIsPerm
   isAbort
     | .root .abort => true
     | _ => false
-  isLinear
-    | .perm n _ =>
-      match P.records.find? (·.name == n) with
-      | some r => r.linear
-      | none => (P.perms.lookup n).getD true
-    -- an opaque entry may be a linear permission (`core.entry.held`)
-    | .held _ => true
-    | _ => false
+  isLinear := ktyIsLinear P
   anyLT T := anyLT (image P) (normTy P T)
-  permSnap
-    | .perm n is =>
-      match P.records.find? (·.name == n) with
-      | some r => .snap (r.shape is.toList)
-      | none => .snap (.scalar unitTy)
-    | .root _ => .snap (.scalar unitTy)
-    | .held m => .ty m
-    | _ => .none
+  permSnap := ktyPermSnap P
   subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   mentionsFinal A := A.anyVar isFinal
@@ -2494,13 +2544,30 @@ partial def tyKnown : Ty → Bool
   | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).all tyKnown
   | _ => true
 
+/-- The permission tuple a tuple of permission types is (`perm.tuple`),
+as a tuple scope's `Deed` is (`gen.scope.tuple`): each part a permission
+type, or itself such a tuple. -/
+partial def permTuple (Ts : List Ty) : Option KTy :=
+  (.tuple ∘ .ofList) <$> Ts.mapM fun
+    | .logical A => if ktyIsPerm A then some A else none
+    | .tuple Us@(_ :: _) => permTuple Us
+    | _ => none
+
 /-- `core.entry.held`: a `needs` entry over the runtime type `T`, of type
 `held m` with `m` the model type of `T`, once `T` is replaced: a
 permission where `T` is a permission type, a logical value of the model
 type where `T` is known, and still opaque otherwise. -/
 def heldEntry (T : Ty) (n : NeedsParam KTy) : NeedsParam KTy × Option Ty :=
   match T, n.ty with
-  | .logical A, _ => if A matches .perm .. | .root _ then ({ n with ty := A, perm := true }, none)
+  | .tuple Ts@(_ :: _), _ =>
+    match permTuple Ts with
+    | some A => ({ n with ty := A, perm := true }, none)
+    | none => if tyKnown T then
+        match n.ty with
+        | .held m => ({ n with ty := .ty m, perm := false }, none)
+        | _ => (n, some T)
+      else ({ n with perm := true }, some T)
+  | .logical A, _ => if ktyIsPerm A && !(A matches .held _) then ({ n with ty := A, perm := true }, none)
     else ({ n with ty := A, perm := false }, none)
   | T, .held m => if tyKnown T then ({ n with ty := .ty m, perm := false }, none)
     else ({ n with perm := true }, some T)
@@ -2511,6 +2578,12 @@ permission where `T` is a permission type, a logical value of the model
 type where `T` is known, and still opaque otherwise. -/
 def heldGive (T : Ty) (g : String × KTy) : (String × KTy) × Option Ty :=
   match T, g.2 with
+  | .tuple Ts@(_ :: _), _ =>
+    match permTuple Ts with
+    | some A => ((g.1, A), none)
+    | none => match g.2 with
+      | .held m => if tyKnown T then ((g.1, .ty m), none) else (g, some T)
+      | _ => (g, some T)
   | .logical A, _ => ((g.1, A), none)
   | T, .held m => if tyKnown T then ((g.1, .ty m), none) else (g, some T)
   | T, _ => (g, some T)
@@ -3397,7 +3470,7 @@ def Program.check (P : Program) : Chk Unit := do
     if sig.results > sig.gives.length then
       throw { decl := name, rule := "core.check.call",
               detail := "a function gives more logical results than it gives" }
-    if (sig.gives.take sig.results).any (fun e => match e.2 with | .perm .. => true | _ => false) then
+    if (sig.gives.take sig.results).any (fun e => ktyIsPerm e.2) then
       throw { decl := name, rule := "core.check.call",
               detail := "a logical result is a permission" }
     if sig.results != 0 then

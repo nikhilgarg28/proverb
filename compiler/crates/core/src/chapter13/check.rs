@@ -6373,7 +6373,7 @@ fn check_program_bodies(
             "a function gives more logical results than it gives"
         } else if sig.gives[..sig.results]
             .iter()
-            .any(|(_, a)| matches!(a, LogicalTy::Perm { .. }))
+            .any(|(_, a)| super::kernel::is_perm(a))
         {
             "a logical result is a permission"
         } else if sig.results != 0 && matches!(sig.ret, FnResult::Places { .. }) {

@@ -181,6 +181,12 @@ pub enum LogicalTy {
     Held {
         model: Tm,
     },
+    /// A tuple of permission types, itself a permission type
+    /// (`perm.tuple`): a scope's `Deed` at a tuple of scopes
+    /// (`gen.scope.tuple`).
+    Tuple {
+        parts: Vec<LogicalTy>,
+    },
     None,
     /// A defined variable's type and value, `v : A := t` (`core.ctx`).
     /// Shared: the checker's state holds one for each primitive result

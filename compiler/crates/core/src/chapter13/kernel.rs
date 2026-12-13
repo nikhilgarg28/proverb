@@ -573,6 +573,9 @@ impl LogicalTy {
             LogicalTy::Held { model } => LogicalTy::Held {
                 model: model.subst(st, s),
             },
+            LogicalTy::Tuple { parts } => LogicalTy::Tuple {
+                parts: parts.iter().map(|a| a.subst(st, s)).collect(),
+            },
             LogicalTy::None => LogicalTy::None,
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(r#type.subst(st, s)),
@@ -588,6 +591,7 @@ impl LogicalTy {
             LogicalTy::Perm { indices, .. } => indices.iter().any(|t| t.any_var(st, p)),
             LogicalTy::Root { .. } => false,
             LogicalTy::Held { model } => model.any_var(st, p),
+            LogicalTy::Tuple { parts } => parts.iter().any(|a| a.any_var(st, p)),
             LogicalTy::None => false,
             LogicalTy::Defined { r#type, value } => r#type.any_var(st, p) || value.any_var(st, p),
         }
@@ -611,6 +615,9 @@ impl LogicalTy {
             LogicalTy::Held { model } => LogicalTy::Held {
                 model: model.fill(st, fs),
             },
+            LogicalTy::Tuple { parts } => LogicalTy::Tuple {
+                parts: parts.iter().map(|a| a.fill(st, fs)).collect(),
+            },
             t => t.clone(),
         }
     }
@@ -622,6 +629,7 @@ impl LogicalTy {
             LogicalTy::Snap { s } => TmId(s.0).holes(st),
             LogicalTy::Perm { indices, .. } => indices.iter().flat_map(|t| t.holes(st)).collect(),
             LogicalTy::Held { model } => model.holes(st),
+            LogicalTy::Tuple { parts } => parts.iter().flat_map(|a| a.holes(st)).collect(),
             LogicalTy::Defined { r#type, value } => {
                 let mut out = r#type.holes(st);
                 out.extend(value.holes(st));
@@ -2533,7 +2541,7 @@ impl<'p> Kernel<'p> {
                 ty: LogicalTy::Ty { r#type },
             } => scalar(st, *r#type),
             Ty::Logical {
-                ty: LogicalTy::Perm { .. },
+                ty: LogicalTy::Perm { .. } | LogicalTy::Tuple { .. },
             } => {
                 let u = unit_ty(st);
                 scalar(st, u)
@@ -2668,7 +2676,7 @@ impl<'p> Kernel<'p> {
             } => Some(*r#type),
             // a permission carries no value: its model is `()`
             Ty::Logical {
-                ty: LogicalTy::Perm { .. } | LogicalTy::Root { .. },
+                ty: LogicalTy::Perm { .. } | LogicalTy::Root { .. } | LogicalTy::Tuple { .. },
             } => Some(unit_ty(st)),
             Ty::Param { name } => Some(mk::var(st, &model_name(name))),
             Ty::Named { name, args, .. } if fuel > 0 => {
@@ -3054,6 +3062,22 @@ impl<'p> Kernel<'p> {
         a: &LogicalTy,
         b: &LogicalTy,
     ) -> Result<(), String> {
+        // `perm.tuple`: part by part
+        match (a, b) {
+            (LogicalTy::Tuple { parts: xs }, LogicalTy::Tuple { parts: ys }) => {
+                if xs.len() != ys.len() {
+                    return Err("tuples of permission types of different lengths".into());
+                }
+                for (x, y) in xs.iter().zip(ys) {
+                    self.convertible(st, l, x, y)?;
+                }
+                return Ok(());
+            }
+            (LogicalTy::Tuple { .. }, _) | (_, LogicalTy::Tuple { .. }) => {
+                return Err("a tuple of permission types and another type".into());
+            }
+            _ => {}
+        }
         if let (LogicalTy::Root { r }, LogicalTy::Root { r: s }) = (a, b) {
             if r != s {
                 return Err("different root permission types".into());
@@ -3244,10 +3268,7 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn is_perm(&self, a: &LogicalTy) -> bool {
-        matches!(
-            a,
-            LogicalTy::Perm { .. } | LogicalTy::Root { .. } | LogicalTy::Held { .. }
-        )
+        is_perm(a)
     }
 
     /// The root permission type `Abort`, which `abort` borrows
@@ -3271,6 +3292,7 @@ impl<'p> Kernel<'p> {
             },
             // an opaque entry may be a linear permission (`core.entry.held`)
             LogicalTy::Held { .. } => true,
+            LogicalTy::Tuple { parts } => parts.iter().any(|a| self.is_linear(a)),
             _ => false,
         }
     }
@@ -3299,6 +3321,19 @@ impl<'p> Kernel<'p> {
                 }
             }
             LogicalTy::Held { model } => LogicalTy::Ty { r#type: *model },
+            // the unit only when each part's is: the parts' snapshots are
+            // not read through a tuple
+            LogicalTy::Tuple { parts } => {
+                let u = unit_ty(st);
+                let unit = LogicalTy::Snap {
+                    s: mk::scalar(st, u),
+                };
+                if parts.iter().all(|a| self.perm_snap(st, a) == unit) {
+                    unit
+                } else {
+                    LogicalTy::None
+                }
+            }
             _ => LogicalTy::None,
         }
     }
@@ -4719,6 +4754,9 @@ impl Lo<'_> {
             LogicalTy::Held { .. } => {
                 Err("an opaque entry's type is not a type of the kernel".into())
             }
+            LogicalTy::Tuple { .. } => {
+                Err("a tuple of permission types is not a type of the kernel".into())
+            }
             LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
             LogicalTy::Defined { r#type, .. } => self.ty(bound, r#type),
         }
@@ -4971,10 +5009,43 @@ fn ty_known(t: &Ty) -> bool {
     }
 }
 
+/// A permission type (`perm.tuple`: a tuple of them is one).
+pub(crate) fn is_perm(a: &LogicalTy) -> bool {
+    match a {
+        LogicalTy::Perm { .. } | LogicalTy::Root { .. } | LogicalTy::Held { .. } => true,
+        LogicalTy::Tuple { parts } => parts.iter().all(is_perm),
+        _ => false,
+    }
+}
+
+/// The permission tuple a tuple of permission types is (`perm.tuple`), as
+/// a tuple scope's `Deed` is (`gen.scope.tuple`): each part a permission
+/// type, or itself such a tuple.
+fn perm_tuple(t: &Ty) -> Option<LogicalTy> {
+    let Ty::Tuple { elems } = t else {
+        return None;
+    };
+    if elems.is_empty() {
+        return None;
+    }
+    let parts = elems
+        .iter()
+        .map(|e| match e {
+            Ty::Logical { ty } if is_perm(ty) => Some(ty.clone()),
+            Ty::Tuple { .. } => perm_tuple(e),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(LogicalTy::Tuple { parts })
+}
+
 /// `core.entry.held` for a `gives` entry over the runtime type `t`: a
 /// permission where `t` is a permission type, a logical value of the model
 /// type where `t` is known, and still opaque, with its type, otherwise.
 fn held_give(t: Ty, g: (String, LogicalTy)) -> ((String, LogicalTy), Option<Ty>) {
+    if let Some(ty) = perm_tuple(&t) {
+        return ((g.0, ty), None);
+    }
     match (t, &g.1) {
         (Ty::Logical { ty }, _) => ((g.0, ty), None),
         (t, LogicalTy::Held { model }) if ty_known(&t) => {
@@ -4990,9 +5061,19 @@ fn held_give(t: Ty, g: (String, LogicalTy)) -> ((String, LogicalTy), Option<Ty>)
 /// permission where `t` is a permission type, a logical value of the model
 /// type where `t` is known, and still opaque, with its type, otherwise.
 fn held_entry(t: Ty, n: super::NeedsParam) -> (super::NeedsParam, Option<Ty>) {
+    if let Some(ty) = perm_tuple(&t) {
+        return (
+            super::NeedsParam {
+                ty,
+                perm: true,
+                ..n
+            },
+            None,
+        );
+    }
     match (t, &n.ty) {
         (Ty::Logical { ty }, _) => {
-            let perm = matches!(ty, LogicalTy::Perm { .. } | LogicalTy::Root { .. });
+            let perm = is_perm(&ty) && !matches!(ty, LogicalTy::Held { .. });
             (super::NeedsParam { ty, perm, ..n }, None)
         }
         (t, LogicalTy::Held { model }) if ty_known(&t) => {

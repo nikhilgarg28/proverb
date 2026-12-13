@@ -168,7 +168,6 @@ ops-using/deed-hidden-in-struct.reject.prvb: 3 left out
 ops-using/deed-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out
 ops-using/using-early-return.accept.prvb: 1 left out
-ops-using/using-enter-called.reject.prvb: 1 left out
 ops-using/using-in-loop.accept.prvb: 1 left out
 ops-using/using-key-escapes.reject.prvb: 1 left out
 ops-using/using-place-held.reject.prvb: 1 left out

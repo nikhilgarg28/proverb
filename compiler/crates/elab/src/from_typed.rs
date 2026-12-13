@@ -1407,7 +1407,49 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             };
             let interface = match iface {
                 Some(i) => i.family(),
-                None => trivial_interface(1 + tr.type_params.len() + tr.assocs.len()),
+                None => {
+                    // `Self`'s and the parameters' models are types; an
+                    // associated type with its own logical parameters is a
+                    // family over them (`gen.assoc`), an index of the type
+                    // `Self::N` read as `N`'s binder
+                    let first = 1 + tr.type_params.len();
+                    let mut domains = vec![c::TmTree::Sort { u: 1 }; first];
+                    for (j, a) in tr.assocs.iter().enumerate() {
+                        let q = first + j;
+                        let indices = tr
+                            .assoc_decls
+                            .iter()
+                            .find(|x| x.name == *a)
+                            .map(|x| x.indices.clone())
+                            .unwrap_or_default();
+                        let mut over = Vec::with_capacity(indices.len());
+                        for (m, (_, ty)) in indices.iter().enumerate() {
+                            let own = match tys.d.ty(*ty) {
+                                t::Ty::Assoc { name, args, .. }
+                                    if matches!(
+                                        args.first().map(|a| tys.d.ty(*a)),
+                                        Some(t::Ty::Param(x)) if x == "Self"
+                                    ) =>
+                                {
+                                    tr.assocs.iter().position(|b| b == name)
+                                }
+                                _ => None,
+                            };
+                            over.push(match own {
+                                Some(p) if p + first < q => c::TmTree::Bound {
+                                    i: (q - 1 - (p + first) + m) as u32,
+                                },
+                                _ => tys.logical_type(d.node, *ty)?,
+                            });
+                        }
+                        domains.push(
+                            over.into_iter()
+                                .rev()
+                                .fold(c::TmTree::Sort { u: 1 }, |body, dom| c::tree::pi(dom, body)),
+                        );
+                    }
+                    trivial_interface(domains)
+                }
             };
             let interface = c::tree::id(st, &interface);
             let trait_decl = c::TraitDecl {
@@ -1715,11 +1757,14 @@ fn build_interface(
 /// receiver, the trait's arguments and its associated types (`arity` in
 /// all), every interface is `PUnit`, and every implementation's witness is
 /// its one value (`TraitDecl.dictTy`).
-fn trivial_interface(arity: usize) -> c::TmTree {
-    (0..arity).fold(c::tree::c("PUnit", &[1]), |body, _| c::TmTree::Lam {
-        domain: Box::new(c::TmTree::Sort { u: 1 }),
-        body: Box::new(body),
-    })
+fn trivial_interface(domains: Vec<c::TmTree>) -> c::TmTree {
+    domains
+        .into_iter()
+        .rev()
+        .fold(c::tree::c("PUnit", &[1]), |body, domain| c::TmTree::Lam {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        })
 }
 
 /// Where the statements of one elaborated function come from: its file,
@@ -2912,8 +2957,19 @@ impl Types<'_> {
                 args,
                 indices,
             } => {
+                // a declared permission type in type position, as an
+                // associated type's value (`type Deed<k> = Alive(k)`): the
+                // permission (`core.entry.held`)
                 if self.env.perms.contains(self.d.path_of(*path)) {
-                    return unsupported(node, "a permission type");
+                    if !args.is_empty() {
+                        return unsupported(node, "a permission with type arguments");
+                    }
+                    return Ok(c::Ty::Logical {
+                        ty: c::LogicalTy::Perm {
+                            name: self.path(*path),
+                            indices: self.index_ids(st, node, indices)?,
+                        },
+                    });
                 }
                 // a root permission is the root Core declares (`perm.root`)
                 if let Some(r) = self.root_of(id) {
@@ -3388,7 +3444,13 @@ impl Types<'_> {
                 })
                 .collect();
             s.holes = Some(mem::take(&mut sig_holes));
-            let ty = self.entry_type(node, g.ty, &mut s)?.0.core(st);
+            let (ty, _) = self.entry_type(node, g.ty, &mut s)?;
+            // a `gives` entry over a type not yet known is held as a
+            // `needs` entry is (`core.entry.held`)
+            if matches!(ty, logic::Entry::Held(_)) {
+                held.push((names[g.local.0 as usize].clone(), self.ty(st, node, g.ty)?));
+            }
+            let ty = ty.core(st);
             sig_holes = s.holes.take().unwrap_or_default();
             gives.push((names[g.local.0 as usize].clone(), ty));
         }

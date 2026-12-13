@@ -85,6 +85,7 @@ impl LogicalTy {
             LogicalTy::Perm { indices, .. } => terms(indices, m),
             LogicalTy::Root { .. } | LogicalTy::None => {}
             LogicalTy::Held { model } => *model = m.tm(*model),
+            LogicalTy::Tuple { parts } => parts.iter_mut().for_each(|a| a.ids(m)),
             LogicalTy::Defined { r#type, value } => {
                 let mut a = (**r#type).clone();
                 a.ids(m);
@@ -172,6 +173,7 @@ impl FnSig {
             FnResult::Places { components } => components.iter_mut().for_each(|(_, t)| t.ids(m)),
         }
         logical(&mut self.gives, m);
+        named(&mut self.held, m, Ty::ids);
     }
 }
 

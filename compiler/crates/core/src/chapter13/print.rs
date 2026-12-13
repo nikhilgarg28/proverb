@@ -211,6 +211,9 @@ pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
         }
         .into(),
         LogicalTy::Held { model } => format!("held {}", term(st, model)),
+        LogicalTy::Tuple { parts } => {
+            format!("({})", commas(parts.iter().map(|a| logical_ty(st, a))))
+        }
         LogicalTy::None => "none".into(),
         LogicalTy::Defined { r#type, value } => {
             format!("{} := {}", logical_ty(st, r#type), term(st, value))

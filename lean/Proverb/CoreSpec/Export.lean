@@ -193,7 +193,37 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, PermRecord, StaticDecl
+/- A logical type is written as serde writes `LogicalTy`: a tuple's parts
+as an array. -/
+partial def KTy.toJson : KTy → Json
+  | .ty A => tagged "ty" [("type", Lean.toJson A)]
+  | .snap sh => tagged "snap" [("s", Lean.toJson sh)]
+  | .perm n is => tagged "perm" [("name", n), ("indices", Lean.toJson is)]
+  | .root r => tagged "root" [("r", Lean.toJson r)]
+  | .held m => tagged "held" [("model", Lean.toJson m)]
+  | .tuple As => tagged "tuple" [("parts", Json.arr (As.toList.map KTy.toJson).toArray)]
+  | .none => "none"
+  | .defined A v => tagged "defined" [("type", A.toJson), ("value", Lean.toJson v)]
+
+partial def KTy.fromJson (j : Json) : Except String KTy := do
+  if j == "none" then return .none
+  let .obj kvs := j | throw "a logical type is an object"
+  let [(ctor, v)] := kvs.toList | throw "a logical type has one constructor"
+  match ctor with
+  | "ty" => return .ty (← v.getObjValAs? KTm "type")
+  | "snap" => return .snap (← v.getObjValAs? Shape "s")
+  | "perm" => return .perm (← v.getObjValAs? String "name") (← v.getObjValAs? KTms "indices")
+  | "root" => return .root (← v.getObjValAs? RootPerm "r")
+  | "held" => return .held (← v.getObjValAs? KTm "model")
+  | "tuple" =>
+    let parts ← (← v.getObjValAs? (Array Json) "parts").toList.mapM KTy.fromJson
+    return .tuple (.ofList parts)
+  | "defined" => return .defined (← KTy.fromJson (← v.getObjVal? "type")) (← v.getObjValAs? KTm "value")
+  | other => throw s!"no logical type constructor {other}"
+
+instance : ToJson KTy := ⟨KTy.toJson⟩
+instance : FromJson KTy := ⟨KTy.fromJson⟩
+deriving instance ToJson, FromJson for OwnModel, StructDecl, TraitDecl, Impl, PermRecord, StaticDecl
 
 /-- An enum; `union` is written only when it holds, so a plain enum's JSON
 is the same as before unions. -/
