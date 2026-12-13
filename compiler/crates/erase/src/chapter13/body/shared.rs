@@ -1737,11 +1737,11 @@ impl Fx<'_, '_> {
 /// shared body: the witnesses of its type arguments, the member tables of
 /// its bounds and the addresses of its arguments of generic type.
 pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+    // a declared function, or the built-in tuple scope's
     let sig = cx
-        .fns
-        .get(inst.name.as_str())
-        .copied()
+        .sig(inst.name.as_str())
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
+    let sig = &*sig;
     let s = bind(&sig.type_params, &inst.types)?;
     let closed = close_sig(cx, sig, &s);
     let mut fx = Fx::new(cx, s.clone());

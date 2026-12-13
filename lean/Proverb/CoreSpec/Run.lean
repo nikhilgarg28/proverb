@@ -522,6 +522,13 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
       exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
     | _ => stuck "an accessor that yields no place"
   | .enter v f x _ _ s => do
+    -- `enter` binds `v` at the result of `Scope::enter`, then sets it
+    let some (g, types) ← resolve P fr f | stuck "an enter of an erased function"
+    let some sig := P.fnSig g | stuck "an enter of a function the program does not declare"
+    let .owned R := sig.ret | stuck "an enter that yields places"
+    let T := normTy P (R.subst ((sig.typeParams.map (·.name)).zip types) id id)
+    let l ← alloc (List.replicate (← sizeM P T) .empty)
+    let fr := { fr with names := (v, .at l T none) :: fr.names }
     let b ← place P fr (.loc v)
     let cs ← value P fr (.call f [.shr (.loc x)] [] [] [])
     if !cs.isEmpty then write P b cs

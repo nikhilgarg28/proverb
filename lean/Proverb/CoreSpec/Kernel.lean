@@ -2670,10 +2670,11 @@ def Program.tupleScopeFn (P : Program) (g : String) : Option (FnSig KTm KTy × S
   let arg (j : Nat) : Arg KTm KTy := .shr (.field (.loc self) (toString j))
   let order := if m == "enter" then List.range n else (List.range n).reverse
   let out (j : Nat) : String := s!"part{j}"
-  let R : Ty := match sig.ret with | .owned R => R | _ => .tuple []
-  let partTy (j : Nat) : Ty := match R with
-    | .tuple Rs => Rs.getD j (.tuple [])
-    | _ => .tuple []
+  -- the component of `Inside` at each part, its index left out: only
+  -- erasure and the run read the body, and they ignore every index
+  let partTy (j : Nat) : Ty := .assoc I "Inside" [.param s!"A{j}"] []
+  let R : Ty := if m == "enter" then .tuple ((List.range n).map partTy) else .tuple []
+  let sig := { sig with ret := .owned R }
   let done : Stmt KTm KTy :=
     if m == "enter" then
       .var "result" R (.assign (.loc "result") (.tuple (List.range n |>.map fun j => .move (.loc (out j))))

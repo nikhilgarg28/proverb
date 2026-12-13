@@ -1351,6 +1351,13 @@ impl Fx<'_, '_> {
                     rest
                 }
                 c::Stmt::Enter { v, f, x, rest, .. } => {
+                    // `enter` binds `v` at the result of `Scope::enter`,
+                    // then sets it
+                    let Some(ty) = enter_result(self.cx.p, f) else {
+                        return Err(unsupported("an enter of an undeclared function"));
+                    };
+                    let t = self.close(&ty);
+                    self.bind_local(v, t)?;
                     let arg = CArg::Shr {
                         p: c::Place::Loc { x: x.clone() },
                     };
@@ -2092,4 +2099,35 @@ pub(crate) fn constant(c: &Const) -> Result<Operand> {
         // Checked Core holds text only as a static's initializer.
         Const::Str { .. } => return Err(unsupported("a string constant as an operand")),
     })
+}
+
+/// The type of the value `enter v := f(&x)` binds, as the declaration `f`
+/// names states it, before any implementation is chosen: the function's
+/// result, or the trait member's at the written receiver and arguments
+/// (`Erase.enterResult`). A shared generic body chooses the implementation
+/// only at run time.
+fn enter_result(p: &c::Program, f: &c::Target) -> Option<Ty> {
+    let (sig, mut types) = match &f.callee {
+        Callee::Fn { g } => {
+            let sig = c::kernel::lookup(&p.fns, g)
+                .cloned()
+                .or_else(|| super::tuple_scope_fn(p, g).map(|(s, _)| s))?;
+            (sig, vec![])
+        }
+        Callee::Member {
+            r#trait, args, m, ..
+        } => {
+            let t = p.traits.iter().find(|t| &t.name == r#trait)?;
+            let sig = c::kernel::lookup(&t.members, m)?.clone();
+            let (recv, rest) = args.split_first()?;
+            let mut types = vec![("Self".to_string(), recv.clone())];
+            types.extend(t.params.iter().cloned().zip(rest.iter().cloned()));
+            (sig, types)
+        }
+    };
+    types.extend(sig.type_params.iter().map(|q| q.name.clone()).zip(f.types.iter().cloned()));
+    let c::FnResult::Owned { ty } = &sig.ret else {
+        return None;
+    };
+    Some(ty.subst_types(&types))
 }

@@ -575,6 +575,7 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.PrimRunLitmus.programs base
         ++ CoreSpec.Kernel.GenericRunLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base
+        ++ CoreSpec.Kernel.ScopeLitmus.programs base
       for (name, P) in programs do
         let f ← match CoreSpec.Kernel.fixture prelude name P with
           | .ok f => pure f

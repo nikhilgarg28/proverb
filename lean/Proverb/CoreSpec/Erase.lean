@@ -1607,6 +1607,23 @@ def target (f : Target KTm KTy) :
   let (params, ret) := closeSig P sig s (← getThe Fx).scope
   pure (some (g, types, params, ret, sig.intrinsic))
 
+/-- The type of the value `enter v := f(&x)` binds, as the declaration `f`
+names states it, before any implementation is chosen: the function's
+result, or the trait member's at the written receiver and arguments. A
+shared generic body chooses the implementation only at run time. -/
+def enterResult (f : Target KTm KTy) : Option Kernel.Ty := do
+  let (sig, σ) ← match f.callee with
+    | .fn g => do
+      let sig ← P.fnSig g
+      pure (sig, (sig.typeParams.map (·.name)).zip f.types)
+    | .member I args m _ => do
+      let t ← P.traits.find? (·.name == I)
+      let sig ← t.members.lookup m
+      let recv :: rest := args | none
+      pure (sig, ("Self", recv) :: t.params.zip rest ++ (sig.typeParams.map (·.name)).zip f.types)
+  let .owned R := sig.ret | none
+  pure (R.subst σ id id)
+
 /-- The instance a call target names, its parameters and result; none for
 an erased function. -/
 def resolve (f : Target KTm KTy) :
@@ -2476,6 +2493,9 @@ partial def step : Stmt KTm KTy → LM Unit
   | .hold x _ p _ rest => do hold P x p; next rest
   | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest
   | .enter v f x _ _ rest => do
+    -- `enter` binds `v` at the result of `Scope::enter`, then sets it
+    let some R := enterResult P f | throwE (unsupported "an enter of an undeclared function")
+    let _ ← liftM (bindLocal P v (← liftM (closeTy P R)))
     assign P (.loc v) (.call f [.shr (.loc x)] [] [] [])
     next rest
   | .case o _ arms => do
