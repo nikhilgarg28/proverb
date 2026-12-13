@@ -212,6 +212,9 @@ pub enum Kind {
     Error,
     /// A local immutable logical binder used by an erased permission step call.
     LocalIndex(u32, ItemId),
+    /// The logical result at this position that the call at this node
+    /// binds (`fn.result.logical`), of the opaque type with this item.
+    CallResult(u32, u32, ItemId),
     /// The logical natural numbers (`types.logical`).
     Nat,
     /// The logical integers; written `Int`.
@@ -415,6 +418,7 @@ impl Interner {
                 Kind::Adt(id, _)
                 | Kind::ScopedIndex(_, id)
                 | Kind::LocalIndex(_, id)
+                | Kind::CallResult(_, _, id)
                 | Kind::Trait(id, _) => {
                     *id = f(*id, None)?;
                 }

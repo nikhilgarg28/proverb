@@ -575,6 +575,13 @@ pub enum ExprKind {
     // Values and places.
     Lit(Lit),
     Local(LocalId),
+    /// The logical result at position `index` that the call at node
+    /// `call` binds (`fn.result.logical`): an index of the call's result
+    /// type, or of a value of it.
+    CallResult {
+        call: NodeId,
+        index: u32,
+    },
     Static(PathId),
     /// A function item as a value, with its arguments.
     FnItem(Callee),

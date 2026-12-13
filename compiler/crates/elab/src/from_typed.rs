@@ -105,6 +105,10 @@ pub struct Env {
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: LayeredMap<String, usize>,
+    /// How many of those are logical results, by path; they come first
+    /// (`fn.result.logical`).
+    #[serde(default)]
+    pub logical_results: LayeredMap<String, usize>,
     /// The functions that are the language item "abort", by path.
     pub abort_fns: LayeredSet<String>,
     /// The accessors, by path: a call of one is a hold
@@ -201,6 +205,7 @@ impl Env {
         self.logic_fns.freeze();
         self.logic_types.freeze();
         self.gives.freeze();
+        self.logical_results.freeze();
         self.abort_fns.freeze();
         self.accessors.freeze();
         self.tuple_accessors.freeze();
@@ -396,6 +401,7 @@ impl Env {
             logic_fns: LayeredMap::new(),
             logic_types: LayeredMap::new(),
             gives: LayeredMap::new(),
+            logical_results: LayeredMap::new(),
             abort_fns: LayeredSet::new(),
             accessors: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
@@ -474,8 +480,14 @@ impl Env {
                 env.logic_generics.insert(path.clone(), generics);
             }
             match &d.kind {
-                t::DeclKind::Fn(f) if !f.gives.is_empty() => {
-                    env.gives.insert(path, f.gives.len());
+                // the logical results come first (`core.check.call`)
+                t::DeclKind::Fn(f) if !f.gives.is_empty() || !f.logical_results.is_empty() => {
+                    if !f.logical_results.is_empty() {
+                        env.logical_results
+                            .insert(path.clone(), f.logical_results.len());
+                    }
+                    env.gives
+                        .insert(path, f.logical_results.len() + f.gives.len());
                 }
                 t::DeclKind::LogicFn(f) => {
                     if f.attrs.lang.as_deref() == Some(POW) {
@@ -1120,14 +1132,6 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     };
     if !wheres.is_empty() {
         return unsupported(d.node, "a `where` bound on a type that is not a parameter");
-    }
-    if let t::DeclKind::Fn(f) = &d.kind
-        && !f.logical_results.is_empty()
-        && (!f.attrs.trusted || f.body.is_some())
-    {
-        // only a trusted function, which has no body, has logical results
-        // (`core.check.call`)
-        return unsupported(d.node, "logical results on a function with a body");
     }
     match &d.kind {
         // a trusted std rule bound to the prelude's by language item: its
@@ -2567,6 +2571,12 @@ fn intrinsic_sig(
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,
 /// read from the locals before it alone.
+/// The Core name of the logical result at `index` that the call at `call`
+/// binds (`fn.result.logical`): a name no source name is.
+pub(crate) fn call_result_name(call: t::NodeId, index: u32) -> String {
+    format!("$result{}.{index}", call.0)
+}
+
 fn local_name(f: &t::FnDecl, i: usize) -> String {
     let name = &f.locals[i].name;
     match f.locals[..i].iter().filter(|l| l.name == *name).count() {
@@ -2717,6 +2727,11 @@ impl Types<'_> {
     /// An index term of a type: a logical parameter of the declaration
     /// (`types.logical.opaque`), by its Core name.
     fn index_tm(&self, node: t::NodeId, id: t::TermId) -> R<c::TmTree> {
+        if let t::ExprKind::CallResult { call, index } = self.d.term(id).kind {
+            return Ok(c::TmTree::Var {
+                x: call_result_name(call, index),
+            });
+        }
         let t::ExprKind::Local(l) = self.d.term(id).kind else {
             return unsupported(node, "an index term that is not a parameter");
         };
@@ -3057,11 +3072,14 @@ impl Types<'_> {
         if !f.needs.is_empty() || !f.gives.is_empty() {
             return unsupported(node, "a permission step with its own `needs` or `gives`");
         }
-        let parts: Vec<t::LocalId> = match f.result {
+        // the logical results first, which the result's type may name
+        // (`fn.result.logical`)
+        let mut parts: Vec<t::LocalId> = f.logical_results.clone();
+        parts.extend(match f.result {
             Some(l) => vec![l],
             None if f.result_parts.is_empty() => vec![],
             None => f.result_parts.clone(),
-        };
+        });
         let mut gives = vec![];
         let mut in_scope = logical.clone();
         for l in &parts {
@@ -4032,6 +4050,17 @@ struct Body<'a> {
     /// The number of propositions the function gives: each return proves
     /// them, by holes the checker fills.
     gives: usize,
+    /// The function's logical results (`fn.result.logical`): a returned
+    /// value is a tuple of them and then the result, and each return
+    /// gives them first (`core.check.return`).
+    results: usize,
+    /// The type of the function's result, without its logical results.
+    ret_ty: t::TyId,
+    /// The function's logical results, and how many results follow them.
+    logical_results: Vec<t::LocalId>,
+    runtime_results: usize,
+    /// The logical results of the return being elaborated, as terms.
+    returning: Vec<c::LArg>,
     /// The entries written for the function's `gives` at the return being
     /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
     /// in place of its hole.
@@ -4307,7 +4336,16 @@ impl<'a> Body<'a> {
             alias_temps: BTreeSet::new(),
             elements: vec![],
             gives: f.gives.len(),
-            result_gives,
+            results: f.logical_results.len(),
+            ret_ty: f.ret,
+            logical_results: f.logical_results.clone(),
+            runtime_results: f.result_parts.len().max(1),
+            returning: Vec::new(),
+            result_gives: if f.logical_results.is_empty() {
+                result_gives
+            } else {
+                None
+            },
             result_temp: None,
             giving: None,
             accessor: f.ret_mode != t::Mode::Val,
@@ -4411,6 +4449,10 @@ impl<'a> Body<'a> {
                 None => return unsupported(b.node, "an accessor whose body yields no place"),
             }
         }
+        let tail = match tail {
+            Some(e) => Some(std::borrow::Cow::<t::Expr>::Owned(self.split_results(&e)?)),
+            None => None,
+        };
         if self.seg.tail.is_none() {
             let o = match &tail {
                 // A body ending in what does not return, a call of a `!`
@@ -4481,6 +4523,12 @@ impl<'a> Body<'a> {
             Some(gives) => gives,
             None => self.give_holes(),
         };
+        let mut gives = gives;
+        if self.results != 0 {
+            let mut results = mem::take(&mut self.returning);
+            results.append(&mut gives);
+            gives = results;
+        }
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
     }
@@ -4541,10 +4589,7 @@ impl<'a> Body<'a> {
             });
         }
         largs.extend(self.entries(e.node, needs)?);
-        let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
-        let binds = (0..gives.unwrap_or(0))
-            .map(|_| self.fresh("given"))
-            .collect();
+        let binds = self.call_binds(e.node, callee);
         let args = self.args(args)?;
         let x = self.fresh(&HELD[1..]);
         if self
@@ -4632,6 +4677,31 @@ impl<'a> Body<'a> {
         Ok(c::Operand::Copy {
             p: c::Place::Loc { x },
         })
+    }
+
+    /// A name for each entry the callee at `call` gives: its logical
+    /// results first, named for the call so that the types of what follows
+    /// can name them (`fn.result.logical`), then a fresh one for each fact,
+    /// which joins `L` for what follows the call (`core.check.call`).
+    fn call_binds(&mut self, call: t::NodeId, callee: &t::Callee) -> Vec<String> {
+        let path = self.tys.path(callee.item);
+        let gives = self.tys.env.gives.get(&path).copied().unwrap_or(0);
+        let results = self
+            .tys
+            .env
+            .logical_results
+            .get(&path)
+            .copied()
+            .unwrap_or(0);
+        (0..gives)
+            .map(|i| {
+                if i < results {
+                    call_result_name(call, i as u32)
+                } else {
+                    self.fresh("given")
+                }
+            })
+            .collect()
     }
 
     fn fresh(&mut self, what: &str) -> String {
@@ -6033,6 +6103,11 @@ impl<'a> Body<'a> {
             }
             K::Return(Some(v)) if self.accessor => self.expr_into(v, Dest::Yield),
             K::Return(v) => {
+                let split = match v {
+                    Some(v) => Some(self.split_results(v)?),
+                    None => None,
+                };
+                let v = split.as_ref();
                 let o = match v {
                     Some(v) => self.operand(v)?,
                     None => c::Operand::Const { c: c::Const::Unit },
@@ -7427,6 +7502,101 @@ impl<'a> Body<'a> {
 
     /// The proofs of a return: a hole for each proposition the function
     /// gives (`fn.contract.discharge`).
+    /// A value the body returns, `(k, x)` for `-> (k: Lifetime, x:
+    /// Ref<k, T>)`: its logical results, kept as terms for the return
+    /// (`core.check.return`), and the result, which it gives back.
+    fn split_results(&mut self, e: &t::Expr) -> R<t::Expr> {
+        if self.results == 0 {
+            return Ok(e.clone());
+        }
+        let items = match &e.kind {
+            t::ExprKind::Tuple(items) if items.len() == self.results + self.runtime_results => {
+                items
+            }
+            // the result alone: its type names each logical result, as a
+            // call it ends in gives them
+            _ => {
+                let mut found = vec![None; self.results];
+                self.results_in(self.ret_ty, e.ty, &mut found);
+                let mut results = Vec::new();
+                for t in found {
+                    let Some(t) = t else {
+                        return unsupported(
+                            e.node,
+                            "a logical result the returned value's type does not name",
+                        );
+                    };
+                    let term = self.tys.d.term(t).clone();
+                    let t = self.logic_term(&term)?;
+                    results.push(c::LArg::Term {
+                        t: c::tree::id(self.st, &t),
+                    });
+                }
+                self.returning = results;
+                return Ok(e.clone());
+            }
+        };
+        let mut results = Vec::new();
+        for item in &items[..self.results] {
+            // a local given back is its value, read in logic
+            let item = match &item.kind {
+                t::ExprKind::Use { place, .. } => place,
+                _ => item,
+            };
+            let t = self.logic_term(item)?;
+            results.push(c::LArg::Term {
+                t: c::tree::id(self.st, &t),
+            });
+        }
+        self.returning = results;
+        let rest = &items[self.results..];
+        Ok(match rest {
+            [one] => one.clone(),
+            _ => t::Expr {
+                node: e.node,
+                ty: self.ret_ty,
+                role: e.role,
+                kind: t::ExprKind::Tuple(rest.to_vec()),
+            },
+        })
+    }
+
+    /// The index terms of `actual` where the result's type `declared`
+    /// names a logical result: each logical result's term, by position.
+    fn results_in(&self, declared: t::TyId, actual: t::TyId, found: &mut [Option<t::TermId>]) {
+        match (self.tys.d.ty(declared), self.tys.d.ty(actual)) {
+            (
+                t::Ty::Adt {
+                    path: p,
+                    args: a,
+                    indices: i,
+                },
+                t::Ty::Adt {
+                    path: q,
+                    args: b,
+                    indices: j,
+                },
+            ) if p == q && a.len() == b.len() && i.len() == j.len() => {
+                for (x, y) in i.iter().zip(j) {
+                    if let t::ExprKind::Local(l) = self.tys.d.term(*x).kind
+                        && let Some(k) = self.logical_results.iter().position(|r| *r == l)
+                    {
+                        found[k].get_or_insert(*y);
+                    }
+                }
+                for (x, y) in a.clone().into_iter().zip(b.clone()) {
+                    self.results_in(x, y, found);
+                }
+            }
+            (t::Ty::Tuple(a), t::Ty::Tuple(b)) if a.len() == b.len() => {
+                for (x, y) in a.clone().into_iter().zip(b.clone()) {
+                    self.results_in(x, y, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn give_holes(&mut self) -> Vec<c::LArg> {
         (0..self.gives)
             .map(|_| {
@@ -7624,10 +7794,7 @@ impl<'a> Body<'a> {
                 largs.extend(self.entries(e.node, needs)?);
                 // A name for each fact the callee gives, which joins `L`
                 // for what follows the call.
-                let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
-                let binds = (0..gives.unwrap_or(0))
-                    .map(|_| self.fresh("given"))
-                    .collect();
+                let binds = self.call_binds(e.node, callee);
                 let args = self.args(args)?;
                 let apart = (0..apart_pairs(&args, &largs))
                     .map(|_| {

@@ -2336,6 +2336,9 @@ impl Types<'_> {
         let goal = s.goal.take();
         match &e.kind {
             K::Lit(l) => self.lit(e, l),
+            K::CallResult { call, index } => Ok(c::TmTree::Var {
+                x: super::call_result_name(*call, *index),
+            }),
             K::Local(x) => {
                 if let Some(v) = s.local_at(*x) {
                     return Ok(v);

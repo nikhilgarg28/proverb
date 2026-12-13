@@ -242,6 +242,18 @@ pub(crate) fn loop_parts(n: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>, Op
 /// passes the loop's entries at its exit as a function body's tail passes
 /// the function's (`ops.loop.gives`): a `#` list after an expression that
 /// is not a call. A call's own entries stay its: `(f(x) # (q)) # (p)`.
+/// The value a block ends in, if it ends in one.
+fn exit_value(block: Node<'_>) -> Option<Node<'_>> {
+    let last = block.children().filter(|c| !c.is_token()).last()?;
+    if last.kind() == K::ExprStmt {
+        if last.children().any(|c| c.kind() == K::Semi) {
+            return None;
+        }
+        return last.children().find(|c| !c.is_token());
+    }
+    Some(last)
+}
+
 pub(crate) fn exit_tail(block: Node<'_>) -> Option<Node<'_>> {
     let last = block.children().filter(|c| !c.is_token()).last()?;
     let e = if last.kind() == K::ExprStmt {
@@ -732,8 +744,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         span,
         reason: Reason::Returns,
     });
+    let ret = fcx.body_ret(exit_value(body));
     if logic {
-        fcx.logical(|s| s.body(body, f.ret, why));
+        fcx.logical(|s| s.body(body, ret, why));
         fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -742,7 +755,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     if let Some(t) = exit_tail(body) {
         fcx.return_tails.push(t.index());
     }
-    fcx.body(body, f.ret, why);
+    fcx.body(body, ret, why);
     fcx.unused_locals(decl);
     fcx.finish()
 }
@@ -1691,6 +1704,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .locals
                 .get(&decl)
                 .map_or_else(|| "a logical index".into(), |local| local.name.clone()),
+            Kind::CallResult(..) => "the call's logical result".into(),
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -2150,6 +2164,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // each named result has its part of the signature's result type
             // a logical result (`key: Lifetime` of a trusted std fn) is a
             // binder of the signature, not a part of its result type
+            // a logical result is a value of its opaque type in the logic
+            for g in self.f.logical_results.clone() {
+                let Some(item) = g.opaque_index else {
+                    continue;
+                };
+                let none = self.tys.mk_list(&[]);
+                let ty = self.mk(Kind::Adt(item, none));
+                let span = self.cx.reader.node(self.file, g.decl).span();
+                self.locals.insert(
+                    g.decl,
+                    Local {
+                        name: g.name.clone(),
+                        ty,
+                        mutable: false,
+                        mode: Mode::Val,
+                        span,
+                        deferred: false,
+                        origin: Origin::Result,
+                    },
+                );
+            }
             let logical = &self.f.logical_results;
             let names: Vec<Node<'r>> = named
                 .children()
@@ -3022,6 +3057,85 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// A function's body against its result.
+    /// The type a body gives back: the result, and before it each logical
+    /// result the signature names (`fn.result.logical`), as written
+    /// `-> (k: Lifetime, x: Ref<k, T>)`. A later result's type may name an
+    /// earlier logical result; which index the body gives is checked by
+    /// elaboration and the core (`core.check.return`), so it is open here.
+    ///
+    /// Where the value returned is a tuple whose logical results are
+    /// immutable locals, `(key, Tagged { .. })`, the result's type is at
+    /// those locals. A value that is not such a tuple is the result alone,
+    /// `begin_shared(&self.value)`: its type fixes the logical results.
+    fn body_ret(&mut self, value: Option<Node<'r>>) -> Ty {
+        let f = self.sig;
+        if f.logical_results.is_empty() {
+            return f.ret;
+        }
+        let unknown = self.common.unknown;
+        let mut own: Vec<Ty> = (0..f.generics.len() as u32)
+            .map(|i| self.mk(Kind::Param(i)))
+            .collect();
+        let items: Vec<Node<'r>> = value
+            .filter(|v| v.kind() == K::TupleExpr)
+            .map(|v| v.children().filter(|c| !c.is_token()).collect())
+            .unwrap_or_default();
+        for (j, g) in f.logical_results.iter().enumerate() {
+            let local = items
+                .get(j)
+                .filter(|item| item.kind() == K::PathExpr)
+                .and_then(|item| last_segment(*item))
+                .and_then(|name| match self.cx.reader.def(self.file, name.index()) {
+                    Some(Def::Local(local)) => Some(local.decl),
+                    _ => None,
+                })
+                .filter(|decl| {
+                    self.locals
+                        .get(decl)
+                        .is_some_and(|l| !l.mutable && !l.deferred)
+                });
+            own.push(match (local, g.opaque_index) {
+                (Some(decl), Some(item)) => self.mk(Kind::LocalIndex(decl, item)),
+                _ => unknown,
+            });
+        }
+        let ret = self.tys.subst(f.ret, &own);
+        let mut parts: Vec<Ty> = f
+            .logical_results
+            .iter()
+            .map(|g| match g.opaque_index {
+                Some(item) => {
+                    let none = self.tys.mk_list(&[]);
+                    self.mk(Kind::Adt(item, none))
+                }
+                None => unknown,
+            })
+            .collect();
+        // the runtime results, one type when there is one
+        let runtime = self
+            .cx
+            .reader
+            .node(f.file, f.node)
+            .child(K::Ret)
+            .and_then(|r| r.child(K::NamedRet))
+            .map_or(1, |named| {
+                named.children().filter(|c| c.kind() == K::Param).count() - f.logical_results.len()
+            });
+        // a value of the result's type alone leaves the logical results
+        // to what its type names, as a call it ends in gives them
+        if items.len() != f.logical_results.len() + runtime {
+            return ret;
+        }
+        match self.kind(ret) {
+            Kind::Tuple(l) if runtime != 1 && self.tys.list(l).len() == runtime => {
+                parts.extend(self.tys.list(l).to_vec())
+            }
+            _ => parts.push(ret),
+        }
+        let l = self.tys.mk_list(&parts);
+        self.mk(Kind::Tuple(l))
+    }
+
     fn body(&mut self, block: Node<'r>, ret: Ty, why: Option<Why<'r>>) {
         let exp = Exp { ty: ret, why };
         self.result = true;
@@ -5201,8 +5315,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::AbortExpr => self.never(),
             K::ReturnExpr => {
                 let f = self.sig;
+                let ret = self.body_ret(first_expr(n));
                 let exp = Exp {
-                    ty: f.ret,
+                    ty: ret,
                     why: f.ret_span.map(|span| Why {
                         file: self.file,
                         span,
@@ -5219,7 +5334,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     None => {
                         let unit = self.unit();
-                        if !self.unify(unit, f.ret) {
+                        if !self.unify(unit, ret) {
                             self.mismatch(n, &exp, unit);
                         }
                     }
@@ -7107,7 +7222,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `f(..) # (..)`: its contract arguments are checked against it
             self.calls.push((n.index(), fid, targs.clone()));
         }
+        let targs = self.call_results(n, f, targs);
         self.tys.subst(f.ret, &targs)
+    }
+
+    /// `targs`, and after them each logical result of `f`
+    /// (`fn.result.logical`) as the one the call at `n` binds: the
+    /// signature's result type names them past its own parameters.
+    fn call_results(&mut self, n: Node<'r>, f: &FnSig, mut targs: Vec<Ty>) -> Vec<Ty> {
+        debug_assert!(f.logical_results.is_empty() || targs.len() == f.generics.len());
+        for (j, g) in f.logical_results.iter().enumerate() {
+            targs.push(match g.opaque_index {
+                Some(item) => self.mk(Kind::CallResult(n.index(), j as u32, item)),
+                None => self.common.unknown,
+            });
+        }
+        targs
     }
 
     fn check_contract_arguments(&mut self, call: Node<'r>, target: FnId, types: &[Ty]) {
@@ -8564,7 +8694,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 })
             }
             // logical values are compared in the logic, not at run time
-            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => false,
+            Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::CallResult(..) => false,
             Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => false,
             // function pointers are not compared (`fn.pointer.limits`)
             Kind::FnPtr(..) | Kind::Lent(..) => false,
@@ -9531,7 +9661,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     out.push((t, g.kind != crate::items::GenericKind::Logical));
                 }
             }
-            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
+            Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::CallResult(..) => {
                 if !out.iter().any(|(n, _)| *n == t) {
                     out.push((t, false));
                 }

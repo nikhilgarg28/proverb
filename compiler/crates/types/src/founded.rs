@@ -69,7 +69,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
                 m.occurs[i as usize] = 1;
             }
         }
-        Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {}
+        Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::CallResult(..) => {}
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l) => {
             m.size = 1;
             list(&mut m, l);

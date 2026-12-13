@@ -1,0 +1,38 @@
+use std::lifetime::{Lifetime, Alive, Ref};
+
+struct Cell { v: u32 }
+
+// a logical result that a later result's type names
+fn enter(_c: &Cell) -> (k: Lifetime, x: Ref<k, u32>) gives(Alive(k)) {
+    loop {}
+}
+
+// the result alone, whose type does not fit the signature's
+fn wrong(c: &Cell) -> (k: Lifetime, x: Ref<k, u32>) gives(Alive(k)) {
+    c.v
+}
+
+#[derive(Logical, Copy)]
+struct Key { id: Nat }
+struct Tagged<k: Key> { v: u32 }
+
+trait Mint {
+    fn mint(&self) -> (key: Key, t: Tagged<key>);
+}
+
+// a call's logical results, which the value it returns names, pass through
+fn pass<M: Mint>(m: &M) -> (k: Key, t: Tagged<k>) {
+    m.mint()
+}
+
+fn second<M: Mint>(m: &M, n: &M) -> (k: Key, t: Tagged<k>) {
+    let _a = m.mint();
+    let b = n.mint();
+    b
+}
+
+trait A { type In<k: Lifetime>; }
+struct S { }
+impl A for S { type In<k: Lifetime> = Ref<k, u32>; }
+
+fn main() { }

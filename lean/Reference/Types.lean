@@ -398,6 +398,10 @@ structure FnSig where
   writtenReceiver : Option Ty := none
   params : Array Param
   ret : Ty
+  /-- The type a body gives back when the signature names logical results
+  (`fn.result.logical`): each of them, then the results; `none` when it is
+  `ret`. -/
+  bodyRet : Option Ty := none
   retMode : Mode
   /-- the mode of each component of a result that is a tuple of places
   (`fn.accessor.one`); empty for any other result -/
@@ -1540,10 +1544,33 @@ partial def equalitiesApplied (eqs : Array Equality) (t : Ty) : Ty :=
     | .arrow a b => .arrow (go a) (go b)
     | t => t
 
+/-- The struct an opaque logical index type names, through aliases: a
+`Logical` struct with no parameters and a private field (`Lifetime`,
+`AllocId`). -/
+partial def opaqueIndexType (w : World) (d : RDef) (seen : List String := []) : Option String := do
+  let .item key := d | none
+  if seen.contains key then none
+  let (fi, n) ← w.locate key
+  let tf := w.files[fi]!
+  let f := tf.src
+  if (f.child n "Generics").isSome then none
+  if f.kind n == "TypeItem" then
+    let path ← f.child n "PathType"
+    let name ← (segments f path).1.back?
+    opaqueIndexType w (tf.names[name]?.getD .unresolved) (key :: seen)
+  else
+    let fields := ((f.child n "FieldList").map f.nodes).getD #[]
+    let privateField := fields.any fun c => f.kind c == "Field" && (f.child c "Vis").isNone
+    if f.kind n == "StructItem" && privateField && hasClass w fi n "Logical" then some key else none
+
 def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
   let tf := w.files[fi]!
+  let isLogicalResult (p : Nat) : Bool := !f.has n "Logic" && f.kind p == "Param" && (f.child p "Ident").isSome &&
+    ((f.child p "PathType").bind fun t => (segments f t).1.back?).any fun tok =>
+      ((opaqueIndexType w (tf.names[tok]?.getD .unresolved)).bind w.locate).any fun (fi', d) =>
+        hasClass w fi' d "Copy"
   let mut gens := outer ++ genericsOf w fi n
   -- the parameters a `needs` or `gives` entry mentions
   for clause in (f.nodes n).filter (fun c => f.kind c == "Needs" || f.kind c == "Gives") do
@@ -1578,7 +1605,9 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     | none => (Mode.val, unit, [])
     | some r => match f.child r "NamedRet" with
       | some nr =>
-        let parts := (f.nodes nr).filterMap fun p =>
+        -- a result of an opaque logical type is a logical result, which a
+        -- call binds apart from its result (`fn.result.logical`)
+        let parts := ((f.nodes nr).filter fun p => !isLogicalResult p).filterMap fun p =>
           (f.nodes p).find? (fun c => isType (f.kind c))
         let values := parts.toList.map fun t =>
           let (mode, ty) := modeTy w sc t
@@ -1593,8 +1622,18 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
             places (parts.map (modeTy w sc ·))
           else let (m, ty) := modeTy w sc t; (m, ty, [])
         | none => (.val, unit, [])
+  -- a body gives each logical result, then the results
+  let bodyRet := do
+    let nr ← (f.child n "Ret").bind (f.child · "NamedRet")
+    let logical := (f.nodes nr).filter isLogicalResult
+    if logical.isEmpty then none
+    let tys := logical.filterMap fun p => ((f.nodes p).find? (fun c => isType (f.kind c))).map (readTy w sc ·)
+    let runtime := ((f.nodes nr).filter fun p => f.kind p == "Param" && !isLogicalResult p).size
+    some (.tuple (tys.toList ++ (match ret with
+      | .tuple ts => if runtime != 1 && ts.length == runtime then ts else [ret]
+      | t => [t])))
   let name := (f.child n "Ident").map f.text |>.getD ""
-  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
+  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, bodyRet, retMode, retPlaces,
            logic := f.has n "Logic", owner, traitContext, bounds := boundsOf w sc,
            equalities := declarationEqualities w sc n }
 

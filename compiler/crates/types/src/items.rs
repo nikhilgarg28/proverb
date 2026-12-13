@@ -4040,11 +4040,11 @@ fn function(
         }
     }
     let mut logical_results = Vec::new();
-    if reader
-        .resolved
-        .world
-        .in_std(reader.unrecorded().world.file(file).module)
-        && n.child(K::TrustedNote).is_some()
+    // a named result of an opaque, copyable logical type (a key such as
+    // `Lifetime`) is a logical result of a run-time function, which later
+    // results' types may name (`fn.result.logical`); every result of a
+    // logic function is logical
+    if n.child(K::Logic).is_none()
         && let Some(named) = n.child(K::Ret).and_then(|ret| ret.child(K::NamedRet))
     {
         for parameter in named.children().filter(|c| c.kind() == K::Param) {
@@ -4053,6 +4053,7 @@ fn function(
                 && let Some(def) =
                     last_segment(ty).and_then(|token| reader.def(file, token.index()))
                 && let Some(opaque) = opaque_index_type(reader, def)
+                && declared_class(reader, opaque).0
             {
                 logical_results.push(Generic {
                     decl: name.index(),

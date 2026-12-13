@@ -1,0 +1,8 @@
+error[P0200]: expected `Ref<_, u32>`, found `u32`
+  --> app/main.prvb:12:5
+   |
+11 | fn wrong(c: &Cell) -> (k: Lifetime, x: Ref<k, u32>) gives(Alive(k)) {
+   |                       ----------------------------- the function returns `Ref<_, u32>`
+12 |     c.v
+   |     ^^^ this is `u32`
+

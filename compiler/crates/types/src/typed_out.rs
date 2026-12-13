@@ -617,6 +617,37 @@ impl<'a> Emit<'a> {
     }
 
     fn index_expr(&mut self, at: Node<'_>, part: Ty) -> R<t::Expr> {
+        // a logical local of the body, the index a value returned with it
+        // has (`fn.result.logical`)
+        if let Kind::LocalIndex(decl, _) = self.view.kind(part)
+            && let Some(&local) = self.local_index.get(&decl)
+        {
+            let ty = self.locals[local.0 as usize].ty;
+            return Ok(t::Expr {
+                node: t::NodeId(decl),
+                ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(local),
+            });
+        }
+        // a logical result a call binds (`fn.result.logical`)
+        if let Kind::CallResult(call, index, item) = self.view.kind(part) {
+            let path = self.path(item_path(self.resolved, item));
+            let ty = self.intern(t::Ty::Adt {
+                path,
+                args: vec![],
+                indices: vec![],
+            });
+            return Ok(t::Expr {
+                node: t::NodeId(call),
+                ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::CallResult {
+                    call: t::NodeId(call),
+                    index,
+                },
+            });
+        }
         let Kind::Param(i) = self.view.kind(part) else {
             return unsupported(at, "an index that is not a parameter in scope");
         };
@@ -785,7 +816,7 @@ impl<'a> Emit<'a> {
                     indices: Vec::new(),
                 }
             }
-            Kind::ScopedIndex(..) | Kind::LocalIndex(..) => {
+            Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::CallResult(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
             Kind::Any(..)

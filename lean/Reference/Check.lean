@@ -1627,6 +1627,25 @@ def exitTail (f : SFile) (block : Nat) : Option Nat := do
     else some last
   if entriesAfterValue f e then some e else none
 
+/-- The value a block ends in, if it ends in one. -/
+def exitValue (f : SFile) (block : Nat) : Option Nat := do
+  let last ← (f.nodes block).back?
+  if f.kind last == "ExprStmt" then
+    if f.has last "Semi" then none else (f.nodes last)[0]?
+  else some last
+
+/-- The type a body gives back as `value` (`fn.result.logical`): with the
+logical results the signature names, a tuple of them and the results; a
+value that is not such a tuple is the results alone, whose type fixes
+them. -/
+def bodyType (f : SFile) (s : FnSig) (value : Option Nat) : Ty :=
+  match s.bodyRet with
+  | some (.tuple parts) =>
+    match value with
+    | some v => if f.kind v == "TupleExpr" && (f.nodes v).size == parts.length then .tuple parts else s.ret
+    | none => s.ret
+  | _ => s.ret
+
 /-- The open names `t` mentions (`gen.any.closed`), each once, in the order
 met: a type parameter or `Self` of a trait not bounded `Closed` (`true`),
 or a logical parameter not bounded `Closed` (`false`). A trait value
@@ -1879,7 +1898,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if (← get).loops.isEmpty then report "P0212" n
     return .never
   | "ReturnExpr" =>
-    let ret := (← read).sig.ret
+    let sig := (← read).sig
+    let ret := bodyType f sig parts[0]?
     match parts[0]? with
     | some p =>
       if entriesAfterValue f p then
@@ -4802,7 +4822,11 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     -- the signature's propositions, with the named results in scope
     if !props.isEmpty then
       if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
-        let names := ((f.nodes named).filter (f.kind · == "Param")).filterMap (f.child · "Ident")
+        -- a logical result is a binder of the signature, not a part of
+        -- its result
+        let logicalResult (p : Nat) : Bool := !s.logic && ((f.child p "PathType").bind fun t => (segments f t).1.back?).any
+          fun tok => (opaqueIndexType w (w.files[s.file]!.names[tok]?.getD .unresolved)).isSome
+        let names := ((f.nodes named).filter (fun p => f.kind p == "Param" && !logicalResult p)).filterMap (f.child · "Ident")
         let parts := match s.ret with
           | .tuple ts => if names.size != 1 then ts.toArray else #[s.ret]
           | t => #[t]
@@ -4825,12 +4849,12 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
     if let some b := runtime then
       if logicBody then
         modify fun st => { st with logic := true }
-        let _ ← exprR b (some s.ret) true
+        let _ ← exprR b (some (bodyType f s (exitValue f b))) true
         modify fun st => { st with logic := false }
       else
         if let some t := exitTail f b then
           modify fun st => { st with returnTails := [t] }
-        let _ ← exprR b (some s.ret) true
+        let _ ← exprR b (some (bodyType f s (exitValue f b))) true
     finishChecks w s sc
     if runtime.isSome then unusedLocals
   let ((), st) := (run { w, fi := s.file, sig := s, sc }).run {}
