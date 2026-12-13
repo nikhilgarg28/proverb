@@ -4375,3 +4375,46 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
     assert_eq!(out.status.code(), Some(1));
     assert!(!text(&out).contains("P0902"), "{}", text(&out));
 }
+
+#[test]
+fn chapter13_reports_the_admitted_environment_and_actual_grants() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }",
+    );
+    let args = [
+        "check",
+        "--chapter13",
+        "--loose",
+        "--trust-report",
+        "proofs.json",
+        ".",
+    ];
+    success(w.run(&args));
+    let read = || -> Value {
+        serde_json::from_slice(&fs::read(w.0.join("proofs.json")).unwrap()).unwrap()
+    };
+    let report = read();
+    assert_eq!(report["pipeline"], "chapter13");
+    assert_eq!(report["scope"], "all-declarations");
+    assert!(!report["assumptions"].as_array().unwrap().is_empty());
+    assert_eq!(report["grants"], json!([]));
+    w.write("proofs.json", "stale");
+    let mut executable = args.to_vec();
+    executable.insert(1, "--executable");
+    success(w.run(&executable));
+    let report = read();
+    assert_eq!(report["grants"], json!([{"root":{"r":"abort"}}]));
+    assert!(report["entry"].as_str().unwrap().ends_with("main"));
+    let out = w.run(&[
+        "check",
+        "--chapter13",
+        "--loose",
+        "--trust-report",
+        "main.prvb",
+        ".",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("would overwrite an input"));
+}
