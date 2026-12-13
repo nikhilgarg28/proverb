@@ -123,3 +123,10 @@ after checking advances, discard the old IR before the next edit.
 This opt-in path retains both local and linked bodies, and copies local
 bodies for relocation. A one-shot CLI invocation still fills fresh holes
 against the selected library and goes through the ordinary collector.
+
+A caller that needs to report warnings or inspect checked signatures before
+lowering can use `check_and_fill` followed by `PendingRevision::erase`.
+A failed check preserves the previous revision. Dropping a successful
+admission before erasing it discards the previous IR because the next body
+delta will be relative to the newly admitted program. The ordinary
+`update_and_fill` entry performs both operations together.
