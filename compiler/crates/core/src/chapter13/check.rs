@@ -4537,18 +4537,20 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
             fs.generic.drain(..i.indices.len());
             let mut types = vec![("Self".to_string(), i.ty.clone())];
             types.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+            // types are compared under the implementation's parameters and
+            // bounds: an associated type at the receiver is the conditional
+            // implementation's own (`core.ty.assoc`), and the trait's
+            // interface at `Self` is this implementation's witness, met
+            // from those bounds
+            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
             let lead = super::kernel::lead(st, t);
-            let exp = k.subst_sig(
+            let exp = under.subst_sig(
                 st,
                 &types,
                 &lead,
                 msig,
                 &super::kernel::index_names(&t.indices, &i.trait_indices),
             );
-            // types are compared under the implementation's parameters and
-            // bounds: an associated type at the receiver is the conditional
-            // implementation's own (`core.ty.assoc`)
-            let under = k.scoped([i.type_params.clone(), fs.type_params.clone()].concat());
             let tys = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
