@@ -722,3 +722,55 @@ fn held_needs_survive_partial_member_substitution() {
         }
     }
 }
+
+/// Worker stores and the reducer share the prelude but may assign
+/// different ids to every term built afterwards.
+#[test]
+fn moving_a_signature_preserves_associated_bindings_and_held_subjects() {
+    use super::ids::Moved;
+    use super::terms::mk;
+    use super::{Bound, LogicalTy, Mode, NeedsParam, Ty, TyParam};
+
+    let mut from = super::new_store();
+    let mut into = super::new_store();
+    let index = mk::var(&mut from, "worker_index");
+    let model = mk::var(&mut from, "worker_model");
+    // Stale ids remain readable, but represent the wrong variables.
+    for name in ["unrelated_a", "unrelated_b"] {
+        mk::var(&mut into, name);
+    }
+    let mut sig = super::prelude().trusted.iter().next().unwrap().1.clone();
+    let subject = Ty::Assoc {
+        r#trait: "Family".into(),
+        name: "Item".into(),
+        args: vec![Ty::Param { name: "T".into() }],
+        indices: vec![index],
+    };
+    sig.type_params.push(TyParam {
+        name: "T".into(),
+        bounds: vec![Bound {
+            r#trait: "Family".into(),
+            args: vec![],
+            indices: vec![index],
+            bindings: vec![(
+                "Item".into(),
+                Ty::Logical {
+                    ty: LogicalTy::Ty { r#type: model },
+                },
+            )],
+        }],
+        maybe_linear: false,
+        copy: false,
+    });
+    sig.needs.push(NeedsParam {
+        name: "entry".into(),
+        mode: Mode::Val,
+        ty: LogicalTy::Held { model },
+        perm: true,
+        after: None,
+    });
+    sig.held.push(("entry".into(), subject));
+    let expected = to_json(&mut from, &sig);
+    sig.ids(&mut Moved::new(&from, &mut into));
+    assert_eq!(to_json(&mut into, &sig), expected);
+}
