@@ -469,6 +469,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn named_computation_does_not_use_assumptions() {
+        for (text, valid) in [
+            ("fn same(x: u32) { prove!(x == x) by compute; }", true),
+            ("fn le(x: u32) { prove!(x <= x) by compute; }", true),
+            (
+                "fn pair(x: u32) { prove!(x == x && 2 < 3) by compute; }",
+                true,
+            ),
+            ("fn sum() { prove!(1 + 2 === 3) by compute; }", true),
+            ("fn wrong() { prove!(1 + 2 === 4) by compute; }", false),
+            ("fn wrong() { prove!(false) by compute; }", false),
+            (
+                "logic fn named(n: Nat) -> @(n === n) { prove!(n === n) by compute }",
+                true,
+            ),
+            (
+                "logic fn different(n: Nat, m: Nat, h: @(n === m)) -> @(n === m) { prove!(n === m) by compute }",
+                false,
+            ),
+            (
+                "fn from_fact(x: u32, y: u32) needs(@(x === y)) { prove!(x === y); }",
+                true,
+            ),
+            (
+                "fn from_fact(x: u32, y: u32) needs(@(x === y)) { prove!(x === y) by compute; }",
+                false,
+            ),
+            (
+                "logic fn hidden(n: Nat) -> Prop { n === n } logic fn use_it(n: Nat) -> @(hidden(n)) { prove!(hidden(n)) by compute }",
+                false,
+            ),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+            assert_eq!(checked.errors(), 0, "{text}: {}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect(text);
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let result = elaborate_program_with_origins(st, &env, &own);
+            match result {
+                Ok((p, _)) => {
+                    let mut program = p.after(c::prelude());
+                    let verified = crate::from_typed::fill_holes(st, &mut program);
+                    assert_eq!(verified.is_ok(), valid, "{text}: {verified:?}");
+                }
+                Err(e) => {
+                    assert!(!valid, "{text}: {e:?}");
+                    assert_eq!(
+                        e.diagnostic.as_ref().map(|d| d.code),
+                        Some(312),
+                        "{text}: {e:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn retained_declarations_match_clean_elaboration_in_source_order() {
         use crate::from_typed::ElaborationCache;
         let mut cache = ElaborationCache::default();

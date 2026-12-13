@@ -2511,6 +2511,20 @@ impl Types<'_> {
             // parameter) is its content, which is its own snapshot and
             // model (`types.logical.snapshot`): logic moves nothing.
             K::Use { place, .. } if self.logical_value(e.ty) => self.snapshot(place, s),
+            K::ByCompute(p) => {
+                let goal = self.term(p, s)?;
+                super::search::by_compute(&goal).ok_or_else(|| super::Unsupported {
+                    node: p.node,
+                    construct: "a proof by compute",
+                    diagnostic: Some(super::SourceError {
+                        file: self.d.file,
+                        code: 312,
+                        message: super::SourceMessage::CannotCompute,
+                        help: "Computation uses no local facts. Omit `by compute` to search for a proof, or give one explicitly.".into(),
+                    }),
+                    internal: false,
+                })
+            }
             // A proof left to the search: `prove!(p)`, or `_` where a proof
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {

@@ -896,6 +896,9 @@ pub enum ExprKind {
         name: String,
         args: Vec<Expr>,
     },
+    /// `prove!(p) by compute` requires a certificate of computation.
+    /// It cannot fall back to the search for an ordinary proof hole.
+    ByCompute(Box<Expr>),
 }
 
 /// An entry of a loop's `gives` (`ops.loop.gives`): its proof's type,
