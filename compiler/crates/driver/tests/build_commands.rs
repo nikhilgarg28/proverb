@@ -5831,6 +5831,45 @@ fn partial_values_loop_checks_bounds_at_entry_and_after_each_write() {
 }
 
 #[test]
+fn partial_values_wrapping_arithmetic_does_not_hide_the_prefix() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/prefix-loop.prvb")
+        .replace("fn main()", "fn fill(x: u32)")
+        .replace(
+            "data[i].write(i as u32);",
+            "let v = x.wrapping_add(i as u32); data[i].write(v);",
+        )
+        + "\nfn main() -> u32 { fill(4294967295u32) }\n";
+    w.write("wrap.prvb", &source);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "wrap.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "wrap",
+        ]));
+        // The stored values are [MAX, 0, 1, 2]. The checksum uses indices 3 and 1.
+        let status = Command::new(w.0.join("wrap")).status().unwrap();
+        assert_eq!(status.code(), Some(20), "{backend}");
+    }
+    let skipped = source
+        .replace("data[i].write(v);", "")
+        .replace("let v =", "let _v =");
+    w.write("wrap.prvb", skipped);
+    let out = w.run(&["check", "wrap.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("P0312") && why.contains("full = _"),
+        "{why}"
+    );
+}
+
+#[test]
 fn partial_values_copy_arrays_remain_independent_after_a_loop() {
     let w = Workspace::new();
     let source = include_str!("../../../../perf/partial/prefix-loop.prvb");

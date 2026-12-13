@@ -1778,6 +1778,13 @@ fn along(
         p = transport(&e.ty, &e.call, &e.to, &e.h, body, p);
     }
     for (x, f, pf) in moved.into_iter().rev() {
+        // A rewritten hypothesis may be irrelevant, for example a
+        // wrapping operation's modulus when proving a slot's tag. Avoid
+        // introducing a binder around a proof that does not use it.
+        // Walk backwards so later bindings still retain their dependencies.
+        if !p.any_var(&|y| y == x) {
+            continue;
+        }
         p = c::TmTree::LetE {
             ty: Box::new(f),
             value: Box::new(pf),

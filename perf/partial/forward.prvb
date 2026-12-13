@@ -151,3 +151,41 @@ pub extern fn prefix_direct(x: u32) -> u32 {
     let b = data[1].finish();
     a.wrapping_mul(10).wrapping_add(b)
 }
+
+// Each slot now gets a different value. The proof of the slot tags
+// does not depend on the modular arithmetic fact about its payload.
+pub extern fn arithmetic_prefix(x: u32) -> u32 {
+    let mut data: [Slot<u32>; 4] = [Slot::Empty; 4];
+    let mut i = 0usize;
+    let mut limit: @(i <= 4usize) = _;
+    let mut full: @(forall |j: Nat| j < i ==> matches!(data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| i <= j && j < 4 ==> matches!(data[j], Slot::Empty)) = _;
+    while i < 4usize gives(@(i === 4usize)) {
+        data[i].write(x.wrapping_add(i as u32));
+        i = i + 1;
+        limit = _;
+        full = _;
+        empty = _;
+    }
+    let ys = finish<[Slot<u32>; 4], [u32; 4]>(data);
+    let a = ys[3];
+    let b = ys[1];
+    a.wrapping_mul(10).wrapping_add(b)
+}
+pub extern fn arithmetic_prefix_direct(x: u32) -> u32 {
+    let mut data: [Slot<u32>; 4] = [Slot::Empty; 4];
+    let mut i = 0usize;
+    let mut limit: @(i <= 4usize) = _;
+    let mut full: @(forall |j: Nat| j < i ==> matches!(data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| i <= j && j < 4 ==> matches!(data[j], Slot::Empty)) = _;
+    while i < 4usize gives(@(i === 4usize)) {
+        data[i].write(x.wrapping_add(i as u32));
+        i = i + 1;
+        limit = _;
+        full = _;
+        empty = _;
+    }
+    let a = data[3].finish();
+    let b = data[1].finish();
+    a.wrapping_mul(10).wrapping_add(b)
+}

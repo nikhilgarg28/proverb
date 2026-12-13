@@ -166,3 +166,22 @@ in Chapter 13, compared with 12.09 for written-out calls. The
 assignment to replace the next slot. Both native release builds return
 31. The weaker invariant says nothing about the remaining slots. Keep
 the strong contract for writes that require empty storage.
+
+### 2026-12-13, proof fields and constructor results
+
+Carrying the prefix in a proof field needs ordinary field projections
+in contracts to work on records with proofs. This smaller example
+reports P0312 in the Chapter 13 compiler.
+
+```proverb
+pub struct Bounded { len: usize, full: @(len <= 4usize) }
+pub fn new() -> (b: Bounded) gives(@(b.len === 0usize)) {
+    Bounded { len: 0, full: _ }
+}
+```
+
+Removing the proof field and its initializer makes the postcondition
+check. Keeping the field and changing the return to `-> Bounded`
+without the postcondition also checks, and changing the length to 5
+then fails. This is separate from restoring fields after mutation.
+Keep the proof in the snapshot as required by `types.logical.snapshot`.

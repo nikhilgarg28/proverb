@@ -37,6 +37,9 @@ def main():
     parser.add_argument("--before", type=Path, required=True)
     parser.add_argument("--after", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--programs", nargs="+", metavar="FILE",
+                        default=["control.prvb", "packet.prvb", "combo.prvb", "filling.prvb"],
+                        help="Source files relative to perf/partial")
     parser.add_argument("--batches", type=int, default=1,
                         help="Each batch checks each input twice per compiler")
     args = parser.parse_args()
@@ -49,7 +52,7 @@ def main():
         parser.error("Choose at least one batch")
     for driver in drivers.values():
         check(driver, "packet.prvb")
-    sources = ["control.prvb", "packet.prvb", "combo.prvb", "filling.prvb"]
+    sources = args.programs
     results = {"drivers": {k: hashlib.sha256(v.read_bytes()).hexdigest()
                            for k, v in drivers.items()},
                "inputs": {s: hashlib.sha256((HERE / s).read_bytes()).hexdigest()

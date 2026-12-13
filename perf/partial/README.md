@@ -238,12 +238,14 @@ leaf case.
 | Eight-element array round trip | 32 + 140 | 9 |
 | 32-element array round trip | 38 + 313 | 9 |
 | Finish after filling in a loop | 25 + 138 | 12 |
+| Finish after indexed wrapping addition | 25 + 153 | 15 |
 | Open record and pass to consumer | 32 + 79 | 9 |
 | Finish record | 32 + 80 | 9 |
 
-The loop comparison finishes the array in one function and finishes just
-the two scalar slots the caller reads in its control. Both write the same
-input into four slots. LLVM folds both loops. Cranelift keeps the indexed
+Both loop comparisons finish the array in one function and finish just
+the two scalar slots the caller reads in the control. The first writes the
+same input into four slots. The second adds the index to that input.
+LLVM folds the constant-payload loop and Cranelift keeps the indexed
 store. Before `91a92383` the array conversion also copied two eight-byte
 words on loop exit. The new path shares the array slot only for a verified
 identity assigned once outside branches and loops, with no subsequent
@@ -568,3 +570,29 @@ Chapter 13 on either backend. The [large checker control](../log.jsonl)
 for 750,031 statements went from 254 to 203 ms with one worker and 80
 to 73 ms with automatic workers. It exercises the interned checker
 separately and cannot measure the cost of finding a prefix proof.
+
+## Arithmetic in the loop body
+
+A wrapping addition gives a fact about the sum modulo a power of two.
+Before the fix, even a discarded call to `wrapping_add` before a store
+could prevent the checker from accepting the full prefix. During proof
+search the compiler rewrites the power with a lemma from the prelude.
+The resulting proof failed kernel checking when it bound the rewritten
+hypothesis around the proof of the prefix. That hypothesis was unused.
+The checker now leaves such bindings out of the term. It still produces
+each binding the proof mentions and checks the resulting term.
+
+The driver test starts at the maximum `u32`, stores the four consecutive
+values with wrapping addition and checks a positional checksum. Removing
+the write must fail at the prefix proof. The `arithmetic_prefix` code
+comparison also keeps the input variable across the function boundary.
+
+To check for compile-time regressions on programs that both drivers
+can check, use the same release builds and CPU affinity as above.
+
+```sh
+taskset -c 2 python3 perf/partial/compare.py \
+    --before /tmp/before/proverb --after /tmp/after/proverb \
+    --programs control.prvb prefix-loop.prvb copy-prefix.prvb quantified.prvb \
+    --batches 2 --output /tmp/compare.json
+```
