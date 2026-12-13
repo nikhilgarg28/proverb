@@ -1,0 +1,15 @@
+{
+  "question": "May two propositions be declared each in terms of the other?",
+  "spec": [
+    "logic.prop.decl.mutual"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Even(n: Nat) {\n    Zero => { n === 0 }\n    Succ(m: Nat) => { n === m + 1 && Odd(m) }\n}\n\nprop Odd(n: Nat) {\n    Succ(m: Nat) => { n === m + 1 && Even(m) }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Even` and `Odd` are declared in terms of each other"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "question": "Is a generic recursive proposition admitted when its self-references keep the type parameters?",
+  "spec": [
+    "logic.prop.decl.uniform"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Path<A: Logical>(r: A -> A -> Prop, from: A, to: A) {\n    Here => { from === to }\n    Step(next: A) => { r(from, next) && Path<A>(r, next, to) }\n}\n\nfn main() {}\n"
+  }
+}

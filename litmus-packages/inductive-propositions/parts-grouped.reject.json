@@ -1,0 +1,15 @@
+{
+  "question": "Do parentheses keep a conjunction as one part?",
+  "spec": [
+    "logic.prop.decl.parts"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Both(a: Nat, b: Nat) {\n    Mk => { (a > 0 && b > 0) }\n}\n\nlogic fn pos(a: Nat, b: Nat) -> @Both(a, b) needs(@(a > 0), @(b > 0)) {\n    Both::Mk @ (_, _)\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Mk` has 1 part, and 2 proofs are given"
+  }
+}

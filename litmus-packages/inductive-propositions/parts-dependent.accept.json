@@ -1,0 +1,14 @@
+{
+  "question": "May a later part use the facts of an earlier part?",
+  "spec": [
+    "logic.prop.decl.parts"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Among(x: Int, s: Seq<Int>) {\n    At(i: Nat) => { i < s.len() && s[i] === x }\n}\n\nlogic fn index_ok(x: Int, s: Seq<Int>, found: @Among(x, s)) -> @(s.len() > 0) {\n    let Among::At(i) @ (bound, _) = found;\n    _                                           // bound: i < s.len()\n}\n\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof patterns with parts, `@ (h1, .., hn)`, await the parser (logic.prop.match.parts)"
+  }
+}

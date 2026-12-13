@@ -1,0 +1,15 @@
+{
+  "question": "Is a self-reference with other type arguments rejected?",
+  "spec": [
+    "logic.prop.decl.uniform"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Deep<A: Logical>(x: A) {\n    Down => { Deep<(A, A)>((x, x)) }\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Deep` must be applied to its own type parameter `A` in the condition of `Deep::Down`"
+  }
+}

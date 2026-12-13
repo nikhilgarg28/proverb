@@ -1,0 +1,12 @@
+{
+  "question": "Is parity stated as one family with a Bool index accepted?",
+  "spec": [
+    "logic.prop.decl.mutual",
+    "logic.prop.decl.recursive"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "prop Parity(n: Nat, even: Bool) {\n    Zero => { n === 0 && even === true }\n    Succ(m: Nat, e: Bool) => { n === m + 1 && even === !e && Parity(m, e) }\n}\n\nfn main() {}\n"
+  }
+}

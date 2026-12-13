@@ -1,0 +1,20 @@
+{
+  "question": "May recursion on a proof produce a value that is not a proof?",
+  "spec": [
+    "logic.prop.match.proof",
+    "logic.fn.total.prop",
+    "core.decl.prop"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn step(a: Nat, b: Nat) -> Prop { b === a + 1 }\n\nprop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { step(from, middle) && Reachable(middle, to) }\n}\n\n// Two different derivations of Reachable(a, b) are one proof; a length would differ between them.\nlogic fn length(a: Nat, b: Nat, ab: @Reachable(a, b)) -> Nat {\n    match ab {\n        Reachable::Same @ _ => 0,\n        Reachable::Via(m) @ (_, rest) => 1 + length(m, b, rest),\n    }\n}\n\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof patterns with parts, `@ (h1, .., hn)`, await the parser (logic.prop.match.parts)"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a match on a proof produces only a proof"
+  }
+}
