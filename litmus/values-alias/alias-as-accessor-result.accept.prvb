@@ -3,7 +3,7 @@
 
 use std::logical::{sym};
 
-struct Slot { val: Option<u32>, full: @(val.is_some()) }
+struct Slot { val: Option<u32>, full: @(matches!(val, Some(_))) }
 
 fn value(s: &Slot) -> (r: &u32)
     gives(@(Some(r) === s.val))

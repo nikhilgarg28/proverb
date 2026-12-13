@@ -231,6 +231,7 @@ impl LogicalTy {
                 RootPerm::Heap => "(root heap)".into(),
                 RootPerm::Globals => "(root globals)".into(),
             },
+            LogicalTy::Held { model } => format!("(held {})", key(st, *model)),
             LogicalTy::None => "(none)".into(),
             LogicalTy::Defined { r#type, value } => {
                 format!("(defined {} {})", r#type.key(st), key(st, *value))

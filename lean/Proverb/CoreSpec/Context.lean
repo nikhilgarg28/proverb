@@ -317,7 +317,7 @@ structure Logic (Tm LT : Type) where
   comparison's is its decider, a `Bool` that is `true` exactly when the
   comparison holds of the operands' models. `none` leaves the result a
   fresh variable. -/
-  primValue : Intrinsic → List (String × CTy Tm LT) → List String → Option Tm
+  primValue : Intrinsic → List (String × CTy Tm LT) → CTy Tm LT → List String → Option Tm
   /-- `A := t`: the type of a variable defined as `t` (`core.ctx`). -/
   defined : LT → Tm → LT
   /-- `@(i < len)` (`core.check.element`). -/
@@ -350,7 +350,7 @@ call's result, for a function with the signature `fs` and the result type
 computes, where the logic states one (`core.check.call`,
 `core.check.prim`, `core.ctx`). -/
 def resultTy (fs : FnSig Tm LT) (σ : Inst Tm LT) (R : CTy Tm LT) : LT :=
-  match fs.intrinsic.bind (K.primValue · (fs.params.map fun p => (p.1, p.2.2)) (fs.needs.map (·.name))) with
+  match fs.intrinsic.bind (K.primValue · (fs.params.map fun p => (p.1, p.2.2)) R (fs.needs.map (·.name))) with
   | some v => K.defined (K.snap (K.substTy σ R)) (K.substTm σ v)
   | none => K.snap (K.substTy σ R)
 
@@ -379,6 +379,10 @@ structure Decls (Tm LT : Type) where
   /-- The signature of a function, a primitive operation or a trait member;
   a member's has Self and the trait's arguments replaced. -/
   sig : Callee Tm LT → Option (FnSig Tm LT)
+  /-- A function's signature at a call's type arguments, with its entries
+  over types not yet known settled there (`core.entry.held`); the rest is
+  replaced by the call's substitution. -/
+  settle : FnSig Tm LT → List (CTy Tm LT) → FnSig Tm LT := fun s _ => s
   /-- The type implements the trait at the bound's arguments. -/
   implements : CTy Tm LT → Bound Tm LT → Prop
   copy : CTy Tm LT → Prop

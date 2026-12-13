@@ -72,6 +72,7 @@ fn fields_left_out_of_json_read_back() {
         result: "r".into(),
         gives: vec![],
         results: 0,
+        held: vec![],
         scope_enter: false,
         scope_exit: false,
         c_abi: false,

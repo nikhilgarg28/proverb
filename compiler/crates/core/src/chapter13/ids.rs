@@ -84,6 +84,7 @@ impl LogicalTy {
             LogicalTy::Snap { s } => *s = m.shape(*s),
             LogicalTy::Perm { indices, .. } => terms(indices, m),
             LogicalTy::Root { .. } | LogicalTy::None => {}
+            LogicalTy::Held { model } => *model = m.tm(*model),
             LogicalTy::Defined { r#type, value } => {
                 let mut a = (**r#type).clone();
                 a.ids(m);
@@ -185,6 +186,9 @@ impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         ty_params(&mut self.type_params, m);
         named(&mut self.fields, m, Ty::ids);
+        if let Some(o) = &mut self.own {
+            o.ty = m.tm(o.ty);
+        }
     }
 }
 

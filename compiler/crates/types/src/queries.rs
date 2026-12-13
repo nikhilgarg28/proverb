@@ -555,10 +555,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .traits
             .get(&id)
             .ok_or("unavailable trait declaration")?;
-        let node = self.reader.node(t.file, t.node);
-        if node.child(K::WhereClause).is_some() {
-            return Err("unrepresented trait prerequisites".into());
-        }
         // it reads the trait's declaration and the names in it
         crate::record::record(crate::record::Dep::At(t.file, t.node));
         if unsupported_supertrait(self.reader.unrecorded(), t, false).is_some() {
@@ -585,10 +581,17 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         // `Model` as a supertrait, as of `PartialEq`, asks nothing of an
         // implementation; a type parameter's projection is in its scope
         // (`model_bounds`)
+        // a `where` bound on another receiver (`where ModelOf<Self>:
+        // PartialOrder`) is checked of each implementation by its own
+        // rule (`core.check.impl.founded`) and assumed where the trait is
+        // (`implied_where_bounds`); the solver keeps its supertraits
         let supers: Vec<TraitApplication> = t
             .bounds
             .iter()
-            .filter(|b| Some(b.interface) != self.sigs.model_trait)
+            .filter(|b| {
+                Some(b.interface) != self.sigs.model_trait
+                    && matches!(self.store.read_kind(b.receiver), Kind::Param(0))
+            })
             .cloned()
             .collect();
         let bounds = self.bounds(&supers, true)?;
@@ -1539,6 +1542,12 @@ pub(crate) fn parameter_requirements(
         }
         let mut picked = Vec::with_capacity(goals.len());
         for (i, goal) in goals.iter().enumerate() {
+            // every type meets `Model` (`types.logical.model`): it asks
+            // nothing of an implementation
+            if Some(required[i].interface) == sigs.model_trait {
+                picked.push(Picked::Bound);
+                continue;
+            }
             match env.evidence(&context, goal) {
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
                 Ok(Evidence::Bound) => picked.push(Picked::Bound),

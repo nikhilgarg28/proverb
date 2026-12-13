@@ -943,7 +943,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let snap = self.k.snap(self.st, r);
         match fs
             .intrinsic
-            .and_then(|i| prim_value(self.st, i, &ins, &proofs))
+            .and_then(|i| prim_value(self.st, i, &ins, r, &proofs))
         {
             Some(v) => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(snap),
@@ -1684,6 +1684,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let Some(fs) = self.k.sig(self.st, &f.callee) else {
             return Err(no_sig(&f.callee));
         };
+        let fs = self.k.settle_sig(self.st, &fs, &f.types);
         let f = &self.target_here(s, &fs, f)?;
         let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
         self.closed_args(s, &fs, f)?;
@@ -4356,13 +4357,6 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
                 i.r#trait
             )
         }
-        if !vars.is_empty() && i.witness.any_var(st, &|_| true) {
-            fail!(
-                Rule::CheckTrait,
-                "a generic implementation of {} gives a witness that mentions a variable",
-                i.r#trait
-            )
-        }
         if i.witness.any_var(st, &|v| i.indices.iter().any(|(x, _)| x == v)) {
             fail!(
                 Rule::CheckTrait,
@@ -4430,8 +4424,9 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let me = under.model_image(st, &i.ty);
             let want = super::kernel::dict_ty(st, t, me, args, assocs);
+            let scope = under.scope_context(st);
             if under
-                .check(st, &[], &i.witness, &LogicalTy::Ty { r#type: want })
+                .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })
                 .is_err()
             {
                 fail!(
@@ -4773,9 +4768,10 @@ pub fn prim_value(
     st: &mut Store,
     i: super::Intrinsic,
     ins: &[(&str, &Ty)],
+    ret: &Ty,
     proofs: &[&str],
 ) -> Option<Tm> {
-    prim_value_tree(i, ins, proofs).map(|t| super::tree::id(st, &t))
+    prim_value_tree(i, ins, ret, proofs).map(|t| super::tree::id(st, &t))
 }
 
 /// The obligation of a proved primitive operation (`Kernel.primBound`), in
@@ -4789,7 +4785,12 @@ pub fn prim_bound(
     prim_bound_tree(i, ins, ret).map(|t| super::tree::id(st, &t))
 }
 
-fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) -> Option<TT> {
+fn prim_value_tree(
+    i: super::Intrinsic,
+    ins: &[(&str, &Ty)],
+    ret: &Ty,
+    proofs: &[&str],
+) -> Option<TT> {
     use super::tree::{app, apps, c, embed, int_min, int_model, int_of_nat, nat, pow2};
     let two = super::tree::pow2_of;
     use super::{
@@ -4897,6 +4898,171 @@ fn prim_value_tree(i: super::Intrinsic, ins: &[(&str, &Ty)], proofs: &[&str]) ->
             [embed(&domain), embed(&range), e, fits],
         ))
     };
+    // The snapshot of `e` of type `int(w, s)` from a proof `fits` of its range.
+    let snap = |w: u32, s: bool, e: TT, fits: TT| -> Option<TT> {
+        let (domain, range) = super::kernel::int_parts(w, s).ok()?;
+        Some(apps(
+            c("PSigma.mk", &[1, 0]),
+            [embed(&domain), embed(&range), e, fits],
+        ))
+    };
+    // The range proof `v` carries: `mag x <= 2^(W-1) - 1` signed, `x <= 2^W - 1`
+    // unsigned.
+    let snd_of = |w: u32, s: bool, v: &str| -> Option<TT> {
+        let (domain, range) = super::kernel::int_parts(w, s).ok()?;
+        Some(apps(
+            c("PSigma.snd", &[1, 0]),
+            [embed(&domain), embed(&range), super::tree::var(v)],
+        ))
+    };
+    // The largest magnitude of `int(w, s)`, the bound its range states.
+    let cap = |w: u32, s: bool| -> u128 {
+        if s {
+            signed_max(w)
+        } else {
+            u128::MAX >> (128 - w.min(128))
+        }
+    };
+    // `a <= b` for numerals, decided.
+    let decided = |a: u128, b: u128| {
+        apps(
+            c("Nat.ble.sound", &[]),
+            [
+                nat(a),
+                nat(b),
+                apps(c("Eq.refl", &[1]), [c("Bool", &[]), c("Bool.true", &[])]),
+            ],
+        )
+    };
+    // A conversion between integers that cannot fail keeps the value: it
+    // fits the wider range as it fits its own (`Nat.le_trans` at the decided
+    // bounds). A proved narrowing keeps it too, fitting by the proof it
+    // takes. From signed to unsigned, and a wrapping one that can fail, stay
+    // fresh variables.
+    if let (I::Convert { mode }, [(a, ta)], Some((wt, st))) = (i, ins, int_of(ret)) {
+        let (ws, sa) = int_of(ta)?;
+        if ws == 0 || wt == 0 {
+            return None;
+        }
+        let x = int_model(ws, sa, a);
+        // `le` at `x`'s magnitude `m`, widened from `x`'s cap to the target's.
+        let widened = |m: TT| -> Option<TT> {
+            Some(apps(
+                c("Nat.le_trans", &[]),
+                [
+                    m,
+                    nat(cap(ws, sa)),
+                    nat(cap(wt, st)),
+                    snd_of(ws, sa, a)?,
+                    decided(cap(ws, sa), cap(wt, st)),
+                ],
+            ))
+        };
+        return match (sa, st, mode, proofs) {
+            (false, false, Wrapping, _) if wt >= ws => snap(wt, false, x.clone(), widened(x)?),
+            (false, true, Wrapping, _) if wt > ws => {
+                snap(wt, true, int_of_nat(x.clone()), widened(x)?)
+            }
+            (true, true, Wrapping, _) if wt >= ws => {
+                let mag = apps(
+                    c("Int.rec", &[1]),
+                    [
+                        super::tree::lam(c("Int", &[]), c("Nat", &[])),
+                        super::tree::lam(c("Nat", &[]), TT::Bound { i: 0 }),
+                        super::tree::lam(c("Nat", &[]), TT::Bound { i: 0 }),
+                        x.clone(),
+                    ],
+                );
+                snap(wt, true, x, widened(mag)?)
+            }
+            (false, false, Proved, [pf]) if wt < ws => exactly(wt, x, pf),
+            (false, true, Proved, [pf]) if wt <= ws => {
+                let fits = apps(
+                    c("Nat.ble.sound", &[]),
+                    [
+                        x.clone(),
+                        nat(cap(wt, true)),
+                        apps(
+                            c("Nat.ble.complete", &[]),
+                            [
+                                app(c("Nat.succ", &[]), x.clone()),
+                                pow2(wt - 1),
+                                super::tree::var(pf),
+                            ],
+                        ),
+                    ],
+                );
+                snap(wt, true, int_of_nat(x), fits)
+            }
+            (true, true, Proved, [pf]) if wt < ws => signed_exact(wt, x, pf),
+            _ => None,
+        };
+    }
+    // A proved signed `/` or `%` is the prelude's `Int.tdiv` or `Int.tmod`,
+    // which keep the bound the dividend meets (`Int.tmod_fits`), except
+    // `MIN / -1`, which the right half of the proof rules out
+    // (`Int.tdiv_fits`).
+    if let (
+        I::Arith {
+            op: op @ (A::Div | A::Rem),
+            mode: Proved,
+        },
+        [(a, ta), (b, tb)],
+        [pf],
+    ) = (i, ins, proofs)
+        && let (Some((w, true)), Some((wb, true))) = (int_of(ta), int_of(tb))
+    {
+        if w != wb || w == 0 {
+            return None;
+        }
+        let (x, y) = (int_model(w, true, a), int_model(w, true, b));
+        if op == A::Rem {
+            let fits = apps(
+                c("Int.tmod_fits", &[]),
+                [nat(cap(w, true)), x.clone(), y.clone(), snd_of(w, true, a)?],
+            );
+            return snap(w, true, apps(c("Int.tmod", &[]), [x, y]), fits);
+        }
+        use super::tree::{and_prop, eq, int_lit, not_prop};
+        let nonzero = not_prop(eq(c("Int", &[]), y.clone(), int_lit(0)));
+        let not_min = not_prop(and_prop(
+            eq(c("Int", &[]), x.clone(), int_min(w)),
+            eq(c("Int", &[]), y.clone(), int_lit(-1)),
+        ));
+        let fits = apps(
+            c("Int.tdiv_fits", &[]),
+            [
+                nat(cap(w, true)),
+                x.clone(),
+                y.clone(),
+                snd_of(w, true, a)?,
+                apps(
+                    c("And.right", &[]),
+                    [nonzero, not_min, super::tree::var(pf)],
+                ),
+            ],
+        );
+        return snap(w, true, apps(c("Int.tdiv", &[]), [x, y]), fits);
+    }
+    // A proved `-x` is `Int.neg x`, which keeps the bound `x` meets except at
+    // `MIN`, which the proof rules out (`Int.neg_fits`).
+    if let (I::Neg { mode: Proved }, [(a, ta)], [pf]) = (i, ins, proofs) {
+        let (w, s) = int_of(ta)?;
+        if !s || w == 0 {
+            return None;
+        }
+        let x = int_model(w, true, a);
+        let fits = apps(
+            c("Int.neg_fits", &[]),
+            [
+                nat(cap(w, true)),
+                x.clone(),
+                snd_of(w, true, a)?,
+                super::tree::var(pf),
+            ],
+        );
+        return snap(w, true, app(c("Int.neg", &[]), x), fits);
+    }
     if let (I::Arith { op, mode: Proved }, [(a, ta), (b, tb)], [pf]) = (i, ins, proofs) {
         if let (
             Ty::Int {
@@ -5830,6 +5996,54 @@ fn check_program_bodies(
             if i.proved() {
                 prim_bound_ok(&k, st, i, sig).map_err(|e| e.in_decl(name))?;
             }
+        }
+    }
+    // `types.logical.model.replace`: a struct's own model is its definition
+    // read at its type parameters' logical variables and a snapshot, of the
+    // model type, which names no model function
+    for d in &p.structs {
+        let Some(o) = &d.own else { continue };
+        let fail = |detail: &str| Err(CoreError::new(Rule::CheckTrait, detail).in_decl(&d.name));
+        let fns: Vec<String> = d
+            .type_params
+            .iter()
+            .map(|a| super::kernel::model_fn_name(&a.name))
+            .collect();
+        if o.ty.any_var(st, &|x| fns.iter().any(|f| f == x)) {
+            return fail("the model type names a model function");
+        }
+        let under = k.scoped(d.type_params.clone());
+        let me = Ty::Named {
+            name: d.name.clone(),
+            args: d
+                .type_params
+                .iter()
+                .map(|a| Ty::Param {
+                    name: a.name.clone(),
+                })
+                .collect(),
+            indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
+        };
+        let Some(shape) = under.shape_of_ty(st, &me) else {
+            return fail("the struct has no snapshot type");
+        };
+        let mut xs = vec![];
+        for a in &d.type_params {
+            xs.push(mk::var(st, &a.name));
+            xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
+            xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
+        }
+        xs.push(mk::var(st, "s"));
+        let f = super::kernel::c(st, &o.r#fn, &[]);
+        let read = super::kernel::apps(st, f, xs);
+        let l = [("s".to_string(), LogicalTy::Snap { s: shape })];
+        if under
+            .check(st, &l, &read, &LogicalTy::Ty { r#type: o.ty })
+            .is_err()
+        {
+            return fail(
+                "the model definition does not read the struct's snapshot into its model type",
+            );
         }
     }
     // `core.check.call`: only a trusted function, which has no

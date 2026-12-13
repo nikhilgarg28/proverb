@@ -176,6 +176,11 @@ pub enum LogicalTy {
     Root {
         r: RootPerm,
     },
+    /// An opaque entry over a runtime type not yet known, whose snapshot
+    /// is a value of the model type `model` (`core.entry.held`).
+    Held {
+        model: Tm,
+    },
     None,
     /// A defined variable's type and value, `v : A := t` (`core.ctx`).
     /// Shared: the checker's state holds one for each primitive result
@@ -950,6 +955,11 @@ pub struct FnSig {
     /// `Closed` (`core.any.witness`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub closed: Vec<String>,
+    /// The `needs` entries declared over a runtime type not yet known, each
+    /// with that type: an entry of the type `held A` until the type is
+    /// known (`core.entry.held`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub held: Vec<(String, Ty)>,
 }
 
 /// A binary arithmetic or bitwise operation.
@@ -1125,6 +1135,23 @@ pub struct StructDecl {
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
     pub model: Option<String>,
+    /// Its own model, from its `Model` implementation, which replaces the
+    /// structural one wherever the struct is modeled
+    /// (`types.logical.model.replace`).
+    #[serde(default)]
+    pub own: Option<OwnModel>,
+}
+
+/// A struct's own model: its model type, a term over the logical
+/// variables of the struct's type parameters (each `a`'s snapshot type
+/// `a`, model type `a::model` and model function `a::model_of`), and the
+/// definition that reads a snapshot into it, which takes those variables in
+/// the order of the parameters, then the snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnModel {
+    pub ty: Tm,
+    #[serde(rename = "fn")]
+    pub r#fn: String,
 }
 
 /// A trait as the logic sees it: the family of the types of its logical

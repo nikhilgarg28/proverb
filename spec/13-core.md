@@ -50,6 +50,7 @@ T ::= int(w, sign, size) | bool | char | float(w)   primitive; w is a concrete s
     | A                                       a logical type (in a field or parameter position)
 
 A ::= Int | Prop | @P | Snap T | K<T..>(t..)  | ..     the logic's types; K ranges over permission types
+    | held T                                  an entry of a type not yet known (core.entry.held)
     | N<T..>(t..)                             a logical type declared in D, opaque ones included
 
 M ::= val | & | &mut                          modes
@@ -198,6 +199,28 @@ RFC 0011 distinguishes a checked body bearing a trust reason. A proof may
 use an explicit assumption site within that body under `trust.assume.local`.
 The check is required equally for elaborated and serialized Core input.
 
+r[core.entry.held]
+A `needs` entry may be declared over a runtime type `T` rather than a
+logical type: `z: M T`, the entry a source `needs(&T)` declares. What it is
+follows `T` once the signature's type parameters are replaced
+(`core.check.call`, `core.check.trait`), with `T` normalized
+(`core.ty.assoc`):
+
+- if `T` is a permission type (`K<T..>(t..)` or a root permission type in
+  type position), the entry is a permission of that type, taken by `M`;
+- if `T` has no type parameter or associated type left, the entry is a
+  logical value of `T`'s model type
+  ([types.logical.model.structural](02-types.md)), passed as a term;
+- otherwise the entry is opaque, of type `held T`. An opaque entry is
+  checked as a permission is: it is passed only as a variable or place whose
+  type is the same `held T`, by the entry's mode, and a `val` one is
+  consumed. Its snapshot is a value of `T`'s model type, which the logic may
+  read. No rule makes or duplicates an opaque entry.
+
+So a trait member's `&Self::N` entry is compared with an implementation's
+own entry after `Self` and `N` are replaced: with `N = Abort` it is the
+permission `Abort`, and with `N = ()` the unit value.
+
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;
 functions and trusted declarations; logic functions and logical types;
@@ -315,7 +338,8 @@ only if every payload is. A type parameter is plain only when it is bounded
 `Copy`.
 
 A type is *Copy* when a value of it may be copied: a primitive, a pointer,
-a function pointer, a tuple or array of Copy types, a type parameter
+a function pointer, a proof or logical value other than a permission, which
+holds nothing, a tuple or array of Copy types, a type parameter
 bounded `Copy`, or a struct or enum declared `Copy` whose fields or
 payloads are Copy at its arguments. A Copy type has no cleanup: a program
 that declares a struct or enum `Copy` and `!Discard`, or `Copy` with a
@@ -808,6 +832,17 @@ or `<<` on unsigned operands gives the snapshot of the result modulo `2^W`
 (`x - y` as `(x + 2^W) - y`), whose fit follows from the prelude's
 `Nat.mod_lt`; an overflowing one gives that snapshot paired with whether it
 differs from the mathematical result (`2^W <= x + y`, or `x < y` for `-`).
+A proved signed `/` or `%` gives the snapshot of the prelude's `Int.tdiv`
+or `Int.tmod` of its operands (truncating toward zero), and a proved `-x`
+that of `Int.neg x`: each keeps the bound the operand's snapshot meets,
+by the prelude's `Int.tdiv_fits`, `Int.tmod_fits` and `Int.neg_fits`,
+except `MIN / -1` and `-MIN`, which their proof parameters rule out. A
+conversion between integer types that cannot fail (to a type whose range
+holds every value of the source's, signed to unsigned excluded) gives the
+snapshot of the same value, `Int.ofNat x` from unsigned to signed, whose
+fit follows from the source's bound, decided against the target's; a
+proved narrowing conversion from unsigned, or from signed to signed, does
+too, its fit following from its proof parameter.
 A primitive operation's declaration has no `gives`: what it gives is this
 value. Its result's content is a fresh variable `r`, defined in `L` as that
 value (`r : Snap T := t`, [core.ctx](#contexts)): the value mentions the
@@ -932,8 +967,18 @@ function `a::model_of : a -> a::model`; logic reads a value of `a` as
 `a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
 `T`'s snapshot type, model type and `fun x => model x : M` (the identity
 where the two types agree), so that at `u32` the model of a value is its
-`Nat`. A struct or enum whose declaration names no model, or a type that
-holds one, is seen by its snapshot type. An implementation's function has
+`Nat`. A logical field of a struct may have the model type `a::model` of
+one of its type parameters (`ModelOf<a>`); at type arguments it has the
+argument's model type. A struct or enum whose declaration names no model,
+or a type that holds one, is seen by its snapshot type. A struct whose declaration gives
+its own model, from its `Model` implementation
+([types.logical.model.replace](02-types.md)), is seen instead as that
+model type, a type over its type parameters' snapshot and model types, at
+its type arguments; its model function is the model definition the
+declaration names, at its type arguments' three variables and then the
+snapshot. The program is rejected unless that definition reads a snapshot
+of the struct into the model type under its type parameters' variables.
+An implementation's function has
 its member's signature with `Self` and the trait's parameters replaced:
 its parameter and result types are the same, and each of its generic
 parameters, `needs` and `gives` entries converts to the member's under the
@@ -941,7 +986,12 @@ entries before it, so an implementation may state its contract with logic
 fns unfolded ([gen.trait.contract](07-generics.md)). A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
-its receiver, arguments and associated types. The trait's indices are not
+its receiver, arguments and associated types. A generic implementation's
+witness may mention its type parameters' model types, their associated
+types and the interfaces its bounds bring; selecting the implementation at
+types instantiates the witness with them, as it instantiates the
+implementation's signatures, so the witness checked once serves every
+selection. The trait's indices are not
 among the interface's arguments: a logical member whose type mentions them
 takes them as its first arguments, so a witness serves every index of its
 uses. An implementation's index that only its receiver's or arguments'

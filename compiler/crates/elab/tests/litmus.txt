@@ -21,6 +21,8 @@ core-semantics/element-replaced-generic.accept.prvb: 1 left out
 core-semantics/element-replaced.accept.prvb: core accepts
 core-semantics/empty-linear-consume.accept.prvb: core accepts
 core-semantics/empty-linear-discard.reject.prvb: core rejects
+core-semantics/entry-kind-mismatch.reject.prvb: 4 left out
+core-semantics/entry-over-associated-type.accept.prvb: 7 left out
 core-semantics/linear-double-move.reject.prvb: core rejects
 core-semantics/linear-field-write-discard.reject.prvb: core rejects
 core-semantics/linear-return-aggregate.accept.prvb: core accepts
@@ -109,7 +111,7 @@ mod-std/primitive-method-needs-no-import.accept.prvb: 1 left out
 mod-vis/field-pub-module.accept.prvb: core accepts
 name-binding/alias-logical-bound.accept.prvb: core accepts
 name-binding/block-forward.accept.prvb: core accepts
-name-binding/class-alias-identity.accept.prvb: 1 left out
+name-binding/class-alias-identity.accept.prvb: core accepts
 name-binding/constant-pattern.accept.prvb: 2 left out
 name-binding/contract-input.accept.prvb: 1 left out
 name-binding/direct-alias.accept.prvb: core accepts
@@ -272,6 +274,7 @@ types-logical/recursive-non-uniform.reject.prvb: 1 left out
 types-logical/recursive-proof-about-self.reject.prvb: 4 left out
 types-logical/recursive-proof-of-other-field.accept.prvb: 4 left out
 types-logical/size-declared-by-source.reject.prvb: 2 left out
+types-logical/size-equation.accept.prvb: 1 left out
 types-logical/snapshot-grants-nothing.reject.prvb: 1 left out
 types-logical/snapshot-numeral-field.accept.prvb: P0200
 types-logical/snapshot-numeral-inferred.accept.prvb: 1 left out

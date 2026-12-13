@@ -252,6 +252,12 @@ fn gval<T: Val>(p: &GPair<T>) -> (result: val u32) {
     return (copy r)
 }
 
+fn pair_sum<T: Val>(p: &GPair<T>) -> (result: val u32) {
+    var r: u32;
+    r := sum<GPair<T>>(&p, &p);
+    return (copy r)
+}
+
 fn consume<T>(x: T) -> (result: val u32) {
     var u: ();
     u := drop<T>(move x);

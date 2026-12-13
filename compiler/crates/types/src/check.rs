@@ -569,6 +569,9 @@ struct Fcx<'c, 'r> {
     /// each `unfold!` of the body, by its call's node, for the access
     /// rules once the call's types are known (`logic.unfold.lookup`)
     unfolds: Vec<(u32, Span)>,
+    /// how many of `f.bounds`, after the signature's, the scope's
+    /// bounds imply through `where` clauses (`implied_where_bounds`)
+    implied_bounds: usize,
 }
 
 /// The types made most often, made once.
@@ -791,6 +794,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             arm_scope: None,
             by_types: Vec::new(),
             unfolds: Vec::new(),
+            implied_bounds: 0,
             common: Common {
                 unit: Ty::default(),
                 bool: Ty::default(),
@@ -806,7 +810,72 @@ impl<'c, 'r> Fcx<'c, 'r> {
             error: fcx.tys.mk(Kind::Error),
             never: fcx.tys.mk(Kind::Never),
         };
+        fcx.implied_where_bounds();
         fcx
+    }
+
+    /// The `where` bounds the scope's bounds imply, through their traits
+    /// and supertraits (`core.check.trait.acyclic`), whose
+    /// receiver is not the bound's own receiver (`PartialOrd`'s
+    /// `where ModelOf<Self>: PartialOrder` under `T: PartialOrd`): assumed
+    /// in the scope as written bounds are (`gen.trait.assoc-bound`). A
+    /// supertrait stays implied by its trait.
+    fn implied_where_bounds(&mut self) {
+        let model = self.cx.sigs.model_trait;
+        let mut seen: Vec<TraitApplication> = self.f.bounds.clone();
+        let mut todo = seen.clone();
+        let mut implied = Vec::new();
+        while let Some(b) = todo.pop() {
+            // a reported cycle of supertraits (`trait Tr<T>: Tr<(T, T)>`)
+            // is cut off
+            if seen.len() > 256 {
+                break;
+            }
+            let Some(t) = self.cx.sigs.traits.get(&b.interface) else {
+                continue;
+            };
+            let args: Vec<Ty> = std::iter::once(b.receiver)
+                .chain(b.arguments.iter().copied())
+                .collect();
+            for sup in &t.bounds {
+                if Some(sup.interface) == model {
+                    continue;
+                }
+                // a supertrait leads on to its own requirements; an implied
+                // bound's own are the solver's to read from its trait, and
+                // following them could go on without end
+                // (`where Self::Item: Tr`)
+                let supertrait = matches!(self.tys.kind(sup.receiver), Kind::Param(0));
+                let mut app = TraitApplication {
+                    interface: sup.interface,
+                    receiver: self.tys.subst(sup.receiver, &args),
+                    arguments: sup
+                        .arguments
+                        .iter()
+                        .map(|&a| self.tys.subst(a, &args))
+                        .collect(),
+                };
+                if !supertrait {
+                    app.receiver = self.resolved_type(app.receiver);
+                    for k in 0..app.arguments.len() {
+                        app.arguments[k] = self.resolved_type(app.arguments[k]);
+                    }
+                }
+                if seen.contains(&app) {
+                    continue;
+                }
+                seen.push(app.clone());
+                if supertrait {
+                    todo.push(app);
+                } else {
+                    implied.push(app);
+                }
+            }
+        }
+        if !implied.is_empty() {
+            self.implied_bounds = implied.len();
+            self.f.to_mut().bounds.extend(implied);
+        }
     }
 }
 
@@ -4444,7 +4513,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             aliases: &self.cx.sigs.aliases,
             expanding: Vec::new(),
             binders: Vec::new(),
-            extra_bounds: &self.f.bounds[self.sig.bounds.len()..],
+            extra_bounds: &self.f.bounds[self.sig.bounds.len() + self.implied_bounds..],
             short_queries: vec![],
             filled: Some(&mut self.filled),
             equalities: Vec::new(),
@@ -6232,6 +6301,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     return self.mk(Kind::Float(width));
                 }
                 if let Some(t) = std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
+                    let own = self
+                        .cx
+                        .sigs
+                        .primitive_methods
+                        .get(&Kind::Int(t))
+                        .is_some_and(|m| m.contains_key(name.as_str()));
+                    if !own && let Some(fid) = self.model_member(&name) {
+                        let receiver = self.mk(Kind::Int(t));
+                        return self.call_trait_member(n, last, fid, &args, &[receiver]);
+                    }
                     return match self.find_primitive_method(Kind::Int(t), t.name(), &name, last) {
                         Method::Fn(fid, owner) => {
                             self.call_selected(n, fid, owner, last, &args, None)
@@ -6304,7 +6383,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.unchecked_args(&args);
                             return self.error_ty();
                         }
-                        Method::Unknown => {}
+                        Method::Unknown => {
+                            // a member of `Model`, which every type meets
+                            // (`types.logical.model`)
+                            if let Some(fid) = self.model_member(&name) {
+                                let receiver = match owner_type {
+                                    Some(t) => t,
+                                    None => {
+                                        let n_args = self.cx.sigs.adts[&id].generics.len();
+                                        let fresh = self.fresh_args(n_args);
+                                        let l = self.tys.mk_list(&fresh);
+                                        self.mk(Kind::Adt(id, l))
+                                    }
+                                };
+                                return self.call_trait_member(n, last, fid, &args, &[receiver]);
+                            }
+                        }
                     }
                 }
                 self.unchecked_args(&args)
@@ -6594,6 +6688,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
         }
         self.call_signature(n, fid, name, args, None, Some(actual))
+    }
+
+    /// The member `name` of `Model`, the trait every type meets
+    /// (`types.logical.model`): `T::model(s)` reads `T`'s model.
+    fn model_member(&self, name: &str) -> Option<FnId> {
+        let sigs = self.cx.sigs;
+        sigs.traits
+            .get(&sigs.model_trait?)?
+            .methods
+            .iter()
+            .copied()
+            .find(|f| sigs.fns[f.0 as usize].name == name)
     }
 
     fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
@@ -7219,6 +7325,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         match found.as_slice() {
+            [] if associated && self.model_member(name).is_some() => Method::Unknown,
+            // a logical type's size and its equations (`types.logical.size`),
+            // which this stage does not declare yet
+            [] if associated
+                && sigs.adts.get(&adt).is_some_and(|a| a.logical)
+                && (matches!(name, "size" | "size_by") || name.starts_with("size_eq_")) =>
+            {
+                Method::Unknown
+            }
             [] => {
                 // Recover the missing-import diagnostic even for an incomplete
                 // implementation whose public methods were unavailable to index.
@@ -8098,7 +8213,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.check(idx, Some(&exp));
                 e
             }
-            _ => {
+            base_kind => {
                 self.absorb(bty);
                 // a range index is a form of the index operation, not a
                 // `Range` value (`ops.range`)
@@ -8111,7 +8226,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let t = self.check(e, None);
                     self.absorb(t);
                 }
-                self.unknown()
+                // an error in the base makes the element an error
+                if matches!(base_kind, Kind::Error) {
+                    self.error_ty()
+                } else {
+                    self.unknown()
+                }
             }
         }
     }

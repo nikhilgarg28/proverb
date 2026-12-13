@@ -1048,6 +1048,81 @@ fn quotient_facts(a: &c::TmTree, own: &mut Vec<Fact>) {
     }
 }
 
+/// `t` one projection step on: `fst (mk x p)` is `x`, and a recursor at a
+/// constructor of an inductive type of the program is that constructor's
+/// case at its fields (iota, which the kernel's conversion confirms).
+fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
+    let (head, args) = spine(t)?;
+    let major = *args.last()?;
+    let (inner, inner_args) = spine(major)?;
+    if head == "PSigma.fst" {
+        return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2].clone());
+    }
+    let name = head.strip_suffix(".rec")?;
+    let ind = k.program.inductives.iter().find(|i| i.name == name)?;
+    let j = ind.ctors.iter().position(|c| c.name == inner)?;
+    let params = ind.params as usize;
+    if args.len() != params + 1 + ind.ctors.len() + 1 || inner_args.len() < params {
+        return None;
+    }
+    let mut case = args[params + 1 + j].clone();
+    for field in &inner_args[params..] {
+        let c::TmTree::Lam { body, .. } = case else {
+            return None;
+        };
+        case = super::holes::instantiate(&body, field);
+    }
+    Some(case)
+}
+
+/// `t` read as the kernel reads it: a field of a snapshot as the kernel's
+/// projection of it ([`c::kernel::Kernel::as_read`]), and every field of a
+/// value written out as that field, inside out (`projected`). The kernel
+/// computes `t` to it, so a fact or goal read this way has the same proof
+/// (`core.model`), and atoms that differ only so are one atom.
+fn normal(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: &c::TmTree,
+) -> c::TmTree {
+    let t = match t {
+        c::TmTree::App { f, a } => {
+            let f = normal(k, st, l, f);
+            c::tree::app(f, normal(k, st, l, a))
+        }
+        c::TmTree::Field { .. } => {
+            let id = c::tree::id(st, t);
+            return match k.as_read(st, l, &id) {
+                Some(r) if r != id => {
+                    let r = c::tree::tree(st, r);
+                    normal(k, st, l, &r)
+                }
+                _ => t.clone(),
+            };
+        }
+        _ => return t.clone(),
+    };
+    match projected(k, &t) {
+        Some(u) => normal(k, st, l, &u),
+        None => t,
+    }
+}
+
+impl Fact {
+    fn normal(
+        self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+    ) -> Fact {
+        match self {
+            Fact::Le(a, b, h) => Fact::Le(normal(k, st, l, &a), normal(k, st, l, &b), h),
+            Fact::Ne(a, b, h) => Fact::Ne(normal(k, st, l, &a), normal(k, st, l, &b), h),
+        }
+    }
+}
+
 /// A `Nat` atom's own facts: an integer snapshot's bound,
 /// `to_nat(a - b) + b = a` where `b <= a`, and the model of a defined
 /// variable (`core.ctx`) equal to that of its value, one definition at a
@@ -1644,10 +1719,15 @@ pub(super) fn prove(
         .into_iter()
         .flat_map(|(h, p)| comparisons(&h, &p))
         .collect();
+    let candidates: Vec<Fact> = candidates.into_iter().map(|f| f.normal(k, st, l)).collect();
+    let goal = &normal(k, st, l, goal);
     let mut fresh = 0;
     let refute_with =
         |st: &mut Store, start: Vec<Fact>, fresh: &mut usize| -> Result<c::TmTree, GaveUp> {
-            let mut facts = reach(k, st, l, start, candidates.clone())?;
+            let mut facts: Vec<Fact> = reach(k, st, l, start, candidates.clone())?
+                .into_iter()
+                .map(|f| f.normal(k, st, l))
+                .collect();
             let powers = powers(&facts);
             facts.extend(powers);
             cases(facts, 0, fresh)
