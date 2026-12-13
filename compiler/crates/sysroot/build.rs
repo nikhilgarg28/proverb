@@ -45,7 +45,13 @@ fn main() {
         .canonicalize()
         .expect("the compiler workspace");
     let repository = compiler.parent().expect("the repository");
-    let mut roots = vec![repository.join("std"), compiler.join("Cargo.lock")];
+    let sources = repository.join("std");
+    let mut roots = vec![
+        sources.clone(),
+        repository.join("litmus-chapter13/prelude.json"),
+        compiler.join("Cargo.toml"),
+        compiler.join("Cargo.lock"),
+    ];
     let mut crates: Vec<_> = std::fs::read_dir(compiler.join("crates"))
         .expect("the compiler's crates")
         .map(|e| e.expect("a directory entry").path())
@@ -69,7 +75,7 @@ fn main() {
         }
         // of `std/`, only what `proverb-std` embeds: its documentation
         // changes no library
-        if root.ends_with("std") {
+        if root == &sources {
             all.retain(|f| {
                 f.extension()
                     .is_some_and(|e| e == "prvb" || e == "template")

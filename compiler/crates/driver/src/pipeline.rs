@@ -739,18 +739,30 @@ pub fn load(
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
         let width = options.target.pointer_width.bits();
-        let library = timings.measure("std-load", || crate::sysroot::load(width))?;
-        let library_fns = library.checked_fns();
-        let mut st = library.new_store();
+        // An override was resolved and type checked together with the
+        // user package. Elaborate those same trees, including their bodies.
+        // Only the built-in library has a reusable checked prefix.
+        let library = if options.standard.is_some() {
+            None
+        } else {
+            Some(timings.measure("std-load", || crate::sysroot::load(width))?)
+        };
+        let mut st = library
+            .as_ref()
+            .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store());
         let (program, origins) = timings
-            .measure("chapter13-frontend", || {
-                proverb_elab::from_source::chapter13_program_after(
+            .measure("chapter13-frontend", || match &library {
+                Some(library) => proverb_elab::from_source::chapter13_program_after(
                     &mut st,
                     &resolved,
                     &checked,
                     &library.env,
                     &library.program,
+                ),
+                None => proverb_elab::from_source::chapter13_program(
+                    &mut st, &resolved, &checked, width,
                 )
+                .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins)),
             })
             .map_err(|stop| {
                 if let Some((file, node, help)) = &stop.unproved
@@ -792,8 +804,11 @@ pub fn load(
             core: Core::Chapter13(Box::new(Chapter13 {
                 store: std::sync::Arc::new(st),
                 program,
-                checked: library_fns,
-                library_kernel: library.kernel.clone(),
+                checked: library
+                    .as_ref()
+                    .map(|l| l.checked_fns())
+                    .unwrap_or_default(),
+                library_kernel: library.and_then(|l| l.kernel.clone()),
                 origins,
                 main,
             })),
