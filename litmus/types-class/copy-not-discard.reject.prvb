@@ -1,0 +1,6 @@
+//~ question: Is a type declared both `Copy` and `!Discard` rejected?
+//~ spec: types.class.copy
+//~ rfc: 0074
+
+#[derive(Copy, !Discard)] //~ error[P0215]: `Token` is declared `Copy` and also declared `!Discard`
+struct Token { id: u32 }

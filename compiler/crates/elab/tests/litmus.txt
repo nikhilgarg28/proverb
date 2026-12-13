@@ -287,6 +287,7 @@ types-param/linear-in-unmarked-param.reject.prvb: 1 left out
 types-param/param-used-twice.reject.prvb: 1 left out
 types-primitive/number-fixed-by-use.accept.prvb: core accepts
 types-primitive/unfixed-number-is-i32.accept.prvb: 1 left out
+types-slice/length-is-usize.accept.prvb: core rejects
 unfold-term/body-term.accept.prvb: P0200
 unfold-term/body-unfold.accept.prvb: P0200
 unfold-term/equation-by-hole.accept.prvb: P0200 P0312
@@ -313,6 +314,7 @@ values-alias/alias-shared-moved-out.reject.prvb: P0308
 values-alias/alias-shared-root-changed.reject.prvb: P0307
 values-alias/alias-slice.accept.prvb: 1 left out
 values-alias/alias-twice.reject.prvb: P0307
+values-drop/drop-same-bounds.accept.prvb: core rejects
 values-drop/drop-wraps-linear.accept.prvb: 1 left out
 values-element/assign-element.accept.prvb: core accepts
 values-element/assign-linear-element.reject.prvb: 1 left out

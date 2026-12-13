@@ -3,6 +3,25 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-13
+
+### Decisions recorded during the subset build ([RFC 0074](design/rfcs/0074-subset-build-decisions.md))
+
+- The owner accepted a record of the rule changes made during the subset
+  build: `types.class.copy`, `types.slice`, `core.check.len`,
+  `values.match.move`, `values.open.join`, `core.check.join`,
+  `core.check.drop-def`, `core.check.accessor-def`, `core.check.select`,
+  `core.check.trait`, `core.ctx`, `core.syntax.decls` and
+  `core.syntax.terms`. Each row cites the decision behind it. New with
+  the acceptance: Core `select` reads a union's variant by value.
+
+### `unreachable` in logical code (RFC 0055)
+
+- `logic.unreachable.logic` is no longer provisional: in logical code,
+  `unreachable(p)` is the empty match on `p` at the expected type, and its
+  argument may be a hole that the facts in scope fill with a proof of
+  `False`. The owner accepted the RFC on 2026-12-13.
+
 ## 2026-12-12
 
 ### Numerals as values of bounded integer types ([RFC 0068](design/rfcs/0068-bounded-integer-numerals.md))

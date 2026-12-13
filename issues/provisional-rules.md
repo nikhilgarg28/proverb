@@ -21,7 +21,6 @@ been confirmed.
 | `perm.tuple` | Tuples of permissions are needed shared only |
 | `ops.using.order` | Exits and drops interleaved in reverse order of declaration |
 | `ops.using.key` | The key named by a tuple pattern, `using (k, name) = e;` |
-| `logic.unreachable.logic` | `unreachable(p)` called in logical code is the empty match on `p` at the expected type (agents 2, 3 and 5, 2026-12-10) |
 | `life.lend` | `lend` and `lend_mut` trusted rather than written with one-field views; the rule *Lend held* is stated in words |
 | `gen.trait.assoc-bound` | A bound on an associated type of a trait built on |
 | `gen.derive.shape` | The shape types and the view of a value as its shape |
@@ -87,3 +86,9 @@ Confirmed `values.modes.operators` as recorded in
 arithmetic takes operands by value with the ordinary `Copy`/move behavior.
 Removed this rule from the undecided list. No additional operator
 overloading or implicit cloning is introduced; implementation is deferred.
+
+### 2026-12-13, owner, RFC 0055
+
+Confirmed `logic.unreachable.logic` by accepting RFC 0055: in logical code,
+`unreachable(p)` is the empty match on `p` at the expected type. Removed
+this rule from the undecided list.

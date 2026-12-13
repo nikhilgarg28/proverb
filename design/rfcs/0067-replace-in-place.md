@@ -105,6 +105,7 @@ field of it) is not supported by erasure yet, as for `:=`.
 | `core.syntax.statements` | `litmus/core-semantics/element-replaced.accept.prvb` |
 | `core.dyn.steps` | `litmus/core-semantics/element-replaced-generic.accept.prvb` |
 | `values.element.move` | `litmus/values-element/assign-element.accept.prvb`, `litmus/values-element/assign-linear-element.reject.prvb` |
+| `core.ctx.own` | `litmus/core-semantics/element-replaced.accept.prvb` |
 
 `core.ctx.own` and `core.ghost.homes` change only to list `replace` among
 the steps that move holdings, and `core.check.element`,
