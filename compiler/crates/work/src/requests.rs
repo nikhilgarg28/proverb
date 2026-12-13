@@ -24,6 +24,7 @@ pub struct Requests {
 struct State {
     active: BTreeMap<(Priority, Key), usize>,
     generation: u64,
+    dispatched: usize,
 }
 
 #[must_use = "dropping the ticket withdraws its request"]
@@ -33,7 +34,22 @@ pub struct Ticket<'a> {
 }
 
 impl Requests {
+    /// Count dispatches matched to an active interest across all passes.
+    pub fn dispatched(&self) -> usize {
+        self.state.lock().unwrap().dispatched
+    }
+
     pub fn request(&self, key: Key, priority: Priority) -> Ticket<'_> {
+        self.add(key, priority);
+        Ticket {
+            queue: self,
+            key: (priority, key),
+        }
+    }
+
+    /// Register a root for the lifetime of this revision. Temporary
+    /// subscribers should hold a ticket from [`Self::request`] instead.
+    pub fn add(&self, key: Key, priority: Priority) {
         let key = (priority, key);
         let mut state = self.state.lock().unwrap();
         let subscribers = state.active.entry(key).or_default();
@@ -41,7 +57,6 @@ impl Requests {
         if *subscribers == 1 {
             state.generation += 1;
         }
-        Ticket { queue: self, key }
     }
 }
 
@@ -142,7 +157,7 @@ where
         while pulled.remove(&front) {
             front += 1;
         }
-        let state = requests.state.lock().unwrap();
+        let mut state = requests.state.lock().unwrap();
         if generation != state.generation {
             generation = state.generation;
             candidate = state.active.keys().next_back().copied();
@@ -159,6 +174,7 @@ where
                     *head = links[i];
                     if i >= front {
                         pulled.insert(i);
+                        state.dispatched += 1;
                         return i;
                     }
                 }

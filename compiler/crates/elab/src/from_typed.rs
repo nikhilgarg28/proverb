@@ -1701,6 +1701,8 @@ fn trivial_interface(arity: usize) -> c::TmTree {
 /// its declaration's node, and the source node of each statement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnOrigins {
+    /// The originating source declaration, where an identity index exists.
+    pub identity: Option<proverb_types::identity::Identity>,
     pub name: String,
     pub file: u32,
     pub decl: t::NodeId,
@@ -1833,6 +1835,7 @@ fn elaborate_program_over(
                 }
                 prims.extend(ps);
                 origins.push(FnOrigins {
+                    identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
                     name: name.clone(),
                     file: d.file,
                     decl: d.node,

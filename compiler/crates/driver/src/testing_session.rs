@@ -22,6 +22,7 @@ pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
         }
     };
     let mut live = Session {
+        flags,
         library: &library,
         targets: BTreeMap::new(),
     };
@@ -78,6 +79,7 @@ impl From<&Options> for Key {
 }
 
 pub(super) struct Session<'lib> {
+    pub(super) flags: &'lib HarnessOptions,
     library: &'lib Library,
     targets: BTreeMap<Key, Target<'lib>>,
 }
@@ -138,11 +140,33 @@ impl Target<'_> {
         let source = &input.source;
         let program = &mut input.program;
         let mut bodies = program.bodies.len() + program.erased_fns.len();
+        let schedule = proverb_work::Schedule {
+            threads: options.threads,
+            requests: source.requests.as_ref(),
+        };
+        let mut identities = proverb_core::intern::FxMap::default();
+        if schedule.requests.is_some() {
+            identities.extend(
+                source
+                    .origins
+                    .iter()
+                    .filter_map(|o| Some((o.name.as_str(), o.identity?))),
+            );
+        }
+        let plan = proverb_core::chapter13::check::BodySchedule {
+            schedule,
+            identity: &|name| identities.get(name).copied(),
+        };
         let admitted = timings
             .measure("chapter13-check", || {
-                self.live.check_and_fill(st, program, options.threads)
+                self.live.check_and_fill(st, program, plan)
             })
             .map_err(|e| crate::build::chapter13_rejection(source, loaded, options, &e))?;
+        if let Some(requests) = &source.requests {
+            timings.stages.push(serde_json::json!({
+                "stage": "priority-dispatch", "ms": 0.0, "jobs": requests.dispatched()
+            }));
+        }
         if self.library.kernel.is_some() {
             bodies -= self.library.program.bodies.len() + self.library.program.erased_fns.len();
         }
