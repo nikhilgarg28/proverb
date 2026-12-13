@@ -52,10 +52,12 @@ Extern layouts obey C field order/padding. Other layouts remain private.
 
 ## Packed IR
 
-A [UnitPlan](src/unit.rs) pins a verified revision. Its header contains local
-types, the root signature and locals, and imported signatures. The plan
-records which calls and constructors need local numbering. Instructions
-remain in the original arena until requested.
+[UnitRequest::selected](src/unit.rs) checks the selected closure against
+the supported instruction and ABI subset before launch. It uses the AOT
+layout algorithm and shares computed layouts across that closure. Each
+request pins the verified revision. Only first demand builds a local
+`UnitPlan` with root signature, locals, imported signatures, types and
+relocations. Instructions remain in the original arena until requested.
 
 Each packed record starts with the bytes `PVIR` and version byte `1`.
 Postcard encodes the header, instruction count and instruction sequence.

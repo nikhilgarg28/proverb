@@ -7,7 +7,7 @@ mod unit;
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
-pub use unit::{Unit, UnitPlan};
+pub use unit::{Unit, UnitPlan, UnitRequest};
 pub use verify::verify;
 
 #[derive(Clone, Debug)]
@@ -184,6 +184,18 @@ impl<'p> Prepared<'p> {
     }
     pub fn called(&self) -> &BTreeSet<usize> {
         &self.called
+    }
+
+    /// Walk a selected closure directly, without scanning unrelated functions.
+    pub fn emitted_functions(&self) -> impl Iterator<Item = usize> + '_ {
+        let all = if self.selected.is_none() {
+            self.program.functions.len()
+        } else {
+            0
+        };
+        (0..all)
+            .chain(self.selected.iter().flatten().copied())
+            .filter(|&i| self.program.functions[i].body.is_some() || self.called.contains(&i))
     }
 
     pub fn emits(&self, id: usize) -> bool {

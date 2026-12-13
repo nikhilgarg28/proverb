@@ -9,7 +9,7 @@ use jitter::{
 };
 use jitter_store::{Memory, Store};
 use proverb_backend_cranelift::{self as native, NativeOptions};
-use proverb_codegen::{Prepared, UnitPlan, VerifiedProgram};
+use proverb_codegen::{Prepared, UnitRequest, VerifiedProgram};
 use proverb_erase::Linkage;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,7 +22,7 @@ use std::{
 use tokio::runtime::Runtime;
 
 struct Item {
-    plan: UnitPlan,
+    request: UnitRequest,
     input: OnceLock<Function>,
     report: bool,
 }
@@ -55,8 +55,12 @@ impl jitter::Revision for View {
         let Some(item) = self.0.items.get(name) else {
             return Ok(None);
         };
+        let plan = item
+            .request
+            .plan()
+            .context("qualified unit failed localization")?;
         let input = item.input.get_or_init(|| {
-            Function::new(name, item.plan.fingerprint().into(), self.0.environment)
+            Function::new(name, plan.fingerprint().into(), self.0.environment)
                 .expect("generated symbols are fixed-width hexadecimal")
         });
         Ok(Some(input.clone()))
@@ -70,11 +74,12 @@ impl jitter::Compiler for Compiler {
     }
     async fn compile(&self, f: Function, _: Priority) -> Result<Bytes> {
         let item = &self.items[f.name()];
-        ensure!(
-            item.plan.fingerprint() == f.source(),
-            "wrong compiler revision"
-        );
-        let bytes = item.plan.pack().map_err(anyhow::Error::msg)?;
+        let plan = item
+            .request
+            .plan()
+            .context("qualified unit failed localization")?;
+        ensure!(plan.fingerprint() == f.source(), "wrong compiler revision");
+        let bytes = plan.pack().map_err(anyhow::Error::msg)?;
         self.packed.fetch_add(bytes.len() as u64, Ordering::Relaxed);
         Ok(bytes.into())
     }
@@ -87,7 +92,9 @@ impl jitter::Codegen for Compiler {
     fn emit(&self, f: &Function, bytes: &[u8]) -> Result<Vec<u8>> {
         let item = &self.items[f.name()];
         let unit = item
-            .plan
+            .request
+            .plan()
+            .context("qualified unit failed localization")?
             .unpack(bytes)
             .map_err(anyhow::Error::msg)
             .context(jitter::InvalidIr)?;
@@ -141,12 +148,11 @@ impl Runner {
         {
             return Ok(None);
         }
-        for (id, f) in p
-            .functions
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| input.emits(*i))
-        {
+        let Some(requests) = UnitRequest::selected(verified, input) else {
+            return Ok(None);
+        };
+        for request in requests {
+            let f = request.function();
             let name = symbol(&f.name);
             let report = match &f.linkage {
                 Linkage::Export(entry) if bridges.contains(entry.as_str()) => {
@@ -156,14 +162,11 @@ impl Runner {
                 l if l.is_internal() => false,
                 _ => return Ok(None),
             };
-            let Some(plan) = UnitPlan::new(verified, input, id) else {
-                return Ok(None);
-            };
             if items
                 .insert(
                     name,
                     Item {
-                        plan,
+                        request,
                         input: OnceLock::new(),
                         report,
                     },
@@ -262,7 +265,7 @@ impl Runner {
                 .compiler
                 .items
                 .values()
-                .filter(|i| i.input.get().is_some())
+                .filter(|i| i.request.is_materialized())
                 .count();
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-unit","ms":0.0,"eligible":self.compiler.items.len(),
