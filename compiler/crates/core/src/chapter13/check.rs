@@ -760,7 +760,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn payload_of(&mut self, t: &Ty, v: &str) -> Option<Vec<Ty>> {
         match self.k.variants(self.st, t) {
             Some(vs) => lookup(&vs, v).cloned(),
-            None => self.k.union(self.st, t).and_then(|vs| lookup(&vs, v).cloned()),
+            None => self
+                .k
+                .union(self.st, t)
+                .and_then(|vs| lookup(&vs, v).cloned()),
         }
     }
 
@@ -3571,7 +3574,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
-                need!(!s.has_name(h), Rule::CheckSelect, "the name {h} is not fresh");
+                need!(
+                    !s.has_name(h),
+                    Rule::CheckSelect,
+                    "the name {h} is not fresh"
+                );
                 let payload = us.iter().filter(|u| !u.is_logical()).count();
                 let fresh = binds
                     .iter()
