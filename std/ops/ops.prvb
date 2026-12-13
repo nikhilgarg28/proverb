@@ -41,7 +41,7 @@ impl Assurance for Proved {
     logic fn weaken<p: Prop, q: Prop>(b: @(Self::bound(p)), h: @(p ==> q)) -> @(Self::bound(q)) {
         h(b)
     }
-    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! { unreachable(h(b)) }
+    fn fail<p: Prop>(b: @(Self::bound(p)), h: @(!p)) -> ! needs(&()) { unreachable(h(b)) }
 }
 
 // The bound is tested: `bound(p)` is `true`, owed by anyone, and `fail`
