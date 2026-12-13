@@ -6,7 +6,6 @@ use proverb_codegen::VerifiedProgram;
 use proverb_core::chapter13::check::FillingSession;
 use proverb_elab::from_typed::FactSearch;
 use proverb_erase::chapter13::{LiveSession, Revision};
-use proverb_store::terms::Store;
 use proverb_sysroot::Library;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -91,7 +90,7 @@ impl<'lib> Session<'lib> {
 
     pub(super) fn target(&mut self, options: &Options) -> &mut Target<'lib> {
         let make = || Target {
-            terms: None,
+            frontend: Default::default(),
             library: self.library,
             live: LiveSession::with_search(FactSearch, self.library.kernel.as_deref()),
             published: None,
@@ -100,6 +99,7 @@ impl<'lib> Session<'lib> {
         // Worker forks seal a store layer. Bound lookup depth and avoid
         // retaining obsolete terms indefinitely in a long-running process.
         if state
+            .frontend
             .terms
             .as_ref()
             .is_some_and(|s| s.lineage().len() >= 64)
@@ -111,7 +111,7 @@ impl<'lib> Session<'lib> {
 }
 
 pub(super) struct Target<'lib> {
-    pub(super) terms: Option<Store>,
+    pub(super) frontend: crate::pipeline::FrontendSession,
     library: &'lib Library,
     live: LiveSession<FillingSession<'lib, FactSearch>>,
     published: Option<Published>,
@@ -133,8 +133,8 @@ impl Target<'_> {
         validate: impl FnOnce(&proverb_core::chapter13::Program) -> Result<()>,
     ) -> Result<VerifiedProgram> {
         // Return the store even when admission rejects the revision.
-        self.terms = Some(std::mem::take(&mut input.store));
-        let st = self.terms.as_mut().unwrap();
+        self.frontend.terms = Some(std::mem::take(&mut input.store));
+        let st = self.frontend.terms.as_mut().unwrap();
         let source = &input.source;
         let program = &mut input.program;
         let mut bodies = program.bodies.len() + program.erased_fns.len();

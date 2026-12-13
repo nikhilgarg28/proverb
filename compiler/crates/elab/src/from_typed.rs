@@ -23,7 +23,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use proverb_core::layered::{LayeredMap, LayeredSet, LayeredVec};
 use std::fmt;
 use std::mem;
-use std::sync::Arc;
 
 use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
@@ -33,6 +32,8 @@ mod arrays;
 mod fuel;
 mod holes;
 mod linear;
+mod live;
+pub use live::ElaborationCache;
 mod logic;
 mod opening;
 mod ranges;
@@ -1727,7 +1728,7 @@ pub fn elaborate_program_with_origins(
     env: &Env,
     decls: &[t::TypedDecl],
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    elaborate_program_over(st, env, decls, c::prelude(), 1, None)
+    elaborate_program_over(st, env, decls, c::prelude(), 1, None, None)
 }
 
 /// The program of `decls` linked after `library`, a program already
@@ -1741,7 +1742,7 @@ pub fn elaborate_program_after(
     decls: &[t::TypedDecl],
     library: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    after_with_workers(st, env, decls, library, 1, None)
+    after_with_workers(st, env, decls, library, 1, None, None)
 }
 
 pub(crate) fn after_with_workers(
@@ -1751,8 +1752,9 @@ pub(crate) fn after_with_workers(
     library: &c::Program,
     threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
+    cache: Option<&mut ElaborationCache>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    let (p, origins) = elaborate_program_over(st, env, decls, library, threads, ids)?;
+    let (p, origins) = elaborate_program_over(st, env, decls, library, threads, ids, cache)?;
     Ok((p.linked_after(library), origins))
 }
 
@@ -1763,6 +1765,7 @@ fn elaborate_program_over(
     base: &c::Program,
     threads: usize,
     ids: Option<&proverb_types::identity::Identities>,
+    cache: Option<&mut ElaborationCache>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
     let mut p = c::Program {
         pointer_width: Some(env.pointer_width),
@@ -1778,110 +1781,85 @@ fn elaborate_program_over(
     let mut defaults: BTreeSet<String> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![];
     let mut sigs: Vec<PendingSig> = vec![];
-    // Each declaration is elaborated in a store of its own over what the
-    // environment holds, and what it keeps is made in the program's store
-    // in source order: what its search made and dropped is let go with
-    // its store, and the program's ids do not depend on the order in
-    // which declarations are elaborated.
-    let shared = Arc::new(mem::take(st));
-    *st = Store::over_sealed(shared.clone());
-    // Bound retained scratch stores, even if an early declaration is slow.
-    // Only the ordered reducer below may allocate program-wide IDs.
-    proverb_work::ordered(
-        decls.len(),
-        threads,
-        |i| {
-            let d = &decls[i];
-            ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
-                .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
-        },
-        |i| {
-            let mut own = Store::over_sealed(shared.clone());
-            elaborate(&mut own, env, &decls[i]).map(|item| (own, item))
-        },
-        |i, result| {
-            let d = &decls[i];
-            let path = d.path_of(d.path).to_string();
-            let (own, mut elaborated) = result?;
-            elaborated.ids(&mut c::ids::Moved::new(&own, st));
-            drop(own);
-            if let Some(m) = env.members.get(&path)
-                && !env.logic_decls.contains(&path)
-            {
-                let Elaborated::Fn(f) = &elaborated else {
-                    return unsupported(d.node, "this kind of trait member");
-                };
-                if !f.sig_holes.is_empty() {
-                    return unsupported(
-                        d.node,
-                        "a trait member whose contract leaves proofs to find",
-                    );
-                }
-                let mut sig = f.sig.clone();
-                if sig.type_params.len() < m.trait_arity {
-                    return unsupported(d.node, "a trait member without its trait's types");
-                }
-                sig.type_params.drain(..m.trait_arity);
-                // the trait's indices are the trait's binders, not the member's
-                // (`core.check.trait`)
-                if sig.generic.len() < m.trait_indices {
-                    return unsupported(d.node, "a trait member without its trait's indices");
-                }
-                sig.generic.drain(..m.trait_indices);
-                member_sigs.insert(path.clone(), sig);
-                if f.body.is_none() {
-                    return Ok(());
-                }
-                defaults.insert(path);
+    live::deliver(st, env, decls, threads, ids, cache, |i, elaborated| {
+        let d = &decls[i];
+        let path = d.path_of(d.path).to_string();
+        if let Some(m) = env.members.get(&path)
+            && !env.logic_decls.contains(&path)
+        {
+            let Elaborated::Fn(f) = &elaborated else {
+                return unsupported(d.node, "this kind of trait member");
+            };
+            if !f.sig_holes.is_empty() {
+                return unsupported(
+                    d.node,
+                    "a trait member whose contract leaves proofs to find",
+                );
             }
-            match elaborated {
-                Elaborated::Fn(f) => {
-                    let ElabFn {
-                        name,
-                        sig,
-                        body,
-                        origins: o,
-                        prims: ps,
-                        sig_holes,
-                        unwritten,
-                    } = *f;
-                    if !sig_holes.is_empty() {
-                        sigs.push(PendingSig {
-                            name: name.clone(),
-                            file: d.file,
-                            holes: sig_holes,
-                        });
-                    }
-                    prims.extend(ps);
-                    origins.push(FnOrigins {
+            let mut sig = f.sig.clone();
+            if sig.type_params.len() < m.trait_arity {
+                return unsupported(d.node, "a trait member without its trait's types");
+            }
+            sig.type_params.drain(..m.trait_arity);
+            // the trait's indices are the trait's binders, not the member's
+            // (`core.check.trait`)
+            if sig.generic.len() < m.trait_indices {
+                return unsupported(d.node, "a trait member without its trait's indices");
+            }
+            sig.generic.drain(..m.trait_indices);
+            member_sigs.insert(path.clone(), sig);
+            if f.body.is_none() {
+                return Ok(());
+            }
+            defaults.insert(path);
+        }
+        match elaborated {
+            Elaborated::Fn(f) => {
+                let ElabFn {
+                    name,
+                    sig,
+                    body,
+                    origins: o,
+                    prims: ps,
+                    sig_holes,
+                    unwritten,
+                } = *f;
+                if !sig_holes.is_empty() {
+                    sigs.push(PendingSig {
                         name: name.clone(),
                         file: d.file,
-                        decl: d.node,
-                        origins: o,
-                        unwritten,
+                        holes: sig_holes,
                     });
-                    if let Some(b) = body {
-                        p.bodies.push((name.clone(), b));
-                    }
-                    p.fns.push((name, sig));
                 }
-                Elaborated::Struct(s) => p.structs.push(s),
-                Elaborated::Enum(e) => p.enums.push(e),
-                Elaborated::Trait(t, i) => {
-                    p.traits.push(t);
-                    p.inductives.extend(i);
+                prims.extend(ps);
+                origins.push(FnOrigins {
+                    name: name.clone(),
+                    file: d.file,
+                    decl: d.node,
+                    origins: o,
+                    unwritten,
+                });
+                if let Some(b) = body {
+                    p.bodies.push((name.clone(), b));
                 }
-                Elaborated::Impl(i) => p.impls.push(i),
-                Elaborated::Definitions(ds) => p.definitions.extend(ds),
-                Elaborated::Pending(def) => pending.push(*def),
-                Elaborated::Inductive(i) => p.inductives.push(i),
-                Elaborated::Bound(b) => p.bound.extend(b),
-                Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
-                Elaborated::Nothing => {}
+                p.fns.push((name, sig));
             }
-            Ok(())
-        },
-    )?;
+            Elaborated::Struct(s) => p.structs.push(s),
+            Elaborated::Enum(e) => p.enums.push(e),
+            Elaborated::Trait(t, i) => {
+                p.traits.push(t);
+                p.inductives.extend(i);
+            }
+            Elaborated::Impl(i) => p.impls.push(i),
+            Elaborated::Definitions(ds) => p.definitions.extend(ds),
+            Elaborated::Pending(def) => pending.push(*def),
+            Elaborated::Inductive(i) => p.inductives.push(i),
+            Elaborated::Bound(b) => p.bound.extend(b),
+            Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
+            Elaborated::Nothing => {}
+        }
+        Ok(())
+    })?;
     p.inductives.extend(env.model_inductives.iter().cloned());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     if !pending.is_empty() || !sigs.is_empty() {

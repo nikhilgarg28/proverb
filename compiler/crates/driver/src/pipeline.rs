@@ -445,7 +445,13 @@ pub fn load(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
 ) -> Result<Loaded> {
-    load_in(options, timings, protected, package, &mut None)
+    load_in(options, timings, protected, package, None)
+}
+
+#[derive(Default)]
+pub struct FrontendSession {
+    pub(super) terms: Option<proverb_store::terms::Store>,
+    elaboration: proverb_elab::from_typed::ElaborationCache,
 }
 
 /// Retain the target's store across elaborations. Transfer it with the
@@ -457,7 +463,7 @@ pub fn load_in(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
-    terms: &mut Option<proverb_store::terms::Store>,
+    session: Option<&mut FrontendSession>,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -827,6 +833,11 @@ pub fn load_in(
         } else {
             Some(timings.measure("std-load", || crate::sysroot::load(width))?)
         };
+        let mut fresh = None;
+        let (terms, mut replay) = match session {
+            Some(s) => (&mut s.terms, Some(&mut s.elaboration)),
+            None => (&mut fresh, None),
+        };
         let st = terms.get_or_insert_with(|| {
             library
                 .as_ref()
@@ -841,6 +852,7 @@ pub fn load_in(
                     &library.env,
                     &library.program,
                     options.threads,
+                    replay.as_deref_mut(),
                 ),
                 None => {
                     proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width)
@@ -883,6 +895,10 @@ pub fn load_in(
                     "Build without --chapter13.",
                 )
             })?;
+        if let (Some(cache), Some(_)) = (replay, &library) {
+            let (hits, misses) = cache.counts();
+            timings.reuse("elaborated-decl", hits, misses);
+        }
         // The language rejects unbounded instantiation even for an
         // unreachable function or a profile using shared bodies.
         if let Some(growth) = timings.measure("generic-growth", || {

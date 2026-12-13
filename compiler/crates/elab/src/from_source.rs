@@ -192,6 +192,7 @@ pub fn chapter13_program_after(
         std_env,
         library,
         1,
+        None,
     )
 }
 
@@ -203,10 +204,19 @@ pub fn chapter13_program_parallel(
     std_env: &Env,
     library: &c::Program,
     threads: usize,
+    cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let identities = checked.identities.clone();
     let own = collect_trees(typed_out::into_trees(resolved, checked))?;
-    elaborate_client(st, own, identities.as_deref(), std_env, library, threads)
+    elaborate_client(
+        st,
+        own,
+        identities.as_deref(),
+        std_env,
+        library,
+        threads,
+        cache,
+    )
 }
 
 fn elaborate_client(
@@ -216,9 +226,11 @@ fn elaborate_client(
     std_env: &Env,
     library: &c::Program,
     threads: usize,
+    cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let env = std_env.clone().source(&own).with(st, &own);
-    after_with_workers(st, &env, &own, library, threads, identities).map_err(elaboration_stop)
+    after_with_workers(st, &env, &own, library, threads, identities, cache)
+        .map_err(elaboration_stop)
 }
 
 /// Each declaration of the standard library by its kind and canonical
@@ -455,6 +467,48 @@ fn uses_only_covered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_declarations_match_clean_elaboration_in_source_order() {
+        use crate::from_typed::ElaborationCache;
+        let mut cache = ElaborationCache::default();
+        let mut st = c::new_store();
+        let mut run = |st: &mut Store, values: [u32; 5], reverse: bool, width, misses| {
+            let text = values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| format!("fn item{i}() -> u32 {{ {v}u32 }}\n"))
+                .collect::<String>();
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let mut own = own_trees(&resolved, &checked).unwrap();
+            assert_eq!(own.len(), 5);
+            if reverse {
+                own.reverse();
+            }
+            let env = Env::empty(width).source(&own).with(st, &own);
+            let depth = st.lineage().len();
+            let actual =
+                after_with_workers(st, &env, &own, c::prelude(), 3, None, Some(&mut cache))
+                    .unwrap();
+            assert_eq!(cache.counts(), (own.len() - misses, misses));
+            if misses == 0 {
+                assert_eq!(st.lineage().len(), depth);
+            }
+            // Recompute every declaration in the same term arena so
+            // equality covers term IDs as well as statement origins.
+            let clean = after_with_workers(st, &env, &own, c::prelude(), 1, None, None).unwrap();
+            assert_eq!(actual, clean);
+        };
+        run(&mut st, [1; 5], false, 64, 5);
+        run(&mut st, [1; 5], true, 64, 0);
+        run(&mut st, [2, 1, 2, 1, 2], false, 64, 3);
+        run(&mut st, [2; 5], false, 64, 2);
+        run(&mut st, [2; 5], false, 32, 5);
+        run(&mut st, [2; 5], false, 32, 0);
+        run(&mut c::new_store(), [2; 5], false, 32, 5);
+    }
 
     #[test]
     fn only_named_bodies_get_equations_and_only_written_sites_use_them() {
