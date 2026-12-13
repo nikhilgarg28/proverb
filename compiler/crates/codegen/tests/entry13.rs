@@ -89,7 +89,7 @@ fn main_may_not_need_a_root_twice_or_borrowed() {
         root("a", c::Mode::Val, c::RootPerm::Abort),
         root("b", c::Mode::Val, c::RootPerm::Abort),
     ]);
-    assert!(twice.unwrap_err().contains("only once"));
+    assert_eq!(twice.unwrap_err(), "an entry may list each root once");
     let borrowed = entry(vec![root("a", c::Mode::Shr, c::RootPerm::Abort)]);
-    assert!(borrowed.unwrap_err().contains("each by value"));
+    assert_eq!(borrowed.unwrap_err(), "an entry takes its roots by value");
 }

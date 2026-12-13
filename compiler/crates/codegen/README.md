@@ -42,9 +42,12 @@ from `Checked` original core before any obligations can disappear. Erasure
 returns an `Executable` owning immutable runtime IR and the selected index;
 its token cannot be constructed independently or reused with a clone of the
 IR. All backends check this association before generating a launcher.
-The original signature must have no inputs, logical parameters, requirements
-or permission results, and must be an ordinary definition returning unit
-or u32. Pure postconditions remain checked. Library emission needs no entry.
+The original signature must be an ordinary definition returning unit or
+u32 without arguments, logical parameters or permission results. The legacy
+launcher requires an empty needs list. Chapter 13 grants only the requested
+root permissions, each once and by value, to main or a test entry. Both
+use `validate_entry_roots` before erasure. Ordinary calls must still supply
+the evidence. Pure postconditions remain checked. Library emission needs no entry.
 
 `native_layout` computes the shared Linux x86-64 layout for Cranelift and LLVM.
 It is only used after verification; it does not establish source soundness.
