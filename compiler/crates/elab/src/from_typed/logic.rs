@@ -3276,6 +3276,11 @@ impl Types<'_> {
     /// `final!(x)` in a signature (`fn.final`): the model of what the
     /// `&mut` parameter `x` holds when the borrow ends, `final x`.
     fn final_value(&self, e: &t::Expr, x: t::LocalId, s: &mut Scope) -> R<c::TmTree> {
+        let (ty, at) = self.final_snapshot(e, x, s)?;
+        self.model_of(e.node, ty, at)
+    }
+
+    fn final_snapshot(&self, e: &t::Expr, x: t::LocalId, s: &Scope) -> R<(t::TyId, c::TmTree)> {
         let borrowed = match &self.d.kind {
             t::DeclKind::Fn(f) if f.ret_mode == t::Mode::Mut && f.result == Some(x) => Some(f.ret),
             t::DeclKind::Fn(f) => f
@@ -3294,7 +3299,7 @@ impl Types<'_> {
         let at = c::TmTree::Var {
             x: k::final_name(&s.names[x.0 as usize]),
         };
-        self.model_of(e.node, ty, at)
+        Ok((ty, at))
     }
 
     /// The snapshot of a run-time place a signature names.
@@ -3302,6 +3307,7 @@ impl Types<'_> {
         use t::ExprKind as K;
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),
+            K::Final(x) => Ok(self.final_snapshot(e, *x, s)?.1),
             K::Local(x) if s.parts.iter().any(|(p, _)| p == x) => Ok(s
                 .parts
                 .iter()

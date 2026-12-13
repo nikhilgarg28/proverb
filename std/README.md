@@ -254,3 +254,11 @@ and depth limit of 32 protect the generator. Proof costs can become high
 well before those limits. Use a standalone array of slots for larger
 sparse construction. The current array-field methods index elements by
 value and require copies when moving out through an index is unavailable.
+
+[An in-place builder for two slots](../perf/partial/in_place.prvb)
+uses a single `push(&mut self, x)` and a checked step per index. Its
+postconditions refer to the state after the borrow as `final!(self)`.
+The first push proves that the other slot stays empty. The second
+proves that the first slot keeps its value. After both pushes,
+`complete` returns a whole array. This example uses a fixed capacity
+and copyable elements.

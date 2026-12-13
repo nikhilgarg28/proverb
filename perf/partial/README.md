@@ -175,3 +175,27 @@ overlap. None contained the Chapter 13 search frames counted above.
 `Traits::bound_traits` scans implementations and constructs candidate
 receiver patterns. An index by receiver type would still have to include
 generic implementations and preserve ambiguity diagnostics.
+
+## In-place construction
+
+[The mutable version](in_place.prvb) exposes one `push(&mut self, x)`.
+It branches on the current length and delegates to a checked step for
+each literal index. The contract records the new length, which slots
+are full, the value just written and the preservation of the previous
+value. The caller can push twice and finish. The driver tests reject
+a third push, an early finish, a wrong step and false length and
+payload equations.
+
+For `final!(self).data[0]`, taking the model of the whole record first
+would give the prover a list and lose the array's fixed bound. The
+compiler projects an in-bounds literal element from the final snapshot
+before computing its model. It can also project scalar fields such as
+`len` without modeling unrelated arrays. A user-defined model can
+change the interpretation of a field, so the optimization applies only
+to structural paths. The root still needs an exclusive borrow.
+
+This proves each method's contract. The checker cannot yet derive an
+additional caller contract that simply states both concrete output
+values after two pushes and a finish. The example checks the final
+tags and computes the result at runtime. The [release code comparison](../runtime/SLOTS.md#two-in-place-pushes)
+also tests the calculation with variable inputs.

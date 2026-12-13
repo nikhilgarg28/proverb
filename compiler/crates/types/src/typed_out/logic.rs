@@ -330,11 +330,45 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// A structural field path rooted in `final!(x)`. Keep the checked
+    /// array type at the subscript so its length survives until elaboration.
+    /// A custom model need not represent the fields of the original value.
+    fn final_path(&self, e: &t::Expr) -> bool {
+        match &e.kind {
+            t::ExprKind::Final(_) => true,
+            t::ExprKind::Field { base, .. } => {
+                self.body.exprs.get(&base.node.0).is_some_and(|&ty| {
+                    !crate::projection::replaced_model(self.sigs, self.view.kind(ty))
+                }) && self.final_path(base)
+            }
+            _ => false,
+        }
+    }
+
+    fn indexed_snapshot(&mut self, base: Node<'a>, list: &t::Expr) -> R<Option<Box<t::Expr>>> {
+        if let t::ExprKind::Model(array) = &list.kind {
+            return Ok(Some(array.clone()));
+        }
+        if self.final_path(list)
+            && let Some(&ty) = self.body.exprs.get(&base.index())
+            && matches!(self.view.kind(ty), Kind::Array(..))
+        {
+            return Ok(Some(Box::new(t::Expr {
+                ty: self.ty(base, ty)?,
+                ..list.clone()
+            })));
+        }
+        Ok(None)
+    }
+
     /// `a[i]` in logical code: a call of std's `List::get` on the list `a`
     /// is, or an array's or slice's model, at a `Nat`, its proof that `i`
     /// is within the list to be found (`logic.index`).
     fn logic_index(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let parts: Vec<Node<'a>> = n.children().filter(|c| super::is_expr(c.kind())).collect();
+        let parts: Vec<Node<'a>> = n
+            .children()
+            .filter(|c| super::is_expr(c.kind()) || c.kind() == K::FinalExpr)
+            .collect();
         let [base, idx] = parts[..] else {
             return unsupported(n, "an index with no base or no index");
         };
@@ -360,13 +394,13 @@ impl<'a> Emit<'a> {
         // tag used by place selection, including under a field path.
         // Logic binders, slices and unknown bounds still use List::get.
         if self.returning.is_some()
-            && let t::ExprKind::Model(array) = &list.kind
+            && let t::ExprKind::Lit(t::Lit::Int(raw)) = &index.kind
+            && let Ok(i) = raw.parse::<u128>()
+            && let Some(array) = self.indexed_snapshot(base, &list)?
             && let t::Ty::Array {
                 elem: element,
                 len: t::LenKey::Lit(n_elems),
             } = self.tys[array.ty.0 as usize]
-            && let t::ExprKind::Lit(t::Lit::Int(raw)) = &index.kind
-            && let Ok(i) = raw.parse::<u128>()
             && i < u128::from(n_elems)
         {
             let node = t::NodeId(n.index());
@@ -379,7 +413,7 @@ impl<'a> Emit<'a> {
                     ty: element,
                     role: t::Role::Runtime,
                     kind: t::ExprKind::Index {
-                        base: array.clone(),
+                        base: array,
                         index: Box::new(index),
                         via: None,
                     },
@@ -1042,17 +1076,53 @@ impl<'a> Emit<'a> {
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };
-        let ty = match self.model_ty(n, checked)? {
+        let model = self.model_ty(n, checked)?;
+        let node = t::NodeId(n.index());
+        let field = field.text(self.text).to_string();
+        // For a structural record with fixed arrays, project a scalar
+        // before computing its model. Modeling the entire record would
+        // have to turn even the unrelated arrays into lists.
+        if let Some(ty) = model
+            && matches!(
+                self.view.kind(checked),
+                Kind::Int(_) | Kind::Bool | Kind::Char
+            )
+            && self.final_path(&base)
+            && let Some(&parent) = self.body.exprs.get(&base.node.0)
+            && let Kind::Adt(id, _) = self.view.kind(parent)
+            && !crate::projection::replaced_model(self.sigs, self.view.kind(parent))
+            && self.sigs.adts.get(&id).is_some_and(|adt| {
+                adt.fields
+                    .iter()
+                    .any(|f| matches!(self.view.kind(f.ty), Kind::Array(..)))
+            })
+        {
+            return Ok(t::Expr {
+                node,
+                ty,
+                role: self.role(ty),
+                kind: t::ExprKind::Model(Box::new(t::Expr {
+                    node,
+                    ty: self.ty(n, checked)?,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Field {
+                        base: Box::new(base),
+                        field,
+                    },
+                })),
+            });
+        }
+        let ty = match model {
             Some(m) => m,
             None => self.ty(n, checked)?,
         };
         Ok(t::Expr {
-            node: t::NodeId(n.index()),
+            node,
             ty,
             role: self.role(ty),
             kind: t::ExprKind::Field {
                 base: Box::new(base),
-                field: field.text(self.text).to_string(),
+                field,
             },
         })
     }

@@ -5414,6 +5414,92 @@ fn partial_values_prefix_builder_preserves_contents_and_order() {
     }
 }
 
+#[test]
+fn partial_values_final_array_keeps_the_bound_and_the_other_element() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Slot;
+fn set<T: Copy>(data: &mut [Slot<T>; 2], x: T)
+    needs(@(matches!(data[0], Slot::Empty)))
+    gives(@(matches!(final!(data)[0], Slot::Full(_))),
+          @(final!(data)[0] === Slot::Full(x)),
+          @(final!(data)[1] === data[1]))
+{
+    data[0].write(x);
+}
+fn main() -> u32 {
+    let mut a: [Slot<u32>; 2] = [Slot::Empty, Slot::Full(7)];
+    set(&mut a, 2);
+    a[0].get()
+}
+"#;
+    w.write("set.prvb", program);
+    success(w.run(&["check", "set.prvb", "--chapter13"]));
+    for bad in [
+        program.replace("final!(data)[1]", "final!(data)[2]"),
+        program.replace(
+            "final!(data)[1] === data[1]",
+            "final!(data)[1] === Slot::Full(x)",
+        ),
+        program.replace(
+            "final!(data)[0] === Slot::Full(x)",
+            "final!(data)[0] === Slot::Empty",
+        ),
+        program.replace("data[0].write(x);", ""),
+    ] {
+        assert_ne!(bad, program);
+        w.write("set.prvb", bad);
+        let out = w.run(&["check", "set.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+    // A final projection does not turn a shared parameter into an
+    // exclusive one. Remove the write too so only the contract is bad.
+    let shared = program
+        .replace("&mut [Slot", "&[Slot")
+        .replace("&mut a, ", "&a, ")
+        .replace("data[0].write(x);", "");
+    w.write("set.prvb", shared);
+    let out = w.run(&["check", "set.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success() && why.contains("`final!` outside the signature"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_in_place_prefix_builder_preserves_contents_and_order() {
+    let w = Workspace::new();
+    let program = include_str!("../../../../perf/partial/in_place.prvb");
+    w.write("fill.prvb", program);
+    success(w.run(&["check", "fill.prvb", "--chapter13"]));
+    for bad in [
+        program.replace("b.push(7);", "b.push(7); b.push(9);"),
+        program.replace("b.push(2);", "b.second(2);"),
+        program.replace("b.push(7);", ""),
+        program.replace("self.second(x);", "self.first(x);"),
+        program.replace(
+            "final!(self).len === self.len + 1",
+            "final!(self).len === self.len",
+        ),
+        program.replace("self.len = 2;", "self.len = 1;"),
+        program.replace(
+            "final!(self).data[0] === self.data[0]",
+            "final!(self).data[0] === Slot::Empty",
+        ),
+        program.replace(
+            "final!(self).data[1] === Slot::Full(x)",
+            "final!(self).data[1] === Slot::Empty",
+        ),
+    ] {
+        assert_ne!(bad, program);
+        w.write("fill.prvb", bad);
+        let out = w.run(&["check", "fill.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn partial_values_generic_array_stride_includes_padding() {
