@@ -152,3 +152,146 @@ fn programs_erase_for_a_32_bit_target() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     eprintln!("{erased} erased, {records} type records");
 }
+
+#[test]
+fn live_edits_recheck_and_relower_only_the_changed_leaf() {
+    use proverb_codegen::VerifiedProgram;
+    use proverb_erase::chapter13::{LiveSession, Specialization::*, erase_with};
+    use proverb_target::{PointerWidth, Target};
+    use std::sync::Arc;
+    let mut st = c::new_store();
+    let mut fixture: Fixture = read(
+        &mut st,
+        &corpus().join("generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json"),
+    );
+    let p = &mut fixture.program;
+    p.pointer_width = Some(64);
+    let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
+    let main = p.bodies.iter().position(|(n, _)| n == "main").unwrap();
+    p.fns.push(("leaf".into(), sig));
+    p.bodies.push(("leaf".into(), p.bodies[main].1.clone()));
+    p.bodies[main].1 = serde_json::from_value(serde_json::json!({
+        "var": {"x":"r","ty":{"int":{"width":64,"signed":true,"size":false}},"rest":{
+            "assign":{"p":{"loc":{"x":"r"}},"r":{"call":{
+                "f":{"callee":{"fn":{"g":"leaf"}},"types":[],"indices":[]},
+                "args":[],"binds":[],"apart":[],"largs":[]
+            }},"rest":{"ret":{"o":{"copy":{"p":{"loc":{"x":"r"}}}},"gives":[]}}}
+        }}
+    }))
+    .unwrap();
+    let mut p = fixture.program.after(c::prelude());
+    let leaf = p
+        .bodies
+        .iter()
+        .position(|(name, _)| name == "leaf")
+        .unwrap();
+    let mut session = LiveSession::default();
+    let target = Target::LITTLE_64;
+    let cold = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert_eq!(cold.retained_instances, 0);
+    let total = cold.lowered_instances;
+    let first = VerifiedProgram::for_revision(&cold, None, 2).unwrap();
+    let pinned = cold.ir().clone();
+    let warm = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    assert!(Arc::ptr_eq(warm.ir(), &pinned));
+    assert_eq!(
+        (warm.retained_instances, warm.lowered_instances),
+        (total, 0)
+    );
+    let second = VerifiedProgram::for_revision(&warm, Some(&first), 2).unwrap();
+    assert!(std::ptr::eq(
+        first.interface().program(),
+        second.interface().program()
+    ));
+
+    // Change a constant while preserving both the call graph and the ABI.
+    let mut edited =
+        c::terms::with_store(&mut st, || serde_json::to_value(&p.bodies[leaf].1).unwrap());
+    let literal = &mut edited["var"]["rest"]["assign"]["rest"]["var"]["rest"]["assign"]["r"]["call"]
+        ["args"][1]["val"]["o"]["const"]["c"]["int"]["value"];
+    assert_eq!(*literal, "1");
+    *literal = "2".into();
+    p.bodies[leaf].1 = c::terms::with_store(&mut st, || serde_json::from_value(edited).unwrap());
+    let updated = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 3)
+        .unwrap();
+    assert_eq!(
+        (updated.retained_instances, updated.lowered_instances),
+        (total - 1, 1)
+    );
+    assert_ne!(updated.ir(), &pinned);
+    assert_eq!(
+        **updated.ir(),
+        erase_with(updated.checked(), target, AlwaysSpecialize, 1).unwrap()
+    );
+    let current = VerifiedProgram::for_revision(&updated, Some(&first), 2).unwrap();
+    assert_ne!(current.interface().program(), first.interface().program());
+    // The case fact is checked but erased. Both the shared generic
+    // function and the adapter must agree with a clean build.
+    let specialized = updated.ir().clone();
+    let generic = p.bodies.iter().position(|(n, _)| n == "get_or").unwrap();
+    let rename_fact = |body: &mut c::Stmt, name: &str| {
+        let c::Stmt::Case { h, .. } = body else {
+            panic!("expected the generic case")
+        };
+        *h = name.into();
+    };
+    rename_fact(&mut p.bodies[generic].1, "fresh_fact");
+    let proof = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    assert_eq!(proof.lowered_instances, 1);
+    assert_eq!(proof.ir(), &specialized);
+    let last = proof.ir().clone();
+
+    let mut bad = p.clone();
+    bad.bodies[leaf].1 = c::Stmt::Ret {
+        o: c::Operand::Const {
+            c: c::Const::Bool { value: false },
+        },
+        gives: vec![],
+    };
+    assert!(
+        session
+            .update(&mut st, &bad, target, AlwaysSpecialize, 2)
+            .is_err()
+    );
+    let restored = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert!(Arc::ptr_eq(&last, restored.ir()));
+    let other = Target {
+        pointer_width: PointerWidth::W32,
+        ..target
+    };
+    assert!(
+        session
+            .update(&mut st, &p, other, AlwaysSpecialize, 1)
+            .is_err()
+    );
+    let recovered = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert_eq!(recovered.retained_instances, 0);
+    assert_eq!(recovered.ir(), &last);
+
+    let shared = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
+    assert_eq!(shared.retained_instances, 0);
+    assert_eq!(
+        **shared.ir(),
+        erase_with(shared.checked(), target, AlwaysShare, 1).unwrap()
+    );
+    let original_shared = shared.ir().clone();
+    rename_fact(&mut p.bodies[generic].1, "another_fact");
+    let renamed = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
+    assert_eq!(renamed.lowered_instances, 2);
+    assert_eq!(renamed.ir(), &original_shared);
+    assert_eq!(
+        **renamed.ir(),
+        erase_with(renamed.checked(), target, AlwaysShare, 1).unwrap()
+    );
+}

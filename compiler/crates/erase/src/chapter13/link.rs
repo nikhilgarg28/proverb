@@ -34,6 +34,22 @@ pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) ->
 }
 
 pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Result<Program> {
+    link_with(
+        cx,
+        threads,
+        |inst| lower_one(cx, policy, &inst).map(|l| (l, ())),
+        |_| {},
+    )
+}
+
+/// The collector determines discovery, relocation and diagnostic order.
+/// A live producer may retain a private copy before local slots are patched.
+pub(super) fn link_with<M: Send>(
+    cx: &Cx<'_>,
+    threads: usize,
+    produce: impl Fn(Instance) -> Result<(Lowered, M)> + Sync,
+    mut retain: impl FnMut(M),
+) -> Result<Program> {
     let mut instances: Vec<Instance> = vec![];
     let mut ids: FxMap<(String, Vec<RTy>), usize> = FxMap::default();
     for (name, sig) in &cx.p.fns {
@@ -60,7 +76,8 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
     let mut data: Vec<Option<Recipe>> = cx.statics.iter().map(|_| None).collect();
     // Compare complete bounds within a receiver/trait bucket. Printed names
     // omit logical indices and are not evidence of equal declarations.
-    let mut tables: FxMap<(RTy, Option<String>), Vec<(Table, usize)>> = FxMap::default();
+    type TableSlots = FxMap<(RTy, Option<String>), Vec<(Table, usize)>>;
+    let mut tables = TableSlots::default();
     proverb_work::discover(
         instances.into_iter(),
         threads,
@@ -70,9 +87,10 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
             inst.key.hash(&mut hash);
             hash.finish() as u8
         },
-        |inst| lower_one(cx, policy, &inst),
-        |_, l, instances| {
-            let l = l?;
+        produce,
+        |_, result, instances| {
+            let (l, metadata) = result?;
+            retain(metadata);
             let mut register = |inst: &Instance| {
                 *ids.entry(inst.key.clone())
                     .or_insert_with(|| instances.push(inst.clone()))
