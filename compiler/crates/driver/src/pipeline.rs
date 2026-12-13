@@ -41,6 +41,16 @@ pub struct SourceFile {
     tree: proverb_syntax::Tree,
 }
 impl SourceFile {
+    pub fn trust_reason(&self, node: u32) -> Option<String> {
+        use proverb_syntax::Kind;
+        let note = self
+            .tree
+            .node(node)
+            .child(Kind::TrustedNote)?
+            .child(Kind::Str)?;
+        proverb_syntax::lex::string_value(note.text(&self.text))
+    }
+
     /// Where the node `node` of the file is.
     pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
         self.tree.node(node).span()

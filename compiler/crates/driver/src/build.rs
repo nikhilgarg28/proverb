@@ -385,7 +385,7 @@ fn build_chapter13(
         timings.measure("write-trust-report", || {
             let entry = source.main.as_deref().filter(|_| options.needs_entry());
             let report = proverb_core::chapter13::terms::with_store(&mut st, || {
-                chapter13_report(&joined, options, entry)
+                chapter13_report(&joined, options, entry, source, loaded)
             });
             save_report(&report, path)
         })?;
@@ -400,8 +400,38 @@ fn chapter13_report(
     program: &proverb_core::chapter13::Program,
     options: &Options,
     entry: Option<&str>,
+    source: &Chapter13,
+    loaded: &Loaded,
 ) -> serde_json::Value {
     use serde_json::json;
+    // Bind this inventory to the exact texts used for resolution. An
+    // override can change without changing either a path or a signature.
+    let inputs: Vec<_> = loaded
+        .files
+        .iter()
+        .map(|file| {
+            json!({
+                "path": file.path,
+                "blake3": blake3::hash(file.text.as_bytes()).to_hex().as_str(),
+            })
+        })
+        .collect();
+    let origins: std::collections::HashMap<_, _> = source
+        .origins
+        .iter()
+        .map(|origin| (origin.name.as_str(), origin))
+        .collect();
+    let declared_at = |name: &str| {
+        let origin = origins.get(name)?;
+        let file = loaded.files.get(origin.file as usize)?;
+        let span = file.span_of(origin.decl.0);
+        Some(json!({
+            "input": origin.file,
+            "start": span.start,
+            "end": span.end,
+            "reason": file.trust_reason(origin.decl.0),
+        }))
+    };
     let defined: std::collections::HashSet<_> = program
         .bodies
         .iter()
@@ -416,7 +446,7 @@ fn chapter13_report(
     let mut assumptions = Vec::new();
     for (name, sig) in &program.trusted {
         assumptions
-            .push(json!({"name": name, "kind": "trusted", "signature_json": signature(sig)}));
+            .push(json!({"name": name, "kind": "trusted", "signature_json": signature(sig), "source": declared_at(name)}));
     }
     let mut grants = Vec::new();
     for (name, sig) in &program.fns {
@@ -431,7 +461,7 @@ fn chapter13_report(
             } else {
                 "bodyless"
             };
-            assumptions.push(json!({"name": name, "kind": kind, "signature_json": signature(sig)}));
+            assumptions.push(json!({"name": name, "kind": kind, "signature_json": signature(sig), "source": declared_at(name)}));
         }
     }
     json!({
@@ -439,6 +469,7 @@ fn chapter13_report(
         "pipeline": "chapter13",
         "target": options.target,
         "scope": "all-declarations",
+        "inputs": inputs,
         "entry": entry,
         "grants": grants,
         "assumptions": assumptions,
