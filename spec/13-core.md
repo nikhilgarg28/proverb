@@ -856,8 +856,7 @@ entries before it, so an implementation may state its contract with logic
 fns unfolded ([gen.trait.contract](07-generics.md)). A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
-its receiver, arguments and associated types; one at a type with no model
-type is rejected. The kernel checks logical calls
+its receiver, arguments and associated types. The kernel checks logical calls
 against their declarations and checks their definitions under the ordinary
 totality rules; an implementation is not evidence for its own unproved law.
 The interface and its witnesses exist only in the core: a program never

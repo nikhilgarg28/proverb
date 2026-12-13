@@ -1855,7 +1855,7 @@ impl Types<'_> {
             c_abi: f.attrs.c_abi,
             drop_def: false,
             erased: f.attrs.erased,
-            intrinsic: None,
+            intrinsic,
         };
         Ok((sig, sig_holes))
     }

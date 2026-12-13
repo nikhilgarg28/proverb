@@ -896,9 +896,11 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
     | T => modelOfTy P fuel T
   | _, _ => none
 
-/-- The model type of a type argument, as a term. -/
+/-- The model type of a type argument, as a term; a type whose
+declaration names no model, or that holds one, is seen by its snapshot
+type. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
-  (modelOfTy P fuel T).getD (.unrepresented "the model type of this type")
+  (modelOfTy P fuel T).getD (image P T)
 
 /-- The function from a type argument's snapshots to its models, as a
 term: a type variable's is its model function variable, a type with a
@@ -1549,6 +1551,37 @@ def Impl.overlaps (i j : Impl) : Bool :=
   let vars := i.typeParams.map (·.name) ++ j.typeParams.map (·.name ++ "'")
   let jHead := (j.ty :: j.args).map (·.subst ren id id)
   i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
+
+/-- A signature's logical entries match another's (`core.check.trait`): the
+generic parameters, the `needs` entries and the `gives` entries pairwise,
+each kernel-convertible to the other's under what comes before it in `sig`.
+A `needs` entry sees the generic parameters, the parameters' snapshots and
+the earlier entries; a `gives` entry also sees the result's snapshot, the
+final contents of the `&mut` parameters and the earlier `gives` entries.
+So an implementation may write its contract with logic fns unfolded
+(`gen.trait.contract.restate`). -/
+def entriesConvert (P : Program) (sig other : FnSig KTm KTy) : Bool := Id.run do
+  let K := logic P
+  let entry (x : String) (A : KTy) := (x, if K.isPerm A then K.permSnap A else A)
+  let conv (L : List (String × KTy)) (A B : KTy) := accepted (convertible P L A B)
+  unless sig.generic.length == other.generic.length && sig.needs.length == other.needs.length
+      && sig.gives.length == other.gives.length do
+    return false
+  let mut L : List (String × KTy) := []
+  for (g, h) in sig.generic.zip other.generic do
+    unless conv L g.2 h.2 do return false
+    L := L ++ [g]
+  L := L ++ sig.params.map fun q => (q.1, K.snap q.2.2)
+  for (n, m) in sig.needs.zip other.needs do
+    unless n.mode == m.mode && n.perm == m.perm && conv L n.ty m.ty do return false
+    L := L ++ [entry n.name n.ty]
+  if let .owned T := sig.ret then
+    L := L ++ [(sig.result, K.snap T)]
+  L := L ++ (sig.params.filter (·.2.1 == .mut)).map fun q => (finalName q.1, K.snap q.2.2)
+  for (g, h) in sig.gives.zip other.gives do
+    unless conv L g.2 h.2 do return false
+    L := L ++ [entry g.1 g.2]
+  return true
 
 /-! ## Termination by form (RFC 0044) and finite types (RFC 0045) -/
 
