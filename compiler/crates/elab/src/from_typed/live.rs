@@ -50,7 +50,7 @@ pub(super) fn deliver(
     st: &mut Store,
     env: &Env,
     decls: &[t::TypedDecl],
-    threads: usize,
+    schedule: proverb_work::Schedule<'_>,
     ids: Option<&Identities>,
     mut cache: Option<&mut ElaborationCache>,
     mut publish: impl FnMut(usize, Elaborated) -> R<()>,
@@ -113,9 +113,8 @@ pub(super) fn deliver(
     if count != 0 {
         let shared = Arc::new(std::mem::take(st));
         *st = Store::over_sealed(shared.clone());
-        proverb_work::ordered(
+        schedule.ordered(
             count,
-            threads,
             |j| key(index(j)),
             |j| {
                 let mut own = Store::over_sealed(shared.clone());
