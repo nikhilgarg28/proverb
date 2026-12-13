@@ -4306,19 +4306,14 @@ pub fn no_sig(f: &super::Callee) -> CoreError {
 /// gives every associated type, and names for each runtime member a function
 /// whose signature is the member's (`Kernel.Program.implsOk`).
 /// The trait and implementation rules (`core.check.trait`), except for
-/// what a library checked when it was built: a default body or an
-/// implementation whose functions are all the library's (`checked`). An
-/// implementation of the program's own is still checked against every
-/// other, the library's included, for overlap.
-fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> Chk<()> {
+/// the actual defaults and implementations of the checked prefix.
+/// Each new implementation is checked for overlap against all others.
+fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
     let p = k.program;
     // A default body is a function over `Self: I` and the trait's
     // parameters, then the member's own, with the member's signature.
-    for t in &p.traits {
+    for t in p.traits.iter().skip(base.map_or(0, |b| b.traits.len())) {
         for (m, f) in &t.defaults {
-            if checked(f) {
-                continue;
-            }
             (|st: &mut Store| -> Chk<()> {
                 let Some(msig) = lookup(&t.members, m.as_str()) else {
                     fail!(
@@ -4382,10 +4377,7 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
         })(st)
         .map_err(|e| e.or_decl(&t.name))?;
     }
-    for i in &p.impls {
-        if !i.members.is_empty() && i.members.iter().all(|(_, f)| checked(f)) {
-            continue;
-        }
+    for i in p.impls.iter().skip(base.map_or(0, |b| b.impls.len())) {
         let owner = i
             .members
             .first()
@@ -6026,35 +6018,18 @@ pub fn check_program_with(
     p: &Program,
     search: Option<&dyn Search>,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, &|_| false, None)
+    check_program_bodies(st, p, search, None, None)
 }
 
-/// `check_program_with` on a program that adds declarations to a library
-/// already checked with its own (`core.syntax.decls`): the bodies of the
-/// functions `checked` names, the default bodies they are, and the
-/// implementations whose functions they all are, are not checked again.
-/// Admission, the program's own implementations (against every other,
-/// for overlap) and every other body are.
-pub fn check_program_after(
-    st: &mut Store,
-    p: &Program,
-    checked: &dyn Fn(&str) -> bool,
-    search: Option<&dyn Search>,
-) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, checked, None)
-}
-
-/// [`check_program_after`], admitting the program's logical declarations
-/// from `library`'s admitted environment when the program starts with
-/// them ([`super::kernel::LibraryKernel`]).
+/// Check a program that extends a checked library in its original
+/// store. Only declarations in the validated prefix get skipped.
 pub fn check_program_over(
     st: &mut Store,
     p: &Program,
-    checked: &dyn Fn(&str) -> bool,
     search: Option<&dyn Search>,
     library: &super::kernel::LibraryKernel,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, checked, Some(library))
+    check_program_bodies(st, p, search, None, Some(library))
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -6066,7 +6041,7 @@ pub fn check_program_each(
     search: Option<&dyn Search>,
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
-    let fills = check_program_bodies(st, p, search, Some(&mut failed), &|_| false, None)?;
+    let fills = check_program_bodies(st, p, search, Some(&mut failed), None)?;
     Ok((fills, failed))
 }
 
@@ -6111,9 +6086,18 @@ fn held_rows_ok(st: &mut Store, sig: &FnSig) -> bool {
 
 /// Normalize the two serialized body representations before checking any
 /// calls. No declaration can shadow another source of callable signatures.
-type Body<'a> = (&'a str, &'a FnSig, &'a Stmt);
+struct Body<'a> {
+    name: &'a str,
+    sig: &'a FnSig,
+    body: &'a Stmt,
+    checked: bool,
+}
 
-fn function_bodies<'a>(st: &mut Store, p: &'a Program) -> Chk<Vec<Body<'a>>> {
+fn function_bodies<'a>(
+    st: &mut Store,
+    p: &'a Program,
+    base: Option<&Program>,
+) -> Chk<Vec<Body<'a>>> {
     use std::collections::{HashMap, HashSet};
     need!(
         matches!(p.pointer_width, None | Some(32 | 64)),
@@ -6160,7 +6144,7 @@ fn function_bodies<'a>(st: &mut Store, p: &'a Program) -> Chk<Vec<Body<'a>>> {
     let signatures: HashMap<_, _> = p.fns.iter().map(|(name, sig)| (name, sig)).collect();
     let mut seen = HashSet::new();
     let mut bodies = Vec::with_capacity(p.erased_fns.len() + p.bodies.len());
-    for (name, (sig, body)) in &p.erased_fns {
+    for (i, (name, (sig, body))) in p.erased_fns.iter().enumerate() {
         if !sig.erased {
             return Err(CoreError::new(
                 Rule::SyntaxFunctions,
@@ -6175,9 +6159,14 @@ fn function_bodies<'a>(st: &mut Store, p: &'a Program) -> Chk<Vec<Body<'a>>> {
             )
             .in_decl(name));
         };
-        bodies.push((name.as_str(), sig, body));
+        bodies.push(Body {
+            name,
+            sig,
+            body,
+            checked: base.is_some_and(|b| i < b.erased_fns.len()),
+        });
     }
-    for (name, body) in &p.bodies {
+    for (i, (name, body)) in p.bodies.iter().enumerate() {
         if !seen.insert(name) {
             return Err(
                 CoreError::new(Rule::SyntaxFunctions, "duplicate function body").in_decl(name),
@@ -6188,7 +6177,12 @@ fn function_bodies<'a>(st: &mut Store, p: &'a Program) -> Chk<Vec<Body<'a>>> {
                 CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
             );
         };
-        bodies.push((name.as_str(), sig, body));
+        bodies.push(Body {
+            name,
+            sig,
+            body,
+            checked: base.is_some_and(|b| i < b.bodies.len()),
+        });
     }
     Ok(bodies)
 }
@@ -6198,7 +6192,6 @@ fn check_program_bodies(
     p: &Program,
     search: Option<&dyn Search>,
     mut failed: Option<&mut Vec<CoreError>>,
-    checked: &dyn Fn(&str) -> bool,
     library: Option<&super::kernel::LibraryKernel>,
 ) -> Chk<super::Fills> {
     let mut out = vec![];
@@ -6210,10 +6203,19 @@ fn check_program_bodies(
         }
         None => Err(e),
     };
-    let bodies = function_bodies(st, p)?;
+    let base = match library {
+        None => None,
+        Some(lib) => Some(lib.prefix(st, p).ok_or_else(|| {
+            CoreError::new(
+                Rule::SyntaxDecls,
+                "the program does not extend this checked library in its store",
+            )
+        })?),
+    };
+    let bodies = function_bodies(st, p, base)?;
     // `core.any.kernel`: the constants of the trait value types it writes
     let p = &*super::any::with_any_types(st, p);
-    let mut k = Kernel::new_over(st, p, checked, library);
+    let mut k = Kernel::new_over(st, p, library);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }
@@ -6315,13 +6317,19 @@ fn check_program_bodies(
     // Check one graph, including erased permission steps stored in bodies.
     let erased_bodies: Vec<_> = bodies
         .iter()
-        .filter(|(_, sig, _)| sig.erased)
-        .map(|&(name, _, body)| (name, body))
+        .filter(|b| b.sig.erased)
+        .map(|b| (b.name, b.body))
         .collect();
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    impls_ok(&k, st, checked)?;
-    for (name, sig, body) in bodies {
-        if checked(name) {
+    impls_ok(&k, st, base)?;
+    for Body {
+        name,
+        sig,
+        body,
+        checked,
+    } in bodies
+    {
+        if checked {
             continue;
         }
         k.scope = super::any::fn_scope(st, sig, body);

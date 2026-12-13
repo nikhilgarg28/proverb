@@ -1682,7 +1682,7 @@ pub fn elaborate_program_with_origins(
 /// checked with its own declarations (the standard library's, with the
 /// prelude): `decls` are elaborated against it, and only the program's
 /// own declarations follow it. The bodies of `library` are not to be
-/// checked again (`core.syntax.decls`, [`c::check::check_program_after`]).
+/// checked again (`core.syntax.decls`, [`c::check::check_program_over`]).
 pub fn elaborate_program_after(
     st: &mut Store,
     env: &Env,
@@ -1918,8 +1918,7 @@ pub(crate) fn fill_definitions(
     // the base's definitions are checked (the prelude, or a library
     // checked when it was built, whose proofs it does not keep), and the
     // checker admits the program again on its own
-    let base_names: BTreeSet<&str> = base.definitions.iter().map(|d| d.name.as_str()).collect();
-    let mut k = c::kernel::Kernel::new_after(st, &search, &|n| base_names.contains(n));
+    let mut k = c::kernel::Kernel::new_after(st, &search, base);
     let names: BTreeSet<String> = p
         .definitions
         .iter()

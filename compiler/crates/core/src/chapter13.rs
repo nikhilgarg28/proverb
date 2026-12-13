@@ -1388,7 +1388,7 @@ impl Program {
     /// their terms ([`Program::without_body_terms`]) and each proof among
     /// its definitions as its statement alone, opaque with no value. A
     /// build checks its own program after it with those definitions taken
-    /// as checked (`check::check_program_after`).
+    /// as checked (`check::check_program_over`).
     pub fn stored_library(self, st: &mut proverb_store::terms::Store) -> Result<Program, String> {
         let mut env = match kernel::admitted(st, &self) {
             Ok(env) => env,
@@ -1427,6 +1427,27 @@ impl Program {
         self.erased_fns.freeze();
         self.bodies.freeze();
         self.statics.freeze();
+    }
+
+    /// Every declaration retained from a checked library, in order.
+    /// Test before deriving any local declarations or skipping checks.
+    pub(super) fn extends_library(&self, base: &Program) -> bool {
+        (base.pointer_width.is_none() || self.pointer_width == base.pointer_width)
+            && self.inductives.starts_with(&base.inductives)
+            && self.definitions.starts_with(&base.definitions)
+            && self.structs.starts_with(&base.structs)
+            && self.enums.starts_with(&base.enums)
+            && self.traits.starts_with(&base.traits)
+            && self.impls.starts_with(&base.impls)
+            && self.perms.starts_with(&base.perms)
+            && self.records.starts_with(&base.records)
+            && self.fns.starts_with(&base.fns)
+            && self.trusted.starts_with(&base.trusted)
+            && self.erased_fns.starts_with(&base.erased_fns)
+            && self.bodies.starts_with(&base.bodies)
+            && self.statics.starts_with(&base.statics)
+            && self.bound.starts_with(&base.bound)
+            && self.reserved.starts_with(&base.reserved)
     }
 
     pub fn linked_after(mut self, library: &Program) -> Program {
