@@ -1,0 +1,5 @@
+fn identity(n: u32) -> (r: u32)
+    gives(@(r === n))
+{ n }
+
+fn main() -> u32 { identity(42) }
