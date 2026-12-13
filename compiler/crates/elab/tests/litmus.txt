@@ -109,7 +109,7 @@ mod-std/primitive-method-needs-no-import.accept.prvb: 1 left out
 mod-vis/field-pub-module.accept.prvb: core accepts
 name-binding/alias-logical-bound.accept.prvb: core accepts
 name-binding/block-forward.accept.prvb: core accepts
-name-binding/class-alias-identity.accept.prvb: 1 left out
+name-binding/class-alias-identity.accept.prvb: core accepts
 name-binding/constant-pattern.accept.prvb: 2 left out
 name-binding/contract-input.accept.prvb: 1 left out
 name-binding/direct-alias.accept.prvb: core accepts
