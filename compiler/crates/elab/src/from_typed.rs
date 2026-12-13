@@ -907,12 +907,30 @@ pub struct Unsupported {
     pub node: t::NodeId,
     /// The construct, in the words of the language reference.
     pub construct: &'static str,
-    /// Not a form left for later but a proof the search does not find
-    /// (`elab.hole`), in a logic fn of this file.
-    pub unproved: Option<Unproved>,
+    /// A source error the driver can report at this node.
+    pub diagnostic: Option<SourceError>,
     /// Not a form left for later but a compiler bug: an invariant
     /// elaboration relies on did not hold (P0907).
     pub internal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceError {
+    pub file: u32,
+    pub code: u16,
+    pub message: &'static str,
+    pub help: String,
+}
+
+impl From<Unproved> for SourceError {
+    fn from(value: Unproved) -> Self {
+        Self {
+            file: value.file,
+            code: 312,
+            message: Unproved::MESSAGE,
+            help: value.help(),
+        }
+    }
 }
 
 /// A proof of a logic fn's `needs` that no fact in scope gives.
@@ -942,8 +960,8 @@ impl Unproved {
 
 impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.unproved {
-            Some(_) => write!(f, "{}", Unproved::MESSAGE),
+        match &self.diagnostic {
+            Some(d) => f.write_str(d.message),
             None if self.internal => write!(f, "{}", self.construct),
             None => write!(f, "{} is not supported yet", self.construct),
         }
@@ -956,7 +974,7 @@ fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
     Err(Unsupported {
         node,
         construct,
-        unproved: None,
+        diagnostic: None,
         internal: false,
     })
 }
@@ -967,7 +985,7 @@ fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
     Err(Unsupported {
         node,
         construct: invariant,
-        unproved: None,
+        diagnostic: None,
         internal: true,
     })
 }
@@ -1664,7 +1682,7 @@ pub fn elaborate_program_with_origins(
 /// checked with its own declarations (the standard library's, with the
 /// prelude): `decls` are elaborated against it, and only the program's
 /// own declarations follow it. The bodies of `library` are not to be
-/// checked again (`core.syntax.decls`, [`c::check::check_program_after`]).
+/// checked again (`core.syntax.decls`, [`c::check::check_program_over`]).
 pub fn elaborate_program_after(
     st: &mut Store,
     env: &Env,
@@ -1681,7 +1699,10 @@ fn elaborate_program_over(
     decls: &[t::TypedDecl],
     base: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    let mut p = c::Program::default();
+    let mut p = c::Program {
+        pointer_width: Some(env.pointer_width),
+        ..Default::default()
+    };
     let mut origins = Vec::new();
     let mut prims = BTreeMap::new();
     // A trait member's declaration gives its trait the member's signature,
@@ -1897,8 +1918,7 @@ pub(crate) fn fill_definitions(
     // the base's definitions are checked (the prelude, or a library
     // checked when it was built, whose proofs it does not keep), and the
     // checker admits the program again on its own
-    let base_names: BTreeSet<&str> = base.definitions.iter().map(|d| d.name.as_str()).collect();
-    let mut k = c::kernel::Kernel::new_after(st, &search, &|n| base_names.contains(n));
+    let mut k = c::kernel::Kernel::new_after(st, &search, base);
     let names: BTreeSet<String> = p
         .definitions
         .iter()
@@ -1931,7 +1951,7 @@ pub(crate) fn fill_definitions(
                         node: t::NodeId(0),
                         construct: "a logic fn using one whose proofs are not found",
                         internal: false,
-                        unproved: None,
+                        diagnostic: None,
                     },
                 ));
                 continue;
@@ -1968,10 +1988,13 @@ pub(crate) fn fill_definitions(
                         node: h.map(|h| h.node).unwrap_or(node),
                         construct: "a proof",
                         internal: false,
-                        unproved: Some(Unproved {
-                            file,
-                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                        }),
+                        diagnostic: Some(
+                            Unproved {
+                                file,
+                                callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                            }
+                            .into(),
+                        ),
                     })
                 }
                 Err(holes::Unfilled::Form) => {
@@ -2070,7 +2093,7 @@ pub(crate) fn fill_definitions(
                                 node,
                                 construct: "a power whose recursion equations are not shown",
                                 internal: false,
-                                unproved: None,
+                                diagnostic: None,
                             },
                         )),
                     }
@@ -2119,17 +2142,20 @@ pub(crate) fn fill_definitions(
                         node: h.map(|h| h.node).unwrap_or(node),
                         construct: "a proof",
                         internal: false,
-                        unproved: Some(Unproved {
-                            file,
-                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                        }),
+                        diagnostic: Some(
+                            Unproved {
+                                file,
+                                callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                            }
+                            .into(),
+                        ),
                     }
                 }
                 holes::Unfilled::Form => Unsupported {
                     node,
                     construct: "a contract whose proofs stand under this form",
                     internal: false,
-                    unproved: None,
+                    diagnostic: None,
                 },
             })
         } else {
@@ -2285,7 +2311,7 @@ fn not_admitted() -> Unsupported {
         node: t::NodeId(0),
         construct: "a logic fn the kernel does not admit",
         internal: false,
-        unproved: None,
+        diagnostic: None,
     }
 }
 
@@ -2337,7 +2363,10 @@ fn fill_sig(
 /// by path, and why: what a program of these declarations would leave
 /// out (`elab.hole`).
 pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
-    let mut p = c::Program::default();
+    let mut p = c::Program {
+        pointer_width: Some(env.pointer_width),
+        ..Default::default()
+    };
     let mut pending = vec![];
     let mut sigs = vec![];
     for e in items {
@@ -3587,6 +3616,13 @@ enum Frame {
         params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     },
+    /// A lexical borrow of a path. The name is a Core local for the
+    /// duration of the hold, so reborrows are rooted in that local.
+    Hold {
+        x: String,
+        exclusive: bool,
+        p: c::Place,
+    },
     /// `hold x = f(args; ts) -> (ys)` (`core.check.accessor`): the place
     /// an accessor yields, held until `release x`.
     HoldCall {
@@ -3721,6 +3757,17 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     chain,
                 ),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
+                Frame::Hold { x, exclusive, p } => (
+                    c::Stmt::Hold {
+                        x,
+                        exclusive,
+                        p,
+                        apart: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
                 Frame::HoldCall {
                     x,
                     f,
@@ -3802,6 +3849,9 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
+    /// Immutable bindings declared without a value. True means assigned
+    /// on at least one incoming path, even if moved out since then.
+    once: BTreeMap<String, bool>,
     scope: Vec<String>,
     whole: BTreeSet<String>,
     open: BTreeMap<String, Opened>,
@@ -4049,7 +4099,18 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
                 .then(|| (x.clone(), o.clone()))
         })
         .collect();
+    // Definite availability is an intersection. Possible assignment
+    // is a union, also at a loop head on its next iteration.
+    let mut once = BTreeMap::new();
+    for flow in arrivals {
+        for (x, written) in &flow.once {
+            if scope.contains(x) {
+                *once.entry(x.clone()).or_default() |= *written;
+            }
+        }
+    }
     Flow {
+        once,
         scope: scope.to_vec(),
         whole,
         open,
@@ -4214,6 +4275,7 @@ impl<'a> Body<'a> {
             None
         };
         let flow = Flow {
+            once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
             scope: params,
             open: BTreeMap::new(),
@@ -4267,18 +4329,17 @@ impl<'a> Body<'a> {
 
     /// A struct declared `!Discard`, which only `destruct` takes apart.
     fn linear_struct(&self, ty: &t::TyId) -> bool {
-        match self.tys.d.ty(*ty) {
-            t::Ty::Adt { path, .. } => {
-                let name = self.tys.d.path_of(*path);
-                self.tys
-                    .env
-                    .adts
-                    .0
-                    .iter()
-                    .any(|s| s.name == name && s.linear)
-            }
-            _ => false,
-        }
+        matches!(self.tys.d.ty(*ty), t::Ty::Adt {path, ..}
+            if self.linear_struct_named(self.tys.d.path_of(*path)))
+    }
+
+    fn linear_struct_named(&self, name: &str) -> bool {
+        self.tys
+            .env
+            .adts
+            .0
+            .iter()
+            .any(|s| s.name == name && s.linear)
     }
 
     /// Core's Copy (`core.check.copy`) in this function.
@@ -4286,18 +4347,72 @@ impl<'a> Body<'a> {
         self.tys.env.classes(&self.scope).copy(t)
     }
 
-    fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>)> {
-        for s in &b.stmts {
-            self.stmt(s)?;
+    /// Lower a block up to its tail. A borrowed refutable pattern needs
+    /// the scrutinee's variant fact throughout the remaining statements.
+    /// A join cannot carry that fact. Keep the continuation inside the
+    /// successful arm of the equivalent match (ops.match.let-else).
+    fn statements<'b>(&mut self, b: &'b t::Block) -> R<Option<std::borrow::Cow<'b, t::Expr>>> {
+        for (i, stmt) in b.stmts.iter().enumerate() {
+            if let t::Stmt::Let {
+                pat,
+                init: Some(init),
+                els: Some(otherwise),
+                name,
+            } = stmt
+                && binds_alias(pat)
+            {
+                let block = |b: t::Block| t::Expr {
+                    node: b.node,
+                    ty: b.ty,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Block(b),
+                };
+                let success = t::Arm {
+                    pat: pat.clone(),
+                    guard: None,
+                    name: *name,
+                    body: block(t::Block {
+                        node: b.node,
+                        ty: b.ty,
+                        stmts: b.stmts[i + 1..].to_vec(),
+                        tail: b.tail.clone(),
+                    }),
+                };
+                let failure = t::Arm {
+                    pat: t::Pat {
+                        node: otherwise.node,
+                        ty: pat.ty,
+                        kind: t::PatKind::Wild,
+                    },
+                    guard: None,
+                    name: None,
+                    body: block(otherwise.clone()),
+                };
+                return Ok(Some(std::borrow::Cow::Owned(t::Expr {
+                    node: pat.node,
+                    ty: b.ty,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Match {
+                        scrutinee: Box::new(init.clone()),
+                        arms: vec![success, failure],
+                    },
+                })));
+            }
+            self.stmt(stmt)?;
         }
+        Ok(b.tail.as_deref().map(std::borrow::Cow::Borrowed))
+    }
+
+    fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>)> {
+        let tail = self.statements(b)?;
         if self.accessor && self.seg.tail.is_none() {
-            match &b.tail {
+            match &tail {
                 Some(e) => self.expr_into(e, Dest::Yield)?,
                 None => return unsupported(b.node, "an accessor whose body yields no place"),
             }
         }
         if self.seg.tail.is_none() {
-            let o = match &b.tail {
+            let o = match &tail {
                 // A body ending in what does not return, a call of a `!`
                 // function: that `!` value is its result
                 // (`core.check.return`).
@@ -4317,8 +4432,8 @@ impl<'a> Body<'a> {
             };
             self.released(0)?;
             if self.seg.tail.is_none() {
-                self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
-                let ty = match &b.tail {
+                self.at = tail.as_ref().map_or(b.node, |e| e.node);
+                let ty = match &tail {
                     Some(e) => Some(self.ty(e)?),
                     None => None,
                 };
@@ -4719,7 +4834,11 @@ impl<'a> Body<'a> {
                         (xs, h)
                     }
                     None => {
-                        let xs = proverb_core::chapter13::tree::slice_list(snapshot.clone(), base);
+                        let xs = proverb_core::chapter13::tree::slice_list(
+                            self.tys.env.pointer_width,
+                            snapshot.clone(),
+                            base,
+                        );
                         let len =
                             proverb_core::chapter13::tree::list_len(snapshot.clone(), xs.clone());
                         (
@@ -4858,6 +4977,24 @@ impl<'a> Body<'a> {
         }
         if self.drop_impl(ty).is_some() {
             return self.drop_call(p, ty);
+        }
+        // A whole explicitly linear struct needs a source consumption.
+        // Automatically unpacking its fields cannot discharge the outer
+        // obligation, even if all the fields are plain.
+        if let c::Ty::Named { name, .. } = ty
+            && self.linear_struct_named(name)
+        {
+            return Err(Unsupported {
+                node: self.at,
+                construct: "an unconsumed linear value",
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::UNCONSUMED_LINEAR.0,
+                    message: "a linear value would be discarded here",
+                    help: "Move the value into a consuming call or explicitly take it apart before leaving this scope.".into(),
+                }),
+                internal: false,
+            });
         }
         match ty {
             c::Ty::Param { .. } => self.drop_call(p, ty),
@@ -5011,15 +5148,17 @@ impl<'a> Body<'a> {
                 c::Operand::Move { p: tp }
             };
         }
+        // When the aggregate is still whole after evaluating the RHS,
+        // replace just this field. Opening its parent would also require
+        // exclusive access to every sibling (values.alias.exclusive).
+        if self.seg.flow.whole.contains(&x) {
+            return self.replace_operand(e, place, p, o, dest);
+        }
         // Open the path down to the field's parent.
         let (last, inner) = fs.split_last().expect("a field place");
         let mut at = c::Place::Loc { x: x.clone() };
         let mut prefixes = vec![at.clone()];
         let mut unpacks = Vec::new();
-        if self.seg.flow.whole.remove(&x) {
-            self.seg.flow.open.insert(x.clone(), Opened::new());
-            unpacks.push(at.clone());
-        }
         let old = {
             let mut open = self.seg.flow.open.get_mut(&x).expect("the root is open");
             for f in inner {
@@ -5104,6 +5243,17 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
+        self.replace_operand(e, place, p, o, dest)
+    }
+
+    fn replace_operand(
+        &mut self,
+        e: &t::Expr,
+        place: &t::Expr,
+        p: c::Place,
+        o: c::Operand,
+        dest: Dest,
+    ) -> R<()> {
         let ty = self.ty(place)?;
         let old = self.temp(ty);
         // The place's root changes too: a join after this lists it.
@@ -5585,6 +5735,8 @@ impl<'a> Body<'a> {
                 self.declare(x.clone(), ty);
                 if let Some(e) = init {
                     self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
+                } else if !self.locals[local.0 as usize].mutable {
+                    self.seg.flow.once.insert(x, false);
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
@@ -5603,11 +5755,9 @@ impl<'a> Body<'a> {
         self.level += 1;
         let level = self.level;
         let r = (|| {
-            for s in &b.stmts {
-                self.stmt(s)?;
-            }
+            let tail = self.statements(b)?;
             let held = self.holds.len();
-            match &b.tail {
+            match &tail {
                 Some(e) => self.expr_into(e, dest)?,
                 None => self.unit_into(dest),
             }
@@ -5800,7 +5950,7 @@ impl<'a> Body<'a> {
                         els: els.as_ref(),
                         else_entries,
                     };
-                    fx.chain(links, &ce, &mut vec![])
+                    fx.condition_chain(links, &ce, &mut vec![])
                 })?;
                 if els.is_none() {
                     self.unit_into(dest);
@@ -5959,7 +6109,25 @@ impl<'a> Body<'a> {
             K::Assign { place, value } => {
                 let p = self.place(place)?;
                 let initialized = match &p {
-                    c::Place::Loc { x } => self.seg.flow.whole.contains(x),
+                    c::Place::Loc { x } => {
+                        if let Some(written) = self.seg.flow.once.get_mut(x) {
+                            if *written {
+                                return Err(Unsupported {
+                                    node: place.node,
+                                    construct: "a second assignment to an immutable local",
+                                    diagnostic: Some(SourceError {
+                                        file: self.tys.d.file,
+                                        code: 302,
+                                        message: "an immutable local may already have been assigned",
+                                        help: "Assign it once on each path, or declare it with `let mut`.".into(),
+                                    }),
+                                    internal: false,
+                                });
+                            }
+                            *written = true;
+                        }
+                        self.seg.flow.whole.contains(x)
+                    }
                     _ => return self.assign_field(e, place, p, value, dest),
                 };
                 if !initialized {
@@ -6054,10 +6222,8 @@ impl<'a> Body<'a> {
         // are made where they can name the block's proofs
         if let Some(b) = els {
             let dest = self.loops[i].dest.clone();
-            for s in &b.stmts {
-                self.stmt(s)?;
-            }
-            match &b.tail {
+            let tail = self.statements(b)?;
+            match &tail {
                 Some(e) => self.expr_into(e, dest)?,
                 None => self.unit_into(dest),
             }
@@ -6406,7 +6572,7 @@ impl<'a> Body<'a> {
             els: f.els,
             else_entries: f.else_entries,
         };
-        self.chain(std::slice::from_ref(f.step), &ce, &mut vec![])
+        self.condition_chain(std::slice::from_ref(f.step), &ce, &mut vec![])
     }
 
     /// A term for the value `x` holds here, which the checker reads.
@@ -7560,7 +7726,7 @@ enum Binding {
     /// Copied out of a place matched by `&` or `&mut`.
     Read,
     /// By `&` or `&mut`: the name stands for the place.
-    Alias,
+    Alias(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -7859,7 +8025,10 @@ impl<'a> Body<'a> {
             let copied = a.guard.is_none()
                 && a.name.is_none()
                 && matches!(a.code, ArmCode::Expr(e) if plain_expr(e));
-            if leaves[i] > 1 && !copied {
+            // Each arm with path holds has its own lexical roots. The
+            // body must live inside those holds even for an or-pattern.
+            let borrowed = matches!(a.code, ArmCode::Expr(_)) && a.pat.is_some_and(binds_alias);
+            if leaves[i] > 1 && !copied && !borrowed {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
                     let ty = self.tys.ty(self.st, a.node, self.f_local_ty(x))?;
                     let x = self.local(x);
@@ -8034,7 +8203,8 @@ impl<'a> Body<'a> {
             let ((chain, mut arrivals, mut written), entries) =
                 fx.with_drops(&je, &base.scope, |fx| {
                     let mut arrivals = vec![];
-                    let (chain, written) = fx.path_w(|fx| fx.chain(links, &ce, &mut arrivals))?;
+                    let (chain, written) =
+                        fx.path_w(|fx| fx.condition_chain(links, &ce, &mut arrivals))?;
                     let entries: Vec<Flow> = arrivals
                         .iter()
                         .filter(|(a, _)| *a == je)
@@ -8098,6 +8268,20 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// A borrowed link holds its place through the remaining tests
+    /// and the successful body. Earlier links end on any failed test.
+    fn condition_chain(
+        &mut self,
+        links: &[t::Link],
+        ce: &ChainEnd,
+        arrivals: &mut Vec<(String, Flow)>,
+    ) -> R<()> {
+        self.level += 1;
+        let result = self.chain(links, ce, arrivals);
+        self.level -= 1;
+        result
+    }
+
     /// The links of a condition from the first, then where it leads.
     fn chain(
         &mut self,
@@ -8122,6 +8306,7 @@ impl<'a> Body<'a> {
                         self.named_fact(*h, then.node, true)?;
                     }
                     self.block(then, dest.clone())?;
+                    self.release_aliases(self.level);
                     self.leave_to(*depth, *depth, end, arrivals)
                 }
                 ChainEnd::While { body, i, name, .. } => {
@@ -8210,7 +8395,7 @@ impl<'a> Body<'a> {
                 ];
                 let rows = self.normalize(rows)?;
                 let leaves = self.count_leaves(rows.clone(), &arms)?;
-                if leaves[0] <= 1 {
+                if leaves[0] <= 1 || binds_alias(pat) {
                     let depth = self.seg.flow.scope.len();
                     let exits = [ArmExit::Inline, ArmExit::Inline];
                     return self.tree(rows, &arms, &exits, "", depth, &Dest::Discard, arrivals);
@@ -8263,6 +8448,7 @@ impl<'a> Body<'a> {
         }
         match ce {
             ChainEnd::If { els, depth, .. } => {
+                self.release_aliases(self.level);
                 self.drop_doomed(els)?;
                 self.end_to(*depth)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
@@ -8281,10 +8467,33 @@ impl<'a> Body<'a> {
                 ..
             } => {
                 // the name of `while h: let ..` is the body's alone
-                self.false_exit(*i, None, *els, else_entries)?;
+                self.release_aliases(self.level);
+                let outer = self
+                    .alias_holds
+                    .partition_point(|(level, _)| *level < self.level);
+                let ended = self.alias_holds.split_off(outer);
+                let result = self.false_exit(*i, None, *els, else_entries);
+                self.alias_holds.extend(ended);
+                result?;
             }
         }
         Ok(())
+    }
+
+    fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
+        // Releasing an exclusive path writes its final snapshot back to
+        // the parent, even on a link that fails before the first write.
+        if exclusive && let Some(parent) = root(&place) {
+            self.seg.written.insert(parent.to_string());
+        }
+        let x = self.fresh(&HELD[1..]);
+        self.push(Frame::Hold {
+            x: x.clone(),
+            exclusive,
+            p: place,
+        });
+        self.aliases.insert(local, c::Place::Loc { x: x.clone() });
+        x
     }
 
     /// `let p = e`, or `let p = e else { b }`, with a pattern that is not
@@ -8299,6 +8508,22 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         let (place, by_value) = self.matched(init)?;
         if self.ended() {
+            return Ok(());
+        }
+        // A simple reference binding always succeeds. Emit the borrow
+        // here, outside any decision-tree join, so it surrounds the
+        // continuation and uses the same exit paths as accessor holds.
+        if let t::PatKind::Bind {
+            local,
+            mode,
+            sub: None,
+        } = &pat.kind
+            && *mode != t::BindMode::ByValue
+            && name.is_none()
+            && els.is_none()
+        {
+            let x = self.hold_path(*local, place, *mode == t::BindMode::ByRefMut);
+            self.holds.push(x);
             return Ok(());
         }
         for x in pat_locals(pat) {
@@ -8384,6 +8609,18 @@ impl<'a> Body<'a> {
             rest: tree,
         });
         self.seg.flow = flow;
+        // Every successful path agrees on a place for each alias. Begin
+        // the holds at the common continuation, after the decision tree
+        // has finished reading the scrutinee and before any use.
+        for (x, mode) in pat_bindings(pat) {
+            if mode != t::BindMode::ByValue {
+                let Some(place) = self.aliases.get(&x).cloned() else {
+                    return unsupported(pat.node, "a reference pattern without a matched place");
+                };
+                let h = self.hold_path(x, place, mode == t::BindMode::ByRefMut);
+                self.holds.push(h);
+            }
+        }
         Ok(())
     }
 
@@ -8439,7 +8676,8 @@ impl<'a> Body<'a> {
                                     "a binding by reference to an element of an array",
                                 );
                             }
-                            _ => Binding::Alias,
+                            t::BindMode::ByRefMut => Binding::Alias(true),
+                            t::BindMode::ByRef => Binding::Alias(false),
                         };
                         row.binds.push((*local, col.place.clone(), how));
                         match sub {
@@ -8872,8 +9110,24 @@ impl<'a> Body<'a> {
         let arm = &arms[row.arm];
         let at = mem::replace(&mut self.at, arm.node);
         let bound_from = self.seg.flow.scope.len();
+        let outer_holds = self.alias_holds.len();
+        let chain_scope = matches!(arm.code, ArmCode::Chain(..));
+        let arm_scope = matches!(arm.code, ArmCode::Expr(_))
+            && row
+                .binds
+                .iter()
+                .any(|(_, _, b)| matches!(b, Binding::Alias(_)));
+        if arm_scope {
+            self.level += 1;
+        }
         for (x, place, how) in &row.binds {
-            if *how == Binding::Alias {
+            if let Binding::Alias(exclusive) = how {
+                if arm_scope || chain_scope {
+                    let h = self.hold_path(*x, place.clone(), *exclusive);
+                    self.seg.flow.whole.insert(h.clone());
+                    self.alias_holds.push((self.level, h));
+                    continue;
+                }
                 // the same place on every path to the arm
                 match self.aliases.get(x) {
                     Some(p) if p != place => {
@@ -8918,7 +9172,13 @@ impl<'a> Body<'a> {
             match &exits[row.arm] {
                 ArmExit::Inline => {
                     let outer = fx.match_depths.last().copied().unwrap_or(depth);
-                    fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
+                    if arm_scope && let ArmCode::Expr(body) = &arm.code {
+                        fx.expr_into(body, dest.clone())?;
+                        fx.release_aliases(fx.level);
+                        fx.leave_to(depth, outer.min(depth), end, arrivals)?;
+                    } else {
+                        fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
+                    }
                 }
                 ArmExit::Join(j) => {
                     if !fx.ended() {
@@ -8942,11 +9202,22 @@ impl<'a> Body<'a> {
             }
             Ok(())
         };
+        let leave_arm = |fx: &mut Self| {
+            if arm_scope || chain_scope {
+                fx.alias_holds.truncate(outer_holds);
+            }
+            if arm_scope {
+                fx.level -= 1;
+            }
+        };
         let Some(guard) = arm.guard else {
-            return go(self, arrivals);
+            let result = go(self, arrivals);
+            leave_arm(self);
+            return result;
         };
         let o = self.operand(guard)?;
         if self.ended() {
+            leave_arm(self);
             return Ok(());
         }
         let h = self.fresh("h");
@@ -8968,6 +9239,10 @@ impl<'a> Body<'a> {
         let fail = {
             let child = Seg::new(self.seg.flow.clone());
             let parent = mem::replace(&mut self.seg, child);
+            if arm_scope {
+                self.release_aliases(self.level);
+            }
+            leave_arm(self);
             let r = self.end_to(bound_from).and_then(|()| {
                 self.tree(rows[1..].to_vec(), arms, exits, end, depth, dest, arrivals)
             });
@@ -9521,39 +9796,15 @@ fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {
     }
 }
 
-/// Whether a pattern binds an alias: a name bound by `&` or `&mut`.
-fn binds_alias(p: &t::Pat) -> bool {
-    match &p.kind {
-        t::PatKind::Bind { mode, sub, .. } => {
-            *mode != t::BindMode::ByValue || sub.as_deref().is_some_and(binds_alias)
-        }
-        t::PatKind::Tuple(ps) | t::PatKind::Variant { fields: ps, .. } | t::PatKind::Or(ps) => {
-            ps.iter().any(binds_alias)
-        }
-        t::PatKind::Struct { fields, .. } => fields.iter().any(|(_, p)| binds_alias(p)),
-        t::PatKind::Slice {
-            prefix,
-            rest,
-            suffix,
-        } => prefix
-            .iter()
-            .chain(suffix)
-            .chain(rest.as_deref())
-            .any(binds_alias),
-        t::PatKind::Deref(p) => binds_alias(p),
-        t::PatKind::Wild | t::PatKind::Lit(_) | t::PatKind::Range { .. } => false,
-    }
-}
-
-/// The locals a pattern binds by value, in order: one bound by `&` or
-/// `&mut` is an alias of a place, not a local of its own.
-fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
+/// All the bindings, including those inside another binding. Alternatives
+/// name the same locals, so each appears just once.
+fn pat_bindings(p: &t::Pat) -> Vec<(t::LocalId, t::BindMode)> {
     let mut out = vec![];
-    fn go(p: &t::Pat, out: &mut Vec<t::LocalId>) {
+    fn go(p: &t::Pat, out: &mut Vec<(t::LocalId, t::BindMode)>) {
         match &p.kind {
             t::PatKind::Bind { local, sub, mode } => {
-                if *mode == t::BindMode::ByValue && !out.contains(local) {
-                    out.push(*local);
+                if !out.iter().any(|(x, _)| x == local) {
+                    out.push((*local, *mode));
                 }
                 if let Some(s) = sub {
                     go(s, out);
@@ -9579,6 +9830,19 @@ fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
     }
     go(p, &mut out);
     out
+}
+
+fn binds_alias(p: &t::Pat) -> bool {
+    pat_bindings(p)
+        .iter()
+        .any(|(_, mode)| *mode != t::BindMode::ByValue)
+}
+
+fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
+    pat_bindings(p)
+        .into_iter()
+        .filter_map(|(x, mode)| (mode == t::BindMode::ByValue).then_some(x))
+        .collect()
 }
 
 /// `if a && b {T} else {E}` as `if a { if b {T} else {E} } else {E}`, and

@@ -13,6 +13,10 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
     terms::with_store(st, || serde_json::to_value(t)).unwrap()
 }
 
+/// Independently pin the number of programs exported by the Lean model
+/// so that deleting a fixture cannot make the comparisons pass.
+const CORPUS_SIZE: usize = 790;
+
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
@@ -72,7 +76,7 @@ fn the_exported_corpus_reads_and_writes_back_unchanged() {
         count += 1;
     }
 
-    assert_eq!(count, 787);
+    assert_eq!(count, CORPUS_SIZE);
 }
 
 /// The compiler's chapter 13 checker gives every program of the corpus the
@@ -135,6 +139,7 @@ fn the_checker_agrees_with_the_model_on_every_program() {
             ));
         }
     }
+    assert_eq!(paths.len(), CORPUS_SIZE);
     assert!(
         disagreements.is_empty(),
         "{} of {} disagree:\n{}",
@@ -208,7 +213,7 @@ fn the_printer_agrees_with_the_model_on_every_program() {
         }
     }
 
-    assert_eq!(paths.len(), 787);
+    assert_eq!(paths.len(), CORPUS_SIZE);
     assert!(
         differ.is_empty(),
         "{} of {} differ:\n{}",

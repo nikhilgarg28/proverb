@@ -79,19 +79,18 @@ impl<'p> Checked13<'p> {
     }
 
     /// [`Checked13::filling`] on a program after a library checked
-    /// already: the bodies of the functions `checked` names are not
+    /// already: the bodies in the validated library prefix are not
     /// checked again (`core.syntax.decls`), and the library's logical
     /// declarations come from its admitted environment when given.
     pub fn filling_after(
         st: &'p mut proverb_store::terms::Store,
         program: &'p mut c::Program,
-        checked: &dyn Fn(&str) -> bool,
         search: &dyn c::check::Search,
         library: Option<&c::kernel::LibraryKernel>,
     ) -> std::result::Result<Self, c::error::CoreError> {
         let fills = match library {
-            Some(l) => c::check::check_program_over(st, program, checked, Some(search), l)?,
-            None => c::check::check_program_after(st, program, checked, Some(search))?,
+            Some(l) => c::check::check_program_over(st, program, Some(search), l)?,
+            None => c::check::check_program_with(st, program, Some(search))?,
         };
         *program = std::mem::take(program).filled(st, &fills);
         Ok(Checked13 { st, program })
@@ -142,7 +141,7 @@ pub(crate) struct RuntimeStatic<'p> {
 impl<'p> Cx<'p> {
     /// `usize` of the target: the type of sizes, offsets and indexes.
     pub(crate) fn usize_rty(&self) -> ty::RTy {
-        ty::RTy::Int {
+        ty::RTy::Size {
             bits: self.target.pointer_width.bits(),
             signed: false,
         }
@@ -436,6 +435,15 @@ pub fn erase_with(
     policy: Specialization,
     threads: usize,
 ) -> Result<Program> {
+    if checked
+        .program
+        .pointer_width
+        .is_some_and(|w| w != target.pointer_width.bits())
+    {
+        return Err(unsupported(
+            "a program checked for a different pointer width",
+        ));
+    }
     let cx = Cx::new(checked.st, checked.program, target)?;
     link::link(&cx, policy, threads)
 }
