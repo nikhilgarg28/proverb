@@ -4418,3 +4418,34 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out).contains("would overwrite an input"));
 }
+
+#[test]
+fn chapter13_checks_generic_growth_before_choosing_a_profile() {
+    let cases = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus/gen-recursion");
+    let w = Workspace::new();
+    for file in fs::read_dir(cases).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "prvb") {
+            continue;
+        }
+        w.write("main.prvb", fs::read(&path).unwrap());
+        for profile in ["dev", "release"] {
+            let out = w.run(&["check", "--loose", "--chapter13", "--profile", profile, "."]);
+            if path.to_string_lossy().ends_with(".reject.prvb") {
+                assert_eq!(
+                    out.status.code(),
+                    Some(1),
+                    "{path:?} {profile}: {}",
+                    text(&out)
+                );
+                assert!(
+                    text(&out).contains("P0237"),
+                    "{path:?} {profile}: {}",
+                    text(&out)
+                );
+            } else {
+                success(out);
+            }
+        }
+    }
+}

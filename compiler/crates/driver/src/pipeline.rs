@@ -805,6 +805,35 @@ pub fn load(
                     "Build without --chapter13.",
                 )
             })?;
+        // The language rejects unbounded instantiation even for an
+        // unreachable function or a profile using shared bodies.
+        if let Some(growth) = timings.measure("generic-growth", || {
+            proverb_core::generics::chapter13::growing_call(&program)
+        }) {
+            let message = format!(
+                "recursive calls can grow the type argument for `{}` without bound",
+                growth.parameter
+            );
+            let help = "Keep the type argument unchanged on the recursive path, or move the changing part into a value.";
+            if let Some(origin) = origins.iter().find(|o| o.name == growth.function) {
+                let node = origin.origins.node_at(&growth.path).unwrap_or(origin.decl);
+                let span = resolved.world.files[origin.file as usize]
+                    .parsed
+                    .tree
+                    .node(node.0)
+                    .span();
+                let d = Diagnostic::new(
+                    Code(237),
+                    message,
+                    span,
+                    "this call grows the type on a recursive path",
+                )
+                .help(help);
+                report_source(&resolved, origin.file as usize, &d, options.json);
+                return Err(Failure::reported());
+            }
+            return Err(Failure::new(237, message, help));
+        }
         return Ok(Loaded {
             core: Core::Chapter13(Box::new(Chapter13 {
                 store: std::sync::Arc::new(st),
