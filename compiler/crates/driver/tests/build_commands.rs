@@ -4687,7 +4687,11 @@ fn chapter13_kv_replays_typed_bodies_across_processes() {
     let (_, typed) = reuse_counts(&cold, "typed-body");
     assert!(typed >= 2, "{}", text(&cold));
     assert!(w.0.join("db/lmdb-v1/data.mdb").exists());
-    assert_reuse(&success(check()), "typed-body", typed, 0);
+    assert_reuse(&cold, "typed-export", 0, 2);
+    let warm = success(check());
+    assert_reuse(&warm, "typed-body", typed, 0);
+    // Replaying types still hands both functions to export.
+    assert_reuse(&warm, "typed-export", 0, 2);
     w.write(
         "src/lib.prvb",
         "fn leaf() -> u32 { 2u32 } fn caller() -> u32 { leaf() }",
