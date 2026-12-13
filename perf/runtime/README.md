@@ -39,7 +39,7 @@ Collatz domain all trajectory values fit u32 (validated independently using
 Python integers). Outside these domains Proverb returns `u32::MAX`. An
 extern entry cannot require the `Abort` permission needed by `assert`
 on the Chapter 13 path. C and Rust abort outside the domains. No timed
-input takes these paths. 
+input takes these paths.
 
 ## Six additional workloads
 

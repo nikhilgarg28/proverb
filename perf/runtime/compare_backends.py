@@ -11,6 +11,20 @@ from pathlib import Path
 from run import HERE, BUILD, command
 
 
+def measure(jobs):
+    rng = random.Random(221)
+    for job in jobs.values():
+        argv = job["argv"]
+        while (seconds := json.loads(command(argv).stdout)["seconds"]) < .05:
+            argv[4] = 4 * math.ceil(argv[4] * min(16, .05 / max(1e-9, seconds)) / 4)
+    for _ in range(9):
+        order = list(jobs.values())
+        rng.shuffle(order)
+        for job in order:
+            result = json.loads(command(job["argv"]).stdout)
+            job["ns"].append(result["seconds"] * 1e9 / result["calls"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
@@ -26,7 +40,6 @@ def main():
     cc = os.environ.get("CC", "cc")
     command([cc, "-O3", "-c", HERE / "harness.c", "-o", out / "harness.o"])
     jobs = {}
-    rng = random.Random(221)
     for backend, cases in {
         "cranelift": ["fibonacci/idiomatic", "ackermann/idiomatic", "collatz/idiomatic",
                       "collatz/optimized", "dot/idiomatic", "fnv1a/optimized"],
@@ -64,16 +77,7 @@ def main():
                 jobs[name]["argv"] = ["taskset", "-c", args.cpu, str(exe), 4,
                                       workload["input"], *workload["expected"]]
                 jobs[name]["text_bytes"] = int(command(["size", obj]).stdout.splitlines()[1].split()[0])
-    for job in jobs.values():
-        argv = job["argv"]
-        while (seconds := json.loads(command(argv).stdout)["seconds"]) < .05:
-            argv[4] = 4 * math.ceil(argv[4] * min(16, .05 / max(1e-9, seconds)) / 4)
-    for _ in range(9):
-        order = list(jobs.values())
-        rng.shuffle(order)
-        for job in order:
-            result = json.loads(command(job["argv"]).stdout)
-            job["ns"].append(result["seconds"] * 1e9 / result["calls"])
+    measure(jobs)
     for name, job in jobs.items():
         print(name, *(round(statistics.median(job[k]), 3) for k in ("compile_ms", "backend_ms", "ns")))
     with args.output.open("x") as f:
