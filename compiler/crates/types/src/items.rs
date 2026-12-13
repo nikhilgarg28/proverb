@@ -887,6 +887,11 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     /// written as a logical type argument is `Component`
     /// (`types.tuple.dependent`).
     pub components: Vec<Vec<u32>>,
+    /// The logical parameters of the associated type member whose value is
+    /// being lowered (`type In<k: Lifetime> = Ref<k, u32>;`): an index
+    /// argument naming one is left to elaboration, as index arguments of a
+    /// projection are outside its identity.
+    pub own_indices: Vec<u32>,
     pub self_ty: Option<Ty>,
     pub trait_context: Option<TraitApplication>,
     pub short_queries: Vec<(FileId, u32)>,
@@ -1389,6 +1394,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 body_locals: false,
                 field_params: Vec::new(),
                 components: Vec::new(),
+                own_indices: Vec::new(),
                 self_ty: self_param,
                 diags: &mut scratch,
                 aliases: self.aliases,
@@ -1492,6 +1498,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         binding: Option<u32>,
     ) -> Ty {
         if let Some(decl) = binding {
+            // the associated type member's own logical parameter: the
+            // index terms of a projection are outside its identity, and
+            // elaboration reads them from the written value
+            if self.own_indices.contains(&decl) {
+                return self.unknown();
+            }
             // a logical binder of a trait value type around (`gen.any.type`)
             if let Some((depth, i, hidden)) = self.binder(decl)
                 && hidden.is_none_or(|h| matches!(self.interner.kind(h), Kind::HiddenValue(_)))
@@ -1799,10 +1811,19 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     _ => {}
                 }
             }
+            let own: Vec<u32> = member
+                .child(K::Generics)
+                .into_iter()
+                .flat_map(|g| g.children())
+                .filter_map(|p| p.child(K::Ident))
+                .map(|name| name.index())
+                .collect();
+            let outer = std::mem::replace(&mut self.own_indices, own);
             let value = member
                 .children()
                 .find(|c| is_type_node(c.kind()))
                 .map(|t| self.ty(t));
+            self.own_indices = outer;
             let bounds = if let Some(app) = application {
                 let parts = std::iter::once(app.receiver)
                     .chain(app.arguments.iter().copied())
@@ -2290,6 +2311,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             body_locals: false,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
             self_ty: None,
             diags: &mut *self.diags,
             aliases: self.aliases,
@@ -2448,6 +2470,7 @@ pub(crate) fn index_parameters<S: Store>(
         body_locals: false,
         field_params: Vec::new(),
         components: Vec::new(),
+        own_indices: Vec::new(),
         self_ty: None,
         diags: &mut scratch,
         aliases: lower.aliases,
@@ -3130,6 +3153,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             body_locals: false,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
             self_ty: None,
             diags: &mut sigs.diags,
             aliases: &sigs.aliases,
@@ -3339,6 +3363,7 @@ pub(crate) fn spec_struct(
         body_locals: false,
         field_params: Vec::new(),
         components: Vec::new(),
+        own_indices: Vec::new(),
         self_ty: Some(self_ty),
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3399,6 +3424,7 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
         body_locals: false,
         field_params: Vec::new(),
         components: Vec::new(),
+        own_indices: Vec::new(),
         self_ty: None,
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3477,6 +3503,7 @@ fn collect_file(
             body_locals: false,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3723,6 +3750,7 @@ fn collect_file(
             body_locals: false,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3810,6 +3838,7 @@ fn collect_file(
             body_locals: false,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -3849,6 +3878,7 @@ fn collect_file(
             body_locals: false,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -4242,6 +4272,7 @@ fn implementation(
         body_locals: false,
         field_params: Vec::new(),
         components: Vec::new(),
+        own_indices: Vec::new(),
         self_ty: None,
         diags: &mut sigs.diags,
         aliases,
@@ -4475,6 +4506,7 @@ fn function(
         body_locals: false,
         field_params: Vec::new(),
         components: Vec::new(),
+        own_indices: Vec::new(),
         self_ty,
         diags: &mut sigs.diags,
         aliases,

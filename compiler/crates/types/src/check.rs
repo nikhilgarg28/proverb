@@ -5003,6 +5003,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             body_locals: true,
             field_params: Vec::new(),
             components: Vec::new(),
+            own_indices: Vec::new(),
             self_ty,
             trait_context: self
                 .f
