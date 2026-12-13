@@ -138,6 +138,10 @@ impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A
             (a0, a1) => match &other {
                 (b0, b1) => match a0.partial_cmp(&b0) {
                     Some(Ordering::Less) => {
+                        prove!(self.0 < other.0);
+                        prove!(self.0 <= other.0);
+                        prove!(!(other.0 < self.0));
+                        prove!(!(other.0 <= self.0));
                         prove!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1));
                         prove!(self < other);
                         prove!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1));
@@ -149,6 +153,10 @@ impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A
                         Some(Ordering::Less)
                     }
                     Some(Ordering::Greater) => {
+                        prove!(!(self.0 < other.0));
+                        prove!(!(self.0 <= other.0));
+                        prove!(other.0 < self.0);
+                        prove!(other.0 <= self.0);
                         prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1)));
                         prove!(!(self < other));
                         prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1)));
@@ -160,6 +168,10 @@ impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A
                         Some(Ordering::Greater)
                     }
                     None => {
+                        prove!(!(self.0 < other.0));
+                        prove!(!(self.0 <= other.0));
+                        prove!(!(other.0 < self.0));
+                        prove!(!(other.0 <= self.0));
                         prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1)));
                         prove!(!(self < other));
                         prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1)));
@@ -170,52 +182,74 @@ impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A
                         prove!(!(other <= self));
                         None
                     }
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Less) => {
-                            prove!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1));
-                            prove!(self < other);
-                            prove!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1));
-                            prove!(self <= other);
-                            prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 < self.1)));
-                            prove!(!(other < self));
-                            prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 <= self.1)));
-                            prove!(!(other <= self));
-                            Some(Ordering::Less)
+                    Some(Ordering::Equal) => {
+                        prove!(!(self.0 < other.0));
+                        prove!(self.0 <= other.0);
+                        prove!(!(other.0 < self.0));
+                        prove!(other.0 <= self.0);
+                        match a1.partial_cmp(&b1) {
+                            Some(Ordering::Less) => {
+                                prove!(self.1 < other.1);
+                                prove!(self.1 <= other.1);
+                                prove!(!(other.1 < self.1));
+                                prove!(!(other.1 <= self.1));
+                                prove!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1));
+                                prove!(self < other);
+                                prove!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1));
+                                prove!(self <= other);
+                                prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 < self.1)));
+                                prove!(!(other < self));
+                                prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 <= self.1)));
+                                prove!(!(other <= self));
+                                Some(Ordering::Less)
+                            }
+                            Some(Ordering::Greater) => {
+                                prove!(!(self.1 < other.1));
+                                prove!(!(self.1 <= other.1));
+                                prove!(other.1 < self.1);
+                                prove!(other.1 <= self.1);
+                                prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1)));
+                                prove!(!(self < other));
+                                prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1)));
+                                prove!(!(self <= other));
+                                prove!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 < self.1));
+                                prove!(other < self);
+                                prove!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 <= self.1));
+                                prove!(other <= self);
+                                Some(Ordering::Greater)
+                            }
+                            None => {
+                                prove!(!(self.1 < other.1));
+                                prove!(!(self.1 <= other.1));
+                                prove!(!(other.1 < self.1));
+                                prove!(!(other.1 <= self.1));
+                                prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1)));
+                                prove!(!(self < other));
+                                prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1)));
+                                prove!(!(self <= other));
+                                prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 < self.1)));
+                                prove!(!(other < self));
+                                prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 <= self.1)));
+                                prove!(!(other <= self));
+                                None
+                            }
+                            Some(Ordering::Equal) => {
+                                prove!(!(self.1 < other.1));
+                                prove!(self.1 <= other.1);
+                                prove!(!(other.1 < self.1));
+                                prove!(other.1 <= self.1);
+                                prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1)));
+                                prove!(!(self < other));
+                                prove!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1));
+                                prove!(self <= other);
+                                prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 < self.1)));
+                                prove!(!(other < self));
+                                prove!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 <= self.1));
+                                prove!(other <= self);
+                                Some(Ordering::Equal)
+                            }
                         }
-                        Some(Ordering::Greater) => {
-                            prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1)));
-                            prove!(!(self < other));
-                            prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1)));
-                            prove!(!(self <= other));
-                            prove!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 < self.1));
-                            prove!(other < self);
-                            prove!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 <= self.1));
-                            prove!(other <= self);
-                            Some(Ordering::Greater)
-                        }
-                        None => {
-                            prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1)));
-                            prove!(!(self < other));
-                            prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1)));
-                            prove!(!(self <= other));
-                            prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 < self.1)));
-                            prove!(!(other < self));
-                            prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 <= self.1)));
-                            prove!(!(other <= self));
-                            None
-                        }
-                        Some(Ordering::Equal) => {
-                            prove!(!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 < other.1)));
-                            prove!(!(self < other));
-                            prove!(self.0 < other.0 || (self.0 <= other.0 && other.0 <= self.0 && self.1 <= other.1));
-                            prove!(self <= other);
-                            prove!(!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 < self.1)));
-                            prove!(!(other < self));
-                            prove!(other.0 < self.0 || (other.0 <= self.0 && self.0 <= other.0 && other.1 <= self.1));
-                            prove!(other <= self);
-                            Some(Ordering::Equal)
-                        }
-                    },
+                    }
                 }
             },
         }
