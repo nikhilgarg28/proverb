@@ -1,0 +1,10 @@
+//~ question: Is a `Copy` type that implements `Drop` rejected?
+//~ spec: types.class.copy
+//~ rfc: 0074
+
+#[derive(Copy)] //~ error[P0215]: `Token` is declared `Copy` and also implements `Drop`
+struct Token { id: u32 }
+
+impl Drop for Token {
+    fn drop(&mut self) { }
+}
