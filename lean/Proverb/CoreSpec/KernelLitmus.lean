@@ -1951,7 +1951,7 @@ def takesTrueSig : Sig :=
 def withDecls (base : Program) : Program :=
   { base with
     structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true },
-      tagStruct]
+      tagStruct, sameDecl]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
     fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
       ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig)]

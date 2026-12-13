@@ -10,6 +10,8 @@ struct Pair { a: bool, b: bool }
 #[plain]
 struct Tag<; a> { b: bool }
 
+struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
+
 enum Opt { None, Some(bool) }
 
 trait Flag {
