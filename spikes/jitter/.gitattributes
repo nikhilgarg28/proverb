@@ -3,3 +3,4 @@
 *.log linguist-generated=true
 /Jitter-*.html linguist-generated=true
 traces/stress.jit linguist-generated=true
+studies/mapped-ir/samples.csv linguist-generated=true

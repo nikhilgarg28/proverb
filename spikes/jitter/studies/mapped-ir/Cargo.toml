@@ -1,0 +1,19 @@
+[package]
+name = "mapped-ir-study"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+anyhow = "1"
+memmap2 = "0.9"
+tempfile = "3"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+proverb-erase = { path = "../../../../compiler/crates/erase" }
+proverb-target = { path = "../../../../compiler/crates/target_config" }
+proverb-resolve = { path = "../../../../compiler/crates/resolve" }
+proverb-types = { path = "../../../../compiler/crates/types" }
+proverb-elab = { path = "../../../../compiler/crates/elab" }
+proverb-codegen = { path = "../../../../compiler/crates/codegen" }
+serde_json = "1"
+rustix = { version = "1", features = ["time"] }

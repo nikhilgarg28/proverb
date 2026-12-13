@@ -9,6 +9,7 @@ Start with [the vision and compiler interface](VISION.md). This directory is an 
 | Runtime, isolation, revision lifetime and first-call timing | [Design](DESIGN.md) |
 | Compiler responsibilities and proposed rollout | [Vision](VISION.md) · [Test driver integration](PROVERB-TEST.md) |
 | Persistent artifacts, LMDB and replacing it with Gravel | [Storage](STORAGE.md) |
+| Direct reads of packed Proverb IR, encoding cost and reconstruction | [Mapped IR study](studies/mapped-ir/README.md) |
 | Prelinking, promotion, sharing and parallel tests | [Image experiments](BENCHMARKS.md) |
 | Edit to execution, AOT, Cargo, Wild and LLD | [Edit measurements](EDIT-LATENCY.md) |
 | Earlier prototypes, raw data, historical builds and reproduction | [Experiment index](EXPERIMENTS.md) |
