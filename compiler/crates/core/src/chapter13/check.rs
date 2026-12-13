@@ -3524,11 +3524,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(us) = lookup(&vs, variant.as_str()).cloned() else {
                     fail!(Rule::CheckSelect, "no variant {variant}")
                 };
+                let a = k.is_variant(self.st, &t, &v, variant);
+                let proof = self.term_here(&s, proof, &a)?;
                 need!(
-                    {
-                        let a = k.is_variant(self.st, &t, &v, variant);
-                        k.has_type(self.st, &s.logic, proof, &a)
-                    },
+                    k.has_type(self.st, &s.logic, &proof, &a),
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
@@ -3614,11 +3613,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckSelect,
                     "no variant {v}"
                 );
+                let a = k.is_variant(self.st, &t, &w, v);
+                let proof = self.term_here(&s, proof, &a)?;
                 need!(
-                    {
-                        let a = k.is_variant(self.st, &t, &w, v);
-                        k.has_type(self.st, &s.logic, proof, &a)
-                    },
+                    k.has_type(self.st, &s.logic, &proof, &a),
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );

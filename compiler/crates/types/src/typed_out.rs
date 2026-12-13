@@ -4677,7 +4677,7 @@ pub fn emit_adt(
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
             })
         }
-        crate::items::AdtKind::Enum => {
+        crate::items::AdtKind::Enum | crate::items::AdtKind::Union => {
             let mut variants = Vec::new();
             for v in &adt.variants {
                 let mut fields = Vec::new();
@@ -4698,9 +4698,9 @@ pub fn emit_adt(
                 linear: adt.not_discard,
                 drops: implements_drop(sigs, adt.item),
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
+                union: adt.kind == crate::items::AdtKind::Union,
             })
         }
-        crate::items::AdtKind::Union => return unsupported(decl, "a union"),
     };
     Ok(e.finish(path, adt.file, it.node, kind))
 }

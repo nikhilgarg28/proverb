@@ -302,6 +302,9 @@ pub struct EnumDecl {
     /// The `drop` method of its `Drop` implementation.
     #[serde(default)]
     pub drop: Option<PathId>,
+    /// Declared `union` (`types.union`): its tag is logical.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub union: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
