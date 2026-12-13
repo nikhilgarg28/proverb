@@ -2834,6 +2834,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             "==" | "!=" | "<" | "<=" | ">" | ">=" | "===" | "!==" => {
                 let lt = self.check(l, None);
+                // on any other logical type, an order is the model's
+                // `PartialOrder` (`logic.eq.equiv`, `gen.std.logical`)
+                if matches!(op, "<" | "<=" | ">" | ">=") && self.logic_order(n, op, l.span(), lt, r)
+                {
+                    return prop;
+                }
                 self.logic_compare(l.span(), lt, r);
                 prop
             }
@@ -2859,17 +2865,72 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ">>" => "logic.shift_right",
             _ => return None,
         };
-        self.logic_member(n, item, &[lt, rt])
+        self.logic_member(n, item, None, &[lt, rt])
+    }
+
+    /// `a < b` in logical code on operands other than numbers: a call of
+    /// the model's order, the trait that is the language item
+    /// `logic.order`: `a < b` is `lt(a, b)`, `a <= b` is `le(a, b)`, and
+    /// `>`, `>=` swap the operands. A runtime operand is its model. `false`,
+    /// and nothing checked, when the operand is a number or not yet known,
+    /// or the standard library declares no such trait.
+    fn logic_order(&mut self, n: Node<'r>, op: &str, left: Span, lt: Ty, r: Node<'r>) -> bool {
+        if self.number(lt).is_some()
+            || matches!(self.kind(lt), Kind::Unknown | Kind::Error | Kind::Var(_))
+        {
+            return false;
+        }
+        if self
+            .cx
+            .reader
+            .resolved()
+            .world
+            .lang_item("logic.order")
+            .is_none()
+        {
+            return false;
+        }
+        let exp = Exp {
+            ty: lt,
+            why: self.why(left, Reason::Said("the other operand")),
+        };
+        self.check(r, Some(&exp));
+        let m = match self.scalar_model(lt, true) {
+            Some(m) => m,
+            None if !self.f.logic
+                && (self.model_pending(lt) || matches!(self.kind(lt), Kind::Tuple(_))) =>
+            {
+                match self.model_projection(lt) {
+                    Some(m) => m,
+                    None => return false,
+                }
+            }
+            None => lt,
+        };
+        let member = if matches!(op, "<" | ">") { "lt" } else { "le" };
+        self.logic_member(n, "logic.order", Some(member), &[m, m])
+            .is_some()
     }
 
     /// A call of the one member of the operator trait that is the language
     /// item `item`, on operands of these types, each its model; `None`
     /// when the standard library does not declare the trait.
-    fn logic_member(&mut self, n: Node<'r>, item: &str, operands: &[Ty]) -> Option<Ty> {
+    fn logic_member(
+        &mut self,
+        n: Node<'r>,
+        item: &str,
+        named: Option<&str>,
+        operands: &[Ty],
+    ) -> Option<Ty> {
         let sigs = self.cx.sigs;
         let interface = self.cx.reader.resolved().world.lang_item(item)?;
-        let &[fid] = sigs.traits.get(&interface)?.methods.as_slice() else {
-            return None;
+        let methods = sigs.traits.get(&interface)?.methods.as_slice();
+        let fid = match (named, methods) {
+            (None, &[fid]) => fid,
+            (Some(name), _) => *methods
+                .iter()
+                .find(|m| sigs.fns[m.0 as usize].name == name)?,
+            _ => return None,
         };
         let f = &sigs.fns[fid.0 as usize];
         if f.params.len() != operands.len() {
@@ -3532,18 +3593,98 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .impls_of_trait
                 .get(&goal.interface)
                 .map_or(&[][..], Vec::as_slice);
-            let mut heads = candidates.iter().copied().filter(|&i| {
-                sigs.impls.get(i.0 as usize).is_some_and(|imp| {
-                    (imp.generics.is_empty() || self.f.owner == Some(i))
-                        && imp.application().as_ref() == Some(&goal)
-                })
-            });
-            let (Some(i), None) = (heads.next(), heads.next()) else {
+            let mut heads = Vec::new();
+            for &i in candidates {
+                let Some(imp) = sigs.impls.get(i.0 as usize) else {
+                    continue;
+                };
+                let Some(head) = imp.application() else {
+                    continue;
+                };
+                if imp.generics.is_empty() || self.f.owner == Some(i) {
+                    if head == goal {
+                        heads.push(i);
+                    }
+                    continue;
+                }
+                // a generic implementation whose head is the goal at some
+                // arguments; its own bounds are met in turn by `call_impls`
+                if self.head_instance(&head, imp.generics.len(), &goal) {
+                    heads.push(i);
+                }
+            }
+            let &[i] = heads.as_slice() else {
                 return None;
             };
             picked.push(crate::queries::Picked::Impl(i));
         }
         Some(picked)
+    }
+
+    /// Whether an implementation's head, with its `n` parameters, is
+    /// `goal` at some arguments: a match of the head's types against the
+    /// goal's, each parameter standing for one type wherever it occurs.
+    fn head_instance(
+        &mut self,
+        head: &TraitApplication,
+        n: usize,
+        goal: &TraitApplication,
+    ) -> bool {
+        if head.interface != goal.interface || head.arguments.len() != goal.arguments.len() {
+            return false;
+        }
+        let fresh = self.fresh_args(n);
+        let mut binds: Vec<Option<Ty>> = vec![None; n];
+        let pairs: Vec<(Ty, Ty)> = std::iter::once((head.receiver, goal.receiver))
+            .chain(
+                head.arguments
+                    .iter()
+                    .copied()
+                    .zip(goal.arguments.iter().copied()),
+            )
+            .collect();
+        pairs.into_iter().all(|(p, t)| {
+            let p = self.tys.subst(p, &fresh);
+            self.instance_of(p, t, &fresh, &mut binds)
+        })
+    }
+
+    /// Whether `t` is `pattern` with each of `params` (fresh variables)
+    /// replaced by one type, recorded in `binds`.
+    fn instance_of(&mut self, pattern: Ty, t: Ty, params: &[Ty], binds: &mut [Option<Ty>]) -> bool {
+        if let Some(k) = params.iter().position(|&v| v == pattern) {
+            return match binds[k] {
+                Some(b) => b == t,
+                None => {
+                    binds[k] = Some(t);
+                    true
+                }
+            };
+        }
+        if pattern == t {
+            return true;
+        }
+        let lists = |s: &mut Self, a: List, b: List, binds: &mut [Option<Ty>]| {
+            let n = s.tys.len(a);
+            n == s.tys.len(b)
+                && (0..n).all(|i| {
+                    let (x, y) = (s.tys.at(a, i), s.tys.at(b, i));
+                    s.instance_of(x, y, params, binds)
+                })
+        };
+        match (self.tys.kind(pattern), self.tys.kind(t)) {
+            (Kind::Tuple(a), Kind::Tuple(b)) => lists(self, a, b, binds),
+            (Kind::Adt(i, a), Kind::Adt(j, b)) => i == j && lists(self, a, b, binds),
+            (Kind::Std(i, a), Kind::Std(j, b)) => i == j && lists(self, a, b, binds),
+            (Kind::Associated(i, m, a), Kind::Associated(j, n, b)) => {
+                i == j && m == n && lists(self, a, b, binds)
+            }
+            (Kind::Slice(a), Kind::Slice(b)) => self.instance_of(a, b, params, binds),
+            (Kind::Array(a, n), Kind::Array(b, m)) => {
+                n == m && self.instance_of(a, b, params, binds)
+            }
+            _ => false,
+        }
     }
 
     /// The requirements the caller assumes: its bounds, and what each
@@ -8554,7 +8695,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if !matches!(
                         self.kind(t),
                         Kind::Prop | Kind::Bool | Kind::Var(_) | Kind::Unknown | Kind::Error
-                    ) && let Some(t) = self.logic_member(n, "logic.complement", &[t])
+                    ) && let Some(t) = self.logic_member(n, "logic.complement", None, &[t])
                     {
                         return t;
                     }
@@ -8583,7 +8724,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // on any other logical type, its trait's member
                     // (`ops.trait.logic`)
                     if self.number(t).is_none()
-                        && let Some(t) = self.logic_member(n, "logic.negation", &[t])
+                        && let Some(t) = self.logic_member(n, "logic.negation", None, &[t])
                     {
                         return t;
                     }

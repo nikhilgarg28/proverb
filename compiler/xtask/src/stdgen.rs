@@ -98,6 +98,7 @@ fn tuples() -> String {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
+         use std::logical::PartialOrder;\n\
          use std::option::Option;\n",
     );
     for n in 0..=TUPLE_ARITY {
@@ -191,6 +192,26 @@ fn tuple_impls(n: usize) -> String {
         }
         lines
     };
+    // the models' order, lexicographic: a component decides unless it is
+    // `<=` both ways, and the last one decides by `lt` or `le`
+    let order = |strict: bool| -> String {
+        let last = if strict { "<" } else { "<=" };
+        match n {
+            0 => (!strict).to_string(),
+            _ => {
+                let mut out = format!("a.{} {last} b.{}", n - 1, n - 1);
+                for i in (0..n - 1).rev() {
+                    let rest = if out.contains("||") {
+                        format!("({out})")
+                    } else {
+                        out
+                    };
+                    out = format!("a.{i} < b.{i} || (a.{i} <= b.{i} && b.{i} <= a.{i} && {rest})");
+                }
+                out
+            }
+        }
+    };
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
     let total = lex("cmp", "Ordering::Equal");
     format!(
@@ -202,8 +223,19 @@ fn tuple_impls(n: usize) -> String {
          \n\
          {eqv_head}}}\n\
          \n\
+         {order_head}\n\
+         \x20   logic fn lt(a: {ty}, b: {ty}) -> Prop {{ {order_lt} }}\n\
+         \x20   logic fn le(a: {ty}, b: {ty}) -> Prop {{ {order_le} }}\n\
+         }}\n\
+         \n\
          {po_head}\n\
          \x20   fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)\n\
+         \x20       gives(@(match r {{\n\
+         \x20           Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),\n\
+         \x20           Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,\n\
+         \x20           Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,\n\
+         \x20           None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),\n\
+         \x20       }}))\n\
          \x20   {{\n{po_body}    }}\n\
          }}\n\
          \n\
@@ -214,6 +246,9 @@ fn tuple_impls(n: usize) -> String {
          }}\n",
         eq_head = head("PartialEq", "PartialEq"),
         eqv_head = head("Eq", "Eq"),
+        order_head = head("PartialOrder", "PartialOrder"),
+        order_lt = order(true),
+        order_le = order(false),
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
         eq_body = body(eq),

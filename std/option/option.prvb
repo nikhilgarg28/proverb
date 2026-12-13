@@ -1,6 +1,7 @@
 // `Option`: a value, or none (`types.class.discard.param`).
 
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::logical::PartialOrder;
 
 pub enum Option<T: ?Discard> {
     Some(T),
@@ -47,8 +48,31 @@ impl<T: ?Discard + PartialEq> PartialEq for Option<T> {
 impl<T: ?Discard + Eq> Eq for Option<T> {
 }
 
+// The order of the models: `None` first, then the payloads' order
+// (`gen.std.ordering`).
+impl<T: ?Discard + PartialOrder> PartialOrder for Option<T> {
+    logic fn lt(a: Option<T>, b: Option<T>) -> Prop {
+        match a {
+            None => match b { None => false, Some(_) => true },
+            Some(x) => match b { None => false, Some(y) => x < y },
+        }
+    }
+    logic fn le(a: Option<T>, b: Option<T>) -> Prop {
+        match a {
+            None => true,
+            Some(x) => match b { None => false, Some(y) => x <= y },
+        }
+    }
+}
+
 impl<T: ?Discard + PartialOrd> PartialOrd for Option<T> {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             None => match &other { None => Some(Ordering::Equal), Some(_) => Some(Ordering::Less) },

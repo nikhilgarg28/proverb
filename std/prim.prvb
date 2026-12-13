@@ -193,7 +193,14 @@ impl PartialEq for i128 {
 impl Eq for i128 {}
 
 impl PartialOrd for i128 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -719,7 +726,14 @@ impl PartialEq for i16 {
 impl Eq for i16 {}
 
 impl PartialOrd for i16 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -1245,7 +1259,14 @@ impl PartialEq for i32 {
 impl Eq for i32 {}
 
 impl PartialOrd for i32 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -1771,7 +1792,14 @@ impl PartialEq for i64 {
 impl Eq for i64 {}
 
 impl PartialOrd for i64 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -2297,7 +2325,14 @@ impl PartialEq for i8 {
 impl Eq for i8 {}
 
 impl PartialOrd for i8 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -2823,7 +2858,14 @@ impl PartialEq for isize {
 impl Eq for isize {}
 
 impl PartialOrd for isize {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -3321,7 +3363,14 @@ impl PartialEq for u128 {
 impl Eq for u128 {}
 
 impl PartialOrd for u128 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -3808,7 +3857,14 @@ impl PartialEq for u16 {
 impl Eq for u16 {}
 
 impl PartialOrd for u16 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -4295,7 +4351,14 @@ impl PartialEq for u32 {
 impl Eq for u32 {}
 
 impl PartialOrd for u32 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -4782,7 +4845,14 @@ impl PartialEq for u64 {
 impl Eq for u64 {}
 
 impl PartialOrd for u64 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -5269,7 +5339,14 @@ impl PartialEq for u8 {
 impl Eq for u8 {}
 
 impl PartialOrd for u8 {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
@@ -5756,7 +5833,14 @@ impl PartialEq for usize {
 impl Eq for usize {}
 
 impl PartialOrd for usize {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }

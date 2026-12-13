@@ -6,6 +6,7 @@
 // are lexicographic, deciding at the first component that differs.
 
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
+use std::logical::PartialOrder;
 use std::option::Option;
 
 impl PartialEq for () {
@@ -18,8 +19,19 @@ impl PartialEq for () {
 
 impl Eq for () {}
 
+impl PartialOrder for () {
+    logic fn lt(a: (), b: ()) -> Prop { false }
+    logic fn le(a: (), b: ()) -> Prop { true }
+}
+
 impl PartialOrd for () {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         Some(Ordering::Equal)
     }
@@ -47,8 +59,19 @@ impl<A0: ?Discard + PartialEq> PartialEq for (A0,) {
 
 impl<A0: ?Discard + Eq> Eq for (A0,) {}
 
+impl<A0: ?Discard + PartialOrder> PartialOrder for (A0,) {
+    logic fn lt(a: (A0,), b: (A0,)) -> Prop { a.0 < b.0 }
+    logic fn le(a: (A0,), b: (A0,)) -> Prop { a.0 <= b.0 }
+}
+
 impl<A0: ?Discard + PartialOrd> PartialOrd for (A0,) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0,) => match &other {
@@ -85,8 +108,19 @@ impl<A0: ?Discard + PartialEq, A1: ?Discard + PartialEq> PartialEq for (A0, A1) 
 
 impl<A0: ?Discard + Eq, A1: ?Discard + Eq> Eq for (A0, A1) {}
 
+impl<A0: ?Discard + PartialOrder, A1: ?Discard + PartialOrder> PartialOrder for (A0, A1) {
+    logic fn lt(a: (A0, A1), b: (A0, A1)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && a.1 < b.1) }
+    logic fn le(a: (A0, A1), b: (A0, A1)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && a.1 <= b.1) }
+}
+
 impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A1) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1) => match &other {
@@ -139,11 +173,26 @@ impl<
 > Eq for (A0, A1, A2) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2) {
+    logic fn lt(a: (A0, A1, A2), b: (A0, A1, A2)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && a.2 < b.2))) }
+    logic fn le(a: (A0, A1, A2), b: (A0, A1, A2)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && a.2 <= b.2))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2) => match &other {
@@ -209,12 +258,28 @@ impl<
 > Eq for (A0, A1, A2, A3) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+    A3: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2, A3) {
+    logic fn lt(a: (A0, A1, A2, A3), b: (A0, A1, A2, A3)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && a.3 < b.3))))) }
+    logic fn le(a: (A0, A1, A2, A3), b: (A0, A1, A2, A3)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && a.3 <= b.3))))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
     A3: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2, a3) => match &other {
@@ -290,6 +355,17 @@ impl<
 > Eq for (A0, A1, A2, A3, A4) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+    A3: ?Discard + PartialOrder,
+    A4: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2, A3, A4) {
+    logic fn lt(a: (A0, A1, A2, A3, A4), b: (A0, A1, A2, A3, A4)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && a.4 < b.4))))))) }
+    logic fn le(a: (A0, A1, A2, A3, A4), b: (A0, A1, A2, A3, A4)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && a.4 <= b.4))))))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
@@ -297,6 +373,12 @@ impl<
     A4: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2, a3, a4) => match &other {
@@ -382,6 +464,18 @@ impl<
 > Eq for (A0, A1, A2, A3, A4, A5) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+    A3: ?Discard + PartialOrder,
+    A4: ?Discard + PartialOrder,
+    A5: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2, A3, A4, A5) {
+    logic fn lt(a: (A0, A1, A2, A3, A4, A5), b: (A0, A1, A2, A3, A4, A5)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && a.5 < b.5))))))))) }
+    logic fn le(a: (A0, A1, A2, A3, A4, A5), b: (A0, A1, A2, A3, A4, A5)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && a.5 <= b.5))))))))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
@@ -390,6 +484,12 @@ impl<
     A5: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2, a3, a4, a5) => match &other {
@@ -485,6 +585,19 @@ impl<
 > Eq for (A0, A1, A2, A3, A4, A5, A6) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+    A3: ?Discard + PartialOrder,
+    A4: ?Discard + PartialOrder,
+    A5: ?Discard + PartialOrder,
+    A6: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2, A3, A4, A5, A6) {
+    logic fn lt(a: (A0, A1, A2, A3, A4, A5, A6), b: (A0, A1, A2, A3, A4, A5, A6)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && a.6 < b.6))))))))))) }
+    logic fn le(a: (A0, A1, A2, A3, A4, A5, A6), b: (A0, A1, A2, A3, A4, A5, A6)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && a.6 <= b.6))))))))))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
@@ -494,6 +607,12 @@ impl<
     A6: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2, a3, a4, a5, a6) => match &other {
@@ -599,6 +718,20 @@ impl<
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+    A3: ?Discard + PartialOrder,
+    A4: ?Discard + PartialOrder,
+    A5: ?Discard + PartialOrder,
+    A6: ?Discard + PartialOrder,
+    A7: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2, A3, A4, A5, A6, A7) {
+    logic fn lt(a: (A0, A1, A2, A3, A4, A5, A6, A7), b: (A0, A1, A2, A3, A4, A5, A6, A7)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && a.7 < b.7))))))))))))) }
+    logic fn le(a: (A0, A1, A2, A3, A4, A5, A6, A7), b: (A0, A1, A2, A3, A4, A5, A6, A7)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && a.7 <= b.7))))))))))))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
@@ -609,6 +742,12 @@ impl<
     A7: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7) => match &other {
@@ -724,6 +863,21 @@ impl<
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+    A3: ?Discard + PartialOrder,
+    A4: ?Discard + PartialOrder,
+    A5: ?Discard + PartialOrder,
+    A6: ?Discard + PartialOrder,
+    A7: ?Discard + PartialOrder,
+    A8: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
+    logic fn lt(a: (A0, A1, A2, A3, A4, A5, A6, A7, A8), b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && (a.7 < b.7 || (a.7 <= b.7 && b.7 <= a.7 && a.8 < b.8))))))))))))))) }
+    logic fn le(a: (A0, A1, A2, A3, A4, A5, A6, A7, A8), b: (A0, A1, A2, A3, A4, A5, A6, A7, A8)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && (a.7 < b.7 || (a.7 <= b.7 && b.7 <= a.7 && a.8 <= b.8))))))))))))))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
@@ -735,6 +889,12 @@ impl<
     A8: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7, a8) => match &other {
@@ -860,6 +1020,22 @@ impl<
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+    A3: ?Discard + PartialOrder,
+    A4: ?Discard + PartialOrder,
+    A5: ?Discard + PartialOrder,
+    A6: ?Discard + PartialOrder,
+    A7: ?Discard + PartialOrder,
+    A8: ?Discard + PartialOrder,
+    A9: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
+    logic fn lt(a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && (a.7 < b.7 || (a.7 <= b.7 && b.7 <= a.7 && (a.8 < b.8 || (a.8 <= b.8 && b.8 <= a.8 && a.9 < b.9))))))))))))))))) }
+    logic fn le(a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && (a.7 < b.7 || (a.7 <= b.7 && b.7 <= a.7 && (a.8 < b.8 || (a.8 <= b.8 && b.8 <= a.8 && a.9 <= b.9))))))))))))))))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
@@ -872,6 +1048,12 @@ impl<
     A9: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) => match &other {
@@ -1007,6 +1189,23 @@ impl<
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+    A3: ?Discard + PartialOrder,
+    A4: ?Discard + PartialOrder,
+    A5: ?Discard + PartialOrder,
+    A6: ?Discard + PartialOrder,
+    A7: ?Discard + PartialOrder,
+    A8: ?Discard + PartialOrder,
+    A9: ?Discard + PartialOrder,
+    A10: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
+    logic fn lt(a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && (a.7 < b.7 || (a.7 <= b.7 && b.7 <= a.7 && (a.8 < b.8 || (a.8 <= b.8 && b.8 <= a.8 && (a.9 < b.9 || (a.9 <= b.9 && b.9 <= a.9 && a.10 < b.10))))))))))))))))))) }
+    logic fn le(a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && (a.7 < b.7 || (a.7 <= b.7 && b.7 <= a.7 && (a.8 < b.8 || (a.8 <= b.8 && b.8 <= a.8 && (a.9 < b.9 || (a.9 <= b.9 && b.9 <= a.9 && a.10 <= b.10))))))))))))))))))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
@@ -1020,6 +1219,12 @@ impl<
     A10: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) => match &other {
@@ -1165,6 +1370,24 @@ impl<
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {}
 
 impl<
+    A0: ?Discard + PartialOrder,
+    A1: ?Discard + PartialOrder,
+    A2: ?Discard + PartialOrder,
+    A3: ?Discard + PartialOrder,
+    A4: ?Discard + PartialOrder,
+    A5: ?Discard + PartialOrder,
+    A6: ?Discard + PartialOrder,
+    A7: ?Discard + PartialOrder,
+    A8: ?Discard + PartialOrder,
+    A9: ?Discard + PartialOrder,
+    A10: ?Discard + PartialOrder,
+    A11: ?Discard + PartialOrder,
+> PartialOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
+    logic fn lt(a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && (a.7 < b.7 || (a.7 <= b.7 && b.7 <= a.7 && (a.8 < b.8 || (a.8 <= b.8 && b.8 <= a.8 && (a.9 < b.9 || (a.9 <= b.9 && b.9 <= a.9 && (a.10 < b.10 || (a.10 <= b.10 && b.10 <= a.10 && a.11 < b.11))))))))))))))))))))) }
+    logic fn le(a: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), b: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11)) -> Prop { a.0 < b.0 || (a.0 <= b.0 && b.0 <= a.0 && (a.1 < b.1 || (a.1 <= b.1 && b.1 <= a.1 && (a.2 < b.2 || (a.2 <= b.2 && b.2 <= a.2 && (a.3 < b.3 || (a.3 <= b.3 && b.3 <= a.3 && (a.4 < b.4 || (a.4 <= b.4 && b.4 <= a.4 && (a.5 < b.5 || (a.5 <= b.5 && b.5 <= a.5 && (a.6 < b.6 || (a.6 <= b.6 && b.6 <= a.6 && (a.7 < b.7 || (a.7 <= b.7 && b.7 <= a.7 && (a.8 < b.8 || (a.8 <= b.8 && b.8 <= a.8 && (a.9 < b.9 || (a.9 <= b.9 && b.9 <= a.9 && (a.10 < b.10 || (a.10 <= b.10 && b.10 <= a.10 && a.11 <= b.11))))))))))))))))))))) }
+}
+
+impl<
     A0: ?Discard + PartialOrd,
     A1: ?Discard + PartialOrd,
     A2: ?Discard + PartialOrd,
@@ -1179,6 +1402,12 @@ impl<
     A11: ?Discard + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
     {
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) => match &other {

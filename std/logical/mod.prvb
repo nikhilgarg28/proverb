@@ -140,6 +140,33 @@ pub trait Complement {
     logic fn complement(a: Self) -> Output;
 }
 
+// The order of a logical type (`gen.std.logical`, `logic.eq.equiv`). On
+// `Nat` and `Int` the comparisons are built in; on any other logical type
+// `a < b` is `lt(a, b)` and `a <= b` is `le(a, b)`, and `>`, `>=` are the
+// same with the operands swapped. `PartialOrd` states its methods against
+// it, on the models. Its laws (`lt` irreflexive and transitive, `le` its
+// reflexive closure up to equivalence) are not stated yet: no proof needs
+// them, since `partial_cmp` states each of the four comparisons outright.
+#[attr(Lang { item: "logic.order" })]
+pub trait PartialOrder {
+    logic fn lt(a: Self, b: Self) -> Prop;
+    logic fn le(a: Self, b: Self) -> Prop;
+}
+
+impl PartialOrder for Nat {
+    logic fn lt(a: Nat, b: Nat) -> Prop { a < b }
+    logic fn le(a: Nat, b: Nat) -> Prop { a <= b }
+}
+impl PartialOrder for Int {
+    logic fn lt(a: Int, b: Int) -> Prop { a < b }
+    logic fn le(a: Int, b: Int) -> Prop { a <= b }
+}
+// `false` before `true` (`gen.std.bool`)
+impl PartialOrder for bool {
+    logic fn lt(a: bool, b: bool) -> Prop { a === false && b === true }
+    logic fn le(a: bool, b: bool) -> Prop { a === false || b === true }
+}
+
 // A logical value of a narrower type read as a wider one: the identity on
 // every type, and the inclusion of `Nat` in `Int`. An operator trait
 // states its result with it where the logic's result is wider than the

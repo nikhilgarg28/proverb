@@ -303,7 +303,14 @@ impl PartialEq for {T} {
 impl Eq for {T} {}
 
 impl PartialOrd for {T} {
-    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
+    fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
+        gives(@(match r {
+            Some(Ordering::Less) => self < other && self <= other && !(other < self) && !(other <= self),
+            Some(Ordering::Equal) => !(self < other) && self <= other && !(other < self) && other <= self,
+            Some(Ordering::Greater) => !(self < other) && !(self <= other) && other < self && other <= self,
+            None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
+        }))
+    {
         if self < other { Some(Ordering::Less) }
         else if self == other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
