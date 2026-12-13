@@ -1,5 +1,4 @@
-// `unfold!` states a logic fn's body at its arguments (a fact the
-// kernel also gets by unfolding), and a call's
+// The opening concerns the result of `exact`. A call's
 // `gives` with `final!` is known after the call returns.
 //~ exit 42
 logic fn double(n: Nat) -> Nat { n + n }
@@ -13,6 +12,7 @@ fn keep(x: &mut u32) gives(@(final!(x) === x)) {}
 fn main() -> u32 {
     let mut a = 42u32;
     keep(&mut a);
-    let h = prove!(double(a) === unfold!(double(a)));
-    need(exact(a))
+    let n = exact(a);
+    let h = prove!(double(n) === unfold!(double(n)));
+    need(n)
 }
