@@ -4347,18 +4347,72 @@ impl<'a> Body<'a> {
         self.tys.env.classes(&self.scope).copy(t)
     }
 
-    fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>)> {
-        for s in &b.stmts {
-            self.stmt(s)?;
+    /// Lower a block up to its tail. A borrowed refutable pattern needs
+    /// the scrutinee's variant fact throughout the remaining statements.
+    /// A join cannot carry that fact. Keep the continuation inside the
+    /// successful arm of the equivalent match (ops.match.let-else).
+    fn statements<'b>(&mut self, b: &'b t::Block) -> R<Option<std::borrow::Cow<'b, t::Expr>>> {
+        for (i, stmt) in b.stmts.iter().enumerate() {
+            if let t::Stmt::Let {
+                pat,
+                init: Some(init),
+                els: Some(otherwise),
+                name,
+            } = stmt
+                && binds_alias(pat)
+            {
+                let block = |b: t::Block| t::Expr {
+                    node: b.node,
+                    ty: b.ty,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Block(b),
+                };
+                let success = t::Arm {
+                    pat: pat.clone(),
+                    guard: None,
+                    name: *name,
+                    body: block(t::Block {
+                        node: b.node,
+                        ty: b.ty,
+                        stmts: b.stmts[i + 1..].to_vec(),
+                        tail: b.tail.clone(),
+                    }),
+                };
+                let failure = t::Arm {
+                    pat: t::Pat {
+                        node: otherwise.node,
+                        ty: pat.ty,
+                        kind: t::PatKind::Wild,
+                    },
+                    guard: None,
+                    name: None,
+                    body: block(otherwise.clone()),
+                };
+                return Ok(Some(std::borrow::Cow::Owned(t::Expr {
+                    node: pat.node,
+                    ty: b.ty,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Match {
+                        scrutinee: Box::new(init.clone()),
+                        arms: vec![success, failure],
+                    },
+                })));
+            }
+            self.stmt(stmt)?;
         }
+        Ok(b.tail.as_deref().map(std::borrow::Cow::Borrowed))
+    }
+
+    fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>)> {
+        let tail = self.statements(b)?;
         if self.accessor && self.seg.tail.is_none() {
-            match &b.tail {
+            match &tail {
                 Some(e) => self.expr_into(e, Dest::Yield)?,
                 None => return unsupported(b.node, "an accessor whose body yields no place"),
             }
         }
         if self.seg.tail.is_none() {
-            let o = match &b.tail {
+            let o = match &tail {
                 // A body ending in what does not return, a call of a `!`
                 // function: that `!` value is its result
                 // (`core.check.return`).
@@ -4378,8 +4432,8 @@ impl<'a> Body<'a> {
             };
             self.released(0)?;
             if self.seg.tail.is_none() {
-                self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
-                let ty = match &b.tail {
+                self.at = tail.as_ref().map_or(b.node, |e| e.node);
+                let ty = match &tail {
                     Some(e) => Some(self.ty(e)?),
                     None => None,
                 };
@@ -5701,11 +5755,9 @@ impl<'a> Body<'a> {
         self.level += 1;
         let level = self.level;
         let r = (|| {
-            for s in &b.stmts {
-                self.stmt(s)?;
-            }
+            let tail = self.statements(b)?;
             let held = self.holds.len();
-            match &b.tail {
+            match &tail {
                 Some(e) => self.expr_into(e, dest)?,
                 None => self.unit_into(dest),
             }
@@ -6170,10 +6222,8 @@ impl<'a> Body<'a> {
         // are made where they can name the block's proofs
         if let Some(b) = els {
             let dest = self.loops[i].dest.clone();
-            for s in &b.stmts {
-                self.stmt(s)?;
-            }
-            match &b.tail {
+            let tail = self.statements(b)?;
+            match &tail {
                 Some(e) => self.expr_into(e, dest)?,
                 None => self.unit_into(dest),
             }
