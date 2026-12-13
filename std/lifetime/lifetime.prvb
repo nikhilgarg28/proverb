@@ -108,7 +108,7 @@ impl<T: ?Discard> Scope for Lending<T> {
     }
 
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) {
-        end_shared(&self.value) # (alive);
+        end_shared<k, T>(&self.value);
     }
 }
 
@@ -122,14 +122,14 @@ impl<T: ?Discard> Scope for LendingMut<T> {
     }
 
     fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) {
-        end_mutable(&self.value) # (alive);
+        end_mutable<k, T>(&self.value);
     }
 }
 
 // Every type lends shared, one way (`gen.impl.no-blanket`: a derived trait).
 pub trait Lend { fn lend(&self) -> &Lending<Self>; }
 
-impl<T: ?Discard> Lend for T {
+derive impl<T: ?Discard> Lend for T {
     trusted "Lend views the held place as a Lending of itself, at the same address"
     fn lend(&self) -> &Lending<T>;
 }
@@ -137,7 +137,7 @@ impl<T: ?Discard> Lend for T {
 // Every type lends exclusively, one way (a derived trait).
 pub trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
 
-impl<T: ?Discard> LendMut for T {
+derive impl<T: ?Discard> LendMut for T {
     trusted "Lend views the held place as a LendingMut of itself, at the same address"
     fn lend_mut(&mut self) -> &mut LendingMut<T>;
 }

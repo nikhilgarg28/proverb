@@ -184,9 +184,6 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
     type_params.remove(0);
     let mut assoc_decls = Vec::new();
     for a in &tr.associated {
-        if a.logical {
-            return unsupported(decl, "a logical associated type");
-        }
         // a plain one is its name alone
         if a.indices.is_empty() && !a.copy && a.discard && a.bounds.is_empty() {
             continue;
@@ -284,9 +281,6 @@ pub fn emit_impl(
         let Some(value) = a.value else {
             return unsupported(decl, "an associated type with no definition");
         };
-        if a.logical {
-            return unsupported(decl, "a logical associated type");
-        }
         if !a.indexed {
             assoc_tys.push((a.name.clone(), e.ty(decl, value)?));
             continue;

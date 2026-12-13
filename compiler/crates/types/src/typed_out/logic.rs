@@ -154,6 +154,14 @@ impl<'a> Emit<'a> {
         if let Kind::Std(Std::Deed, l) = self.view.kind(ty) {
             return self.deed_ty(syntax, self.view.list(l)[0]);
         }
+        // `Alive(k)` whose key checking left open (the logical parameter of
+        // an associated type member, `type Deed<k: Lifetime> = Alive(k);`):
+        // the key as written
+        if let Kind::Std(Std::Alive, l) = self.view.kind(ty)
+            && self.view.kind(self.view.list(l)[0]) == Kind::Unknown
+        {
+            return self.alive_ty(syntax);
+        }
         if let Some(id) = self.written_indices(syntax, ty)? {
             return Ok(id);
         }
@@ -196,7 +204,6 @@ impl<'a> Emit<'a> {
         if written.len() != parts.len() {
             return Ok(None);
         }
-        let uses = &self.resolved.files[self.file.0 as usize].uses;
         let (mut types, mut indices) = (Vec::new(), Vec::new());
         for ((part, is_index), arg) in parts.into_iter().zip(opaque).zip(written) {
             if !is_index {
@@ -207,27 +214,9 @@ impl<'a> Emit<'a> {
                 indices.push(self.index_arg(arg, part)?);
                 continue;
             }
-            let local = crate::items::last_segment(arg)
-                .and_then(|name| {
-                    uses.binary_search_by_key(&name.index(), |u| u.at)
-                        .ok()
-                        .map(|i| uses[i].def)
-                })
-                .and_then(|d| match d {
-                    Def::Local(l) => self.local_index.get(&l.decl).copied(),
-                    _ => None,
-                });
-            let Some(local) = local else {
-                return unsupported(arg, "an index that is not a parameter in scope");
-            };
-            let ty = self.locals[local.0 as usize].ty;
+            let term = self.written_index(arg)?;
             indices.push(t::TermId(self.terms.len() as u32));
-            self.terms.push(t::Expr {
-                node: t::NodeId(arg.index()),
-                ty,
-                role: t::Role::Term,
-                kind: t::ExprKind::Local(local),
-            });
+            self.terms.push(term);
         }
         let path = self.path(super::item_path(self.resolved, item));
         Ok(Some(self.intern(t::Ty::Adt {
@@ -235,6 +224,32 @@ impl<'a> Emit<'a> {
             args: types,
             indices,
         })))
+    }
+
+    /// An index written as the name of a logical parameter in scope, as an
+    /// associated type's own index (`type Inside<k: Lifetime> = Ref<k, T>`)
+    /// that checking leaves open.
+    fn written_index(&mut self, arg: Node<'a>) -> R<t::Expr> {
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        let local = crate::items::last_segment(arg)
+            .and_then(|name| {
+                uses.binary_search_by_key(&name.index(), |u| u.at)
+                    .ok()
+                    .map(|i| uses[i].def)
+            })
+            .and_then(|d| match d {
+                Def::Local(l) => self.local_index.get(&l.decl).copied(),
+                _ => None,
+            });
+        let Some(local) = local else {
+            return unsupported(arg, "an index that is not a parameter in scope");
+        };
+        Ok(t::Expr {
+            node: t::NodeId(arg.index()),
+            ty: self.locals[local.0 as usize].ty,
+            role: t::Role::Term,
+            kind: t::ExprKind::Local(local),
+        })
     }
 
     /// `Deed<C>(asset, stake)` as written: its indices are the terms
@@ -257,6 +272,25 @@ impl<'a> Emit<'a> {
         Ok(self.intern(t::Ty::Adt {
             path,
             args: vec![charter],
+            indices,
+        }))
+    }
+
+    /// `Alive(k)` with its key read from what is written.
+    fn alive_ty(&mut self, syntax: Node<'a>) -> R<t::TyId> {
+        let Some(args) = syntax.child(K::ValueArgs) else {
+            return unsupported(syntax, "a type of the standard library's permissions");
+        };
+        let mut indices = Vec::new();
+        for arg in args.children().filter(|c| !c.is_token()) {
+            let term = self.written_index(arg)?;
+            indices.push(t::TermId(self.terms.len() as u32));
+            self.terms.push(term);
+        }
+        let path = self.path("std::lifetime::Alive".to_string());
+        Ok(self.intern(t::Ty::Adt {
+            path,
+            args: vec![],
             indices,
         }))
     }
@@ -1051,6 +1085,15 @@ impl<'a> Emit<'a> {
             }
             // a model is its own model
             Kind::Associated(id, ..) if Some(id) == self.sigs.model_trait => return Ok(None),
+            // a member bounded by `Logical` names a logical type, as a
+            // scope's `Key` (`types.logical.opaque`)
+            Kind::Associated(id, token, _)
+                if self.sigs.traits.get(&id).is_some_and(|tr| {
+                    tr.associated.iter().any(|a| a.token == token && a.logical)
+                }) =>
+            {
+                return Ok(None);
+            }
             // a parameter's, a projection's and a run-time struct's or
             // enum's model, `Self`'s included, is its projection
             // `<T as Model>::M` (`types.logical.model.structural`)
