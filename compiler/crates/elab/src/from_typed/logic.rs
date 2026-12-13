@@ -43,6 +43,9 @@ pub(super) struct Scope<'s> {
     /// the result of a signature; none in a body yet.
     pub modeled: &'s [t::LocalId],
     pub names: &'s [String],
+    /// The named parts of a tuple result (`-> (r: T, o: bool)`), each the
+    /// component of the result's snapshot.
+    pub parts: Vec<(t::LocalId, c::Tm)>,
     binders: Vec<Option<t::LocalId>>,
     /// In a logic fn's body: its path, its parameters and its result type,
     /// for structural recursion (`logic.fn.total.nested`).
@@ -67,6 +70,7 @@ impl<'s> Scope<'s> {
             logical,
             modeled,
             names,
+            parts: vec![],
             binders: vec![],
             this: None,
             ih: vec![],
@@ -535,6 +539,12 @@ impl Types<'_> {
         use t::ExprKind as K;
         match &e.kind {
             K::Use { place, .. } => self.snapshot(place, s),
+            K::Local(x) if s.parts.iter().any(|(p, _)| p == x) => Ok(s
+                .parts
+                .iter()
+                .find(|(p, _)| p == x)
+                .map(|(_, t)| t.clone())
+                .expect("a part")),
             K::Local(x) if s.modeled.contains(x) => Ok(c::Tm::Var {
                 x: s.names[x.0 as usize].clone(),
             }),

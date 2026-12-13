@@ -26,8 +26,10 @@ use proverb_core::chapter13 as c;
 use proverb_typed as t;
 
 mod logic;
+mod ranges;
 mod search;
 
+use ranges::Values;
 pub use search::FactSearch;
 #[cfg(test)]
 mod tests;
@@ -956,8 +958,66 @@ impl Types<'_> {
                 ))
             })
             .collect::<R<Vec<_>>>()?;
-        if !f.result_parts.is_empty() {
-            return unsupported(node, "a result with names for its parts");
+        let logical = contract_locals(f);
+        let mut modeled: Vec<t::LocalId> = f.params.iter().map(|p| p.local).collect();
+        let result = match f.result {
+            Some(l) => {
+                modeled.push(l);
+                names[l.0 as usize].clone()
+            }
+            None => "result".into(),
+        };
+        let mut generic = vec![];
+        for (x, default) in &f.generic {
+            if default.is_some() {
+                return unsupported(node, "a default for a generic logical parameter");
+            }
+            let l = &f.locals[x.0 as usize];
+            generic.push((
+                names[x.0 as usize].clone(),
+                c::LogicalTy::Ty {
+                    r#type: self.logical_type(l.node, l.ty)?,
+                },
+            ));
+        }
+        // Each entry may mention the parameters; `gives` also the result.
+        let params_only = &modeled[..f.params.len()];
+        let mut needs = vec![];
+        for q in &f.needs {
+            if q.after.is_some() {
+                return unsupported(node, "a permission given back at another type");
+            }
+            let mut s = logic::Scope::new(&logical, params_only, names);
+            let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            needs.push(c::NeedsParam {
+                name: names[q.local.0 as usize].clone(),
+                mode: mode(q.mode),
+                ty,
+                perm,
+                after: None,
+            });
+        }
+        let mut gives = vec![];
+        for g in &f.gives {
+            let mut s = logic::Scope::new(&logical, &modeled, names);
+            s.parts = f
+                .result_parts
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        *p,
+                        c::Tm::Field {
+                            t: Box::new(c::Tm::Var { x: result.clone() }),
+                            f: i.to_string(),
+                        },
+                    )
+                })
+                .collect();
+            gives.push((
+                names[g.local.0 as usize].clone(),
+                self.entry_type(node, g.ty, &mut s)?.0,
+            ));
         }
         Ok(c::FnSig {
             type_params: self.ty_params(node, &f.type_params)?,
@@ -2968,7 +3028,7 @@ impl<'a> Body<'a> {
     /// matched value's own (a temporary, or a local moved in).
     fn matched(&mut self, scrutinee: &t::Expr) -> R<(c::Place, bool)> {
         use t::ExprKind as K;
-        let (place, by_value) = match &scrutinee.kind {
+        Ok(match &scrutinee.kind {
             // An owned `!Discard` struct taken apart by a pattern is taken
             // apart by value, which consumes it (`values.open.owned`).
             K::Local(x)
@@ -3001,6 +3061,7 @@ impl<'a> Body<'a> {
     /// after them.
     fn match_rows<'e>(&mut self, rows: Vec<Row<'e>>, arms: &[ArmRef<'e>], dest: Dest) -> R<()> {
         let rows = self.normalize(rows)?;
+        let rows = self.hoist(rows)?;
         let leaves = self.count_leaves(rows.clone(), arms)?;
 
         // The code after the match, and a join point for each arm reached
@@ -3436,6 +3497,8 @@ impl<'a> Body<'a> {
             });
         }
         let rows = self.normalize(rows)?;
+        let rows = self.hoist(rows)?;
+        let scope = self.seg.flow.scope.clone();
         let exits = [ArmExit::Join(jk.clone()), ArmExit::Inline];
         let mut arrivals = vec![];
         let (tree, written) = self.path_w(|fx| {
@@ -3614,26 +3677,7 @@ impl<'a> Body<'a> {
         match self.step(&col)? {
             Step::Product(fields) => {
                 if col.by_value {
-                    let at = mem::replace(&mut self.at, col.pat.node);
-                    // Taking a `!Discard` struct apart by value consumes
-                    // it (`core.check.destruct`); any other is opened.
-                    let p = col.place.clone();
-                    if self.linear_struct(&col.ty) {
-                        let c::Place::Loc { x } = &p else {
-                            return unsupported(
-                                col.pat.node,
-                                "taking apart a `!Discard` struct inside another value",
-                            );
-                        };
-                        // It is open now, every field whole.
-                        if self.seg.flow.whole.remove(x) {
-                            self.seg.flow.open.insert(x.clone(), Opened::new());
-                        }
-                        self.push(Frame::Destruct { p });
-                    } else {
-                        self.push(Frame::Unpack { p });
-                    }
-                    self.at = at;
+                    self.open_product(&col)?;
                 }
                 let rows = self.expand(rows, &col, &fields)?;
                 self.tree(rows, arms, exits, end, depth, dest, arrivals)
@@ -3945,6 +3989,50 @@ impl<'a> Body<'a> {
         );
         self.at = at;
         Ok(())
+    }
+
+    /// Take apart a product the tree matches by value: a `!Discard`
+    /// struct is destructed, which consumes it (`core.check.destruct`);
+    /// any other is opened.
+    fn open_product(&mut self, col: &Col) -> R<()> {
+        let at = mem::replace(&mut self.at, col.pat.node);
+        let p = col.place.clone();
+        if self.linear_struct(&col.ty) {
+            let c::Place::Loc { x } = &p else {
+                self.at = at;
+                return unsupported(
+                    col.pat.node,
+                    "taking apart a `!Discard` struct inside another value",
+                );
+            };
+            // It is open now, every field whole.
+            if self.seg.flow.whole.remove(x) {
+                self.seg.flow.open.insert(x.clone(), Opened::new());
+            }
+            self.push(Frame::Destruct { p });
+        } else {
+            self.push(Frame::Unpack { p });
+        }
+        self.at = at;
+        Ok(())
+    }
+
+    /// Take apart, before the join points of a tree are declared, the
+    /// products its first row starts with: they are taken apart on every
+    /// path, so each arrival has them as the join point does.
+    fn hoist<'e>(&mut self, mut rows: Vec<Row<'e>>) -> R<Vec<Row<'e>>> {
+        loop {
+            let Some(col) = rows.first().and_then(|r| r.cols.first()).cloned() else {
+                return Ok(rows);
+            };
+            let Step::Product(fields) = self.step(&col)? else {
+                return Ok(rows);
+            };
+            if col.by_value {
+                self.open_product(&col)?;
+            }
+            rows = self.expand(rows, &col, &fields)?;
+        }
     }
 
     /// How the first row's literal or range at `col` splits `rows`: by

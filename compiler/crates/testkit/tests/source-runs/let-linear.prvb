@@ -14,7 +14,12 @@ fn take_else(o: Option<Ticket>) -> u32 {
     let Some(t) = o else { return 1; };
     use_it(t)
 }
+#[derive(!Discard)]
+struct Pass { seat: u32 }
+fn by_match(t: Pass) -> u32 { match t { Pass { seat } => seat } }
+fn by_let(t: Pass) -> u32 { let Pass { seat } = t; seat }
 fn main() -> u32 {
     if take(Some(Ticket::Seat(4))) == 4 && take(None) == 0 && sum(P { a: 1, b: 3 }) == 3
-       && take_else(Some(Ticket::Seat(6))) == 6 && take_else(None) == 1 { 42 } else { 0 }
+       && take_else(Some(Ticket::Seat(6))) == 6 && take_else(None) == 1
+       && by_match(Pass { seat: 2 }) == 2 && by_let(Pass { seat: 3 }) == 3 { 42 } else { 0 }
 }

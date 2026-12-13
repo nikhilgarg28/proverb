@@ -17,5 +17,3 @@ trees: 442
 1: a declaration with bounds on its parameters
 1: a logical function type
 1: a struct with logical, proof or permission fields
-1: a type this stage does not check yet
-1: an associated type with indices

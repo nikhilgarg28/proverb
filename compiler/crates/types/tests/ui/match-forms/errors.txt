@@ -135,10 +135,19 @@ error[P0243]: a guard cannot change `n`
     = a guard only tests: the arms after it match the scrutinee as it was, and the arm's bindings are borrowed from it
 help: change it in the arm's body, or before the `match`
 
-error[P0244]: this arm's pattern cannot fail, so a name proves nothing
-   --> app/main.prvb:128:9
+error[P0243]: a guard cannot change `p`
+   --> app/main.prvb:132:24
     |
-128 |         g: _ => 0,
+132 |         _ if bump(&mut p.a) => 2,
+    |                        ^^^ borrowed by `&mut` in a guard
+    |
+    = a guard only tests: the arms after it match the scrutinee as it was, and the arm's bindings are borrowed from it
+help: change it in the arm's body, or before the `match`
+
+error[P0244]: this arm's pattern cannot fail, so a name proves nothing
+   --> app/main.prvb:140:9
+    |
+140 |         g: _ => 0,
     |         ^ named here
     |            - matches every value
     |
@@ -146,9 +155,9 @@ error[P0244]: this arm's pattern cannot fail, so a name proves nothing
 help: remove the name
 
 error[P0244]: an arm with a range cannot be named
-   --> app/main.prvb:131:9
+   --> app/main.prvb:143:9
     |
-131 |         r: 0..=9 => 1,
+143 |         r: 0..=9 => 1,
     |         ^ named here
     |            ----- a range
     |
@@ -156,9 +165,9 @@ error[P0244]: an arm with a range cannot be named
 help: remove the name
 
 error[P0244]: an arm with alternatives cannot be named
-   --> app/main.prvb:132:9
+   --> app/main.prvb:144:9
     |
-132 |         o: 10 | 11 => 2,
+144 |         o: 10 | 11 => 2,
     |         ^ named here
     |            ------- alternatives
     |
@@ -166,19 +175,19 @@ error[P0244]: an arm with alternatives cannot be named
 help: remove the name
 
 error[P0245]: `b` is linear, and the pattern would drop it
-   --> app/main.prvb:145:19
+   --> app/main.prvb:157:19
     |
-145 |     let Pair { a, .. } = p;
+157 |     let Pair { a, .. } = p;
     |                   ^^ left unbound here
     |
     = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
 help: bind it and use it, or match by `&` to leave it in place
 
 error[P0245]: the `Ticket` is linear, and the pattern would drop it
-   --> app/main.prvb:155:16
+   --> app/main.prvb:172:20
     |
-155 |     match t { (_, n) => n }
-    |                ^ left unbound here
+172 |     match { t } { (_, n) => n }
+    |                    ^ left unbound here
     |
     = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
 help: bind it and use it, or match by `&` to leave it in place
