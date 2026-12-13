@@ -1,5 +1,4 @@
-//! The rejected litmus programs, run through the stages as the compiler
-//! runs them, with every diagnostic each stage reports.
+//! Enumerate decided programs and collect the diagnostics for rejections.
 //!
 //! Shared by the test of litmus error marks (`tests/litmus_marks.rs`) and
 //! by `cargo xtask messages`, which reads every rendered diagnostic for
@@ -35,6 +34,15 @@ pub fn root() -> PathBuf {
 
 /// Every `*.reject.prvb` program under `litmus/`, in path order.
 pub fn rejected() -> Vec<PathBuf> {
+    programs(".reject.prvb")
+}
+
+/// Every `*.accept.prvb` program under `litmus/`, in path order.
+pub fn accepted() -> Vec<PathBuf> {
+    programs(".accept.prvb")
+}
+
+fn programs(suffix: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for topic in fs::read_dir(root()).unwrap() {
         let topic = topic.unwrap().path();
@@ -43,7 +51,7 @@ pub fn rejected() -> Vec<PathBuf> {
         }
         for file in fs::read_dir(&topic).unwrap() {
             let file = file.unwrap().path();
-            if file.to_string_lossy().ends_with(".reject.prvb") {
+            if file.to_string_lossy().ends_with(suffix) {
                 out.push(file);
             }
         }

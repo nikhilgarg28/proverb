@@ -1,9 +1,19 @@
 //! Regression gate for switching the default checker. The separate
 //! testkit mark snapshot records the quality of each legacy diagnostic.
-//! This tracks acceptance only. A rejection for an unsupported
-//! feature still needs a separate diagnostic check.
+//! Track acceptance separately from selected error marks. An unsupported
+//! feature can mask an incorrect rejection.
 use proverb_testkit::litmus;
-use std::process::Command;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn check(path: &Path, flags: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_proverb"))
+        .args(["check", "--loose", "--threads", "1"])
+        .args(flags)
+        .arg(path)
+        .output()
+        .unwrap()
+}
 
 /// At these sites a general rejection, or even the right code on a
 /// different statement, is a regression. Use the same marks as testkit.
@@ -63,22 +73,14 @@ fn chapter13_rejection_difference_from_legacy() {
                 .is_empty()
                 .then(|| format!("{name} reached elaboration, exercise with package inputs"));
         }
-        let run = |flags: &[&str]| {
-            Command::new(env!("CARGO_BIN_EXE_proverb"))
-                .args(["check", "--loose", "--threads", "1"])
-                .args(flags)
-                .arg(path)
-                .output()
-                .unwrap()
-        };
-        let new = run(&["--chapter13", "--json"]);
+        let new = check(path, &["--chapter13", "--json"]);
         if new.status.code() == Some(1) {
             return check_marks(&name, &text, &new.stdout);
         }
         if new.status.success() {
             // The old mark snapshot already reports shared acceptances.
             // A new one on either side must still fail a regression gate.
-            if run(&[]).status.success() && litmus::report(&text).all().next().is_none() {
+            if check(path, &[]).status.success() && litmus::report(&text).all().next().is_none() {
                 eprintln!("both paths accept {name}");
                 return None;
             }
@@ -121,4 +123,61 @@ fn chapter13_accepts_explicit_unfolding() {
         count += 1;
     }
     assert!(count >= 7, "missing unfolding controls");
+}
+
+/// Any single-file positive accepted by the default path must still work.
+/// Comparing only rejections keeps this to one process on the common path.
+/// Multi-file packages must be checked with their real module boundaries.
+#[test]
+fn chapter13_preserves_legacy_single_file_acceptances() {
+    let paths: Vec<_> = litmus::accepted()
+        .into_iter()
+        .filter(|path| litmus::file_starts(&std::fs::read_to_string(path).unwrap()).len() == 1)
+        .collect();
+    assert!(paths.len() >= 231, "missing single-file positives");
+    let results = proverb_resolve::in_parallel(paths.len(), 2, |i| {
+        let path = &paths[i];
+        let new = check(path, &["--chapter13"]);
+        if new.status.success() {
+            return Ok(true);
+        }
+        let name = litmus::name(path);
+        let message = String::from_utf8_lossy(&new.stderr);
+        if new.status.code() != Some(1) {
+            return Err(format!("{name} exited with {}: {message}", new.status));
+        }
+        let old = check(path, &[]);
+        match old.status.code() {
+            Some(1) => Ok(false),
+            Some(0) => {
+                // These are outstanding parity gaps. A fix may remove one,
+                // but a different rejection at the same path must be visible.
+                let known = match name.as_str() {
+                    "gen-instance/same-key-meets-bound.accept.prvb"
+                    | "life-lend/captured-model.accept.prvb" => message.contains("UsingExpr"),
+                    "logic-facts/negated-condition-no-break.accept.prvb" => {
+                        message.contains("error[P0312]")
+                    }
+                    _ => false,
+                };
+                if known {
+                    Ok(false)
+                } else {
+                    Err(format!("{name}: {message}"))
+                }
+            }
+            _ => Err(format!(
+                "{name} legacy exited with {}: {}",
+                old.status,
+                String::from_utf8_lossy(&old.stderr)
+            )),
+        }
+    });
+    let accepted = results.iter().filter(|r| matches!(r, Ok(true))).count();
+    let failures: Vec<_> = results.into_iter().filter_map(Result::err).collect();
+    assert!(failures.is_empty(), "lost acceptances: {failures:#?}");
+    assert!(
+        accepted >= 145,
+        "only {accepted} accepted single-file positives"
+    );
 }
