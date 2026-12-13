@@ -6,7 +6,7 @@
 // are lexicographic, deciding at the first component that differs.
 
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
-use std::logical::PartialOrder;
+use std::logical::{ModelOf, PartialOrder};
 use std::option::Option;
 
 impl PartialEq for () {
@@ -33,6 +33,10 @@ impl PartialOrd for () {
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<() as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<() as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<() as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<() as PartialOrder>::le(other, self)));
         Some(Ordering::Equal)
     }
 }
@@ -73,6 +77,10 @@ impl<A0: ?Discard + PartialOrd> PartialOrd for (A0,) {
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>,) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>,) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>,) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>,) as PartialOrder>::le(other, self)));
         match &self {
             (a0,) => match &other {
                 (b0,) => a0.partial_cmp(&b0)
@@ -122,6 +130,10 @@ impl<A0: ?Discard + PartialOrd, A1: ?Discard + PartialOrd> PartialOrd for (A0, A
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1) => match &other {
                 (b0, b1) => match a0.partial_cmp(&b0) {
@@ -194,6 +206,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2) => match &other {
                 (b0, b1, b2) => match a0.partial_cmp(&b0) {
@@ -281,6 +297,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2, a3) => match &other {
                 (b0, b1, b2, b3) => match a0.partial_cmp(&b0) {
@@ -380,6 +400,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2, a3, a4) => match &other {
                 (b0, b1, b2, b3, b4) => match a0.partial_cmp(&b0) {
@@ -491,6 +515,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2, a3, a4, a5) => match &other {
                 (b0, b1, b2, b3, b4, b5) => match a0.partial_cmp(&b0) {
@@ -614,6 +642,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2, a3, a4, a5, a6) => match &other {
                 (b0, b1, b2, b3, b4, b5, b6) => match a0.partial_cmp(&b0) {
@@ -749,6 +781,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7) => match &other {
                 (b0, b1, b2, b3, b4, b5, b6, b7) => match a0.partial_cmp(&b0) {
@@ -896,6 +932,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7, a8) => match &other {
                 (b0, b1, b2, b3, b4, b5, b6, b7, b8) => match a0.partial_cmp(&b0) {
@@ -1055,6 +1095,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) => match &other {
                 (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9) => match a0.partial_cmp(&b0) {
@@ -1226,6 +1270,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>, ModelOf<A10>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>, ModelOf<A10>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>, ModelOf<A10>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>, ModelOf<A10>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) => match &other {
                 (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10) => match a0.partial_cmp(&b0) {
@@ -1409,6 +1457,10 @@ impl<
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
+        let lt = prove!((self < other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>, ModelOf<A10>, ModelOf<A11>) as PartialOrder>::lt(self, other)));
+        let le = prove!((self <= other) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>, ModelOf<A10>, ModelOf<A11>) as PartialOrder>::le(self, other)));
+        let gt = prove!((other < self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>, ModelOf<A10>, ModelOf<A11>) as PartialOrder>::lt(other, self)));
+        let ge = prove!((other <= self) <==> unfold!(<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>, ModelOf<A6>, ModelOf<A7>, ModelOf<A8>, ModelOf<A9>, ModelOf<A10>, ModelOf<A11>) as PartialOrder>::le(other, self)));
         match &self {
             (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) => match &other {
                 (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11) => match a0.partial_cmp(&b0) {

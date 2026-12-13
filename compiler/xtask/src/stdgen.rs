@@ -98,7 +98,7 @@ fn tuples() -> String {
          // are lexicographic, deciding at the first component that differs.\n\
          \n\
          use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};\n\
-         use std::logical::PartialOrder;\n\
+         use std::logical::{ModelOf, PartialOrder};\n\
          use std::option::Option;\n",
     );
     for n in 0..=TUPLE_ARITY {
@@ -115,6 +115,13 @@ fn tuple_impls(n: usize) -> String {
         _ => format!("({})", items.join(", ")),
     };
     let ty = tuple(&names("A"));
+    // the type of its models, `(ModelOf<A0>, ..)`
+    let model = tuple(
+        &names("A")
+            .iter()
+            .map(|a| format!("ModelOf<{a}>"))
+            .collect::<Vec<_>>(),
+    );
     // `impl<A0: ?Discard + B, ..> Trait for (A0, ..) {`, the parameters one
     // to a line once they would not fit on one
     let head = |bound: &str, interface: &str| {
@@ -252,9 +259,24 @@ fn tuple_impls(n: usize) -> String {
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
         eq_body = body(eq),
-        po_body = body(partial),
+        po_body = format!("{}{}", openings(&model), body(partial)),
         o_body = body(total),
     )
+}
+
+/// The four comparisons a `partial_cmp` contract makes, opened: the
+/// order on a tuple's models, `model`, is its `PartialOrder` impl's, whose
+/// body only its own module sees (`logic.fn.opaque`).
+fn openings(model: &str) -> String {
+    [("lt", "<", "self", "other"), ("le", "<=", "self", "other"), ("gt", "<", "other", "self"), ("ge", "<=", "other", "self")]
+        .iter()
+        .map(|(name, op, a, b)| {
+            let member = if *op == "<" { "lt" } else { "le" };
+            format!(
+                "        let {name} = prove!(({a} {op} {b}) <==> unfold!(<{model} as PartialOrder>::{member}({a}, {b})));\n"
+            )
+        })
+        .collect()
 }
 
 /// `<stem>.prvb` from `<stem>.template`: the head, then the part after

@@ -77,6 +77,13 @@ impl PartialEq for bool {
 
 impl Eq for bool {}
 
+// `false` before `true`. Declared here, beside `PartialOrd for bool`, whose
+// body opens it (`logic.fn.opaque`).
+impl PartialOrder for bool {
+    logic fn lt(a: bool, b: bool) -> Prop { a === false && b === true }
+    logic fn le(a: bool, b: bool) -> Prop { a === false || b === true }
+}
+
 impl PartialOrd for bool {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>)
         gives(@(match r {
@@ -86,9 +93,17 @@ impl PartialOrd for bool {
             None => !(self < other) && !(self <= other) && !(other < self) && !(other <= self),
         }))
     {
-        if self == other { Some(Ordering::Equal) }
-        else if other { Some(Ordering::Less) }
-        else { Some(Ordering::Greater) }
+        // the order on `bool`'s model, opened at the four comparisons the
+        // contract makes
+        let a = prove!(<bool as PartialOrder>::lt(self, other) <==> unfold!(<bool as PartialOrder>::lt(self, other)));
+        let b = prove!(<bool as PartialOrder>::le(self, other) <==> unfold!(<bool as PartialOrder>::le(self, other)));
+        let c = prove!(<bool as PartialOrder>::lt(other, self) <==> unfold!(<bool as PartialOrder>::lt(other, self)));
+        let d = prove!(<bool as PartialOrder>::le(other, self) <==> unfold!(<bool as PartialOrder>::le(other, self)));
+        if self {
+            if other { Some(Ordering::Equal) } else { Some(Ordering::Greater) }
+        } else {
+            if other { Some(Ordering::Less) } else { Some(Ordering::Equal) }
+        }
     }
 }
 
