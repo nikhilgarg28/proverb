@@ -13,7 +13,8 @@ from run import BUILD, HERE, command
 SOURCES = {
     "dot": [("arrays", "dot/optimized"), ("locals", "candidates/dot-tiled"),
             ("slots", "candidates/dot-slots"), ("partial", "candidates/dot-partial")],
-    "matmul": [("pairs", "matmul/pairs"), ("partial", "candidates/matmul-partial")],
+    "matmul": [("pairs", "matmul/pairs"), ("partial", "candidates/matmul-partial"),
+               ("array", "candidates/matmul-array")],
 }
 
 

@@ -156,3 +156,40 @@ measurement on a free CPU. Omitting `--workload` selects the dot experiment.
 python3 perf/runtime/compare_slots.py compiler/target/release/proverb \
     --workload matmul --cpu 2 --output /tmp/slot-matmul.json
 ```
+
+### Finishing an array directly
+
+[The standalone array version](candidates/matmul-array.prvb) initializes
+a two-element `Partial<[u32; 2]>` in reverse order and calls
+`finish<Partial<[u32; 2]>, [u32; 2]>`. It has no enclosing record.
+[The three-way run](records/slot-matmul-array.json) checks the reference
+inputs and timed checksums. All three versions produced identical object
+bytes within each target.
+
+| Target | Direct loads | Partial record | Partial array | SHA-256 prefix |
+|---|---:|---:|---:|---|
+| Native | 1,054 B | 1,054 B | 1,054 B | `2651a7e38e89` |
+| x86-64 | 1,639 B | 1,639 B | 1,639 B | `6fb31737a313` |
+
+The sizes are executable text. The digest covers the whole object.
+These results show that LLVM eliminated the two writes and the
+conversion as separate operations for this particular kernel. They
+do not establish that all structural conversions disappear. Other
+compiler processes were active during the first run. Its timings vary
+even for identical code.
+
+I checked the same object files and timed all six executables again in a
+[second loaded run](records/slot-matmul-array-repeat.json) and
+[after the workspace builds and tests finished](records/slot-matmul-array-idle.json).
+The last run used CPU 2, the same ten seed checks and nine shuffled
+rounds. The table gives median microseconds per matrix.
+
+| Target | Direct loads | Partial record | Partial array |
+|---|---:|---:|---:|
+| Native | 3.031 | 2.866 | 2.928 |
+| x86-64 | 7.554 | 7.368 | 7.588 |
+
+The 3.031 to 2.866 spread on native shows the noise floor in this run.
+No speedup can be attributed to either form of `Partial` here. Rebuilding
+the array variant after the opaque-record conversion fix reproduced both
+object hashes.
