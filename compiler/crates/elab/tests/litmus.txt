@@ -88,8 +88,8 @@ logic-hole/linear-nonlinear.reject.prvb: P0312
 logic-hole/linear-omega-shadow.reject.prvb: P0312
 logic-hole/linear-pow-numerals.accept.prvb: 1 left out
 logic-hole/linear-tightening.accept.prvb: P0312
+logic-hole/match-value-case-fails.reject.prvb: P0312
 logic-hole/match-value-cases.accept.prvb: 1 left out
-logic-hole/match-value-recursive.reject.prvb: 2 left out
 logic-hole/or-fact-cases.accept.prvb: P0200 P0312 P0200
 logic-hole-length/index-past-length.reject.prvb: 1 left out
 logic-hole-length/index-within-length.accept.prvb: 1 left out
