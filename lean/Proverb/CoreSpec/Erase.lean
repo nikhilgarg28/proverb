@@ -1899,7 +1899,7 @@ types. Also `sig`'s result closed at `types`. -/
 def sharedFnArgs (sig : FnSig KTm KTy) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) :
     LM (Result KTm KTy × List IArg) := do
   let s ← liftE (bindTypes sig.typeParams types)
-  let (params, ret) := closeSig P sig s
+  let (params, ret) := closeSig P sig s (← getThe Fx).scope
   let mut out := []
   for t in types do
     out := out ++ [.value (← liftM (record P t))]
@@ -1974,7 +1974,8 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       | throwE (unsupported "a member its trait does not declare")
     let some (_, msig) := members[k]? | throwE (unsupported "a member its trait does not declare")
     let own ← liftE (bindTypes msig.typeParams types)
-    let (params, ret) := closeSig P msig ([("Self", targs[0]!)] ++ own) (← getThe Fx).scope
+    let s := (← liftE (traitSubst P I targs)) ++ own
+    let (params, ret) := closeSig P msig s (← getThe Fx).scope
     -- The member's own type arguments: records, then tables.
     let mut out := []
     for u in types do
@@ -1999,21 +2000,7 @@ def callShared (f : Target KTm KTy) (as : List (Arg KTm KTy)) (dest : Option IOp
       let l ← dynSource P o
       return some (← dropDyn P l t)
     if sig.intrinsic.isSome then throwE (unsupported "a primitive operation at a type parameter")
-    let s ← liftE (bindTypes sig.typeParams types)
-    let (params, ret) := closeSig P sig s (← getThe Fx).scope
-    let mut out := []
-    for t in types do
-      out := out ++ [.value (← liftM (record P t))]
-    for (p, t) in sig.typeParams.zip types do
-      for b in boundTables P p do
-        out := out ++ [.value (← tableOf P b t)]
-    if params.length != as.length then
-      throwE (unsupported "a call with the wrong number of arguments")
-    -- The shared body's ABI follows the declared types: a parameter of
-    -- generic type comes by address, even where this call's argument is of
-    -- a concrete type.
-    for (((_, _, decl), (_, mode, t)), a) in (sig.params.zip params).zip as do
-      out := out ++ (← declaredArg P mode decl t a)
+    let (ret, out) ← sharedFnArgs P sig types as
     let id ← liftM (sharedCallee g)
     pure (some (← sharedResult P sig.ret ret dest out (.call id)))
 
@@ -2668,7 +2655,7 @@ def lowerShared (word : Nat) (inst : Instance) : Except EraseError Lowered := do
     let some b := P.bodies.lookup inst.name | throw (EraseError.of (unsupported "a bodiless generic function, shared"))
     let body ← block P b
     pure (params, result, .block ((← sh).prologue.toList ++ [body]))
-  let ((ps, result, body), fx) ← go.run { types := [], scope := sig.typeParams }
+  let ((ps, result, body), fx) ← go.run { types := [], word, scope := sig.typeParams }
   pure (finish fx s!"{inst.name}<shared>" false ps result (some body))
 
 /-- The shared glue of a constructor, `fn(record: *u8, value: *u8)`: the

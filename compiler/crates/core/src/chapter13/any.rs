@@ -422,6 +422,7 @@ pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[(String, Vec<Ty>)])
             r#trait: b.0.clone(),
             args: b.1.iter().map(|t| any_at(st, cs, ts, t)).collect(),
             indices: vec![],
+            bindings: vec![],
         })
         .collect()
 }
@@ -446,6 +447,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
                         r#trait: i.clone(),
                         args: args.clone(),
                         indices: vec![],
+                        bindings: vec![],
                     })
                     .collect(),
                 maybe_linear: *maybe_linear,

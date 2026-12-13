@@ -728,15 +728,17 @@ pub struct NeedsParam {
     pub after: Option<LogicalTy>,
 }
 
-/// A bound `I<U..>`: a trait and its arguments after the receiver, which
-/// may name the bounded parameter and the others in scope
-/// (`core.check.trait`), and the associated types it fixes, `I<U.., N = V>`
-/// (`core.ty.assoc`). One with neither is written as the trait's
-/// name.
+/// A bound `I<U..; t..>`: a trait, its arguments after the receiver and
+/// its logical indices, which may name the bounded parameter and the others
+/// in scope (`core.check.trait`), and the associated types it fixes,
+/// `I<U.., N = V>` (`core.ty.assoc`). One with no arguments, indices or
+/// bindings is written as the trait's name; an empty list of any of them is
+/// left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub r#trait: String,
     pub args: Vec<Ty>,
+    pub indices: Vec<Tm>,
     pub bindings: Vec<(String, Ty)>,
 }
 
@@ -745,6 +747,7 @@ impl Bound {
         Bound {
             r#trait: r#trait.into(),
             args: vec![],
+            indices: vec![],
             bindings: vec![],
         }
     }
@@ -754,17 +757,18 @@ impl Bound {
     pub fn subst(&self, types: &[(String, Ty)]) -> Bound {
         Bound {
             r#trait: self.r#trait.clone(),
-            args: self.args.iter().map(|t| t.subst(types, &[])).collect(),
+            args: self.args.iter().map(|t| t.subst_types(types)).collect(),
+            indices: self.indices.clone(),
             bindings: self
                 .bindings
                 .iter()
-                .map(|(n, t)| (n.clone(), t.subst(types, &[])))
+                .map(|(n, t)| (n.clone(), t.subst_types(types)))
                 .collect(),
         }
     }
 
     /// The bound with type parameters replaced and terms substituted in its
-    /// arguments and indices.
+    /// arguments, indices and bindings.
     pub fn subst_all(
         &self,
         st: &mut proverb_store::terms::Store,
@@ -779,6 +783,11 @@ impl Bound {
                 .map(|t| t.subst(st, types, terms))
                 .collect(),
             indices: self.indices.iter().map(|t| t.subst(st, terms)).collect(),
+            bindings: self
+                .bindings
+                .iter()
+                .map(|(n, t)| (n.clone(), t.subst(st, types, terms)))
+                .collect(),
         }
     }
 }
@@ -798,15 +807,33 @@ impl From<String> for Bound {
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        if self.args.is_empty() && self.bindings.is_empty() {
+        if terms::as_ids() {
+            // every field, in a format that is not self-describing
+            let mut st = s.serialize_struct("Bound", 4)?;
+            st.serialize_field("trait", &self.r#trait)?;
+            st.serialize_field("args", &self.args)?;
+            st.serialize_field("indices", &self.indices)?;
+            st.serialize_field("bindings", &self.bindings)?;
+            return st.end();
+        }
+        if self.args.is_empty() && self.indices.is_empty() && self.bindings.is_empty() {
             return s.serialize_str(&self.r#trait);
         }
-        let mut st = s.serialize_struct("Bound", 3)?;
+        // the number of fields written: a format that writes the count
+        // first (MessagePack) reads exactly that many
+        let len = 1
+            + usize::from(!self.args.is_empty())
+            + usize::from(!self.indices.is_empty())
+            + usize::from(!self.bindings.is_empty());
+        let mut st = s.serialize_struct("Bound", len)?;
         st.serialize_field("trait", &self.r#trait)?;
-        st.serialize_field("args", &self.args)?;
-        if self.bindings.is_empty() {
-            st.skip_field("bindings")?;
-        } else {
+        if !self.args.is_empty() {
+            st.serialize_field("args", &self.args)?;
+        }
+        if !self.indices.is_empty() {
+            st.serialize_field("indices", &self.indices)?;
+        }
+        if !self.bindings.is_empty() {
             st.serialize_field("bindings", &self.bindings)?;
         }
         st.end()
@@ -820,17 +847,20 @@ impl<'de> Deserialize<'de> for Bound {
             r#trait: String,
             args: Vec<Ty>,
             indices: Vec<Tm>,
+            bindings: Vec<(String, Ty)>,
         }
         if terms::as_ids() {
             let Stored {
                 r#trait,
                 args,
                 indices,
+                bindings,
             } = Stored::deserialize(d)?;
             return Ok(Bound {
                 r#trait,
                 args,
                 indices,
+                bindings,
             });
         }
         #[derive(Deserialize)]
@@ -839,7 +869,10 @@ impl<'de> Deserialize<'de> for Bound {
             Name(String),
             Full {
                 r#trait: String,
+                #[serde(default)]
                 args: Vec<Ty>,
+                #[serde(default)]
+                indices: Vec<Tm>,
                 #[serde(default)]
                 bindings: Vec<(String, Ty)>,
             },
@@ -849,10 +882,12 @@ impl<'de> Deserialize<'de> for Bound {
             Form::Full {
                 r#trait,
                 args,
+                indices,
                 bindings,
             } => Bound {
                 r#trait,
                 args,
+                indices,
                 bindings,
             },
         })
@@ -1221,21 +1256,18 @@ pub struct Program {
     pub erased_fns: LayeredVec<(String, (FnSig, Option<Stmt>))>,
     pub bodies: LayeredVec<(String, Stmt)>,
     #[serde(default)]
-    pub statics: Vec<StaticDecl>,
-    /// The standard library definitions the core states facts with.
-    #[serde(default)]
-    pub lang: Lang,
+    pub statics: LayeredVec<StaticDecl>,
     /// The standard library's declarations bound to the prelude's by
     /// language item (`Kernel.Program.bound`, `core.check.bound`): each
     /// prelude declaration's name, with the library's declaration of it as
     /// elaboration lowered it.
     #[serde(default)]
-    pub bound: Vec<(String, BoundDecl)>,
+    pub bound: LayeredVec<(String, BoundDecl)>,
     /// The prelude's inductive types no program builds or takes apart
-    /// (`Kernel.Program.reserved`): their constructors and recursor may not
-    /// be named.
+    /// (`Kernel.Program.reserved`, `core.check.reserved`): their
+    /// constructors and recursor may not be named.
     #[serde(default)]
-    pub reserved: Vec<String>,
+    pub reserved: LayeredVec<String>,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -1246,33 +1278,6 @@ pub enum BoundDecl {
     Inductive { d: crate::proof_kernel::Inductive },
     Trusted { sig: FnSig },
     Trait { d: TraitDecl },
-}
-
-/// The definitions the core states facts with, which the program names
-/// (`Kernel.Lang`, `core.check.prim`): elaboration sets them from the
-/// standard library's language items.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct Lang {
-    #[serde(default)]
-    pub pow: Option<LangPow>,
-}
-
-/// The standard library's `pow`, which states shifts (`Kernel.LangPow`): the
-/// definition and two theorems, its recursion equations `pow b 0 = 1` and
-/// `pow b (e + 1) = b * pow b e`. The equations determine it, so the shift
-/// facts stated with it hold whatever its body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LangPow {
-    pub name: String,
-    pub zero: String,
-    pub succ: String,
-}
-
-impl Lang {
-    /// The power's name, where the program names one.
-    pub fn pow_name(&self) -> Option<&str> {
-        self.pow.as_ref().map(|p| p.name.as_str())
-    }
 }
 
 /// `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`): its
@@ -1388,25 +1393,21 @@ impl Program {
     /// ([`Program::freeze`]).
     pub fn after(self, prelude: &Program) -> Program {
         Program {
-            inductives: join(&prelude.inductives, self.inductives),
-            definitions: join(&prelude.definitions, self.definitions),
-            structs: join(&prelude.structs, self.structs),
-            enums: join(&prelude.enums, self.enums),
-            traits: join(&prelude.traits, self.traits),
-            impls: join(&prelude.impls, self.impls),
-            perms: join(&prelude.perms, self.perms),
-            records: join(&prelude.records, self.records),
-            fns: join(&prelude.fns, self.fns),
-            trusted: join(&prelude.trusted, self.trusted),
-            erased_fns: join(&prelude.erased_fns, self.erased_fns),
-            bodies: join(&prelude.bodies, self.bodies),
-            statics: join(&prelude.statics, self.statics),
-            // A program's own language items, else those of what it follows.
-            lang: Lang {
-                pow: self.lang.pow.or_else(|| prelude.lang.pow.clone()),
-            },
-            bound: join(&prelude.bound, self.bound),
-            reserved: join(&prelude.reserved, self.reserved),
+            inductives: self.inductives.after(&prelude.inductives),
+            definitions: self.definitions.after(&prelude.definitions),
+            structs: self.structs.after(&prelude.structs),
+            enums: self.enums.after(&prelude.enums),
+            traits: self.traits.after(&prelude.traits),
+            impls: self.impls.after(&prelude.impls),
+            perms: self.perms.after(&prelude.perms),
+            records: self.records.after(&prelude.records),
+            fns: self.fns.after(&prelude.fns),
+            trusted: self.trusted.after(&prelude.trusted),
+            erased_fns: self.erased_fns.after(&prelude.erased_fns),
+            bodies: self.bodies.after(&prelude.bodies),
+            statics: self.statics.after(&prelude.statics),
+            bound: self.bound.after(&prelude.bound),
+            reserved: self.reserved.after(&prelude.reserved),
         }
     }
 }

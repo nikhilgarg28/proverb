@@ -1536,7 +1536,7 @@ impl Kernel {
 /// but the declarations and their bodies cannot be replaced after admission.
 pub struct CheckedLogicEnv {
     inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Definition>>,
+    definitions: Arc<Vec<Arc<Definition>>>,
     reserved: Arc<Vec<String>>,
     kernel: Kernel,
     /// A checked telescope kept between calls ([`Self::set_telescope`]):
@@ -1550,7 +1550,7 @@ pub struct CheckedLogicEnv {
 /// of the caller's original request.
 pub struct CheckedTerm {
     inductives: Arc<Vec<Inductive>>,
-    definitions: Arc<Vec<Definition>>,
+    definitions: Arc<Vec<Arc<Definition>>>,
     reserved: Arc<Vec<String>>,
     term: Term,
     ty: Term,
@@ -1567,7 +1567,7 @@ impl CheckedTerm {
     pub fn request(&self) -> Request {
         Request {
             inductives: self.inductives.to_vec(),
-            definitions: self.definitions.to_vec(),
+            definitions: self.definitions.iter().map(|d| (**d).clone()).collect(),
             reserved: self.reserved.to_vec(),
             term: self.term.clone(),
             r#type: self.ty.clone(),
@@ -1687,8 +1687,8 @@ impl CheckedLogicEnv {
         std::mem::swap(&mut kernel.store, st);
         admitted?;
         Ok(Self {
-            inductives: Arc::new(inductives.to_vec()),
-            definitions: Arc::new(definitions),
+            inductives: Arc::new(inductives),
+            definitions: Arc::new(definitions.into_iter().map(Arc::new).collect()),
             reserved: Arc::default(),
             kernel,
             telescope: Context::default(),
@@ -1697,9 +1697,58 @@ impl CheckedLogicEnv {
     /// Reserve the admitted inductive types `names` to the prelude: their
     /// constructors and recursor may not be named in what is checked or
     /// admitted from now on (`core.check.bound`).
-    pub fn reserve(&mut self, names: &[String]) {
-        Arc::make_mut(&mut self.reserved).extend(names.iter().cloned());
-        self.kernel.reserved.extend(names.iter().cloned());
+    pub fn reserve<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
+        for name in names {
+            Arc::make_mut(&mut self.reserved).push(name.clone());
+            self.kernel.reserved.insert(name.clone());
+        }
+    }
+
+    /// A copy of this environment to extend on its own: its declarations,
+    /// tables and caches, with no store of its own. An environment
+    /// admitted once (a library's) is forked by each use, which admits its
+    /// own declarations after it; nothing a fork admits reaches another.
+    /// The environment must not be in [`Self::with_store`].
+    pub fn fork(&self) -> Self {
+        let k = &self.kernel;
+        Self {
+            inductives: self.inductives.clone(),
+            definitions: self.definitions.clone(),
+            reserved: self.reserved.clone(),
+            kernel: Kernel {
+                store: Store::default(),
+                names: k.names.clone(),
+                numerals: k.numerals.clone(),
+                contextual: k.contextual.clone(),
+                required_binders: k.required_binders.clone(),
+                definitions: k.definitions.clone(),
+                checked_defs: k.checked_defs.clone(),
+                inductives: k.inductives.clone(),
+                inductive_types: k.inductive_types.clone(),
+                ctor_of: k.ctor_of.clone(),
+                primitive_types: k.primitive_types.clone(),
+                contexts: k.contexts.clone(),
+                inferred: k.inferred.clone(),
+                normalized: k.normalized.clone(),
+                comparison_normalized: k.comparison_normalized.clone(),
+                preserve_definitions: k.preserve_definitions,
+                unfold_quotients: k.unfold_quotients,
+                shifted: k.shifted.clone(),
+                substituted: k.substituted.clone(),
+                lineage: k.lineage.clone(),
+                next_context: k.next_context,
+                reserved: k.reserved.clone(),
+            },
+            telescope: Context::default(),
+        }
+    }
+    /// Admit one more inductive type (RFC 0031) after what is admitted. An
+    /// error leaves the environment not to be used again.
+    pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
+        self.own();
+        self.kernel.admit_inductive(&inductive)?;
+        Arc::make_mut(&mut self.inductives).push(inductive);
+        Ok(())
     }
     /// Consume this environment and admit one more definition without
     /// rechecking the unchanged prefix. Existing certificates keep their

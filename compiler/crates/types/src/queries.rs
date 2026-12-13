@@ -600,7 +600,17 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             members: vec![],
         });
         // Every candidate is represented, including unused implementations.
-        for selected in self.sigs.impls_of_trait.get(&id).into_iter().flatten() {
+        // Every type has a model (`types.logical.model`): `Model` is met
+        // by each type, an implementation only says which model.
+        let model = Some(id) == self.sigs.model_trait;
+        for selected in self
+            .sigs
+            .impls_of_trait
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter(|_| !model)
+        {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
             let node = self.reader.node(imp.file, imp.node);
@@ -708,7 +718,23 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 });
             return Ok(());
         }
-        if a.kind == AdtKind::Union || a.logical || a.fields.iter().any(|f| f.logical) {
+        // a logical value field (`captured: ModelOf<T>`) holds nothing at
+        // run time and is copied and dropped freely: it adds no class
+        // requirement; a permission or proof field is not represented
+        let holds_nothing = |f: &crate::items::FieldSig| {
+            f.logical
+                && !f.proof
+                && match self.store.read_kind(f.ty) {
+                    k if k.logical() => true,
+                    Kind::Associated(tr, ..) => Some(tr) == self.sigs.model_trait,
+                    Kind::Adt(id, _) => self.sigs.adts.get(&id).is_some_and(|d| d.logical),
+                    _ => false,
+                }
+        };
+        if a.kind == AdtKind::Union
+            || a.logical
+            || a.fields.iter().any(|f| f.logical && !holds_nothing(f))
+        {
             return Err("unrepresented data class dependencies".into());
         }
         if self.sigs.impls_of.get(&id).into_iter().flatten().any(|i| {
@@ -747,7 +773,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let parameters = parameters(&a.generics, false)?;
         let bounds = self.bounds(&a.bounds, false)?;
         let mut fields = vec![];
-        for f in &a.fields {
+        for f in a.fields.iter().filter(|f| !f.logical) {
             fields.push((f.name.clone(), self.encode(f.ty, false)?));
         }
         for v in &a.variants {

@@ -5474,7 +5474,7 @@ fn sig_renamed(st: &mut Store, s: &FnSig, names: &[String]) -> FnSig {
 /// associated types, supertraits and members. The prelude's is the one the
 /// program uses; the library's is its readable source.
 fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
-    for (name, b) in &p.bound {
+    for (name, b) in p.bound.iter() {
         let same = match b {
             super::BoundDecl::Inductive { d } => {
                 p.inductives.iter().find(|i| i.name == *name) == Some(d)
@@ -5492,43 +5492,6 @@ fn bound_ok(p: &Program, st: &mut Store) -> Chk<()> {
             return Err(CoreError::new(
                 Rule::CheckBound,
                 "the library's declaration is not the prelude's",
-            )
-            .in_decl(name));
-        }
-    }
-    Ok(())
-}
-
-/// The power the program names has type `Nat -> Nat -> Nat`, and its two
-/// theorems are its recursion equations (`Program.langOk`,
-/// `core.check.prim`).
-fn lang_ok(k: &Kernel, st: &mut Store) -> Chk<()> {
-    use super::tree::{app, apps, c, eq, nat, pi};
-    let Some(pw) = &k.program.lang.pow else {
-        return Ok(());
-    };
-    let n = || c("Nat", &[]);
-    let b = super::tree::bound;
-    let pow = |x: TT, e: TT| apps(c(&pw.name, &[]), [x, e]);
-    let succ = eq(
-        n(),
-        pow(b(1), app(c("Nat.succ", &[]), b(0))),
-        apps(c("Nat.mul", &[]), [b(1), pow(b(1), b(0))]),
-    );
-    let claims = [
-        (&pw.name, pi(n(), pi(n(), n()))),
-        (&pw.zero, pi(n(), eq(n(), pow(b(0), nat(0)), nat(1)))),
-        (&pw.succ, pi(n(), pi(n(), succ))),
-    ];
-    for (name, r#type) in claims {
-        let (f, r#type) = (
-            super::tree::id(st, &c(name, &[])),
-            super::tree::id(st, &r#type),
-        );
-        if k.check(st, &[], &f, &LogicalTy::Ty { r#type }).is_err() {
-            return Err(CoreError::new(
-                Rule::CheckPrim,
-                "it is not the power the program names for shifts, or not one of its recursion equations",
             )
             .in_decl(name));
         }
@@ -5712,7 +5675,6 @@ fn check_program_bodies(
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
-    lang_ok(&k, st)?;
     bound_ok(p, st)?;
     copy_decls_ok(p)?;
     for (name, sig) in &p.fns {

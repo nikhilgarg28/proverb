@@ -131,11 +131,85 @@ pub struct Env {
     /// parameters, by its path: those parameters' names and the proof
     /// parameters' propositions over them, from which a call finds the
     /// arguments it leaves out.
-    pub fn_proofs: BTreeMap<String, (Vec<String>, Vec<c::Tm>)>,
+    pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
     /// Each logic fn's type parameters with their bounds' traits and the
     /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
     /// path: what a call passes before its arguments.
-    pub logic_generics: BTreeMap<String, Vec<LogicGeneric>>,
+    pub logic_generics: LayeredMap<String, Vec<LogicGeneric>>,
+    /// Each trait's associated types, by its path: what a `where` bound
+    /// naming it hides (`gen.trait.where`).
+    pub trait_assocs: LayeredMap<String, Vec<String>>,
+    /// The std declarations bound to the prelude's by language item, by
+    /// path: the prelude's name for each (`Charter`, `Asset`, `Deed`,
+    /// `Deed::split`). Core checks each equals the prelude's
+    /// (`core.check.bound`).
+    #[serde(default)]
+    pub bound: LayeredMap<String, String>,
+    /// Each permission step, by its path: what a call of it passes
+    /// (`fn.erase`).
+    #[serde(default)]
+    pub steps: LayeredMap<String, PermStep>,
+}
+
+impl Env {
+    /// The theorem `forall n, pow(2, n) = pow2(n)` ([`pow2_lemma`]), where
+    /// the standard library's power is known.
+    pub fn pow2_lemma(&self) -> Option<String> {
+        self.pow_fn.as_deref().map(pow2_lemma)
+    }
+
+    /// The same view, all of it shared by its clones: a build extends a
+    /// clone of the library's view with its own declarations, copying
+    /// none of the library's ([`crate::layered`]).
+    pub fn freeze(&mut self) {
+        self.adts.0.freeze();
+        self.adts.1.freeze();
+        self.model_inductives.freeze();
+        self.members.freeze();
+        self.structs.freeze();
+        self.perms.freeze();
+        self.enums.freeze();
+        self.drop_fns.freeze();
+        self.logical_adts.freeze();
+        self.models.freeze();
+        self.logic_fns.freeze();
+        self.logic_types.freeze();
+        self.gives.freeze();
+        self.abort_fns.freeze();
+        self.accessors.freeze();
+        self.unreachable_fns.freeze();
+        self.interfaces.freeze();
+        self.logic_decls.freeze();
+        self.impl_members.freeze();
+        self.witnesses.freeze();
+        self.fn_proofs.freeze();
+        self.logic_generics.freeze();
+        self.trait_assocs.freeze();
+        self.bound.freeze();
+        self.steps.freeze();
+    }
+
+    /// Every term and shape id it holds, replaced as `m` says; the rest of
+    /// what it knows is trees.
+    pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
+        self.adts.0.iter_mut().for_each(|d| d.ids(m));
+        self.adts.1.iter_mut().for_each(|d| d.ids(m));
+        self.steps.values_mut().for_each(|s| s.sig.ids(m));
+    }
+}
+
+/// The prelude declaration a std language item names, if it binds one
+/// (`core.check.bound`): Core checks std's declaration is the prelude's.
+pub(crate) fn bound_name(lang: &str) -> Option<String> {
+    let name = match lang {
+        "charter" => "Charter",
+        "asset" => "Asset",
+        "deed" => "Deed",
+        // the logical twin of array and slice contents (RFC 0031)
+        "list" => "List",
+        _ => return lang.strip_prefix("deed.").map(|r| format!("Deed::{r}")),
+    };
+    Some(name.to_string())
 }
 
 /// A logic fn's type parameter: its name and each bound's trait with the
@@ -294,15 +368,15 @@ impl Env {
             accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
             pow_fn: None,
-            interfaces: BTreeMap::new(),
-            bound: BTreeMap::new(),
-            steps: BTreeMap::new(),
-            logic_decls: BTreeSet::new(),
-            impl_members: BTreeMap::new(),
-            witnesses: BTreeMap::new(),
-            fn_proofs: BTreeMap::new(),
-            logic_generics: BTreeMap::new(),
-            trait_assocs: BTreeMap::new(),
+            interfaces: LayeredMap::new(),
+            bound: LayeredMap::new(),
+            steps: LayeredMap::new(),
+            logic_decls: LayeredSet::new(),
+            impl_members: LayeredMap::new(),
+            witnesses: LayeredMap::new(),
+            fn_proofs: LayeredMap::new(),
+            logic_generics: LayeredMap::new(),
+            trait_assocs: LayeredMap::new(),
         }
     }
 
@@ -351,7 +425,10 @@ impl Env {
                     .type_params
                     .iter()
                     .map(|q| {
-                        let bounds = q.bounds.iter().map(|b| d.path_of(b.r#trait).to_string());
+                        let bounds = q.bounds.iter().map(|b| {
+                            let fixed = b.bindings.iter().map(|(n, _)| n.clone());
+                            (d.path_of(b.r#trait).to_string(), fixed.collect())
+                        });
                         (q.name.clone(), bounds.collect())
                     })
                     .collect();
@@ -841,6 +918,15 @@ impl Elaborated {
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, _) => t.ids(m),
             Elaborated::Impl(i) => i.ids(m),
+            Elaborated::Bound(bs) => {
+                for (_, b) in bs {
+                    match b {
+                        c::BoundDecl::Trusted { sig } => sig.ids(m),
+                        c::BoundDecl::Trait { d } => d.ids(m),
+                        c::BoundDecl::Inductive { .. } => {}
+                    }
+                }
+            }
             Elaborated::Definition(_)
             | Elaborated::Pending(_)
             | Elaborated::Inductive(_)
@@ -1143,7 +1229,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .supertraits
                 .iter()
                 .filter(|b| tys.path(b.r#trait) != MODEL)
-                .map(|b| tys.bound(d.node, b))
+                .map(|b| tys.bound(st, d.node, b))
                 .collect::<R<Vec<_>>>()?;
             let iface = env.interfaces.get(&name);
             let inductive = match iface {
@@ -2553,27 +2639,29 @@ impl Types<'_> {
         }
     }
 
-    /// A bound with the associated types it fixes (`core.ty.assoc`).
-    fn bound(&self, node: t::NodeId, b: &t::TraitRef) -> R<c::Bound> {
+    /// A bound with its indices and the associated types it fixes
+    /// (`core.ty.assoc`).
+    fn bound(&self, st: &mut Store, node: t::NodeId, b: &t::TraitRef) -> R<c::Bound> {
         Ok(c::Bound {
             r#trait: self.path(b.r#trait),
-            args: b.args.iter().map(|a| self.ty(node, *a)).collect::<R<_>>()?,
+            args: self.tys(st, node, &b.args)?,
+            indices: self.index_ids(st, node, &b.indices)?,
             bindings: b
                 .bindings
                 .iter()
-                .map(|(n, u)| Ok((n.clone(), self.ty(node, *u)?)))
+                .map(|(n, u)| Ok((n.clone(), self.ty(st, node, *u)?)))
                 .collect::<R<_>>()?,
         })
     }
 
-    fn ty_params(&self, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
+    fn ty_params(&self, st: &mut Store, node: t::NodeId, ps: &[t::TyParam]) -> R<Vec<c::TyParam>> {
         ps.iter()
             .map(|p| {
                 let bounds = p
                     .bounds
                     .iter()
                     .filter(|b| self.path(b.r#trait) != MODEL)
-                    .map(|b| self.bound(node, b))
+                    .map(|b| self.bound(st, node, b))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
                     name: p.name.clone(),
