@@ -3319,6 +3319,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
     let inherited := !explicit && candidates.size != 1 && !(← bounds).isEmpty &&
       Queries.inheritedBound w sc (← bounds) app
+    -- where the heads alone do not single out one implementation (a
+    -- receiver with projections, `(ModelOf<A0>,)`), the solver may
+    let inherited := inherited ||
+      (!explicit && candidates.size > 1 && Queries.goalEvidence w sc (← bounds) app)
     if members.size != 1 || (!explicit && !inherited && candidates.size != 1) then
       report (if candidates.size > 1 then "P0219" else "P0203") tok
       unknownArgs n

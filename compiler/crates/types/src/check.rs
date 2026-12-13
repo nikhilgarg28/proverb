@@ -6527,10 +6527,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 &TraitApplication {
                     interface,
                     receiver,
-                    arguments,
+                    arguments: arguments.clone(),
                 },
             )
             .unwrap_or(false);
+        // where the heads alone do not single out one implementation (a
+        // receiver with projections, `(ModelOf<A0>,)`), the solver may: an
+        // implementation whose bounds the scope meets, through what its
+        // bounds imply (`gen.member.qualified`)
+        let inherited = inherited
+            || (!explicit
+                && candidates > 1
+                && crate::queries::goal_evidence(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    &self.tys,
+                    &self.f,
+                    &TraitApplication {
+                        interface,
+                        receiver,
+                        arguments: arguments.clone(),
+                    },
+                )
+                .unwrap_or(false));
         if member.is_none() || (!explicit && !inherited && candidates != 1) {
             self.report(
                 Diagnostic::new(

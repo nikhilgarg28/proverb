@@ -1439,6 +1439,25 @@ pub(crate) fn inherited_bound(
     Ok(Environment::new(&builder.program).bound_evidence(&context, &goal))
 }
 
+/// Whether the caller's scope has evidence for a trait application: its
+/// bounds and what they imply, or one implementation whose own bounds it
+/// meets (`gen.member.qualified`).
+pub(crate) fn goal_evidence(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    scope: &FnSig,
+    goal: &TraitApplication,
+) -> Result<bool> {
+    let mut builder = Builder::new(reader, sigs, store);
+    let context = builder.function_scope(scope, &scope.bounds)?;
+    let goal = builder.application(goal, scope.trait_owner.is_some())?;
+    builder.finish()?;
+    Ok(Environment::new(&builder.program)
+        .evidence(&context, &goal)
+        .is_ok())
+}
+
 pub(crate) enum CallEvidence {
     /// Every implementation the solution uses, and what meets each
     /// requirement, in the order asked.

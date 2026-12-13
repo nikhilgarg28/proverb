@@ -503,6 +503,14 @@ def inheritedBound (w : World) (scope : TyScope) (declared : Array TraitApplicat
   let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
   return Proverb.Generics.boundEvidence program s goal
 
+/-- Whether the caller's scope has evidence for a trait application: its
+bounds and what they imply, or one implementation whose own bounds it
+meets (`gen.member.qualified`). -/
+def goalEvidence (w : World) (scope : TyScope) (declared : Array TraitApplication)
+    (goal : TraitApplication) : Bool := Id.run do
+  let .ok (program,s,_,[goal]) := build w [] scope declared #[goal] | return false
+  return (Proverb.Generics.evidence program s goal).isOk
+
 inductive RequirementFailure where
   | typeArgument (index : Nat)
   | copy (index : Nat)
