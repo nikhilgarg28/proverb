@@ -1840,6 +1840,8 @@ context, or for a variable the term binds, from the binder's domain
 (`bound`, innermost last). A binder's domain was written under the binders
 outside it, so its shape is read under the `i + 1` binders since. -/
 partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := []) : KTm → Except String Shape
+  -- the binder's shape, which may name binders outside it, moved to
+  -- where the variable stands
   | .bound i =>
     match bound.reverse[i]? with
     | some (some s) => pure (s.lift (i + 1) 0)

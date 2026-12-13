@@ -2165,6 +2165,22 @@ fn rewrite(
     l: &[(String, c::LogicalTy)],
     goal: &c::TmTree,
 ) -> Option<c::TmTree> {
+    rewrite_within(k, st, l, goal, REWRITE_DEPTH)
+}
+
+/// How many equations in scope one rewrite may take in turn, each into
+/// the payload the one before it gave (`Some(x)` then `x = Left`, a
+/// nested pattern's value).
+const REWRITE_DEPTH: u32 = 4;
+
+/// [`rewrite`], with `depth` more equations allowed along a payload.
+fn rewrite_within(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    depth: u32,
+) -> Option<c::TmTree> {
     let facts = facts(st, l);
     // the terms some equation in scope rewrites
     let rewritten: Vec<&c::TmTree> = facts
@@ -2195,14 +2211,20 @@ fn rewrite(
         // at type variables, a numeral), any derivation of the goal: `t`
         // leaves it and nothing rewritable enters, so a chain of rewrites
         // ends; along one that names a rewritten term (a variant's
-        // payload), only reflexivity, `True` or a fact in scope, so
-        // rewriting never chains through facts.
+        // payload), only reflexivity, `True`, a fact in scope, or a
+        // further rewrite of the payload, at most `depth` equations deep,
+        // so a chain of rewrites ends.
         let p = if !rewritten.iter().any(|r| occurs(r, v)) {
             derive_t(k, st, l, &at)
         } else {
             reflexivity(k, st, l, &at)
                 .or_else(|| trivial(k, st, l, &at))
                 .or_else(|| fact_t(k, st, l, &at.clone()))
+                .or_else(|| {
+                    (depth > 0)
+                        .then(|| rewrite_within(k, st, l, &at, depth - 1))
+                        .flatten()
+                })
         };
         let Some(p) = p else {
             continue;
@@ -2741,8 +2763,7 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
             r: Box::new(abstract_term(r, target, depth)?),
             arms: abstract_all(arms, target, depth)?,
         },
-        // a snapshot type's parts may name the variable, as a generic
-        // struct's do its type parameters
+        // a shape's types, which may name a type parameter's model
         c::TmTree::ShapeTy { s } => c::TmTree::ShapeTy {
             s: abstract_shape(s, target, depth)?,
         },
@@ -2752,26 +2773,9 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
     })
 }
 
-/// A shape with `target` abstracted in its scalars' types.
+/// [`abstract_term`] in a shape's types: a shape binds nothing.
 fn abstract_shape(s: &c::ShapeTree, target: &c::TmTree, depth: u32) -> Option<c::ShapeTree> {
-    let parts = |fs: &[(String, c::ShapeTree)]| {
-        fs.iter()
-            .map(|(f, p)| Some((f.clone(), abstract_shape(p, target, depth)?)))
-            .collect::<Option<Vec<_>>>()
-    };
-    Some(match s {
-        c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
-            r#type: Box::new(abstract_term(r#type, target, depth)?),
-        },
-        c::ShapeTree::Record { name, fields } => c::ShapeTree::Record {
-            name: name.clone(),
-            fields: parts(fields)?,
-        },
-        c::ShapeTree::Enum { name, variants } => c::ShapeTree::Enum {
-            name: name.clone(),
-            variants: parts(variants)?,
-        },
-    })
+    super::holes::map_shape(s, &mut |t: &c::TmTree| abstract_term(t, target, depth))
 }
 
 fn abstract_all(ts: &[c::TmTree], target: &c::TmTree, depth: u32) -> Option<Vec<c::TmTree>> {
