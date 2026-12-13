@@ -210,6 +210,7 @@ pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
             crate::chapter13::RootPerm::Globals => "Globals",
         }
         .into(),
+        LogicalTy::Held { model } => format!("held {}", term(st, model)),
         LogicalTy::None => "none".into(),
         LogicalTy::Defined { r#type, value } => {
             format!("{} := {}", logical_ty(st, r#type), term(st, value))

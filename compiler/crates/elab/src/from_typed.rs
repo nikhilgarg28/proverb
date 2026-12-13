@@ -345,6 +345,7 @@ pub fn drop_sig() -> c::FnSig {
         erased: false,
         intrinsic: Some(c::Intrinsic::Drop),
         closed: vec![],
+        held: vec![],
     }
 }
 
@@ -2429,6 +2430,7 @@ fn intrinsic_sig(
         erased: false,
         intrinsic: Some(i),
         closed: vec![],
+        held: vec![],
     };
     c::check::intrinsic_ok(i, &sig).then_some((name, sig))
 }
@@ -2641,6 +2643,12 @@ impl Types<'_> {
                 if self.env.perms.contains(self.d.path_of(*path)) {
                     return unsupported(node, "a permission type");
                 }
+                // a root permission is the root Core declares (`perm.root`)
+                if let Some(r) = self.root_of(id) {
+                    return Ok(c::Ty::Logical {
+                        ty: c::LogicalTy::Root { r },
+                    });
+                }
                 c::Ty::Named {
                     name: self.path(*path),
                     args: self.tys(st, node, args)?,
@@ -2819,7 +2827,12 @@ impl Types<'_> {
         let mut slots: BTreeMap<t::LocalId, steps::Slot> = BTreeMap::new();
         for p in &values {
             let mut s = logic::Scope::new(&logical, &modeled, names);
-            let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
+            // a step's value over a type parameter is a logical value at
+            // its model, as any other value of the step is
+            let (ty, perm) = match self.entry_type(node, p.ty, &mut s)? {
+                (logic::Entry::Held(m), _) => (logic::Entry::Ty(m), false),
+                e => e,
+            };
             if perm {
                 slots.insert(p.local, steps::Slot::Need(needs.len()));
                 needs.push(Need {
@@ -2942,6 +2955,7 @@ impl Types<'_> {
                 erased: true,
                 intrinsic: None,
                 closed: vec![],
+                held: vec![],
             },
         })
     }
@@ -3021,6 +3035,7 @@ impl Types<'_> {
         // Each entry may mention the parameters; `gives` also the result.
         let params_only = &modeled[..runtime.len()];
         let mut needs = vec![];
+        let mut held = vec![];
         let mut sig_holes = vec![];
         for p in &proofs {
             let mut s = logic::Scope::new(&logical, params_only, names);
@@ -3043,6 +3058,9 @@ impl Types<'_> {
             let mut s = logic::Scope::new(&logical, params_only, names);
             s.holes = Some(mem::take(&mut sig_holes));
             let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            if matches!(ty, logic::Entry::Held(_)) {
+                held.push((names[q.local.0 as usize].clone(), self.ty(st, node, q.ty)?));
+            }
             let ty = ty.core(st);
             sig_holes = s.holes.take().unwrap_or_default();
             needs.push(c::NeedsParam {
@@ -3121,6 +3139,7 @@ impl Types<'_> {
             erased: f.attrs.erased,
             intrinsic,
             closed: vec![],
+            held,
         };
         Ok((sig, sig_holes))
     }
@@ -6866,13 +6885,15 @@ impl<'a> Body<'a> {
                     }
                 }
                 // A shared entry of a type that is no permission type the
-                // core knows (an associated `Token`) is a logical value of
+                // core knows and is known (a `u32`) is a logical value of
                 // the callee's signature, as `entry_type` reads it: the
-                // caller's own entry of that type is passed as a term.
+                // caller's own entry of that type is passed as a term. One
+                // of a type not yet known is opaque and passed as a
+                // permission is (`core.entry.held`).
                 t::Entry::Perm {
                     ty,
                     mode: t::Mode::Shr,
-                } if !self.tys.perm_ty(*ty) => {
+                } if !self.tys.perm_ty(*ty) && !self.tys.held_ty(*ty) => {
                     match self.perms.iter().find(|(_, u)| u == ty) {
                         Some((x, _)) => c::LArg::Term {
                             t: c::tree::id(

@@ -153,6 +153,9 @@ pub(super) enum Entry {
     },
     /// A root permission.
     Root(c::RootPerm),
+    /// An entry over a runtime type not yet known, at that type's model
+    /// type (`core.entry.held`).
+    Held(c::TmTree),
 }
 
 impl Entry {
@@ -167,6 +170,9 @@ impl Entry {
                 indices: indices.iter().map(|i| t_::id(st, i)).collect(),
             },
             Entry::Root(r) => c::LogicalTy::Root { r: *r },
+            Entry::Held(m) => c::LogicalTy::Held {
+                model: t_::id(st, m),
+            },
         }
     }
 }
@@ -1887,6 +1893,19 @@ impl Types<'_> {
                 || root_perm(self.d.path_of(*path)).is_some())
     }
 
+    /// A type whose kind is not yet known: a type parameter, or an
+    /// associated type of one, which a call or an implementation may make a
+    /// permission type or any other (`core.entry.held`).
+    pub(super) fn held_ty(&self, ty: t::TyId) -> bool {
+        match self.d.ty(ty) {
+            t::Ty::Param(_) => true,
+            t::Ty::Assoc { r#trait, .. } => {
+                self.d.path_of(*r#trait) != super::MODEL && self.concrete_model(ty).is_none()
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn entry_type(
         &self,
         node: t::NodeId,
@@ -1958,6 +1977,9 @@ impl Types<'_> {
             // the unit permission holds nothing: an entry of the unit type,
             // which a caller passes as its value (`perm.tuple`)
             t::Ty::Tuple(parts) if parts.is_empty() => Ok((Entry::Ty(t_::unit_ty()), false)),
+            // an entry over a type not yet known: opaque, passed as a
+            // permission is (`core.entry.held`)
+            _ if self.held_ty(ty) => Ok((Entry::Held(self.logical_type(node, ty)?), true)),
             _ => Ok((Entry::Ty(self.logical_type(node, ty)?), false)),
         }
     }
@@ -4538,7 +4560,7 @@ impl Types<'_> {
     /// The type of the model of a value of `ty` (`logic.model`): an
     /// integer's is `Nat` or `Int`, a `bool`'s `Bool`, a runtime struct's
     /// or enum's its model at the arguments' models, a type parameter's
-    /// the parameter, and a logical type's itself.
+    /// the parameter, a permission's `()`, and a logical type's itself.
     pub(super) fn model_type(&self, node: t::NodeId, ty: t::TyId) -> R<c::TmTree> {
         match self.d.ty(ty) {
             t::Ty::Int(i) => Ok(t_::c(if self.int(*i).1 { "Int" } else { "Nat" }, &[])),
@@ -4550,6 +4572,8 @@ impl Types<'_> {
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
                 Ok(t_::list_ty(self.model_type(node, *elem)?))
             }
+            // a permission carries no value (`Kernel::model_of_ty`)
+            _ if self.perm_ty(ty) => Ok(t_::unit_ty()),
             _ => self.logical_type(node, ty),
         }
     }

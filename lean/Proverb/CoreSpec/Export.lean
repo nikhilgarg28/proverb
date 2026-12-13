@@ -72,14 +72,20 @@ deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
 /-- A signature with no `Closed` parameter is written without the field,
 so programs that do not use trait values keep their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (FnSig Tm L) where
-  toJson s := match instToJsonFnSig.toJson s, s.closed with
-    | .obj kvs, [] => .obj (kvs.erase "closed")
+  toJson s :=
+    let j : Lean.Json := match instToJsonFnSig.toJson s, s.closed with
+      | .obj kvs, [] => .obj (kvs.erase "closed")
+      | j, _ => j
+    match j, s.held with
+    | .obj kvs, [] => .obj (kvs.erase "held")
     | j, _ => j
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (FnSig Tm L) where
   fromJson? j := match j with
-    | .obj kvs => if kvs.contains "closed" then instFromJsonFnSig.fromJson? j
-      else instFromJsonFnSig.fromJson? (.obj (kvs.insert "closed" (.arr #[])))
+    | .obj kvs =>
+      let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
+      let kvs := if kvs.contains "held" then kvs else kvs.insert "held" (.arr #[])
+      instFromJsonFnSig.fromJson? (.obj kvs)
     | _ => instFromJsonFnSig.fromJson? j
 
 namespace Kernel
