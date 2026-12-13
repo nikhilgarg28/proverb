@@ -428,6 +428,7 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
   --manifest-path PATH          select a manifest
 \
   --chapter13                   check and execute through Chapter 13
+  --json                        emit compiler diagnostics and test events as JSON
   --session                     repeat Chapter 13 tests on each run line from stdin (JSON events)
   --release                     use the release profile
 \
@@ -475,6 +476,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
                 build.extend(["--chapter13".into(), "--backend".into(), "cranelift".into()]);
             }
             "--verify-incremental"
+            | "--json"
             | "--chapter13"
             | "--lib"
             | "--no-default-features"
@@ -541,8 +543,10 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             _ => return Err(format!("unknown test harness option {arg:?}")),
         }
     }
-    if flags.session {
+    let mut options = Options::parse(Mode::Check, &build)?;
+    if flags.session || options.json {
         flags.json = true;
+        options.json = true;
     }
     if flags.ignored && flags.include_ignored {
         return Err("use only one of --ignored and --include-ignored".into());
@@ -550,14 +554,10 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
     if flags.nocapture && (flags.json || flags.show_output) {
         return Err("--nocapture cannot be combined with JSON or --show-output".into());
     }
-    let mut options = Options::parse(Mode::Check, &build)?;
     if integration.is_some() && (options.lib || options.bin.is_some()) {
         return Err("select one target with --lib, --bin or --test".into());
     }
     options.integration = integration;
-    if flags.session {
-        options.json = true;
-    }
     Ok((options, flags))
 }
 

@@ -304,6 +304,11 @@ eligible functions from the subset requested, and show the bytes packed
 and decoded. These counters exclude the earlier whole-target checks.
 The driver makes no persistent acceptance decisions from this store.
 
+Use `proverb test --json` for line-delimited compiler diagnostics and
+harness events in one stream. The harness option `-- --format json`
+applies only to events. With `--no-run`, a successful test target emits
+a build event and no guest is launched.
+
 ### Repeated test requests
 
 Run `proverb test --session --timings` to keep a Chapter 13 compiler in
