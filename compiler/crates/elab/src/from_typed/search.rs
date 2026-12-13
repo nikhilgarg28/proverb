@@ -2083,6 +2083,73 @@ fn refine(
     ))
 }
 
+/// The conjuncts of `t`, proved from `p`, each with its proof.
+fn split_and(p: c::TmTree, t: &c::TmTree, out: &mut Vec<(c::TmTree, c::TmTree)>) {
+    if let Some(("And", _, args)) = spine(t)
+        && let &[a, b] = args.as_slice()
+    {
+        let (a, b) = (a.clone(), b.clone());
+        let part = |side: &str| apps(konst(side), [a.clone(), b.clone(), p.clone()]);
+        split_and(part("And.left"), &a, out);
+        split_and(part("And.right"), &b, out);
+    } else {
+        out.push((p, t.clone()));
+    }
+}
+
+/// The fact `f`, proved by `g`, at the constructor's value `v` of each
+/// variable `x` whose model it reads that a fact `x = v` of `known` gives
+/// (`logic.match.refine`: the substitution is `forward` along `x = v`):
+/// the arm's value read into what a call's `gives` stated of its result.
+/// `None` if it reads none.
+fn case_value_of(
+    known: &[(c::TmTree, c::TmTree)],
+    g: &c::TmTree,
+    f: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
+    let (mut g, mut f) = (g.clone(), f.clone());
+    let mut changed = false;
+    for (h, b) in known {
+        let Some(("Eq", [1], args)) = spine(b) else {
+            continue;
+        };
+        let [ty, c::TmTree::Var { x }, v] = args.as_slice() else {
+            continue;
+        };
+        if v.any_var(&|y| y == x) || !constructor_headed(v) || !model_of_var(&f, x) {
+            continue;
+        }
+        let Some(body) = abstract_var(&f, x, 1) else {
+            continue;
+        };
+        let var = c::TmTree::Var { x: x.clone() };
+        g = forward(ty, &var, v, h, body, g);
+        f = f.subst(&[(x.clone(), (*v).clone())]);
+        changed = true;
+    }
+    changed.then_some((g, f))
+}
+
+/// Whether `t` reads the model of the variable `x`, `M[x]`: what a fact
+/// about a value the program matched on states (a call's `gives`).
+fn model_of_var(t: &c::TmTree, x: &str) -> bool {
+    match t {
+        c::TmTree::Model { t, .. } => matches!(&**t, c::TmTree::Var { x: y } if y == x),
+        c::TmTree::App { f, a } => model_of_var(f, x) || model_of_var(a, x),
+        c::TmTree::Lam { domain, body } | c::TmTree::Pi { domain, body } => {
+            model_of_var(domain, x) || model_of_var(body, x)
+        }
+        c::TmTree::LetE { ty, value, body } => {
+            model_of_var(ty, x) || model_of_var(value, x) || model_of_var(body, x)
+        }
+        c::TmTree::Field { t, .. } => model_of_var(t, x),
+        c::TmTree::Record { values, .. } | c::TmTree::Variant { values, .. } => {
+            values.iter().any(|v| model_of_var(v, x))
+        }
+        _ => false,
+    }
+}
+
 /// A struct or variant value, or a constant applied to terms.
 fn constructor_headed(v: &c::TmTree) -> bool {
     let mut head = v;
@@ -2443,11 +2510,19 @@ fn cases(
     use super::holes::shift;
     let props: Vec<(&String, Option<c::TmTree>)> =
         l.iter().map(|(x, b)| (x, prop_of(st, b))).collect();
+    let mut known: Option<Vec<(c::TmTree, c::TmTree)>> = None;
     for (h, b) in props.iter().rev() {
         let Some(r#type) = b else {
             continue;
         };
-        let Some(("Bool.rec", [1], args)) = spine(r#type) else {
+        let Some(("Bool.rec", [1], _)) = spine(r#type) else {
+            continue;
+        };
+        // the fact at the values the program matched its results on
+        let known = known.get_or_insert_with(|| facts(st, l));
+        let (fact, r#type) = case_value_of(known, &c::TmTree::Var { x: (*h).clone() }, r#type)
+            .unwrap_or_else(|| (c::TmTree::Var { x: (*h).clone() }, r#type.clone()));
+        let Some(("Bool.rec", [1], args)) = spine(&r#type) else {
             continue;
         };
         let [m, f, t, d, e] = args.as_slice() else {
@@ -2465,7 +2540,30 @@ fn cases(
             let mut inner = rest.clone();
             inner.push((x.clone(), prop(st, domain)));
             inner.push((y.clone(), prop(st, &fact)));
-            let p = derive_t(k, st, &inner, goal)?;
+            // each field of an equation of the case between values of one
+            // constructor, which the facts after it may need
+            let mut fact_parts = vec![];
+            split_and(c::TmTree::Var { x: y.clone() }, &fact, &mut fact_parts);
+            // only an equation with a constructor written on one side
+            fact_parts.retain(|(_, t)| {
+                matches!(spine(t), Some(("Eq", [1], args))
+                    if args.len() == 3 && (constructor_headed(args[1]) || constructor_headed(args[2])))
+            });
+            let fields = injections_of(k, st, &inner, fact_parts);
+            let names: Vec<String> = (0..fields.len()).map(|i| format!("{y}.{i}")).collect();
+            for (z, (_, q)) in names.iter().zip(&fields) {
+                inner.push((z.clone(), prop(st, q)));
+            }
+            let mut p = derive_t(k, st, &inner, goal)?;
+            for (z, (proof, q)) in names.iter().zip(&fields).rev() {
+                p = c::TmTree::App {
+                    f: Box::new(c::TmTree::Lam {
+                        domain: Box::new(q.clone()),
+                        body: Box::new(abstract_var(&p, z, 0)?),
+                    }),
+                    a: Box::new(proof.clone()),
+                };
+            }
             let under = c::TmTree::Lam {
                 domain: Box::new(fact),
                 body: Box::new(abstract_var(&p, &y, 0)?),
@@ -2510,7 +2608,7 @@ fn cases(
                 yes,
                 (*d).clone(),
                 (*e).clone(),
-                c::TmTree::Var { x: (*h).clone() },
+                fact,
             ],
         );
         return Some(proof);
@@ -2707,6 +2805,9 @@ struct CtorValue<'p> {
     ctor: usize,
     params: Vec<c::TmTree>,
     fields: Vec<c::TmTree>,
+    /// the fields as written, where the value was written as this
+    /// constructor applied: what an equation of a field states
+    written: Option<Vec<c::TmTree>>,
 }
 
 impl<'p> CtorValue<'p> {
@@ -2716,6 +2817,7 @@ impl<'p> CtorValue<'p> {
         l: &[(String, c::LogicalTy)],
         t: &c::TmTree,
     ) -> Option<Self> {
+        let as_written = t;
         let t = reduce_head(k, st, l, t).unwrap_or_else(|| t.clone());
         let (name, _, args) = spine(&t)?;
         let (ind, ctor, n) = k.program.inductives.iter().find_map(|ind| {
@@ -2724,12 +2826,16 @@ impl<'p> CtorValue<'p> {
             (args.len() >= n).then_some((ind, ctor, n))
         })?;
         let params = args[..n].iter().map(|a| (*a).clone()).collect();
-        let fields = args[n..].iter().map(|a| reduced(k, st, l, a)).collect();
+        let fields: Vec<c::TmTree> = args[n..].iter().map(|a| reduced(k, st, l, a)).collect();
+        let written = spine(as_written)
+            .filter(|(w, _, wargs)| *w == name && wargs.len() == n + fields.len())
+            .map(|(_, _, wargs)| wargs[n..].iter().map(|a| (*a).clone()).collect());
         Some(CtorValue {
             ind,
             ctor,
             params,
             fields,
+            written,
         })
     }
 
@@ -2844,8 +2950,26 @@ fn constructor_equations<'p>(
     CtorValue<'p>,
     CtorValue<'p>,
 )> {
+    let known = facts(st, l);
+    constructor_equations_of(k, st, l, known)
+}
+
+/// [`constructor_equations`] among the facts `known`.
+fn constructor_equations_of<'p>(
+    k: &c::kernel::Kernel<'p>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: Vec<(c::TmTree, c::TmTree)>,
+) -> Vec<(
+    c::TmTree,
+    c::TmTree,
+    c::TmTree,
+    c::TmTree,
+    CtorValue<'p>,
+    CtorValue<'p>,
+)> {
     let mut out = vec![];
-    for (h, b) in facts(st, l) {
+    for (h, b) in known {
         let Some(("Eq", [1], args)) = spine(&b) else {
             continue;
         };
@@ -3064,8 +3188,19 @@ fn injections(
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
 ) -> Vec<(c::TmTree, c::TmTree)> {
+    let known = facts(st, l);
+    injections_of(k, st, l, known)
+}
+
+/// [`injections`] of the equations among the facts `known`.
+fn injections_of(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: Vec<(c::TmTree, c::TmTree)>,
+) -> Vec<(c::TmTree, c::TmTree)> {
     let mut out = vec![];
-    for (h, ty, x, y, cx, cy) in constructor_equations(k, st, l) {
+    for (h, ty, x, y, cx, cy) in constructor_equations_of(k, st, l, known) {
         if cx.ctor != cy.ctor {
             continue;
         }
@@ -3096,9 +3231,17 @@ fn injections(
                 continue;
             };
             let refl = apps(c::tree::c("Eq.refl", &[1]), [fty.clone(), xi.clone()]);
+            // stated at the fields as written where they were, so that the
+            // equation meets the other facts about them: a written value's
+            // head is the constructor already, so its written and reduced
+            // fields differ only by `reduced`, and the kernel accepts the
+            // proof by conversion
+            let side = |v: &CtorValue<'_>, r: &c::TmTree| {
+                v.written.as_ref().map_or_else(|| r.clone(), |w| w[i].clone())
+            };
             out.push((
                 forward(&ty, &x, &y, &h, motive, refl),
-                c::tree::eq(fty, xi.clone(), yi.clone()),
+                c::tree::eq(fty, side(&cx, xi), side(&cy, yi)),
             ));
         }
     }
