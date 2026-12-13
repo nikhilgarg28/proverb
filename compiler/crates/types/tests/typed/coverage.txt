@@ -13,6 +13,7 @@ trees: 279
 2: a permission field
 2: this name as a value
 1: `#` after something that is not a call
+1: a `match` with nothing to match
 1: a call of a runtime function in logical code
 1: a permission this stage did not type
 1: an assignment to something that is not a local or field

@@ -25,12 +25,12 @@ impl Flag for Pair {
 }
 
 impl Pick<u8> for Pair {
-    witness := @1ed3f4f7;
+    witness := 0;
     pick = pair_get;
 }
 
 impl Pick<u16> for Pair {
-    witness := @790b624b;
+    witness := 0;
     pick = pair_get;
 }
 
@@ -221,9 +221,3 @@ fn main(p: Pair) -> (result: val bool) {
 @b36fb64a := PSigma.mk.{1, 1} Bool @19b4388e Bool.false @85b720f5
 @9e8ea419 := PSigma.mk.{1, 1} ((_: Bool) -> Sort 0) @e6a075d4 (fun _: Bool => Eq.{1} Bool #0 #0) @b36fb64a
 @1c38616e := PSigma.mk.{1, 1} ((_: Bool) -> (_: Bool) -> Bool) @523b1d0e @ae177031 @9e8ea419
-@95f59df2 := fun _: Nat.le 0 (Nat.add 0 #0) => Nat.le.step 0 (Nat.add 0 #1) #0
-@0f6ad77d := fun _: Nat => @95f59df2
-@869daa86 := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 255
-@1ed3f4f7 := PSigma.mk.{1, 0} Nat (fun _: Nat => Nat.le #0 255) 0 @869daa86
-@0eff72c2 := Nat.rec.{0} (fun _: Nat => Nat.le 0 (Nat.add 0 #0)) (Nat.le.refl 0) @0f6ad77d 65535
-@790b624b := PSigma.mk.{1, 0} Nat (fun _: Nat => Nat.le #0 65535) 0 @0eff72c2
