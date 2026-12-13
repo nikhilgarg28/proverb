@@ -82,3 +82,12 @@ its permanent index for this build. Workers can pick it up while earlier
 siblings finish. A recursive edge only records the existing index. No worker
 waits on its own dependency. Relocation runs as each result is published.
 Discovery errors still take precedence over relocation errors.
+
+Follow a local static operand through `LocalBody::data_requests`. Its
+`DataRequest::lower` returns a local initializer, runtime types and function
+imports. Size and alignment operands use that initializer's type slots.
+Function address operands refer to its imports, including witness thunks
+and record drop glue. Reading a table does not lower the functions it
+names. The batch collector consumes the same initializers and relocates
+them into its single data address space. Exact bounds distinguish member
+tables even when their rendered names coincide.

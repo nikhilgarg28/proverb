@@ -30,9 +30,10 @@
 //! first asked for, so the output does not depend on the thread count.
 
 mod body;
+mod data;
 mod link;
 mod request;
-pub use request::{DataRef, Erasure, LocalBody, Request};
+pub use request::{DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
 pub use ty::RTy as RuntimeType;
 mod ty;
 
