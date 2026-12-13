@@ -4357,13 +4357,6 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
                 i.r#trait
             )
         }
-        if !vars.is_empty() && i.witness.any_var(st, &|_| true) {
-            fail!(
-                Rule::CheckTrait,
-                "a generic implementation of {} gives a witness that mentions a variable",
-                i.r#trait
-            )
-        }
         if i.witness.any_var(st, &|v| i.indices.iter().any(|(x, _)| x == v)) {
             fail!(
                 Rule::CheckTrait,
@@ -4431,8 +4424,9 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, checked: &dyn Fn(&str) -> bool) -> C
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let me = under.model_image(st, &i.ty);
             let want = super::kernel::dict_ty(st, t, me, args, assocs);
+            let scope = under.scope_context(st);
             if under
-                .check(st, &[], &i.witness, &LogicalTy::Ty { r#type: want })
+                .check(st, &scope, &i.witness, &LogicalTy::Ty { r#type: want })
                 .is_err()
             {
                 fail!(

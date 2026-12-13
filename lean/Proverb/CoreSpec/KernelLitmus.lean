@@ -466,7 +466,28 @@ def genericImplCases : List TraitCase :=
     case_ "a generic implementation whose function does not take its parameters first" (wrapOf pair)
       "core.check.trait" (getSig := { wrapGetSig with typeParams := [{ name := "T" }] }),
     case_ "a generic implementation with a parameter not in its type" pair "core.check.trait"
-      (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ]
+      (impls := [{ flagImpl with typeParams := [{ name := "U" }] }]) ] ++
+  -- A generic implementation's witness over its parameter's bound
+  -- (`core.check.trait`): instantiated where the implementation is selected.
+  let dictOfSig : Sig :=
+    { typeParams := [{ name := "T", bounds := ["Flag"] }], ret := .owned .bool
+      gives := [("pf", .ty (eq boolTy (v "result") (v "T::Flag")))] }
+  let dictCall (T : Ty) : S :=
+    .var "r" .bool
+      (.assign (loc "r") (.call { callee := .fn "dict_of", types := [T] } [] [] ["pf"] [])
+        (.ret (.copy (loc "r")) [.term (v "pf")]))
+  let dictCase (name : String) (witness : KTm) (claim : KTm) (expect : String) : TraitCase :=
+    { name, impls := [flagImpl, { wrapImpl with witness }], structs := [wrapDecl]
+      fns := [("pair_get", pairGetSig), ("wrap_get", wrapGetSig), ("dict_of", dictOfSig)]
+      bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)]
+      sig := { ret := .owned .bool, gives := [("h", .ty (eq boolTy (v "result") claim))] }
+      body := dictCall (wrapOf pair), expect }
+  [ dictCase "a generic implementation's witness from its parameter's, at an instance"
+      (v "T::Flag") star "ok",
+    dictCase "a generic implementation's witness is its parameter's there, not another value"
+      (v "T::Flag") no "core.check.join",
+    dictCase "a generic implementation's witness that mentions a variable not in its scope"
+      (v "U::Flag") star "core.check.trait" ]
 
 /-- `struct Owned<; a: Nat> { b: bool }`: an index outside type identity. -/
 def ownedDecl : StructDecl :=
