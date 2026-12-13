@@ -38,7 +38,46 @@ def reference(algorithm, n):
         return (1 << (n + 3)) - 3
     if algorithm == "overhead":
         return n
-    return COLLATZ[n]
+    if algorithm == "collatz":
+        return COLLATZ[n]
+    if algorithm == "sieve":
+        if n > 32768:
+            return 0xffffffff
+        return sum(all(i % d for d in range(2, math.isqrt(i) + 1)) for i in range(2, n + 1))
+    if algorithm == "fnv1a":
+        if n > 65536:
+            return 0xffffffff
+        h = 2166136261
+        for i in range(n):
+            h = ((h ^ (i % 256)) * 16777619) % 2**32
+        return h
+
+    # Arbitrary precision arithmetic, independent of the native loop order.
+    def stream():
+        x = n
+        while True:
+            x = (1664525 * x + 1013904223) % 2**32
+            yield x
+
+    def checksum(values):
+        h = 0
+        for x in values:
+            h = (31 * h + x) % 2**32
+        return h
+
+    rng = stream()
+    if algorithm == "binarysearch":
+        # Rank of key in [0, 3, ..., 3069].
+        return sum(min(1024, ((next(rng) >> 20) + 2) // 3) for _ in range(512))
+    if algorithm == "quicksort":
+        return checksum(sorted(next(rng) >> 16 for _ in range(512)))
+    if algorithm in ("dot", "matmul"):
+        a, b = zip(*[(next(rng) >> 16, next(rng) >> 16) for _ in range(1024)])
+        if algorithm == "dot":
+            return sum(x * y for x, y in zip(a, b)) % 2**32
+        return checksum(sum(x * y for x, y in zip(a[i:i+32], b[j::32]))
+                        for i in range(0, 1024, 32) for j in range(32))
+    raise ValueError(f"unknown workload {algorithm}")
 
 
 # Unbounded Python integers validate both the answer and the u32 domain.
@@ -83,6 +122,7 @@ def main():
     parser.add_argument("--counters", choices=["none", "perf", "cachegrind", "all"], default="none")
     parser.add_argument("--counter-calls", type=int, default=4,
                         help="fixed calls per separate whole-process profile, excluding four validation calls")
+    parser.add_argument("--clang", help="also compile the C kernels with this Clang executable")
     parser.add_argument("--only", action="append", help="select a workload ID; repeatable")
     args = parser.parse_args()
     if args.record and (not args.runner_id or args.compiler_revision == "unspecified"):
@@ -151,6 +191,13 @@ def main():
     harness = BUILD / "harness.o"
     build([cc,"-std=c11","-O3","-march=x86-64","-Wall","-Wextra","-Werror","-c",HERE/"harness.c","-o",harness],"harness")
     configs = ["c", "rust", "rust-checked", "proverb-dev", "proverb-release"]
+    if args.clang:
+        configs.insert(1, "clang")
+        metadata["targets"]["clang"] = {
+            "triple": command([args.clang, "-dumpmachine"]).stdout.strip(),
+            "cpu": "x86-64",
+            "version": command([args.clang, "--version"]).stdout.splitlines()[0],
+        }
     jobs = []
     for algorithm in programs:
         for variant in ["idiomatic", "optimized"]:
@@ -158,8 +205,8 @@ def main():
                 name = f"{algorithm}-{variant}-{config}"
                 obj, exe = BUILD/(name+".o"), BUILD/name
                 source = HERE/algorithm/variant
-                if config == "c":
-                    build([cc,"-std=c11","-O3","-march=x86-64","-fPIC","-Wall","-Wextra","-Werror","-c",source.with_suffix(".c"),"-o",obj],name)
+                if config in ("c", "clang"):
+                    build([args.clang if config == "clang" else cc,"-std=c11","-O3","-march=x86-64","-fPIC","-Wall","-Wextra","-Werror","-c",source.with_suffix(".c"),"-o",obj],name)
                 elif config.startswith("rust"):
                     obj=BUILD/(name+".a")
                     build([rustc,"--edition=2024","--crate-type=staticlib","-Copt-level=3","-Ctarget-cpu=x86-64","-Cpanic=abort","-Ccodegen-units=1","-Crelocation-model=pic",f"-Coverflow-checks={'on' if config=='rust-checked' else 'off'}",source.with_suffix(".rs"),"-o",obj],name)
@@ -170,7 +217,7 @@ def main():
                            "--backend", "llvm" if release else "cranelift", "--emit=obj",
                            "--timings-json", BUILD / (name + ".timings.json"), "-o", obj], name)
                 build([cc,"-O3",harness,obj,"-ldl","-lpthread","-lm","-o",exe],name+"-link")
-                suffix = ".c" if config == "c" else ".rs" if config.startswith("rust") else ".prvb"
+                suffix = ".c" if config in ("c", "clang") else ".rs" if config.startswith("rust") else ".prvb"
                 source_hash = hashlib.sha256(source.with_suffix(suffix).read_bytes()).hexdigest()
                 timings = json.loads((BUILD / (name + ".timings.json")).read_text()) if config.startswith("proverb") else None
                 jobs.append({"name": name, "algorithm": algorithm, "variant": variant, "config": config, "exe": str(exe),
@@ -181,7 +228,7 @@ def main():
                                               **({"frontend": "chapter13", "arithmetic": "proved and explicit wrapping"}
                                                  if config.startswith("proverb") else {}),
                                               "lto": False},
-                             "comparison": "same-algorithm-different-overflow-policy" if variant == "idiomatic" else "best-tested-implementation",
+                             "comparison": "matched-variant" if algorithm not in BASE else "same-algorithm-different-overflow-policy" if variant == "idiomatic" else "best-tested-implementation",
                              "compile_seconds": metadata["commands"][-2]["seconds"],
                              "link_seconds": metadata["commands"][-1]["seconds"],
                              "compiler_timings": timings, "object_bytes": obj.stat().st_size, "executable_bytes": exe.stat().st_size})

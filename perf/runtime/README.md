@@ -1,14 +1,14 @@
 # Runtime comparison
 
-Reproducible single-threaded integer benchmarks. See [the Chapter 13
-comparison](CHAPTER13.md) for the current sources, [the integer operations
+Reproducible single-threaded integer benchmarks. See [the expanded suite and backend experiments](OPTIMIZATIONS.md),
+[the Chapter 13 comparison](CHAPTER13.md) for the initial three workloads, [the integer operations
 comparison](INTEGER-OPERATIONS.md) for PR #67 and [the original comparison](REPORT.md)
 for PR #62.
 All Proverb kernels are source programs passed through the normal frontend,
 core checking, erasure and native code generation. No handwritten core or C
 implementation is substituted for Proverb work.
 
-The workloads are Fibonacci, Ackermann with first argument 3, and the sum of
+The original workloads are Fibonacci, Ackermann with first argument 3, and the sum of
 Collatz stopping times for starts 1 through N. Fibonacci and Ackermann are
 listed by https://github.com/trizen/language-benchmarks. Collatz is included in
 https://github.com/CanuteTheGreat/language-benchmarks. These are original
@@ -17,7 +17,7 @@ or reproductions of the websites' published scores.
 
 `idiomatic` means a straightforward implementation of the benchmark recurrence
 (or stopping-time loop), written using each language's ordinary constructs.
-The optimized variants were selected by measurements:
+The original optimized variants were selected by measurements:
 
 | Workload | C | Rust | Proverb |
 |---|---|---|---|
@@ -30,16 +30,40 @@ combine an odd step with the following even step. C and Rust allocate and
 free a dynamic table. Proverb uses a local `[u32; 100001]` since this
 revision has no usable `std::vec::Vec`. All table setup is timed.
 
-The optimized variants solve the same problem but deliberately do less work. Compare languages within a row; an idiomatic/optimized speedup is
+These optimized variants solve the same problem but deliberately do less work. Compare languages within a row; an idiomatic/optimized speedup is
 not solely a compiler optimization. No fixed answer tables are used.
 
-The supported input domains use u32 throughout: Fibonacci 0..46, Ackermann
+The original input domains use u32 throughout, with Fibonacci 0..46, Ackermann
 n=0..12, and Collatz N=0..100000. Only those domains are benchmarked. On this
 Collatz domain all trajectory values fit u32 (validated independently using
 Python integers). Outside these domains Proverb returns `u32::MAX`. An
 extern entry cannot require the `Abort` permission needed by `assert`
 on the Chapter 13 path. C and Rust abort outside the domains. No timed
-input takes these paths. The suite covers only these three integer problems.
+input takes these paths. 
+
+## Six additional workloads
+
+Each variant uses the same algorithm across C, Rust and Proverb. The
+`optimized` column names an experiment. Either variant may win.
+
+| ID | Timed input | Idiomatic | Optimized |
+|---|---|---|---|
+| sieve | Upper bound 32,768 | Count primes with Eratosthenes | Skip even candidates and multiples |
+| matmul | Seed | 32 × 32 u32, i-j-k | i-k-j for contiguous updates |
+| dot | Seed | 1,024 pairs | Two independent accumulators |
+| quicksort | Seed | Lomuto partition, last pivot, 512 keys | Insertion sort up to 12 keys |
+| binarysearch | Seed | 512 lower bounds in 1,024 keys | Descending powers of two |
+| fnv1a | Length 65,536 | FNV-1a over repeating byte values 0 through 255 | Four bytes per iteration and a tail |
+
+The seed starts at 123456789. Setup is part of each call, including local
+arrays and deterministic input generation. A linear congruential generator
+advances modulo 2^32 with multiplier 1664525 and increment 1013904223.
+Matrix and dot inputs alternate draws of the high 16 bits. Quicksort also
+uses the high 16 bits. Search uses the high 12 bits against multiples of
+three. Matrix and sort fold every output in order with multiplier 31.
+Results wrap modulo 2^32. Sieve and FNV-1a return u32::MAX above the
+listed limits. The Python oracles in `run.py` check these cases as well.
+
 
 The common C harness obtains input from argv, calls separately compiled
 kernels without LTO, checks every result against expected values, and times
@@ -70,6 +94,9 @@ Run from the repository root (requires Python 3, cc, rustc and LLVM 19):
 cargo build --manifest-path compiler/Cargo.toml --release --locked -p proverb-driver
 python3 perf/runtime/run.py --proverb compiler/target/release/proverb --compiler-revision "$(git rev-parse HEAD)"
 ```
+
+Pass `--clang clang-19` to add a second C compiler. Ratios still use `CC`
+(default `cc`) as their denominator.
 
 The runner's generated `build/` directory is ignored. The checked-in `results.json` and
 `REPORT.md` contain the original recorded run and correctness results. New runs
