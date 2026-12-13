@@ -557,7 +557,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .ok_or("unavailable trait declaration")?;
         // it reads the trait's declaration and the names in it
         crate::record::record(crate::record::Dep::At(t.file, t.node));
-        if unsupported_supertrait(self.reader.unrecorded(), t, false).is_some() {
+        // Private selection queries have no logical witnesses. A Logical
+        // requirement on Self can still be checked here if every candidate
+        // has a structurally logical receiver, before encoding its head.
+        // Keep the trait and all associated obligations in the query.
+        let logical_self = unsupported_supertrait(self.reader.unrecorded(), t, false).is_some();
+        if logical_self && unsupported_supertrait(self.reader.unrecorded(), t, true).is_some() {
             return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
@@ -680,6 +685,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let app = imp
                 .application()
                 .ok_or("unrepresented implementation head")?;
+            if logical_self && !structurally_logical(self.store, app.receiver) {
+                return Err("unrepresented logical receiver".into());
+            }
             let mut app = self.application(&app, false)?;
             // its head's logical arguments, kept apart from its types
             if app.indices.is_empty() {
@@ -1303,6 +1311,19 @@ pub(crate) enum RequirementFailure {
     Bound(usize),
 }
 
+/// The part of `types.logical` that follows from the type itself. This
+/// includes the empty tuple. An abstract parameter or nominal type would
+/// require further evidence.
+fn structurally_logical(store: &impl ReadTypes, ty: Ty) -> bool {
+    match store.read_kind(ty) {
+        Kind::Tuple(l) => {
+            (0..store.read_len(l)).all(|i| structurally_logical(store, store.read_at(l, i)))
+        }
+        Kind::Std(Std::Abort | Std::Heap | Std::Globals, _) => true,
+        kind => kind.logical(),
+    }
+}
+
 /// Check the supertraits represented in Core. A logical interface can
 /// require a logical carrier through its checked witness.
 pub fn unsupported_supertrait(
@@ -1422,6 +1443,34 @@ fn close_bounds(
         }
     }
     Ok(())
+}
+
+/// Only the declaring interface can promise fungibility of an associated
+/// permission. Check its own projection, in Self-then-parameters order,
+/// without consulting concrete implementations or a caller's bounds.
+pub(crate) fn fungible_projection(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    owner: ItemId,
+    member: &crate::items::AssociatedSig,
+) -> bool {
+    let tr = &sigs.traits[&owner];
+    let mut store = crate::ty::Types::new(&sigs.interner);
+    let args: Vec<_> = (0..=tr.generics.len())
+        .map(|i| store.mk(Kind::Param(i as u32)))
+        .collect();
+    let args = store.mk_list(&args);
+    let projection = store.mk(Kind::Associated(owner, member.token, args));
+    let mut bounds = member.bounds.clone();
+    bounds.extend_from_slice(&tr.bounds);
+    close_bounds(sigs, &mut store, &mut bounds, CLOSURE_LIMIT).is_ok()
+        && bounds.iter().any(|b| {
+            b.receiver == projection
+                && reader
+                    .resolved()
+                    .world
+                    .is_std_item(b.interface, "perm", "Fungible")
+        })
 }
 
 /// Resolve a qualified abstract member through the caller's inherited bounds.
@@ -1790,6 +1839,21 @@ mod tests {
         let mut types = Types::new(&sigs.interner);
         let normalized = normalize(&Reader::new(&resolved), &sigs, &mut types, scope, scope.ret)?;
         Ok(types.kind(normalized))
+    }
+    #[test]
+    fn selection_requires_a_logical_receiver_for_every_candidate() {
+        let source = "trait Family: Logical { type Out; } impl Family for () { type Out = bool; }";
+        let ask = "fn query() -> <() as Family>::Out;";
+        assert_eq!(query(&format!("{source} {ask}")), Ok(Kind::Bool));
+        // The result of the selected unit implementation cannot certify the
+        // other candidate's receiver, even though it has the same output.
+        for receiver in ["u32", "((), u32)"] {
+            let other = format!("impl Family for {receiver} {{ type Out = bool; }}");
+            assert_eq!(
+                query(&format!("{source} {other} {ask}")),
+                Err("unrepresented logical receiver".into()),
+            );
+        }
     }
     #[test]
     fn source_primitive_identity_survives_equal_runtime_widths() {

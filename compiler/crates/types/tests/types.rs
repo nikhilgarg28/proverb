@@ -1001,3 +1001,52 @@ fn trusted_returns_require_the_same_root_by_value() {
         }
     }
 }
+
+#[test]
+fn associated_permissions_require_the_interfaces_fungible_bound() {
+    let source = r#"trait Pred<T> { type Needs; fn test(&self, x: &T) -> bool needs(&Needs); }"#;
+    let std = "use std::perm::Fungible;";
+    for (prefix, ty, contract, valid) in [
+        ("", "Needs", "needs(&Needs)", false),
+        ("", "Needs", "gives(Needs)", false),
+        ("", "Needs", "", true),
+        (std, "Needs: Fungible", "needs(&Needs)", true),
+        (
+            "use std::perm::Fungible as F;",
+            "Needs: F",
+            "gives(Needs)",
+            true,
+        ),
+        (
+            "trait Fungible {}",
+            "Needs: Fungible",
+            "needs(&Needs)",
+            false,
+        ),
+        (
+            "use std::perm::Fungible; trait Strong: Fungible {}",
+            "Needs: Strong",
+            "needs(&Needs)",
+            true,
+        ),
+        (std, "Needs; type Other: Fungible", "needs(&Needs)", false),
+        (std, "Needs; type Other: Fungible", "needs(&Other)", true),
+    ] {
+        let text = format!(
+            "{prefix} {}",
+            source
+                .replace("type Needs;", &format!("type {ty};"))
+                .replace("needs(&Needs)", contract)
+        );
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&text));
+        assert_eq!(resolved.errors(), 0, "{text}: {}", resolved.render());
+        let report = checked.render(&resolved);
+        assert_eq!(checked.errors(), usize::from(!valid), "{text}: {report}");
+        if !valid {
+            assert!(
+                report.contains("Needs is not bounded by Fungible") && report.contains("P0225"),
+                "{text}: {report}"
+            );
+        }
+    }
+}
