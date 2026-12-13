@@ -3487,6 +3487,9 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
             | _ => (#[],#[])
           let candidates ← concreteMembers receiver (f.text last) own legacy
+          if let some i := oneTraitMember w candidates then
+            checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+            return ← callSig n w.fns[i]! true exp #[receiver]
           if candidates.size != 1 then
             report (if candidates.isEmpty then "P0203" else "P0219") last
             unknownArgs n
@@ -3495,8 +3498,18 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
       if toks.size ≥ 2 then
         if let .builtin "prim" integer ← nameOf toks[toks.size - 2]! then
           if intNames.contains integer then
-            let found := ((w.intMethods[integer]?).getD #[] ++
-              (w.intIfaceMethods[integer]?).getD #[]).find? (fun i => w.fns[i]!.name == f.text last)
+            let own := (w.intMethods[integer]?).getD #[]
+            let legacy := (w.intIfaceMethods[integer]?).getD #[]
+            let named := (own ++ legacy).filter (fun i => w.fns[i]!.name == f.text last)
+            if named.size > 1 then
+              let candidates ← concreteMembers (.int integer) (f.text last) own legacy
+              if let some i := oneTraitMember w candidates then
+                checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+                return ← callSig n w.fns[i]! true exp #[.int integer]
+              report "P0219" last
+              unknownArgs n
+              return .error
+            let found := named[0]?
             if let some i := found then
               checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
               return ← callSig n w.fns[i]! true exp
@@ -3526,6 +3539,14 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
             let candidates ← concreteMembers receiver name #[] #[]
             if candidates.size == 1 then
               return ← associatedConcreteCall n last receiver candidates[0]! exp
+            if let some i := oneTraitMember w candidates then
+              checkVisibility w.fns[i]!.vis w.fns[i]!.visFile last
+              return ← callSig n w.fns[i]! true exp #[receiver]
+            -- members of different traits stay ambiguous (`mod.method.clash`)
+            if candidates.size > 1 then
+              report "P0219" last
+              unknownArgs n
+              return .error
             -- a member of `Model`, which every type meets (`types.logical.model`)
             if candidates.isEmpty then
               if let some i := modelTraitMember w name then
@@ -3598,6 +3619,18 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
   | _ =>
     unknownArgs n
     return .unknown
+
+/-- The member of one trait that several same-named candidates each
+implement, at the trait's different arguments (`impl Truncate<u8> for u16`,
+`impl Truncate<i8> for u16`): a call of the name is a call of that member,
+whose arguments choose the implementation (`mod.method.clash`). None where
+an inherent method or a second trait is among them. -/
+partial def oneTraitMember (w : World) (cands : Array (Nat × Option Nat)) : Option Nat := do
+  guard (cands.size > 1)
+  let keys ← cands.toList.mapM fun (_, j) => j.map (w.instances[·]!.application.key)
+  let k ← keys.head?
+  guard (keys.all (· == k))
+  return cands[0]!.1
 
 /-- A concrete call exposes the trait declaration, including default members.
 Ordinary methods and trait applications share one ambiguity check. -/
@@ -3726,6 +3759,8 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
       | .int integer => (((w.intMethods[integer]?).getD #[]), ((w.intIfaceMethods[integer]?).getD #[]))
       | _ => (#[],#[])
     let candidates ← concreteMembers actual name own legacy
+    if let some i := oneTraitMember w candidates then
+      return ← concreteCall n recv rt (i, none) exp
     if candidates.size > 1 then
       report "P0219" ((f.child n "Ident").getD n)
       unknownArgs n
@@ -3749,6 +3784,8 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     let actual ← zonk rt
     let candidates ← concreteMembers actual name
       ((w.methods[a.key]?).getD #[]) ((w.ifaceMethods[a.key]?).getD #[])
+    if let some i := oneTraitMember w candidates then
+      return ← concreteCall n recv rt (i, none) exp
     if candidates.size > 1 then
       report "P0219" ((f.child n "Ident").getD n)
       unknownArgs n
