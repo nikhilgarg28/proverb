@@ -204,7 +204,10 @@ pub(super) fn complete_holes(
         }
     }
     proofs(k, st, l, t, 0, &mut fills)?;
-    if t.holes().iter().any(|(i, _)| fills.iter().all(|(j, _)| j != i)) {
+    if t.holes()
+        .iter()
+        .any(|(i, _)| fills.iter().all(|(j, _)| j != i))
+    {
         under_binders(k, st, l, &t.fill(&fills), &mut fills)?;
     }
     t.holes()
@@ -274,15 +277,26 @@ fn proofs_at(t: &c::TmTree, filled: &c::TmTree, fills: &mut Vec<(u32, c::TmTree)
         | (T::Variant { values, .. }, T::Variant { values: vs, .. })
             if values.len() == vs.len() =>
         {
-            values.iter().zip(vs).try_for_each(|(x, y)| proofs_at(x, y, fills))
+            values
+                .iter()
+                .zip(vs)
+                .try_for_each(|(x, y)| proofs_at(x, y, fills))
         }
         (T::IsBool { t, .. }, T::IsBool { t: u, .. }) => proofs_at(t, u, fills),
-        (T::Cases { t, r, arms, .. }, T::Cases { t: u, r: q, arms: bs, .. })
-            if arms.len() == bs.len() =>
-        {
+        (
+            T::Cases { t, r, arms, .. },
+            T::Cases {
+                t: u,
+                r: q,
+                arms: bs,
+                ..
+            },
+        ) if arms.len() == bs.len() => {
             proofs_at(t, u, fills)?;
             proofs_at(r, q, fills)?;
-            arms.iter().zip(bs).try_for_each(|(x, y)| proofs_at(x, y, fills))
+            arms.iter()
+                .zip(bs)
+                .try_for_each(|(x, y)| proofs_at(x, y, fills))
         }
         (T::Model { t, r }, T::Model { t: u, r: q }) => {
             proofs_at(t, u, fills)?;
