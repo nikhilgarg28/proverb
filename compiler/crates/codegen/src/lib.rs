@@ -231,85 +231,15 @@ pub enum Reference {
 /// All function addresses, direct calls and statics visible to a runtime body.
 /// An indirect call can reach any address retained by this walk.
 pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
-    fn place(p: &Place, visit: &mut impl FnMut(Reference)) {
-        if let Root::Static(id) = p.root {
-            visit(Reference::Static(id));
-        }
-    }
-    fn operand(o: &Operand, visit: &mut impl FnMut(Reference)) {
-        match o {
-            Operand::Function(id) => visit(Reference::Function(*id)),
-            Operand::Read(p) => place(p, visit),
-            _ => {}
-        }
-    }
-    fn arguments(args: &[Arg], visit: &mut impl FnMut(Reference)) {
-        for argument in args {
-            match argument {
-                Arg::Value(o) => operand(o, visit),
-                Arg::Shared(p) | Arg::Mutable(p) => place(p, visit),
-            }
-        }
-    }
     for stmt in &function.statements {
-        match stmt {
-            Stmt::Assign(destination, value) => {
-                place(destination, &mut visit);
-                match value {
-                    Value::Call(id, args) => {
-                        visit(Reference::Function(*id));
-                        arguments(args, &mut visit);
-                    }
-                    Value::CallPtr(o, args) => {
-                        operand(o, &mut visit);
-                        arguments(args, &mut visit);
-                    }
-                    Value::Use(o)
-                    | Value::CharConversion(o)
-                    | Value::FloatBitConversion(o)
-                    | Value::PointerCast(o, _)
-                    | Value::Not(o)
-                    | Value::Count(_, o)
-                    | Value::Neg(_, o)
-                    | Value::Convert(_, o, _)
-                    | Value::ArrayRepeat(o) => operand(o, &mut visit),
-                    Value::Array(os) | Value::Struct(_, os) | Value::Enum(_, _, os) => {
-                        for o in os {
-                            operand(o, &mut visit);
-                        }
-                    }
-                    Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
-                        operand(a, &mut visit);
-                        operand(b, &mut visit);
-                    }
-                    Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
-                        place(p, &mut visit);
-                    }
-                    Value::Load(_) | Value::SlotMark => {}
-                }
+        let Ok(()) = stmt.try_for_each_global(|reference| {
+            match reference {
+                GlobalRef::Function(i) => visit(Reference::Function(*i)),
+                GlobalRef::Static(i) => visit(Reference::Static(*i)),
+                GlobalRef::Struct(_) | GlobalRef::Enum(_) | GlobalRef::Type(_) => {}
             }
-            Stmt::Return(o)
-            | Stmt::SlotRelease(o)
-            | Stmt::Store(_, o)
-            | Stmt::Assert(o)
-            | Stmt::If(o, ..)
-            | Stmt::Case(o, _) => operand(o, &mut visit),
-            Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
-                place(p, &mut visit)
-            }
-            Stmt::CopyBytes(a, b, n) => {
-                for o in [a, b, n] {
-                    operand(o, &mut visit);
-                }
-            }
-            Stmt::Block(_)
-            | Stmt::Unreachable
-            | Stmt::Loop(..)
-            | Stmt::Break(_)
-            | Stmt::Continue(_)
-            | Stmt::Abort
-            | Stmt::End(_) => {}
-        }
+            Ok::<_, std::convert::Infallible>(())
+        });
     }
 }
 

@@ -335,6 +335,121 @@ pub enum Stmt {
     SlotRelease(Operand),
 }
 
+/// An index interpreted in the surrounding program or instance. Statement
+/// and local IDs, projections and variant ordinals are function-local.
+pub enum GlobalRef<I, T> {
+    Function(I),
+    Static(I),
+    Struct(I),
+    Enum(I),
+    Type(T),
+}
+
+// Reachability and relocation must agree about where an index can occur.
+// Use the same exhaustive walk for shared and exclusive borrows, with no
+// allocation, no cloning of instructions and no mutable access for readers.
+macro_rules! globals {
+    ($name:ident, $($m:tt)?) => {
+        pub fn $name<E>(
+            &$($m)? self,
+            mut visit: impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+        ) -> Result<(), E> {
+            fn place<E>(
+                p: &$($m)? Place,
+                visit: &mut impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+            ) -> Result<(), E> {
+                if let Root::Static(id) = &$($m)? p.root {
+                    visit(GlobalRef::Static(id))?;
+                }
+                Ok(())
+            }
+            fn operand<E>(
+                o: &$($m)? Operand,
+                visit: &mut impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+            ) -> Result<(), E> {
+                match o {
+                    Operand::Function(id) => visit(GlobalRef::Function(id)),
+                    Operand::Read(p) => place(p, visit),
+                    Operand::SizeOf(t) | Operand::AlignOf(t) => visit(GlobalRef::Type(t)),
+                    Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
+                    | Operand::Char(_) | Operand::Unit => Ok(()),
+                }
+            }
+            fn arguments<E>(
+                args: &$($m)? [Arg],
+                visit: &mut impl FnMut(GlobalRef<&$($m)? usize, &$($m)? TypeId>) -> Result<(), E>,
+            ) -> Result<(), E> {
+                for arg in args {
+                    match arg {
+                        Arg::Value(o) => operand(o, visit)?,
+                        Arg::Shared(p) | Arg::Mutable(p) => place(p, visit)?,
+                    }
+                }
+                Ok(())
+            }
+            match self {
+                Stmt::Assign(dest, v) => {
+                    place(dest, &mut visit)?;
+                    match v {
+                        Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
+                        | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
+                        | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
+                            operand(o, &mut visit)?;
+                            visit(GlobalRef::Type(t))?;
+                        }
+                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) => {
+                            operand(a, &mut visit)?;
+                            operand(b, &mut visit)?;
+                        }
+                        Value::Call(id, args) => {
+                            visit(GlobalRef::Function(id))?;
+                            arguments(args, &mut visit)?;
+                        }
+                        Value::CallPtr(o, args) => {
+                            operand(o, &mut visit)?;
+                            arguments(args, &mut visit)?;
+                        }
+                        Value::Struct(id, os) => {
+                            visit(GlobalRef::Struct(id))?;
+                            for o in os { operand(o, &mut visit)?; }
+                        }
+                        Value::Enum(id, _, os) => {
+                            visit(GlobalRef::Enum(id))?;
+                            for o in os { operand(o, &mut visit)?; }
+                        }
+                        Value::Array(os) => {
+                            for o in os { operand(o, &mut visit)?; }
+                        }
+                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
+                            place(p, &mut visit)?;
+                        }
+                        Value::SlotMark | Value::Load(_) => {}
+                    }
+                }
+                Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
+                    place(p, &mut visit)?;
+                }
+                Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
+                | Stmt::Assert(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                    operand(o, &mut visit)?;
+                }
+                Stmt::CopyBytes(a, b, n) => {
+                    for o in [a, b, n] { operand(o, &mut visit)?; }
+                }
+                Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
+                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) => {}
+            }
+            Ok(())
+        }
+    };
+}
+
+impl Stmt {
+    globals!(try_for_each_global,);
+    globals!(try_for_each_global_mut, mut);
+}
+
 impl Stmt {
     /// Every operand the statement reads directly (not those of the
     /// statements it contains, nor indices and places).
