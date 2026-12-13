@@ -21,7 +21,7 @@ use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
 use crate::runtime_model;
 use crate::syntax::ModelOrigin;
-use proverb_store::terms::{Store, Sym};
+use proverb_store::terms::{Id, Store, Sym};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -4057,7 +4057,16 @@ pub fn lower_under(st: &Store, names: &[String], t: Tm) -> Result<Term, String> 
 }
 
 /// [`Telescope::ids`].
-type Ids = std::collections::HashMap<Tm, proverb_store::terms::Id>;
+type Ids = std::collections::HashMap<Tm, Id>;
+
+impl runtime_model::Apply for CheckedLogicEnv {
+    type Value = Id;
+
+    fn apply<const N: usize>(&mut self, head: Term, args: [Id; N]) -> Result<Id, String> {
+        let f = self.input_here(&head)?;
+        Ok(args.into_iter().fold(f, |f, a| self.app_here(f, a)))
+    }
+}
 
 /// `t` lowered and interned under the kept telescope, once per telescope.
 fn interned(
@@ -4067,12 +4076,96 @@ fn interned(
     l: &[(String, LogicalTy)],
     names: &[String],
     t: Tm,
-) -> Result<proverb_store::terms::Id, String> {
+) -> Result<Id, String> {
+    interned_under(ids, env, inds, l, names, &[], t)
+}
+
+fn interned_under(
+    ids: &mut Ids,
+    env: &mut CheckedLogicEnv,
+    inds: &LayeredVec<Inductive>,
+    l: &[(String, LogicalTy)],
+    names: &[String],
+    bound: &[Option<Shape>],
+    t: Tm,
+) -> Result<Id, String> {
     if let Some(&id) = ids.get(&t) {
         return Ok(id);
     }
-    let term = lower(env.store(), inds, l, names, &[], t)?;
-    let id = env.input_here(&term)?;
+    // Share the subterms of updates instead of copying an expanded
+    // record at every projection. This cache belongs to one telescope.
+    // Each lambda body has a fresh cache since even the same Tm can
+    // have a different meaning under a different binder.
+    let st = env.store();
+    let lo = Lo {
+        st,
+        inds,
+        l,
+        names,
+        products: RefCell::default(),
+    };
+    let part = |ids: &mut Ids, env: &mut CheckedLogicEnv, t| {
+        interned_under(ids, env, inds, l, names, bound, t)
+    };
+    let id = match st.tm_view(t) {
+        View::App { f, a } if st.info(t.0).has_core() => {
+            let f = part(ids, env, f)?;
+            let a = part(ids, env, a)?;
+            env.app_here(f, a)
+        }
+        View::Lam { domain, body } if st.info(t.0).has_core() => {
+            let mut inner = bound.to_vec();
+            inner.push(match st.tm_view(domain) {
+                View::ShapeTy { s } => Some(s),
+                _ => None,
+            });
+            let domain = part(ids, env, domain)?;
+            let body = interned_under(&mut Ids::new(), env, inds, l, names, &inner, body)?;
+            env.lam_here(domain, body)
+        }
+        View::Record { s, values } => {
+            let Some((name, fields)) = lo.record(s) else {
+                return Err("a struct value of a type that is not a struct".into());
+            };
+            let p = lo.product_of(bound, 0, &name, &fields)?;
+            let values = st
+                .tms_items(values)
+                .into_iter()
+                .map(|v| part(ids, env, v))
+                .collect::<Result<Vec<_>, String>>()?;
+            runtime_model::product_with(env, &p.types, &p.families, &values, p.unit.clone())?
+        }
+        View::Field { t: inner, f } => {
+            let (p, i) = lo.field_product(bound, inner, lo.name(f))?;
+            let inner = part(ids, env, inner)?;
+            runtime_model::project_with(env, &p.types, &p.families, inner, i)?
+        }
+        View::SetField { t: inner, f, v } => {
+            let (p, projections) = lo.update_product(bound, inner, lo.name(f))?;
+            // In a single-field record the old value does not occur in
+            // the model's constructor. Only lower it if a field uses it.
+            let values = projections
+                .into_iter()
+                .map(|index| {
+                    if let Some(i) = index {
+                        let old = part(ids, env, inner)?;
+                        runtime_model::project_with(env, &p.types, &p.families, old, i)
+                    } else {
+                        part(ids, env, v)
+                    }
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            runtime_model::product_with(env, &p.types, &p.families, &values, p.unit.clone())?
+        }
+        View::Cases { s, t, r, arms } => {
+            let payloads = lo.case_payloads(bound, s)?;
+            let arms = lo.tms(bound, &st.tms_items(arms))?;
+            let r = lo.tm(bound, r)?;
+            let value = part(ids, env, t)?;
+            runtime_model::cases_with(env, &payloads, &r, &arms, value)?
+        }
+        _ => env.input_here(&lo.tm(bound, t)?)?,
+    };
     ids.insert(t, id);
     Ok(id)
 }
@@ -4219,8 +4312,12 @@ impl Lo<'_> {
         self.lowered(Self::outer(bound, k)?, s)?.shift(k)
     }
 
-    /// Field `f` of `inner`, a struct value.
-    fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
+    fn field_product(
+        &self,
+        bound: &[Option<Shape>],
+        inner: Tm,
+        f: &str,
+    ) -> Result<(Rc<Product>, usize), String> {
         let (s, k) = self.shape_of(bound, inner)?;
         let Some((name, fields)) = self.record(s) else {
             return Err(format!("a field {f} of a value that is not a struct"));
@@ -4229,8 +4326,50 @@ impl Lo<'_> {
             .iter()
             .position(|e| e.0 == f)
             .ok_or_else(|| format!("no field {f}"))?;
-        let product = self.product_of(bound, k, &name, &fields)?;
+        Ok((self.product_of(bound, k, &name, &fields)?, i))
+    }
+
+    /// Field `f` of `inner`, a struct value.
+    fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
+        let (product, i) = self.field_product(bound, inner, f)?;
         runtime_model::project_at(&product.types, &product.families, self.tm(bound, inner)?, i)
+    }
+
+    /// Each unchanged field is projected by name, exactly as in `tm`.
+    fn update_product(
+        &self,
+        bound: &[Option<Shape>],
+        inner: Tm,
+        f: &str,
+    ) -> Result<(Rc<Product>, Vec<Option<usize>>), String> {
+        let (s, k) = self.shape_of(bound, inner)?;
+        let Some((name, fields)) = self.record(s) else {
+            return Err(format!("a field {f} of a value that is not a struct"));
+        };
+        if !fields.iter().any(|e| e.0 == f) {
+            return Err(format!("no field {f}"));
+        }
+        let projections = fields
+            .iter()
+            .map(|(field, _)| {
+                if field == f {
+                    None
+                } else {
+                    fields.iter().position(|e| &e.0 == field)
+                }
+            })
+            .collect();
+        Ok((self.product_of(bound, k, &name, &fields)?, projections))
+    }
+
+    fn case_payloads(&self, bound: &[Option<Shape>], s: Shape) -> Result<Vec<Vec<Term>>, String> {
+        let ShapeView::Enum { variants, .. } = self.st.shape_view(s) else {
+            return Err("a case analysis of a value that is not an enum".into());
+        };
+        mk::parts_named(self.st, variants)
+            .iter()
+            .map(|e| self.payload_types(bound, e.1))
+            .collect()
     }
 
     /// The struct value of shape `name { fields }`, written `k` binders
@@ -4380,13 +4519,7 @@ impl Lo<'_> {
             ),
             View::ShapeTy { s } => self.shape(bound, s)?,
             View::Cases { s, t, r, arms } => {
-                let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
-                    return Err("a case analysis of a value that is not an enum".into());
-                };
-                let payloads = mk::parts_named(st, variants)
-                    .iter()
-                    .map(|e| self.payload_types(bound, e.1))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let payloads = self.case_payloads(bound, s)?;
                 let arms = self.tms(bound, &st.tms_items(arms))?;
                 runtime_model::enum_cases(
                     &payloads,
@@ -4815,4 +4948,79 @@ fn held_entry(t: Ty, n: super::NeedsParam) -> (super::NeedsParam, Option<Ty>) {
         (t, LogicalTy::Held { .. }) => (super::NeedsParam { perm: true, ..n }, Some(t)),
         (t, _) => (n, Some(t)),
     }
+}
+
+/// Check exact syntax against tree lowering. Convertibility alone would
+/// miss an optimization dropping an overwritten, ill-typed field.
+#[test]
+fn interned_updates_match_tree_lowering() {
+    let program = super::prelude();
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, program);
+    let nat = mk::c(&mut st, "Nat", &[]);
+    let scalar = mk::scalar(&mut st, nat);
+    let none = mk::record_shape(&mut st, "S::Empty", &[]);
+    let some = mk::record_shape(&mut st, "S::Full", &[("0".into(), scalar)]);
+    let slot = mk::enum_shape(
+        &mut st,
+        "S",
+        &[("Empty".into(), none), ("Full".into(), some)],
+    );
+    let shape = mk::record_shape(
+        &mut st,
+        "Packet",
+        &[
+            ("x".into(), scalar),
+            ("s".into(), slot),
+            ("y".into(), scalar),
+        ],
+    );
+    let n = mk::nat(&mut st, 7);
+    let empty = mk::variant(&mut st, slot, "Empty", &[]);
+    let full = mk::variant(&mut st, slot, "Full", &[n]);
+    let start = mk::record(&mut st, shape, &[n, empty, n]);
+    let update = mk::set_field(&mut st, start, "s", full);
+    let next = mk::set_field(&mut st, update, "x", n);
+    let projected = mk::field(&mut st, next, "s");
+    let body = mk::bound(&mut st, 0);
+    let arm = mk::lam(&mut st, nat, body);
+    let case = mk::cases(&mut st, slot, projected, nat, &[n, arm]);
+    let add = mk::c(&mut st, "Nat.add", &[]);
+    let sum = mk::apps(&mut st, add, [case, case]);
+    let unknown = mk::set_field(&mut st, next, "missing", n);
+    let invalid = mk::set_field(&mut st, start, "x", empty);
+    let overwritten = mk::set_field(&mut st, invalid, "x", n);
+    let invalid_read = mk::field(&mut st, overwritten, "x");
+
+    // The same free variable has different indices outside and inside
+    // a binder. Reusing the outer id in the body would capture it.
+    let var = mk::var(&mut st, "x");
+    let under = mk::lam(&mut st, nat, var);
+    let applied = mk::app(&mut st, under, var);
+    let with_x = mk::apps(&mut st, add, [var, applied]);
+    let names = vec![String::from("x")];
+    k.with_env(&mut st, |env| {
+        let ids = &mut Ids::new();
+        let id = interned(ids, env, &program.inductives, &[], &names, with_x)?;
+        let tree = lower(env.store(), &program.inductives, &[], &names, &[], with_x)?;
+        assert_eq!(id, env.input_here(&tree)?);
+        Ok(())
+    })
+    .unwrap();
+    k.with_env(&mut st, |env| {
+        let mut ids = Ids::new();
+        for t in [sum, invalid_read] {
+            let id = interned(&mut ids, env, &program.inductives, &[], &[], t)?;
+            let tree = lower(env.store(), &program.inductives, &[], &[], &[], t)?;
+            assert_eq!(id, env.input_here(&tree)?);
+        }
+        assert!(ids.contains_key(&update) && ids.contains_key(&next));
+        let bad = interned(&mut ids, env, &program.inductives, &[], &[], unknown);
+        assert_eq!(bad.unwrap_err(), "no field missing");
+        Ok(())
+    })
+    .unwrap();
+    let expected = LogicalTy::Ty { r#type: nat };
+    k.check(&mut st, &[], &sum, &expected).unwrap();
+    assert!(k.check(&mut st, &[], &invalid_read, &expected).is_err());
 }

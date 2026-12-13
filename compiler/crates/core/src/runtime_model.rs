@@ -153,6 +153,24 @@ pub fn families(fields: &[Term], tail: &Term) -> Result<Vec<Term>> {
     Ok(out)
 }
 
+/// Build the very same product and case expressions as trees or in the
+/// proof kernel's term store. An update uses its input in each unchanged
+/// field, and a case uses its input in both projections. With interned
+/// arguments those uses share one node even for a long chain of updates.
+pub(crate) trait Apply {
+    type Value: Clone;
+
+    fn apply<const N: usize>(&mut self, head: Term, args: [Self::Value; N]) -> Result<Self::Value>;
+}
+
+impl Apply for () {
+    type Value = Term;
+
+    fn apply<const N: usize>(&mut self, head: Term, args: [Term; N]) -> Result<Term> {
+        Ok(apps(head, args))
+    }
+}
+
 /// [`product_value`] with the product's [`families`] built already.
 pub fn product_value_at(
     fields: &[Term],
@@ -160,15 +178,25 @@ pub fn product_value_at(
     values: &[Term],
     tail: Term,
 ) -> Result<Term> {
+    product_with(&mut (), fields, families, values, tail)
+}
+
+pub(crate) fn product_with<A: Apply>(
+    build: &mut A,
+    fields: &[Term],
+    families: &[Term],
+    values: &[A::Value],
+    tail: Term,
+) -> Result<A::Value> {
     if fields.len() != values.len() || families.len() != fields.len() {
         return Err("runtime model: wrong constructor field arity".into());
     }
-    let mut result = tail;
+    let mut result = build.apply(tail, [])?;
     for ((field, family), value) in fields.iter().zip(families).zip(values).rev() {
-        result = apps(
-            c("PSigma.mk", &[1, 1]),
-            [field.clone(), family.clone(), value.clone(), result],
-        );
+        result = build.apply(
+            apps(c("PSigma.mk", &[1, 1]), [field.clone(), family.clone()]),
+            [value.clone(), result],
+        )?;
     }
     Ok(result)
 }
@@ -178,18 +206,27 @@ pub(crate) fn suffix(fields: &[Term], tail: &Term, value: Term, count: usize) ->
         return Err("runtime model: unknown field suffix".into());
     }
     let families = families(fields, tail)?;
-    Ok(snds(fields, &families, value, count))
+    snds(&mut (), fields, &families, value, count)
 }
 
 /// `count` second projections of `value`, through the pairs of `fields`.
-fn snds(fields: &[Term], families: &[Term], mut value: Term, count: usize) -> Term {
+fn snds<A: Apply>(
+    build: &mut A,
+    fields: &[Term],
+    families: &[Term],
+    mut value: A::Value,
+    count: usize,
+) -> Result<A::Value> {
     for i in 0..count {
-        value = apps(
-            c("PSigma.snd", &[1, 1]),
-            [fields[i].clone(), families[i].clone(), value],
-        );
+        value = build.apply(
+            apps(
+                c("PSigma.snd", &[1, 1]),
+                [fields[i].clone(), families[i].clone()],
+            ),
+            [value],
+        )?;
     }
-    value
+    Ok(value)
 }
 
 pub fn project(fields: &[Term], tail: &Term, value: Term, index: usize) -> Result<Term> {
@@ -201,14 +238,27 @@ pub fn project(fields: &[Term], tail: &Term, value: Term, index: usize) -> Resul
 
 /// [`project`] with the product's [`families`] built already.
 pub fn project_at(fields: &[Term], families: &[Term], value: Term, index: usize) -> Result<Term> {
+    project_with(&mut (), fields, families, value, index)
+}
+
+pub(crate) fn project_with<A: Apply>(
+    build: &mut A,
+    fields: &[Term],
+    families: &[Term],
+    value: A::Value,
+    index: usize,
+) -> Result<A::Value> {
     if index >= fields.len() || families.len() != fields.len() {
         return Err("runtime model: unknown field".into());
     }
-    let value = snds(fields, families, value, index);
-    Ok(apps(
-        c("PSigma.fst", &[1, 1]),
-        [fields[index].clone(), families[index].clone(), value],
-    ))
+    let value = snds(build, fields, families, value, index)?;
+    build.apply(
+        apps(
+            c("PSigma.fst", &[1, 1]),
+            [fields[index].clone(), families[index].clone()],
+        ),
+        [value],
+    )
 }
 
 pub struct StructShape {
@@ -367,33 +417,34 @@ pub fn enum_cases(
     arms: &[Term],
     value: Term,
 ) -> Result<Term> {
+    cases_with(&mut (), variants, result, arms, value)
+}
+
+pub(crate) fn cases_with<A: Apply>(
+    build: &mut A,
+    variants: &[Vec<Term>],
+    result: &Term,
+    arms: &[Term],
+    value: A::Value,
+) -> Result<A::Value> {
     match (variants.split_first(), arms.split_first()) {
-        (None, None) => Ok(apps(
-            c("False.elim", &[1]),
-            [
-                result.clone(),
+        (None, None) => {
+            let impossible = build.apply(
                 apps(
                     c("PSigma.fst", &[0, 1]),
-                    [
-                        c("False", &[]),
-                        lam(c("False", &[]), c("PUnit", &[1])),
-                        value,
-                    ],
+                    [c("False", &[]), lam(c("False", &[]), c("PUnit", &[1]))],
                 ),
-            ],
-        )),
+                [value],
+            )?;
+            build.apply(app(c("False.elim", &[1]), result.clone()), [impossible])
+        }
         (Some((fields, rest)), Some((arm, arms))) => {
             let first = product_type(fields, c("PUnit", &[1]))?;
             let rest_ty = enum_payload_type(rest)?;
             let family = enum_family(&first, &rest_ty)?;
-            let fst = apps(
-                c("PSigma.fst", &[1, 1]),
-                [c("Bool", &[]), family.clone(), value.clone()],
-            );
-            let snd = apps(
-                c("PSigma.snd", &[1, 1]),
-                [c("Bool", &[]), family.clone(), value],
-            );
+            let projection = |name| apps(c(name, &[1, 1]), [c("Bool", &[]), family.clone()]);
+            let fst = build.apply(projection("PSigma.fst"), [value.clone()])?;
+            let snd = build.apply(projection("PSigma.snd"), [value])?;
             let motive = lam(
                 c("Bool", &[]),
                 pi(
@@ -430,10 +481,10 @@ pub fn enum_cases(
                     Term::Bound { index: 0 },
                 )?,
             );
-            Ok(apps(
-                c("Bool.rec", &[1]),
-                [motive, on_first, on_rest, fst, snd],
-            ))
+            build.apply(
+                apps(c("Bool.rec", &[1]), [motive, on_first, on_rest]),
+                [fst, snd],
+            )
         }
         _ => Err("enum cases: the arms and the variants differ in number".into()),
     }

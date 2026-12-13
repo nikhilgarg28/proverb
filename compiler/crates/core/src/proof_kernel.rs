@@ -2078,6 +2078,21 @@ impl CheckedLogicEnv {
         self.kernel.input(term)
     }
 
+    /// The same application as `input_here` on a tree, given two parts
+    /// already interned in this environment. This only builds syntax.
+    /// Inference and checking still run on the assembled term.
+    pub(crate) fn app_here(&mut self, f: Id, arg: Id) -> Id {
+        self.own();
+        self.kernel.intern(Node::App(f, arg))
+    }
+
+    /// As for `app_here`, both parts are already interned. The body
+    /// is under one more binder than its domain.
+    pub(crate) fn lam_here(&mut self, domain: Id, body: Id) -> Id {
+        self.own();
+        self.kernel.intern(Node::Lam(domain, body))
+    }
+
     /// [`Self::check_here`] at interned terms, with no extra entries.
     pub fn check_ids_here(&mut self, term: Id, ty: Id) -> Result<()> {
         self.own();
