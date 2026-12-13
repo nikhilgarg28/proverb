@@ -316,17 +316,23 @@ next request. Closing standard input exits with the last request's status.
 
 Each request reads the manifests and sources again. Separate sessions
 check production and test feature unions before filtering. The driver
-keeps the term store, checked solutions, lowered instances and verified
-interface per target. Dropping a target releases its session. At 64 store
-layers the driver starts a fresh target session to bound the cost of
-searching past revisions. The revision is checked in full on that request.
+keeps the term store, raw elaborated declarations, checked solutions,
+lowered instances and verified interface per target. Dropping a target
+releases its session. At 64 store layers the driver starts a fresh target
+session to bound the cost of searching past revisions. The driver checks
+the entire revision again on that request.
 The test image is new per request. Jitter shares a bounded in-memory
 artifact cache across requests by default. Set `PROVERB_KV_DIR` to
 retain artifacts across processes as well.
 
 With `--timings`, the completion event includes the ordered stage records.
-Look for `checked-body` (client bodies), `erased-instance` (including
-library instances) and `verified-interface` (one per target). A body hit
+Look for `elaborated-decl` (client declarations), `checked-body` (client
+bodies), `erased-instance` (including library instances) and
+`verified-interface` (one per target). Reusing a declaration requires
+the same typed input, including source node numbers, the same elaboration
+environment and a compatible term store. Linking and signature filling
+still run. A rejected proof can leave raw declarations available for
+the next request without changing the last admitted bodies. A body hit
 still involves comparison and applying retained solutions. A changed
 body still incurs global validation, relinking and interface checks.
 An interface hit requires the identical immutable linked program and
