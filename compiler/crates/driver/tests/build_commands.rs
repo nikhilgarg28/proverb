@@ -4398,6 +4398,13 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
     let report = read();
     assert_eq!(report["pipeline"], "chapter13");
     assert_eq!(report["scope"], "all-declarations");
+    let digest = blake3::hash(&fs::read(w.0.join("main.prvb")).unwrap()).to_hex();
+    assert!(report["inputs"].as_array().unwrap().iter().any(|file| {
+        file["path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("main.prvb"))
+            && file["blake3"] == digest.as_str()
+    }));
     let assumptions = report["assumptions"].as_array().unwrap();
     assert!(!assumptions.is_empty());
     assert!(assumptions.iter().all(|a| {
