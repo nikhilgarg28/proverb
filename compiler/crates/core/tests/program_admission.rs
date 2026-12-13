@@ -1,0 +1,193 @@
+//! Exercise the serialized boundary, including states no source program
+//! should produce. Keep these independent of the model's generated verdicts.
+use proverb_core::chapter13 as c;
+use proverb_store::terms::Store;
+use serde_json::{Value, json};
+
+fn cycle() -> Value {
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/deed-calls-cycle.reject.json"
+    ))
+    .unwrap();
+    fixture["program"].take()
+}
+
+fn read(st: &mut Store, value: Value) -> c::Program {
+    c::terms::with_store(st, || serde_json::from_value(value).unwrap())
+}
+
+fn rejected(value: Value, reason: &str) {
+    let mut st = c::new_store();
+    let p = read(&mut st, value).after(c::prelude());
+    let error = c::check::check_program(&mut st, &p)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(reason), "{error}");
+}
+
+#[test]
+fn declaration_order_cannot_choose_the_signature_or_body() {
+    let mut p = cycle();
+    let mut other = p["fns"][0].clone();
+    other[1]["ret"] = json!({"owned":{"ty":"bool"}});
+    p["fns"].as_array_mut().unwrap().push(other);
+    rejected(p.clone(), "duplicate function signature");
+    p["fns"].as_array_mut().unwrap().reverse();
+    rejected(p, "duplicate function signature");
+
+    let mut p = cycle();
+    let body = p["bodies"][0].clone();
+    p["bodies"].as_array_mut().unwrap().push(body);
+    rejected(p, "duplicate function body");
+
+    let mut p = cycle();
+    p["erasedFns"][0][0] = p["fns"][0][0].clone();
+    rejected(p, "duplicate function signature");
+}
+
+#[test]
+fn erased_cycles_do_not_depend_on_body_storage() {
+    let mut p = cycle();
+    rejected(p.clone(), "fn.erase.body");
+    let entry = p["erasedFns"].as_array_mut().unwrap().pop().unwrap();
+    p["fns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([entry[0], entry[1][0]]));
+    p["bodies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([entry[0], entry[1][1]]));
+    rejected(p, "fn.erase.body");
+}
+
+struct Intro;
+impl c::check::Search for Intro {
+    fn solve(
+        &self,
+        _: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        _: &[(String, c::LogicalTy)],
+        _: &c::LogicalTy,
+    ) -> Option<c::Tm> {
+        Some(c::terms::mk::c(st, "True.intro", &[]))
+    }
+}
+
+#[test]
+fn filled_erased_step_replays_in_a_new_store_without_search() {
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let mut sig = p["fns"][0][1].clone();
+    sig["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    sig["erased"] = json!(true);
+    sig["needs"] = json!([]);
+    sig["params"] = json!([]);
+    sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    let body =
+        json!({"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}});
+    p["fns"] = json!([]);
+    p["bodies"] = json!([]);
+    p["erasedFns"] = json!([["step", [sig, body]]]);
+    let p = read(&mut st, p);
+    let full = p.clone().after(c::prelude());
+    let fills = c::check::check_program_with(&mut st, &full, Some(&Intro)).unwrap();
+    assert_eq!(fills.len(), 1);
+    let sealed = p.filled(&mut st, &fills);
+    let value = c::terms::with_store(&mut st, || serde_json::to_value(sealed).unwrap());
+    let mut fresh = c::new_store();
+    let replay = read(&mut fresh, value).after(c::prelude());
+    c::check::check_program(&mut fresh, &replay).unwrap();
+}
+
+#[test]
+fn a_held_row_cannot_reclassify_an_ordinary_premise() {
+    for ty in [
+        json!({"ty":{"type":{"const":{"levels":[],"name":"False"}}}}),
+        json!({"root":{"r":"abort"}}),
+    ] {
+        let mut p = cycle();
+        let sig = &mut p["fns"][0][1];
+        sig["needs"] = json!([{"name":"n", "ty":ty, "mode":"val","perm":ty.get("root").is_some(),"after":null}]);
+        sig["held"] =
+            json!([["n",{"logical":{"ty":{"ty":{"type":{"const":{"levels":[],"name":"True"}}}}}}]]);
+        rejected(p, "the held types do not match the opaque premises");
+    }
+}
+
+#[test]
+fn slice_length_and_its_proof_use_the_checked_target() {
+    let program = include_str!(
+        "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
+    );
+    for target in [32, 64] {
+        for width in [32, 64] {
+            // Instantiate the reference theorem at the chosen width too:
+            // changing just the local storage type would miss a stale proof.
+            let mut fixture: Value =
+                serde_json::from_str(&program.replace("u64.fits", &format!("u{width}.fits")))
+                    .unwrap();
+            let mut p = fixture["program"].take();
+            p["pointerWidth"] = json!(target);
+            let sig = p["fns"].as_array_mut().unwrap().last_mut().unwrap();
+            assert_eq!(sig[0], "main");
+            sig[1]["ret"]["owned"]["ty"]["int"]["width"] = json!(width);
+            let body = p["bodies"].as_array_mut().unwrap().last_mut().unwrap();
+            assert_eq!(body[0], "main");
+            body[1]["var"]["ty"]["int"]["width"] = json!(width);
+            if target == width {
+                let mut st = c::new_store();
+                let p = read(&mut st, p).after(c::prelude());
+                c::check::check_program(&mut st, &p).unwrap();
+            } else {
+                rejected(p, "core.check.assign");
+            }
+        }
+    }
+    let mut p = cycle();
+    p["pointerWidth"] = json!(17);
+    rejected(p, "unsupported pointer width");
+}
+
+#[test]
+fn cached_library_requires_its_declarations_and_store() {
+    let mut st = c::new_store();
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
+    )).unwrap();
+    let mut base = read(&mut st, fixture["program"].take()).after(c::prelude());
+    c::check::check_program(&mut st, &base).unwrap();
+    base.freeze();
+    let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+    let mut st = Store::over_sealed(std::sync::Arc::new(st));
+    let p = c::Program::default().after(&base);
+    c::check::check_program_over(&mut st, &p, None, &library).unwrap();
+    let mismatch = |st: &mut Store, p: &c::Program| {
+        let err = c::check::check_program_over(st, p, None, &library).unwrap_err();
+        assert!(err.to_string().contains("does not extend"), "{err}");
+    };
+    mismatch(&mut c::new_store(), &p);
+    let mut altered = p.clone();
+    altered.bodies.make_mut()[0].1 = p.bodies.iter().last().unwrap().1.clone();
+    mismatch(&mut st, &altered);
+    let mut altered = p.clone();
+    altered.definitions.make_mut()[0].opaque_body ^= true;
+    mismatch(&mut st, &altered);
+
+    // A client implementation is new even if all its methods refer to
+    // library functions. It still has to name an actual trait.
+    let mut client = p;
+    client.impls.push(c::Impl {
+        r#trait: "UnknownTrait".into(),
+        ty: c::Ty::Bool,
+        members: vec![("run".into(), "main".into())],
+        witness: c::terms::mk::c(&mut st, "True", &[]),
+        type_params: vec![],
+        indices: vec![],
+        args: vec![],
+        trait_indices: vec![],
+        assoc_tys: vec![],
+    });
+    let err = c::check::check_program_over(&mut st, &client, None, &library).unwrap_err();
+    assert!(err.to_string().contains("no trait UnknownTrait"), "{err}");
+}

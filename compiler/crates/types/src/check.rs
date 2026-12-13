@@ -982,6 +982,66 @@ pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
         .collect()
 }
 
+/// Type-check expressions outside a function under the same rules as a
+/// parameterless body. The scope itself never enters the signature table.
+fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
+    FnSig {
+        name: item.name.clone(),
+        file: item.file,
+        node: item.node,
+        name_span: item.name_span,
+        vis: Vis::File,
+        visibility_file: item.file,
+        generics: Vec::new(),
+        logical_results: Vec::new(),
+        logical_tys: Vec::new(),
+        receiver: None,
+        written_receiver: None,
+        params: Vec::new(),
+        unit_needs: Vec::new(),
+        record_needs: Vec::new(),
+        record_gives: Vec::new(),
+        contract_tys: Vec::new(),
+        ret,
+        ret_mode: Mode::Val,
+        ret_places: Vec::new(),
+        ret_span: None,
+        logic: false,
+        permission_step: false,
+        owner: None,
+        self_ty: None,
+        trait_owner: None,
+        bounds: Vec::new(),
+        equalities: Vec::new(),
+        filled: Vec::new(),
+        restated_by: None,
+        restates: None,
+    }
+}
+
+pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId, ty: Ty) -> Vec<(FileId, Diagnostic)> {
+    let item = cx.reader.resolved().world.item(id);
+    let decl = cx.reader.node(item.file, item.node);
+    let scope = item_scope(item, ty);
+    let mut fcx = Fcx::new(cx, &scope);
+    if let Some(init) = decl
+        .children()
+        .skip_while(|c| c.kind() != K::Eq)
+        .find(|c| !c.is_token())
+    {
+        fcx.check(init, Some(&Exp { ty, why: None }));
+    }
+    if item.kind == ItemKind::Static && crate::linear(cx.sigs, ty) == Some(true) {
+        fcx.report(Diagnostic::new(
+            codes::STATIC_LINEAR,
+            "a static must implement Discard",
+            item.name_span,
+            "the value would never be consumed",
+        ));
+    }
+    fcx.finish().diags
+}
+
 /// The logical code of a struct's field types, `small: @(n < 100)`:
 /// checked in the struct's scope, each field a value of its type
 /// (`types.struct.fields`).
@@ -1016,36 +1076,11 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     // the struct's scope; it yields nothing, so its first field stands for
     // the result
     let scope = FnSig {
-        name: adt.name.clone(),
-        file: adt.file,
-        node,
         name_span: adt.class_span,
-        vis: Vis::File,
-        visibility_file: adt.file,
         generics: adt.generics.clone(),
-        logical_results: Vec::new(),
-        logical_tys: Vec::new(),
-        receiver: None,
-        written_receiver: None,
-        params: Vec::new(),
-        unit_needs: Vec::new(),
-        record_needs: Vec::new(),
-        record_gives: Vec::new(),
-        contract_tys: Vec::new(),
-        ret,
-        ret_mode: Mode::Val,
-        ret_places: Vec::new(),
-        ret_span: None,
-        logic: true,
-        permission_step: false,
-        owner: None,
-        self_ty: None,
-        trait_owner: None,
         bounds: adt.bounds.clone(),
-        equalities: Vec::new(),
-        filled: Vec::new(),
-        restated_by: None,
-        restates: None,
+        logic: true,
+        ..item_scope(cx.reader.resolved().world.item(item), ret)
     };
     let mut fcx = Fcx::new(cx, &scope);
     for ((name, _), field) in fields.iter().zip(&adt.fields) {
@@ -4238,7 +4273,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.propositions(t);
         }
         // `let x = &p;` names a place
-        if let Some(init) = init
+        let (ty, mode, diverges) = if let Some(init) = init
             && init.kind() == K::RefExpr
         {
             let mutable = init.child(K::Mut).is_some();
@@ -4274,32 +4309,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, ty, Some(&exp));
                 }
             }
-            if let Some(p) = pat {
-                self.pattern(p, ty, if mutable { Mode::Mut } else { Mode::Shr });
-                self.require_irrefutable(p, ty, "`let`");
-                if let Some(name) = p.child(K::Ident)
-                    && let Some(local) = self.locals.get_mut(&name.index())
-                {
-                    local.origin = Origin::Alias;
-                }
-            }
-            return self.unit();
-        }
-        let exp = annotated.map(|(ty, span)| Exp {
-            ty,
-            why: self.why(span, Reason::Annotated),
-        });
-        let ty = match init {
-            Some(e) => self.check(e, exp.as_ref()),
-            None => exp
-                .as_ref()
-                .map(|e| e.ty)
-                .unwrap_or_else(|| self.fresh(VarKind::Any)),
+            (ty, if mutable { Mode::Mut } else { Mode::Shr }, false)
+        } else {
+            let exp = annotated.map(|(ty, span)| Exp {
+                ty,
+                why: self.why(span, Reason::Annotated),
+            });
+            let ty = match init {
+                Some(e) => self.check(e, exp.as_ref()),
+                None => exp
+                    .as_ref()
+                    .map(|e| e.ty)
+                    .unwrap_or_else(|| self.fresh(VarKind::Any)),
+            };
+            // An annotation fixes the local's type, but cannot make a diverging
+            // initializer finish. Preserve that control fact before coercion.
+            let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
+            let ty = exp.as_ref().map_or(ty, |e| e.ty);
+            (ty, Mode::Val, diverges)
         };
-        // An annotation fixes the local's type, but cannot make a diverging
-        // initializer finish. Preserve that control fact before coercion.
-        let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
-        let ty = exp.as_ref().map_or(ty, |e| e.ty);
         // `let p = e else { b };` (`ops.match.let-else`): `b` must not finish
         let otherwise = s
             .children()
@@ -4323,8 +4351,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         if let Some(p) = pat {
-            self.pattern(p, ty, Mode::Val);
-            self.require_consumed_kept(init, Mode::Val, p, ty);
+            self.pattern(p, ty, mode);
+            if mode != Mode::Val
+                && let Some(name) = p.child(K::Ident)
+                && let Some(local) = self.locals.get_mut(&name.index())
+            {
+                local.origin = Origin::Alias;
+            }
+            self.require_consumed_kept(init, mode, p, ty);
             if otherwise.is_some() {
                 self.require_refutable(p, ty, "the `else` of this `let`");
             } else {
@@ -7348,8 +7382,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a logical type's size and its equations (`types.logical.size`),
             // which this stage does not declare yet
             [] if associated
-                && sigs.adts.get(&adt).is_some_and(|a| a.logical)
-                && (matches!(name, "size" | "size_by") || name.starts_with("size_eq_")) =>
+                && sigs
+                    .adts
+                    .get(&adt)
+                    .is_some_and(|a| crate::size_member(a, name)) =>
             {
                 Method::Unknown
             }
@@ -9028,18 +9064,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> bool {
         let base = op.strip_suffix('=').unwrap_or(op);
         let shift = matches!(base, "<<" | ">>");
-        let exp = if shift {
-            Exp {
-                ty: self.mk(Kind::Int(IntTy::U32)),
-                why: self.why(span, Reason::Said("a shift amount is a `u32`")),
+        if shift {
+            // An unconstrained literal defaults to u32. A typed count
+            // retains its full width, including usize (ops.int.bits).
+            let count = self.check(r, None);
+            let count = self.resolved_type(count);
+            if !matches!(self.kind(count), Kind::Int(i) if !i.signed()) {
+                let exp = Exp {
+                    ty: self.mk(Kind::Int(IntTy::U32)),
+                    why: self.why(span, Reason::Said("a shift amount must be unsigned")),
+                };
+                self.expect(r, count, Some(&exp));
             }
         } else {
-            Exp {
+            let exp = Exp {
                 ty: lt,
                 why: self.why(left.0, Reason::Said(left.1)),
-            }
-        };
-        self.check(r, Some(&exp));
+            };
+            self.check(r, Some(&exp));
+        }
         let (defined, what) = match base {
             "+" | "-" | "*" if matches!(self.kind(lt), Kind::Nat | Kind::LogicInt) => (true, ""),
             "+" | "-" | "*" | "/" | "%" if matches!(self.kind(lt), Kind::Nat | Kind::LogicInt) => (
@@ -9056,7 +9099,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ),
             _ => (
                 self.numeric(lt, true),
-                "`<<` and `>>` shift an integer by a `u32`",
+                "`<<` and `>>` shift an integer by an unsigned count",
             ),
         };
         if !defined {
