@@ -4,7 +4,7 @@
     "assoc_indices::Proved"
   ],
   "file": 33,
-  "node": 35,
+  "node": 54,
   "tys": [],
   "terms": [],
   "kind": {
@@ -24,10 +24,11 @@
 {
   "path": 0,
   "paths": [
-    "assoc_indices::Assurance"
+    "assoc_indices::Assurance",
+    "std::perm::Fungible"
   ],
   "file": 33,
-  "node": 1,
+  "node": 9,
   "tys": [
     "prop"
   ],
@@ -47,7 +48,12 @@
           "indices": [],
           "copy": false,
           "maybe_linear": true,
-          "bounds": []
+          "bounds": [
+            {
+              "trait": 1,
+              "args": []
+            }
+          ]
         },
         {
           "name": "Bound",
@@ -59,7 +65,12 @@
           ],
           "copy": false,
           "maybe_linear": false,
-          "bounds": []
+          "bounds": [
+            {
+              "trait": 1,
+              "args": []
+            }
+          ]
         }
       ]
     }
@@ -73,7 +84,7 @@
     "assoc_indices::Twice::twice"
   ],
   "file": 33,
-  "node": 84,
+  "node": 103,
   "tys": [],
   "terms": [],
   "kind": {
@@ -102,7 +113,7 @@
     "assoc_indices::Proved"
   ],
   "file": 33,
-  "node": 43,
+  "node": 62,
   "tys": [
     {
       "adt": {
@@ -121,7 +132,7 @@
   ],
   "terms": [
     {
-      "node": 79,
+      "node": 98,
       "ty": 2,
       "role": "prop",
       "kind": {
@@ -155,7 +166,7 @@
               "name": "p",
               "ty": 2,
               "mutable": false,
-              "node": 68
+              "node": 87
             }
           ],
           "value": 3
@@ -171,7 +182,7 @@
     "assoc_indices::Twice"
   ],
   "file": 33,
-  "node": 91,
+  "node": 110,
   "tys": [
     "nat",
     "prop"
@@ -216,7 +227,7 @@
           "name": "a",
           "ty": 0,
           "mutable": false,
-          "node": 98
+          "node": 117
         }
       ],
       "body": null
@@ -232,7 +243,7 @@
     "assoc_indices::Twice::ok"
   ],
   "file": 33,
-  "node": 110,
+  "node": 129,
   "tys": [
     {
       "param": "Self"
@@ -278,7 +289,7 @@
   ],
   "terms": [
     {
-      "node": 161,
+      "node": 180,
       "ty": 6,
       "role": "prop",
       "kind": {
@@ -303,7 +314,7 @@
           },
           "args": [
             {
-              "node": 170,
+              "node": 189,
               "ty": 5,
               "role": "term",
               "kind": {
@@ -381,19 +392,19 @@
           "name": "self",
           "ty": 0,
           "mutable": false,
-          "node": 127
+          "node": 146
         },
         {
           "name": "_",
           "ty": 3,
           "mutable": false,
-          "node": 137
+          "node": 156
         },
         {
           "name": "bound",
           "ty": 7,
           "mutable": false,
-          "node": 148
+          "node": 167
         }
       ],
       "body": null
@@ -407,7 +418,7 @@
     "assoc_indices::Assurance"
   ],
   "file": 33,
-  "node": 178,
+  "node": 197,
   "tys": [
     {
       "int": "u32"
@@ -441,7 +452,7 @@
   ],
   "terms": [
     {
-      "node": 223,
+      "node": 242,
       "ty": 4,
       "role": "prop",
       "kind": {
@@ -449,12 +460,12 @@
           "op": "lt",
           "args": [
             {
-              "node": 224,
+              "node": 243,
               "ty": 3,
               "role": "term",
               "kind": {
                 "model": {
-                  "node": 224,
+                  "node": 243,
                   "ty": 0,
                   "role": "runtime",
                   "kind": {
@@ -464,7 +475,7 @@
               }
             },
             {
-              "node": 228,
+              "node": 247,
               "ty": 3,
               "role": "term",
               "kind": {
@@ -524,28 +535,28 @@
           "name": "x",
           "ty": 0,
           "mutable": false,
-          "node": 195
+          "node": 214
         },
         {
           "name": "bound",
           "ty": 5,
           "mutable": false,
-          "node": 210
+          "node": 229
         }
       ],
       "body": {
-        "node": 233,
+        "node": 252,
         "ty": 0,
         "stmts": [],
         "tail": {
-          "node": 236,
+          "node": 255,
           "ty": 0,
           "role": "runtime",
           "kind": {
             "use": {
               "mode": "copy",
               "place": {
-                "node": 236,
+                "node": 255,
                 "ty": 0,
                 "role": "runtime",
                 "kind": {
