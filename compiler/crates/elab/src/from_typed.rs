@@ -1326,6 +1326,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 plain: !e.linear && !e.drops,
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
+                union: false,
             }))
         }
         t::DeclKind::Trait(tr) => {

@@ -1369,6 +1369,10 @@ impl Fx<'_, '_> {
                     out.push(id);
                     return Ok(None);
                 }
+                c::Stmt::SelectVal { o, v, binds, rest, .. } => {
+                    self.select_val(o, v, binds, out)?;
+                    rest
+                }
                 c::Stmt::CasePlace { p, arms, .. } => {
                     let id = self.case_place(p, arms, start, out)?;
                     out.push(id);
@@ -1595,6 +1599,45 @@ impl Fx<'_, '_> {
         self.flush(start, out);
         let id = self.emit(Stmt::Return(o));
         out.push(id);
+        Ok(())
+    }
+
+    /// `select o as V(x..)` by value: a union stores no tag, so each runtime
+    /// component of its `V` payload moves into its local.
+    fn select_val(
+        &mut self,
+        o: &c::Operand,
+        v: &str,
+        binds: &[String],
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
+        let p = match o {
+            c::Operand::Copy { p } | c::Operand::Move { p } => p,
+            _ => return Err(unsupported("a select of a constant")),
+        };
+        let PlaceL::Whole(_, t) = self.place(p)? else {
+            return Err(unsupported("a select of a place that is not whole"));
+        };
+        let variants = self.cx.enum_variants(&t)?;
+        let (_, us) = variants
+            .iter()
+            .find(|e| e.0 == v)
+            .ok_or_else(|| unsupported("a variant its union does not declare"))?;
+        let runtime = us.iter().enumerate().filter(|e| !e.1.is_logical());
+        for (x, (i, u)) in binds.iter().zip(runtime) {
+            self.bind_local(x, u.clone())?;
+            let field = c::Place::Field {
+                p: Box::new(c::Place::Payload {
+                    p: Box::new(p.clone()),
+                    variant: v.to_string(),
+                }),
+                f: i.to_string(),
+            };
+            let r = c::RVal::Use {
+                o: c::Operand::Move { p: field },
+            };
+            self.assign(&c::Place::Loc { x: x.clone() }, &r, out)?;
+        }
         Ok(())
     }
 

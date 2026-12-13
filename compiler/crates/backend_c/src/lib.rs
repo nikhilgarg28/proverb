@@ -73,7 +73,11 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
                     declaration(p, *t, state, out)?;
                 }
             }
-            writeln!(out, "struct pv_e{id} {{\n  uint32_t tag;").unwrap();
+            writeln!(out, "struct pv_e{id} {{").unwrap();
+            // a union stores no tag (`types.union`)
+            if !d.untagged {
+                out.push_str("  uint32_t tag;\n");
+            }
             if d.variants
                 .iter()
                 .any(|v| v.fields.iter().any(|t| !p.zero_sized(*t)))

@@ -679,7 +679,9 @@ impl Lower<'_> {
             Value::Struct(_, os) | Value::Enum(_, _, os) | Value::Array(os) => {
                 let ptr = self.stack(expected);
                 self.zero(&ptr, self.layouts[expected.0].size);
-                if let Value::Enum(_, tag, _) = v {
+                if let Value::Enum(e, tag, _) = v
+                    && !self.p.enums[*e].untagged
+                {
                     self.ins(format!("store i32 {tag}, ptr {ptr}, align 4"));
                 }
                 for (i, o) in os.iter().enumerate() {
