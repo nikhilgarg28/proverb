@@ -62,6 +62,15 @@ request pins the verified revision. Only first demand builds a local
 `UnitPlan` with root signature, locals, imported signatures, types and
 relocations. Instructions remain in the original arena until requested.
 
+A unit can read immutable scalar data or a small record of literals by
+value. Its header includes only the data it reads, in first-use order,
+with local type IDs. The initializer participates in the reader's key.
+Calls still import only a signature. The same walk of instruction
+references drives reachability, erasure linking and the two directions
+of relocation. A single call can refer to a callee and several statics.
+Taking a static's address, passing its place by reference, or reading
+a table containing function addresses still requires AOT.
+
 Each packed record starts with the bytes `PVIR` and version byte `1`.
 Postcard encodes the header, instruction count and instruction sequence.
 Indices are local. Signed and unsigned integer constants have distinct tags.
