@@ -116,3 +116,32 @@ fn an_error_is_located_at_its_statement_in_every_chain() {
     }
     assert!(checked_paths > 3);
 }
+
+#[test]
+fn a_request_can_follow_a_generic_edge_without_collecting_the_program() {
+    let st = &mut c::new_store();
+    let program = corpus_program(
+        st,
+        "generic-runs-a-generic-enum-with-no-payload-gives-the-default.accept.json",
+    );
+    let checked = Checked13::new(st, &program).unwrap();
+    let plan = Erasure::new(
+        &checked,
+        proverb_target::Target::LITTLE_64,
+        Specialization::AlwaysSpecialize,
+    )
+    .unwrap();
+    assert!(plan.root("get_or").is_none());
+    let main = plan.root("main").unwrap().lower().unwrap();
+    let callee = main.callees().find(|r| r.identity().0 == "get_or").unwrap();
+    assert!(!callee.identity().1.is_empty());
+    let single = callee.lower().unwrap();
+    let linked = plan.collect(2).unwrap();
+    let f = linked
+        .functions
+        .iter()
+        .find(|f| f.name == single.function().name)
+        .unwrap();
+    assert_eq!(f.statements.len(), single.function().statements.len());
+    assert_eq!(f.body, single.function().body);
+}
