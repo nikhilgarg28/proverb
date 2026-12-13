@@ -54,6 +54,24 @@ fn sig(x: &str, r: &str, needs: Vec<Value>, gives: Vec<Value>, trusted: Option<&
     })
 }
 
+/// A signature that stands for any one signature written the same way on
+/// both sides.
+fn same_sig() -> Value {
+    sig("x", "r", vec![], vec![], None)
+}
+
+/// `fn<T>(a: T) -> T`, with or without `T: Copy`.
+fn generic_sig(t: &str, copy: bool) -> Value {
+    let bounds = if copy { vec![decl("Copy")] } else { vec![] };
+    json!({
+        "kind": "fn", "trusted": null, "ext": false,
+        "generics": [{"name": t, "bounds": bounds}],
+        "params": [{"name": "a", "mode": "", "ty": bound(t)}],
+        "results": [{"name": "", "mode": "", "ty": bound(t)}],
+        "needs": [], "gives": [], "wheres": [],
+    })
+}
+
 fn item(name: &str, kind: &str, block: &str) -> Value {
     json!({
         "name": name, "kind": kind, "block": block, "visibility": false, "sig": null,
@@ -116,6 +134,23 @@ fn variations() -> Vec<Variation> {
     };
     let refs = |name: &str, target: &str, via_import: bool| json!({"refs": [{"name": name, "target": target, "traitImportedInImpl": via_import}]});
     let added = |a: Value| json!({"added": [a]});
+    // a declared `impl`: its members (name, open), and the members and
+    // associated types the restating block writes; every member has one
+    // signature, so only what is written where is compared
+    let declared = |head: &str,
+                    is_trait: bool,
+                    members: &[(&str, bool)],
+                    restated: Option<&[&str]>,
+                    types: &[&str]| {
+        let member =
+            |name: &str, open: bool| json!({"name": name, "isOpen": open, "sig": same_sig()});
+        json!({"declaredImpls": [{
+            "head": head, "isTrait": is_trait,
+            "members": members.iter().map(|(n, o)| member(n, *o)).collect::<Vec<_>>(),
+            "restated": restated.map(|r| r.iter().map(|n| member(n, false)).collect::<Vec<_>>()),
+            "restatedTypes": types,
+        }]})
+    };
     let trait_impl = |t: &str, trait_origin: &str, head_origin: &str| {
         json!({"traitImpl": {"trait": t, "traitOrigin": trait_origin,
             "headOrigin": head_origin, "declared": false}})
@@ -433,6 +468,11 @@ fn variations() -> Vec<Variation> {
         if x.implementation.contains("crate::other::Widget") {
             x.outside = "pub mod other { pub struct Widget { pub n: u32 } }".into();
         }
+        if x.implementation.contains("crate::t10::Rank10") {
+            x.outside = "pub mod t10 { pub trait Rank10 { logic fn rank10(self) -> Nat; } \
+                         impl Rank10 for u32 { logic fn rank10(self) -> Nat { 1 } } }"
+                .into();
+        }
     }
     v
 }
@@ -441,7 +481,7 @@ fn empty_module() -> Value {
     json!({
         "name": "m", "specs": 1, "impls": 1, "implVisibility": false, "sameFile": false,
         "plainChildInSpec": false, "items": [], "nestedMissing": [], "refs": [],
-        "unfolds": [], "added": [], "definitions": [],
+        "unfolds": [], "added": [], "definitions": [], "declaredImpls": [],
     })
 }
 
@@ -497,6 +537,10 @@ fn case(parts: &[&Variation], with_implementation: bool) -> Case {
         for key in ["added", "unfolds", "refs"] {
             model[key] = json!([]);
         }
+        for d in model["declaredImpls"].as_array_mut().unwrap() {
+            d["restated"] = Value::Null;
+            d["restatedTypes"] = json!([]);
+        }
     }
     source.push_str(&outside);
     let label = parts.iter().map(|p| p.label).collect::<Vec<_>>().join("; ");
@@ -526,6 +570,12 @@ fn cases() -> Vec<Case> {
     // without an implementation only the spec's own rules apply
     out.push(case(&[&all[0]], false));
     out.push(case(&[&all[7]], false));
+    // a declared impl's open member makes the module incomplete too
+    let declared = all
+        .iter()
+        .find(|v| v.label.starts_with("a declared trait impl"))
+        .unwrap();
+    out.push(case(&[declared], false));
     out
 }
 

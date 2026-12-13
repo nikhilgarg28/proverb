@@ -1,0 +1,12 @@
+{
+  "rfc": "0051",
+  "entry": "app",
+  "spec": [
+    "mod.spec.restate"
+  ],
+  "question": "May the implementation write out the body that the spec's `unfold!` opens?",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn small(n: Nat) -> Prop { n < 100 }\n    pub fn next(x: u32) -> (r: u32) needs(@(unfold!(small(x)))) gives(@(r === x + 1));\n}\nimpl mod m {\n    fn next(y: u32) -> (s: u32) needs(@(y < 100)) gives(@(s === y + 1)) { y + 1 }\n}\n"
+  }
+}
