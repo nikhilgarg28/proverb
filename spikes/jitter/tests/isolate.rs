@@ -355,3 +355,36 @@ async fn promotion_without_timing_or_artifact_retention_reuses_the_exact_object(
     assert_eq!(s.client().stats().emits.load(Relaxed), 1);
     s.shutdown().await
 }
+
+#[tokio::test]
+async fn missing_untaken_import_fails_link_even_with_a_cached_caller() -> Result<()> {
+    let service = service()?;
+    let pool = pool(&service, 2)?;
+    // Fixed signatures permit caller reuse across revisions. The presence
+    // of a cached caller or callee does not grant admission in another image.
+    let program = |include_other| {
+        let mut sources = std::collections::BTreeMap::from([
+            (
+                "main".to_string(),
+                jitter::Bytes::from(&b"ifzero other inc"[..]),
+            ),
+            ("inc".to_string(), jitter::Bytes::from(&b"add 1"[..])),
+        ]);
+        if include_other {
+            sources.insert("other".into(), jitter::Bytes::from(&b"add 2"[..]));
+        }
+        jitter::Program::new(sources, [0; 32])
+    };
+    let good = pool.prepare(program(true)?, &[], Limits::default()).await?;
+    assert_eq!(good.run("main", 0).await?.value, 2);
+    good.flush_promotions().await?;
+    let bad = pool
+        .prepare(program(false)?, &[], Limits::default())
+        .await?;
+    let error = bad.run("main", 5).await.unwrap_err();
+    assert!(error.to_string().contains("jitter_call_other"), "{error:#}");
+    assert!(bad.flush_promotions().await?.linked.is_empty());
+    assert!(service.client().stats().native_hits.load(Relaxed) > 0);
+    assert_eq!(good.run("main", 5).await?.value, 6);
+    service.shutdown().await
+}

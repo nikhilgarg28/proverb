@@ -1,6 +1,6 @@
 # Time from a saved edit to test execution
 
-This experiment runs trusted synthetic Rust through Jitter and a minimal incremental AOT driver. It also times real incremental Cargo invocations for two crates. Jitter's production engine is unchanged.
+This experiment runs trusted synthetic Rust through Jitter and a minimal incremental AOT driver. It also times real incremental Cargo invocations for two crates. The optional comparison interleaves a previous Jitter build.
 
 ## Reproduce
 
@@ -19,6 +19,22 @@ python3 examples/edit_latency/render.py "$d" "$d/1k.json" "$d/10k.json" "$d/30k.
 ```
 
 The main run downloads and verifies the published regex-automata 0.4.13 crate, then fetches its locked dependencies outside the timer. Pass `--archive` for a local copy of the crate. Timed Cargo builds are offline. The isolated guest is trusted native code. Use only benchmark-generated input.
+
+## Compare with the previous release build
+
+Build the archived source from Jitter-Edit-Benchmark.zip in its own directory using the same cargo build command. Set OLD to its crate root. Each executable must be paired with its own worker. With WILD and a fresh scratch directory d set as above, run the following from the current crate root.
+
+```sh
+for n in 10 1 30; do
+  trials=12
+  if test "$n" = 10; then trials=24; fi
+  python3 examples/edit_latency/bench.py --wild "$WILD" --baseline "$OLD" --only-matched \
+    --work "$d/run$n" --size "$((n*1000))" --trials "$trials" --tag 700000 --output "$d/$n"k.json
+done
+python3 examples/edit_latency/render.py "$d" "$d/1k.json" "$d/10k.json" "$d/30k.json"
+```
+
+This writes Jitter-Registration.html and Jitter-Registration.json. The previous host uses a separate cache and the same fixture. The comparison rotates six modes. Both Jitter versions rehash the full snapshot on the host. The prior worker receives all names and registers all gates and bodies up front. The current worker requests declarations from the host only on ORC lookup misses.
 
 ## Matched paths
 

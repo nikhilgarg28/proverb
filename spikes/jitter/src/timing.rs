@@ -1,5 +1,5 @@
 //! Opt-in timings. Each request has its own clock, including coalesced waiters.
-use crate::{Function, Priority};
+use crate::Priority;
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex},
@@ -78,10 +78,10 @@ impl Timings {
     pub fn take(&self) -> Vec<Timing> {
         std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
     }
-    pub(crate) fn start(&self, f: &Function, origin: Origin) -> Arc<Probe> {
+    pub(crate) fn start(&self, name: &str, origin: Origin) -> Arc<Probe> {
         let start = Instant::now();
         let row = Timing {
-            function: f.name().into(),
+            function: name.into(),
             origin,
             source: None,
             object_ns: None,
