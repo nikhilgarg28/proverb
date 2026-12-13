@@ -101,10 +101,10 @@ impl u128 {
         gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<u128>)
         gives(@(match r { Some(v) => v === shr(self, n), None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: u128, o: bool)
         gives(@(r === shr(self, n) && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)

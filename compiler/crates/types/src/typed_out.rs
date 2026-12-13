@@ -4909,6 +4909,16 @@ fn returned(n: Node<'_>, out: &mut HashSet<u32>) {
     }
 }
 
+/// A function's results as typed trees declare them: its logical results
+/// (`-> (key: Lifetime, ..)`), the run-time result type, and the named
+/// result or its named parts.
+struct Results {
+    logical: Vec<t::LocalId>,
+    ret: t::TyId,
+    result: Option<t::LocalId>,
+    parts: Vec<t::LocalId>,
+}
+
 /// The body of a `for` loop: as written, with its `else` block, or one the
 /// caller built (`for_loop`).
 pub(crate) enum ForBody<'a> {

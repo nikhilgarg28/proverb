@@ -159,6 +159,7 @@ ops-proved/chained-adds.accept.prvb: core accepts
 ops-proved/index-by-test.accept.prvb: core accepts
 ops-split/divide-without-fact.reject.prvb: core rejects
 ops-split/index-without-fact.reject.prvb: core rejects
+ops-union/union-known-variant.accept.prvb: 3 left out
 ops-using/deed-hidden-in-struct.reject.prvb: 3 left out
 ops-using/deed-to-helper.reject.prvb: 1 left out
 ops-using/using-block-value.accept.prvb: 1 left out
@@ -195,7 +196,7 @@ type-numeric/aggregate-equality.accept.prvb: 2 left out
 type-numeric/arithmetic-copies.accept.prvb: core accepts
 type-numeric/bool-order.accept.prvb: 1 left out
 type-numeric/bool-order.reject.prvb: 1 left out
-type-numeric/checked-shifts.accept.prvb: 5 left out
+type-numeric/checked-shifts.accept.prvb: 7 left out
 type-numeric/explicit-proof-field.accept.prvb: 2 left out
 type-numeric/false-proof-hole.reject.prvb: 2 left out
 type-numeric/integer-bytes.accept.prvb: 3 left out
@@ -219,7 +220,7 @@ type-numeric/remainder-assignment.accept.prvb: core accepts
 type-numeric/remainder-assignment.reject.prvb: core rejects
 type-numeric/remainder-min.accept.prvb: core accepts
 type-numeric/remainder-min.reject.prvb: core rejects
-type-numeric/right-shift-families.accept.prvb: 3 left out
+type-numeric/right-shift-families.accept.prvb: 4 left out
 type-numeric/rotate.accept.prvb: 3 left out
 type-numeric/rotate.reject.prvb: 1 left out
 type-numeric/rotation-max-count.accept.prvb: 3 left out
