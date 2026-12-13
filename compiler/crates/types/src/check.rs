@@ -6063,7 +6063,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(Def::Item(id)) => {
                 let item = self.cx.reader.item(id);
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
-                    (ItemKind::Fn, Some(&fid)) => self.call_fn(n, fid, last, &args, None),
+                    (ItemKind::Fn, Some(&fid)) => {
+                        if let Some(written) = last_args(callee)
+                            && let Some(result) =
+                                self.partial_call(n, id, fid, last, &args, written)
+                        {
+                            return result;
+                        }
+                        self.call_fn(n, fid, last, &args, None)
+                    }
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
                     (ItemKind::Struct, _)
                         if self.cx.sigs.adts.get(&id).is_some_and(|a| a.tuple) =>
@@ -6903,6 +6911,77 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.unchecked_args(args.get(payload.len()..).unwrap_or_default());
     }
 
+    /// The explicit two-type forms of std::partial::{finish, open}.
+    /// Select a checked implementation before checking arguments. The
+    /// ordinary call machinery still applies its signature and contract.
+    fn partial_call(
+        &mut self,
+        n: Node<'r>,
+        id: ItemId,
+        leaf: FnId,
+        at: Node<'r>,
+        args: &[Node<'r>],
+        written: Node<'r>,
+    ) -> Option<Ty> {
+        let reader = self.cx.reader;
+        let opening = reader.std().is_lang(id, "partial.open");
+        if !opening && !reader.std().is_lang(id, "partial.finish") {
+            return None;
+        }
+        let mut types = written.children().filter(|t| !t.is_token());
+        let (a, b) = (types.next()?, types.next()?);
+        if types.next().is_some() || !is_type_node(a.kind()) || !is_type_node(b.kind()) {
+            return None;
+        }
+        let partial = self.lower(a);
+        let whole = self.lower(b);
+        let partial = self.projections_resolved(partial);
+        let whole = self.projections_resolved(whole);
+        let sigs = self.cx.sigs;
+        if partial == whole {
+            let identity = reader.std().lang_item("partial.identity")?;
+            let &fid = sigs.fn_of_item.get(&identity)?;
+            return Some(self.call_instantiated(n, fid, at, args, None, vec![whole]));
+        }
+        if let Kind::Adt(slot, payload) = self.kind(partial)
+            && reader.std().is_lang(slot, "slot")
+            && self.tys.list(payload) == [whole]
+        {
+            return Some(self.call_instantiated(n, leaf, at, args, None, vec![whole]));
+        }
+        // Only the actual associated type of a designated product may
+        // select its conversion. A structural lookalike or a user method
+        // of the same name cannot authorize the pair.
+        if let (Kind::Adt(x, xs), Kind::Adt(y, ys)) = (self.kind(partial), self.kind(whole))
+            && self.tys.list(xs).is_empty() && self.tys.list(ys).is_empty()
+            && crate::items::partible_product(&reader, y)
+            && sigs.impls_of.get(&y).into_iter().flatten().any(|i| {
+                let imp = &sigs.impls[i.0 as usize];
+                matches!(imp.interface, Some((Def::Item(tr), _)) if reader.std().is_lang(tr, "partible"))
+                && imp.associated.iter().any(|a| a.name == "Partial" && a.value == Some(partial))
+            })
+        {
+            let (owner, ty, method) = if opening { (y, whole, "open") } else { (x, partial, "finish") };
+            match self.find_method(owner, method, at, true, Some(ty)) {
+                Method::Fn(fid, None) if sigs.fns[fid.0 as usize].file == sigs.adts[&y].file => {
+                    self.spec_closed_member(at, fid, None);
+                    return Some(self.call_instantiated(n, fid, at, args, None, vec![]));
+                }
+                Method::Missing => return Some(self.error_ty()),
+                _ => {}
+            }
+        }
+        let (from, to) = if opening { (b, a) } else { (a, b) };
+        self.report(Diagnostic::new(
+            codes::GENERIC_REQUIREMENT,
+            format!("no conversion to `{}` from `{}`", to.text(self.text), from.text(self.text)),
+            written.span(),
+            "these types have no checked conversion",
+        ).help("use the same type, one Slot layer, or the declared Partial type of a derived product"));
+        self.unchecked_args(args);
+        Some(self.error_ty())
+    }
+
     /// A call of a function of the program, with `receiver` the type of
     /// the value a method is called on.
     fn call_fn(
@@ -7027,6 +7106,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.unify(*v, *t);
             }
         }
+        self.call_instantiated(n, fid, at, args, receiver, targs)
+    }
+
+    fn call_instantiated(
+        &mut self,
+        n: Node<'r>,
+        fid: FnId,
+        at: Node<'r>,
+        args: &[Node<'r>],
+        receiver: Option<(Ty, Node<'r>)>,
+        targs: Vec<Ty>,
+    ) -> Ty {
+        let f = &self.cx.sigs.fns[fid.0 as usize];
         // A dot selects a method on an owner, but the value passed as self
         // must also satisfy any explicit receiver type in its signature.
         if let Some((rty, rnode)) = receiver

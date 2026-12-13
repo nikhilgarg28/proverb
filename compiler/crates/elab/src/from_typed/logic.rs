@@ -3327,6 +3327,24 @@ impl Types<'_> {
                 t: Box::new(self.snapshot(base, s)?),
                 f: field.clone(),
             }),
+            K::Index {
+                base,
+                index,
+                via: None,
+            } if let t::Ty::Array {
+                elem,
+                len: t::LenKey::Lit(n),
+            } = self.d.ty(base.ty)
+                && let K::Lit(t::Lit::Int(raw)) = &index.kind
+                && let Ok(i) = raw.parse::<u128>() =>
+            {
+                let element = self.snapshot_type(e.node, *elem)?;
+                let array = self.snapshot(base, s)?;
+                match super::arrays::literal_element(element, array, i, u128::from(*n)) {
+                    Some(t) => Ok(t),
+                    None => unsupported(e.node, "an out-of-bounds index in a snapshot"),
+                }
+            }
             // a borrowed place's content is its referent's
             K::Deref { base, via: None } => self.snapshot(base, s),
             _ => unsupported(e.node, "the model of this expression"),

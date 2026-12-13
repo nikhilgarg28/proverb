@@ -4851,7 +4851,10 @@ pub fn lose(x: Ticket) {{
     );
     let out = w.run(&["check", "linear_slot.prvb", "--chapter13"]);
     assert!(
-        !out.status.success() && text(&out).contains("P0312"),
+        !out.status.success()
+            && text(&out).contains("P0311")
+            && text(&out).contains("a linear payload may be discarded here")
+            && text(&out).contains("let mut s: Slot<Ticket>"),
         "{}",
         text(&out)
     );
@@ -4962,4 +4965,205 @@ fn main() -> u32 {
             "{why}"
         );
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_convert_only_the_declared_pair() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Partible, Partial, Slot, finish, open};
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+fn main() -> u32 {
+    let mut p: Partial<Point> = Point::uninit();
+    p.x.write(2);
+    p.y.write(6);
+    let q = finish<Partial<Point>, Point>(p);
+    let r = open<Partial<Point>, Point>(q);
+    let x = open<Slot<u32>, u32>(r.y.get());
+    let y = finish<Slot<u32>, u32>(x);
+    finish<u32, u32>(open<u32, u32>(y))
+}
+"#;
+    w.write("pair.prvb", program);
+    for backend in ["c", "cranelift", "llvm"] {
+        success(w.run(&[
+            "build",
+            "pair.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "release",
+            "-o",
+            "pair",
+        ]));
+        let status = Command::new(w.0.join("pair")).status().unwrap();
+        assert_eq!(status.code(), Some(6), "{backend}");
+    }
+    for (bad, code, detail) in [
+        (
+            program.replace("p.y.write(6);", ""),
+            "P0312",
+            "finish<Partial<Point>, Point>(p)",
+        ),
+        (
+            program.replace("finish<Slot<u32>, u32>", "finish<Slot<Slot<u32>>, u32>"),
+            "P0225",
+            "no conversion to `u32`",
+        ),
+        (
+            program.replace(
+                "finish<Partial<Point>, Point>",
+                "finish<Point, Partial<Point>>",
+            ),
+            "P0225",
+            "no conversion to `Partial<Point>`",
+        ),
+    ] {
+        w.write("pair.prvb", bad);
+        let out = w.run(&["check", "pair.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && why.contains(detail),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_reject_a_lookalike_even_with_a_finish_method() {
+    let w = Workspace::new();
+    w.write(
+        "forged.prvb",
+        r#"
+use std::partial::{Partible, finish};
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+struct Other { x: u32, y: u32 }
+impl Other {
+    fn finish(self) -> Point { Point { x: self.x, y: self.y } }
+}
+fn f(v: Other) -> Point { finish<Other, Point>(v) }
+"#,
+    );
+    let out = w.run(&["check", "forged.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.contains("P0225")
+            && why.contains("no conversion to `Point` from `Other`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_free_conversions_preserve_private_constructors() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sealed\"\n");
+    w.write(
+        "src/owner.prvb",
+        r#"
+use std::partial::Partible;
+#[derive(Partible)]
+pub struct Seal { key: u32 }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod owner;
+use std::partial::{Partial, finish, open};
+fn unseal(x: owner::Seal) -> Partial<owner::Seal> {
+    open<Partial<owner::Seal>, owner::Seal>(x)
+}
+fn forge(x: Partial<owner::Seal>) -> owner::Seal {
+    finish<Partial<owner::Seal>, owner::Seal>(x)
+}
+"#,
+    );
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.matches("P0204").count() == 2
+            && why.contains("method `finish`")
+            && why.contains("method `open`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_array_field_preserves_disjoint_writes() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+fn main() -> u32 {
+    let mut p: Partial<Packet> = Packet::uninit();
+    p.data[1].write(4);
+    p.data[0].write(3);
+    let q = p.finish();
+    let r = q.open();
+    r.data[1].get()
+}
+"#;
+    w.write("packet.prvb", program);
+    success(w.run(&["check", "packet.prvb", "--chapter13"]));
+    for (bad, site) in [
+        (program.replace("p.data[0].write(3);", ""), "p.finish()"),
+        (
+            program.replace("p.data[0].write(3);", "p.data[1].write(3);"),
+            "p.data[1].write(3)",
+        ),
+        (
+            program.replace("p.data[0].write(3);", "let _x = p.data[0].get();"),
+            "p.data[0].get()",
+        ),
+    ] {
+        w.write("packet.prvb", bad);
+        let out = w.run(&["check", "packet.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_array_fields_can_be_empty_or_contain_copyable_products() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Partible, Partial};
+#[derive(Copy, Partible)]
+pub struct Point { pub x: u32 }
+#[derive(Partible)]
+pub struct Path { pub points: [Point; 1] }
+fn main() -> u32 {
+    let mut p: Partial<Path> = Path::uninit();
+    p.points[0].x.write(7);
+    let q = p.finish();
+    let r = q.open();
+    r.points[0].x.get()
+}
+"#;
+    w.write("nested.prvb", program);
+    success(w.run(&["check", "nested.prvb", "--chapter13"]));
+    w.write(
+        "empty.prvb",
+        r#"
+use std::partial::Partible;
+#[derive(Partible)]
+pub struct Empty { pub data: [u32; 0] }
+fn f() -> Empty {
+    let x = Empty::uninit().finish();
+    x.open().finish()
+}
+"#,
+    );
+    success(w.run(&["check", "empty.prvb", "--chapter13"]));
 }

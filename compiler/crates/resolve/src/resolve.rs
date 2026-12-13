@@ -3475,8 +3475,27 @@ impl<'w> R<'w> {
                     } else {
                         None
                     };
-                    self.member_visibility =
-                        inherited.or_else(|| iface.map(|id| self.w.item(id).vis));
+                    self.member_visibility = inherited.or_else(|| {
+                        iface.map(|id| {
+                            let vis = self.w.item(id).vis;
+                            // A derived companion has exactly the visibility
+                            // of its product. The projection can only be
+                            // named where that product can be named.
+                            if self.w.is_lang(id, "partible")
+                                && let [_, (_, Def::Item(whole))] = types.as_slice()
+                            {
+                                let product = self.w.item(*whole);
+                                let file = self.w.file(product.file);
+                                if crate::derives_partible(
+                                    file.parsed.tree.node(product.node),
+                                    &file.text,
+                                ) {
+                                    return vis.min(product.vis);
+                                }
+                            }
+                            vis
+                        })
+                    });
                     let declared: Vec<_> = iface
                         .into_iter()
                         .flat_map(|id| {

@@ -176,6 +176,26 @@ fn snd(e: &c::TmTree, n: &c::TmTree, x: &c::TmTree) -> c::TmTree {
     )
 }
 
+/// A literal subscript into a fixed array, with the same length transport
+/// as Kernel::elem. The kernel checks both the bound and the projection.
+pub(super) fn literal_element(e: c::TmTree, x: c::TmTree, i: u128, n: u128) -> Option<c::TmTree> {
+    if i >= n {
+        return None;
+    }
+    let h = t_::apps(
+        t_::c("Nat.le_add", &[]),
+        [t_::nat(i + 1), t_::nat(n - i - 1)],
+    );
+    let (i, n) = (t_::nat(i), t_::nat(n));
+    let xs = t_::array_list(e.clone(), n.clone(), x.clone());
+    let len = snd(&e, &n, &x);
+    let bound = t_::apps(
+        t_::c("List.index_lt", &[]),
+        [e.clone(), xs.clone(), i.clone(), n, h, len],
+    );
+    Some(t_::apps(t_::c("List.get", &[]), [e, xs, i, bound]))
+}
+
 /// `fun xs => _ : len M (map f xs) = len E xs`, by the list's recursor:
 /// both are `0` at `nil`, and at `cons x r` each is one more than at `r`,
 /// so the hypothesis at `r` carries over. `e`, `m` and `f` are closed.
@@ -282,4 +302,105 @@ fn has_loose(t: &c::TmTree) -> bool {
         c::TmTree::Bound { i: j + d }
     });
     loose.get()
+}
+
+/// Expose only constructor projections. In particular, do not unfold
+/// List.modify on an abstract list. The equalities used below must still
+/// convert in the kernel.
+fn projected(t: &c::TmTree) -> &c::TmTree {
+    use c::TmTree as T;
+    if let T::Field { t: record, f } = t {
+        let mut r = projected(record);
+        while let T::SetField {
+            t: base,
+            f: field,
+            v,
+        } = r
+        {
+            if field == f {
+                return projected(v);
+            }
+            r = projected(base);
+        }
+        if let T::Record {
+            s: c::ShapeTree::Record { fields, .. },
+            values,
+        } = r
+            && let Some(i) = fields.iter().position(|(name, _)| name == f)
+            && let Some(v) = values.get(i)
+        {
+            return projected(v);
+        }
+    }
+    if let T::App { .. } = t {
+        let (head, args) = spine(t);
+        if is_const(head, "PSigma.fst")
+            && let [_, _, pair] = args[..]
+        {
+            let (ctor, values) = spine(projected(pair));
+            if is_const(ctor, "PSigma.mk")
+                && let [_, _, fst, _] = values[..]
+            {
+                return projected(fst);
+            }
+        }
+    }
+    t
+}
+
+/// A tag test on a literal subscript of a previously modified array.
+/// A write replaces just its own element. The prelude proof rewrites
+/// the read, even when the initial list came from a call and is opaque.
+pub(super) fn after_write(
+    goal: &c::TmTree,
+    prove: &mut dyn FnMut(c::TmTree) -> Option<c::TmTree>,
+) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    let (_, args) = spine(goal);
+    let [_, T::Cases { t, .. }, _] = args[..] else {
+        return None;
+    };
+    let mut target = &**t;
+    while let T::Field { t: base, .. } = target {
+        target = base;
+    }
+    let (get, args) = spine(target);
+    let [e, list, j, h] = args[..] else {
+        return None;
+    };
+    if !is_const(get, "List.get") {
+        return None;
+    }
+    let (modify, args) = spine(projected(list));
+    let [_, xs, i, f] = args[..] else { return None };
+    if !is_const(modify, "List.modify") || has_loose(target) {
+        return None;
+    }
+    let (T::Nat { n: write }, T::Nat { n: read }) = (projected(i), projected(j)) else {
+        return None;
+    };
+    let args = [
+        e.clone(),
+        xs.clone(),
+        i.clone(),
+        f.clone(),
+        j.clone(),
+        h.clone(),
+    ];
+    let bound = t_::apps(t_::c("List.before_modify", &[]), args.clone());
+    let old = t_::apps(
+        t_::c("List.get", &[]),
+        [e.clone(), xs.clone(), j.clone(), bound.clone()],
+    );
+    let value = if write == read {
+        let T::Lam { body, .. } = f else { return None };
+        super::holes::instantiate(body, &old)
+    } else {
+        old
+    };
+    let equation = t_::app(t_::apps(t_::c("List.get_modify", &[]), args), bound);
+    let body = abstract_term(&shift(goal, 2), target, 1)?;
+    let open = abstract_term(&shift(goal, 1), target, 0)?;
+    let p = prove(super::holes::instantiate(&open, &value))?;
+    Some(transport(e, target, &value, &equation, body, p))
 }

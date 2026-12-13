@@ -3195,6 +3195,17 @@ impl Types<'_> {
             // `abort` is Core's statement, not a primitive operation
             None => None,
             Some(item) if item == ABORT || item == UNREACHABLE => None,
+            // These language items identify ordinary definitions for call
+            // selection. Their bodies and contracts are checked as usual.
+            Some(item)
+                if f.body.is_some()
+                    && matches!(
+                        item.as_str(),
+                        "partial.open" | "partial.finish" | "partial.identity"
+                    ) =>
+            {
+                None
+            }
             Some(item) => match intrinsic_of_lang_item(item) {
                 Some((i, ty))
                     if f.body.is_none()
@@ -3548,6 +3559,8 @@ fn mode(m: t::Mode) -> c::Mode {
 /// body then rest, a loop's body then exit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Origin {
+    /// A proof inserted only to discharge an empty conditional payload.
+    pub implicit_drop: bool,
     pub node: t::NodeId,
     pub children: Vec<Vec<Origin>>,
 }
@@ -3563,16 +3576,20 @@ impl Origins {
     /// `n`th statement of the chain, `[n, i, ..]` the rest of the path in
     /// the `i`th chain statement `n` holds.
     pub fn node_at(&self, path: &[u32]) -> Option<t::NodeId> {
+        self.origin_at(path).map(|o| o.node)
+    }
+
+    pub fn origin_at(&self, path: &[u32]) -> Option<&Origin> {
         let mut chain = &self.chain;
         let mut path = path;
         loop {
             let (n, rest) = path.split_first()?;
             let o = chain.get(*n as usize)?;
             let Some((i, more)) = rest.split_first() else {
-                return Some(o.node);
+                return Some(o);
             };
             if more.is_empty() {
-                return Some(o.node);
+                return Some(o);
             }
             chain = o.children.get(*i as usize)?;
             path = more;
@@ -3622,6 +3639,7 @@ enum Frame {
     /// Move a union whose variant is fixed into its payload's locals
     /// (`core.check.select`, by value).
     SelectVal {
+        implicit_drop: bool,
         o: c::Operand,
         v: String,
         proof: c::Tm,
@@ -3747,6 +3765,13 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
         .rev()
         .fold(tail, |(rest, chain), (node, f)| {
             let rest = Box::new(rest);
+            let implicit_drop = matches!(
+                &f,
+                Frame::SelectVal {
+                    implicit_drop: true,
+                    ..
+                }
+            );
             let (stmt, children, chain) = match f {
                 Frame::Var { x, ty } => (c::Stmt::Var { x, ty, rest }, vec![], chain),
                 Frame::Assign { p, r } => (c::Stmt::Assign { p, r, rest }, vec![], chain),
@@ -3757,6 +3782,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     (c::Stmt::Select { p, v, proof, rest }, vec![], chain)
                 }
                 Frame::SelectVal {
+                    implicit_drop: _,
                     o,
                     v,
                     proof,
@@ -3857,7 +3883,11 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     vec![],
                 ),
             };
-            let mut out = vec![Origin { node, children }];
+            let mut out = vec![Origin {
+                node,
+                implicit_drop,
+                children,
+            }];
             out.extend(chain);
             (stmt, out)
         })
@@ -4682,6 +4712,7 @@ impl<'a> Body<'a> {
         self.seg.tail = Some((
             s,
             vec![Origin {
+                implicit_drop: false,
                 node: self.at,
                 children,
             }],
@@ -5415,13 +5446,26 @@ impl<'a> Body<'a> {
                 self.next_id += 1;
                 let proof = self.id(&c::TmTree::Hole { id });
                 let h = self.fresh("h");
-                self.push(Frame::SelectVal {
-                    o: c::Operand::Move { p },
-                    v: v.clone(),
-                    proof,
-                    h,
-                    binds: vec![],
-                });
+                let node = match &p {
+                    c::Place::Loc { x } => self
+                        .names
+                        .iter()
+                        .position(|name| name == x)
+                        .and_then(|i| self.locals.get(i))
+                        .map_or(self.at, |l| l.node),
+                    _ => self.at,
+                };
+                self.seg.frames.push((
+                    node,
+                    Frame::SelectVal {
+                        implicit_drop: true,
+                        o: c::Operand::Move { p },
+                        v: v.clone(),
+                        proof,
+                        h,
+                        binds: vec![],
+                    },
+                ));
                 return Ok(());
             }
         }
@@ -5468,6 +5512,7 @@ impl<'a> Body<'a> {
         let rest = (
             case,
             vec![Origin {
+                implicit_drop: false,
                 node: self.at,
                 children,
             }],
@@ -6435,6 +6480,7 @@ impl<'a> Body<'a> {
         let rest = (
             case,
             vec![Origin {
+                implicit_drop: false,
                 node: self.at,
                 children,
             }],
@@ -8167,6 +8213,7 @@ impl<'a> Body<'a> {
                         rest: Box::new(rest.0),
                     },
                     vec![Origin {
+                        implicit_drop: false,
                         node,
                         children: vec![body.1, rest.1],
                     }],
@@ -8299,6 +8346,7 @@ impl<'a> Body<'a> {
                         rest: Box::new(chain.0),
                     },
                     vec![Origin {
+                        implicit_drop: false,
                         node: fx.at,
                         children: vec![body.1, chain.1],
                     }],
@@ -9090,6 +9138,7 @@ impl<'a> Body<'a> {
             let binds: Vec<String> = (0..n).map(|_| self.fresh("p")).collect();
             let h = self.fresh("h");
             self.push(Frame::SelectVal {
+                implicit_drop: false,
                 o: c::Operand::Move {
                     p: col.place.clone(),
                 },

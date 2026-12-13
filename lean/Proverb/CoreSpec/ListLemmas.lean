@@ -114,10 +114,39 @@ theorem index_lt (T : Type) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i) n
     Nat.le (Nat.succ i) (length l) :=
   Eq.rec (motive := fun m _ => Nat.le (Nat.succ i) m) h e.symm
 
+/-- Read a position through a write. Both indices are naturals. The
+recursors compute to the update exactly at the written position. -/
+noncomputable def atIndex (T : Type) (i j : Nat) (f : T → T) (x : T) : T :=
+  Nat.rec (motive := fun _ => Nat → T)
+    (fun j => Nat.rec (motive := fun _ => T) (f x) (fun _ _ => x) j)
+    (fun _ ih j => Nat.rec (motive := fun _ => T) x (fun k _ => ih k) j)
+    i j
+
+theorem before_modify (T : Type) (l : PList T) (i : Nat) (f : T → T) (j : Nat)
+    (h : j < length (modify l i f)) : j < length l :=
+  Eq.rec (motive := fun n _ => Nat.le (Nat.succ j) n) h (length_modify l i f)
+
+theorem get_modify (T : Type) (l : PList T) (i : Nat) (f : T → T) (j : Nat)
+    (h : j < length (modify l i f)) (old : j < length l) :
+    get (modify l i f) j h = atIndex T i j f (get l j old) := by
+  induction l generalizing i j with
+  | Nil => exact False.elim (not_succ_le_zero' j old)
+  | Cons x r ih =>
+    cases i with
+    | zero => cases j <;> exact Eq.refl _
+    | succ k =>
+      cases j with
+      | zero => exact Eq.refl _
+      | succ m =>
+        exact ih k m
+          (le_of_succ_le_succ' (Nat.succ m) (length (modify r k f)) h)
+          (le_of_succ_le_succ' (Nat.succ m) (length r) old)
+
 #export_definitions exported [
   "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
   "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate;
-  "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le; "List.index_lt", index_lt]
+  "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le; "List.index_lt", index_lt;
+  "List.atIndex", atIndex; "List.before_modify", before_modify; "List.get_modify", get_modify]
 
 /-- The exported operations and lemmas, each after the library constants
 it uses. -/

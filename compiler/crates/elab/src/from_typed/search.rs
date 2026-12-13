@@ -853,6 +853,13 @@ pub(super) fn solve(
         }
         _ => a,
     };
+    // A slot may live inside an array obtained from a call. Reading
+    // through a literal update reduces the number of writes in the goal.
+    if let Some(g) = &goal
+        && let Some(p) = super::arrays::after_write(g, &mut |next| solve_t(k, st, l, &next))
+    {
+        return Some(p);
+    }
     // `rewrite t => u;` in force (`logic.rewrite.compare`): the goal and
     // the facts are compared with each `t` replaced by its `u`
     let eqs = rewrites(st, l);

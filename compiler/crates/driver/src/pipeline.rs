@@ -118,7 +118,19 @@ impl Loaded {
         let file = &self.files[f.file as usize];
         // The statement's own node where the origins map it, else the
         // function's declaration.
-        let node = f.origins.node_at(&error.path).unwrap_or(f.decl);
+        let origin = f.origins.origin_at(&error.path);
+        let node = origin.map_or(f.decl, |o| o.node);
+        // A selection inserted for cleanup is a consumption obligation.
+        // An explicit read or match keeps its original proof diagnostic.
+        let failure = if failure.code == 312 && origin.is_some_and(|o| o.implicit_drop) {
+            Failure::new(
+                311,
+                "a linear payload may be discarded here",
+                "Consume the payload before leaving this scope, or prove the value is empty.",
+            )
+        } else {
+            failure
+        };
         let span = file.tree.node(node.0).span();
         let d =
             Diagnostic::new(Code(failure.code), failure.message, span, "here").help(failure.help);

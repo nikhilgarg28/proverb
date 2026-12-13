@@ -355,6 +355,37 @@ impl<'a> Emit<'a> {
             _ => return unsupported(base, "an index of something other than a list"),
         };
         let index = self.term(idx)?;
+        // A fixed, in-bounds subscript of a runtime array can project
+        // the snapshot before taking its model. This retains the union
+        // tag used by place selection, including under a field path.
+        // Logic binders, slices and unknown bounds still use List::get.
+        if self.returning.is_some()
+            && let t::ExprKind::Model(array) = &list.kind
+            && let t::Ty::Array {
+                elem: element,
+                len: t::LenKey::Lit(n_elems),
+            } = self.tys[array.ty.0 as usize]
+            && let t::ExprKind::Lit(t::Lit::Int(raw)) = &index.kind
+            && let Ok(i) = raw.parse::<u128>()
+            && i < u128::from(n_elems)
+        {
+            let node = t::NodeId(n.index());
+            return Ok(t::Expr {
+                node,
+                ty: elem,
+                role: t::Role::Term,
+                kind: t::ExprKind::Model(Box::new(t::Expr {
+                    node,
+                    ty: element,
+                    role: t::Role::Runtime,
+                    kind: t::ExprKind::Index {
+                        base: array.clone(),
+                        index: Box::new(index),
+                        via: None,
+                    },
+                })),
+            });
+        }
         let item = self.path(fn_path(self.resolved, self.sigs, function));
         Ok(t::Expr {
             node: t::NodeId(n.index()),

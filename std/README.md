@@ -175,11 +175,22 @@ fn main() -> u32 {
 ```
 
 Use `point.open()` for the reverse direction. The current derive handles
-non-generic public structs with named fields, tuples and other derived
-products in the same module file. Use `Partial<[u32; 8]>` for an array of
-independent slots. An ordinary array still requires a valid initializer.
-Array-valued fields, general conversion of arrays and generic structural
-bounds remain outside the derive's coverage.
+non-generic structs with named fields, tuples, small fixed arrays of
+copyable elements and other derived products in the same module file.
+The generated conversions have the product's visibility only if every
+field is public. A private field keeps those methods private.
+
+Use `std::partial::finish<A, B>(a)` or `std::partial::open<A, B>(b)` with
+the partial type first in both directions. For example,
+`finish<Partial<Point>, Point>(p)` calls the checked method above. These
+forms support identical types, a single `Slot<B>` layer and a designated
+product. The one-layer functions also allow the payload type alone.
+A user method called `finish` on an unrelated product does not select a
+conversion. The compiler checks the proofs at each call.
+
+Use `Partial<[u32; 8]>` for an array of independent slots. An ordinary
+array still requires a valid initializer. Standalone array and tuple
+conversions and generic structural bounds remain outside this subset.
 
 Indexing a partial array borrows just the selected component. Using the
 same `Point` declaration, the following program returns 9. Replacing the
@@ -193,3 +204,29 @@ fn main() -> u32 {
     p[1].x.get()
 }
 ```
+
+For a fixed array field, the derived empty constructor gives a fact for
+each index. When a call updates one element, the proof of
+`List.get_modify` recovers the other elements' tags. Both the bounds proof
+and the read after the write are checked. A field may be filled in any
+order.
+
+```proverb
+use std::partial::{Partible, Partial, finish};
+
+#[derive(Partible)]
+pub struct Packet { pub data: [u32; 2] }
+
+fn packet(first: u32, second: u32) -> Packet {
+    let mut p: Partial<Packet> = Packet::uninit();
+    p.data[1].write(second);
+    p.data[0].write(first);
+    finish<Partial<Packet>, Packet>(p)
+}
+```
+
+This expansion emits a contract per leaf. The 1,024-node expansion budget
+and depth limit of 32 protect the generator. Proof costs can become high
+well before those limits. Use a standalone array of slots for larger
+sparse construction. The current array-field methods index elements by
+value and require copies when moving out through an index is unavailable.

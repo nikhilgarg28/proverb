@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 struct Product<'a> {
+    copy: bool,
     visibility: &'a str,
     fields: Vec<Field<'a>>,
 }
@@ -34,12 +35,13 @@ pub fn derives_partible(n: Node<'_>, text: &str) -> bool {
 type Products<'a> = BTreeMap<&'a str, Product<'a>>;
 
 // Structural syntax is read from the parser, never from split strings. A
-// named component has its own methods. A tuple has no
+// named component has its own methods. A tuple or fixed array has no
 // declaration to attach those methods to, so generate component expressions
 // in place. The checked implementation validates the resulting types again.
 enum Shape<'a> {
     Named(&'a str),
     Tuple(Vec<Shape<'a>>),
+    Array(Box<Shape<'a>>, usize),
 }
 
 #[derive(Clone, Copy)]
@@ -60,11 +62,23 @@ impl<'a> Shape<'a> {
                     .map(|t| Self::read(t, text))
                     .collect::<Option<_>>()?,
             )),
+            K::ArrayType => {
+                let element = n.children().find(|c| !c.is_token())?;
+                let len = n
+                    .child(K::Lit)?
+                    .child(K::Int)?
+                    .text(text)
+                    .replace('_', "")
+                    .parse()
+                    .ok()?;
+                Some(Self::Array(Box::new(Self::read(element, text)?), len))
+            }
             _ => None,
         }
     }
 
-    // Bound work as well as output, including chains of empty tuples.
+    // Bound work as well as output. Even a long chain of empty products
+    // and zero-length arrays must have a finite expansion budget.
     fn leaves(
         &self,
         products: &Products<'_>,
@@ -101,6 +115,11 @@ impl<'a> Shape<'a> {
                     visit(t, format!(".{i}"))?;
                 }
             }
+            Self::Array(t, n) => {
+                for i in 0..*n {
+                    visit(t, format!("[{i}]"))?;
+                }
+            }
         }
         Some(())
     }
@@ -124,6 +143,15 @@ impl<'a> Shape<'a> {
                     .collect::<Vec<_>>();
                 let comma = if ts.len() == 1 { "," } else { "" };
                 format!("({}{comma})", parts.join(", "))
+            }
+            Self::Array(t, n) if matches!(form, Form::Type) => {
+                format!("[{}; {n}]", t.render(products, form, place))
+            }
+            Self::Array(t, n) => {
+                let parts = (0..*n)
+                    .map(|i| t.render(products, form, &format!("{place}[{i}]")))
+                    .collect::<Vec<_>>();
+                format!("[{}]", parts.join(", "))
             }
         }
     }
@@ -160,6 +188,7 @@ fn generate(products: &Products<'_>, name: &str, p: &Product<'_>, code: &mut Str
     let mut paths = Vec::new();
     Shape::Named(name).leaves(products, "", 0, &mut 1024, &mut paths)?;
     let vis = p.visibility;
+    let copy = if p.copy { "#[derive(Copy)]" } else { "" };
     let convert = if p.fields.iter().all(|f| f.visibility == "pub") {
         vis
     } else {
@@ -187,6 +216,7 @@ fn generate(products: &Products<'_>, name: &str, p: &Product<'_>, code: &mut Str
     writeln!(
         code,
         "
+{copy}
 {vis} struct Partial{name} {{ {} }}
 impl std::partial::Partible for {name} {{
     type Partial = Partial{name};
@@ -231,7 +261,7 @@ pub(super) fn companions(parsed: &Parsed, text: &str) -> Result<String, String> 
         .filter(|i| derives_partible(*i, text))
     {
         let unsupported = || {
-            "Partible currently requires a non-generic struct with named fields of named types or tuples".to_string()
+            "Partible currently requires a non-generic struct with named fields of named types, tuples or fixed arrays".to_string()
         };
         if item.kind() != K::StructItem
             || item.children().any(|n| {
@@ -256,7 +286,7 @@ pub(super) fn companions(parsed: &Parsed, text: &str) -> Result<String, String> 
             .map(|n| {
                 let ty = n
                     .children()
-                    .find(|t| matches!(t.kind(), K::PathType | K::TupleType))
+                    .find(|t| matches!(t.kind(), K::PathType | K::ArrayType | K::TupleType))
                     .ok_or_else(unsupported)?;
                 Ok(Field {
                     name: n.child(K::Ident).ok_or_else(unsupported)?.text(text),
@@ -271,6 +301,11 @@ pub(super) fn companions(parsed: &Parsed, text: &str) -> Result<String, String> 
         products.insert(
             name,
             Product {
+                copy: item
+                    .children()
+                    .filter(|b| b.kind() == K::Bounds)
+                    .flat_map(|b| b.children())
+                    .any(|a| a.kind() == K::Bound && a.text(text) == "Copy"),
                 visibility: visibility(item, text),
                 fields,
             },

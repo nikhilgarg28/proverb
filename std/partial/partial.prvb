@@ -47,3 +47,22 @@ impl<T: ?Discard> Slot<T> {
               @(final!(self) === Slot::Full(final!(v))))
     { match &mut self { Slot::Full(x) => x, Slot::Empty => unreachable(_) } }
 }
+
+// The one-layer case of partial.finish. With both types written, an
+// identical pair selects the identity below and a designated product
+// selects its own checked method. All three cases are ordinary calls.
+#[attr(Lang { item: "partial.finish" })]
+pub fn finish<T: ?Discard>(slot: Slot<T>) -> (value: T)
+    needs(@(matches!(slot, Slot::Full(_))))
+    gives(@(slot === Slot::Full(value)))
+{ slot.finish() }
+
+#[attr(Lang { item: "partial.open" })]
+pub fn open<T: ?Discard>(value: T) -> (slot: Slot<T>)
+    gives(@(matches!(slot, Slot::Full(_))), @(slot === Slot::Full(value)))
+{ Slot::Full(value) }
+
+#[attr(Lang { item: "partial.identity" })]
+fn identity<T: ?Discard>(value: T) -> (result: T)
+    gives(@(result === value))
+{ value }
