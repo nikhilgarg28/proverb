@@ -3,7 +3,8 @@
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
 use jitter::{
-    Bytes, Codegen, Compiler, Config, Function, Priority, Program, Service,
+    Bytes, Codegen, Compiler, Config, Function, Key, Priority, Program, Revision, Service,
+    Snapshot,
     isolate::{ImageCache, Limits, Pool},
     store::Disk,
 };
@@ -51,6 +52,33 @@ impl Codegen for Rustc {
     }
 }
 
+// The compiler knows this fixture has one independently editable source.
+// General adapters can use their own immutable query database instead.
+struct Edit {
+    base: Program,
+    leaf: Function,
+    id: Key,
+}
+#[async_trait]
+impl Revision for Edit {
+    fn id(&self) -> Key {
+        self.id
+    }
+    async fn resolve(&self, name: &str) -> Result<Option<Function>> {
+        if name == "leaf" {
+            Ok(Some(self.leaf.clone()))
+        } else {
+            self.base.resolve(name).await
+        }
+    }
+    async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
+        Ok(names
+            .iter()
+            .map(|&n| n == "leaf" || self.base.get(n).is_ok())
+            .collect())
+    }
+}
+
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
@@ -80,11 +108,24 @@ async fn main() -> Result<()> {
         .into_iter()
         .map(|(n, b)| (n, b.into_bytes().into()))
         .collect();
-    let snapshot = || -> Result<Program> {
-        let mut bodies = indexed.clone();
-        bodies.insert("leaf".into(), fs::read("leaf.rs")?.into());
-        Program::new(bodies, [0; 32]) // No inlining across fixed-signature extern imports.
+    let base = Program::new(indexed, [0; 32])?;
+    let snapshot = || -> Result<Snapshot> {
+        let leaf = Function::new("leaf", fs::read("leaf.rs")?.into(), [0; 32])?;
+        let mut id = blake3::Hasher::new();
+        id.update(b"edit-v1");
+        id.update(&base.id());
+        id.update(leaf.source());
+        Ok(Edit {
+            base: base.clone(),
+            leaf,
+            id: id.finalize().into(),
+        }
+        .into())
     };
+    // Pay for the first exec and LLJIT setup once per host.
+    let warm = Instant::now();
+    images.prewarm().await?;
+    println!("factory {}", warm.elapsed().as_nanos());
     println!("ready");
     for line in io::stdin().lock().lines() {
         let mode = line?;
@@ -94,9 +135,11 @@ async fn main() -> Result<()> {
         let program = snapshot()?;
         let snapshot_ns = start.elapsed().as_nanos();
         if mode == "seed" {
-            for f in program
+            let leaf = program.get("leaf").await?;
+            for f in base
                 .functions()
                 .filter(|f| !f.name().starts_with("cold"))
+                .chain([&leaf])
             {
                 let obj = client.request(f.clone(), Priority::Demand).await?;
                 fs::write(format!("hot/{}.o", f.name()), obj)?;
@@ -106,7 +149,7 @@ async fn main() -> Result<()> {
         }
         let prefetch = if mode == "prefetch" {
             let c = client.clone();
-            let leaf = program.get("leaf")?;
+            let leaf = program.get("leaf").await?;
             Some(tokio::spawn(async move {
                 c.request(leaf, Priority::Prefetch).await
             }))

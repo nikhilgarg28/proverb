@@ -40,12 +40,9 @@ impl Resolver for Remote {
         self.log.as_ref()
     }
     fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
-        let mut socket = self.socket.lock().unwrap();
-        wire::send(
-            &mut *socket,
-            &Event::Declared(names.iter().map(|&n| n.into()).collect()),
-        )?;
-        Ok(wire::recv(&mut *socket)?)
+        // The host checks roots, entries and all object imports against
+        // the pinned revision before sending them. Need is checked again.
+        Ok(vec![true; names.len()])
     }
     fn fetch(&self, name: &str, trace: Trace) -> Result<Bytes> {
         let mut socket = self.socket.lock().unwrap();
@@ -96,17 +93,22 @@ extern "C" fn fatal(_: u64) -> u64 {
     unsafe { libc::_exit(1) }
 }
 
+fn identify(parent: process::Pid, socket: &UnixStream) -> Result<()> {
+    process::set_parent_process_death_signal(Some(Signal::KILL))?;
+    ensure!(process::getppid() == Some(parent), "template stopped");
+    let pid = process::pidfd_open(process::getpid(), process::PidfdFlags::empty())?;
+    wire::pass(socket, &pid, wire::PID)?;
+    drop(pid);
+    Ok(())
+}
+
 fn guest(
     parent: process::Pid,
     socket: UnixStream,
     session: Session,
     remote: Arc<Remote>,
 ) -> Result<()> {
-    process::set_parent_process_death_signal(Some(Signal::KILL))?;
-    ensure!(process::getppid() == Some(parent), "template stopped");
-    let pid = process::pidfd_open(process::getpid(), process::PidfdFlags::empty())?;
-    wire::pass(&socket, &pid, wire::PID)?;
-    drop(pid);
+    identify(parent, &socket)?;
     // Discard the inherited template control stream before admitting a call.
     *remote.socket.lock().unwrap() = socket;
     let call: Call = wire::recv(&mut *remote.socket.lock().unwrap())?;
@@ -156,11 +158,6 @@ pub unsafe fn worker_main() -> Result<()> {
         notify: AtomicBool::new(false),
     });
     let session = Session::new(remote.clone(), fatal)?;
-    for symbol in init.roots {
-        if let Err(e) = session.prelink(&symbol) {
-            return remote.done(Err(e), session.take_names());
-        }
-    }
     // No zombies. The host monitors each child directly through its pidfd.
     if unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) } == libc::SIG_ERR {
         return Err(io::Error::last_os_error().into());
@@ -169,15 +166,60 @@ pub unsafe fn worker_main() -> Result<()> {
         std::fs::read_dir("/proc/self/task")?.count() == 1,
         "template must be single threaded"
     );
+    if !init.factory {
+        return image(session, remote, init.roots);
+    }
+
+    // A blank factory never loads guest objects. Descendants mutate only
+    // their own copy of ORC state. Exec, LLVM setup and limits are shared.
+    ensure!(init.roots.is_empty(), "factory cannot prelink");
+    wire::send(&mut *remote.socket.lock().unwrap(), &true)?;
+    let parent = process::getpid();
+    loop {
+        let Some((tag, fd)) = receive(&remote)? else {
+            return Ok(());
+        };
+        ensure!(tag == wire::IMAGE, "unknown factory command");
+        match unsafe { libc::fork() } {
+            -1 => continue,
+            0 => {
+                let result = (|| -> Result<()> {
+                    let mut socket = UnixStream::from(fd);
+                    identify(parent, &socket)?;
+                    wire::send(&mut socket, &process::getpid().as_raw_nonzero().get())?;
+                    let roots = wire::recv(&mut socket)?;
+                    *remote.socket.lock().unwrap() = socket;
+                    image(session, remote, roots)
+                })();
+                unsafe { libc::_exit(i32::from(result.is_err())) }
+            }
+            _ => drop(fd),
+        }
+    }
+}
+
+fn receive(remote: &Remote) -> Result<Option<(u8, std::os::fd::OwnedFd)>> {
+    loop {
+        match wire::receive(&*remote.socket.lock().unwrap()) {
+            Ok(pair) => return Ok(Some(pair)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+            Err(e) => return Err(e).context("receive worker socket"),
+        }
+    }
+}
+
+fn image(session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()> {
+    for symbol in roots {
+        if let Err(e) = session.prelink(&symbol) {
+            return remote.done(Err(e), session.take_names());
+        }
+    }
     remote.done(Ok(0), session.take_names())?;
     let parent = process::getpid();
     loop {
-        let result = wire::receive(&*remote.socket.lock().unwrap());
-        let (tag, fd) = match result {
-            Ok(fd) => fd,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
-            Err(e) => return Err(e).context("receive test socket"),
+        let Some((tag, fd)) = receive(&remote)? else {
+            return Ok(());
         };
         if tag == wire::PROMOTE {
             // Service a private promotion stream to completion before another

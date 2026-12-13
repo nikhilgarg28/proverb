@@ -5,6 +5,8 @@ pub mod demo;
 mod engine;
 pub mod isolate;
 mod orc;
+mod revision;
+pub use revision::{Revision, Snapshot};
 pub mod store;
 mod timing;
 use anyhow::{Context, Result, ensure};
@@ -40,6 +42,18 @@ pub struct Function {
     environment: Key,
 }
 impl Function {
+    /// The input can be source bytes or an immutable compiler input handle.
+    /// Its bytes and environment must fully determine compilation for this name.
+    pub fn new(name: &str, source: Bytes, environment: Key) -> Result<Self> {
+        ensure!(valid_name(name), "invalid symbol {name:?}");
+        Ok(Self {
+            name: name.into(),
+            source_digest: blake3::hash(&source).into(),
+            source,
+            environment,
+        })
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -82,13 +96,7 @@ impl Program {
         let mut digest = blake3::Hasher::new();
         digest.update(&environment);
         for (name, source) in sources {
-            ensure!(valid_name(&name), "invalid symbol {name:?}");
-            let f = Function {
-                name: name.as_str().into(),
-                source_digest: blake3::hash(&source).into(),
-                source,
-                environment,
-            };
+            let f = Function::new(&name, source, environment)?;
             // BTreeMap gives a canonical order. Each entry has a fixed width.
             digest.update(&hash(&[name.as_bytes(), &f.source_digest]));
             functions.insert(name, f);

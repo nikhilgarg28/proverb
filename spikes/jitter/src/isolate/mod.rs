@@ -1,20 +1,21 @@
 //! Shared ORC images pinned to immutable snapshots with one disposable Linux process per test.
 //! This confines crashes and mutable state. All inputs must still be trusted.
 mod cache;
+mod factory;
 pub use cache::ImageCache;
+use factory::{Factory, Process, Template};
 mod promotion;
 use promotion::Promoter;
 pub use promotion::Promotions;
 mod wire;
 mod worker;
-use crate::{Bytes, Client, Origin, Priority, Program, Timing, Timings};
+use crate::{Bytes, Client, Origin, Priority, Snapshot, Timing, Timings};
 use anyhow::{Context, Result, bail, ensure};
 use rustix::process::{Signal, pidfd_send_signal};
 use std::{
     os::{fd::OwnedFd, unix::net::UnixStream as Socket},
     path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
@@ -43,6 +44,15 @@ pub struct Limits {
     /// RLIMIT_AS on the template and each child, including LLVM mappings.
     pub memory_bytes: u64,
 }
+impl Limits {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.test.is_zero() && !self.prepare.is_zero() && self.memory_bytes > 0,
+            "invalid image limits"
+        );
+        Ok(())
+    }
+}
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -53,14 +63,6 @@ impl Default for Limits {
     }
 }
 
-struct Template(Mutex<Child>);
-impl Drop for Template {
-    fn drop(&mut self) {
-        let child = self.0.get_mut().unwrap_or_else(|e| e.into_inner());
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
 struct Running(AsyncFd<OwnedFd>);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -71,7 +73,7 @@ impl Drop for Running {
 
 pub struct Image {
     pool: Pool,
-    program: Program,
+    program: Snapshot,
     control: Arc<UnixStream>,
     promoter: Option<Promoter>,
     template: Template,
@@ -119,36 +121,46 @@ impl Pool {
     /// another image never retargets calls in an existing snapshot.
     pub async fn prepare(
         &self,
-        program: Program,
+        program: impl Into<Snapshot>,
         roots: &[String],
         limits: Limits,
     ) -> Result<Arc<Image>> {
-        ensure!(
-            !limits.test.is_zero() && !limits.prepare.is_zero() && limits.memory_bytes > 0,
-            "invalid image limits"
-        );
-        for name in roots {
-            program.get(name)?;
-        }
-        let init = Init {
-            roots: roots.to_vec(),
-            timed: self.client.timings.is_some(),
-            memory_bytes: limits.memory_bytes,
-        };
-        let (socket, peer) = Socket::pair()?;
-        socket.set_nonblocking(true)?;
-        let mut control = UnixStream::from_std(socket)?;
-        let template = Template(Mutex::new(
-            Command::new(&self.executable)
-                .arg("--image-worker")
-                .stdin(Stdio::from(OwnedFd::from(peer)))
-                .stdout(Stdio::null())
-                .spawn()
-                .context("starting Jitter image")?,
-        ));
-        let (_, linked, timings) = timeout(limits.prepare, async {
-            wire::write(&mut control, &init).await?;
-            self.serve(&program, &mut control, Operation::Prelink).await
+        self.prepare_with(program.into(), roots, &limits, None)
+            .await
+    }
+
+    async fn prepare_with(
+        &self,
+        program: Snapshot,
+        roots: &[String],
+        limits: &Limits,
+        factory: Option<Arc<Factory>>,
+    ) -> Result<Arc<Image>> {
+        limits.validate()?;
+        let (template, control, linked, timings) = timeout(limits.prepare, async {
+            for name in roots {
+                program.get(name).await?;
+            }
+            let (template, mut control) = match factory {
+                Some(factory) => factory.fork(roots).await?,
+                None => {
+                    let (worker, socket) = Process::start(
+                        self,
+                        Init {
+                            factory: false,
+                            roots: roots.to_vec(),
+                            timed: self.client.timings.is_some(),
+                            memory_bytes: limits.memory_bytes,
+                        },
+                    )
+                    .await?;
+                    (Template::Direct(worker), socket)
+                }
+            };
+            let (_, linked, timings) = self
+                .serve(&program, &mut control, Operation::Prelink)
+                .await?;
+            Ok::<_, anyhow::Error>((template, control, linked, timings))
         })
         .await
         .context("image preparation timed out")??;
@@ -175,7 +187,7 @@ impl Pool {
 
     async fn serve(
         &self,
-        program: &Program,
+        program: &Snapshot,
         socket: &mut UnixStream,
         op: Operation<'_>,
     ) -> Result<(u64, Vec<String>, Vec<Timing>)> {
@@ -190,26 +202,28 @@ impl Pool {
                 .await
                 .context("worker stopped before returning a result")?
             {
-                Event::Declared(names) => {
-                    let found: Vec<_> = names.iter().map(|n| program.contains(n)).collect();
-                    wire::write(socket, &found).await?;
-                }
                 Event::Need(name) => {
-                    let f = program.get(&name)?;
-                    let result = match op {
-                        Operation::Promote(expected, bytes) => {
-                            ensure!(expected == name, "unexpected promotion dependency");
-                            Ok(bytes.clone())
-                        }
-                        _ => client.request(f, Priority::Demand).await,
-                    };
+                    let result = async {
+                        let bytes = match op {
+                            Operation::Promote(expected, bytes) => {
+                                // This exact object was admitted before its private link.
+                                ensure!(expected == name, "unexpected promotion dependency");
+                                return Ok(bytes.clone());
+                            }
+                            _ => {
+                                client
+                                    .request(program.get(&name).await?, Priority::Demand)
+                                    .await?
+                            }
+                        };
+                        ensure!(bytes.len() <= wire::MAX, "object exceeds transport limit");
+                        program.check_imports(&bytes).await?;
+                        Ok::<_, anyhow::Error>(bytes)
+                    }
+                    .await;
                     let stage = log.as_ref().and_then(|t| t.take().pop());
                     let (bytes, error) = match result {
-                        Ok(b) if b.len() <= wire::MAX => (b, None),
-                        Ok(_) => (
-                            Default::default(),
-                            Some("object exceeds transport limit".to_string()),
-                        ),
+                        Ok(b) => (b, None),
                         Err(e) => (Default::default(), Some(e.to_string())),
                     };
                     wire::write(
@@ -266,11 +280,10 @@ impl Image {
         }
     }
     fn is_live(&self) -> bool {
-        matches!(self.template.0.lock().unwrap().try_wait(), Ok(None))
-            && self.promoter.as_ref().is_none_or(|p| !p.stopped())
+        self.template.live() && self.promoter.as_ref().is_none_or(|p| !p.stopped())
     }
     pub fn pid(&self) -> u32 {
-        self.template.0.lock().unwrap().id()
+        self.template.pid()
     }
     pub async fn run(&self, entry: &str, arg: u64) -> Result<TestRun> {
         self.run_with_timeout(entry, arg, self.timeout).await
@@ -283,13 +296,13 @@ impl Image {
         arg: u64,
         budget: Duration,
     ) -> Result<TestRun> {
-        self.program.get(entry)?;
         ensure!(!budget.is_zero(), "invalid timeout");
         let queued = Instant::now();
         let _slot = self.pool.slots.acquire().await?;
         let queue_ns = queued.elapsed().as_nanos() as u64;
         let start = Instant::now();
         let result = timeout(budget, async {
+            self.program.get(entry).await?;
             let (socket, peer) = Socket::pair()?;
             socket.set_nonblocking(true)?;
             let mut io = UnixStream::from_std(socket)?;
