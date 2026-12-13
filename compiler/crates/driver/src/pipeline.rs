@@ -803,12 +803,13 @@ pub fn load(
             .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store());
         let (program, origins) = timings
             .measure("chapter13-frontend", || match &library {
-                Some(library) => proverb_elab::from_source::chapter13_program_after(
+                Some(library) => proverb_elab::from_source::chapter13_program_parallel(
                     &mut st,
                     &resolved,
                     &checked,
                     &library.env,
                     &library.program,
+                    options.threads,
                 ),
                 None => proverb_elab::from_source::chapter13_program(
                     &mut st, &resolved, &checked, width,
