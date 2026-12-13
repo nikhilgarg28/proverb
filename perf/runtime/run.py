@@ -143,7 +143,8 @@ def main():
     }
     def build(cmd, name):
         start = time.monotonic()
-        out = command(cmd, cwd=ROOT, timeout=120)
+        # The first Chapter 13 build may also build the checked sysroot.
+        out = command(cmd, cwd=ROOT, timeout=600 if "--chapter13" in cmd else 120)
         metadata["commands"].append({"name": name, "args": list(map(str,cmd)), "seconds": time.monotonic()-start})
         (BUILD / (name+".log")).write_text(out.stdout+out.stderr)
     harness = BUILD / "harness.o"
@@ -163,7 +164,10 @@ def main():
                     build([rustc,"--edition=2024","--crate-type=staticlib","-Copt-level=3","-Ctarget-cpu=x86-64","-Cpanic=abort","-Ccodegen-units=1","-Crelocation-model=pic",f"-Coverflow-checks={'on' if config=='rust-checked' else 'off'}",source.with_suffix(".rs"),"-o",obj],name)
                 else:
                     release = config == "proverb-release"
-                    build([proverb,"build",source.with_suffix(".prvb"),"--profile", "release" if release else "dev","--backend","llvm" if release else "cranelift","--emit=obj","--timings-json",BUILD/(name+".timings.json"),"-o",obj],name)
+                    build([proverb, "build", source.with_suffix(".prvb"), "--chapter13",
+                           "--profile", "release" if release else "dev",
+                           "--backend", "llvm" if release else "cranelift", "--emit=obj",
+                           "--timings-json", BUILD / (name + ".timings.json"), "-o", obj], name)
                 build([cc,"-O3",harness,obj,"-ldl","-lpthread","-lm","-o",exe],name+"-link")
                 suffix = ".c" if config == "c" else ".rs" if config.startswith("rust") else ".prvb"
                 source_hash = hashlib.sha256(source.with_suffix(suffix).read_bytes()).hexdigest()
@@ -172,7 +176,9 @@ def main():
                              "source_sha256": source_hash,
                              "build_config": {"profile": "dev" if config == "proverb-dev" else "release",
                                               "optimization": "none" if config == "proverb-dev" else "O3",
-                                              "overflow_checks": config in ("rust-checked", "proverb-dev", "proverb-release"),
+                                              "overflow_checks": config == "rust-checked",
+                                              **({"frontend": "chapter13", "arithmetic": "proved and explicit wrapping"}
+                                                 if config.startswith("proverb") else {}),
                                               "lto": False},
                              "comparison": "same-algorithm-different-overflow-policy" if variant == "idiomatic" else "best-tested-implementation",
                              "compile_seconds": metadata["commands"][-2]["seconds"],

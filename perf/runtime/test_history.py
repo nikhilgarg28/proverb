@@ -130,6 +130,30 @@ class History(unittest.TestCase):
                 self.assertEqual(run.reference(program['id'], n), answer)
             self.assertEqual([run.reference(program['id'], program['input']-i) for i in range(4)], program['expected'])
 
+        # Check the explicit wrapping operations against unbounded integers.
+        # Paired Fibonacci computes one extra term. Ackermann's largest
+        # intermediate in the closed form is the power before subtraction.
+        self.assertLess(run.reference("fibonacci", 47), 2**32)
+        self.assertLess(8 << 12, 2**32)
+        self.assertLess(run.MAX_TRAJECTORY, 2**32)
+        self.assertLess(run.COLLATZ[-1], 2**32)
+
+        # Compare every memoized length with the independent, unfused walk.
+        lengths = [0, 0]
+        for start in range(2, run.BASE["collatz"] + 1):
+            x, steps = start, 0
+            while x >= start:
+                if x & 1:
+                    x += (x >> 1) + 1
+                    steps += 2
+                else:
+                    x >>= 1
+                    steps += 1
+                self.assertLess(x, 2**32)
+            length = steps + lengths[x]
+            self.assertEqual(length, run.COLLATZ[start] - run.COLLATZ[start - 1])
+            lengths.append(length)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,8 +1,9 @@
 # Runtime comparison
 
-Reproducible single-threaded integer benchmarks. See [the comparison after
-integer operations](INTEGER-OPERATIONS.md) for the current sources and
-[the original comparison](REPORT.md) for the compiler at PR #62.
+Reproducible single-threaded integer benchmarks. See [the Chapter 13
+comparison](CHAPTER13.md) for the current sources, [the integer operations
+comparison](INTEGER-OPERATIONS.md) for PR #67 and [the original comparison](REPORT.md)
+for PR #62.
 All Proverb kernels are source programs passed through the normal frontend,
 core checking, erasure and native code generation. No handwritten core or C
 implementation is substituted for Proverb work.
@@ -22,11 +23,12 @@ The optimized variants were selected by measurements:
 |---|---|---|---|
 | Fibonacci | Fast doubling | Two steps per iteration | Two steps per iteration |
 | Ackermann A(3,n) | Closed form with a shift | Closed form with a shift | Closed form with a shift |
-| Collatz total stopping times | Memoization within each call | Memoization within each call | Combine odd steps with their following even step |
+| Collatz total stopping times | Memoization within each call | Memoization within each call | Memoization within each call |
 
-Collatz memoization uses a dynamically sized table in C and Rust. Allocation
-and freeing are included in the timed kernel. Proverb combines odd and even
-steps without the table, which requires source array support.
+All three optimized Collatz kernels stop at the first smaller start and
+combine an odd step with the following even step. C and Rust allocate and
+free a dynamic table. Proverb uses a local `[u32; 100001]` since this
+revision has no usable `std::vec::Vec`. All table setup is timed.
 
 The optimized variants solve the same problem but deliberately do less work. Compare languages within a row; an idiomatic/optimized speedup is
 not solely a compiler optimization. No fixed answer tables are used.
@@ -34,10 +36,10 @@ not solely a compiler optimization. No fixed answer tables are used.
 The supported input domains use u32 throughout: Fibonacci 0..46, Ackermann
 n=0..12, and Collatz N=0..100000. Only those domains are benchmarked. On this
 Collatz domain all trajectory values fit u32 (validated independently using
-Python integers). The limited source fragment excludes general arrays,
-allocation-heavy and floating-point benchmarks, so this is not a general
-language ranking. "Optimized" means tuned implementations tested here, not a
-claim that no better algorithm or implementation exists.
+Python integers). Outside these domains Proverb returns `u32::MAX`. An
+extern entry cannot require the `Abort` permission needed by `assert`
+on the Chapter 13 path. C and Rust abort outside the domains. No timed
+input takes these paths. The suite covers only these three integer problems.
 
 The common C harness obtains input from argv, calls separately compiled
 kernels without LTO, checks every result against expected values, and times
@@ -47,10 +49,12 @@ all results observable. A separately compiled identity kernel measures the
 harness/call overhead; this cost is reported and never subtracted.
 
 `run.py` compiles C at GCC O3, Rust at rustc O3, Proverb dev at Cranelift none,
-and Proverb release at LLVM O3. A Rust O3 build with overflow checks enabled
-is an additional control: Proverb retains arithmetic checks in both profiles,
-while ordinary C unsigned arithmetic and Rust release arithmetic wrap.
-All chosen inputs are overflow-free. Compiler versions and exact commands
+and Proverb release at LLVM O3. Both Proverb profiles use `--chapter13`.
+The kernels use proved operations for guarded arithmetic and indexing,
+and explicit wrapping methods for arithmetic without a local proof. The
+Python oracle checks the bounds separately. C unsigned arithmetic and Rust
+release arithmetic wrap. Rust O3 with overflow checks is an extra control.
+Compiler versions and exact commands
 are recorded. All targets use baseline x86-64; no LTO, PGO or parallelism.
 
 Measurements pin child processes to one allowed CPU, warm each configuration,
@@ -62,15 +66,15 @@ Very small optimized kernels can be dominated by call/harness overhead.
 Run from the repository root (requires Python 3, cc, rustc and LLVM 19):
 
 ```sh
-source /workspace/proverb-env.sh  # only in the managed development workspace
-python3 perf/runtime/run.py --proverb /path/to/proverb --compiler-revision <git-sha>
+cargo build --manifest-path compiler/Cargo.toml --release --locked -p proverb-driver
+python3 perf/runtime/run.py --proverb compiler/target/release/proverb --compiler-revision "$(git rev-parse HEAD)"
 ```
 
 The runner's generated `build/` directory is ignored. The checked-in `results.json` and
 `REPORT.md` contain the original recorded run and correctness results. New runs
 write unique raw files; they do not replace that historical comparison.
 
-`candidates/` retains the alternatives screened by `tune.py`: simple iteration,
+`candidates/` retains the legacy frontend alternatives screened by `tune.py`: simple iteration,
 paired iteration and fast doubling for Fibonacci; repeated versus decomposed
 multiplication for Proverb Ackermann; trailing-zero skipping versus memoization
 for Collatz. [`tuning.json`](tuning.json) records the original five-round screening samples.
