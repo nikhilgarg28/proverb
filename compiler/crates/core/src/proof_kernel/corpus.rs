@@ -1654,6 +1654,130 @@ fn inductive_requests() -> Vec<(String, Request, bool)> {
         with(vec![bad("Other.mk", c("Nat"))], c("Nat"), s(1)),
         false,
     );
+    // Rose := leaf | node (List Rose): a nested occurrence, an auxiliary
+    // type `List Rose` of the block with List's constructors; recursors
+    // Rose.rec and Rose.rec_1 take both motives and all four minors.
+    let rose = Inductive {
+        name: "Rose".into(),
+        params: 0,
+        r#type: s(1),
+        ctors: vec![
+            Ctor {
+                name: "Rose.leaf".into(),
+                r#type: c("Rose"),
+            },
+            Ctor {
+                name: "Rose.node".into(),
+                r#type: pi(l(c("Rose")), c("Rose")),
+            },
+        ],
+    };
+    let roses = |xs: Vec<Term>| {
+        xs.into_iter()
+            .rev()
+            .fold(nil(c("Rose")), |t, h| cons(c("Rose"), h, t))
+    };
+    let leaf = c("Rose.leaf");
+    let node = |xs: Vec<Term>| a_(c("Rose.node"), roses(xs));
+    let plus = |x: Term, y: Term| apps(c("Nat.add"), [x, y]);
+    // size, of a rose or of a list of roses: leaves count 1, a node 1 more
+    // than its children
+    let size = |rec: &str, t: Term| {
+        apps(
+            cu(rec, vec![1]),
+            [
+                lam(c("Rose"), c("Nat")),
+                lam(l(c("Rose")), c("Nat")),
+                n(1),
+                lam(l(c("Rose")), lam(c("Nat"), a_(c("Nat.succ"), b(0)))),
+                n(0),
+                lam(
+                    c("Rose"),
+                    lam(l(c("Rose")), lam(c("Nat"), lam(c("Nat"), plus(b(1), b(0))))),
+                ),
+                t,
+            ],
+        )
+    };
+    add(
+        "a nested occurrence makes a type of the block",
+        with(
+            vec![list.clone(), rose.clone()],
+            node(vec![leaf.clone(), node(vec![])]),
+            c("Rose"),
+        ),
+        true,
+    );
+    for (value, accept) in [(4, true), (5, false)] {
+        add(
+            &format!("iota computes through a nested occurrence, {value}"),
+            with(
+                vec![list.clone(), rose.clone()],
+                refl(c("Nat"), n(value)),
+                eq(
+                    c("Nat"),
+                    size(
+                        "Rose.rec",
+                        node(vec![leaf.clone(), node(vec![leaf.clone()])]),
+                    ),
+                    n(value),
+                ),
+            ),
+            accept,
+        );
+    }
+    add(
+        "the auxiliary type's recursor computes on its constructors",
+        with(
+            vec![list.clone(), rose.clone()],
+            refl(c("Nat"), n(2)),
+            eq(
+                c("Nat"),
+                size("Rose.rec_1", roses(vec![leaf.clone(), leaf.clone()])),
+                n(2),
+            ),
+        ),
+        true,
+    );
+    add(
+        "a block has no recursor past its auxiliary types",
+        with(
+            vec![list.clone(), rose.clone()],
+            cu("Rose.rec_2", vec![1]),
+            s(1),
+        ),
+        false,
+    );
+    add(
+        "a nested occurrence needs the other type admitted first",
+        with(vec![rose.clone(), list.clone()], c("Nat"), s(1)),
+        false,
+    );
+    // Pred A := mk (A -> Nat); Worse := w (Pred Worse): the nested type
+    // uses its parameter negatively
+    let pred = Inductive {
+        name: "Pred".into(),
+        params: 1,
+        r#type: pi(s(1), s(1)),
+        ctors: vec![Ctor {
+            name: "Pred.mk".into(),
+            r#type: pi(s(1), pi(pi(b(0), c("Nat")), a_(c("Pred"), b(1)))),
+        }],
+    };
+    let worse = Inductive {
+        name: "Worse".into(),
+        params: 0,
+        r#type: s(1),
+        ctors: vec![Ctor {
+            name: "Worse.w".into(),
+            r#type: pi(a_(c("Pred"), c("Worse")), c("Worse")),
+        }],
+    };
+    add(
+        "a nested occurrence is positive in the other type's fields",
+        with(vec![pred, worse], c("Nat"), s(1)),
+        false,
+    );
     add(
         "an inductive type's name is fresh",
         with(vec![list.clone(), list], c("Nat"), s(1)),
