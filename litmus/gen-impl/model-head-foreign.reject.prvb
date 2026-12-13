@@ -1,0 +1,11 @@
+//~ question: Is an implementation of a foreign trait for the model of a foreign type rejected?
+//~ spec: mod.coherence.orphan
+//~ rfc: 0072
+
+use std::logical::Sum;
+
+// neither `Sum` nor `Option` is this crate's
+impl<T> Sum for ModelOf<Option<T>> { //~ error[P0109]: the model of Option<T> is as foreign as Option
+    type Output = Nat;
+    logic fn sum(a: Self, b: Self) -> Nat { 0 }
+}
