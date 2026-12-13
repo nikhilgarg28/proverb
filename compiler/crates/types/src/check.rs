@@ -4273,7 +4273,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.propositions(t);
         }
         // `let x = &p;` names a place
-        if let Some(init) = init
+        let (ty, mode, diverges) = if let Some(init) = init
             && init.kind() == K::RefExpr
         {
             let mutable = init.child(K::Mut).is_some();
@@ -4309,32 +4309,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, ty, Some(&exp));
                 }
             }
-            if let Some(p) = pat {
-                self.pattern(p, ty, if mutable { Mode::Mut } else { Mode::Shr });
-                self.require_irrefutable(p, ty, "`let`");
-                if let Some(name) = p.child(K::Ident)
-                    && let Some(local) = self.locals.get_mut(&name.index())
-                {
-                    local.origin = Origin::Alias;
-                }
-            }
-            return self.unit();
-        }
-        let exp = annotated.map(|(ty, span)| Exp {
-            ty,
-            why: self.why(span, Reason::Annotated),
-        });
-        let ty = match init {
-            Some(e) => self.check(e, exp.as_ref()),
-            None => exp
-                .as_ref()
-                .map(|e| e.ty)
-                .unwrap_or_else(|| self.fresh(VarKind::Any)),
+            (ty, if mutable { Mode::Mut } else { Mode::Shr }, false)
+        } else {
+            let exp = annotated.map(|(ty, span)| Exp {
+                ty,
+                why: self.why(span, Reason::Annotated),
+            });
+            let ty = match init {
+                Some(e) => self.check(e, exp.as_ref()),
+                None => exp
+                    .as_ref()
+                    .map(|e| e.ty)
+                    .unwrap_or_else(|| self.fresh(VarKind::Any)),
+            };
+            // An annotation fixes the local's type, but cannot make a diverging
+            // initializer finish. Preserve that control fact before coercion.
+            let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
+            let ty = exp.as_ref().map_or(ty, |e| e.ty);
+            (ty, Mode::Val, diverges)
         };
-        // An annotation fixes the local's type, but cannot make a diverging
-        // initializer finish. Preserve that control fact before coercion.
-        let diverges = init.is_some() && matches!(self.kind(ty), Kind::Never);
-        let ty = exp.as_ref().map_or(ty, |e| e.ty);
         // `let p = e else { b };` (`ops.match.let-else`): `b` must not finish
         let otherwise = s
             .children()
@@ -4358,8 +4351,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         if let Some(p) = pat {
-            self.pattern(p, ty, Mode::Val);
-            self.require_consumed_kept(init, Mode::Val, p, ty);
+            self.pattern(p, ty, mode);
+            if mode != Mode::Val
+                && let Some(name) = p.child(K::Ident)
+                && let Some(local) = self.locals.get_mut(&name.index())
+            {
+                local.origin = Origin::Alias;
+            }
+            self.require_consumed_kept(init, mode, p, ty);
             if otherwise.is_some() {
                 self.require_refutable(p, ty, "the `else` of this `let`");
             } else {

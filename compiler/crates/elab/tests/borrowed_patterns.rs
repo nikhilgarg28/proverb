@@ -50,6 +50,11 @@ fn conditional_binding_ends_on_success_and_on_a_failed_link() {
             false,
         ),
         ("if let Slot::Full(a) = &p { a } else { 0u32 }", true),
+        ("let Slot::Full(a) = &p else { return 0u32; }; a", true),
+        (
+            "let Slot::Full(a) = &p else { return 0u32; }; p = Slot::Empty; a",
+            false,
+        ),
         (
             "if let Slot::Full(a) = &mut p && flag { a = 1u32; } else { p = Slot::Empty; } p = Slot::Empty; 0u32",
             true,
