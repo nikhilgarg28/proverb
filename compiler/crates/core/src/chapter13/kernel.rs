@@ -914,7 +914,7 @@ pub struct Kernel<'p> {
     pub program: &'p Program,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
-    env: Rc<RefCell<Result<CheckedLogicEnv, String>>>,
+    env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
     pub scope: Vec<TyParam>,
 }
 

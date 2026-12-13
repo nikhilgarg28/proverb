@@ -471,11 +471,11 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
   -- `x & y`, `x | y` and `x ^ y` are `Nat.land`, `Nat.lor` and `Nat.xor`
   -- of the operands, below `2^W` as both operands are (`Nat.land_lt` and
   -- the rest).
-  | .arith .and .wrapping, [(a, .int w false), (b, .int w' false)], _ =>
+  | .arith .and .wrapping, [(a, .int w false _), (b, .int w' false _)], _ =>
     if w != w' then none else some (bitwise w "Nat.land" "Nat.land_lt" a b)
-  | .arith .or .wrapping, [(a, .int w false), (b, .int w' false)], _ =>
+  | .arith .or .wrapping, [(a, .int w false _), (b, .int w' false _)], _ =>
     if w != w' then none else some (bitwise w "Nat.lor" "Nat.lor_lt" a b)
-  | .arith .xor .wrapping, [(a, .int w false), (b, .int w' false)], _ =>
+  | .arith .xor .wrapping, [(a, .int w false _), (b, .int w' false _)], _ =>
     if w != w' then none else some (bitwise w "Nat.xor" "Nat.xor_lt" a b)
   -- `x >> n` is `x / 2^n`, which fits as `x` does (`Nat.div_le`).
   | .arith .shr .wrapping, [(a, .int w false _), (n, .int wn false _)], _ =>
@@ -490,7 +490,7 @@ def primValue (pow : Option String) (i : Intrinsic) (ins : List (String × CTy K
   -- A wrapping operation's result is the mathematical one modulo `2^W`
   -- (`x - y` is `(x + 2^W) - y`, as `y < 2^W`); an overflowing one's is
   -- that with whether it differs from the mathematical one.
-  | .arith op mode, [(a, .int w false), (b, .int w' false)], _ =>
+  | .arith op mode, [(a, .int w false _), (b, .int w' false _)], _ =>
     if mode == .proved then none else
     let (x, y) := (intModel w false a, intModel w' false b)
     let lim : KTm := .nat (2 ^ w)
