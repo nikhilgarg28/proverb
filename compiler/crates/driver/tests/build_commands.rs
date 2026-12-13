@@ -4956,3 +4956,142 @@ fn chapter13_test_entries_only_grant_explicit_roots() {
         text(&caller)
     );
 }
+
+#[test]
+fn chapter13_live_eager_requests_check_edits_and_recover() {
+    exercise_live_requests(false, false);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_jitter_requests_check_edits_and_recover() {
+    exercise_live_requests(true, true);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
+    exercise_live_requests(true, false);
+}
+
+fn exercise_live_requests(jitter: bool, persistent: bool) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let mut args = vec!["test", "--session", "--release", "--timings", "-j", "2"];
+    if jitter {
+        args.push("--jitter");
+    }
+    let log = w.0.join("stderr");
+    let mut command = w.command(&args);
+    if persistent {
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+    } else {
+        command.env_remove("PROVERB_KV_DIR");
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut objects = 0;
+    // A changed signature invalidates the proof in an uncalled function.
+    // A repair by revert should see the last good judgments, even though
+    // the previous request could not run. The final request passes.
+    for (i, (value, needs, arg)) in [
+        (37, true, true),
+        (37, true, true),
+        (42, true, true),
+        (42, false, true),
+        (42, true, true),
+        (37, true, true),
+        (37, false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let result = if i == 6 { "Ok(())" } else { "Err(caller())" };
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "fn leaf() -> u32 {{ {value}u32 }}
+            fn require(x: bool) needs(@(x === {needs})) {{}}
+            fn unused() {{ require({arg}); }}
+            fn caller() -> u32 {{ leaf() }}
+            #[test] fn report() -> Result<(),u32> {{ {result} }}"
+            ),
+        );
+        writeln!(input, "run").unwrap();
+        let mut events = Vec::new();
+        let done = loop {
+            let line = lines
+                .next()
+                .unwrap_or_else(|| panic!("{}", fs::read_to_string(&log).unwrap()))
+                .unwrap();
+            let row: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("{line}"));
+            if row["event"] == "revision-complete" {
+                break row;
+            }
+            events.push(row);
+        };
+        assert_eq!(done["revision"], i + 1);
+        assert_eq!(done["success"], i == 6, "{events:?}");
+        let stages = done["stages"].as_array().unwrap();
+        let counts = |name: &str| {
+            stages
+                .iter()
+                .filter(|s| s["stage"] == name)
+                .map(|s| {
+                    (
+                        s["reused"].as_u64().unwrap(),
+                        s["recomputed"].as_u64().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        if i == 3 {
+            assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+            assert!(!events.iter().any(|e| e.get("event").is_some()));
+            assert!(
+                !stages
+                    .iter()
+                    .any(|s| s["stage"] == "jitter-prepare" || s["stage"] == "test-erase")
+            );
+            continue;
+        }
+        if i != 6 {
+            assert!(events.iter().any(|e| e["code"] == value), "{events:?}");
+        }
+        for name in ["checked-body", "erased-instance", "verified-interface"] {
+            let both = counts(name);
+            assert_eq!(both.len(), 2, "{name} {both:?}");
+            for (hits, work) in both {
+                match i {
+                    0 | 6 => assert!(hits == 0 && work > 0, "{i} {name} {hits} {work}"),
+                    1 | 4 => assert!(hits > 0 && work == 0, "{i} {name} {hits} {work}"),
+                    _ => assert_eq!(work, 1, "{i} {name}"),
+                }
+            }
+        }
+        if jitter {
+            let native = counts("jitter-object");
+            match i {
+                0 => {
+                    assert_eq!(native.len(), 1);
+                    objects = native[0].1;
+                    assert!(objects >= 3);
+                }
+                1 | 4 | 5 => assert_eq!(native, [(objects, 0)]),
+                2 => assert_eq!(native, [(objects - 1, 1)]),
+                _ => {}
+            }
+        }
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
