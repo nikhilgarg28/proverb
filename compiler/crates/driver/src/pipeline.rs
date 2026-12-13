@@ -779,8 +779,8 @@ pub fn load(
                 .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins)),
             })
             .map_err(|stop| {
-                if let Some((file, node, help)) = &stop.unproved
-                    && let Some(f) = resolved.world.files.get(*file as usize)
+                if let Some((source_error, node)) = &stop.diagnostic
+                    && let Some(f) = resolved.world.files.get(source_error.file as usize)
                 {
                     let file = &SourceFile {
                         path: f.path.clone(),
@@ -789,12 +789,12 @@ pub fn load(
                     };
                     let span = file.tree.node(node.0).span();
                     let d = Diagnostic::new(
-                        Code(312),
-                        proverb_elab::from_typed::Unproved::MESSAGE,
+                        Code(source_error.code),
+                        source_error.message,
                         span,
                         "here",
                     )
-                    .help(help.clone());
+                    .help(source_error.help.clone());
                     diagnostic(file, &d, options.json);
                     return Failure::reported();
                 }

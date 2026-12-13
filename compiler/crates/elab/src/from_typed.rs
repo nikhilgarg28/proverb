@@ -907,12 +907,30 @@ pub struct Unsupported {
     pub node: t::NodeId,
     /// The construct, in the words of the language reference.
     pub construct: &'static str,
-    /// Not a form left for later but a proof the search does not find
-    /// (`elab.hole`), in a logic fn of this file.
-    pub unproved: Option<Unproved>,
+    /// A source error the driver can report at this node.
+    pub diagnostic: Option<SourceError>,
     /// Not a form left for later but a compiler bug: an invariant
     /// elaboration relies on did not hold (P0907).
     pub internal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceError {
+    pub file: u32,
+    pub code: u16,
+    pub message: &'static str,
+    pub help: String,
+}
+
+impl From<Unproved> for SourceError {
+    fn from(value: Unproved) -> Self {
+        Self {
+            file: value.file,
+            code: 312,
+            message: Unproved::MESSAGE,
+            help: value.help(),
+        }
+    }
 }
 
 /// A proof of a logic fn's `needs` that no fact in scope gives.
@@ -942,8 +960,8 @@ impl Unproved {
 
 impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.unproved {
-            Some(_) => write!(f, "{}", Unproved::MESSAGE),
+        match &self.diagnostic {
+            Some(d) => f.write_str(d.message),
             None if self.internal => write!(f, "{}", self.construct),
             None => write!(f, "{} is not supported yet", self.construct),
         }
@@ -956,7 +974,7 @@ fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
     Err(Unsupported {
         node,
         construct,
-        unproved: None,
+        diagnostic: None,
         internal: false,
     })
 }
@@ -967,7 +985,7 @@ fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
     Err(Unsupported {
         node,
         construct: invariant,
-        unproved: None,
+        diagnostic: None,
         internal: true,
     })
 }
@@ -1931,7 +1949,7 @@ pub(crate) fn fill_definitions(
                         node: t::NodeId(0),
                         construct: "a logic fn using one whose proofs are not found",
                         internal: false,
-                        unproved: None,
+                        diagnostic: None,
                     },
                 ));
                 continue;
@@ -1968,10 +1986,13 @@ pub(crate) fn fill_definitions(
                         node: h.map(|h| h.node).unwrap_or(node),
                         construct: "a proof",
                         internal: false,
-                        unproved: Some(Unproved {
-                            file,
-                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                        }),
+                        diagnostic: Some(
+                            Unproved {
+                                file,
+                                callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                            }
+                            .into(),
+                        ),
                     })
                 }
                 Err(holes::Unfilled::Form) => {
@@ -2070,7 +2091,7 @@ pub(crate) fn fill_definitions(
                                 node,
                                 construct: "a power whose recursion equations are not shown",
                                 internal: false,
-                                unproved: None,
+                                diagnostic: None,
                             },
                         )),
                     }
@@ -2119,17 +2140,20 @@ pub(crate) fn fill_definitions(
                         node: h.map(|h| h.node).unwrap_or(node),
                         construct: "a proof",
                         internal: false,
-                        unproved: Some(Unproved {
-                            file,
-                            callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
-                        }),
+                        diagnostic: Some(
+                            Unproved {
+                                file,
+                                callee: h.map(|h| h.callee.clone()).unwrap_or_default(),
+                            }
+                            .into(),
+                        ),
                     }
                 }
                 holes::Unfilled::Form => Unsupported {
                     node,
                     construct: "a contract whose proofs stand under this form",
                     internal: false,
-                    unproved: None,
+                    diagnostic: None,
                 },
             })
         } else {
@@ -2285,7 +2309,7 @@ fn not_admitted() -> Unsupported {
         node: t::NodeId(0),
         construct: "a logic fn the kernel does not admit",
         internal: false,
-        unproved: None,
+        diagnostic: None,
     }
 }
 
@@ -3820,6 +3844,9 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
+    /// Immutable bindings declared without a value. True means assigned
+    /// on at least one incoming path, even if moved out since then.
+    once: BTreeMap<String, bool>,
     scope: Vec<String>,
     whole: BTreeSet<String>,
     open: BTreeMap<String, Opened>,
@@ -4067,7 +4094,18 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
                 .then(|| (x.clone(), o.clone()))
         })
         .collect();
+    // Definite availability is an intersection. Possible assignment
+    // is a union, also at a loop head on its next iteration.
+    let mut once = BTreeMap::new();
+    for flow in arrivals {
+        for (x, written) in &flow.once {
+            if scope.contains(x) {
+                *once.entry(x.clone()).or_default() |= *written;
+            }
+        }
+    }
     Flow {
+        once,
         scope: scope.to_vec(),
         whole,
         open,
@@ -4232,6 +4270,7 @@ impl<'a> Body<'a> {
             None
         };
         let flow = Flow {
+            once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
             scope: params,
             open: BTreeMap::new(),
@@ -5603,6 +5642,8 @@ impl<'a> Body<'a> {
                 self.declare(x.clone(), ty);
                 if let Some(e) = init {
                     self.expr_into(e, Dest::Place(c::Place::Loc { x }, pat.node))?;
+                } else if !self.locals[local.0 as usize].mutable {
+                    self.seg.flow.once.insert(x, false);
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
@@ -5977,7 +6018,25 @@ impl<'a> Body<'a> {
             K::Assign { place, value } => {
                 let p = self.place(place)?;
                 let initialized = match &p {
-                    c::Place::Loc { x } => self.seg.flow.whole.contains(x),
+                    c::Place::Loc { x } => {
+                        if let Some(written) = self.seg.flow.once.get_mut(x) {
+                            if *written {
+                                return Err(Unsupported {
+                                    node: place.node,
+                                    construct: "a second assignment to an immutable local",
+                                    diagnostic: Some(SourceError {
+                                        file: self.tys.d.file,
+                                        code: 302,
+                                        message: "an immutable local may already have been assigned",
+                                        help: "Assign it once on each path, or declare it with `let mut`.".into(),
+                                    }),
+                                    internal: false,
+                                });
+                            }
+                            *written = true;
+                        }
+                        self.seg.flow.whole.contains(x)
+                    }
                     _ => return self.assign_field(e, place, p, value, dest),
                 };
                 if !initialized {
