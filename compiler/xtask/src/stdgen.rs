@@ -394,11 +394,11 @@ fn atom_steps(n: usize, i: usize, a: &str, b: &str, op: &str, holds: bool) -> Ve
             s
         }
     };
-    let name = |k: usize| format!("{opening}_{k}");
-    let mut lines = Vec::new();
+    // the proof of the order from `k`, as one term: no step is bound, so
+    // no opened order stays in scope as a fact for later holes
+    let mut proof = String::new();
     for k in (0..=i).rev() {
-        let whole = order_on(k, n, strict, a, b);
-        let proof = if k == n - 1 {
+        proof = if k == n - 1 {
             // the last component alone: its own fact
             fact_name(a, op, k)
         } else {
@@ -417,38 +417,28 @@ fn atom_steps(n: usize, i: usize, a: &str, b: &str, op: &str, holds: bool) -> Ve
                 ),
                 // an equal component passes on the order after it
                 (false, true) => format!(
-                    "or_right({p}, {q}, and3({q1}, {q2}, {r}, {}, {}, {}))",
+                    "or_right({p}, {q}, and3({q1}, {q2}, {r}, {}, {}, {proof}))",
                     le_at(k),
-                    le_back(k),
-                    name(k + 1)
+                    le_back(k)
                 ),
                 (false, false) => format!(
-                    "not_or({p}, {q}, {}, not_and3_last({q1}, {q2}, {r}, {}))",
-                    lt_at(k),
-                    name(k + 1)
+                    "not_or({p}, {q}, {}, not_and3_last({q1}, {q2}, {r}, {proof}))",
+                    lt_at(k)
                 ),
             }
         };
-        let stated = if holds {
-            whole.clone()
-        } else {
-            format!("!({whole})")
-        };
-        lines.push(format!("let {} = prove!({stated}) by {proof};", name(k)));
     }
     let atom = format!("{a} {op} {b}");
     let whole = order_on(0, n, strict, a, b);
     let lemma = if holds { "iff_left" } else { "iff_left_not" };
-    lines.push(format!(
-        "prove!({}) by {lemma}({atom}, {whole}, {opening}, {});",
+    vec![format!(
+        "prove!({}) by {lemma}({atom}, {whole}, {opening}, {proof});",
         if holds {
             atom.clone()
         } else {
             format!("!({atom})")
         },
-        name(0)
-    ));
-    lines
+    )]
 }
 
 /// The four comparisons a `partial_cmp` contract makes, opened: the
