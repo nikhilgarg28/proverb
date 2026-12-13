@@ -1,5 +1,6 @@
 // Construction in stages (RFC 0075). A Partible implementation names a
 // representation. Only checked code can construct or extract its payloads.
+#[attr(Lang { item: "partible" })]
 pub trait Partible {
     type Partial: ?Discard;
 }
@@ -7,6 +8,7 @@ pub trait Partible {
 pub type Partial<T: Partible> = <T as Partible>::Partial;
 
 // The discriminant is logical. A runtime test cannot recover it.
+#[attr(Lang { item: "slot" })]
 #[derive(Copy)]
 pub union Slot<T: ?Discard> { Empty, Full(T) }
 
@@ -38,8 +40,10 @@ impl<T: ?Discard> Slot<T> {
     {
         match &self { Slot::Full(x) => x, Slot::Empty => unreachable(_) }
     }
+
     pub fn get_mut(&mut self) -> (v: &mut T)
         needs(@(matches!(self, Slot::Full(_))))
-        gives(@(self === Slot::Full(v)))
+        gives(@(self === Slot::Full(v)), @(matches!(final!(self), Slot::Full(_))),
+              @(final!(self) === Slot::Full(final!(v))))
     { match &mut self { Slot::Full(x) => x, Slot::Empty => unreachable(_) } }
 }

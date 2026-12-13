@@ -105,6 +105,9 @@ pub struct Env {
     /// How many entries each function's `gives` has, by path: a call binds
     /// a name for each (`core.check.call`).
     pub gives: LayeredMap<String, usize>,
+    /// Guarantees mentioning a final value are bound at release.
+    #[serde(default)]
+    pub accessor_finals: LayeredMap<String, usize>,
     /// The functions that are the language item "abort", by path.
     pub abort_fns: LayeredSet<String>,
     /// The accessors, by path: a call of one is a hold
@@ -201,6 +204,7 @@ impl Env {
         self.logic_fns.freeze();
         self.logic_types.freeze();
         self.gives.freeze();
+        self.accessor_finals.freeze();
         self.abort_fns.freeze();
         self.accessors.freeze();
         self.tuple_accessors.freeze();
@@ -396,6 +400,7 @@ impl Env {
             logic_fns: LayeredMap::new(),
             logic_types: LayeredMap::new(),
             gives: LayeredMap::new(),
+            accessor_finals: LayeredMap::new(),
             abort_fns: LayeredSet::new(),
             accessors: LayeredSet::new(),
             tuple_accessors: LayeredSet::new(),
@@ -815,6 +820,27 @@ impl Env {
             }
             if !added {
                 break;
+            }
+        }
+        // Count the same lowered propositions as core.check.accessor.
+        // An accessor can promise both an initial and a restored value.
+        for d in decls {
+            let t::DeclKind::Fn(f) = &d.kind else {
+                continue;
+            };
+            let path = d.path_of(d.path);
+            if !f.gives.is_empty()
+                && env.accessors.contains(path)
+                && let Ok((sig, _)) = (Types { env: &env, d }).sig(st, f, &local_names(f))
+            {
+                let n = sig
+                    .gives
+                    .iter()
+                    .filter(|(_, a)| a.any_var(st, &|x| x.starts_with("final ")))
+                    .count();
+                if n > 0 {
+                    env.accessor_finals.insert(path.to_string(), n);
+                }
             }
         }
         env
@@ -3599,6 +3625,7 @@ enum Frame {
     /// `release x` (`core.check.release`).
     Release {
         x: String,
+        binds: Vec<String>,
     },
     /// A loop: the rest of the block is its exit.
     Loop {
@@ -3740,15 +3767,7 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     vec![],
                     chain,
                 ),
-                Frame::Release { x } => (
-                    c::Stmt::Release {
-                        x,
-                        binds: vec![],
-                        rest,
-                    },
-                    vec![],
-                    chain,
-                ),
+                Frame::Release { x, binds } => (c::Stmt::Release { x, binds, rest }, vec![], chain),
                 Frame::LetE { x, ty, value } => {
                     (c::Stmt::LetE { x, ty, value, rest }, vec![], chain)
                 }
@@ -4000,6 +4019,7 @@ struct Body<'a> {
     /// The accessor calls held now, innermost last: each is released
     /// once the value read through it is copied out (`elab.accessor-extent`).
     holds: Vec<String>,
+    release_counts: BTreeMap<String, usize>,
     /// The accessor calls an alias names, each with the depth of the block
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
@@ -4251,6 +4271,7 @@ impl<'a> Body<'a> {
             accessor: f.ret_mode != t::Mode::Val,
             places: f.ret_places.len(),
             holds: vec![],
+            release_counts: BTreeMap::new(),
             alias_holds: vec![],
             tuples: BTreeSet::new(),
             level: 0,
@@ -4426,8 +4447,16 @@ impl<'a> Body<'a> {
             });
         }
         largs.extend(self.entries(e.node, needs)?);
-        let gives = self.tys.env.gives.get(&self.tys.path(callee.item)).copied();
-        let binds = (0..gives.unwrap_or(0))
+        let path = self.tys.path(callee.item);
+        let gives = self.tys.env.gives.get(&path).copied().unwrap_or(0);
+        let finals = self
+            .tys
+            .env
+            .accessor_finals
+            .get(&path)
+            .copied()
+            .unwrap_or(0);
+        let binds = (0..gives.saturating_sub(finals))
             .map(|_| self.fresh("given"))
             .collect();
         let args = self.args(args)?;
@@ -4447,8 +4476,17 @@ impl<'a> Body<'a> {
             largs,
             binds,
         });
+        if finals != 0 {
+            self.release_counts.insert(x.clone(), finals);
+        }
         self.holds.push(x.clone());
         Ok(c::Place::Loc { x })
+    }
+
+    fn release_accessor(&mut self, x: String) {
+        let n = self.release_counts.get(&x).copied().unwrap_or(0);
+        let binds = (0..n).map(|_| self.fresh("given")).collect();
+        self.push(Frame::Release { x, binds });
     }
 
     /// The value of the place `place`, reached through accessor calls,
@@ -4484,7 +4522,7 @@ impl<'a> Body<'a> {
         self.write_at(e.node, p, c::RVal::Use { o });
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
-            self.push(Frame::Release { x: h });
+            self.release_accessor(h);
         }
         self.unit_into(dest);
         Ok(())
@@ -4512,7 +4550,7 @@ impl<'a> Body<'a> {
         );
         while self.holds.len() > depth {
             let h = self.holds.pop().expect("a hold above the depth");
-            self.push(Frame::Release { x: h });
+            self.release_accessor(h);
         }
         Ok(c::Operand::Copy {
             p: c::Place::Loc { x },
@@ -5496,7 +5534,7 @@ impl<'a> Body<'a> {
         for x in xs.into_iter().rev() {
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
-            self.push(Frame::Release { x });
+            self.release_accessor(x);
         }
     }
 

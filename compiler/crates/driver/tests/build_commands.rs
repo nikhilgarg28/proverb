@@ -4430,10 +4430,11 @@ fn main() -> u32 {
     let w = p.finish();
     let q = w.open();
     let line = q.finish();
-    let mut slots: [Slot<u32>; 8] = [Slot::Empty; 8];
+    let mut slots: Partial<[u32; 8]> = [Slot::Empty; 8];
     slots[2].write(line.a.y);
     let x = slots[2].take();
     slots[2].write(x);
+    slots[2].get_mut() = 9;
     slots[2].get()
 }
 "#,
@@ -4451,7 +4452,7 @@ fn main() -> u32 {
             "staged",
         ]));
         let status = Command::new(w.0.join("staged")).status().unwrap();
-        assert_eq!(status.code(), Some(4), "{backend}");
+        assert_eq!(status.code(), Some(9), "{backend}");
     }
 }
 
@@ -4535,6 +4536,64 @@ pub fn lose(x: Ticket) {{
     let out = w.run(&["check", "linear_slot.prvb", "--chapter13"]);
     assert!(
         !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_do_not_expose_private_construction() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"sealed\"\n");
+    w.write(
+        "src/owner.prvb",
+        r#"
+use std::partial::Partible;
+#[derive(Partible)]
+pub struct Seal { key: u32 }
+"#,
+    );
+    w.write(
+        "src/main.prvb",
+        r#"
+mod owner;
+fn main() -> u32 {
+    let mut p = owner::Seal::uninit();
+    p.key.write(7);
+    let _v = p.finish();
+    1
+}
+"#,
+    );
+    let out = w.run(&["check", "--chapter13"]);
+    let why = text(&out);
+    assert!(
+        !out.status.success()
+            && why.matches("P0204").count() == 2
+            && why.contains("field `key`")
+            && why.contains("method `finish`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn partial_values_reject_a_hand_written_lookalike() {
+    let w = Workspace::new();
+    w.write(
+        "forged.prvb",
+        r#"
+use std::partial::{Slot, Partible};
+pub struct Seal { key: u32 }
+pub struct Replica { pub key: Slot<u32> }
+impl Partible for Seal { type Partial = Replica; }
+"#,
+    );
+    let out = w.run(&["check", "forged.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success()
+            && text(&out)
+                .contains("this is not the partial representation of the implementing type"),
         "{}",
         text(&out)
     );

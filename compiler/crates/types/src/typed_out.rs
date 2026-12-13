@@ -839,7 +839,9 @@ impl<'a> Emit<'a> {
                                     .list(args)
                                     .get(i as usize)
                                     .is_some_and(|t| self.is_copy(*t)),
-                                _ => self.is_copy(*ty),
+                                // Concrete fields have already been checked at
+                                // the declaration. Do not unfold recursive ADTs.
+                                _ => true,
                             }
                         }))
             }),
@@ -4794,7 +4796,7 @@ fn drop_method(sigs: &Sigs, item: ItemId) -> Option<FnId> {
         .find(|id| sigs.fns[id.0 as usize].name == "drop")
 }
 
-fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
+pub(crate) fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
     sigs.impls_of
         .get(&item)
         .into_iter()

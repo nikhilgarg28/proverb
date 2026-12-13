@@ -1171,11 +1171,57 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .chain(arguments)
             .collect::<Vec<_>>();
         let list = self.interner.mk_list(&all);
-        self.mk(Kind::Associated(
+        let projection = self.mk(Kind::Associated(
             id,
             member.child(K::Ident).unwrap().index(),
             list,
-        ))
+        ));
+        self.partial_projection(projection)
+    }
+
+    // The closed structural default of partial.partible. Only the standard
+    // trait has this rule, including when reached through a type alias.
+    // A type parameter stays abstract. Product companions still go through
+    // ordinary associated-type resolution so their declaration is checked.
+    fn partial_projection(&mut self, ty: Ty) -> Ty {
+        let Kind::Associated(interface, member, parts) = self.interner.kind(ty) else {
+            return ty;
+        };
+        if !self.reader.std().is_lang(interface, "partible") || self.interner.len(parts) != 1 {
+            return ty;
+        }
+        let Some(slot) = self.reader.std().lang_item("slot") else {
+            return ty;
+        };
+        let t = self.interner.at(parts, 0);
+        match self.interner.kind(t) {
+            Kind::Array(elem, n) => {
+                let args = self.interner.mk_list(&[elem]);
+                let p = self.mk(Kind::Associated(interface, member, args));
+                let elem = self.partial_projection(p);
+                self.mk(Kind::Array(elem, n))
+            }
+            Kind::Tuple(fields) => {
+                let mut output = vec![];
+                for i in 0..self.interner.len(fields) {
+                    let field = self.interner.at(fields, i);
+                    let args = self.interner.mk_list(&[field]);
+                    let p = self.mk(Kind::Associated(interface, member, args));
+                    output.push(self.partial_projection(p));
+                }
+                let args = self.interner.mk_list(&output);
+                self.mk(Kind::Tuple(args))
+            }
+            Kind::Adt(id, _) if partible_product(self.reader, id) => ty,
+            Kind::Int(_)
+            | Kind::Float(_)
+            | Kind::Char
+            | Kind::Bool
+            | Kind::Adt(..)
+            | Kind::FnPtr(..)
+            | Kind::Std(Std::Ptr, _) => self.mk(Kind::Adt(slot, parts)),
+            _ => ty,
+        }
     }
 
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
@@ -2186,8 +2232,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         self.expanding = inner.expanding;
         self.expanding.pop();
         // the alias's parameters are its arguments here
-        self.interner.subst(ty, &args)
+        let applied = self.interner.subst(ty, &args);
+        self.partial_projection(applied)
     }
+}
+
+pub(crate) fn partible_product(reader: &Reader<'_>, id: ItemId) -> bool {
+    let it = reader.item(id);
+    let decl = reader.node(it.file, it.node);
+    proverb_resolve::derives_partible(decl, reader.text(it.file))
 }
 
 /// Whether trait `id` has `Logical` among its supertraits, directly or

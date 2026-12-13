@@ -17,14 +17,14 @@ struct Product<'a> {
 struct Field<'a> {
     visibility: &'a str,
     name: &'a str,
-    ty: &'a str,
+    ty: Shape<'a>,
 }
 
 fn visibility<'a>(n: Node<'a>, text: &'a str) -> &'a str {
     n.child(K::Vis).map_or("", |v| v.text(text))
 }
 
-fn derives(n: Node<'_>, text: &str) -> bool {
+pub fn derives_partible(n: Node<'_>, text: &str) -> bool {
     n.children().filter(|b| b.kind() == K::Bounds).any(|b| {
         b.children()
             .any(|a| a.kind() == K::Bound && a.text(text) == "Partible")
@@ -33,46 +33,132 @@ fn derives(n: Node<'_>, text: &str) -> bool {
 
 type Products<'a> = BTreeMap<&'a str, Product<'a>>;
 
-// Collect the leaf paths of a nested construction. Limit macro output
-// before attempting to expand a recursive or exponentially large shape.
-fn leaves(
-    products: &Products<'_>,
-    name: &str,
-    path: &str,
-    depth: usize,
-    out: &mut Vec<String>,
-) -> Option<()> {
-    if depth > 32 || out.len() >= 1024 {
-        return None;
-    }
-    if let Some(p) = products.get(name) {
-        for field in &p.fields {
-            leaves(
-                products,
-                field.ty,
-                &format!("{path}.{}", field.name),
-                depth + 1,
-                out,
-            )?;
-        }
-    } else {
-        out.push(path.to_string());
-    }
-    Some(())
+// Structural syntax is read from the parser, never from split strings. A
+// named component has its own methods. A tuple has no
+// declaration to attach those methods to, so generate component expressions
+// in place. The checked implementation validates the resulting types again.
+enum Shape<'a> {
+    Named(&'a str),
+    Tuple(Vec<Shape<'a>>),
 }
 
-fn contract(paths: &[String], clause: &str, root: &str, tag: &str) -> String {
-    let tests = paths
-        .iter()
-        .map(|path| format!("@(matches!({root}{path}, std::partial::Slot::{tag}))"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("{clause}({tests})")
+#[derive(Clone, Copy)]
+enum Form {
+    Type,
+    Empty,
+    Open,
+    Finish,
+}
+
+impl<'a> Shape<'a> {
+    fn read(n: Node<'a>, text: &'a str) -> Option<Self> {
+        match n.kind() {
+            K::PathType => Some(Self::Named(n.text(text))),
+            K::TupleType => Some(Self::Tuple(
+                n.children()
+                    .filter(|c| !c.is_token())
+                    .map(|t| Self::read(t, text))
+                    .collect::<Option<_>>()?,
+            )),
+            _ => None,
+        }
+    }
+
+    // Bound work as well as output, including chains of empty tuples.
+    fn leaves(
+        &self,
+        products: &Products<'_>,
+        path: &str,
+        depth: usize,
+        remaining: &mut usize,
+        out: &mut Vec<String>,
+    ) -> Option<()> {
+        *remaining = remaining.checked_sub(1)?;
+        if depth > 32 {
+            return None;
+        }
+        let mut visit = |field: &Shape<'_>, suffix: String| {
+            field.leaves(
+                products,
+                &format!("{path}{suffix}"),
+                depth + 1,
+                remaining,
+                out,
+            )
+        };
+        match self {
+            Self::Named(name) => {
+                if let Some(product) = products.get(name) {
+                    for f in &product.fields {
+                        visit(&f.ty, format!(".{}", f.name))?;
+                    }
+                } else {
+                    out.push(path.to_string());
+                }
+            }
+            Self::Tuple(ts) => {
+                for (i, t) in ts.iter().enumerate() {
+                    visit(t, format!(".{i}"))?;
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn render(&self, products: &Products<'_>, form: Form, place: &str) -> String {
+        match self {
+            Self::Named(t) => match (form, products.contains_key(t)) {
+                (Form::Type, true) => format!("Partial{t}"),
+                (Form::Type, false) => format!("std::partial::Slot<{t}>"),
+                (Form::Empty, true) => format!("{t}::uninit()"),
+                (Form::Empty, false) => "std::partial::Slot::Empty".into(),
+                (Form::Open, true) => format!("{place}.open()"),
+                (Form::Open, false) => format!("std::partial::Slot::Full({place})"),
+                (Form::Finish, _) => format!("{place}.finish()"),
+            },
+            Self::Tuple(ts) => {
+                let parts = ts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| t.render(products, form, &format!("{place}.{i}")))
+                    .collect::<Vec<_>>();
+                let comma = if ts.len() == 1 { "," } else { "" };
+                format!("({}{comma})", parts.join(", "))
+            }
+        }
+    }
+}
+
+// Tags are used at selection. The equations also preserve the precise
+// contents in both directions for callers with payload obligations.
+fn contract(paths: &[String], partial: &str, tag: Option<&str>, whole: Option<&str>) -> String {
+    let mut tests = vec![];
+    for path in paths {
+        if let Some(tag) = tag {
+            tests.push(format!(
+                "@(matches!({partial}{path}, std::partial::Slot::{tag}))"
+            ));
+        }
+        if let Some(value) = whole {
+            tests.push(format!(
+                "@({partial}{path} === std::partial::Slot::Full({value}{path}))"
+            ));
+        }
+    }
+    if tests.is_empty() {
+        return String::new();
+    }
+    let clause = if partial == "self" && whole.is_none() {
+        "needs"
+    } else {
+        "gives"
+    };
+    format!("{clause}({})", tests.join(", "))
 }
 
 fn generate(products: &Products<'_>, name: &str, p: &Product<'_>, code: &mut String) -> Option<()> {
     let mut paths = Vec::new();
-    leaves(products, name, "", 0, &mut paths)?;
+    Shape::Named(name).leaves(products, "", 0, &mut 1024, &mut paths)?;
     let vis = p.visibility;
     let convert = if p.fields.iter().all(|f| f.visibility == "pub") {
         vis
@@ -89,17 +175,14 @@ fn generate(products: &Products<'_>, name: &str, p: &Product<'_>, code: &mut Str
             name: x,
             ty: t,
         } = field;
-        if products.contains_key(t) {
-            fields.push(format!("{visibility} {x}: Partial{t}"));
-            empty.push(format!("{x}: {t}::uninit()"));
-            opened.push(format!("{x}: self.{x}.open()"));
-            finished.push(format!("{x}: self.{x}.finish()"));
-        } else {
-            fields.push(format!("{visibility} {x}: std::partial::Slot<{t}>"));
-            empty.push(format!("{x}: std::partial::Slot::Empty"));
-            opened.push(format!("{x}: std::partial::Slot::Full(self.{x})"));
-            finished.push(format!("{x}: self.{x}.finish()"));
-        }
+        let place = format!("self.{x}");
+        fields.push(format!(
+            "{visibility} {x}: {}",
+            t.render(products, Form::Type, &place)
+        ));
+        empty.push(format!("{x}: {}", t.render(products, Form::Empty, &place)));
+        opened.push(format!("{x}: {}", t.render(products, Form::Open, &place)));
+        finished.push(format!("{x}: {}", t.render(products, Form::Finish, &place)));
     }
     writeln!(
         code,
@@ -118,16 +201,18 @@ impl {name} {{
     {{ Partial{name} {{ {} }} }}
 }}
 impl Partial{name} {{
-    {convert} fn finish(self) -> {name}
+    {convert} fn finish(self) -> (w: {name})
+        {}
         {}
     {{ {name} {{ {} }} }}
 }}",
         fields.join(", "),
-        contract(&paths, "gives", "p", "Empty"),
+        contract(&paths, "p", Some("Empty"), None),
         empty.join(", "),
-        contract(&paths, "gives", "p", "Full(_)"),
+        contract(&paths, "p", Some("Full(_)"), Some("self")),
         opened.join(", "),
-        contract(&paths, "needs", "self", "Full(_)"),
+        contract(&paths, "self", Some("Full(_)"), None),
+        contract(&paths, "self", None, Some("w")),
         finished.join(", ")
     )
     .ok()?;
@@ -139,9 +224,15 @@ pub(super) fn companions(parsed: &Parsed, text: &str) -> Result<String, String> 
         return Ok(String::new());
     }
     let mut products = Products::new();
-    for item in parsed.tree.root().children().filter(|i| derives(*i, text)) {
-        let unsupported =
-            || "Partible requires a non-generic product with named runtime fields".to_string();
+    for item in parsed
+        .tree
+        .root()
+        .children()
+        .filter(|i| derives_partible(*i, text))
+    {
+        let unsupported = || {
+            "Partible currently requires a non-generic struct with named fields of named types or tuples".to_string()
+        };
         if item.kind() != K::StructItem
             || item.children().any(|n| {
                 !matches!(
@@ -165,11 +256,11 @@ pub(super) fn companions(parsed: &Parsed, text: &str) -> Result<String, String> 
             .map(|n| {
                 let ty = n
                     .children()
-                    .find(|t| matches!(t.kind(), K::PathType | K::ArrayType | K::TupleType))
+                    .find(|t| matches!(t.kind(), K::PathType | K::TupleType))
                     .ok_or_else(unsupported)?;
                 Ok(Field {
                     name: n.child(K::Ident).ok_or_else(unsupported)?.text(text),
-                    ty: ty.text(text),
+                    ty: Shape::read(ty, text).ok_or_else(unsupported)?,
                     visibility: visibility(n, text),
                 })
             })

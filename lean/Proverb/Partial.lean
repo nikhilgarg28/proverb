@@ -157,12 +157,56 @@ theorem no_other_share {den : Nat} {x y : Cell α} (h : Exclusive den x) :
 
 variable {a : Layout α} {b : Layout β} {den : Nat}
 
-def Cell.move (x : Cell α) (_ : Exclusive den x) (v : β) : Cell β :=
+/-- Heap permissions are observations of one cell. Splitting preserves the
+    snapshot, including the distinction between Empty and Full(Empty). -/
+def share (x : Cell α) (n : Nat) : Cell α := { x with units := n }
+
+def combine (x y : Cell α) (_ : Compatible den x y) : Cell α :=
+  share x (x.units + y.units)
+
+theorem share_compatible (x : Cell α) (_h : Exclusive den x) (k : Nat)
+    (hk : 0 < k) (lt : k < den) : Compatible den (share x k) (share x (den-k)) := by
+  refine ⟨rfl, rfl, rfl, rfl, hk, Nat.sub_pos_of_lt lt, ?_⟩
+  change k + (den-k) ≤ den
+  omega
+
+theorem recombine (x : Cell α) (h : Exclusive den x) (k : Nat)
+    (hk : 0 < k) (lt : k < den) :
+    combine (share x k) (share x (den-k)) (share_compatible x h k hk lt) = x := by
+  have e : k + (den-k) = x.units := by have := h.1; omega
+  simp [combine, share, e]
+
+def writeCell (x : Cell α) (_ : Exclusive den x) (_ : x.state = none) (v : α) : Cell α :=
+  { x with state := some v }
+
+def takeCell (x : Cell α) (_ : Exclusive den x) (h : x.state.isSome) : α × Cell α :=
+  (x.state.get h, { x with state := none })
+
+theorem write_take (x : Cell α) (h : Exclusive den x) (e : x.state = none) (v : α) :
+    takeCell (den := den) (writeCell x h e v) h rfl = (v,x) := by
+  cases x
+  simp_all [takeCell, writeCell]
+  exact e.symm
+
+/-- A cell conversion changes only the typed observation of a full cell.
+    No primitive for arbitrary retyping is exported. -/
+private def Cell.move (x : Cell α) (_ : Exclusive den x) (v : β) : Cell β :=
   ⟨x.origin, x.index, x.address, x.units, some v⟩
 
 def finishCell (p : Conversion a b) (x : Cell α) (ex : Exclusive den x)
     (v : α) (_ : x.state = some v) (h : p.full v) : Cell β :=
   x.move ex (p.finish v h)
+
+def openCell (p : Conversion a b) (x : Cell β) (ex : Exclusive den x)
+    (v : β) (_ : x.state = some v) : Cell α :=
+  x.move ex (p.opened v)
+
+theorem open_finish_cell (p : Conversion a b) (x : Cell β) (ex : Exclusive den x)
+    (v : β) (hx : x.state = some v) :
+    finishCell (den := den) p (openCell p x ex v hx) ex (p.opened v) rfl (p.opened_full v) = x := by
+  cases x
+  simp_all [Cell.move, finishCell, openCell, p.fin_opened]
+  exact hx.symm
 
 theorem cell_preserves (p : Conversion a b) (x : Cell α) (ex : Exclusive den x)
     (v : α) (hx : x.state = some v) (h : p.full v) :
@@ -176,9 +220,9 @@ theorem cell_preserves (p : Conversion a b) (x : Cell α) (ex : Exclusive den x)
 
 theorem cell_roundtrip (p : Conversion a b) (x : Cell α) (ex : Exclusive den x)
     (v : α) (hx : x.state = some v) (h : p.full v) :
-    (finishCell p x ex v hx h).move (den := den) ex (p.opened (p.finish v h)) = x := by
+    openCell (den := den) p (finishCell p x ex v hx h) ex (p.finish v h) rfl = x := by
   cases x
-  simp_all [Cell.move, finishCell, p.opened_fin]
+  simp_all [Cell.move, finishCell, openCell, p.opened_fin]
   exact hx.symm
 
 theorem split_join (xs : List (Cell α)) (n : Nat) : xs.take n ++ xs.drop n = xs :=
@@ -214,5 +258,89 @@ theorem commit_spec (r : Reserve α) (xs : List α) (h : Ready r xs) :
 example : ¬ Ready ⟨0, 0, [], [some 1, none, some 2]⟩ [1] := by unfold Ready; decide
 example : ¬ Ready ⟨0, 0, [], [none, some 2]⟩ [1,2] := by unfold Ready; decide
 example : Ready (α := Nat) ⟨0, 0, [], []⟩ [] := by unfold Ready; decide
+
+/-- A builder's only runtime metadata is its length. The values below are
+    the logical witness for the full prefix, including zero-sized elements. -/
+structure Filling (α : Type) (n : Nat) where
+  written : List α
+  bound : written.length ≤ n
+
+namespace Filling
+
+variable {n : Nat}
+
+def empty : Filling α n := ⟨[], Nat.zero_le _⟩
+def slots (f : Filling α n) : List (Option α) :=
+  f.written.map some ++ List.replicate (n - f.written.length) none
+
+theorem length (f : Filling α n) : f.slots.length = n := by
+  simp only [slots, List.length_append, List.length_map, List.length_replicate]
+  have := f.bound
+  omega
+
+def push (f : Filling α n) (x : α) (h : f.written.length < n) : Filling α n :=
+  ⟨f.written ++ [x], by simp; omega⟩
+
+theorem next_empty (f : Filling α n) (h : f.written.length < n) :
+    f.slots[f.written.length]? = some none := by
+  have eq : n - f.written.length = (n - (f.written.length + 1)) + 1 := by omega
+  rw [slots, List.getElem?_append_right (by simp), List.length_map, Nat.sub_self, eq]
+  simp [List.replicate_succ]
+
+theorem push_slots (f : Filling α n) (x : α) (h : f.written.length < n) :
+    (f.push x h).slots = f.slots.set f.written.length (some x) := by
+  have eq : n - f.written.length = (n - (f.written.length + 1)) + 1 := by omega
+  simp only [slots, push, List.map_append, List.length_append, List.length_singleton, eq]
+  rw [List.set_append_right f.written.length (some x) (by simp), List.length_map, Nat.sub_self, List.replicate_succ]
+  simp
+
+theorem initialized (f : Filling α n) (i : Nat) (h : i < f.written.length) :
+    f.slots[i]? = some (some f.written[i]) := by
+  rw [slots, List.getElem?_append_left (by simpa using h)]
+  simp [h]
+
+theorem ready (f : Filling α n) (block address : Nat) (live : List α) :
+    Ready ⟨block,address,live,f.slots⟩ f.written := by
+  unfold Ready
+  rw [length]
+  rfl
+
+def finish (f : Filling α n) (_ : f.written.length = n) : List α := f.written
+
+theorem finish_slots (f : Filling α n) (h : f.written.length = n) :
+    (f.finish h).map some = f.slots := by simp [finish, slots, h]
+
+end Filling
+
+/-- A consuming map visits the head first, takes it, threads the state of
+    the step, then writes one output slot. Failure indicates a hole. -/
+def mapSlots (step : σ → α → σ × β) (s : σ) :
+    List (Option α) → Option (σ × List (Option α) × List (Option β))
+  | [] => some (s, [], [])
+  | none :: _ => none
+  | some x :: xs => do
+    let (next, y) := step s x
+    let (last, taken, outputs) ← mapSlots step next xs
+    return (last, none :: taken, some y :: outputs)
+
+def orderedMap (step : σ → α → σ × β) (s : σ) : List α → σ × List β
+  | [] => (s, [])
+  | x :: xs =>
+    let (next, y) := step s x
+    let (last, ys) := orderedMap step next xs
+    (last, y :: ys)
+
+theorem map_slots_spec (step : σ → α → σ × β) (s : σ) (xs : List α) :
+    mapSlots step s (xs.map some) =
+      some ((orderedMap step s xs).1, List.replicate xs.length none,
+            (orderedMap step s xs).2.map some) := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons x xs ih =>
+    simp [mapSlots, orderedMap, ih, List.replicate_succ]
+
+example : mapSlots (fun (s x : Nat) => (10*s+x, s)) 0 [some 2, some 7] =
+    some (27, [none, none], [some 0, some 2]) := by decide
+example : mapSlots (fun (s x : Nat) => (s, x)) 0 [some 2, none] = none := by decide
 
 end Proverb.Partial

@@ -18,6 +18,7 @@ pub mod identity;
 pub mod items;
 pub mod keys;
 mod members;
+mod partial;
 mod projection;
 mod queries;
 pub mod record;
@@ -1174,6 +1175,21 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
             let Some(declared) = tr.associated.iter().find(|d| d.name == a.name) else {
                 continue;
             };
+            if reader.std().is_lang(*interface, "partible")
+                && !partial::representation(reader, sigs, value, imp.self_ty)
+            {
+                out.push((
+                    imp.file,
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        "this is not the partial representation of the implementing type",
+                        reader.node(imp.file, a.node).span(),
+                        "the associated type must preserve its declared fields and slot payloads",
+                    )
+                    .help("derive Partible on a product, or use Slot<Self> for an opaque leaf"),
+                ));
+                continue;
+            }
             let missing = queries::associated_value_classes(
                 reader,
                 sigs,
