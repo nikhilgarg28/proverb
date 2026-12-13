@@ -596,3 +596,74 @@ taskset -c 2 python3 perf/partial/compare.py \
     --programs control.prvb prefix-loop.prvb copy-prefix.prvb quantified.prvb \
     --batches 2 --output /tmp/compare.json
 ```
+
+The optimized drivers are from `51931f32` and `478db9e3`. In the
+[first run](prefix-rewrite-concurrent.json) a separate process was
+rebuilding a standard library. The [second run](prefix-rewrite-repeat.json)
+used three batches. In that run, elapsed time rose from 1,033 to 1,316 ms
+on the loop and from 797 to 1,040 ms on the Copy builder. The medians
+inside Chapter 13 rose by 9 and 13 ms. Individual samples varied widely.
+For example, ordinary type checking on the same Copy builder and earlier
+driver took between 139 and 699 ms.
+
+The [larger run](prefix-rewrite-focused.json) used the same CPU affinity
+and `--programs prefix-loop.prvb copy-prefix.prvb --batches 8`. Each cell
+is the median of 16 warm checks per compiler in milliseconds.
+
+| Program | Process CPU before → after | Elapsed before → after | Chapter 13 before → after |
+| --- | ---: | ---: | ---: |
+| Loop | 949 → 962 | 969 → 998 | 588 → 587 |
+| Copy builder | 837 → 820 | 871 → 868 | 449 → 467 |
+
+The larger run did not reproduce the roughly 30% increase in elapsed
+time. It also does not establish a speedup. The benefit is that the
+compiler can now check the arithmetic example. The [large checker
+control](../log.jsonl) took 200.31 ms with one worker and 69.57 ms
+with automatic workers after this change.
+
+## The first check after rebuilding the compiler
+
+An empty [standard-library directory](../../compiler/crates/sysroot/src/lib.rs)
+changes the meaning of `std-load`. The driver resolves, type checks,
+elaborates and checks the standard library, then writes its checked image.
+A subsequent invocation can use that image directly. The
+[compiler stamp](../../compiler/crates/sysroot/build.rs) covers standard
+library sources and the compiler components that produce the image.
+An elaborator edit can force a rebuild. Changing only downstream machine
+code generation leaves the stamp intact.
+
+The [four checks](prefix-sysroot.json) used the optimized driver from
+`478db9e3` on CPU 1 of the same shared VM. Only the checked library
+directory started empty. Parsing could reuse the cache. Other checks ran
+on the machine. The fresh result is one sample. The warm wall times
+ranged from 0.416 to 1.424 seconds.
+
+| Constant control | Wall time | Std load | Chapter 13 check |
+| --- | ---: | ---: | ---: |
+| Fresh library directory | 76.743 s | 76.378 s | 6.8 ms |
+| Median of the next three | 0.469 s | 0.112 s | 3.6 ms |
+
+To reproduce, use the same directory for all four invocations.
+
+```sh
+root=$(mktemp -d)
+for run in 0 1 2 3
+do
+    PROVERB_SYSROOT="$root" taskset -c 1 /tmp/after/proverb check \
+        perf/partial/control.prvb --chapter13 --profile release --backend llvm \
+        --timings-json "$root/$run.json"
+done
+```
+
+A separate check with the default CPU affinity used the same executable
+and the previously installed, stale image. The driver reported 63.093 s
+total, of which 62.937 s was `std-load`. The immediate repeat took
+198 ms including 69 ms in `std-load`. Both fresh library directories and
+the refreshed one contained byte-identical `std-64.core` files. The
+raw driver reports and image hash are in the same file. Each of these
+last two numbers comes from a single check.
+
+A toolchain build can run `proverb std build` once and include the
+matching `proverb-sysroot` directory beside the executable. This moves
+work out of the first invocation. The stamp still has to match. Improving
+prefix proofs affects a different part of compilation.

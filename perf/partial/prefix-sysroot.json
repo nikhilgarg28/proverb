@@ -1,0 +1,259 @@
+{
+  "compiler": "9b2d50d10bf0a0e6f32c663d6be0484277c7b2dea42500675d0867340711e171",
+  "source": "7e4d3af040fdbb9314d30160c9e904b0f6218df78c4f3a6894a1d66fc66433e3",
+  "program": "control.prvb",
+  "flags": [
+    "--chapter13",
+    "--profile",
+    "release",
+    "--backend",
+    "llvm"
+  ],
+  "runs": [
+    {
+      "fresh_sysroot": true,
+      "wall_s": 76.7431019870055,
+      "cpu_s": 74.49628799999999,
+      "stages_ms": {
+        "package-resolution": 0.960699,
+        "package-graph": 0.060271,
+        "cache-context": 18.450011999999997,
+        "load-modules": 0.535792,
+        "parse-files": 0.0,
+        "dependency-trust": 0.001201,
+        "std-prefix": 51.168833,
+        "resolve": 2.6359679999999996,
+        "typecheck": 220.78539999999998,
+        "std-load": 76378.32523100001,
+        "chapter13-frontend": 0.7357349999999999,
+        "generic-growth": 16.786509000000002,
+        "chapter13-check": 6.811813,
+        "chapter13-erase": 6.820567,
+        "backend-prepare": 0.34872400000000003
+      }
+    },
+    {
+      "fresh_sysroot": false,
+      "wall_s": 1.4240456750048907,
+      "cpu_s": 1.25605800000001,
+      "stages_ms": {
+        "package-resolution": 0.348493,
+        "package-graph": 0.042534,
+        "cache-context": 19.88539,
+        "load-modules": 0.105468,
+        "parse-files": 0.0,
+        "dependency-trust": 0.001132,
+        "std-prefix": 51.276534,
+        "resolve": 2.910663,
+        "typecheck": 404.03633,
+        "std-load": 862.197263,
+        "chapter13-frontend": 4.367583000000001,
+        "generic-growth": 16.562304,
+        "chapter13-check": 5.212229,
+        "chapter13-erase": 4.842835999999999,
+        "backend-prepare": 0.356323
+      }
+    },
+    {
+      "fresh_sysroot": false,
+      "wall_s": 0.4164553699956741,
+      "cpu_s": 0.3689629999999937,
+      "stages_ms": {
+        "package-resolution": 0.8760420000000001,
+        "package-graph": 0.039489,
+        "cache-context": 29.557396999999998,
+        "load-modules": 0.41127600000000003,
+        "parse-files": 0.0,
+        "dependency-trust": 0.001162,
+        "std-prefix": 54.598028,
+        "resolve": 2.597982,
+        "typecheck": 171.629704,
+        "std-load": 76.150673,
+        "chapter13-frontend": 0.511737,
+        "generic-growth": 10.291929999999999,
+        "chapter13-check": 3.593814,
+        "chapter13-erase": 3.561546,
+        "backend-prepare": 0.19184700000000002
+      }
+    },
+    {
+      "fresh_sysroot": false,
+      "wall_s": 0.46919534399785334,
+      "cpu_s": 0.4206530000000015,
+      "stages_ms": {
+        "package-resolution": 0.390635,
+        "package-graph": 0.04015,
+        "cache-context": 19.055649000000003,
+        "load-modules": 0.092499,
+        "parse-files": 0.0,
+        "dependency-trust": 0.0013319999999999999,
+        "std-prefix": 46.634307,
+        "resolve": 2.8002550000000004,
+        "typecheck": 203.295431,
+        "std-load": 112.143042,
+        "chapter13-frontend": 0.588071,
+        "generic-growth": 15.309415999999999,
+        "chapter13-check": 3.5479249999999998,
+        "chapter13-erase": 3.125623,
+        "backend-prepare": 0.360941
+      }
+    }
+  ],
+  "image_sha256": "2f0c0dd51dba557270bc54f499e5796cb3437becbbc78853176bc446cdf45a7a",
+  "default_affinity": {
+    "stale": {
+      "artifact": null,
+      "backend": "llvm",
+      "command": "check",
+      "compiler": "0.0.0",
+      "emit": null,
+      "host": "x86_64-linux",
+      "profile": "release",
+      "schema": 1,
+      "stages": [
+        {
+          "ms": 0.9917140000000001,
+          "stage": "package-resolution"
+        },
+        {
+          "ms": 0.061752,
+          "stage": "package-graph"
+        },
+        {
+          "ms": 20.164080000000002,
+          "stage": "cache-context"
+        },
+        {
+          "ms": 0.229133,
+          "stage": "load-modules"
+        },
+        {
+          "ms": 0.0,
+          "recomputed": 0,
+          "reused": 1,
+          "stage": "parse-files"
+        },
+        {
+          "ms": 0.001542,
+          "stage": "dependency-trust"
+        },
+        {
+          "ms": 46.078627,
+          "stage": "std-prefix"
+        },
+        {
+          "ms": 2.963516,
+          "stage": "resolve"
+        },
+        {
+          "ms": 56.028959,
+          "stage": "typecheck"
+        },
+        {
+          "ms": 62936.758203,
+          "stage": "std-load"
+        },
+        {
+          "ms": 0.78069,
+          "stage": "chapter13-frontend"
+        },
+        {
+          "ms": 11.1878,
+          "stage": "generic-growth"
+        },
+        {
+          "ms": 5.238893,
+          "stage": "chapter13-check"
+        },
+        {
+          "ms": 4.486045,
+          "stage": "chapter13-erase"
+        },
+        {
+          "ms": 0.37884799999999996,
+          "stage": "backend-prepare"
+        }
+      ],
+      "success": true,
+      "threads": 0,
+      "total_ms": 63092.706731
+    },
+    "warm": {
+      "artifact": null,
+      "backend": "llvm",
+      "command": "check",
+      "compiler": "0.0.0",
+      "emit": null,
+      "host": "x86_64-linux",
+      "profile": "release",
+      "schema": 1,
+      "stages": [
+        {
+          "ms": 1.503784,
+          "stage": "package-resolution"
+        },
+        {
+          "ms": 0.041783,
+          "stage": "package-graph"
+        },
+        {
+          "ms": 21.396933999999998,
+          "stage": "cache-context"
+        },
+        {
+          "ms": 0.32673,
+          "stage": "load-modules"
+        },
+        {
+          "ms": 0.0,
+          "recomputed": 0,
+          "reused": 1,
+          "stage": "parse-files"
+        },
+        {
+          "ms": 0.0014219999999999999,
+          "stage": "dependency-trust"
+        },
+        {
+          "ms": 31.237065,
+          "stage": "std-prefix"
+        },
+        {
+          "ms": 3.030333,
+          "stage": "resolve"
+        },
+        {
+          "ms": 53.295606,
+          "stage": "typecheck"
+        },
+        {
+          "ms": 69.069962,
+          "stage": "std-load"
+        },
+        {
+          "ms": 0.454652,
+          "stage": "chapter13-frontend"
+        },
+        {
+          "ms": 8.860773,
+          "stage": "generic-growth"
+        },
+        {
+          "ms": 2.806107,
+          "stage": "chapter13-check"
+        },
+        {
+          "ms": 2.0027019999999998,
+          "stage": "chapter13-erase"
+        },
+        {
+          "ms": 0.396154,
+          "stage": "backend-prepare"
+        }
+      ],
+      "success": true,
+      "threads": 0,
+      "total_ms": 198.207035
+    }
+  }
+}
