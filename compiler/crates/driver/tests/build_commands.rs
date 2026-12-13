@@ -4735,13 +4735,13 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
                 r#"
         {other}
         fn leaf() -> u32 {{ {body} }}
-        fn caller() -> u32 {{ leaf() }}
-        #[test] fn probe() -> Result<(),u32> {{ Err(caller()) }}
+        fn caller(take: bool) -> u32 {{ if take {{ leaf() }} else {{ untaken() }} }}
+        #[test] fn probe() -> Result<(),u32> {{ Err(caller(true)) }}
     "#
             ),
         )
     };
-    edit("37u32", "");
+    edit("37u32", "fn untaken() -> u32 { 10u32 }");
     let cold = run();
     let report = |out: &Output, code: u32| {
         assert!(!out.status.success());
@@ -4758,11 +4758,19 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     let warm = run();
     report(&warm, 37);
     assert_reuse(&warm, "jitter-object", compiled, 0);
-    edit("4294967295u32", "fn unrelated() {}");
+    assert_reuse(&warm, "jitter-ir", 0, 0);
+    edit("37u32", "fn untaken() -> u32 { 19u32 }");
+    let untaken = run();
+    report(&untaken, 37);
+    assert_reuse(&untaken, "jitter-object", compiled, 0);
+    edit(
+        "4294967295u32",
+        "#[test] fn unrelated() {} fn untaken() -> u32 { 19u32 }",
+    );
     let changed = run();
     report(&changed, u32::MAX);
     assert_reuse(&changed, "jitter-object", compiled - 1, 1);
-    edit("42u32", "fn invalid() -> u32 { 4294967295u32 + 1u32 }");
+    edit("42u32", "fn untaken() -> u32 { 4294967295u32 + 1u32 }");
     let invalid = run();
     assert!(
         !invalid.status.success() && text(&invalid).contains("P0312"),
@@ -4771,4 +4779,48 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     );
     assert!(invalid.stdout.is_empty());
     assert!(!text(&invalid).contains("jitter-prepare"));
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        #[test] fn passes() {}
+        #[test] fn reports() -> Result<(),u32> { Err(37u32) }
+    "#,
+    );
+    let run = |opts: &[&str]| {
+        let mut args = vec!["test", "--timings"];
+        args.extend_from_slice(opts);
+        args.extend(["--", "--format", "json", "--test-threads", "2"]);
+        let out = w.run(&args);
+        assert!(!out.status.success());
+        let rows: Vec<Value> = String::from_utf8(out.stdout.clone())
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut event: Value = serde_json::from_str(line).unwrap();
+                event.as_object_mut().unwrap().remove("duration_seconds");
+                event
+            })
+            .collect();
+        assert!(rows.iter().any(|r| r["code"] == 37), "{}", text(&out));
+        (text(&out), rows)
+    };
+    let (log, lazy) = run(&["--jitter", "--release", "-j", "2"]);
+    assert!(log.contains("jitter-object"), "{log}");
+    let (fallback, shared) = run(&["--jitter", "-j", "1"]);
+    // The development profile's shared Result adapter uses witness data.
+    assert!(
+        fallback.contains("jitter-fallback") && !fallback.contains("jitter-object"),
+        "{fallback}"
+    );
+    let (_, eager) = run(&["--chapter13", "-j", "1"]);
+    assert_eq!(lazy, eager);
+    assert_eq!(shared, eager);
 }

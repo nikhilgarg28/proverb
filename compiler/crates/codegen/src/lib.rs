@@ -60,6 +60,20 @@ impl<'p> Interface<'p> {
     }
 }
 
+/// An immutable runtime program whose interface has passed validation.
+/// A test target owns this between discovery and selection of its roots.
+pub struct VerifiedProgram(Program);
+impl VerifiedProgram {
+    pub fn new(program: Program, threads: usize) -> Result<Self> {
+        Interface::new(&program, threads)?;
+        Ok(Self(program))
+    }
+
+    pub fn interface(&self) -> Interface<'_> {
+        Interface { program: &self.0 }
+    }
+}
+
 /// Immutable, verified IR and signature-checked runtime bindings. The borrow
 /// prevents either from changing between preparation and code generation.
 pub struct Prepared<'p> {
@@ -71,21 +85,25 @@ pub struct Prepared<'p> {
 }
 impl<'p> Prepared<'p> {
     pub fn new(program: &'p Program, options: &'p Options) -> Result<Self> {
-        Self::prepare(program, options, None)
+        Self::prepare(Interface::new(program, options.threads)?, options, None)
     }
 
     /// Verify the runtime program before selecting executable roots. Keep
     /// original IDs so different selections can share backend artifacts.
-    pub fn for_roots(program: &'p Program, options: &'p Options, roots: &[usize]) -> Result<Self> {
-        Self::prepare(program, options, Some(roots))
+    pub fn for_roots(
+        interface: Interface<'p>,
+        options: &'p Options,
+        roots: &[usize],
+    ) -> Result<Self> {
+        Self::prepare(interface, options, Some(roots))
     }
 
     fn prepare(
-        program: &'p Program,
+        interface: Interface<'p>,
         options: &'p Options,
         roots: Option<&[usize]>,
     ) -> Result<Self> {
-        Interface::new(program, options.threads)?;
+        let program = interface.program();
         let mut called = BTreeSet::new();
         let mut statics = roots.map(|_| BTreeSet::new());
         let selected = if let Some(roots) = roots {
