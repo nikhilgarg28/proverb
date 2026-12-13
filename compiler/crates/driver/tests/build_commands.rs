@@ -5148,6 +5148,11 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             false,
             Some("P0201"),
         ),
+        (
+            "unfold-term/signature-private-field.reject",
+            false,
+            Some("P0250"),
+        ),
     ] {
         let w = Workspace::new();
         let fixture: Value =

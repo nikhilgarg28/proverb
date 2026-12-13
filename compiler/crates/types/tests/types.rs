@@ -708,39 +708,6 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
     );
     // Exercise typed replay independently of the driver's decision to
     // publish a package's pending artifacts only after admission.
-    use proverb_types::identity::Identity;
-    use proverb_types::replay::{Revision, SourceCache};
-    type Key = (&'static str, Identity, Identity, Revision);
-    #[derive(Default)]
-    struct Memory(std::sync::Mutex<std::collections::HashMap<Key, Vec<u8>>>);
-    impl SourceCache for Memory {
-        fn read(
-            &self,
-            stage: &'static str,
-            archive: Identity,
-            slot: Identity,
-            revision: Revision,
-        ) -> Option<Vec<u8>> {
-            self.0
-                .lock()
-                .unwrap()
-                .get(&(stage, archive, slot, revision))
-                .cloned()
-        }
-        fn write(
-            &self,
-            stage: &'static str,
-            archive: Identity,
-            slot: Identity,
-            revision: Revision,
-            bytes: Vec<u8>,
-        ) {
-            self.0
-                .lock()
-                .unwrap()
-                .insert((stage, archive, slot, revision), bytes);
-        }
-    }
     let cache = Memory::default();
     for (workers, hits) in [(1, 0), (4, 2)] {
         let (checked, reuse) = proverb_types::check_for_export(
@@ -799,4 +766,111 @@ fn expected_results_cannot_supply_a_contract_index() {
         fn pass<k: Lifetime>(x: Ref<k, u32>) -> Ref<k, u32> { same(x) }",
         false,
     );
+}
+
+#[test]
+fn signature_openings_preserve_the_visibility_of_one_layer() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../litmus-packages/unfold-term/signature-private-field.reject.json"
+    ))
+    .unwrap();
+    let source = fixture["files"]["app/src/lib.prvb"].as_str().unwrap();
+    let check = |text: &str, hidden: Option<&str>| {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), usize::from(hidden.is_some()), "{shown}");
+        if let Some(name) = hidden {
+            assert!(shown.contains("private") && shown.contains(name), "{shown}");
+        }
+    };
+    check(source, Some("`b`"));
+    check(&source.replace(", b: u32", ", pub b: u32"), None);
+    check(
+        &source.replace("pub logic fn ordered_eq", "logic fn ordered_eq"),
+        None,
+    );
+    // A visible helper remains opaque even if its own body reads a private field.
+    let helper = source.replace(
+        "p.a <= p.b }",
+        "Self::helper(p) }\n    pub logic fn helper(p: ModelOf<Pair>) -> Prop { p.a <= p.b }",
+    );
+    check(&helper, None);
+    check(
+        &helper.replace("pub logic fn helper", "logic fn helper"),
+        Some("`helper`"),
+    );
+    check(
+        &source.replace(
+            "-> @(Self::ordered(p) === unfold!(Self::ordered(p))) { _ }",
+            "-> Prop { unfold!(Self::ordered(p)) }",
+        ),
+        None,
+    );
+}
+
+use proverb_types::identity::Identity;
+use proverb_types::replay::{Revision, SourceCache};
+type Key = (&'static str, Identity, Identity, Revision);
+#[derive(Default)]
+struct Memory(std::sync::Mutex<std::collections::HashMap<Key, Vec<u8>>>);
+impl SourceCache for Memory {
+    fn read(
+        &self,
+        stage: &'static str,
+        archive: Identity,
+        slot: Identity,
+        revision: Revision,
+    ) -> Option<Vec<u8>> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&(stage, archive, slot, revision))
+            .cloned()
+    }
+    fn write(
+        &self,
+        stage: &'static str,
+        archive: Identity,
+        slot: Identity,
+        revision: Revision,
+        bytes: Vec<u8>,
+    ) {
+        self.0
+            .lock()
+            .unwrap()
+            .insert((stage, archive, slot, revision), bytes);
+    }
+}
+
+#[test]
+fn replayed_opening_checks_the_current_definition() {
+    let (std, types) = prefix();
+    let cache = Memory::default();
+    for (workers, expression, hits, errors) in
+        [(1, "true", 0, 0), (4, "hidden()", 1, 1), (2, "true", 1, 0)]
+    {
+        let sources = PackageSource::from_example(&format!(
+            "pub fn check() needs(@(unfold!(predicate()))) {{}}
+            logic fn hidden() -> Prop {{ true }}
+            pub logic fn predicate() -> Prop {{ {expression} }}"
+        ));
+        let parsed = parse_all(&sources, workers);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, workers);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let (checked, reuse) = proverb_types::check_for_export(
+            types,
+            &resolved,
+            workers,
+            proverb_target::Target::host(),
+            Some((&cache, true)),
+        );
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), errors, "{shown}");
+        assert_eq!(reuse.bodies.reused, hits, "{shown}");
+        assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+        if errors != 0 {
+            assert!(shown.contains("private helper `hidden`"), "{shown}");
+        }
+    }
 }
