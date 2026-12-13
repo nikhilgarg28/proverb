@@ -245,6 +245,7 @@ Adjust the binary path if `CARGO_TARGET_DIR` is set.
 cargo build --release -p proverb-driver --features jitter
 cargo xtask package-matrix target/release/proverb > /tmp/packages.jsonl
 cargo xtask package-matrix target/release/proverb fn-entry/main-
+cargo xtask package-matrix target/release/proverb --loose > /tmp/sources.jsonl
 ```
 
 An optional prefix selects names under `litmus-packages/`. Each decided
@@ -253,6 +254,12 @@ directories for the two offline `check` commands. The `fn-entry/main-`
 cases also select `--executable`. Each JSON line records both verdicts, error
 codes and whether a single error matched the fixture's file and message
 substring. A warning cannot satisfy a rejection.
+
+Use `--loose` before the prefix for a separate source-only comparison.
+This selects fixtures containing just the entry manifest and its sibling
+`main.prvb`. Both compilers check the original directory as loose source,
+bypassing manifest resolution. The JSON field `loose` distinguishes these
+observations. A source success leaves the manifest result unchanged.
 
 The command exits unsuccessfully for a Chapter 13 verdict or diagnostic
 mismatch. The summary counts these and the skipped cases. A missing corpus,
