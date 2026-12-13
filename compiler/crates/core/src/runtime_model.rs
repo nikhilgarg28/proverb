@@ -6,6 +6,7 @@ use crate::{ModelOrigin, Program, Ty};
 use num_bigint::BigUint;
 use std::collections::{BTreeSet, HashMap};
 pub mod enum_elimination;
+pub(crate) mod record;
 
 type Result<T> = std::result::Result<T, String>;
 pub type Models = HashMap<String, Term>;

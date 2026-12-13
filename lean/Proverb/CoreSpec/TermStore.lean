@@ -78,6 +78,7 @@ def internTms : KTms → SM (Array UInt32)
     let t ← internTm t
     pure (#[t] ++ (← internTms rest))
 def internShape : Shape → SM UInt32
+  | .proof p => do mk { tag := tagShapeProof, a := ← internTm p }
   | .scalar ty => do mk { tag := tagShapeScalar, a := ← internTm ty }
   | .record name fields => do
     let n ← sym name

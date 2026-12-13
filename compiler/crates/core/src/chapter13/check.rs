@@ -811,7 +811,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         match j {
             RProj::Field(f) => match self.k.fields_of(self.st, t) {
                 Some(fs) => match lookup(&fs, f.as_str()) {
-                    Some(u) => !self.k.depended_on(t, f) && self.through(u, rest),
+                    // A whole update cannot silently reuse a proof about
+                    // the old field. Require unpack and pack in this case.
+                    Some(u) => {
+                        !fs.iter().any(|(g, ty)| g != f && ty.mentions(self.st, f))
+                            && self.through(u, rest)
+                    }
                     None => false,
                 },
                 None => false,

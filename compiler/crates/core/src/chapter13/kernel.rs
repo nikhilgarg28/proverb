@@ -19,7 +19,7 @@ use super::{
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Definition, Inductive, Term};
-use crate::runtime_model;
+use crate::runtime_model::{self, record as dependent};
 use crate::syntax::ModelOrigin;
 use proverb_store::terms::{Id, Store, Sym};
 use std::cell::RefCell;
@@ -2432,13 +2432,28 @@ impl<'p> Kernel<'p> {
                     None => image(st, t),
                 };
                 let fields = self.fields_at(st, &image, &model, d, args, indices)?;
-                let shapes = fields
-                    .iter()
-                    .map(|(f, t)| {
-                        self.shape_of_ty_fuel(st, fuel - 1, t)
-                            .map(|s| (f.clone(), s))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
+                let mut shapes = Vec::with_capacity(fields.len());
+                for (f, t) in &fields {
+                    let mut shape = self.shape_of_ty_fuel(st, fuel - 1, t)?;
+                    if let Ty::Logical {
+                        ty: LogicalTy::Ty { r#type },
+                    } = t
+                    {
+                        let data: Vec<_> = shapes
+                            .iter()
+                            .filter(|(_, s)| !matches!(st.shape_view(*s), ShapeView::Proof { .. }))
+                            .map(|(name, s): &(String, Shape)| {
+                                (name.clone(), super::tree::shape_tree(st, *s))
+                            })
+                            .collect();
+                        if let Some(p) =
+                            super::tree::proof_shape(&data, &super::tree::tree(st, *r#type))
+                        {
+                            shape = super::tree::shape_id(st, &p);
+                        }
+                    }
+                    shapes.push((f.clone(), shape));
+                }
                 Some(mk::record_shape(st, name, &shapes))
             }
             Ty::Assoc { .. } if fuel > 0 => match self.norm_ty(st, t) {
@@ -3802,10 +3817,6 @@ impl<'p> Kernel<'p> {
         }
     }
 
-    pub fn depended_on(&self, _t: &Ty, _f: &str) -> bool {
-        false
-    }
-
     /// A struct type declared `!Discard`: an open place of it keeps an
     /// enclosing obligation until `destruct` (`Kernel.isLinearStruct`).
     pub fn linear(&self, t: &Ty) -> bool {
@@ -4143,6 +4154,58 @@ fn interned_under(
     let part = |ids: &mut Ids, env: &mut CheckedLogicEnv, t| {
         interned_under(ids, env, inds, l, names, bound, t)
     };
+    // In a dependent product, earlier projections also occur in the
+    // types of later fields. Always share the input between these uses.
+    let record = match st.tm_view(t) {
+        View::Record { s, .. } => Some((s, 0)),
+        View::Field { t, .. } | View::SetField { t, .. } => Some(lo.shape_of(bound, t)?),
+        _ => None,
+    };
+    if let Some((s, depth)) = record
+        && lo.dependent_record(s)
+        && let Some((name, fields)) = lo.record(s)
+        && let Some(parts) = lo.components(bound, depth, &fields)?
+    {
+        let (tail, unit) = runtime_model::marker(&origin(&name))?;
+        let index = |f| {
+            fields
+                .iter()
+                .position(|e| e.0 == lo.name(f))
+                .ok_or_else(|| format!("no field {}", lo.name(f)))
+        };
+        let id = match st.tm_view(t) {
+            View::Record { values, .. } => {
+                let values = st
+                    .tms_items(values)
+                    .into_iter()
+                    .map(|v| part(ids, env, v))
+                    .collect::<Result<Vec<_>, _>>()?;
+                dependent::value(env, &parts, &tail, &values, unit)?
+            }
+            View::Field { t, f } => {
+                let i = index(f)?;
+                let old = part(ids, env, t)?;
+                dependent::project(env, &parts, &tail, old, i)?
+            }
+            View::SetField { t, f, v } => {
+                let i = index(f)?;
+                let values = (0..fields.len())
+                    .map(|j| {
+                        if i == j {
+                            part(ids, env, v)
+                        } else {
+                            let old = part(ids, env, t)?;
+                            dependent::project(env, &parts, &tail, old, j)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                dependent::value(env, &parts, &tail, &values, unit)?
+            }
+            _ => unreachable!("a record operation"),
+        };
+        ids.insert(t, id);
+        return Ok(id);
+    }
     let id = match st.tm_view(t) {
         View::App { f, a } if st.info(t.0).has_core() => {
             let f = part(ids, env, f)?;
@@ -4360,6 +4423,41 @@ impl Lo<'_> {
         self.lowered(Self::outer(bound, k)?, s)?.shift(k)
     }
 
+    fn dependent_record(&self, s: Shape) -> bool {
+        let ShapeView::Record { fields, .. } = self.st.shape_view(s) else {
+            return false;
+        };
+        self.st
+            .parts_items(fields)
+            .iter()
+            .any(|(_, s)| matches!(self.st.shape_view(*s), ShapeView::Proof { .. }))
+    }
+
+    fn components(
+        &self,
+        bound: &[Option<Shape>],
+        k: u32,
+        fields: &[(String, Shape)],
+    ) -> Result<Option<Vec<dependent::Component>>, String> {
+        if !fields
+            .iter()
+            .any(|(_, s)| matches!(self.st.shape_view(*s), ShapeView::Proof { .. }))
+        {
+            return Ok(None);
+        }
+        let outer = Self::outer(bound, k)?;
+        fields
+            .iter()
+            .map(|(_, s)| match self.st.shape_view(*s) {
+                ShapeView::Proof { predicate } => Ok(dependent::Component::Proof(
+                    runtime_model::shift(&self.tm(outer, predicate)?, k, 0)?,
+                )),
+                _ => Ok(dependent::Component::Data(self.shape_at(bound, k, *s)?)),
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
     fn field_product(
         &self,
         bound: &[Option<Shape>],
@@ -4379,6 +4477,18 @@ impl Lo<'_> {
 
     /// Field `f` of `inner`, a struct value.
     fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
+        let (s, k) = self.shape_of(bound, inner)?;
+        if self.dependent_record(s)
+            && let Some((name, fields)) = self.record(s)
+            && let Some(parts) = self.components(bound, k, &fields)?
+        {
+            let i = fields
+                .iter()
+                .position(|e| e.0 == f)
+                .ok_or_else(|| format!("no field {f}"))?;
+            let (tail, _) = runtime_model::marker(&origin(&name))?;
+            return dependent::project(&mut (), &parts, &tail, self.tm(bound, inner)?, i);
+        }
         let (product, i) = self.field_product(bound, inner, f)?;
         runtime_model::project_at(&product.types, &product.families, self.tm(bound, inner)?, i)
     }
@@ -4430,6 +4540,10 @@ impl Lo<'_> {
         fields: &[(String, Shape)],
         values: &[Term],
     ) -> Result<Term, String> {
+        if let Some(parts) = self.components(bound, k, fields)? {
+            let (tail, unit) = runtime_model::marker(&origin(name))?;
+            return dependent::value(&mut (), &parts, &tail, values, unit);
+        }
         let p = self.product_of(bound, k, name, fields)?;
         runtime_model::product_value_at(&p.types, &p.families, values, p.unit.clone())
     }
@@ -4639,8 +4753,14 @@ impl Lo<'_> {
     fn shape(&self, bound: &[Option<Shape>], s: Shape) -> Result<Term, String> {
         match self.st.shape_view(s) {
             ShapeView::Scalar { r#type } => self.tm(bound, r#type),
+            ShapeView::Proof { .. } => Err("a proof field outside its record".into()),
             ShapeView::Record { name, fields } => {
-                let types = self.shapes(bound, 0, &mk::parts_named(self.st, fields))?;
+                let fs = mk::parts_named(self.st, fields);
+                if let Some(parts) = self.components(bound, 0, &fs)? {
+                    let (tail, _) = runtime_model::marker(&origin(self.name(name)))?;
+                    return dependent::ty(&parts, &tail);
+                }
+                let types = self.shapes(bound, 0, &fs)?;
                 runtime_model::product_type(
                     &types,
                     runtime_model::marker(&origin(self.name(name)))?.0,
@@ -4665,6 +4785,9 @@ impl Lo<'_> {
                 .collect::<Result<Vec<_>, _>>()
         };
         let kind = match st.shape_view(s) {
+            ShapeView::Proof { .. } => {
+                return Err("a proof field has no independent data model".into());
+            }
             ShapeView::Scalar { r#type } => LoweredKind::Scalar {
                 model_of: match st.tm_view(r#type) {
                     View::Var { x } if self.names.contains(&model_fn_name(self.name(x))) => {

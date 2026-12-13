@@ -24,7 +24,24 @@ def main : IO UInt32 := do
         | .error e => target != width && e.rule == "core.check.assign"
       unless ok do bad := bad + 1
       IO.println s!"{if ok then "ok  " else "FAIL"} {test.name} on a {target}-bit target"
-  for t in cases ++ arithCases ++ elemCases do
+  -- A projection of Same.same must relate the fields of that exact
+  -- snapshot, even with an unrelated local of the same name in scope.
+  let projection := fun (f : String) (expect : String) =>
+    let sig : KernelLitmus.Sig :=
+      { params := [("a", .val, .bool), ("t", .shr, .named "Same" [] [])], ret := .owned .bool
+        gives := [("pf", .ty (eq boolTy (v "result") (.field (v "t") f)))] }
+    let body : S :=
+      .ret (.copy (.field (loc "t") "a")) [.term (.field (v "t") "same")]
+    (⟨s!"a proof field relating a to {f}", sig, body, expect⟩ : KernelLitmus.Case)
+  let write := fun (f : String) (expect : String) =>
+    let sig : KernelLitmus.Sig :=
+      { params := [("t", .mut, .named "Same" [] [])], ret := .owned .bool }
+    let body : S := .var "old" .bool
+      (.assign (loc "old") (.replace (.field (loc "t") f) (.const (.bool true))) (retBool true))
+    (⟨s!"a write through field {f} of a whole value", sig, body, expect⟩ : KernelLitmus.Case)
+  let snapshots := [projection "b" "ok", projection "c" "core.check.join",
+    write "c" "ok", write "b" "core.check.call.part"]
+  for t in snapshots ++ cases ++ arithCases ++ elemCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)

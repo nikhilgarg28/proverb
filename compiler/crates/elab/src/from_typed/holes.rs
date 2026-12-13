@@ -95,6 +95,9 @@ pub(super) fn map_shape(
     f: &mut dyn FnMut(&c::TmTree) -> Option<c::TmTree>,
 ) -> Option<c::ShapeTree> {
     Some(match s {
+        c::ShapeTree::Proof { predicate } => c::ShapeTree::Proof {
+            predicate: Box::new(f(predicate)?),
+        },
         c::ShapeTree::Scalar { r#type } => c::ShapeTree::Scalar {
             r#type: Box::new(f(r#type)?),
         },

@@ -583,3 +583,59 @@ fn snap(st: &mut Store, s: &super::ShapeTree) -> super::LogicalTy {
         s: terms::intern_shape(st, s).unwrap(),
     }
 }
+
+#[test]
+fn dependent_proof_belongs_to_the_selected_snapshot() {
+    use super::tree::{apps, bool_ty, bound, c, eq, lam, proof_shape, var};
+    use super::{ShapeTree as Shape, TmTree as Tm, kernel::Kernel};
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let scalar = || Shape::Scalar {
+        r#type: Box::new(bool_ty()),
+    };
+    let mut fields = vec![("a".into(), scalar()), ("b".into(), scalar())];
+    let proof = proof_shape(&fields, &eq(bool_ty(), var("a"), var("b"))).unwrap();
+    fields.push(("same".into(), proof));
+    fields.push(("c".into(), scalar()));
+    let s = Shape::Record {
+        name: "Same".into(),
+        fields,
+    };
+    let field = |t: Tm, f: &str| Tm::Field {
+        t: Box::new(t),
+        f: f.into(),
+    };
+    let l = vec![
+        ("a".into(), snap(&mut st, &scalar())),
+        ("t".into(), snap(&mut st, &s)),
+    ];
+    let goal = |t: Tm, f: &str| eq(bool_ty(), field(t.clone(), "a"), field(t, f));
+    let pf = field(var("t"), "same");
+    assert_eq!(check(&k, &mut st, &l, &pf, &goal(var("t"), "b")), Ok(()));
+    assert!(check(&k, &mut st, &l, &pf, &goal(var("t"), "c")).is_err());
+    let ty = Tm::ShapeTy { s: s.clone() };
+    let f = lam(ty.clone(), field(bound(0), "same"));
+    let pi = Tm::Pi {
+        domain: Box::new(ty.clone()),
+        body: Box::new(goal(bound(0), "b")),
+    };
+    assert_eq!(check(&k, &mut st, &[], &f, &pi), Ok(()));
+    let yes = c("Bool.true", &[]);
+    let no = c("Bool.false", &[]);
+    let value = Tm::Record {
+        s,
+        values: vec![
+            yes.clone(),
+            yes.clone(),
+            apps(c("Eq.refl", &[1]), [bool_ty(), yes]),
+            no.clone(),
+        ],
+    };
+    assert_eq!(check(&k, &mut st, &[], &value, &ty), Ok(()));
+    let stale = Tm::SetField {
+        t: Box::new(value),
+        f: "b".into(),
+        v: Box::new(no),
+    };
+    assert!(check(&k, &mut st, &[], &stale, &ty).is_err());
+}

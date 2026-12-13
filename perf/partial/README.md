@@ -667,3 +667,53 @@ A toolchain build can run `proverb std build` once and include the
 matching `proverb-sysroot` directory beside the executable. This moves
 work out of the first invocation. The stamp still has to match. Improving
 prefix proofs affects a different part of compilation.
+
+## Storing a prefix on the builder
+
+In [stored-prefix.prvb](stored-prefix.prvb) the record holds the array,
+its length and the proof that each earlier slot is full. The caller
+tracks only the bound on the length. Compare the caller with
+[copy-prefix.prvb](copy-prefix.prvb), where it also maintains a
+quantified invariant.
+
+The builder copies the array of Copy slots into a local, replaces one
+element, then rebuilds the value with a fresh proof. This is a whole
+assignment to the receiver. It makes no claim about whether a backend
+can reuse the array storage during the push. The postcondition about
+the last element and the proof that all earlier elements are full are
+separate obligations.
+
+```sh
+for backend in llvm cranelift; do
+    compiler/target/release/proverb build perf/partial/stored-prefix.prvb \
+        --chapter13 --profile release --backend "$backend" -o "/tmp/stored-$backend" || exit 1
+    result=0
+    "/tmp/stored-$backend" || result=$?
+    test "$result" = 31 || exit 1
+done
+```
+
+Both native release builds returned 31 for the four pushes. The driver
+test also checks a skipped store without the postcondition on the last
+element and a call to complete an empty builder. Both must fail with
+P0312. The capacity in the source is a literal.
+
+[stored-invariants.prvb](stored-invariants.prvb) moves the bound into
+the record too. It adds the proof that every slot at or after the cursor
+is empty and calls `write`, which requires that proof at the cursor.
+A loop can now be written without keeping any proof bindings in the caller.
+
+```proverb
+let mut b: Filling<u32> = Filling::new();
+while b.len < 4usize gives(@(b.len === 4usize)) {
+    let value = b.len as u32;
+    b.push(value);
+}
+let ys = b.complete();
+```
+
+Use the same commands above with `stored-invariants.prvb`. This program
+also returns 31 on LLVM and Cranelift. The driver checks a zero-length
+variant of construction and completion and rejects a nonempty suffix at
+construction. These are functional tests. They do not establish that
+rebuilding the receiver is free.

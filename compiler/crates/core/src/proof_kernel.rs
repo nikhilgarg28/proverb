@@ -2107,6 +2107,13 @@ impl CheckedLogicEnv {
         self.kernel.intern(Node::App(f, arg))
     }
 
+    /// A projection placed under one additional binder, sharing the
+    /// original subterms that mention no free de Bruijn indices.
+    pub(crate) fn lift_here(&mut self, t: Id) -> Result<Id> {
+        self.own();
+        self.kernel.shift(t, 1, 0)
+    }
+
     /// As for `app_here`, both parts are already interned. The body
     /// is under one more binder than its domain.
     pub(crate) fn lam_here(&mut self, domain: Id, body: Id) -> Id {

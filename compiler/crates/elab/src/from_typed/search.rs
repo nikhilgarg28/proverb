@@ -433,6 +433,41 @@ pub(super) fn order_le(
     order(k, st, l, x, y, ORDER_DEPTH)
 }
 
+/// Expose the evidence already carried by a dependent snapshot. Its
+/// predicate is closed over preceding data fields in declaration order.
+/// Apply it to projections of this variable, never to current locals of
+/// the same names. Search only proposes the projection. The kernel checks
+/// it at the point where the proof is used.
+fn record_facts(st: &Store, x: &str, ty: &c::LogicalTy) -> Vec<(c::TmTree, c::TmTree)> {
+    use c::TmTree as T;
+    use c::terms::ShapeView;
+    let Some(ShapeView::Record { fields, .. }) = ty.shape().map(|s| st.shape_view(s)) else {
+        return vec![];
+    };
+    let fields = st.parts_items(fields);
+    let field = |name| T::Field {
+        t: Box::new(c::tree::var(x)),
+        f: st.name(name).into(),
+    };
+    let mut facts = Vec::new();
+    let mut data = Vec::new();
+    for (name, s) in fields {
+        if let ShapeView::Proof { predicate } = st.shape_view(s) {
+            let mut prop = c::tree::tree(st, predicate);
+            for f in &data {
+                let T::Lam { body, .. } = prop else {
+                    return facts;
+                };
+                prop = super::holes::instantiate(&body, &field(*f));
+            }
+            facts.push((field(name), prop));
+        } else {
+            data.push(name);
+        }
+    }
+    facts
+}
+
 /// The facts in scope with the parts of each conjunction, as proofs and
 /// their propositions: `h`, and for `h : And p q` also `And.left` and
 /// `And.right` of it, a few levels deep.
@@ -559,6 +594,9 @@ fn collect_facts(
     let defs = definitions(st, l);
     let mut out = vec![];
     for (h, b) in l.iter().rev() {
+        for (proof, prop) in record_facts(st, h, b) {
+            split(proof, read_through(&defs, &prop), 3, &mut out);
+        }
         if let Some(id) = prop_id(b).filter(|id| select(*id)) {
             let r#type = &c::tree::tree(st, id);
             split(
@@ -1053,11 +1091,15 @@ fn bounded_read(
     let [_, _, index, _] = args.as_slice() else {
         return None;
     };
+    let mut candidates = Vec::new();
     for (x, ty) in l.iter().rev() {
-        if !prop_id(ty).is_some_and(|t| matches!(st.tm_view(t), View::Pi { .. })) {
-            continue;
+        if let Some(t) = prop_id(ty).filter(|t| matches!(st.tm_view(*t), View::Pi { .. })) {
+            candidates.push((c::tree::var(x), c::tree::tree(st, t)));
         }
-        let Some(T::Pi { domain, body }) = prop_of(st, ty) else {
+        candidates.extend(record_facts(st, x, ty));
+    }
+    for (proof, prop) in candidates {
+        let T::Pi { domain, body } = prop else {
             continue;
         };
         if *domain != konst("Nat") {
@@ -1093,7 +1135,7 @@ fn bounded_read(
         };
         let conclusion = super::holes::instantiate(&body, &h);
         if same(k, st, l, &conclusion, goal) {
-            return Some(apps(c::tree::var(x), [(*index).clone(), h]));
+            return Some(apps(proof, [(*index).clone(), h]));
         }
     }
     // An empty prefix has no valid index. Ask the arithmetic prover

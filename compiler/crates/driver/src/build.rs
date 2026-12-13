@@ -294,6 +294,12 @@ fn build_chapter13(
                     "no fact in scope proves what this needs",
                     "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
                 )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckCallPart {
+                Failure::new(
+                    proverb_elab::codes::STALE_FIELD.0,
+                    "this change would leave a dependent field stale",
+                    "Rebuild the enclosing value and supply the dependent field for its new contents.",
+                )
             } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
                 Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait

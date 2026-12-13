@@ -5747,6 +5747,126 @@ pub fn __partial_open_a2_s(xs: [Ticket; 2]) -> [Slot<Ticket>; 2] {
 }
 
 #[test]
+fn partial_values_dependent_snapshots_keep_the_proof_with_the_data() {
+    let w = Workspace::new();
+    let source = r#"
+pub struct Bounded { len: usize, small: @(len <= 4usize), spare: usize }
+pub fn new() -> (b: Bounded) gives(@(b.len === 0usize)) {
+    Bounded { len: 0, small: _, spare: 0 }
+}
+pub fn read(b: &Bounded, len: usize) -> (r: usize) gives(@(r <= 4usize)) {
+    b.len
+}
+pub fn set(b: &mut Bounded) { b.spare = 5; }
+"#;
+    w.write("bounded.prvb", source);
+    success(w.run(&["check", "bounded.prvb", "--chapter13"]));
+    for bad in [
+        source
+            .replace("len: 0,", "len: 5,")
+            .replace("=== 0usize", "=== 5usize"),
+        source.replace("=== 0usize", "=== 1usize"),
+        source.replace("    b.len", "    len"),
+    ] {
+        w.write("bounded.prvb", bad);
+        let out = w.run(&["check", "bounded.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+    // No postcondition forces the new value to be used. The write
+    // itself has to reject a stale proof, including through a call.
+    for bad in [
+        source.replace("b.spare = 5", "b.len = 5"),
+        source.replace("b.spare = 5", "overwrite(&mut b.len)")
+            + "\nfn overwrite(x: &mut usize) { x = 5; }\n",
+    ] {
+        w.write("bounded.prvb", bad);
+        let out = w.run(&["check", "bounded.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0313") && why.contains("stale"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_builder_carries_its_own_prefix() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/stored-prefix.prvb");
+    w.write("stored-prefix.prvb", source);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "stored-prefix.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "filling",
+        ]));
+        let status = Command::new(w.0.join("filling")).status().unwrap();
+        assert_eq!(status.code(), Some(31), "{backend}");
+    }
+    let (builder, _) = source.split_once("fn main").unwrap();
+    // Isolate the invariant check from the postcondition about the new
+    // element. A skipped write fails even if the caller never reads it.
+    let missed = builder
+        .replace(
+            ",\n              @(final!(self).data[self.len] === Slot::Full(x))",
+            "",
+        )
+        .replace("data[i] = Slot::Full(x);", "let _unused = x;");
+    let early = format!(
+        "{builder}fn main() -> u32 {{
+        let b: Filling<u32> = Filling::new();
+        let xs = b.complete();
+        xs[0]
+    }}"
+    );
+    for bad in [missed, early] {
+        w.write("stored-prefix.prvb", bad);
+        let out = w.run(&["check", "stored-prefix.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[test]
+fn partial_values_stored_invariants_cover_empty_suffix_and_zero_capacity() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/stored-invariants.prvb");
+    // Separating the constructor isolates the suffix obligation. At
+    // length zero the prefix is vacuous for either initializer.
+    let (ctor, rest) = source.split_once("    pub fn push").unwrap();
+    let (_, finish) = rest.split_once("    pub fn complete").unwrap();
+    let (complete, _) = finish.split_once("fn main").unwrap();
+    let ctor_only = format!("{ctor}}}\n");
+    w.write("init.prvb", &ctor_only);
+    success(w.run(&["check", "init.prvb", "--chapter13"]));
+    let invalid = ctor_only
+        .replace("fn new()", "fn invalid(x: T)")
+        .replace("[Slot::Empty; 4]", "[Slot::Full(x); 4]");
+    w.write("init.prvb", invalid);
+    let out = w.run(&["check", "init.prvb", "--chapter13"]);
+    let why = text(&out);
+    assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    let zero = format!(
+        "{ctor}    pub fn complete{complete}
+fn main() -> u32 {{
+    let b: Filling<u32> = Filling::new();
+    let _data = b.complete();
+    7
+}}"
+    )
+    .replace('4', "0");
+    w.write("zero.prvb", zero);
+    success(w.run(&["check", "zero.prvb", "--chapter13"]));
+}
+
+#[test]
 fn partial_values_quantified_proof_field_checks_the_bound() {
     let w = Workspace::new();
     let example = r#"

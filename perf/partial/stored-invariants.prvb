@@ -1,0 +1,42 @@
+use std::partial::{Slot, finish};
+
+// The data, cursor and proofs move together. The caller below needs
+// no quantified assumptions or loop-local proof bindings.
+pub struct Filling<T: Copy> {
+    data: [Slot<T>; 4],
+    len: usize,
+    limit: @(len <= 4usize),
+    empty: @(forall |j: Nat| len <= j && j < 4 ==> matches!(data[j], Slot::Empty)),
+    full: @(forall |j: Nat| j < len && j < 4 ==> matches!(data[j], Slot::Full(_))),
+}
+
+impl<T: Copy> Filling<T> {
+    pub fn new() -> (b: Filling<T>)
+        gives(@(b.len === 0usize))
+    { Filling { data: [Slot::Empty; 4], len: 0, limit: _, empty: _, full: _ } }
+
+    pub fn push(&mut self, x: T)
+        needs(@(self.len < 4usize))
+        gives(@(final!(self).len === self.len + 1),
+              @(final!(self).data[self.len] === Slot::Full(x)))
+    {
+        let i = self.len;
+        let mut data = self.data;
+        data[i].write(x);
+        self = Filling { data: data, len: i + 1, limit: _, empty: _, full: _ };
+    }
+
+    pub fn complete(self) -> [T; 4]
+        needs(@(self.len === 4usize))
+    { finish<[Slot<T>; 4], [T; 4]>(self.data) }
+}
+
+fn main() -> u32 {
+    let mut b: Filling<u32> = Filling::new();
+    while b.len < 4usize gives(@(b.len === 4usize)) {
+        let value = b.len as u32;
+        b.push(value);
+    }
+    let ys = b.complete();
+    ys[3].wrapping_mul(10).wrapping_add(ys[1])
+}

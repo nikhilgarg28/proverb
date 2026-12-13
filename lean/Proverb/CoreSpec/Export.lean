@@ -125,6 +125,7 @@ partial def KTm.toJson : KTm → Json
   | .hole id => tagged "hole" [("id", id)]
   | .now id x => tagged "now" [("id", id), ("x", x)]
 partial def Shape.toJson : Shape → Json
+  | .proof A => tagged "proof" [("predicate", A.toJson)]
   | .scalar A => tagged "scalar" [("type", A.toJson)]
   | .record n fs =>
     tagged "record" [("name", n), ("fields", Json.arr

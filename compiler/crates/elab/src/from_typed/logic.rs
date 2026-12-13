@@ -2983,6 +2983,7 @@ impl Types<'_> {
                     .filter_map(|(q, m)| Some((k::model_name(&q.name), m.clone()?))),
             );
             let logical = self.env.logical_fields.get(name);
+            let mut data = Vec::new();
             let fields = d
                 .fields
                 .iter()
@@ -2999,19 +3000,26 @@ impl Types<'_> {
                         if ty.any_var(&open) {
                             return unsupported(node, "the snapshot type of an indexed type");
                         }
-                        return Ok((
-                            f.clone(),
-                            c::ShapeTree::Scalar {
-                                r#type: Box::new(ty.subst(&terms)),
-                            },
-                        ));
+                        let ty = ty.subst(&terms);
+                        if let Some(s) = c::tree::proof_shape(&data, &ty) {
+                            return Ok((f.clone(), s));
+                        }
+                        let s = c::ShapeTree::Scalar {
+                            r#type: Box::new(ty),
+                        };
+                        data.push((f.clone(), s.clone()));
+                        return Ok((f.clone(), s));
                     }
                     if !d.indices.is_empty()
                         && matches!(u, c::Ty::Named { indices, .. } if !indices.is_empty())
                     {
                         return unsupported(node, "the snapshot type of an indexed type");
                     }
-                    Ok((f.clone(), self.core_shape(node, u, &sub, active)?))
+                    let shape = self.core_shape(node, u, &sub, active)?;
+                    if logical.is_some() {
+                        data.push((f.clone(), shape.clone()));
+                    }
+                    Ok((f.clone(), shape))
                 })
                 .collect::<R<Vec<_>>>()?;
             Ok(c::ShapeTree::Record {

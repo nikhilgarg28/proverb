@@ -1,0 +1,42 @@
+use std::partial::{Slot, finish};
+
+// The invariant lives on the builder. A caller tracks just the length.
+// For Copy data the next assignment can replace either variant.
+pub struct Filling<T: Copy> {
+    data: [Slot<T>; 4],
+    len: usize,
+    full: @(forall |j: Nat| j < len && j < 4 ==> matches!(data[j], Slot::Full(_))),
+}
+
+impl<T: Copy> Filling<T> {
+    pub fn new() -> (b: Filling<T>)
+        gives(@(b.len === 0usize))
+    { Filling { data: [Slot::Empty; 4], len: 0, full: _ } }
+
+    pub fn push(&mut self, x: T)
+        needs(@(self.len < 4usize))
+        gives(@(final!(self).len === self.len + 1),
+              @(final!(self).data[self.len] === Slot::Full(x)))
+    {
+        let i = self.len;
+        let mut data = self.data;
+        data[i] = Slot::Full(x);
+        self = Filling { data: data, len: i + 1, full: _ };
+    }
+
+    pub fn complete(self) -> [T; 4]
+        needs(@(self.len === 4usize))
+    { finish<[Slot<T>; 4], [T; 4]>(self.data) }
+}
+
+fn main() -> u32 {
+    let mut b: Filling<u32> = Filling::new();
+    let mut limit: @(b.len <= 4usize) = _;
+    while b.len < 4usize gives(@(b.len === 4usize)) {
+        let value = b.len as u32;
+        b.push(value);
+        limit = _;
+    }
+    let ys = b.complete();
+    ys[3].wrapping_mul(10).wrapping_add(ys[1])
+}

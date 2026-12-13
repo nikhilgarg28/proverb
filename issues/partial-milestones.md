@@ -66,6 +66,14 @@ conversion. The caller cannot supply a representation witness.
   Reject missing and repeated writes and invalid subscript bounds.
 - [x] Check a Copy builder with only the prefix and length bound.
   Reject a missing store and a call to write without proof of emptiness.
+- [x] Keep dependent proof fields in a record snapshot. Prove a
+  postcondition over the returned record, use the stored evidence
+  on entry and reject a stale write through a field or a mutable call.
+- [x] Move the prefix, empty suffix and length bound into a fixed
+  Copy builder. Exercise a loop on the native release backends, reject a
+  nonempty initial suffix and check zero-capacity completion.
+- [ ] Support repairing individual proof fields after a dependent
+  assignment. Recheck the enclosing value before its next whole use.
 - [ ] Check a single in-place Filling implementation with a quantified
   full prefix and empty suffix across lengths, including zero.
 
@@ -171,7 +179,7 @@ the strong contract for writes that require empty storage.
 
 Carrying the prefix in a proof field needs ordinary field projections
 in contracts to work on records with proofs. This smaller example
-reports P0312 in the Chapter 13 compiler.
+reported P0312 at 62f17d37.
 
 ```proverb
 pub struct Bounded { len: usize, full: @(len <= 4usize) }
@@ -185,3 +193,37 @@ check. Keeping the field and changing the return to `-> Bounded`
 without the postcondition also checks, and changing the length to 5
 then fails. This is separate from restoring fields after mutation.
 Keep the proof in the snapshot as required by `types.logical.snapshot`.
+
+
+### 2026-12-13, proofs carried by the builder
+
+A dependent field now contributes a predicate over the preceding data
+to the snapshot. The Lean model and compiler construct a dependent
+pair at the universe of the proposition. The checked proof stays in
+the snapshot and erases from the executable. Proof search projects
+the evidence from the same version of the builder as the array. An
+unrelated local named `len` cannot acquire the builder's bound.
+
+The two implementations of the whole write rule used to report no
+dependencies for every field. The following update was accepted with
+no postcondition. A later call could receive a value whose proof no
+longer described its data.
+
+```proverb
+pub struct Bounded { len: usize, full: @(len <= 4usize) }
+pub fn invalidate(b: &mut Bounded) { b.len = 5; }
+```
+
+Chapter 13 now enforces [the existing rule for dependent writes](core-mut-borrow-of-field.md).
+Use whole replacement to supply a proof at the new values. A write
+to an independent sibling still works. Separate updates that open the
+record and later repair its proofs remain on the checklist.
+
+
+The [prefix-only version](../perf/partial/stored-prefix.prvb) and
+[version with all three proofs](../perf/partial/stored-invariants.prvb)
+both returned 31 on LLVM and Cranelift in release mode. Only the second
+can call `write` from the cursor bound alone. It needs no proof binding
+at the loop head. Both use Copy data, a literal length and a local array
+during push. General lengths and non-Copy construction remain separate
+steps.

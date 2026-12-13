@@ -143,6 +143,10 @@ pub enum TmTree {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShapeTree {
+    /// A predicate over the preceding data fields in declaration order.
+    Proof {
+        predicate: Box<TmTree>,
+    },
     Scalar {
         r#type: Box<TmTree>,
     },

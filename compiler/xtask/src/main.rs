@@ -280,7 +280,10 @@ fn chapter13_diagnostics(
     }
     c::check::check_program_with(&mut st, &p, Some(&FactSearch))
         .err()
-        .map(|e| e.to_string())
+        .map(|e| match e.rule {
+            c::error::Rule::CheckCallPart => proverb_elab::codes::STALE_FIELD.to_string(),
+            _ => e.to_string(),
+        })
         .into_iter()
         .collect()
 }
