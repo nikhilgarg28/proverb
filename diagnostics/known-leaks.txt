@@ -246,10 +246,6 @@ types-logical/recursive-proof-about-self.reject.prvb:6 P0300 [word: core] the co
 types-logical/recursive-proof-about-self.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a generic declaration with trait or associated-type requirements to the core yet
 types-logical/recursive-proof-about-self.reject.prvb:9 P0300 [word: core] the compiler cannot translate proof or permission fields in a source struct to the core yet
 types-logical/recursive-proof-about-self.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate proof or permission fields in a source struct to the core yet
-types-logical/size-declared-by-source.reject.prvb:6 P0300 [word: core] the compiler cannot translate a generic declaration with trait or associated-type requirements to the core yet
-types-logical/size-declared-by-source.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a generic declaration with trait or associated-type requirements to the core yet
-types-logical/size-declared-by-source.reject.prvb:9 P0300 [word: core] the compiler cannot translate this model type's logical or constant parameter to the core yet
-types-logical/size-declared-by-source.reject.prvb:9 P0300 [word: elaboration] the compiler cannot translate this model type's logical or constant parameter to the core yet
 types-logical/snapshot-grants-nothing.reject.prvb:6 P0300 [word: core] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 types-logical/snapshot-grants-nothing.reject.prvb:6 P0300 [word: elaboration] the compiler cannot translate a value of a type other than `u32`, `bool`, `()` and the program's structs and enums to the core yet
 types-logical/snapshot-numeral-sum.reject.prvb:6 P0200 [word: Operand] expected `Snap<u32>`, found `{integer}`

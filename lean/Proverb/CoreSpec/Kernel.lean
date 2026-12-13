@@ -1159,6 +1159,8 @@ inductive BoundDecl where
 /-- The declarations of a program over the kernel logic. -/
 structure Program where
   env : Lean.Environment
+  /-- A missing header denotes the original 64-bit corpus. -/
+  pointerWidth? : Option Nat := none
   /-- The standard library's declarations bound to the prelude's by
   language item (`core.check.bound`): each prelude inductive's name, with
   the library's declaration of it as elaboration lowered it. -/
@@ -1607,15 +1609,15 @@ def arrayTy (E n : KTm) : KTm := seqTy E (arrayRange E n)
 def arrayList (E n x : KTm) : KTm := seqList E (arrayRange E n) x
 
 /-- The width of `usize` that snapshots are stated at (`Decls.usize`). -/
-def usizeWidth : Nat := 64
+def Program.usize (P : Program) : Nat := P.pointerWidth?.getD 64
 
 /-- What a slice's snapshot proves of its list: its length fits `usize`
 (`core.check.len`), so that `len(&p)` has a `usize` content. -/
-def sliceRange (E : KTm) : KTm :=
-  .lam (listTy E) (.app (c (fitsName usizeWidth false)) (listLen E (.bound 0)))
+def sliceRange (width : Nat) (E : KTm) : KTm :=
+  .lam (listTy E) (.app (c (fitsName width false)) (listLen E (.bound 0)))
 
 /-- The snapshot type of a slice of elements of snapshot type `E`. -/
-def sliceTy (E : KTm) : KTm := seqTy E (sliceRange E)
+def sliceTy (width : Nat) (E : KTm) : KTm := seqTy E (sliceRange width E)
 
 /-- `f` applied to each element of `l : List E`, a `List M`, by the list's
 recursor. `E`, `M` and `f` are closed under the binders it adds. -/
@@ -1665,7 +1667,7 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   -- proof of its length
   | fuel + 1, .slice T => do
     let s ← shapeOfTy P fuel T
-    some (.scalar (sliceTy (Shape.asType (some s))))
+    some (.scalar (sliceTy P.usize (Shape.asType (some s))))
   | fuel + 1, .array T n => do
     let s ← shapeOfTy P fuel T
     some (.scalar (arrayTy (Shape.asType (some s)) (lenTm n)))
@@ -1752,7 +1754,7 @@ def modelFnF (P : Program) : Nat → Ty → KTm
   | .param a => .var (modelFnName a)
   | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
   | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
-  | .slice U => seq U (seqList (image P U) (sliceRange (image P U)) (.bound 0))
+  | .slice U => seq U (seqList (image P U) (sliceRange P.usize (image P U)) (.bound 0))
   | T'@(.named n ts _) =>
     match k, P.structs.find? (·.name == n) with
     -- a struct's own model: its definition at the type arguments' logical
@@ -2117,7 +2119,7 @@ def seqParts (P : Program) : Ty → Option (KTm × KTm × KTm × Option KTm)
     some (E, arrayRange E (lenTm n), .lam (c "Nat") (eq (c "Nat") (.bound 0) (lenTm n)), some (lenTm n))
   | .slice U =>
     let E := image P U
-    some (E, sliceRange E, c (fitsName usizeWidth false), none)
+    some (E, sliceRange P.usize E, c (fitsName P.usize false), none)
   | _ => none
 
 /-- The part of a value at a field or a payload (`Logic.part`): a field of
@@ -2137,7 +2139,7 @@ def partOf : KTm → RProj KTm → KTm
   | _, .any => .unrepresented "the payload of a trait value"
 
 /-- `usize`'s largest value. -/
-def usizeMax : Nat := 2 ^ usizeWidth - 1
+def Program.usizeMax (P : Program) : Nat := 2 ^ P.usize - 1
 
 def logic (P : Program) : Logic KTm KTy where
   var := .var
@@ -2200,7 +2202,7 @@ def logic (P : Program) : Logic KTm KTy where
     | T@(.slice _), t =>
       match seqParts P T with
       | some (E, R, _, _) =>
-        let (domain, range) := intParts usizeWidth false
+        let (domain, range) := intParts P.usize false
         apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, listLen E (seqList E R t), seqProof E R t]
       | none => .unrepresented "the length of text"
     | _, _ => .unrepresented "the length of text"
@@ -2228,17 +2230,17 @@ def logic (P : Program) : Logic KTm KTy where
       let l := seqList E R t
       let sub := apps (c "List.drop") [E, lo, apps (c "List.take") [E, hi, l]]
       -- the range is at most `hi` long, and `hi` fits `usize`
-      seqMk E (sliceRange E) sub
-        (apps (c "Nat.le_trans") [listLen E sub, hi, .nat usizeMax, apps (c "List.range_le") [E, lo, hi, l], f])
+      seqMk E (sliceRange P.usize E) sub
+        (apps (c "Nat.le_trans") [listLen E sub, hi, .nat P.usizeMax, apps (c "List.range_le") [E, lo, hi, l], f])
     | none => .unrepresented "a range of a value that is not an array or a slice"
   indexFits w t :=
     let (domain, range) := intParts w false
     let fits := apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, t]
-    if w == usizeWidth then fits
+    if w == P.usize then fits
     else
       let max := 2 ^ w - 1
-      apps (c "Nat.le_trans") [apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, t], .nat max, .nat usizeMax,
-        fits, embed (numeralLe max usizeMax)]
+      apps (c "Nat.le_trans") [apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, t], .nat max, .nat P.usizeMax,
+        fits, embed (numeralLe max P.usizeMax)]
   struct T fs :=
     match shapeOfTy P fuel T with
     | some (.record n shape) =>
@@ -2608,7 +2610,7 @@ def decls (P : Program) : Decls KTm KTy where
   statics x := (P.statics.find? fun d => d.name == x && !d.mutable).map fun d =>
     (d.ty, (logic P).const d.init)
   exitOf _ := none
-  usize := 64
+  usize := P.usize
   complete _ := True
   erasable T := isErasable P T = true
   root A := isRoot P A = true
@@ -3099,9 +3101,41 @@ def Program.boundOk (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.bound",
               detail := "the library's declaration is not the prelude's" }
 
+/-- The serialized held rows describe exactly the opaque premises.
+A row cannot change an ordinary term or permission at a call site. -/
+def heldRowsOk (sig : FnSig KTm KTy) : Bool :=
+  let opaqueEntries := sig.needs.filter fun n => n.ty matches .held _
+  sig.held.length == opaqueEntries.length &&
+    opaqueEntries.all fun n =>
+      n.perm && n.after.isNone && (sig.needs.filter (·.name == n.name)).length == 1 &&
+      match n.ty, sig.held.lookup n.name with
+      | .held (.var m), some T =>
+        let describes (a : String) := m == a || m == modelName a
+        match T with
+        | .param a => describes a
+        | .assoc I N (.param a :: _) _ => describes (assocName a I N)
+        | _ => false
+      | _, _ => false
+
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
 def Program.check (P : Program) : Chk Unit := do
+  unless P.usize == 32 || P.usize == 64 do
+    throw { rule := "core.syntax.decls", detail := "unsupported pointer width" }
+  -- A lookup must have one answer, independent of serialization order.
+  let mut seen : Std.HashSet String := {}
+  for (name, _) in P.sigs do
+    if seen.contains name then
+      throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function signature" }
+    seen := seen.insert name
+  for (name, sig) in P.sigs ++ P.traits.flatMap (·.members) do
+    unless heldRowsOk sig do
+      throw { decl := name, rule := "core.syntax.functions", detail := "the held types do not match the opaque premises" }
+  let mut bodies : Std.HashSet String := {}
+  for (name, _) in P.bodies do
+    if bodies.contains name then
+      throw { decl := name, rule := "core.syntax.functions", detail := "duplicate function body" }
+    bodies := bodies.insert name
   let P := P.withAnyTypes
   -- Every logical declaration is admitted before anything uses it.
   if let .error (decl, detail) := ProofKernel.admitsAt P.env P.inductives P.definitions P.reserved then
@@ -3129,7 +3163,8 @@ def Program.check (P : Program) : Chk Unit := do
     if plain then bad "a type with a Drop implementation is declared with no cleanup"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (.param ·.name)) []
-    unless sig.typeParams.map (fun q => (q.name, q.bounds)) == ps.map (fun q => (q.name, q.bounds)) do
+    let binder := fun (q : TyParam) => (q.name, q.bounds, q.maybeLinear, q.copy)
+    unless sig.typeParams.map binder == ps.map binder do
       bad "its drop does not take the type's own type parameters, with the bounds the type declares"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased
         && sig.params.length == 1 && sig.params.all (·.2 == (.mut, self))
@@ -3191,10 +3226,16 @@ def Program.check (P : Program) : Chk Unit := do
     unless normTy P T == normTy P d.ty do
       throw { decl := d.name, rule := "core.check.static", detail := "the initializer has another type" }
   let mut erasedBodies := []
-  for (name, _, body) in P.erasedFns do
+  for (name, sig, body) in P.erasedFns do
+    unless sig.erased do
+      throw { decl := name, rule := "core.syntax.functions", detail := "an erased declaration has a runtime signature" }
     let some body := body
       | throw { decl := name, rule := "core.syntax.functions", detail := "no body, and not a trusted declaration" }
     erasedBodies := erasedBodies ++ [(name, body)]
+  -- Permission steps can also occur among ordinary function bodies.
+  for (name, body) in P.bodies do
+    let some sig := P.fns.lookup name | throw { decl := name, rule := "core.syntax.functions", detail := "a body with no signature" }
+    if sig.erased then erasedBodies := erasedBodies ++ [(name, body)]
   erasedAcyclic P erasedBodies
   P.implsOk
   for (name, sig, body) in P.erasedFns do

@@ -5,7 +5,8 @@
 //! replaced by the type its implementation gives, and a logical type is
 //! [`RTy::Erased`]. Two core types with one `RTy` have one runtime
 //! representation, so `RTy` is the key under which types, struct and enum
-//! instances and function instances are interned.
+//! instances and function instances are interned. Distinct keys may share a
+//! layout. Target-sized integers retain their identity until dispatch is fixed.
 
 use proverb_core::chapter13::{self as c, Len, Ty, TyParam};
 use std::fmt;
@@ -16,6 +17,12 @@ use crate::Result;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum RTy {
     Int {
+        bits: u32,
+        signed: bool,
+    },
+    /// Kept distinct through dispatch and reconstruction. Only the IR
+    /// interner shares the concrete integer layout.
+    Size {
         bits: u32,
         signed: bool,
     },
@@ -69,6 +76,7 @@ impl fmt::Display for RTy {
         };
         match self {
             RTy::Int { bits, signed } => write!(f, "{}{bits}", if *signed { "i" } else { "u" }),
+            RTy::Size { signed, .. } => f.write_str(if *signed { "isize" } else { "usize" }),
             RTy::Bool => f.write_str("bool"),
             RTy::Char => f.write_str("char"),
             RTy::Float(w) => write!(f, "f{w}"),
@@ -278,6 +286,14 @@ impl Cx<'_> {
     pub(crate) fn rty(&self, t: &Ty) -> Result<RTy> {
         let all = |ts: &[Ty]| ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>();
         Ok(match t {
+            Ty::Int {
+                width,
+                signed,
+                size: true,
+            } => RTy::Size {
+                bits: *width,
+                signed: *signed,
+            },
             Ty::Int { width, signed, .. } => RTy::Int {
                 bits: *width,
                 signed: *signed,

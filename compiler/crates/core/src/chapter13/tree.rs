@@ -282,24 +282,24 @@ pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
 
 /// What a slice's snapshot proves of its list: its length fits `usize`
 /// ([`super::kernel::slice_range`]).
-pub fn slice_range(e: Tm) -> Tm {
-    let fits = c(
-        &super::kernel::fits_name(super::kernel::USIZE_WIDTH, false),
-        &[],
-    );
+pub fn slice_range(width: u32, e: Tm) -> Tm {
+    let fits = c(&super::kernel::fits_name(width, false), &[]);
     lam(list_ty(e.clone()), app(fits, list_len(e, bound(0))))
 }
 
 /// The snapshot type of a slice of elements of snapshot type `E`.
-pub fn slice_ty(e: Tm) -> Tm {
-    apps(c("PSigma", &[1, 0]), [list_ty(e.clone()), slice_range(e)])
+pub fn slice_ty(width: u32, e: Tm) -> Tm {
+    apps(
+        c("PSigma", &[1, 0]),
+        [list_ty(e.clone()), slice_range(width, e)],
+    )
 }
 
 /// The list of a slice's snapshot `x`.
-pub fn slice_list(e: Tm, x: Tm) -> Tm {
+pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
     apps(
         c("PSigma.fst", &[1, 0]),
-        [list_ty(e.clone()), slice_range(e), x],
+        [list_ty(e.clone()), slice_range(width, e), x],
     )
 }
 
