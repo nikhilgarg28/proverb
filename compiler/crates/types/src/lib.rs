@@ -265,6 +265,37 @@ pub struct SourceReuse {
     pub signatures_differ: Vec<FileId>,
 }
 
+fn body_context<'r>(
+    reader: Reader<'r>,
+    sigs: &'r Sigs,
+    foreign: &'r foreign::Values<'r>,
+    locals: bool,
+) -> check::Cx<'r> {
+    let resolved = reader.resolved();
+    let reference = |name| {
+        sigs.adts.iter().find_map(|(&id, declaration)| {
+            if resolved.world.is_std_item(id, "lifetime", name) {
+                declaration
+                    .generics
+                    .first()?
+                    .opaque_index
+                    .map(|key| (id, key))
+            } else {
+                None
+            }
+        })
+    };
+    check::Cx {
+        foreign,
+        reader,
+        sigs,
+        shared_reference: reference("Ref"),
+        mutable_reference: reference("RefMut"),
+        locals,
+        impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
+    }
+}
+
 fn run(
     resolved: &Resolved,
     threads: usize,
@@ -304,28 +335,7 @@ fn run(
     let reader = Reader::new(resolved);
     derive(&reader, &mut sigs);
     let foreign = foreign::Values::new(&sigs);
-    let reference = |name| {
-        sigs.adts.iter().find_map(|(&id, declaration)| {
-            if resolved.world.is_std_item(id, "lifetime", name) {
-                declaration
-                    .generics
-                    .first()?
-                    .opaque_index
-                    .map(|key| (id, key))
-            } else {
-                None
-            }
-        })
-    };
-    let cx = check::Cx {
-        foreign: &foreign,
-        reader,
-        sigs: &sigs,
-        shared_reference: reference("Ref"),
-        mutable_reference: reference("RefMut"),
-        locals,
-        impl_equalities: sigs.impls.iter().any(|i| !i.equalities.is_empty()),
-    };
+    let cx = body_context(reader, &sigs, &foreign, locals);
     let lookup = incremental.map(|_| replay::Lookup::new(&sigs));
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     let current = incremental.map(|(_, revisions)| {

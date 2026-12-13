@@ -982,6 +982,66 @@ pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
         .collect()
 }
 
+/// Type-check expressions outside a function under the same rules as a
+/// parameterless body. The scope itself never enters the signature table.
+fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
+    FnSig {
+        name: item.name.clone(),
+        file: item.file,
+        node: item.node,
+        name_span: item.name_span,
+        vis: Vis::File,
+        visibility_file: item.file,
+        generics: Vec::new(),
+        logical_results: Vec::new(),
+        logical_tys: Vec::new(),
+        receiver: None,
+        written_receiver: None,
+        params: Vec::new(),
+        unit_needs: Vec::new(),
+        record_needs: Vec::new(),
+        record_gives: Vec::new(),
+        contract_tys: Vec::new(),
+        ret,
+        ret_mode: Mode::Val,
+        ret_places: Vec::new(),
+        ret_span: None,
+        logic: false,
+        permission_step: false,
+        owner: None,
+        self_ty: None,
+        trait_owner: None,
+        bounds: Vec::new(),
+        equalities: Vec::new(),
+        filled: Vec::new(),
+        restated_by: None,
+        restates: None,
+    }
+}
+
+pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId, ty: Ty) -> Vec<(FileId, Diagnostic)> {
+    let item = cx.reader.resolved().world.item(id);
+    let decl = cx.reader.node(item.file, item.node);
+    let scope = item_scope(item, ty);
+    let mut fcx = Fcx::new(cx, &scope);
+    if let Some(init) = decl
+        .children()
+        .skip_while(|c| c.kind() != K::Eq)
+        .find(|c| !c.is_token())
+    {
+        fcx.check(init, Some(&Exp { ty, why: None }));
+    }
+    if item.kind == ItemKind::Static && crate::linear(cx.sigs, ty) == Some(true) {
+        fcx.report(Diagnostic::new(
+            codes::STATIC_LINEAR,
+            "a static must implement Discard",
+            item.name_span,
+            "the value would never be consumed",
+        ));
+    }
+    fcx.finish().diags
+}
+
 /// The logical code of a struct's field types, `small: @(n < 100)`:
 /// checked in the struct's scope, each field a value of its type
 /// (`types.struct.fields`).
@@ -1016,36 +1076,11 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     // the struct's scope; it yields nothing, so its first field stands for
     // the result
     let scope = FnSig {
-        name: adt.name.clone(),
-        file: adt.file,
-        node,
         name_span: adt.class_span,
-        vis: Vis::File,
-        visibility_file: adt.file,
         generics: adt.generics.clone(),
-        logical_results: Vec::new(),
-        logical_tys: Vec::new(),
-        receiver: None,
-        written_receiver: None,
-        params: Vec::new(),
-        unit_needs: Vec::new(),
-        record_needs: Vec::new(),
-        record_gives: Vec::new(),
-        contract_tys: Vec::new(),
-        ret,
-        ret_mode: Mode::Val,
-        ret_places: Vec::new(),
-        ret_span: None,
-        logic: true,
-        permission_step: false,
-        owner: None,
-        self_ty: None,
-        trait_owner: None,
         bounds: adt.bounds.clone(),
-        equalities: Vec::new(),
-        filled: Vec::new(),
-        restated_by: None,
-        restates: None,
+        logic: true,
+        ..item_scope(cx.reader.resolved().world.item(item), ret)
     };
     let mut fcx = Fcx::new(cx, &scope);
     for ((name, _), field) in fields.iter().zip(&adt.fields) {
