@@ -24,7 +24,9 @@ use proverb_syntax::{Kind as K, Node};
 use proverb_typed as t;
 use std::collections::{HashMap, HashSet};
 
+mod admission;
 mod logic;
+pub use admission::declaration_errors;
 
 /// A form this stage does not put in a tree yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4892,7 +4894,7 @@ fn emit_where(
     }
     let empty = Body::default();
     for (i, f) in sigs.fns.iter().enumerate() {
-        if !wanted(f.file) {
+        if f.restated_by.is_some() || !wanted(f.file) {
             continue;
         }
         let id = FnId(i as u32);

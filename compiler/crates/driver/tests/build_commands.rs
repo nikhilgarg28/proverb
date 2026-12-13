@@ -4449,3 +4449,32 @@ fn chapter13_checks_generic_growth_before_choosing_a_profile() {
         }
     }
 }
+
+#[test]
+fn chapter13_accounts_for_declarations_before_export() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "."];
+    for (src, code) in [
+        ("fn unused() -> u32;", "P0115"),
+        ("fn claim() -> u32 gives(@(false));", "P0115"),
+        ("fn claim() -> u32; fn call() -> u32 { claim() }", "P0115"),
+        ("fn later() -> u32 { .. }", "P0111"),
+        (
+            r#"use "cache.h" { fn reset_cache(); } fn f() { reset_cache(); }"#,
+            "P0231",
+        ),
+    ] {
+        w.write("main.prvb", format!("{src}\nfn main() {{}}"));
+        let out = w.run(&args);
+        assert!(
+            out.status.code() == Some(1) && text(&out).contains(code),
+            "{src}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "main.prvb",
+        r#"use "cache.h" { fn unused(); } fn main() {}"#,
+    );
+    success(w.run(&args));
+}

@@ -1,0 +1,92 @@
+//! Source declarations that cannot be represented by a bodyless Core
+//! signature. Check these before export, while the declaration sites,
+//! selected callees and source spans are still available.
+use super::*;
+use proverb_syntax::{Code, Diagnostic};
+
+pub fn declaration_errors(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+) -> Vec<(FileId, Diagnostic)> {
+    let world = &resolved.world;
+    let mut errors = Vec::new();
+    let mut imports = HashSet::new();
+    for (file, source) in world.files.iter().enumerate() {
+        let file = FileId(file as u32);
+        if world.beside_std(file) {
+            continue;
+        }
+        for header in source
+            .parsed
+            .tree
+            .root()
+            .children()
+            .filter(|n| n.kind() == K::ForeignBlock)
+        {
+            if let Some(items) = header.child(K::ItemList) {
+                imports.extend(
+                    items
+                        .children()
+                        .filter(|n| n.kind() == K::FnItem)
+                        .map(|n| (file, n.index())),
+                );
+            }
+        }
+    }
+    let mut untrusted = HashSet::new();
+    for (i, f) in checked.sigs.fns.iter().enumerate() {
+        if world.beside_std(f.file) || f.restated_by.is_some() || f.trait_owner.is_some() {
+            continue;
+        }
+        let n = world.file(f.file).parsed.tree.node(f.node);
+        if imports.contains(&(f.file, f.node)) {
+            if n.child(K::TrustedNote).is_none() {
+                untrusted.insert(FnId(i as u32));
+            }
+        } else if n.child(K::Block).is_none() && !world.is_spec_block(f.file) {
+            errors.push((
+                f.file,
+                Diagnostic::new(
+                    Code(115),
+                    "a function declaration needs an implementation",
+                    f.name_span,
+                    "a signature alone cannot establish its contract",
+                ),
+            ));
+        } else if let Some(block) = n.child(K::Block).filter(|b| crate::check::elided(*b)) {
+            errors.push((
+                f.file,
+                Diagnostic::new(
+                    Code(111),
+                    "a body to come is allowed only in the standard library",
+                    block.span(),
+                    "write the body",
+                ),
+            ));
+        }
+    }
+    if !untrusted.is_empty() {
+        for (i, f) in checked.sigs.fns.iter().enumerate() {
+            if world.beside_std(f.file) {
+                continue;
+            }
+            for body in checked.bodies[i].iter().chain(&checked.logical[i]) {
+                for (&at, call) in &body.calls {
+                    if untrusted.contains(&call.function) {
+                        errors.push((
+                            f.file,
+                            Diagnostic::new(
+                                crate::codes::UNTRUSTED_FOREIGN,
+                                "a call to an imported function requires a trusted declaration",
+                                world.file(f.file).parsed.tree.node(at).span(),
+                                "the import has no trust reason",
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    errors.sort_by_key(|(file, d)| (file.0, d.primary.span.start));
+    errors
+}

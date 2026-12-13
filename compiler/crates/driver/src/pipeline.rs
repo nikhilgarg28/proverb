@@ -739,6 +739,15 @@ pub fn load(
     refuse_incomplete(&incomplete, options, |file, d| {
         report_source(&resolved, file, d, options.json)
     })?;
+    if options.chapter13 {
+        let errors = proverb_types::typed_out::declaration_errors(&resolved, &checked);
+        if !errors.is_empty() {
+            for (file, d) in errors {
+                report_source(&resolved, file.0 as usize, &d, options.json);
+            }
+            return Err(Failure::reported());
+        }
+    }
     source_entry(&resolved, &checked, options)?;
     if options.chapter13 {
         let main = root_main(&resolved, &checked)
