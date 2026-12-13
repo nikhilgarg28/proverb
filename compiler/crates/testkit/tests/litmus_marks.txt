@@ -16,6 +16,7 @@ core-case-consume/generic-enum-matched.reject.prvb:8 P0305: wrong: accepted
 core-case-consume/linear-payload-not-dropped.reject.prvb:7 P0311: core rejects
 core-semantics/charter-no-valid-value.reject.prvb:14 P0312: stopped: P0105 on line 7
 core-semantics/empty-linear-discard.reject.prvb:5 P0311: core rejects
+core-semantics/entry-kind-mismatch.reject.prvb:15 P0200: not yet: an indexed/default associated type or unsupported associated requirement
 core-semantics/incomplete-whole.reject.prvb:4 P0205: reported
 core-semantics/integer-out-of-range.reject.prvb:3 P0207: reported
 core-semantics/linear-double-move.reject.prvb:8 P0310: core rejects
