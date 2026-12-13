@@ -362,14 +362,17 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   implementing `Scope::exit` only by `exitCall`. Each place passed by
   `&mut` is a fresh variable, and so is the result's content, which for a
   primitive operation is defined as the value the logic states for it
-  (`Logic.resultTy`). -/
-  | call {S S2 S3 S4 f args largs binds us fs σ σ' ws used pu R r} :
+  (`Logic.resultTy`). The function's logical results are bound first, and
+  the result's type may name them (`core.check.call`). -/
+  | call {S S2 S3 S3' S4 f args largs binds us fs σ σ1 σ' ws used pu R r} :
       Passes K D S f args largs us fs σ S2 ws used pu →
       fs.scopeEnter = false → fs.scopeExit = false → fs.ret = .owned R →
-      WritesAll K D S2 ws S3 → S3.fresh r →
-      GivesOk K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result (K.var r))
-        binds fs.gives S4 σ' →
-      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.var r)
+      WritesAll K D S2 ws S3 →
+      GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
+      S3'.fresh r →
+      GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
+        (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
+      RValOk S (.call f args largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
   `&x` for the hold it is pinned to, and only the function the same

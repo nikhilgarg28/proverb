@@ -205,6 +205,7 @@ example : FnChecks toy decls mainSig useOnce := by
     · rfl
     · rfl
     · exact WritesAll.nil
+    · exact GivesOk.nil
     · show State.fresh _ "r"
       side
     · exact GivesOk.nil
@@ -238,18 +239,19 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
   replace h := h.2
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ hw h =>
-  cases hr with | call hp _ _ _ hws _ hg =>
+  cases hr with | call hp _ _ _ hws hg0 _ hg =>
   cases hp with | intro hf _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha
   cases hl with | permVal _ _ _ _ _ _ _ hl =>
   cases hl
   cases hws
+  cases hg0
   cases hg
   obtain ⟨_, _, _, _, _, _, rfl⟩ := hw
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
-  cases hr with | call hp _ _ _ _ _ _ =>
+  cases hr with | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha
@@ -263,13 +265,14 @@ example : ¬ FnChecks toy decls mainSig leak := by
   replace h := h.2
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ hw h =>
-  cases hr with | call hp _ _ _ hws _ hg =>
+  cases hr with | call hp _ _ _ hws hg0 _ hg =>
   cases hp with | intro hf _ _ _ _ ha hl _ _ =>
   simp [decls] at hf; subst hf
   cases ha
   cases hl with | permShr _ _ _ _ _ _ hl =>
   cases hl
   cases hws
+  cases hg0
   cases hg
   obtain ⟨_, _, _, _, _, _, rfl⟩ := hw
   cases h with | ret _ ho _ _ _ _ _ _ hj _ hn =>
@@ -450,6 +453,7 @@ example : FnChecks toy decls pairSig takeApart := by
     · rfl
     · rfl
     · exact WritesAll.nil
+    · exact GivesOk.nil
     · show State.fresh _ "r"
       side
     · exact GivesOk.nil
@@ -570,6 +574,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
     · refine WritesAll.cons ⟨"a", _, _, rfl, rfl, Replace.part (Through.elem (t := "a") rfl .nil), rfl⟩
         (WritesAll.cons ⟨"a", _, _, rfl, rfl, Replace.part (Through.elem (t := "a") rfl .nil), rfl⟩
           WritesAll.nil)
+    · exact GivesOk.nil
     · show State.fresh _ "r'"
       side
     · exact GivesOk.nil
@@ -601,7 +606,7 @@ example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   replace h := h.2
   cases h with | var _ _ h =>
   cases h with | assign _ _ _ hr _ _ _ =>
-  cases hr with | call hp _ _ _ _ _ _ =>
+  cases hr with | call hp _ _ _ _ _ _ _ =>
   cases hp with | intro hf _ _ _ _ ha hl hap _ =>
   simp [decls] at hf; subst hf
   cases ha with | «mut» hp1 _ _ _ ha =>

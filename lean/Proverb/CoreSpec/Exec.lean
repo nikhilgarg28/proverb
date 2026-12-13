@@ -1001,10 +1001,13 @@ def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm
       need (!fs.scopeEnter) (err "core.check.enter" "a function implementing Scope::enter is called only by enter")
       let .owned R := fs.ret | throw (err "core.check.accessor" "an accessor is called only by hold")
       let S3 ← writesAll K D O S2 ws
+      -- the logical results first, which the result's type may name
+      -- (`core.check.call`)
+      let (S3, σ) ← gives K S3 σ (binds.take fs.results) (fs.gives.take fs.results)
       let r ← fresh S3
       let v := K.var r
       let (S4, _) ← gives K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result v)
-        binds fs.gives
+        (binds.drop fs.results) (fs.gives.drop fs.results)
       pure (K.substTy σ R, v, S4.close (closedBinds fs.closed binds fs.gives))
   | .callPtr o as => do
     let (T, _, S1) ← operand K D O S o
