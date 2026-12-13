@@ -314,3 +314,45 @@ fn requested_body_runs_first_but_cannot_change_the_first_rejection() {
         assert_eq!(visits, [false, true]);
     }
 }
+
+#[test]
+fn live_search_can_read_a_static_that_the_body_does_not_name() {
+    struct Enabled;
+    impl c::check::Search for Enabled {
+        fn solve(
+            &self,
+            k: &c::kernel::Kernel<'_>,
+            st: &mut Store,
+            l: &[(String, c::LogicalTy)],
+            goal: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            let d = k.program.statics.iter().find(|d| d.name == "enabled")?;
+            if matches!(d.init, c::Const::Bool { value: true }) {
+                Intro.solve(k, st, l, goal)
+            } else {
+                None
+            }
+        }
+    }
+    let mut st = c::new_store();
+    let mut p = cycle();
+    let mut sig = p["fns"][0][1].clone();
+    sig["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    sig["gives"] = json!([["ok", {"ty":{"type":{"const":{"name":"True","levels":[]}}}}]]);
+    let body =
+        json!({"ret":{"o":{"const":{"c":"unit"}},"gives":[{"term":{"t":{"hole":{"id":0}}}}]}});
+    p["fns"] = json!([["first", sig], ["second", sig]]);
+    p["bodies"] = json!([["first", body], ["second", body]]);
+    p["erasedFns"] = json!([]);
+    let mut live = c::check::FillingSession::new(Enabled, None);
+    for (enabled, threads) in [(true, 2), (false, 1), (true, 1), (false, 2)] {
+        p["statics"] = json!([{"name":"enabled","ty":"bool","init":{"bool":{"value":enabled}}}]);
+        let mut current = read(&mut st, p.clone()).after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Enabled, None, 1);
+        assert_eq!(fresh.is_ok(), enabled);
+        let actual = live.check_and_fill(&mut st, &mut current, threads);
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}

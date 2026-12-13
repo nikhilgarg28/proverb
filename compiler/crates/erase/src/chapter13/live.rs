@@ -67,7 +67,7 @@ impl LiveSession {
         let (checked, retained) =
             Checked13::in_session(st, program, &mut self.checker, threads).map_err(rejected)?;
         self.link
-            .prepare(checked, retained, self.checker.changed_bodies())
+            .prepare(checked, retained, self.checker.changes())
             .erase(target, policy, threads)
     }
 
@@ -108,11 +108,9 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         schedule: impl Into<c::check::BodySchedule<'a>>,
     ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
         let retained = self.checker.check_and_fill(st, program, schedule)?;
-        Ok(self.link.prepare(
-            Checked13 { st, program },
-            retained,
-            self.checker.changed_bodies(),
-        ))
+        Ok(self
+            .link
+            .prepare(Checked13 { st, program }, retained, self.checker.changes()))
     }
 }
 
@@ -121,7 +119,7 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
 pub struct PendingRevision<'s, 'p> {
     checked: Checked13<'p>,
     pub retained_checks: usize,
-    edits: Option<&'s std::collections::HashSet<String>>,
+    edits: Option<&'s c::check::Changes>,
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
 }
@@ -131,7 +129,7 @@ impl LinkSession {
         &'s mut self,
         checked: Checked13<'p>,
         retained_checks: usize,
-        edits: Option<&'s std::collections::HashSet<String>>,
+        edits: Option<&'s c::check::Changes>,
     ) -> PendingRevision<'s, 'p> {
         // Checking has advanced. Even dropping the request before erasure
         // must prevent applying the next delta to an older IR snapshot.
@@ -166,7 +164,7 @@ impl<'p> PendingRevision<'_, 'p> {
         let last =
             last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
         if let Some(old) = last.as_ref()
-            && edits.is_some_and(|names| names.is_empty())
+            && edits.is_some_and(|c| !c.initializers && c.bodies.is_empty())
         {
             let revision = Revision {
                 checked,
@@ -194,7 +192,7 @@ impl<'p> PendingRevision<'_, 'p> {
             |input| {
                 if let Some(old) = previous.as_ref().and_then(|p| p.entries.get(&input.key))
                     && old.input == input
-                    && edits.is_some_and(|names| !names.contains(&input.name))
+                    && edits.is_some_and(|c| !c.bodies.contains(&input.name))
                 {
                     return Ok((old.body.clone(), (old.clone(), true)));
                 }
