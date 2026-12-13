@@ -88,10 +88,18 @@ impl<'p> Checked13<'p> {
         search: &dyn c::check::Search,
         library: Option<&c::kernel::LibraryKernel>,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = match library {
-            Some(l) => c::check::check_program_over(st, program, Some(search), l)?,
-            None => c::check::check_program_with(st, program, Some(search))?,
-        };
+        Self::filling_parallel(st, program, search, library, 1)
+    }
+
+    /// As filling_after, with a bounded worker count for body checks.
+    pub fn filling_parallel(
+        st: &'p mut proverb_store::terms::Store,
+        program: &'p mut c::Program,
+        search: &dyn c::check::Search,
+        library: Option<&c::kernel::LibraryKernel>,
+        threads: usize,
+    ) -> std::result::Result<Self, c::error::CoreError> {
+        let fills = c::check::check_parallel(st, program, Some(search), library, threads)?;
         *program = std::mem::take(program).filled(st, &fills);
         Ok(Checked13 { st, program })
     }

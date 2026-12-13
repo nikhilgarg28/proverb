@@ -270,11 +270,12 @@ pub(crate) fn check_chapter13<'p>(
     // (`core.syntax.decls`).
     let checked = timings
         .measure("chapter13-check", || {
-            Checked13::filling_after(
+            Checked13::filling_parallel(
                 st,
                 joined,
                 &proverb_elab::from_typed::FactSearch,
                 source.library_kernel.as_deref(),
+                options.threads,
             )
         })
         .map_err(|e| {
