@@ -44,20 +44,7 @@ pub fn chapter13_program(
     checked: &proverb_types::Checked,
     pointer_width: u32,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let mut decls = vec![];
-    for (_, tree) in typed_out::emit_all(resolved, checked) {
-        match tree {
-            Ok(d) => decls.push(d),
-            Err(why) => {
-                return Err(Stop {
-                    stage: "typed trees",
-                    why: why.what,
-                    diagnostic: None,
-                    internal: false,
-                });
-            }
-        }
-    }
+    let mut decls = own_trees(resolved, checked)?;
     // The list is the standard library's check, made once by its test
     // (`std_declarations`); a build takes it as given and elaborates the
     // standard library only as part of the program.
@@ -97,11 +84,19 @@ fn own_trees(
 
 fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
     let mut own = Vec::with_capacity(trees.len());
-    for (_, tree) in trees {
+    for (file, tree) in trees {
         own.push(tree.map_err(|why| Stop {
             stage: "typed trees",
+            diagnostic: Some((
+                crate::from_typed::SourceError {
+                    file,
+                    code: 900,
+                    message: crate::from_typed::SourceMessage::Unsupported(why.what.clone().into()),
+                    help: "This construct has no Chapter 13 translation yet.".to_owned(),
+                },
+                proverb_typed::NodeId(why.node),
+            )),
             why: why.what,
-            diagnostic: None,
             internal: false,
         })?);
     }

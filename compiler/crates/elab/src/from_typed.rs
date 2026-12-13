@@ -963,16 +963,20 @@ pub struct SourceError {
 
 /// Attach source text at reporting time. The proof procedure only sees a
 /// typed proposition and its node, including during incremental builds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceMessage {
+    Unsupported(Box<str>),
     Plain(&'static str),
     CannotCompute,
 }
 
 impl SourceMessage {
-    pub fn render(self, source: &str) -> String {
+    pub fn render(&self, source: &str) -> String {
         match self {
-            Self::Plain(text) => text.to_owned(),
+            Self::Unsupported(what) => {
+                format!("the chapter 13 path cannot compile this program yet: {what}")
+            }
+            Self::Plain(text) => (*text).to_owned(),
             Self::CannotCompute => format!("cannot prove {source} by compute"),
         }
     }
