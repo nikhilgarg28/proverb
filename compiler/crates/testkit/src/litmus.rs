@@ -13,6 +13,21 @@ use proverb_resolve::{PackageSource, resolve};
 use proverb_syntax::{Diagnostic, Source, render_text};
 use proverb_types::check_with_locals;
 
+/// Each coded mark: its code and the line of the program it is about.
+pub fn marks(text: &str) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let Some(at) = line.find("//~") else { continue };
+        let rest = &line[at + 3..];
+        let up = rest.chars().take_while(|c| *c == '^').count();
+        let rest = rest[up..].trim_start();
+        if let Some(code) = rest.strip_prefix("error[").and_then(|r| r.split_once(']')) {
+            out.push((code.0.to_string(), i + 1 - up));
+        }
+    }
+    out
+}
+
 /// The `litmus/` directory of the repository.
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus")

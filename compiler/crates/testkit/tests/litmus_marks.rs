@@ -25,7 +25,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use proverb_elab::codes;
-use proverb_testkit::litmus::{Error, Report, file_starts, rejected, report};
+use proverb_testkit::litmus::{Error, Report, file_starts, marks, rejected, report};
 
 fn here() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -57,21 +57,6 @@ fn recorded(path: &Path, produced: &str) -> Option<String> {
         }
     }
     Some(out)
-}
-
-/// Each coded mark: its code and the line of the program it is about.
-fn marks(text: &str) -> Vec<(String, usize)> {
-    let mut out = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        let Some(at) = line.find("//~") else { continue };
-        let rest = &line[at + 3..];
-        let up = rest.chars().take_while(|c| *c == '^').count();
-        let rest = rest[up..].trim_start();
-        if let Some(code) = rest.strip_prefix("error[").and_then(|r| r.split_once(']')) {
-            out.push((code.0.to_string(), i + 1 - up));
-        }
-    }
-    out
 }
 
 /// The status of the mark `code` on `line`, as the module comment says.
