@@ -5139,8 +5139,9 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(dispatch.is_none());
         }
         let raw = counts("elaborated-decl");
-        // Both targets contain only functions, including generated wrappers.
-        // All accepted hits should have been prepared on their type workers.
+        // Only the filtered test target has launch requests. Production,
+        // an unfiltered run and an edit rejected in production pay no
+        // worker preparation cost.
         let prepared = stages
             .iter()
             .filter(|e| e["stage"] == "elaboration-ready")
@@ -5148,7 +5149,10 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             .collect::<Vec<_>>();
         assert_eq!(
             prepared,
-            raw.iter().map(|&(hits, _)| hits).collect::<Vec<_>>(),
+            raw.iter()
+                .enumerate()
+                .map(|(target, &(hits, _))| { if persistent && target == 1 { hits } else { 0 } })
+                .collect::<Vec<_>>(),
             "request {i}"
         );
         match i {

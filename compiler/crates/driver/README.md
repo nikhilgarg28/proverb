@@ -341,7 +341,8 @@ bodies), `erased-instance` (including library instances) and
 the same typed input, including source node numbers, the same elaboration
 environment and a compatible term store. The `elaboration-ready` job
 count is the subset of those hits prepared on type workers and accepted
-after validating the environment. The preparation time is included in
+after validating the environment. Only targets with launch requests use
+this path. The preparation time is included in
 `typecheck`. When comparing runs, add its time to `chapter13-frontend`.
 Linking and signature filling still run. A rejected proof can leave raw declarations available for
 the next request without changing the last admitted bodies. A body hit
