@@ -9,7 +9,7 @@ use proverb_syntax::{Kind as K, Node, Parsed};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-struct Product<'a> {
+pub(super) struct Product<'a> {
     copy: bool,
     visibility: &'a str,
     fields: Vec<Field<'a>>,
@@ -32,7 +32,7 @@ pub fn derives_partible(n: Node<'_>, text: &str) -> bool {
     })
 }
 
-type Products<'a> = BTreeMap<&'a str, Product<'a>>;
+pub(super) type Products<'a> = BTreeMap<&'a str, Product<'a>>;
 
 // Structural syntax is read from the parser, never from split strings. A
 // named component has its own methods. A tuple or fixed array has no
@@ -185,8 +185,7 @@ fn contract(paths: &[String], partial: &str, tag: Option<&str>, whole: Option<&s
 }
 
 fn generate(products: &Products<'_>, name: &str, p: &Product<'_>, code: &mut String) -> Option<()> {
-    let mut paths = Vec::new();
-    Shape::Named(name).leaves(products, "", 0, &mut 1024, &mut paths)?;
+    let paths = paths(products, name)?;
     let vis = p.visibility;
     let copy = if p.copy { "#[derive(Copy)]" } else { "" };
     let convert = if p.fields.iter().all(|f| f.visibility == "pub") {
@@ -250,16 +249,34 @@ impl Partial{name} {{
 }
 
 pub(super) fn companions(parsed: &Parsed, text: &str) -> Result<String, String> {
-    if !text.contains("Partible") || !parsed.diags.is_empty() {
+    if !parsed.diags.is_empty() {
         return Ok(String::new());
     }
+    if !text.contains("Partible") && !text.contains("Slot") && !text.contains("Partial") {
+        return Ok(String::new());
+    }
+    let products = products(parsed.tree.root(), text)?;
+    let mut generated = String::new();
+    crate::partial_aggregate::generate(parsed, text, &products, &mut generated);
+    for (name, p) in &products {
+        generate(&products, name, p, &mut generated)
+            .ok_or_else(|| format!("the Partible companion of {name} is recursive or too large"))?;
+    }
+    Ok(generated)
+}
+
+pub(super) fn paths(products: &Products<'_>, name: &str) -> Option<Vec<String>> {
+    let mut paths = vec![];
+    Shape::Named(name).leaves(products, "", 0, &mut 1024, &mut paths)?;
+    Some(paths)
+}
+
+pub(super) fn products<'a>(root: Node<'a>, text: &'a str) -> Result<Products<'a>, String> {
     let mut products = Products::new();
-    for item in parsed
-        .tree
-        .root()
-        .children()
-        .filter(|i| derives_partible(*i, text))
-    {
+    if !text.contains("Partible") {
+        return Ok(products);
+    }
+    for item in root.children().filter(|i| derives_partible(*i, text)) {
         let unsupported = || {
             "Partible currently requires a non-generic struct with named fields of named types, tuples or fixed arrays".to_string()
         };
@@ -311,10 +328,5 @@ pub(super) fn companions(parsed: &Parsed, text: &str) -> Result<String, String> 
             },
         );
     }
-    let mut generated = String::new();
-    for (name, p) in &products {
-        generate(&products, name, p, &mut generated)
-            .ok_or_else(|| format!("the Partible companion of {name} is recursive or too large"))?;
-    }
-    Ok(generated)
+    Ok(products)
 }

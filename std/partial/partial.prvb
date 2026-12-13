@@ -50,7 +50,8 @@ impl<T: ?Discard> Slot<T> {
 
 // The one-layer case of partial.finish. With both types written, an
 // identical pair selects the identity below and a designated product
-// selects its own checked method. All three cases are ordinary calls.
+// selects its own checked method. Tuples and fixed arrays use checked
+// functions that convert the components in order. These are ordinary calls.
 #[attr(Lang { item: "partial.finish" })]
 pub fn finish<T: ?Discard>(slot: Slot<T>) -> (value: T)
     needs(@(matches!(slot, Slot::Full(_))))

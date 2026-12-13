@@ -348,7 +348,7 @@ fn projected(t: &c::TmTree) -> &c::TmTree {
     t
 }
 
-/// A tag test on a literal subscript of a previously modified array.
+/// A tag test or a payload equation on a literal subscript after a write.
 /// A write replaces just its own element. The prelude proof rewrites
 /// the read, even when the initial list came from a call and is opaque.
 pub(super) fn after_write(
@@ -356,13 +356,32 @@ pub(super) fn after_write(
     prove: &mut dyn FnMut(c::TmTree) -> Option<c::TmTree>,
 ) -> Option<c::TmTree> {
     use c::TmTree as T;
-    let (_, args) = spine(goal);
-    let [_, T::Cases { t, .. }, _] = args[..] else {
-        return None;
+    let (head, args) = spine(goal);
+    let mut target = match args[..] {
+        [_, T::Cases { t, .. }, _] => &**t,
+        // For a postcondition such as data[0] === Slot::Full(x), the
+        // projection is already the left side of the equation. Reuse
+        // the same checked get_modify proof, including the disjoint case.
+        [_, lhs, _] if is_const(head, "Eq") => lhs,
+        _ => return None,
     };
-    let mut target = &**t;
-    while let T::Field { t: base, .. } = target {
-        target = base;
+    // A source equality compares models. Find the underlying snapshot
+    // and transport within the original goal, retaining all projections.
+    loop {
+        match target {
+            T::Field { t, .. } | T::Model { t, .. } => target = t,
+            T::App { .. } => {
+                let (head, args) = spine(target);
+                if is_const(head, "PSigma.fst")
+                    && let [_, _, value] = args[..]
+                {
+                    target = value;
+                } else {
+                    break;
+                }
+            }
+            _ => return None,
+        }
     }
     let (get, args) = spine(target);
     let [e, list, j, h] = args[..] else {

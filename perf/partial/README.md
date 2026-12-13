@@ -58,3 +58,44 @@ builds of the checker with unoptimized elaboration. Neither the absolute
 times nor the ratios predict release runtime speed. As an independent
 correctness check the release builds of the two programs returned 4 and
 7 respectively on C, Cranelift and LLVM.
+
+## Checking constant subscripts
+
+For an access at a literal index the compiler can solve the closed bound
+before expanding any previous writes. It still builds a proof for the
+kernel to check. The tag and the value stored at the index remain separate
+obligations. Bounds alone cannot justify a read or a conversion.
+
+The [additional samples](checks-aggregates.json) compare 6e2109fd
+with the literal-bound and array-update proof changes. The runs used
+the same VM and development driver settings as above, with the standard
+library already built. Each figure is the median of two child CPU times.
+Other builds were running. These samples predate the separate change
+for locally declared opaque record elements, which neither program uses.
+
+| Program | Before | After | CPU time reduction |
+|---|---:|---:|---:|
+| Packet with array | 1.888 s | 1.593 s | 16% |
+| Tuple and array | 14.352 s | 9.540 s | 34% |
+
+For a payload equality the checker rewrites the array read inside the
+original comparison of logical models. This works for a scalar, where
+the comparison can project the underlying number, and for a slot,
+where it must also preserve the tag. The driver tests require both
+the updated value and the unchanged value at the other index. Changing
+either equation fails the check.
+
+## Filling a pair
+
+[The builder](filling.prvb) uses two slots, a length, and a separate
+checked step at each index. The code is generic over copyable payloads.
+The second step preserves the exact snapshot of the first. The final
+step gets the two payloads in order through the ordinary checked
+`finish` call. The example returns 27 on inputs 2 and 7. The driver
+tests change the order, repeat a write, finish too early, and falsify
+each field's postcondition.
+
+The two explicit steps allow each claim to mention one literal index.
+Generalizing this example to an arbitrary length needs const parameters
+in the Chapter 13 pipeline and a proof of the prefix and suffix across a
+dynamic write. The Lean model proves the prefix invariant for all lengths.

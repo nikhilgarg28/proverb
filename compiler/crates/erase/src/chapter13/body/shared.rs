@@ -333,6 +333,30 @@ impl Fx<'_, '_> {
             return Ok(l.clone());
         }
         let l = match t {
+            Ty::Array {
+                elem,
+                len: c::Len::Lit { n },
+            } => {
+                // A fixed array has one stride for all indices. Derive it
+                // from this instance even for a zero-sized payload. Avoid
+                // allocating an offset table proportional to its length.
+                if self.cx.target.pointer_width.bits() == 32 && *n > u64::from(u32::MAX) {
+                    return Err(unsupported("an array length outside the target's usize"));
+                }
+                let (stride, align) = self.witness(elem)?;
+                let size = self.entry_u64(Value::Prim(
+                    Op::Mul,
+                    Overflow::Checked,
+                    stride,
+                    self.cx.usize_const(*n),
+                ));
+                Layout {
+                    size,
+                    align,
+                    fields: vec![],
+                    variants: vec![],
+                }
+            }
             Ty::Tuple { elems } => self.tuple_layout(elems)?,
             Ty::Named { name, .. } if self.cx.structs.contains_key(name.as_str()) => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
@@ -590,6 +614,29 @@ impl Fx<'_, '_> {
                     if let Some(at) = layout.variants[vi][j].clone() {
                         self.write_part(l, at, ft, o)?;
                     }
+                }
+            }
+            c::RVal::Array { elems, .. } => {
+                let Ty::Array {
+                    elem,
+                    len: c::Len::Lit { n },
+                } = t
+                else {
+                    return Err(unsupported("an array value without a fixed length"));
+                };
+                if *n != elems.len() as u64 {
+                    return Err(unsupported("an array value with a different length"));
+                }
+                let (stride, _) = self.witness(elem)?;
+                for (i, o) in elems.iter().enumerate() {
+                    // The checked total size above bounds each offset.
+                    let at = self.entry_u64(Value::Prim(
+                        Op::Mul,
+                        Overflow::Proved,
+                        self.cx.usize_const(i as u64),
+                        stride.clone(),
+                    ));
+                    self.write_part(l, at, elem, o)?;
                 }
             }
             c::RVal::Tuple { elems } => {

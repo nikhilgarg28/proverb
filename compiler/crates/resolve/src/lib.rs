@@ -17,6 +17,8 @@ pub mod names;
 pub mod organization;
 pub mod package;
 mod partial;
+mod partial_aggregate;
+pub use partial_aggregate::PartialPlan;
 mod resolve;
 mod specs;
 

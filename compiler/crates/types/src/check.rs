@@ -6911,6 +6911,145 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.unchecked_args(args.get(payload.len()..).unwrap_or_default());
     }
 
+    fn designated_partial(&self, partial: Ty, whole: Ty) -> Option<(ItemId, ItemId)> {
+        let (Kind::Adt(x, xs), Kind::Adt(y, ys)) = (self.kind(partial), self.kind(whole)) else {
+            return None;
+        };
+        let sigs = self.cx.sigs;
+        let reader = self.cx.reader;
+        if !self.tys.list(xs).is_empty()
+            || !self.tys.list(ys).is_empty()
+            || !crate::items::partible_product(&reader, y)
+        {
+            return None;
+        }
+        sigs.impls_of.get(&y)?.iter().any(|i| {
+            let imp = &sigs.impls[i.0 as usize];
+            matches!(imp.interface, Some((Def::Item(tr), _)) if reader.std().is_lang(tr, "partible"))
+                && imp.associated.iter().any(|a| a.name == "Partial" && a.value == Some(partial))
+        }).then_some((x, y))
+    }
+
+    // Screen out attempts to copy linear children at the user's call
+    // site. The ordinary call and body checks are still authoritative.
+    fn partial_array_element(&self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            Kind::Array(t, _) => self.partial_array_element(t),
+            Kind::Tuple(ts) => self
+                .tys
+                .list(ts)
+                .iter()
+                .all(|&t| self.partial_array_element(t)),
+            Kind::Adt(id, args) if self.tys.list(args).is_empty() => {
+                self.cx.sigs.adts.get(&id).is_some_and(|a| a.copy)
+            }
+            _ => matches!(
+                crate::queries::class_evidence(
+                    self.cx.reader.resolved(),
+                    self.cx.sigs,
+                    &self.tys,
+                    &self.f,
+                    ty
+                ),
+                Ok((true, _))
+            ),
+        }
+    }
+
+    /// Infer payloads from both resolved types. A source spelling can
+    /// request a checked template but cannot supply a structural witness.
+    fn partial_arguments(
+        &self,
+        plan: &proverb_resolve::PartialPlan,
+        partial: Ty,
+        whole: Ty,
+        out: &mut Vec<Ty>,
+    ) -> bool {
+        use proverb_resolve::PartialPlan as Plan;
+        match (plan, self.kind(partial), self.kind(whole)) {
+            (Plan::Same, _, _) if partial == whole => {
+                out.push(whole);
+                true
+            }
+            (Plan::Slot(name), Kind::Adt(id, xs), _)
+                if self.cx.reader.std().is_lang(id, "slot") && self.tys.list(xs) == [whole] =>
+            {
+                if let Some(name) = name {
+                    let Kind::Adt(item, args) = self.kind(whole) else {
+                        return false;
+                    };
+                    return self.tys.list(args).is_empty()
+                        && self.cx.sigs.adts.get(&item).is_some_and(|decl| {
+                            decl.file == self.file && decl.copy && &decl.name == name
+                        });
+                }
+                out.push(whole);
+                true
+            }
+            (Plan::Product(name, _), _, _) => {
+                self.designated_partial(partial, whole)
+                    .is_some_and(|(_, y)| {
+                        let product = &self.cx.sigs.adts[&y];
+                        product.file == self.file && &product.name == name
+                    })
+            }
+            (Plan::Array(t, n), Kind::Array(a, Some(m)), Kind::Array(b, Some(k))) => {
+                // This implementation indexes a whole array. Only select it
+                // when each read is legal. In particular, never synthesize
+                // a copy of a linear child, even for opening.
+                m == k
+                    && m == *n as u64
+                    && self.partial_arguments(t, a, b, out)
+                    && self.partial_array_element(b)
+            }
+            (Plan::Tuple(ts), Kind::Tuple(xs), Kind::Tuple(ys)) => {
+                let (xs, ys) = (self.tys.list(xs), self.tys.list(ys));
+                xs.len() == ts.len()
+                    && ys.len() == ts.len()
+                    && ts
+                        .iter()
+                        .zip(xs)
+                        .zip(ys)
+                        .all(|((t, &a), &b)| self.partial_arguments(t, a, b, out))
+            }
+            _ => false,
+        }
+    }
+
+    fn partial_aggregate(
+        &self,
+        written: Node<'r>,
+        opening: bool,
+        partial: Ty,
+        whole: Ty,
+    ) -> Option<(FnId, Vec<Ty>)> {
+        let plan = proverb_resolve::PartialPlan::request(
+            written,
+            self.text,
+            self.cx.reader.tree(self.file).root(),
+        )?;
+        let mut types = vec![];
+        if !self.partial_arguments(&plan, partial, whole, &mut types) {
+            return None;
+        }
+        let (name, source) = plan.function(opening)?;
+        let reader = self.cx.reader;
+        let world = &reader.resolved().world;
+        let module = world.module(world.file(self.file).module);
+        let [id] = module.names.get(&name)?.as_slice() else {
+            return None;
+        };
+        let decl = reader.item(*id);
+        // A function of the same name must never replace the expansion.
+        if decl.file != self.file
+            || reader.node(decl.file, decl.node).text(self.text).trim() != source
+        {
+            return None;
+        }
+        let &fid = self.cx.sigs.fn_of_item.get(id)?;
+        Some((fid, types))
+    }
+
     /// The explicit two-type forms of std::partial::{finish, open}.
     /// Select a checked implementation before checking arguments. The
     /// ordinary call machinery still applies its signature and contract.
@@ -6949,19 +7088,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             return Some(self.call_instantiated(n, leaf, at, args, None, vec![whole]));
         }
+        if let Some((fid, types)) = self.partial_aggregate(written, opening, partial, whole) {
+            return Some(self.call_instantiated(n, fid, at, args, None, types));
+        }
         // Only the actual associated type of a designated product may
         // select its conversion. A structural lookalike or a user method
         // of the same name cannot authorize the pair.
-        if let (Kind::Adt(x, xs), Kind::Adt(y, ys)) = (self.kind(partial), self.kind(whole))
-            && self.tys.list(xs).is_empty() && self.tys.list(ys).is_empty()
-            && crate::items::partible_product(&reader, y)
-            && sigs.impls_of.get(&y).into_iter().flatten().any(|i| {
-                let imp = &sigs.impls[i.0 as usize];
-                matches!(imp.interface, Some((Def::Item(tr), _)) if reader.std().is_lang(tr, "partible"))
-                && imp.associated.iter().any(|a| a.name == "Partial" && a.value == Some(partial))
-            })
-        {
-            let (owner, ty, method) = if opening { (y, whole, "open") } else { (x, partial, "finish") };
+        if let Some((x, y)) = self.designated_partial(partial, whole) {
+            let (owner, ty, method) = if opening {
+                (y, whole, "open")
+            } else {
+                (x, partial, "finish")
+            };
             match self.find_method(owner, method, at, true, Some(ty)) {
                 Method::Fn(fid, None) if sigs.fns[fid.0 as usize].file == sigs.adts[&y].file => {
                     self.spec_closed_member(at, fid, None);
@@ -6977,7 +7115,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             format!("no conversion to `{}` from `{}`", to.text(self.text), from.text(self.text)),
             written.span(),
             "these types have no checked conversion",
-        ).help("use the same type, one Slot layer, or the declared Partial type of a derived product"));
+        ).help("use the same type, one Slot layer, a declared companion, or matching tuples or arrays. Array elements currently require Copy"));
         self.unchecked_args(args);
         Some(self.error_ty())
     }

@@ -829,11 +829,28 @@ pub(super) fn solve(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
+    // An index into a fixed array asks for succ(index) <= length.
+    // A literal index needs no fact about the current contents. Try the
+    // ordinary checked decider before expanding the context of writes.
+    let raw = prop_of(st, a);
+    if let Some(g) = &raw
+        && let Some(("Nat.ble", lhs, c::TmTree::Nat { .. })) = decider(g)
+        && let Some(("Nat.succ", [], args)) = spine(lhs)
+        && let [index] = args[..]
+        && let Some(("PSigma.fst", [1, 0], parts)) = spine(index)
+        && let [_, _, x] = parts[..]
+        && bounded_numeral(x).is_some()
+        && closed(g)
+        && let Some(proof) = compute(g)
+        && has_type(k, st, l, &proof, a)
+    {
+        return Some(proof);
+    }
     // A field of a record value written out is that value (iota, no
     // unfolding): a tuple result's parts read where the result is known.
     // A goal is read through the definitions of the variables it names.
     let defs = definitions(st, l);
-    let goal = prop_of(st, a).map(|g| {
+    let goal = raw.map(|g| {
         let g = if defs.is_empty() {
             g
         } else {

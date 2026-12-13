@@ -1,0 +1,56 @@
+{
+  "drivers": {
+    "before": "8a2db00618855a638b663529ec762d1c5fe8e284966d281dfd17039e9cda3045",
+    "after": "7e1253734855871fc52ea790c996ec3ceafe801e7b18ec1fd7bb2dc0e1564436"
+  },
+  "runs": [
+    {
+      "program": "packet.prvb",
+      "driver": "after",
+      "wall_s": 1.8715062429982936,
+      "cpu_s": 1.537013
+    },
+    {
+      "program": "packet.prvb",
+      "driver": "before",
+      "wall_s": 2.9522188680057297,
+      "cpu_s": 2.1635090000000003
+    },
+    {
+      "program": "packet.prvb",
+      "driver": "before",
+      "wall_s": 2.17212449300132,
+      "cpu_s": 1.61346
+    },
+    {
+      "program": "packet.prvb",
+      "driver": "after",
+      "wall_s": 1.6214813440019498,
+      "cpu_s": 1.6496390000000005
+    },
+    {
+      "program": "combo.prvb",
+      "driver": "after",
+      "wall_s": 10.194172538998828,
+      "cpu_s": 9.793336999999998
+    },
+    {
+      "program": "combo.prvb",
+      "driver": "before",
+      "wall_s": 18.328980534002767,
+      "cpu_s": 15.097191000000002
+    },
+    {
+      "program": "combo.prvb",
+      "driver": "before",
+      "wall_s": 26.61406629000703,
+      "cpu_s": 13.606414999999998
+    },
+    {
+      "program": "combo.prvb",
+      "driver": "after",
+      "wall_s": 10.216017119004391,
+      "cpu_s": 9.287568
+    }
+  ]
+}

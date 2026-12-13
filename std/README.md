@@ -183,14 +183,38 @@ field is public. A private field keeps those methods private.
 Use `std::partial::finish<A, B>(a)` or `std::partial::open<A, B>(b)` with
 the partial type first in both directions. For example,
 `finish<Partial<Point>, Point>(p)` calls the checked method above. These
-forms support identical types, a single `Slot<B>` layer and a designated
-product. The one-layer functions also allow the payload type alone.
-A user method called `finish` on an unrelated product does not select a
-conversion. The compiler checks the proofs at each call.
+forms support identical types, a single `Slot<B>` layer, a designated
+product, a tuple or a fixed array. The one-layer functions also allow the
+payload type alone. A user method called `finish` on an unrelated product
+does not select a conversion. The compiler checks the proofs at each call.
 
-Use `Partial<[u32; 8]>` for an array of independent slots. An ordinary
-array still requires a valid initializer. Standalone array and tuple
-conversions and generic structural bounds remain outside this subset.
+A fixed array has one obligation per element. An ordinary array still
+requires a valid initializer. The checked conversion below works in either
+write order. Removing either write or taking one of the values before the
+conversion leaves an obligation unsatisfied.
+
+```proverb
+use std::partial::{Partial, Slot, finish, open};
+
+fn pair(x: u32, y: u32) -> [u32; 2] {
+    let mut p: Partial<[u32; 2]> = [Slot::Empty; 2];
+    p[1].write(y);
+    p[0].write(x);
+    finish<Partial<[u32; 2]>, [u32; 2]>(p)
+}
+
+fn reopen(xs: [u32; 2]) -> [Slot<u32>; 2] {
+    open<[Slot<u32>; 2], [u32; 2]>(xs)
+}
+```
+
+Use the literal tuple or fixed array types at the conversion site.
+For example, `finish<(Slot<u32>, bool), (u32, bool)>` checks the first
+field and preserves the second unchanged. An empty array requires no
+tag proof. Tuple elements may move linear values. The array implementation
+indexes by value and currently requires `Copy`. A nested product must have
+a companion in the same file. Type aliases hiding the shape, symbolic
+lengths and generic structural bounds are outside this implementation.
 
 Indexing a partial array borrows just the selected component. Using the
 same `Point` declaration, the following program returns 9. Replacing the
