@@ -340,7 +340,11 @@ mentions a reached atom is taken, and its atoms are reached in turn, until
 nothing new is reached. A conjunction in scope is read as its parts, a
 comparison decided by its decider (`Nat.ble x y === true`) as the
 comparison, and a negated comparison as its opposite. No other connective
-is read. Each `Nat` atom also has the fact `0 <= x`. A power of two
+is read. Each `Nat` atom also has the fact `0 <= x`. An atom that is
+the value of a primitive operation's result, which the core names with its
+value ([core.ctx](13-core.md)), equals that value, read one result at a
+time: `-(x as i64)` on `x: u32` is not `i64::MIN`, since `x as i64` is
+`x`. A power of two
 `pow2(e)` (the kernel prelude's, which the core states shifts with) whose
 exponent is a numeral is that numeral's power: as a factor it is a
 coefficient, so `x * pow2(4)` is `16 * x`, and as an atom it also has its

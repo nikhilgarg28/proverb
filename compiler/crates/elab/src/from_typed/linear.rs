@@ -1019,6 +1019,7 @@ fn reach(
             {
                 ints.push((*x).clone());
                 int_facts(x, &mut own);
+                int_definition(k, st, l, x, &mut own);
             }
             for f in own {
                 note(&f, &mut reached);
@@ -1337,6 +1338,35 @@ fn int_facts(x: &c::TmTree, out: &mut Vec<Fact>) {
             ));
         }
         _ => {}
+    }
+}
+
+/// The value of a signed snapshot of a defined variable (`core.ctx`),
+/// `PSigma.fst Int fits r` with `r := v`: equal to the value's, as the
+/// kernel reduces it (`Eq.refl`), one definition at a time, as
+/// [`nat_facts`] reads an unsigned one.
+fn int_definition(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    x: &c::TmTree,
+    out: &mut Vec<Fact>,
+) {
+    if let Some(("PSigma.fst", args)) = spine(x)
+        && let [ty, _, c::TmTree::Var { x: r }] = args.as_slice()
+        && is_int(ty)
+        && let Some(c::LogicalTy::Defined { .. }) = c::kernel::lookup(l, r.as_str())
+        && let Some(v) = super::search::reduce_head(k, st, l, x)
+        && v != *x
+    {
+        let (left, right) = int_sides(x, &v);
+        let refl = apps(c::tree::c("Eq.refl", &[1]), [(*ty).clone(), x.clone()]);
+        eq_facts(
+            left,
+            right,
+            apps(konst("Lin.eq_pn"), [x.clone(), v, refl]),
+            out,
+        );
     }
 }
 
