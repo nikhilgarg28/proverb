@@ -1,0 +1,6 @@
+error[P0010]: expected a declaration or the backquote that closes the template, found `1u32`
+  --> declaration-templates.prvb:17:30
+   |
+17 | macro fn stray() -> Items { `1u32` }
+   |                              ^^^^ expected a declaration or the backquote that closes the template
+

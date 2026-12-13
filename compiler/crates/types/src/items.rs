@@ -286,6 +286,10 @@ pub struct FnSig {
     /// of type `Expr<T>` (`macro.value.code`).
     #[serde(default)]
     pub written: Option<(Vec<Ty>, Ty)>,
+    /// The trait a derive macro's result `Impl<S: X>` implements for its
+    /// subject's type, `S: X` (`macro.value.impl`).
+    #[serde(default)]
+    pub declares: Option<TraitApplication>,
     pub permission_step: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
@@ -308,6 +312,30 @@ pub struct FnSig {
     /// `restated_by`.
     #[serde(default)]
     pub restates: Option<FnId>,
+    /// A method a use of a declaring macro generates (`macro.fn.tier`):
+    /// its `file` and `node` are the template's, in the macro's file; its
+    /// body is the template's, checked with the macro, and is not checked
+    /// again.
+    #[serde(default)]
+    pub generated: Option<Generated>,
+}
+
+/// What a use of a declaring macro generated a declaration from: the use,
+/// by its place among the package's uses, its macro, its subject and the
+/// macro's template, by the order its templates are written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Generated {
+    pub use_index: u32,
+    /// where the use is written: the file and the node of the macro's
+    /// name in its `#[derive(..)]`
+    pub site: (FileId, u32),
+    pub r#macro: FnId,
+    pub subject: ItemId,
+    pub template: u32,
+    /// what it is known by (`Identities::generated`); none where a
+    /// declaration it is read from has none, and then nothing that reads
+    /// it is stored
+    pub identity: Option<crate::identity::Identity>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -399,9 +427,19 @@ pub struct ImplSig {
     pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
     pub associated: Vec<AssociatedSig>,
+    /// An implementation a use of a declaring macro generates: `file` and
+    /// `node` are the template's (`macro.fn.tier`).
+    #[serde(default)]
+    pub generated: Option<Generated>,
 }
 
 impl ImplSig {
+    /// Where the implementation is declared as the program sees it: its
+    /// module and what reports point at; see [`FnSig::home`].
+    pub fn home(&self) -> (FileId, u32) {
+        self.generated.map_or((self.file, self.node), |g| g.site)
+    }
+
     pub(crate) fn application(&self) -> Option<TraitApplication> {
         let (Def::Item(interface), _) = self.interface.as_ref()? else {
             return None;
@@ -842,6 +880,13 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     pub equalities: Vec<Equality>,
     /// What a `Some` type written in the type being lowered stands for.
     pub some: SomeAt,
+    /// In a template of a declaration, the type each splice in type
+    /// position places, by its node (`macro.template.splice`).
+    pub spliced: Option<&'a FastMap<u32, Ty>>,
+    /// In a macro's result, the bounded arguments `S: X` read so far, each
+    /// by its node with its type parameter and bounds
+    /// (`macro.value.impl`); `None` where none may be written.
+    pub declares: Option<Vec<(u32, Ty, Vec<TraitApplication>)>>,
 }
 
 /// What a `Some` type written where a type is lowered stands for
@@ -893,6 +938,12 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         let text = self.reader.text(self.file);
         match n.kind() {
             K::NeverType => self.mk(Kind::Never),
+            // a type the macro's code gives, which the checker of the
+            // template found (`macro.template.splice`)
+            K::Splice => match self.spliced.and_then(|m| m.get(&n.index())) {
+                Some(&t) => t,
+                None => self.unknown(),
+            },
             K::PathType => self.path(n),
             K::QualifiedType => self.qualified_type(n),
             K::TupleType => {
@@ -1347,6 +1398,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     | K::ClosureType
                     | K::ArrowType
                     | K::QualifiedType => self.ty(c),
+                    K::WherePred => self.bounded_arg(c),
                     // a literal or an expression: a const or logical argument
                     _ => self.unknown(),
                 })
@@ -1405,6 +1457,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 filled: None,
                 equalities: Vec::new(),
                 some: SomeAt::No,
+                spliced: None,
+                declares: None,
             };
             let ty = match (p.kind, p.opaque_index) {
                 (_, Some(expected)) => inner.index_argument(default, expected),
@@ -1560,6 +1614,73 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             arg.span(),
             "this is not a parameter of the required logical type",
         ))
+    }
+
+    /// `S: X` in type arguments: the type parameter `S`, its bounds kept
+    /// for the macro whose result it is written in (`macro.value.impl`).
+    fn bounded_arg(&mut self, arg: Node<'r>) -> Ty {
+        let misplaced =
+            |msg: String, label: &str| Diagnostic::new(codes::MACRO_IMPL, msg, arg.span(), label);
+        if self.declares.is_none() {
+            return self.error(
+                misplaced(
+                    "a type argument with a bound is written only in a derive macro's result, `Impl<S: X>`".into(),
+                    "not a derive macro's result",
+                )
+                .note("elsewhere, write the bound on the type parameter: `<S: X>`"),
+            );
+        }
+        let text = self.reader.text(self.file);
+        let name = arg
+            .child(K::PathType)
+            .and_then(|t| {
+                let mut segs = t.children().filter(|c| c.kind() == K::PathSeg);
+                match (segs.next(), segs.next()) {
+                    (Some(seg), None) if seg.child(K::GenericArgs).is_none() => seg.child(K::Ident),
+                    _ => None,
+                }
+            })
+            .map_or("", |n| n.text(text));
+        let Some(i) = self
+            .generics
+            .iter()
+            .position(|g| g.name == name && g.kind == GenericKind::Type)
+        else {
+            // a name resolution did not find is reported there
+            let found = arg
+                .child(K::PathType)
+                .and_then(last_segment)
+                .and_then(|n| self.reader.def(self.file, n.index()));
+            if matches!(found, None | Some(Def::Unresolved)) {
+                return self.mk(Kind::Error);
+            }
+            return self.error(misplaced(
+                format!("`{name}` is not a type parameter of this macro"),
+                "a type parameter of the macro is expected here",
+            ));
+        };
+        let param = self.mk(Kind::Param(i as u32));
+        let bounds: Vec<Node<'r>> = arg
+            .child(K::Bounds)
+            .into_iter()
+            .flat_map(|b| b.children())
+            .filter(|b| b.kind() == K::Bound)
+            .collect();
+        if bounds.len() != 1
+            || bounds[0].child(K::Question).is_some()
+            || bounds[0].child(K::Bang).is_some()
+        {
+            return self.error(misplaced(
+                "a derive macro's result implements one trait, `Impl<S: X>`".into(),
+                "one trait is expected here",
+            ));
+        }
+        let nodes: Vec<u32> = bounds.iter().map(|b| b.index()).collect();
+        let traits = self.requirements(param, &nodes);
+        if let Some(d) = &mut self.declares {
+            d.push((arg.index(), param, traits));
+        }
+        param
     }
 
     fn requirements(&mut self, receiver: Ty, nodes: &[u32]) -> Vec<TraitApplication> {
@@ -2339,6 +2460,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
+            declares: None,
         };
         let ty = inner.ty(target);
         self.expanding = inner.expanding;
@@ -2494,6 +2617,8 @@ pub(crate) fn index_parameters<S: Store>(
         filled: None,
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced: None,
+        declares: None,
     };
     for p in generics.children().filter(|c| !c.is_token()) {
         let Some(name) = p.child(K::Ident) else {
@@ -3113,6 +3238,8 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
+            declares: None,
         };
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
@@ -3227,6 +3354,8 @@ pub(crate) fn spec_struct(
         filled: None,
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced: None,
+        declares: None,
     };
     let mut fields = Vec::new();
     for f in decl
@@ -3284,6 +3413,8 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
         filled: None,
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced: None,
+        declares: None,
     }
     .ty(t)
 }
@@ -3353,6 +3484,8 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
+            declares: None,
         };
         let mut fields = Vec::new();
         let mut variants = Vec::new();
@@ -3565,6 +3698,8 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
+            declares: None,
         };
         let app = TraitApplication {
             interface: id,
@@ -3631,6 +3766,8 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
+            declares: None,
         };
         let ty = lower.ty(tnode);
         sigs.values.insert(id, ty);
@@ -3664,6 +3801,8 @@ fn collect_file(
             filled: None,
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: None,
+            declares: None,
         };
         let tys = params.iter().map(|&(_, w)| lower.ty(w)).collect();
         sigs.props.insert(id, tys);
@@ -3800,6 +3939,12 @@ fn merge(
                 }
                 for s in &mut f.somes {
                     *s = mv(*s);
+                }
+                if let Some(d) = &mut f.declares {
+                    d.receiver = mv(d.receiver);
+                    for t in &mut d.arguments {
+                        *t = mv(*t);
+                    }
                 }
                 for o in &mut f.opaques {
                     for b in &mut o.bounds {
@@ -3984,7 +4129,7 @@ pub(crate) fn index_impls(out: &mut Sigs) {
 
 /// `index_impls` for the `impl`s from `from` on, after those before it,
 /// which are indexed already: each list keeps `impl` order.
-fn index_impls_from(out: &mut Sigs, from: usize) {
+pub(crate) fn index_impls_from(out: &mut Sigs, from: usize) {
     for (i, imp) in out.impls.iter().enumerate().skip(from) {
         if let Some((Def::Item(trait_id), _)) = imp.interface.as_ref() {
             out.impls_of_trait
@@ -4080,6 +4225,8 @@ fn implementation(
         filled: None,
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced: None,
+        declares: None,
     };
     let self_ty = match ty_node {
         Some(t) => lower.ty(t),
@@ -4175,6 +4322,7 @@ fn implementation(
         equalities,
         methods: Vec::new(),
         associated,
+        generated: None,
     });
     let Some(list) = n.child(K::ItemList) else {
         return;
@@ -4201,7 +4349,7 @@ fn implementation(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn function(
+pub(crate) fn function(
     reader: &Reader<'_>,
     sigs: &mut Sigs,
     aliases: &crate::record::ItemTable<(FileId, u32)>,
@@ -4211,6 +4359,36 @@ fn function(
     self_ty: Option<Ty>,
     owner: Option<ImplId>,
     trait_context: Option<TraitApplication>,
+) -> FnId {
+    function_spliced(
+        reader,
+        sigs,
+        aliases,
+        file,
+        n,
+        outer,
+        self_ty,
+        owner,
+        trait_context,
+        None,
+    )
+}
+
+/// [`function`] for a declaration a derive generates from a template
+/// (`macro.fn.tier`): each splice in its signature is the type `spliced`
+/// gives it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn function_spliced(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
+    file: FileId,
+    n: Node<'_>,
+    outer: &[Generic],
+    self_ty: Option<Ty>,
+    owner: Option<ImplId>,
+    trait_context: Option<TraitApplication>,
+    spliced: Option<&crate::ty::FastMap<u32, Ty>>,
 ) -> FnId {
     let text = reader.text(file);
     let mut generics = read_generics(reader, file, n, outer);
@@ -4325,7 +4503,11 @@ fn function(
         filled: Some(&mut filled),
         equalities: Vec::new(),
         some: SomeAt::No,
+        spliced,
+        declares: None,
     };
+    // in a generated declaration, a type may be placed by a splice
+    let written_type = |k: K| is_type_node(k) || (spliced.is_some() && k == K::Splice);
     let mut receiver = None;
     let mut written_receiver = None;
     let mut params = Vec::new();
@@ -4353,7 +4535,7 @@ fn function(
                 K::Param => {
                     let (Some(pname), Some(tnode)) = (
                         p.child(K::Ident),
-                        p.children().find(|c| is_type_node(c.kind())),
+                        p.children().find(|c| written_type(c.kind())),
                     ) else {
                         continue;
                     };
@@ -4383,6 +4565,10 @@ fn function(
         SomeAt::Param => SomeAt::Value,
         other => other,
     };
+    // a derive macro's result may say the trait it implements
+    if n.kind() == K::MacroItem {
+        lower.declares = Some(Vec::new());
+    }
     let (ret, ret_mode, ret_span) = match n.child(K::Ret) {
         None => {
             let unit = lower.interner.mk_list(&[]);
@@ -4396,7 +4582,7 @@ fn function(
                 let mut tys = Vec::new();
                 let mut mode = Mode::Val;
                 for p in named.children().filter(|c| c.kind() == K::Param) {
-                    let Some(tnode) = p.children().find(|c| is_type_node(c.kind())) else {
+                    let Some(tnode) = p.children().find(|c| written_type(c.kind())) else {
                         continue;
                     };
                     if p.child(K::Ident)
@@ -4428,7 +4614,7 @@ fn function(
                 };
                 (ty, mode, Some(named.span()))
             }
-            None => match r.children().find(|c| is_type_node(c.kind())) {
+            None => match r.children().find(|c| written_type(c.kind())) {
                 Some(tnode) => {
                     let (mode, inner) = mode_of(tnode);
                     let ty = match inner {
@@ -4442,6 +4628,7 @@ fn function(
         },
     };
     lower.some = SomeAt::No;
+    let declared = lower.declares.take().unwrap_or_default();
     // each binder of a `Some` in the result is an opaque type of this
     // function at its own parameters (`gen.some.result`)
     let identity: Vec<Ty> = (0..generics.len())
@@ -4605,6 +4792,7 @@ fn function(
     let is_macro = n.kind() == K::MacroItem;
     let code_types = code_types(&reader.resolved.world);
     let compile_time = !is_macro
+        && !logic
         && !code_types.is_empty()
         && (params
             .iter()
@@ -4622,16 +4810,36 @@ fn function(
         // `Expr<T>` in a macro's signature is code of type `T` at a use; a
         // parameter of a literal type takes a constant argument
         // (`macro.use.params`)
-        let expr = reader.resolved.world.lang_item("macros.expr");
+        let world = &reader.resolved.world;
+        let expr = world.lang_item("macros.expr");
+        // a declaring macro's subject and what it declares
+        // (`macro.value.decl`, `macro.template`): kept as written, since
+        // such a macro is used by `derive`, not called with code
+        let subjects = ["macros.struct"].map(|n| world.lang_item(n));
+        let declared = [
+            "macros.items",
+            "macros.struct",
+            "macros.impl",
+            "macros.fields",
+        ]
+        .map(|n| world.lang_item(n));
         let mut code = |ty: Ty, span: Span, result: bool| match sigs.interner.global_kind(ty) {
             Kind::Adt(id, args) if Some(id) == expr => sigs.interner.global_list(args)[0],
+            Kind::Adt(id, _) if !result && subjects.contains(&Some(id)) => ty,
+            Kind::Adt(id, _) if result && declared.contains(&Some(id)) => ty,
             Kind::Unknown => ty,
             Kind::Int(_) | Kind::Bool | Kind::Char if !result => ty,
             _ => {
                 let (what, forms) = if result {
-                    ("the result", "`Expr<T>`")
+                    (
+                        "the result",
+                        "`Expr<T>`, `Items`, `Struct`, `Impl<S>` or `Fields`",
+                    )
                 } else {
-                    ("a parameter", "`Expr<T>`, an integer, a `bool` or a `char`")
+                    (
+                        "a parameter",
+                        "`Expr<T>`, `Struct<S>`, an integer, a `bool` or a `char`",
+                    )
                 };
                 sigs.diags.push((
                     file,
@@ -4651,6 +4859,47 @@ fn function(
         }
         ret = code(ret, ret_span.unwrap_or(n.span()), true);
     }
+    // `Impl<S: X>`: the one trait the macro's templates implement for the
+    // subject's type (`macro.value.impl`)
+    let impl_item = reader.resolved.world.lang_item("macros.impl");
+    let declares = match declared.as_slice() {
+        [] => None,
+        [(node, param, traits)] => {
+            let of_impl = matches!(sigs.interner.global_kind(ret),
+                Kind::Adt(id, args) if Some(id) == impl_item
+                    && sigs.interner.global_list(args).first() == Some(param));
+            if of_impl {
+                traits.first().cloned()
+            } else {
+                let span = reader.node(file, *node).span();
+                sigs.diags.push((
+                    file,
+                    Diagnostic::new(
+                        codes::MACRO_IMPL,
+                        "a type argument with a bound is written only as the argument of the result `Impl`",
+                        span,
+                        "not the argument of `Impl`",
+                    ),
+                ));
+                None
+            }
+        }
+        [_, rest @ ..] => {
+            for (node, _, _) in rest {
+                let span = reader.node(file, *node).span();
+                sigs.diags.push((
+                    file,
+                    Diagnostic::new(
+                        codes::MACRO_IMPL,
+                        "a derive macro's result implements one trait, `Impl<S: X>`",
+                        span,
+                        "a second bound",
+                    ),
+                ));
+            }
+            None
+        }
+    };
     let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
@@ -4680,6 +4929,7 @@ fn function(
         is_macro,
         compile_time,
         written,
+        declares,
         permission_step,
         owner,
         self_ty,
@@ -4689,11 +4939,20 @@ fn function(
         filled,
         restated_by: None,
         restates: None,
+        generated: None,
     });
     id
 }
 
 impl FnSig {
+    /// Where the function is declared as the program sees it: its module
+    /// and what reports point at. A generated method's is the use that
+    /// generated it, beside its subject; its `file` and `node` are the
+    /// template's syntax (`macro.fn.tier`).
+    pub fn home(&self) -> (FileId, u32) {
+        self.generated.map_or((self.file, self.node), |g| g.site)
+    }
+
     /// The result type the function's own body is checked against.
     pub fn own_ret(&self) -> Ty {
         self.written.as_ref().map_or(self.ret, |w| w.1)

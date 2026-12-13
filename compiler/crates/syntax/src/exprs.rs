@@ -590,6 +590,10 @@ impl P<'_> {
                     } else if self.at(Int) {
                         self.bump();
                         (m, FieldExpr)
+                    } else if self.at(Dollar) {
+                        // in a template: the field a macro's value names
+                        self.splice();
+                        (m, FieldExpr)
                     } else {
                         self.expected("the name of a field or method after `.`");
                         (m, FieldExpr)

@@ -1,0 +1,14 @@
+use std::macros::{Struct, Impl};
+
+pub trait Same { fn same(&self) -> u32; }
+pub trait Shown { fn shown(&self) -> u32; }
+
+// `same` derives `Same` (`macro.derive`)
+pub macro fn same<S>(_s: Struct<S>) -> Impl<S: Same> {
+    `impl Same for S { fn same(&self) -> u32 { 40u32 } }`
+}
+derive Same using same;
+
+pub macro fn shown<S>(_s: Struct<S>) -> Impl<S: Shown> {
+    `impl Shown for S { fn shown(&self) -> u32 { 1u32 } }`
+}

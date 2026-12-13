@@ -1,0 +1,39 @@
+//~ exit 43
+// Splices in a derive's templates (RFC 0016, `macro.template`): a field's
+// type placed where a type is written (`$(f.ty)`) and the field itself
+// after `.` (`self.$f`). The template is checked once, with the field's
+// type opaque; each use generates methods at the subject's own types.
+use std::macros::{Struct, Impl};
+
+macro fn first<S>(s: Struct<S>) -> Impl<S> {
+    match s.fields.get(0usize) {
+        Some(f) => `impl S {
+            fn first(&self) -> $(f.ty) { self.$f }
+            fn set_first(&mut self, v: $(f.ty)) { self.$f = v; }
+        }`,
+        None => `impl S {}`,
+    }
+}
+
+macro fn second<S>(s: Struct<S>) -> Impl<S> {
+    match s.fields.get(1usize) {
+        Some(f) => `impl S { fn second(&self) -> $(f.ty) { self.$f } }`,
+        None => `impl S {}`,
+    }
+}
+
+#[derive(first, second)]
+struct P { a: u32, b: bool }
+
+#[derive(first, second)]
+struct Q { on: bool }
+
+fn main() -> u32 {
+    let mut p = P { a: 1u32, b: true };
+    let q = Q { on: true };
+    if !q.first() || !p.second() {
+        return 1u32;
+    }
+    p.set_first(43u32);
+    p.first()
+}

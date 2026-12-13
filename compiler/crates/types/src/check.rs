@@ -405,6 +405,14 @@ pub struct Body {
     pub exprs: FastMap<u32, Ty>,
     /// What each pattern takes apart.
     pub pats: FastMap<u32, Ty>,
+    /// In a macro's body, what each splice of a template places where a
+    /// type or a field is named, by node, sorted (`macro.value.decl`).
+    pub spliced: Vec<(u32, Ty)>,
+    /// In a macro's body, each requirement a `require` call states, by the
+    /// call's node, sorted: the `Some` type its result is hidden in, and
+    /// the binder whose bound the field's type must meet
+    /// (`macro.require`).
+    pub requires: Vec<(u32, Ty, u32)>,
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
@@ -432,6 +440,11 @@ pub struct Body {
     /// Each type parameter a `let`'s `Some` makes, with the type it hides
     /// (`gen.some.let`), by parameter.
     pub let_hidden: Vec<(u32, Ty)>,
+    /// Each type parameter a compile-time call's `Some` result makes
+    /// (`gen.some.compile-time`): the parameter, the call's node and the
+    /// opaque type of the callee it stands for. What runs the macro's code
+    /// sees the callee's hidden type at the call's arguments.
+    pub call_opened: Vec<(u32, u32, u32)>,
     /// The trait values the body builds (`gen.any.construct`), by node,
     /// sorted.
     pub constructions: Vec<BodyConstruction>,
@@ -650,6 +663,17 @@ struct Fcx<'c, 'r> {
     loops: Vec<LoopCx<'r>>,
     /// set while a template of a macro is checked
     template: Option<macros::TemplateCx>,
+    /// in a template of a declaration, the type each splice in type
+    /// position places, by its node (`macro.template.splice`)
+    spliced: FastMap<u32, Ty>,
+    /// each requirement a `require` call states (`macro.require`)
+    requires: Vec<(u32, Ty, u32)>,
+    /// each parameter a compile-time call's `Some` result makes
+    call_opened: Vec<(u32, u32, u32)>,
+    /// the type a compile-time value held in a local carries, by the
+    /// local: a field's, the same wherever it is placed
+    /// (`macro.value.identity`)
+    carried: FastMap<u32, Ty>,
     /// with the file each is in
     diags: Vec<(FileId, Diagnostic)>,
     /// integer literals to hold to their type's range: where, the type,
@@ -922,6 +946,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             locals: FastMap::default(),
             loops: Vec::new(),
             template: None,
+            spliced: FastMap::default(),
+            requires: Vec::new(),
+            call_opened: Vec::new(),
+            carried: FastMap::default(),
             diags: Vec::new(),
             literals: Vec::new(),
             comparisons: Vec::new(),
@@ -1033,6 +1061,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         is_macro: false,
         compile_time: false,
         written: None,
+        declares: None,
         permission_step: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
@@ -1042,6 +1071,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        generated: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
     for index in &a.indices {
@@ -1143,6 +1173,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         is_macro: false,
         compile_time: false,
         written: None,
+        declares: None,
         permission_step: false,
         owner: None,
         self_ty: None,
@@ -1152,6 +1183,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        generated: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
     for ((name, _), field) in fields.iter().zip(&adt.fields) {
@@ -2623,7 +2655,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // the implementation whose member is opened, if any
         let imp_id = match (callee.owner, callee.trait_owner) {
             (None, None) => {
-                if !world.is_descendant(module_of(callee.file), here) {
+                if !world.is_descendant(module_of(callee.home().0), here) {
                     deny(
                         self,
                         format!(
@@ -2702,7 +2734,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return;
         }
-        if !world.is_descendant(module_of(imp.file), here) {
+        if !world.is_descendant(module_of(imp.home().0), here) {
             deny(
                 self,
                 "an implementation's member may be opened only in the implementation's module and the modules inside it".into(),
@@ -3220,6 +3252,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         // the hidden types of `let`s' and of a result's `Some` types
         // (`gen.some.let`, `gen.some.result`)
+        self.requirements();
         let let_hidden = self.let_hidden();
         let hidden = self
             .hidden_results(&let_hidden)
@@ -3597,6 +3630,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 opened,
                 constructions,
                 let_hidden,
+                call_opened: self.call_opened,
+                spliced: {
+                    let mut spliced: Vec<(u32, Ty)> = self.spliced.into_iter().collect();
+                    spliced.sort_unstable_by_key(|(n, _)| *n);
+                    spliced
+                },
+                requires: {
+                    let mut requires = self.requires;
+                    requires.sort_unstable_by_key(|(n, _, _)| *n);
+                    requires
+                },
             }),
             logical: None,
             hidden,
@@ -4573,6 +4617,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             filled: Some(&mut self.filled),
             equalities: Vec::new(),
             some: SomeAt::No,
+            spliced: Some(&self.spliced),
+            declares: None,
         }
     }
 
@@ -6970,6 +7016,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let by: Vec<Ty> = (0..sig.opaques.len() as u32)
             .map(|k| self.mk(Kind::Param(first + k)))
             .collect();
+        self.call_opened
+            .extend((0..sig.opaques.len() as u32).map(|k| (first + k, n.index(), k)));
         for o in &sig.opaques {
             self.f.to_mut().generics.push(crate::items::Generic {
                 decl: u32::MAX,
@@ -7488,7 +7536,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return false;
                     }
                     let sig = &sigs.fns[f.0 as usize];
-                    world.file(sig.file).module == module
+                    world.file(sig.home().0).module == module
                         && sig
                             .owner
                             .is_some_and(|o| sigs.impls[o.0 as usize].interface.is_none())
@@ -7912,12 +7960,106 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 continue;
             }
-            if let Kind::Some(list, _) = self.kind(some) {
+            // a binder a `require` call's result is hidden in is met at
+            // each use (`macro.require`)
+            let required = self.requires.iter().any(|&(_, s, _)| s == some);
+            if let Kind::Some(list, _) = self.kind(some)
+                && !required
+            {
                 self.hidden_witnesses(span, some, list, &hidden);
             }
             out.extend(binders.iter().map(|&(p, _)| p).zip(hidden));
         }
         out
+    }
+
+    /// The requirements the `require` calls of the body state
+    /// (`macro.require`): each call's type argument must be the hidden type
+    /// of a binder of a `Some` a `let` or the function's result states,
+    /// which is then the field's
+    /// type the macro has not named (`Any`), and the binder's bound is
+    /// checked at each use. A call whose result goes anywhere else states
+    /// no requirement and is rejected.
+    fn requirements(&mut self) {
+        let calls: Vec<(u32, Option<Ty>)> = self
+            .calls
+            .iter()
+            .filter(|(_, f, _)| self.is_require(*f))
+            .map(|(node, _, args)| (*node, args.last().copied()))
+            .collect();
+        if calls.is_empty() {
+            return;
+        }
+        let Some(any) = self.cx.reader.resolved().world.lang_item("macros.any") else {
+            return;
+        };
+        let empty = self.tys.mk_list(&[]);
+        let any = self.mk(Kind::Adt(any, empty));
+        for (node, arg) in calls {
+            let target = arg
+                .map(|t| self.final_type(t))
+                .filter(|t| matches!(self.kind(*t), Kind::Var(_)));
+            let mut found = None;
+            if let Some(t) = target {
+                for (_, some, binders) in self.let_somes.clone() {
+                    for (i, &(_, v)) in binders.iter().enumerate() {
+                        if self.final_type(v) == t {
+                            found = Some((some, i as u32));
+                        }
+                    }
+                }
+                // or of the function's own `Some` result: its binders, in
+                // order, are the opaque types `hiding` stands for
+                let mut first = 0;
+                for some in self.sig.somes.clone() {
+                    let Kind::Some(binders, _) = self.kind(some) else {
+                        continue;
+                    };
+                    let count = self.tys.list(binders).len();
+                    for i in 0..count {
+                        if let Some(&v) = self.hiding.get(first + i)
+                            && self.final_type(v) == t
+                        {
+                            found = Some((some, i as u32));
+                        }
+                    }
+                    first += count;
+                }
+            }
+            match (target, found) {
+                (Some(t), Some((some, i))) => {
+                    self.unify(t, any);
+                    self.requires.push((node, some, i));
+                }
+                _ => {
+                    let span = self.cx.reader.node(self.file, node).span();
+                    self.report(
+                        Diagnostic::new(
+                            codes::MACRO_REQUIRE,
+                            "no type says what this `require` requires".to_string(),
+                            span,
+                            "its result goes where no `Some` type is written",
+                        )
+                        .note("`require` gives the field as a value of a type that meets a bound, and the bound is the one the type written where the result goes states")
+                        .help("bind the result with `let`, writing its type: `let g: Some<|T: Clone| -> FieldOf<S, T>> = f.require();`"),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Whether `f` is `Field::require` (`macro.require`).
+    fn is_require(&self, f: FnId) -> bool {
+        let sig = &self.cx.sigs.fns[f.0 as usize];
+        if sig.name != "require" {
+            return false;
+        }
+        let reader = &self.cx.reader;
+        let world = &reader.resolved().world;
+        world.in_std(world.file(sig.file).module)
+            && proverb_resolve::lang_attr(reader.node(sig.file, sig.node), reader.text(sig.file))
+                .as_deref()
+                == Some("macros.field.require")
     }
 
     /// Make each opaque type of `f`'s own result, at its own parameters, a
@@ -8035,6 +8177,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let n = self.tys.list(binders).len();
             let witnesses = hidden[first..first + n].to_vec();
             first += n;
+            // one a `require` call's result is hidden in is met at each
+            // use (`macro.require`)
+            if self.requires.iter().any(|&(_, s, _)| s == some) {
+                continue;
+            }
             self.hidden_witnesses(span, some, binders, &witnesses);
         }
         let _ = f;
@@ -8386,6 +8533,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(base) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
         };
+        // `self.$f` in a template (`macro.value.identity`)
+        if let Some(s) = n
+            .children()
+            .skip_while(|c| c.kind() != K::Dot)
+            .find(|c| c.kind() == K::Splice)
+        {
+            return self.spliced_field(n, base, s);
+        }
         let name_tok = n
             .children()
             .skip_while(|c| c.kind() != K::Dot)

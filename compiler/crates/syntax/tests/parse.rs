@@ -162,10 +162,70 @@ impl Rng {
 }
 
 const SCRAPS: &[&str] = &[
-    "{", "}", "(", ")", "[", "]", "<", ">", ",", ";", ":", "::", "=", "=>", "->", "|", "&", "@",
-    "#", ".", "..", "fn", "let", "if", "else", "match", "impl", "struct", "pub", "using", "for",
-    "in", "prove", "needs", "gives", "x", "T", "1", "\"", "'", "$", "\\", "//", "\n", " ", "é",
-    "0x", "1.5u8", "'a", "return", "loop", "break", "move", "forall", "where", "type", "const",
+    "{",
+    "}",
+    "(",
+    ")",
+    "[",
+    "]",
+    "<",
+    ">",
+    ",",
+    ";",
+    ":",
+    "::",
+    "=",
+    "=>",
+    "->",
+    "|",
+    "&",
+    "@",
+    "#",
+    ".",
+    "..",
+    "fn",
+    "let",
+    "if",
+    "else",
+    "match",
+    "impl",
+    "struct",
+    "pub",
+    "using",
+    "for",
+    "in",
+    "prove",
+    "needs",
+    "gives",
+    "x",
+    "T",
+    "1",
+    "\"",
+    "'",
+    "$",
+    "\\",
+    "//",
+    "\n",
+    " ",
+    "é",
+    "0x",
+    "1.5u8",
+    "'a",
+    "return",
+    "loop",
+    "break",
+    "move",
+    "forall",
+    "where",
+    "type",
+    "const",
+    "`",
+    "macro",
+    "-> Items {",
+    "-> Struct {",
+    "-> Expr<u32> {",
+    "$for",
+    "$if",
 ];
 
 /// One of: a stretch of tokens removed, a scrap put in, two stretches
@@ -774,6 +834,29 @@ fn fillers_parse_in_templates() {
     // `$ for` with a space is not a filler
     let spaced = "macro fn m(e: Expr<u32>) -> Expr<u32> { `$ for` }\n";
     let parsed = parse(spaced);
+    assert!(!parsed.diags.is_empty());
+}
+
+/// A template whose written result is a declaration type holds items
+/// (`macro.template`), and splices and fillers stand among items, among
+/// fields, in type position and after `.` (`macro.template.splice`).
+#[test]
+fn declaration_templates_hold_items_fields_and_type_splices() {
+    let text = "macro fn getters<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { $for f in s.fields { fn get(&self) -> &$(f.ty) { &self.$f } } }`\n}\n\nmacro fn wrap<S>(s: Struct<S>, extra: Fields) -> Struct {\n    `struct W { $for f in s.fields { $f } $extra inner: u32, }`\n}\n\nmacro fn both<S>(s: Struct<S>, more: Items) -> Items {\n    `$more struct A {} $if true { struct B {} }`\n}\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let kinds: Vec<Kind> = parsed.tree.all().map(|n| n.kind()).collect();
+    let count = |k: Kind| kinds.iter().filter(|x| **x == k).count();
+    assert_eq!(count(Kind::Fill), 3);
+    // `$(f.ty)`, `$f` after `.`, `$f` among fields, `$extra`, `$more`
+    assert_eq!(count(Kind::Splice), 5);
+    assert_eq!(count(Kind::StructItem), 3);
+    assert_eq!(count(Kind::ImplItem), 1);
+    // an expression where an item belongs is reported
+    let stray = "macro fn m() -> Items { `1u32` }\n";
+    let parsed = parse(stray);
+    check(stray, &parsed);
     assert!(!parsed.diags.is_empty());
 }
 

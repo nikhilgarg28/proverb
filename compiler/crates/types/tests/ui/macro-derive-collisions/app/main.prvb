@@ -1,0 +1,24 @@
+use std::macros::{Struct, Impl};
+
+macro fn base<S>(_s: Struct<S>) -> Impl<S> {
+    `impl S { fn base(&self) -> u32 { 40u32 } }`
+}
+
+macro fn other<S>(_s: Struct<S>) -> Impl<S> {
+    `impl S { fn base(&self) -> u32 { 41u32 } }`
+}
+
+#[derive(base)]
+struct P { a: u32 }
+
+impl P {
+    fn base(&self) -> u32 { 1u32 }
+}
+
+#[derive(base, other)]
+struct Q { b: u32 }
+
+fn main() -> u32 {
+    let p = P { a: 2u32 };
+    p.base()
+}

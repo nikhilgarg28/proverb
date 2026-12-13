@@ -79,6 +79,9 @@ structure PS where
   /-- inside a `macro fn`, whether its written result says that a template
   in result position holds an expression (`macro.template`) -/
   macroResult : Bool := false
+  /-- inside a `macro fn`, whether its written result says that a template
+  in result position holds declarations (`macro.value.decl`) -/
+  macroItems : Bool := false
   /-- whether the function about to be read is a `macro fn` -/
 
 abbrev P := ExceptT PErr (StateM PS)
@@ -242,6 +245,7 @@ def atItemStart : P Bool := do
     || ((← atWord 0 "derive") && (← nth 1) == "Impl")
     || ((← atWord 0 "perm") && (← nth 1) == "Ident")
     || ((← atWord 0 "macro") && (← nth 1) == "Fn")
+    || ((← atWord 0 "derive") && ["Ident", "ColonColon"].contains (← nth 1))
     || (← atSpecMod)
     || (← wordFromRust).isSome
 
@@ -563,6 +567,16 @@ partial def item : P Unit := do
         discard <| close w "MacroWord"
         discard function
         pure "MacroItem"
+      else if (← atWord 0 "derive") && ["Ident", "ColonColon"].contains (← nth 1) then
+        -- `derive X using m;`: the word, the trait, the macro (`macro.derive`)
+        let w ← openN
+        bump
+        discard <| close w "DeriveWord"
+        discard tyNoArrow
+        expect "Using"
+        discard tyNoArrow
+        expect "Semi"
+        pure "DeriveItem"
       else if ← atWord 0 "mod" then
         bump
         moduleRest
@@ -690,6 +704,8 @@ partial def itemList : P String := do
     if ← eat "RBrace" then break
     if ← at_ "Eof" then unclosed o
     if ← atItemStart then item
+    -- in a template: declarations a filler or a splice places
+    else if ← at_ "Dollar" then discard (spliceAmong "Items")
     else if ← at_ "DotDot" then
       let e ← openN
       bump
@@ -703,9 +719,10 @@ partial def function : P String := do
   -- a template is read by the result this function writes; a function
   -- inside it starts over
   let outer := (← get).macroResult
-  modify fun s => { s with macroResult := false }
+  let outerItems := (← get).macroItems
+  modify fun s => { s with macroResult := false, macroItems := false }
   let kind ← functionParts
-  modify fun s => { s with macroResult := outer }
+  modify fun s => { s with macroResult := outer, macroItems := outerItems }
   return kind
 
 partial def functionParts : P String := do
@@ -723,7 +740,9 @@ partial def functionParts : P String := do
     -- a written result of a code type gives the templates in the body
     -- their category, in a `macro fn` or in a function that builds code
     let isExpr := (← at_ "Ident") && (← textOf 0) == "Expr"
-    modify fun s => { s with macroResult := isExpr }
+    let isItems := (← at_ "Ident")
+      && ["Items", "Struct", "Enum", "Decl", "Impl", "TraitImpl"].contains (← textOf 0)
+    modify fun s => { s with macroResult := isExpr, macroItems := isItems }
     ret
   repeat
     if ← at_ "Where" then whereClause
@@ -900,8 +919,13 @@ partial def fieldVisibility : P Unit := do
 
 /-- `{ name: Type, .. }` -/
 partial def fields : P Unit := do
-  list "RBrace" "FieldList"
-      (return (← atAny ["Ident", "Pub", "DotDot"]) || (← atAttribute)) do
+  let f ← openN
+  listOfRuns "RBrace" true
+      (return (← atAny ["Ident", "Pub", "DotDot", "Dollar"]) || (← atAttribute)) do
+    -- in a template: fields a filler or a splice places
+    if ← at_ "Dollar" then
+      discard (spliceAmong "Fields")
+      return
     if ← at_ "DotDot" then
       let m ← openN
       bump
@@ -914,6 +938,7 @@ partial def fields : P Unit := do
     expect "Colon"
     ty
     discard <| close m "Field"
+  discard <| close f "FieldList"
 
 partial def enumeration : P String := do
   let kind := if ← at_ "Enum" then "EnumItem" else "UnionItem"
@@ -1025,7 +1050,14 @@ partial def list (c kind : String) (atElem : P Bool) (elem : P Unit) : P Unit :=
 
 /-- The same without a node of its own. The current token is the opening
 bracket. -/
-partial def listHere (c : String) (atElem : P Bool) (elem : P Unit) : P Unit := do
+partial def listHere (c : String) (atElem : P Bool) (elem : P Unit) : P Unit :=
+  listOfRuns c false atElem elem
+
+/-- A list in which, when `runs`, a splice stands for a run of whole
+elements, each with its own `,` (fields in a template): like a filler, it
+needs no `,` after it. -/
+partial def listOfRuns (c : String) (runs : Bool) (atElem : P Bool) (elem : P Unit) :
+    P Unit := do
   let o ← tok 0
   bump
   -- inside brackets, `{` after a path is a struct literal again
@@ -1034,10 +1066,13 @@ partial def listHere (c : String) (atElem : P Bool) (elem : P Unit) : P Unit := 
     if ← eat c then break
     if ← atElem then
       let before := (← get).pos
+      -- a filler ends at its body's `}` and needs no `,` after it
+      let filler := (← atFiller) || (runs && (← at_ "Dollar"))
       elem
       if (← get).pos == before then skip
       if ← at_ c then continue
       if ← eat "Comma" then continue
+      if filler then continue
       if ← atElem then fail EXPECTED (← prevEnd)
     if (← givesUpList c) || (← at_ "LBrace") then unclosed o
     expected
@@ -1101,6 +1136,9 @@ partial def closureEntry : P Unit := do
     discard <| close m "Bounds"
 
 partial def tyNoArrow : P Nat := do
+  -- in a template: a type the macro's code gives (`macro.template.splice`)
+  if ← at_ "Dollar" then
+    return ← splice
   let m ← openN
   let kind ← match ← nth 0 with
     | "Bang" => bump; pure "NeverType"
@@ -1182,6 +1220,8 @@ partial def genericArgsWith (bindings : Bool) : P Unit := do
     if (← at_ "Ident") && (← nth 1) == "Eq" then
       modify fun s => { s with bindingSeen := true }
       typeBinding bindings
+    else if (← at_ "Ident") && (← nth 1) == "Colon" then
+      boundedArg
     else
       if (← get).bindingSeen then fail BINDING_PLACE (← tok 0).start
       genericArg
@@ -1194,6 +1234,16 @@ partial def typeBinding (allowed : Bool) : P Unit := do
   bumpN 2
   ty
   discard <| close m "TypeBinding"
+
+/-- `S: X`: a type parameter with a bound, the type argument of a derive
+macro's result `Impl<S: X>` (`macro.value.impl`); checked there only.
+It is a `WherePred` node, as `S: X` in a `where` clause. -/
+partial def boundedArg : P Unit := do
+  let m ← openN
+  discard tyNoArrow
+  bump
+  bounds
+  discard <| close m "WherePred"
 
 /-- A generic argument, or a generic parameter's default: a type, a literal
 or a block. -/
@@ -1581,6 +1631,10 @@ partial def postfixExpr : P Nat := do
       else if ← at_ "Int" then
         bump
         lhs ← close m "FieldExpr"
+      else if ← at_ "Dollar" then
+        -- in a template: the field a macro's value names
+        discard splice
+        lhs ← close m "FieldExpr"
       else expected
     | "Question" =>
       let m ← openBefore lhs
@@ -1762,6 +1816,12 @@ partial def template : P Nat := do
   let b ← enterBrackets
   if (← get).macroResult then
     if !(← at_ "TemplateClose") then expr
+  else if (← get).macroItems then
+    repeat
+      if (← at_ "TemplateClose") || (← at_ "Eof") then break
+      if ← at_ "Dollar" then discard (spliceAmong "Items")
+      else if ← atItemStart then item
+      else expected
   else
     -- what it holds is not known here: its tokens stand as they are
     repeat
@@ -1780,7 +1840,7 @@ partial def splice : P Nat := do
   bump
   let adjacent := (← tokBefore).stop == (← tok 0).start
   if adjacent && (← atAny ["For", "If", "Match"]) then
-    filler
+    filler "Expr"
     return ← close m "Fill"
   if ← at_ "Ident" then
     let path ← openN
@@ -1798,28 +1858,46 @@ partial def splice : P Nat := do
   else expected
   close m "Splice"
 
+/-- At `$` where a template repeats declarations (`"Items"`) or fields
+(`"Fields"`): a filler whose bodies hold more of them, or a splice that
+places some. -/
+partial def spliceAmong (among : String) : P Nat := do
+  if ← atFiller then
+    let m ← openN
+    bump
+    filler among
+    close m "Fill"
+  else splice
+
+/-- A filler's body: template code in braces, of what its place holds. -/
+partial def fillBody (among : String) : P Unit := do
+  match among with
+  | "Items" => if ← at_ "LBrace" then discard itemList else expected
+  | "Fields" => if ← at_ "LBrace" then fields else expected
+  | _ => body
+
 /-- After `$`, at `for`, `if` or `match`: a filler
 (`macro.template.fill`). Its header is the macro's code; each body is
-template code, in braces. -/
-partial def filler : P Unit := do
+template code, in braces, of what the filler's place holds (`among`). -/
+partial def filler (among : String) : P Unit := do
   match ← nth 0 with
   | "For" =>
     bump
     patTop
     expect "In"
     headExpr
-    body
+    fillBody among
   | "If" =>
     bump
     condition
-    body
+    fillBody among
     if ← eat "Else" then
       if (← at_ "Dollar") && (← nth 1) == "If" then
         let m ← openN
         bump
-        filler
+        filler among
         discard <| close m "Fill"
-      else body
+      else fillBody among
   | _ =>
     bump
     headExpr

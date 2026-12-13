@@ -1,0 +1,31 @@
+//~ exit 43
+// The subject of a derive as a value (RFC 0016, `macro.value.decl`): a
+// `Struct<S>` whose `fields` the compiler supplies while the macro runs
+// (`macro.value.array`): `len` and `get` read the subject's fields.
+use std::macros::{Struct, Impl};
+
+macro fn count<S>(s: Struct<S>) -> Impl<S> {
+    if s.fields.len() == 2usize {
+        `impl S { fn count(&self) -> u32 { 43u32 } }`
+    } else {
+        `impl S { fn count(&self) -> u32 { 1u32 } }`
+    }
+}
+
+macro fn second<S>(s: Struct<S>) -> Impl<S> {
+    match s.fields.get(1usize) {
+        Some(_) => `impl S { fn second(&self) -> u32 { 2u32 } }`,
+        None => `impl S { fn second(&self) -> u32 { 0u32 } }`,
+    }
+}
+
+#[derive(count, second)]
+struct P { a: u32, b: bool }
+
+fn main() -> u32 {
+    let p = P { a: 2u32, b: true };
+    if p.second() != 2u32 {
+        return 1u32;
+    }
+    p.count()
+}

@@ -1,0 +1,7 @@
+error[P0200]: expected `bool`, found `u32`
+  --> app/main.prvb:25:24
+   |
+25 |     let _wrong: bool = p.first();
+   |                 ---- annotated as `bool`
+   |                        ^^^^^^^^^ this is `u32`
+

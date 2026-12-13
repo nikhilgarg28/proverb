@@ -455,6 +455,24 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
             eprintln!("error: {name} does not resolve:\n{}", resolved.render());
             return false;
         }
+        // A program that derives through a declaring macro is checked
+        // only once the uses have run and their declarations are in
+        // (`macro.fn.tier`); `lean-compare types` compares those from
+        // recorded runs. Placement here is of expression macros.
+        let declaring = proverb_types::check_declaring(
+            &resolved,
+            1,
+            true,
+            proverb_target::Target::host(),
+            None,
+        );
+        if declaring
+            .declaring
+            .as_ref()
+            .is_some_and(|d| !d.uses.is_empty())
+        {
+            continue;
+        }
         let checked = check_with_locals(&resolved, 1);
         if checked.errors() != 0 {
             eprintln!(

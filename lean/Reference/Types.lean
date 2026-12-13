@@ -452,6 +452,9 @@ structure FnSig where
   body is checked against: there `e: Expr<T>` is a value of type `Expr<T>`
   (`macro.value.code`) -/
   written : Option (Array Ty × Ty) := none
+  /-- The trait a derive macro's result `Impl<S: X>` implements for its
+  subject's type (`macro.value.impl`). -/
+  declares : Option TraitApplication := none
   /-- the binders of the `Some` types in the result, each an opaque type
   (`gen.some.result`) -/
   opaques : Array OpaqueSig := #[]
@@ -461,6 +464,10 @@ structure FnSig where
   /-- the `Some` types written in the result, in order: their binders are
   `opaques`, numbered through them -/
   somes : Array Ty := #[]
+  /-- a method a derive generated (`macro.fn.tier`): the use's file and
+  node, where its signature is reported; its body is its template's,
+  checked with the macro -/
+  generatedAt : Option (Nat × Nat) := none
   deriving Inhabited
 
 /-- How many of a function's generic parameters are written, those of an
@@ -612,6 +619,9 @@ structure TyScope where
   binders : List (Array (Nat × Option Ty)) := []
   /-- what a `Some` written here stands for -/
   someAt : SomeAt := .no
+  /-- in a template of a declaration, the type each splice in type
+  position places, by its node (`macro.template.splice`) -/
+  spliced : Std.HashMap Nat Ty := {}
   deriving Inhabited
 
 /-- The binder a token declares among those around: how many trait value
@@ -1012,6 +1022,8 @@ partial def readTy (w : World) (sc : TyScope) (n : Nat) (busy : List String := [
   let f := tf.src
   match f.kind n with
   | "NeverType" => .never
+  -- a type the macro's code gives, which the checker of the template found
+  | "Splice" => sc.spliced[n]?.getD .unknown
   | "PathType" =>
     let (names, generics) := segments f n
     let declaration := (names.back?.bind (fun tok => tf.names[tok]?)).getD .unresolved
@@ -1241,6 +1253,9 @@ where
               else readTy w sc a busy
             | _ => readTy w sc a busy
           | _, _ => readTy w sc a busy
+        -- `S: X`, which only a derive macro's result `Impl<S: X>` writes
+        -- (`macro.value.impl`)
+        else if f.kind a == "WherePred" then .error
         else .unknown
       let args : List Ty := match gargs with
         | some g => (f.nodes g).toList.map arg
@@ -1726,7 +1741,8 @@ where
   each (ts : List Ty) (out : Array (List Ty × Nat)) (somes : Array Ty) : List Ty × Array (List Ty × Nat) × Array Ty :=
     ts.foldl (fun (acc, o, s) t => let (t, o, s) := hideResult key args t o s; (acc ++ [t], o, s)) ([], out, somes)
 
-def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
+def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none)
+    (spliced : Std.HashMap Nat Ty := {}) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
   let tf := w.files[fi]!
@@ -1743,7 +1759,9 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     for tok in [clause:f.elems[clause]!.next] do
       if let some (.loc d "generic") := tf.names[tok]? then
         gens := gens.map fun g => if g.decl == d then {g with inContract := true} else g
-  let sc : TyScope := { file := fi, generics := gens, selfTy := owner, traitContext }
+  let sc : TyScope := { file := fi, generics := gens, selfTy := owner, traitContext, spliced }
+  -- in a generated declaration, a type may be placed by a splice
+  let isType k := isType k || (k == "Splice" && !spliced.isEmpty)
   let psc := { sc with someAt }
   let rsc := { sc with someAt := if someAt == .param then .value else someAt }
   let mut receiver := none
@@ -1778,7 +1796,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         | none => (.val, unit)
   let name := (f.child n "Ident").map f.text |>.getD ""
   let code := codeTypes w
-  let compileTime := f.kind n != "MacroItem" && !code.isEmpty &&
+  let compileTime := f.kind n != "MacroItem" && !f.has n "Logic" && !code.isEmpty &&
     (params.any (fun p => mentionsCode code p.ty) || mentionsCode code ret ||
      (receiver.isSome && ((writtenReceiver <|> owner).map (mentionsCode code)).getD false))
   -- each binder of a `Some` in the result is an opaque type of this
@@ -1807,11 +1825,19 @@ def itemKinds : List String :=
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
 
 /-- Named functions inside lexical blocks, independently collected before bodies. -/
-partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false) : Array Nat := Id.run do
+partial def nestedFunctions (f : SFile) (n : Nat) (inside : Bool := false)
+    (template : Bool := false) : Array Nat := Id.run do
   let mut out := #[]
   for child in f.nodes n do
-    if inside && f.kind child == "FnItem" then out := out.push child
-    out := out ++ nestedFunctions f child (inside || f.kind child == "Block")
+    -- a declaration in a template is checked with its macro, and is no
+    -- function of the program; the code of a splice is the macro's own
+    -- (`macro.template.opaque`)
+    if inside && !template && f.kind child == "FnItem" then out := out.push child
+    let template := match f.kind child with
+      | "TemplateExpr" => true
+      | "Splice" => false
+      | _ => template
+    out := out ++ nestedFunctions f child (inside || f.kind child == "Block") template
   return out
 
 /-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
@@ -1824,6 +1850,47 @@ def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
     if t.startsWith pre && t.endsWith post then
       return some ((t.drop pre.length).dropEnd post.length).toString
   return none
+
+/-- The `S: X` a derive macro's result `Impl<S: X>` writes, with the type
+parameter it names: the one argument of the result's path, when that path
+names the language's `Impl`, `S` is one of the macro's type parameters and
+`X` is one bound with neither `?` nor `!` (`macro.value.impl`). -/
+def declaredArg (w : World) (fi n : Nat) (generics : Array Generic) : Option (Nat × Nat) := do
+  let tf := w.files[fi]!
+  let f := tf.src
+  if f.kind n != "MacroItem" then none
+  let r ← f.child n "Ret"
+  let path ← (f.nodes r).find? (fun c => isType (f.kind c))
+  if f.kind path != "PathType" then none
+  let (names, args) := segments f path
+  let .item key ← names.back?.bind (tf.names[·]?) | none
+  if w.lang["macros.impl"]? != some key then none
+  let [arg] := (argNodes f args).toList | none
+  if f.kind arg != "WherePred" then none
+  let tp ← f.child arg "PathType"
+  let (pnames, pargs) := segments f tp
+  if pnames.size != 1 || pargs.isSome then none
+  let name := f.text pnames[0]!
+  let i ← generics.findIdx? (fun g => g.name == name && g.kind == .type)
+  let bounds ← f.child arg "Bounds"
+  let [b] := ((f.nodes bounds).filter (f.kind · == "Bound")).toList | none
+  if f.has b "Question" || f.has b "Bang" then none
+  return (arg, i)
+
+/-- The trait of `Impl<S: X>` (`declaredArg`), with `S` its receiver. -/
+def declaredTrait (w : World) (fi n : Nat) (generics : Array Generic) : Option TraitApplication := do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let (arg, i) ← declaredArg w fi n generics
+  let bounds ← f.child arg "Bounds"
+  let b ← (f.nodes bounds).find? (f.kind · == "Bound")
+  let tp ← f.child b "PathType"
+  let (names, args) := segments f tp
+  let .item key ← names.back?.bind (tf.names[·]?) | none
+  if w.kinds[key]? != some "TraitItem" then none
+  let sc : TyScope := { file := fi, generics, selfTy := none }
+  return { key, receiver := .param i,
+           arguments := readTraitArguments w sc key (argNodes f args) (.param i) }
 
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
@@ -1894,11 +1961,29 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
         -- (`macro.template.opaque`) and a parameter of a literal type takes
         -- a constant argument (`macro.use.const`); anything else is not
         -- built yet
+        -- a declaring macro's subject and what it declares stay as written
+        -- (`macro.value.decl`, `macro.template`)
+        let lang (n : String) (key : _) : Bool := w.lang[n]? == some key
         let code (result : Bool) (t : Ty) : Ty := match t with
-          | .adt key [x] => if w.lang["macros.expr"]? == some key then x else .unknown
+          | .adt key [x] =>
+            if lang "macros.expr" key then x
+            else if !result && lang "macros.struct" key then t
+            else if result && (lang "macros.impl" key || lang "macros.struct" key) then t
+            else .unknown
+          | .adt key [] =>
+            if result && (lang "macros.items" key || lang "macros.fields" key) then t
+            else .unknown
           | .int _ | .bool | .char => if result then .unknown else t
           | _ => .unknown
         let s := collectFn w fi n #[] none
+        -- `Impl<S: X>`: the subject's type parameter, with the trait kept
+        -- (`macro.value.impl`)
+        let declared := declaredArg w fi n s.generics
+        let s := match declared, s.ret with
+          | some (_, i), .adt k [_] =>
+            let declares := declaredTrait w fi n s.generics
+            { s with ret := .adt k [.param i], declares }
+          | _, _ => s
         let s := { s with isMacro := true, ret := code true s.ret,
                           written := some (s.params.map (·.ty), s.ret),
                           params := s.params.map fun p => { p with ty := code false p.ty } }
@@ -2011,6 +2096,136 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       if let some tok := tf.src.child n "Ident" then
         w := { w with localFns := w.localFns.insert (keyOf tf tok) w.fns.size,
                       fns := w.fns.push (collectFn w fi n #[] none) }
+  return w
+
+/-- What a run placed for one splice of a template: the type of the
+subject's field `k`, or the field itself. -/
+inductive Placed where
+  | fieldType (k : Nat)
+  | field (k : Nat)
+  deriving Inhabited
+
+/-- A recorded run of a use of a declaring macro (`macro.fn.tier`): the
+subject's and the macro's keys, the template the run yields by its place
+among the macro's templates, and the use, by its file's `package/path`
+and its node. -/
+structure Run where
+  subject : String
+  macroKey : String
+  template : Nat
+  useFile : String
+  useNode : Nat
+  /-- one for each of the template's own splices, in the order written -/
+  parts : Array Placed := #[]
+  /-- the requirements the run stated (`macro.require`): the `j`th
+  `require` call, in the order written, of the function whose key is
+  given, given field `k` -/
+  requires : Array (String × Nat × Nat) := #[]
+  deriving Inhabited
+
+/-- The splices of a template that are its own, in the order written: a
+splice's own code is not looked into. -/
+partial def ownSplices (f : SFile) (n : Nat) : Array Nat := Id.run do
+  let mut out := #[]
+  for c in f.nodes n do
+    if f.kind c == "Splice" then out := out.push c
+    else out := out ++ ownSplices f c
+  return out
+
+/-- The templates in `n`, in the order written; one inside a splice of
+another follows it. -/
+partial def templatesIn (f : SFile) (n : Nat) : Array Nat := Id.run do
+  let mut out := #[]
+  for c in f.nodes n do
+    if f.kind c == "TemplateExpr" then out := out.push c
+    out := out ++ templatesIn f c
+  return out
+
+/-- Enter what each recorded run generates (`macro.fn.tier`): an
+implementation of the subject with the template's methods, read from the
+template with the macro's type parameter that its subject is (`s:
+Struct<S>`) standing for the subject. Their bodies are checked with the
+macro, not here. Only an inherent `impl` of a subject that is not generic
+is generated; the compiler reports the rest at the use. -/
+def inject (w : World) (runs : Array Run) : World := Id.run do
+  let mut w := w
+  for r in runs do
+    let some mi := w.fnOf[r.macroKey]? | continue
+    let some useFile := w.byPath[r.useFile]? | continue
+    let some adt := w.adts[r.subject]? | continue
+    if !adt.generics.isEmpty then continue
+    let m := w.fns[mi]!
+    let subject := Ty.adt r.subject []
+    let taken : Option Nat := match m.written with
+      | some (ps, _) => match (ps[0]? : Option Ty) with
+        | some (.adt _ [.param i]) => some i
+        | _ => none
+      | none => none
+    let args := (Array.range m.generics.size).map fun i =>
+      if some i == taken then subject else Ty.unknown
+    let f := w.files[m.file]!.src
+    let some block := f.child m.node "Block" | continue
+    let some template := (templatesIn f block)[r.template]? | continue
+    -- the type each type splice places: the subject field's
+    let splices := ownSplices f template
+    let mut spliced : Std.HashMap Nat Ty := {}
+    for (n, part) in splices.zip r.parts do
+      if let .fieldType k := part then
+        let some field := adt.fields[k]? | continue
+        spliced := spliced.insert n field.ty
+    -- the trait of `Impl<S: X>`, with the subject in place
+    -- (`macro.value.impl`)
+    let declares : Option TraitApplication := m.declares.map fun (d : TraitApplication) =>
+      { d with receiver := subject, arguments := d.arguments.map (fun (t : Ty) => t.subst args) }
+    for item in f.nodes template do
+      if f.kind item != "ImplItem" || f.has item "Generics" then continue
+      if f.has item "For" != declares.isSome then continue
+      if let some d := declares then
+        let candidate : TraitInstance :=
+          { generics := #[], application := d, file := m.file, node := item }
+        w := { w with instances := w.instances.push candidate }
+        let members : Option (Array String) := do
+          let (tfi, tn) ← w.locate d.key
+          let traitFile := w.files[tfi]!.src
+          let body ← traitFile.child tn "ItemList"
+          return ((traitFile.nodes body).filter (fun m => traitFile.kind m == "FnItem")).filterMap
+            (fun m => (traitFile.child m "Ident").map traitFile.text)
+        let receivers := (w.ifaceReceivers[r.subject]?.getD #[]).push (subject, members)
+        w := { w with ifaceReceivers := w.ifaceReceivers.insert r.subject receivers }
+        if let some (tfi, tn) := w.locate d.key then
+          let tfile := w.files[tfi]!.src
+          if let some tok := tfile.child tn "Ident" then
+            let names := (w.ifaces[r.subject]?.getD #[]).push (tfile.text tok)
+            w := { w with ifaces := w.ifaces.insert r.subject names }
+        if let some name := comparisonTraitName w (.item d.key) then
+          let entries := (w.comparisonIfaces[r.subject]?.getD #[]).push (name, candidate)
+          w := { w with comparisonIfaces := w.comparisonIfaces.insert r.subject entries }
+      let some list := f.child item "ItemList" | continue
+      for fnNode in f.nodes list do
+        if f.kind fnNode != "FnItem" then continue
+        let s := collectFn w m.file fnNode m.generics (some subject) declares (spliced := spliced)
+        let s := { s with
+          params := s.params.map fun p => { p with ty := p.ty.subst args }
+          ret := s.ret.subst args
+          writtenReceiver := s.writtenReceiver.map (·.subst args)
+          generics := #[]
+          bounds := #[]
+          equalities := #[]
+          visFile := useFile
+          implementedTrait := match declares with
+            | some d => some d.key
+            | none => none
+          generatedAt := some (useFile, r.useNode) }
+        if declares.isSome then
+          let own := (w.ifaceMethods[r.subject]?.getD #[]).push w.fns.size
+          w := { w with ifaceMethods := w.ifaceMethods.insert r.subject own }
+        else
+          -- one whose name the subject has already is not its method: the
+          -- use is rejected (`macro.collision`)
+          let methods := w.methods[r.subject]?.getD #[]
+          if !methods.any (fun i => w.fns[i]!.name == s.name) then
+            w := { w with methods := w.methods.insert r.subject (methods.push w.fns.size) }
+        w := { w with fns := w.fns.push s }
   return w
 
 end Reference.Types

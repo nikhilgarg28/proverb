@@ -112,11 +112,25 @@ pub trait MacroCode {
     /// Take the program to run: the macros' own code and what it calls,
     /// after the library, its terms in `st`. Called once, before the
     /// first `run`.
-    fn load(&mut self, st: &mut Store, program: c::Program) -> Result<(), Rejected>;
+    /// `supplied` names the functions with no body that the compiler
+    /// supplies (`macro.value.array`): each language item, and the path
+    /// of its function in `program`.
+    fn load(
+        &mut self,
+        st: &mut Store,
+        program: c::Program,
+        supplied: &[(String, String)],
+    ) -> Result<(), Rejected>;
     /// Call a function of that program by name, and give its result. A
     /// call in it of a function with no body yields
     /// [`Value::Template`] of that function's name and its arguments.
     fn run(&mut self, function: &str, args: Vec<Value>) -> Result<Value, Failed>;
+    /// The requirements the last `run` stated (`macro.require`): each
+    /// `require` call it made, by the path of the function that stands for
+    /// it, and the field of the subject it was given.
+    fn required(&mut self) -> Vec<(String, u32)> {
+        Vec::new()
+    }
 }
 
 /// Why the macros' own code is not a program to run.
@@ -152,6 +166,16 @@ pub enum Value {
     Argument(u32),
     /// this type argument of the use, which the run cannot look into
     TypeArgument(u32),
+    /// the subject of a derive (`macro.value.decl`): a struct with this
+    /// many fields, a `Struct<S>` whose `fields` the run reads
+    Subject {
+        fields: u32,
+    },
+    /// the type of the subject's field at this place, which the run
+    /// cannot look into
+    FieldType(u32),
+    /// the subject's field at this place (`Field<S>`)
+    Field(u32),
     /// an integer, extended to 128 bits as its type extends it
     Int(u128),
     Bool(bool),
@@ -162,7 +186,12 @@ pub enum Value {
 pub struct NoMacroCode;
 
 impl MacroCode for NoMacroCode {
-    fn load(&mut self, _: &mut Store, _: c::Program) -> Result<(), Rejected> {
+    fn load(
+        &mut self,
+        _: &mut Store,
+        _: c::Program,
+        _: &[(String, String)],
+    ) -> Result<(), Rejected> {
         Err(Rejected {
             why: "a macro that runs code of its own, where nothing can run it".into(),
             at: None,
@@ -244,6 +273,10 @@ fn made_type(m: &t::Macro, v: Value) -> Result<t::Made, String> {
                 .collect::<Result<_, _>>()?,
             shape,
         }),
+        Value::FieldType(_) | Value::Field(_) => Err(format!(
+            "the code of `{}` passes a field to a template of code, which is not built yet",
+            m.path
+        )),
         _ => Err(format!(
             "the code of `{}` passes code where a template takes a type",
             m.path
@@ -334,15 +367,24 @@ fn made(macros: &typed_out::Macros, m: &t::Macro, v: Value) -> Result<t::Made, S
                 types,
             })
         }
-        Value::Int(_) | Value::Bool(_) | Value::Char(_) => {
+        Value::Int(_) | Value::Bool(_) | Value::Char(_) | Value::Subject { .. } => {
             Err(format!("the code of `{}` yields a value, not code", m.path))
         }
+        Value::FieldType(_) => Err(format!("the code of `{}` yields a type, not code", m.path)),
+        Value::Field(_) => Err(format!("the code of `{}` yields a field, not code", m.path)),
     }
 }
 
 /// Elaborate the macros' own code and what it reaches, after `library`,
 /// and hand it to `code`, which checks and compiles it. A proof the code
 /// lacks is the user's to give: where it is needed goes to `unproved`.
+/// Whether a macro's code must be loaded: it yields what running it
+/// makes. One the compiler supplies has no code to load: only a macro that
+/// runs reaches it.
+fn needs_run(m: &t::Macro) -> bool {
+    m.fixed.is_none() && m.supplied.is_none()
+}
+
 fn load_macro_code(
     st: &mut Store,
     macros: &typed_out::Macros,
@@ -389,7 +431,12 @@ fn load_macro_code(
     let env = std_env.clone().with(st, &program);
     let (program, origins) = elaborate_program_after(st, &env, &program, library)
         .map_err(|e| format!("the code of a macro: {e}"))?;
-    code.load(st, program).map_err(|rejected| {
+    let supplied: Vec<(String, String)> = macros
+        .values()
+        .filter_map(|m| m.as_ref().ok())
+        .filter_map(|m| Some((m.supplied.clone()?, m.path.clone())))
+        .collect();
+    code.load(st, program, &supplied).map_err(|rejected| {
         if rejected.unproved
             && let Some((name, path)) = &rejected.at
             && let Some(f) = origins.iter().find(|o| o.name == *name)
@@ -443,6 +490,210 @@ pub fn std_env(
     Ok(Env::of(st, pointer_width, &std))
 }
 
+/// The paths of the macros a package's `#[derive(..)]` lists use: their
+/// code is loaded with the declaring closure, before the rest
+/// (`macro.fn.tier`).
+fn declaring_macros(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+) -> std::collections::BTreeSet<String> {
+    checked
+        .declaring
+        .iter()
+        .flat_map(|d| &d.uses)
+        .map(|u| typed_out::fn_path(resolved, &checked.sigs, u.r#macro))
+        .collect()
+}
+
+/// Check the code of a package's declaring macros and what it reaches,
+/// the declaring closure, hand it to `code`, and run each use
+/// (`macro.fn.tier`, steps 2 and 3): `checked` is the closure's check
+/// ([`proverb_types::check_declaring`]), with the rest of the package
+/// still to check. What each use generates is the template its run
+/// yields, for [`proverb_types::finish_declaring`] to enter. Nothing is
+/// done for a package with no uses of declaring macros.
+pub fn run_declaring(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    std_env: &Env,
+    library: &c::Program,
+    code: &mut dyn MacroCode,
+) -> Result<Vec<proverb_types::Run>, Stop> {
+    let used = declaring_macros(resolved, checked);
+    let Some(declaring) = checked.declaring.as_ref().filter(|_| !used.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let mut macros = typed_out::macros(resolved, checked);
+    // the declaring macros, and the functions that build code or that the
+    // compiler supplies, which their code may call; one whose body is not
+    // checked yet is not reached from them
+    macros.retain(|path, m| used.contains(path) || m.as_ref().is_ok_and(|m| m.helper));
+    // the closure's declarations: the rest have no checked body yet
+    let before: Vec<t::TypedDecl> = typed_out::emit_unplaced(resolved, checked)
+        .into_iter()
+        .filter_map(|(_, _, d)| d.ok())
+        .collect();
+    let stop = |why: String, unproved, stopped| Stop {
+        stage: "typed trees",
+        why,
+        unproved,
+        stopped,
+        internal: false,
+    };
+    // the code is loaded only when a use must run it: a macro that is one
+    // template yields it without running
+    let runs = macros.values().any(|m| m.as_ref().is_ok_and(needs_run));
+    if runs {
+        let mut unproved = None;
+        load_macro_code(
+            st,
+            &macros,
+            &before,
+            std_env,
+            Some(library),
+            code,
+            &mut unproved,
+        )
+        .map_err(|why| stop(why, unproved, Vec::new()))?;
+    }
+    let mut out = Vec::new();
+    let mut stopped = Vec::new();
+    for (i, u) in declaring.uses.iter().enumerate() {
+        let path = typed_out::fn_path(resolved, &checked.sigs, u.r#macro);
+        let m = match macros.get(&path) {
+            Some(Ok(m)) => m,
+            Some(Err(why)) => return Err(stop(why.what.clone(), None, Vec::new())),
+            None => continue,
+        };
+        let mut placed = Vec::new();
+        let mut required = Vec::new();
+        let yielded = match &m.fixed {
+            Some(t::Made::Template { template, .. }) => template.clone(),
+            Some(_) => {
+                return Err(stop(
+                    format!("`{path}` yields no template"),
+                    None,
+                    Vec::new(),
+                ));
+            }
+            None => {
+                if let Some(why) = &m.unrunnable {
+                    return Err(stop(
+                        format!("a use of `{path}`, a macro with {why}"),
+                        None,
+                        Vec::new(),
+                    ));
+                }
+                // its type parameters, then the subject
+                let mut args: Vec<Value> = (0..m.type_params).map(Value::TypeArgument).collect();
+                let fields = checked
+                    .sigs
+                    .adts
+                    .get(&u.subject)
+                    .map_or(0, |a| a.fields.len() as u32);
+                args.push(Value::Subject { fields });
+                let result = code.run(&m.path, args);
+                // the requirements the run stated: each `require` call by
+                // the function whose body makes it (`macro.require`)
+                for (function, field) in code.required() {
+                    let Some((owner, call)) = t::Macro::require_of(&function) else {
+                        continue;
+                    };
+                    let Some(owner) = (0..checked.sigs.fns.len() as u32)
+                        .map(proverb_types::FnId)
+                        .find(|&f| typed_out::fn_path(resolved, &checked.sigs, f) == owner)
+                    else {
+                        continue;
+                    };
+                    required.push(proverb_types::Required {
+                        owner,
+                        call: call as u32,
+                        field,
+                    });
+                }
+                match result {
+                    Ok(Value::Template(name, parts)) => {
+                        let identity = parts
+                            .iter()
+                            .take(m.type_params as usize)
+                            .enumerate()
+                            .all(|(k, p)| *p == Value::TypeArgument(k as u32));
+                        // what each splice places: a field of the
+                        // subject, or its type
+                        let fields = parts
+                            .iter()
+                            .skip(m.type_params as usize)
+                            .map(|p| match p {
+                                Value::FieldType(k) => Some(proverb_types::Placed::FieldType(*k)),
+                                Value::Field(k) => Some(proverb_types::Placed::Field(*k)),
+                                _ => None,
+                            })
+                            .collect::<Option<Vec<_>>>();
+                        if let Some(fields) = fields {
+                            placed = fields;
+                        }
+                        if !identity
+                            || parts.len() < m.type_params as usize
+                            || placed.len() != parts.len() - m.type_params as usize
+                        {
+                            return Err(stop(
+                                format!(
+                                    "a use of `{path}` whose template is given other types or parts"
+                                ),
+                                None,
+                                Vec::new(),
+                            ));
+                        }
+                        name
+                    }
+                    Ok(_) => {
+                        return Err(stop(
+                            format!("the code of `{path}` yields no template"),
+                            None,
+                            Vec::new(),
+                        ));
+                    }
+                    Err(Failed::Cannot(why)) => return Err(stop(why, None, Vec::new())),
+                    Err(Failed::Stopped(how)) => {
+                        stopped.push(MacroStopped {
+                            file: u.file.0,
+                            node: t::NodeId(u.node),
+                            name: path.clone(),
+                            how,
+                        });
+                        continue;
+                    }
+                }
+            }
+        };
+        let template = yielded
+            .strip_prefix(&format!("{path}::template#"))
+            .and_then(|k| k.parse::<u32>().ok());
+        let Some(template) = template else {
+            return Err(stop(
+                format!("the code of `{path}` yields a template of another macro"),
+                None,
+                Vec::new(),
+            ));
+        };
+        out.push(proverb_types::Run {
+            use_index: i as u32,
+            template,
+            parts: placed,
+            requires: std::mem::take(&mut required),
+        });
+    }
+    if !stopped.is_empty() {
+        return Err(stop(
+            "a use whose macro's code ends without a result".into(),
+            None,
+            stopped,
+        ));
+    }
+    Ok(out)
+}
+
 /// The typed trees of a program's own declarations, each use of a macro
 /// placed.
 ///
@@ -461,13 +712,15 @@ fn own_trees(
     library: Option<&c::Program>,
     code: &mut dyn MacroCode,
 ) -> Result<Vec<t::TypedDecl>, Stop> {
-    let macros = typed_out::macros(resolved, checked);
+    let mut macros = typed_out::macros(resolved, checked);
+    // the code of declaring macros was loaded and run before the rest of
+    // the package was checked ([`load_declaring`])
+    let declaring = declaring_macros(resolved, checked);
+    macros.retain(|path, _| !declaring.contains(path));
     let mut named = typed_out::emit_unplaced(resolved, checked);
     // the declarations the macros' code may reach, as they are before
     // placement; none where no macro has code to run
-    let runs = macros
-        .values()
-        .any(|m| m.as_ref().is_ok_and(|m| m.fixed.is_none()));
+    let runs = macros.values().any(|m| m.as_ref().is_ok_and(needs_run));
     let before: Vec<t::TypedDecl> = if runs {
         named
             .iter()

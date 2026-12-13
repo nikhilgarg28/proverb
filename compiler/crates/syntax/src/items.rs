@@ -49,6 +49,7 @@ impl P<'_> {
             || (self.at_word(0, "derive") && self.nth(1) == Impl)
             || (self.at_word(0, "perm") && self.nth(1) == Ident)
             || self.at_macro_item()
+            || self.at_derive_item()
             || self.at_spec_mod()
             || self.word_from_rust().is_some()
     }
@@ -79,7 +80,7 @@ impl P<'_> {
 
     /// Something that is not a declaration stands where one must. Report it
     /// once, and pass over everything up to the next declaration.
-    fn not_an_item(&mut self, what: &str) {
+    pub(crate) fn not_an_item(&mut self, what: &str) {
         self.report(|p| {
             let d = Diagnostic::new(
                 codes::EXPECTED,
@@ -102,6 +103,12 @@ impl P<'_> {
                 Eof => break,
                 LBrace | LParen | LBracket => depth += 1,
                 RBrace | RParen | RBracket if depth == 0 => break,
+                // a declaration template's items end at its backquote
+                TemplateClose
+                    if depth == 0 && self.macro_result == Some(crate::macros::Category::Items) =>
+                {
+                    break;
+                }
                 RBrace | RParen | RBracket => depth -= 1,
                 _ if depth == 0 && self.at_item_start() => break,
                 _ => {}
@@ -287,6 +294,7 @@ impl P<'_> {
             }
             Ident if self.at_word(0, "perm") && self.nth(1) == Ident => self.proposition(),
             Ident if self.at_macro_item() => self.macro_item(),
+            Ident if self.at_derive_item() => self.derive_item(),
             Ident if self.explicit_modules && self.at_word(0, "mod") => {
                 self.bump();
                 self.module_rest();
@@ -585,7 +593,7 @@ impl P<'_> {
     }
 
     /// `{ declarations }`, with the current token the `{`.
-    fn item_list(&mut self) -> Kind {
+    pub(crate) fn item_list(&mut self) -> Kind {
         let m = self.open();
         let open = self.tok(0);
         self.bump();
@@ -599,6 +607,9 @@ impl P<'_> {
             }
             if self.at_item_start() {
                 self.item();
+            } else if self.at(Dollar) {
+                // in a template: declarations a filler or a splice places
+                self.splice_among(crate::macros::Among::Items);
             } else if self.at(DotDot) {
                 // `..` stands for declarations that do not matter here
                 let e = self.open();
@@ -1062,8 +1073,14 @@ impl P<'_> {
     }
 
     /// `{ name: Type, .. }`: the fields of a struct or of a permission record.
-    fn fields(&mut self) {
-        self.list(RBrace, FieldList, "the fields", P::at_field, |p| {
+    pub(crate) fn fields(&mut self) {
+        let m = self.open();
+        self.list_of_runs(RBrace, "the fields", true, P::at_field, |p| {
+            if p.at(Dollar) {
+                // in a template: fields a filler or a splice places
+                p.splice_among(crate::macros::Among::Fields);
+                return;
+            }
             if p.at(DotDot) {
                 let m = p.open();
                 p.bump();
@@ -1080,11 +1097,12 @@ impl P<'_> {
             p.ty();
             p.close(m, Field);
         });
+        self.close(m, FieldList);
     }
 
     fn at_field(&self) -> bool {
         // `pub` starts a field here, where elsewhere it starts a declaration
-        self.at_any(&[Ident, Pub, DotDot]) || (self.at(Hash) && self.nth(1) == LBracket)
+        self.at_any(&[Ident, Pub, DotDot, Dollar]) || (self.at(Hash) && self.nth(1) == LBracket)
     }
 
     fn enumeration(&mut self) -> Kind {
@@ -1289,6 +1307,20 @@ impl P<'_> {
         close: Kind,
         what: &str,
         at_elem: impl std::ops::Fn(&Self) -> bool,
+        elem: impl FnMut(&mut Self),
+    ) {
+        self.list_of_runs(close, what, false, at_elem, elem);
+    }
+
+    /// A list in which, when `runs`, a splice stands for a run of whole
+    /// elements, each with its own `,` (fields in a template): like a
+    /// filler, it needs no `,` after it.
+    pub(crate) fn list_of_runs(
+        &mut self,
+        close: Kind,
+        what: &str,
+        runs: bool,
+        at_elem: impl std::ops::Fn(&Self) -> bool,
         mut elem: impl FnMut(&mut Self),
     ) {
         let open = self.tok(0);
@@ -1301,6 +1333,9 @@ impl P<'_> {
             }
             if at_elem(self) {
                 let (before, trouble) = (self.pos, self.trouble);
+                // a filler ends at its body's `}`, as a block-like
+                // statement does, and needs no `,` after it
+                let filler = self.at_filler() || (runs && self.at(Dollar));
                 elem(self);
                 if self.pos == before {
                     self.skip();
@@ -1309,7 +1344,7 @@ impl P<'_> {
                     // the rest of a broken element says nothing new
                     self.skip_until(|p| p.at(Comma) || p.at(close) || p.gives_up_list(close));
                 }
-                if self.at(close) || self.eat(Comma) {
+                if self.at(close) || self.eat(Comma) || (filler && self.trouble == trouble) {
                     continue;
                 }
                 if at_elem(self) {

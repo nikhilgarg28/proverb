@@ -1,0 +1,57 @@
+// Templates of declarations (RFC 0016, `macro.template`), checked once
+// where the macro is declared (`macro.template.opaque`): a type a splice
+// places is the type its code gives, `Type<T>` placing `T`; a `Field`'s
+// type is one the macro has not named, the same for `f.ty` and `$f`
+// (`macro.value.identity`), and no other.
+use std::macros::{Struct, Field, FieldOf, Fields, Items, Impl, Expr, Type};
+
+// accepted: a getter for a field, of its own type
+fn getter<S>(f: Field<S>) -> Impl<S> {
+    `impl S { fn get(&self) -> &$(f.ty) { &self.$f } }`
+}
+
+// accepted: a field of a type the macro names
+fn known<S, T>(f: FieldOf<S, T>) -> Impl<S> {
+    `impl S { fn get(&self) -> &T { &self.$f } }`
+}
+
+// accepted: a struct of placed fields and types
+fn holder<S>(f: Field<S>, t: Type<u32>, more: Fields) -> Items {
+    `struct Holder { a: $(f.ty), b: $t, $more inner: u32, }`
+}
+
+macro fn nothing<S>(s: Struct<S>) -> Impl<S> {
+    `impl S { fn one(&self) -> u32 { 1u32 } }`
+}
+
+// P0200: a field's type is not `u32`
+fn wrong_type<S>(f: Field<S>) -> Impl<S> {
+    `impl S { fn get(&self) -> u32 { self.$f } }`
+}
+
+// P0200: two fields carry two types
+fn two<S>(f: Field<S>, g: Field<S>) -> Impl<S> {
+    `impl S { fn get(&self) -> &$(f.ty) { &self.$g } }`
+}
+
+// P0275: `Fields` among declarations
+fn misplaced<S>(more: Fields) -> Items {
+    `struct A {} $more`
+}
+
+// P0275: code where a type stands
+fn not_type(e: Expr<u32>) -> Items {
+    `struct V { a: $e }`
+}
+
+// P0275: a number where a field is named
+fn not_field<S>(n: u32) -> Impl<S> {
+    `impl S { fn g(&self) -> u32 { self.$n } }`
+}
+
+// P0272: an implementation of a trait in a template is not built yet
+fn traits<S>() -> Impl<S> {
+    `impl Copy for S {}`
+}
+
+fn main() -> u32 { 0u32 }

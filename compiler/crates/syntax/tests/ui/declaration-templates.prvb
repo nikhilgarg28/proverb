@@ -1,0 +1,17 @@
+// Templates whose written result is a declaration type hold items
+// (`macro.template`); splices and fillers stand among items, among fields,
+// in type position and after `.` (`macro.template.splice`).
+macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+    `impl S { $for f in s.fields { fn get(&self) -> &$(f.ty) { &self.$f } } }`
+}
+
+macro fn wrap<S>(s: Struct<S>, extra: Fields) -> Struct {
+    `struct W { $for f in s.fields { $f } $extra inner: u32, }`
+}
+
+macro fn both(more: Items) -> Items {
+    `$more struct A {} $if true { struct B {} }`
+}
+
+// an expression where an item belongs
+macro fn stray() -> Items { `1u32` }

@@ -882,6 +882,26 @@ partial def calleePath (n : Nat) : M Unit := do
       pure (c.w.isAny ty)
   segPath n alias
 
+/-- A declaration's `#[derive(..)]` list (`macro.derive`): each entry a
+class or a trait, or else a declaring macro, which is in the namespace of
+functions. -/
+partial def deriveList (n : Nat) : M Unit := do
+  let c ← read
+  let f := c.f
+  for b in f.nodes n do
+    for x in f.nodes b do
+      if f.kind x != "PathType" then visit x; continue
+      let segs := ((f.nodes x).filter (fun s => f.kind s == "PathSeg")).filterMap fun s =>
+        (f.children s).find? (fun t => ["Ident", "SelfUpper"].contains (f.kind t))
+      let isMacro ← if segs.isEmpty then pure false else do
+        let ty ← probe segs true
+        if ty != .unresolved then pure false else do
+          let value ← probe segs false
+          pure (match c.w.canonical value with
+            | .item i => c.w.items[i]!.kind == "MacroItem"
+            | _ => false)
+      segPath x (!isMacro)
+
 partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
   let f := (← read).f
   for (arg, index) in (f.nodes n).zipIdx do
@@ -1284,6 +1304,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
             declare (f.text tok) (.loc tok "field")
             modify fun s => { s with fieldVis := s.fieldVis.push (tok, fv) }
       else if f.kind c == "Params" then params c "param"
+      else if f.kind c == "Bounds" then deriveList c
       else visit c
     pop
   | "TraitItem" | "ImplItem" =>
@@ -1370,7 +1391,9 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
     push
     generics n
     for c in f.nodes n do
-      if !skip.contains (f.kind c) then visit c
+      if skip.contains (f.kind c) then continue
+      if f.kind c == "Bounds" && ["EnumItem", "UnionItem"].contains (f.kind n) then deriveList c
+      else visit c
     pop
 
 /-- `let p = e;`: the value and the type first, then the names bound. -/
@@ -1504,6 +1527,11 @@ partial def visit (n : Nat) : M Unit := do
   | "ComputeProof" => pure ()
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
+  -- `derive X using m;` (`macro.derive`): the trait is a type, the macro a
+  -- function's name
+  | "DeriveItem" =>
+    let paths := (f.nodes n).filter (f.kind · == "PathType")
+    for (path, i) in paths.zipIdx do segPath path (i == 0)
   | "CallExpr" =>
     for c in f.nodes n do
       if f.kind c == "PathExpr" then calleePath c else visit c

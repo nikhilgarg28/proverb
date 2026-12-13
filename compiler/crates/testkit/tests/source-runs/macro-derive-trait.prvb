@@ -1,0 +1,42 @@
+//~ exit 43
+// A derive macro's result `Impl<S: X>` (RFC 0016, `macro.value.impl`):
+// what each use generates implements the trait `X` for the subject's
+// type, so generic code bounded by `X` takes the subject, and a
+// requirement on a field's type is met by an implementation another use
+// generated.
+use std::macros::{Struct, Impl, FieldOf};
+
+pub trait Same { fn same(&self) -> u32; }
+
+macro fn same<S>(_s: Struct<S>) -> Impl<S: Same> {
+    `impl Same for S { fn same(&self) -> u32 { 40u32 } }`
+}
+
+// the first field's `same`, which its type must have
+macro fn inner_same<S>(s: Struct<S>) -> Impl<S: Same> {
+    match s.fields.get(0usize) {
+        Some(f) => {
+            let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();
+            `impl Same for S { fn same(&self) -> u32 { self.$g.same() } }`
+        }
+        None => `impl Same for S { fn same(&self) -> u32 { 0u32 } }`,
+    }
+}
+
+fn of<T: Same>(t: &T) -> u32 { t.same() }
+
+#[derive(same)]
+struct P { a: u32 }
+
+#[derive(same)]
+struct Q { b: u8 }
+
+#[derive(inner_same)]
+struct Outer { p: P }
+
+fn main() -> u32 {
+    let p = P { a: 1u32 };
+    let q = Q { b: 2u8 };
+    let o = Outer { p: P { a: 2u32 } };
+    if of(&p) == 40u32 && q.same() == 40u32 && of(&o) == 40u32 { 43u32 } else { 1u32 }
+}

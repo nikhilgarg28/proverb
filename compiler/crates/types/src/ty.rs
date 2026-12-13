@@ -477,6 +477,12 @@ impl<'g> Types<'g> {
         &self.local.written
     }
 
+    /// The types of a body read again: the declarations', and the body's
+    /// own.
+    pub(crate) fn with_local(global: &'g Interner, local: Interner) -> Types<'g> {
+        Types { global, local }
+    }
+
     pub fn new(global: &'g Interner) -> Types<'g> {
         Types {
             global,

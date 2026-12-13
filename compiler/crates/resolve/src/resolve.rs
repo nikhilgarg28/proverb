@@ -316,6 +316,12 @@ struct R<'w> {
     member_visibility: Option<Vis>,
     field_visibility: Vec<(u32, Vis)>,
     in_block: bool,
+    /// in a filler or splice among the members of an `impl` in a
+    /// template: a declaration there is a member (`macro.template.fill`)
+    template_members: bool,
+    /// inside a template: a declaration there is checked with its macro,
+    /// and is no function of the program (`macro.template.opaque`)
+    in_template: bool,
     local_functions: Vec<u32>,
     type_namespace: bool,
 }
@@ -596,6 +602,8 @@ impl<'w> R<'w> {
             member_visibility: None,
             field_visibility: Vec::new(),
             in_block: false,
+            template_members: false,
+            in_template: false,
             local_functions: Vec::new(),
             type_namespace: false,
         }
@@ -2826,6 +2834,10 @@ impl<'w> R<'w> {
             self.header(n, DeclarationSite::Header);
             return;
         }
+        if n.kind() == Kind::DeriveItem {
+            self.walk(n);
+            return;
+        }
         if ItemKind::of(n.kind()).is_none() && n.kind() != Kind::ImplItem {
             return;
         }
@@ -2898,7 +2910,7 @@ impl<'w> R<'w> {
             .then(|| (vis, format!("`{name}`")));
         match n.kind() {
             Kind::FnItem => {
-                if self.in_block {
+                if self.in_block && !self.in_template {
                     self.local_functions.push(n.index());
                 }
                 self.function(n, site);
@@ -2941,6 +2953,9 @@ impl<'w> R<'w> {
                     match c.kind() {
                         Kind::Generics => self.generics(c),
                         Kind::Params => self.params(c, LocalKind::Param),
+                        Kind::Bounds if matches!(n.kind(), Kind::EnumItem | Kind::UnionItem) => {
+                            self.derive_list(c)
+                        }
                         _ => self.walk(c),
                     }
                 }
@@ -3125,7 +3140,15 @@ impl<'w> R<'w> {
                                 .push((field_name.index(), field_vis.min(vis)));
                         }
                     }
+                    // in a template: fields a filler or a splice places
+                    for placed in c
+                        .children()
+                        .filter(|f| matches!(f.kind(), Kind::Fill | Kind::Splice))
+                    {
+                        self.walk(placed);
+                    }
                 }
+                Kind::Bounds => self.derive_list(c),
                 _ => self.walk(c),
             }
         }
@@ -3539,6 +3562,15 @@ impl<'w> R<'w> {
                         self.declaration(member, DeclarationSite::ModuleOrMember);
                         self.foreign_signature = None;
                     }
+                    // in a template: members a filler or a splice places
+                    for member in c
+                        .children()
+                        .filter(|m| matches!(m.kind(), Kind::Fill | Kind::Splice))
+                    {
+                        let members = std::mem::replace(&mut self.template_members, true);
+                        self.walk(member);
+                        self.template_members = members;
+                    }
                     self.member_visibility = None;
                 }
                 _ => self.walk(c),
@@ -3574,6 +3606,34 @@ impl<'w> R<'w> {
             }
         }
         self.type_namespace = old;
+    }
+
+    /// A declaration's `#[derive(..)]` list (`macro.derive`): each entry
+    /// a class or a trait, or else a declaring macro, which is in the
+    /// namespace of functions.
+    fn derive_list(&mut self, n: Node<'w>) {
+        for bound in n.children().filter(|b| b.kind() == Kind::Bound) {
+            for x in bound.children() {
+                if x.kind() != Kind::PathType {
+                    self.walk(x);
+                    continue;
+                }
+                let names = self.segments(x);
+                let is_macro = !names.is_empty()
+                    && self.probe(&names, absolute_path(x), true) == Def::Unresolved
+                    && {
+                        let value = self.probe(&names, absolute_path(x), false);
+                        matches!(
+                            self.canonical(value),
+                            Def::Item(id) if self.w.item(id).kind == ItemKind::Macro
+                        )
+                    };
+                let old = self.type_namespace;
+                self.type_namespace = !is_macro;
+                self.path_type(x);
+                self.type_namespace = old;
+            }
+        }
     }
 
     fn segments(&self, path: Node<'w>) -> Vec<Node<'w>> {
@@ -3677,10 +3737,29 @@ impl<'w> R<'w> {
                 self.children(n);
             }
             Kind::Block => self.block(n),
+            Kind::TemplateExpr => {
+                let was = std::mem::replace(&mut self.in_template, true);
+                self.children(n);
+                self.in_template = was;
+            }
+            // the code of a splice is the macro's own
+            Kind::Splice => {
+                let was = std::mem::replace(&mut self.in_template, false);
+                self.children(n);
+                self.in_template = was;
+            }
             Kind::ForeignBlock => self.header(n, DeclarationSite::BlockHeader),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
-                // a declaration inside a block
-                self.declaration(n, DeclarationSite::Block);
+                // a declaration inside a block, or a member a filler of a
+                // template places
+                let site = if self.template_members {
+                    DeclarationSite::ModuleOrMember
+                } else {
+                    DeclarationSite::Block
+                };
+                let members = std::mem::replace(&mut self.template_members, false);
+                self.declaration(n, site);
+                self.template_members = members;
             }
             Kind::QualifiedExpr | Kind::QualifiedType => {
                 let mut interface = Def::Unresolved;
@@ -3714,6 +3793,20 @@ impl<'w> R<'w> {
                         _ if !child.is_token() => self.walk(child),
                         _ => {}
                     }
+                }
+            }
+            // `derive X using m;` (`macro.derive`): the trait is a type, the
+            // macro a function's name
+            Kind::DeriveItem => {
+                let paths: Vec<_> = n
+                    .children()
+                    .filter(|c| c.kind() == Kind::PathType)
+                    .collect();
+                for (i, path) in paths.into_iter().enumerate() {
+                    let old = self.type_namespace;
+                    self.type_namespace = i == 0;
+                    self.path_type(path);
+                    self.type_namespace = old;
                 }
             }
             Kind::PathExpr | Kind::PathType => {

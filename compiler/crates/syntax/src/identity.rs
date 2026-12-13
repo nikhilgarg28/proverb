@@ -11,6 +11,8 @@ pub fn is_declaration(kind: Kind) -> bool {
     matches!(
         kind,
         Kind::ModItem
+            | Kind::MacroItem
+            | Kind::DeriveItem
             | Kind::FnItem
             | Kind::StructItem
             | Kind::EnumItem

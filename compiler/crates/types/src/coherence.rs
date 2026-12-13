@@ -153,7 +153,7 @@ pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actu
 /// implementation ownership of a foreign declaration.
 fn orphan(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig, trait_id: ItemId) -> Option<Diagnostic> {
     let world = &reader.resolved().world;
-    let module = world.file(imp.file).module;
+    let module = world.file(imp.home().0).module;
     let owning_crate = world.module(module).package;
     let trait_item = world.item(trait_id);
     if !world.organized_modules.contains_key(&module)

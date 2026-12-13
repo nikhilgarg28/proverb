@@ -2,6 +2,8 @@
 // named only in the signature and body of a `macro fn`; no value of them
 // exists when a program runs.
 
+use std::option::Option;
+
 /// Code that is an expression of type `T`.
 /// Placing it in a template does not use it up: one argument may be
 /// placed more than once (`macro.use.expansion`).
@@ -15,3 +17,79 @@ pub struct Expr<T> {}
 #[attr(Lang { item: "macros.type" })]
 #[derive(Copy)]
 pub struct Type<T> {}
+
+/// The index of a value whose type the compiler knows and the macro has
+/// not named (`macro.value.any`): `Type<Any>` is some type. No value has it
+/// as its type.
+#[attr(Lang { item: "macros.any" })]
+pub enum Any {}
+
+/// The sequence of macro code (`macro.value.array`): immutable, with value
+/// semantics. Its entries are supplied by the compiler, as `s.fields` is.
+#[attr(Lang { item: "macros.const_array" })]
+#[derive(Copy)]
+pub struct ConstArray<T> {}
+
+impl<T: Copy> ConstArray<T> {
+    /// How many entries it has.
+    #[attr(Lang { item: "macros.const_array.len" })]
+    pub fn len(&self) -> usize { .. }
+
+    /// The entry at `i`, or `None` past the end.
+    #[attr(Lang { item: "macros.const_array.get" })]
+    pub fn get(&self, i: usize) -> Option<T> { .. }
+}
+
+// Stepping through a `ConstArray` with `for` (`ops.for.consume`) waits
+// on generic implementations of a trait with logical members in the core.
+
+/// A struct of the program, as a declaration value (`macro.value.decl`):
+/// the subject of a derive, or one a template declares. `S` is its type.
+#[attr(Lang { item: "macros.struct" })]
+#[derive(Copy)]
+pub struct Struct<S> {
+    /// its fields, in declaration order
+    pub fields: ConstArray<Field<S>>,
+}
+
+/// A field of the struct `S` (`macro.value.decl`), whose type the macro
+/// has not named. `f.require()` names a bound on it (`macro.require`).
+#[attr(Lang { item: "macros.field" })]
+#[derive(Copy)]
+pub struct Field<S> {
+    /// its type
+    pub ty: Type<Any>,
+}
+
+impl<S> Field<S> {
+    /// The same field, its type some `T` that meets what the place the
+    /// result goes requires: that place's type is
+    /// `Some<|T: X| -> FieldOf<S, T>>`, and each use checks the field's
+    /// type meets `X` (`macro.require`).
+    #[attr(Lang { item: "macros.field.require" })]
+    pub fn require<T>(self) -> FieldOf<S, T> { .. }
+}
+
+/// A field of the struct `S` of type `T` (`macro.require`).
+#[attr(Lang { item: "macros.field_of" })]
+#[derive(Copy)]
+pub struct FieldOf<S, T> {
+    /// its type
+    pub ty: Type<T>,
+}
+
+/// Declarations a template makes, in order (`macro.template`).
+#[attr(Lang { item: "macros.items" })]
+#[derive(Copy)]
+pub struct Items {}
+
+/// Fields a template declares, in order (`macro.template`).
+#[attr(Lang { item: "macros.fields" })]
+#[derive(Copy)]
+pub struct Fields {}
+
+/// An inherent implementation for `S` that a template declares
+/// (`macro.value.decl`).
+#[attr(Lang { item: "macros.impl" })]
+#[derive(Copy)]
+pub struct Impl<S> {}

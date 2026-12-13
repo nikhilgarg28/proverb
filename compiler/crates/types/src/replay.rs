@@ -33,7 +33,7 @@ pub trait SourceCache: Sync {
     );
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy, Debug)]
 pub struct Reuse {
     pub reused: usize,
     pub recomputed: usize,
@@ -730,24 +730,47 @@ impl Naming {
 pub(crate) struct Lookup {
     fns: FastMap<(FileId, u32), Option<FnId>>,
     impls: FastMap<(FileId, u32), Option<ImplId>>,
+    /// the declarations derives generated, by their own identities: they
+    /// share their templates' places (`macro.fn.tier`)
+    generated_fns: FastMap<Identity, FnId>,
+    generated_impls: FastMap<Identity, ImplId>,
 }
 
 impl Lookup {
     pub(crate) fn new(sigs: &Sigs) -> Self {
         let mut fns = FastMap::default();
+        let mut generated_fns = FastMap::default();
         for (i, f) in sigs.fns.iter().enumerate() {
+            if let Some(g) = f.generated {
+                if let Some(identity) = g.identity {
+                    generated_fns.insert(identity, FnId(i as u32));
+                }
+                continue;
+            }
             fns.entry((f.file, f.node))
                 .and_modify(|at: &mut Option<FnId>| *at = None)
                 .or_insert(Some(FnId(i as u32)));
         }
         let mut impls = FastMap::default();
+        let mut generated_impls = FastMap::default();
         for (i, d) in sigs.impls.iter().enumerate() {
+            if let Some(g) = d.generated {
+                if let Some(identity) = g.identity {
+                    generated_impls.insert(identity, ImplId(i as u32));
+                }
+                continue;
+            }
             impls
                 .entry((d.file, d.node))
                 .and_modify(|at: &mut Option<ImplId>| *at = None)
                 .or_insert(Some(ImplId(i as u32)));
         }
-        Self { fns, impls }
+        Self {
+            fns,
+            impls,
+            generated_fns,
+            generated_impls,
+        }
     }
 }
 
@@ -758,6 +781,10 @@ struct CheckedBody {
     arena: Interner,
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
+    /// what each splice of a template places, in a macro's body
+    spliced: Vec<(u32, Ty)>,
+    /// each requirement a `require` call states, in a macro's body
+    requires: Vec<(u32, Ty, u32)>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
@@ -771,6 +798,7 @@ struct CheckedBody {
     /// the hidden types of a `Some` result
     hidden: Option<Vec<Ty>>,
     let_hidden: Vec<(u32, Ty)>,
+    call_opened: Vec<(u32, u32, u32)>,
     summaries: Vec<(Span, String, String)>,
     /// warnings about the body (RFC 0050 W1: stored with the result),
     /// with spans from the declaration's start
@@ -844,6 +872,16 @@ pub(crate) fn encode_body(
         .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
+    let spliced = body
+        .spliced
+        .iter()
+        .map(|&(index, value)| Some((node(index)?, ty(value))))
+        .collect::<Option<_>>()?;
+    let requires = body
+        .requires
+        .iter()
+        .map(|&(index, some, binder)| Some((node(index)?, ty(some), binder)))
+        .collect::<Option<_>>()?;
     let props = body
         .props
         .iter()
@@ -889,6 +927,11 @@ pub(crate) fn encode_body(
     });
     let mut ty = |ty| import_type(&mut arena, from, ty, &mut memo);
     let let_hidden = body.let_hidden.iter().map(|&(p, t)| (p, ty(t))).collect();
+    let call_opened = body
+        .call_opened
+        .iter()
+        .map(|&(p, n, k)| Some((p, node(n)?, k)))
+        .collect::<Option<_>>()?;
     let locals = sorted(&body.locals)
         .into_iter()
         .map(|(&index, value)| {
@@ -958,17 +1001,19 @@ pub(crate) fn encode_body(
     };
     let fn_name = |id: FnId| {
         let f = sigs.fns.get(id.0 as usize)?;
-        naming
-            .borrow_mut()
-            .name(identities.of(f.file, f.node))
-            .map(FnId)
+        let identity = match f.generated {
+            Some(g) => g.identity,
+            None => identities.of(f.file, f.node),
+        };
+        naming.borrow_mut().name(identity).map(FnId)
     };
     let impl_name = |id: ImplId| {
         let d = sigs.impls.get(id.0 as usize)?;
-        naming
-            .borrow_mut()
-            .name(identities.of(d.file, d.node))
-            .map(ImplId)
+        let identity = match d.generated {
+            Some(g) => g.identity,
+            None => identities.of(d.file, d.node),
+        };
+        naming.borrow_mut().name(identity).map(ImplId)
     };
     arena.map_items(
         &mut |id, token| {
@@ -1004,6 +1049,8 @@ pub(crate) fn encode_body(
         arena,
         exprs,
         pats,
+        spliced,
+        requires,
         locals,
         calls,
         implementations,
@@ -1016,6 +1063,7 @@ pub(crate) fn encode_body(
         constructions,
         hidden,
         let_hidden,
+        call_opened,
         summaries,
         warnings: checked
             .diags
@@ -1041,6 +1089,8 @@ pub(crate) fn decode_body(
         mut arena,
         exprs,
         pats,
+        spliced,
+        requires,
         locals,
         calls,
         call_input_indices,
@@ -1052,6 +1102,7 @@ pub(crate) fn decode_body(
         constructions,
         hidden,
         let_hidden,
+        call_opened,
         summaries,
         implementations,
         warnings,
@@ -1063,8 +1114,17 @@ pub(crate) fn decode_body(
     // every name must still be declared, as the same kind of declaration
     let place = |k: u32| identities.locate(names.get(k as usize)?);
     let item = |id: ItemId| identities.item_of(names.get(id.0 as usize)?);
-    let fn_of = |id: FnId| *lookup.fns.get(&place(id.0)?)?;
-    let impl_of = |id: ImplId| *lookup.impls.get(&place(id.0)?)?;
+    let fn_of = |id: FnId| match place(id.0) {
+        Some(at) => *lookup.fns.get(&at)?,
+        None => lookup.generated_fns.get(names.get(id.0 as usize)?).copied(),
+    };
+    let impl_of = |id: ImplId| match place(id.0) {
+        Some(at) => *lookup.impls.get(&at)?,
+        None => lookup
+            .generated_impls
+            .get(names.get(id.0 as usize)?)
+            .copied(),
+    };
     arena.map_items(
         &mut |id, token| {
             let current = item(id)?;
@@ -1132,9 +1192,21 @@ pub(crate) fn decode_body(
         .into_iter()
         .map(|(p, t)| Some((p, ty(t)?)))
         .collect::<Option<Vec<_>>>()?;
+    let call_opened = call_opened
+        .into_iter()
+        .map(|(p, n, k)| Some((p, node(n)?, k)))
+        .collect::<Option<Vec<_>>>()?;
     let pats = pats
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
+        .collect::<Option<_>>()?;
+    let spliced = spliced
+        .into_iter()
+        .map(|(index, value)| Some((node(index)?, ty(value)?)))
+        .collect::<Option<_>>()?;
+    let requires = requires
+        .into_iter()
+        .map(|(index, some, binder)| Some((node(index)?, ty(some)?, binder)))
         .collect::<Option<_>>()?;
     let locals = locals
         .into_iter()
@@ -1217,6 +1289,8 @@ pub(crate) fn decode_body(
         local: into.into_local(),
         exprs,
         pats,
+        spliced,
+        requires,
         locals,
         calls,
         implementations,
@@ -1228,6 +1302,7 @@ pub(crate) fn decode_body(
         opened,
         constructions,
         let_hidden,
+        call_opened,
     });
     let (body, logical) = if logical { (None, body) } else { (body, None) };
     let hidden = hidden.map(|types| crate::check::HiddenTypes::new(from, &types));

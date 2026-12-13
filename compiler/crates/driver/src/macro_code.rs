@@ -21,6 +21,20 @@ pub struct MacroRun<'a> {
     target: Target,
     threads: usize,
     program: Option<proverb_erase::Program>,
+    /// the functions the compiler supplies, by path
+    supplied: Vec<(String, Supplied)>,
+    /// the requirements the last run stated (`macro.require`)
+    required: Vec<(String, u32)>,
+}
+
+/// A function the compiler supplies while macro code runs
+/// (`macro.value.array`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Supplied {
+    /// `ConstArray::len`
+    Len,
+    /// `ConstArray::get`
+    Get,
 }
 
 impl<'a> MacroRun<'a> {
@@ -36,31 +50,129 @@ impl<'a> MacroRun<'a> {
             target,
             threads,
             program: None,
+            supplied: Vec::new(),
+            required: Vec::new(),
         }
     }
 }
 
-/// What the run is given for a function with no body: such a function
-/// stands for a template, and a call of it yields a value that records it
-/// and its arguments. Functions are numbered as the program has them, and
-/// the arguments of the use follow.
-struct Templates {
+/// What the run is given for a function with no body: one the compiler
+/// supplies is computed, and any other stands for a template, a call of
+/// which yields a value that records it and its arguments.
+///
+/// The numbers of made values are one space: a function's index for a
+/// template, and past the last function, by their remainder by
+/// [`KINDS`]: an argument of the use, a type argument of the use, a
+/// `ConstArray` whose entries are its parts, and the type of a field of
+/// the subject (`Made::kind`).
+struct Templates<'a> {
     names: Vec<String>,
+    supplied: &'a [(String, Supplied)],
+    /// each `require` call made, and the field it was given
+    required: Vec<(String, u32)>,
 }
 
-impl Host for Templates {
+/// How many kinds of made values follow the functions.
+const KINDS: u32 = 4;
+
+/// The kinds of made values past the functions, each with its place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Made {
+    Argument(u32),
+    TypeArgument(u32),
+    Array,
+    FieldType(u32),
+}
+
+impl Made {
+    fn number(self, functions: u32) -> u32 {
+        functions
+            + match self {
+                Made::Argument(i) => KINDS * i,
+                Made::TypeArgument(i) => KINDS * i + 1,
+                Made::Array => 2,
+                Made::FieldType(i) => KINDS * i + 3,
+            }
+    }
+
+    fn kind(number: u32, functions: u32) -> Option<Made> {
+        let past = number.checked_sub(functions)?;
+        let i = past / KINDS;
+        Some(match past % KINDS {
+            0 => Made::Argument(i),
+            1 => Made::TypeArgument(i),
+            2 => Made::Array,
+            _ => Made::FieldType(i),
+        })
+    }
+}
+
+impl Host for Templates<'_> {
     fn call(&mut self, name: &str, args: Vec<Val>) -> Option<Result<Val, String>> {
+        // a supplied function is generic: the run calls an instance of it,
+        // named by its path and its type arguments
+        let path = name.split_once('<').map_or(name, |(path, _)| path);
+        if let Some((_, what)) = self.supplied.iter().find(|(p, _)| p == path) {
+            let functions = self.names.len() as u32;
+            let entries = match args.first() {
+                Some(Val::Made(at, parts)) if Made::kind(*at, functions) == Some(Made::Array) => {
+                    parts
+                }
+                _ => return Some(Err(format!("{path} of a value it does not know"))),
+            };
+            return Some(Ok(match (what, args.get(1)) {
+                (Supplied::Len, _) => Val::Int(entries.len() as u128),
+                // `Option`'s `Some` is its first variant, `None` its second
+                (Supplied::Get, Some(Val::Int(i))) => match entries.get(*i as usize) {
+                    Some(entry) => Val::Enum(0, vec![entry.clone()]),
+                    None => Val::Enum(1, Vec::new()),
+                },
+                (Supplied::Get, _) => return Some(Err(format!("{path} with no index"))),
+            }));
+        }
+        // a `require` call gives back the field, and records it
+        // (`macro.require`)
+        if proverb_typed::Macro::require_of(name).is_some() {
+            let functions = self.names.len() as u32;
+            return Some(match args.as_slice() {
+                [Val::Struct(parts)] => match parts.as_slice() {
+                    [Val::Made(at, inner)] if inner.is_empty() => {
+                        match Made::kind(*at, functions) {
+                            Some(Made::FieldType(k)) => {
+                                self.required.push((name.to_string(), k));
+                                Ok(args[0].clone())
+                            }
+                            _ => Err(format!("{name} of a value it does not know")),
+                        }
+                    }
+                    _ => Err(format!("{name} of a value it does not know")),
+                },
+                _ => Err(format!("{name} of a value it does not know")),
+            });
+        }
         let at = self.names.iter().position(|n| n == name)?;
-        // The numbers of made values are one space: a function's index for
-        // a template, and past the last function, an argument of the use
-        // (`MacroRun::run`). Whatever else comes to make values takes
-        // numbers from the same place.
         Some(Ok(Val::Made(at as u32, args)))
     }
 }
 
 impl MacroCode for MacroRun<'_> {
-    fn load(&mut self, st: &mut Store, mut program: c::Program) -> Result<(), Rejected> {
+    fn load(
+        &mut self,
+        st: &mut Store,
+        mut program: c::Program,
+        supplied: &[(String, String)],
+    ) -> Result<(), Rejected> {
+        self.supplied = supplied
+            .iter()
+            .filter_map(|(lang, path)| {
+                let what = match lang.as_str() {
+                    "macros.const_array.len" => Supplied::Len,
+                    "macros.const_array.get" => Supplied::Get,
+                    _ => return None,
+                };
+                Some((path.clone(), what))
+            })
+            .collect();
         let checked = Checked13::filling_after(
             st,
             &mut program,
@@ -100,13 +212,21 @@ impl MacroCode for MacroRun<'_> {
         };
         let names: Vec<String> = program.functions.iter().map(|f| f.name.clone()).collect();
         let count = names.len() as u32;
+        let made = |m: Made, parts: Vec<Val>| Val::Made(m.number(count), parts);
         let given = args
             .into_iter()
             .map(|a| match a {
-                // past the functions: arguments at even places, type
-                // arguments at odd ones
-                Value::Argument(i) => Ok(Val::Made(count + 2 * i, Vec::new())),
-                Value::TypeArgument(i) => Ok(Val::Made(count + 2 * i + 1, Vec::new())),
+                Value::Argument(i) => Ok(made(Made::Argument(i), Vec::new())),
+                Value::TypeArgument(i) => Ok(made(Made::TypeArgument(i), Vec::new())),
+                // `Struct<S> { fields }`, each `Field<S> { ty }`
+                Value::Subject { fields } => Ok(Val::Struct(vec![made(
+                    Made::Array,
+                    (0..fields)
+                        .map(|k| Val::Struct(vec![made(Made::FieldType(k), Vec::new())]))
+                        .collect(),
+                )])),
+                Value::FieldType(k) => Ok(made(Made::FieldType(k), Vec::new())),
+                Value::Field(k) => Ok(Val::Struct(vec![made(Made::FieldType(k), Vec::new())])),
                 Value::Int(v) => Ok(Val::Int(v)),
                 Value::Bool(b) => Ok(Val::Bool(b)),
                 Value::Char(ch) => Ok(Val::Char(ch)),
@@ -115,8 +235,13 @@ impl MacroCode for MacroRun<'_> {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut host = Templates { names };
+        let mut host = Templates {
+            names,
+            supplied: &self.supplied,
+            required: Vec::new(),
+        };
         let (result, _) = run_with(program, index, given, Budget::default(), &mut host);
+        self.required = host.required;
         let names = host.names;
         fn value(names: &[String], v: Val) -> Result<Value, String> {
             Ok(match v {
@@ -128,18 +253,28 @@ impl MacroCode for MacroRun<'_> {
                             .map(|p| value(names, p))
                             .collect::<Result<_, _>>()?,
                     ),
-                    None => {
-                        let past = at - names.len() as u32;
-                        if past.is_multiple_of(2) {
-                            Value::Argument(past / 2)
-                        } else {
-                            Value::TypeArgument(past / 2)
+                    None => match Made::kind(at, names.len() as u32) {
+                        Some(Made::Argument(i)) => Value::Argument(i),
+                        Some(Made::TypeArgument(i)) => Value::TypeArgument(i),
+                        Some(Made::FieldType(i)) => Value::FieldType(i),
+                        Some(Made::Array) | None => {
+                            return Err("an array of the compiler's".into());
                         }
-                    }
+                    },
                 },
                 Val::Int(v) => Value::Int(v),
                 Val::Bool(b) => Value::Bool(b),
                 Val::Char(ch) => Value::Char(ch),
+                // a `Field<S>`: its type, which says which field it is
+                Val::Struct(parts) => match parts.as_slice() {
+                    [Val::Made(at, inner)] if inner.is_empty() => {
+                        match Made::kind(*at, names.len() as u32) {
+                            Some(Made::FieldType(k)) => Value::Field(k),
+                            _ => return Err("a value that is neither code nor a literal".into()),
+                        }
+                    }
+                    _ => return Err("a value that is neither code nor a literal".into()),
+                },
                 _ => return Err("a value that is neither code nor a literal".into()),
             })
         }
@@ -159,5 +294,9 @@ impl MacroCode for MacroRun<'_> {
                 .into(),
             )),
         }
+    }
+
+    fn required(&mut self) -> Vec<(String, u32)> {
+        std::mem::take(&mut self.required)
     }
 }

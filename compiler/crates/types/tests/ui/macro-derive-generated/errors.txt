@@ -1,0 +1,8 @@
+error[P0203]: `R` has no method `extra`
+  --> app/main.prvb:36:19
+   |
+36 |     let _none = r.extra(true);
+   |                   ^^^^^ not found
+   |
+   = the functions of `R` are `base`
+

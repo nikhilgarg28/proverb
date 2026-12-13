@@ -1,0 +1,59 @@
+error[P0285]: `Other` has a derive macro already
+  --> app/main.prvb:16:1
+   |
+15 | derive Other using other;                // accept
+   | ------------------------- the first
+16 | derive Other using other;                // reject: a second derive macro
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ a second derive macro
+   |
+   = a trait has at most one derive macro
+
+error[P0285]: the derive macro of `Shown` is declared where `Shown` is
+  --> app/main.prvb:17:1
+   |
+17 | derive Shown using shown;                // reject: `Shown` is declared in `lib`
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ another package than the trait's
+   |
+   = `derive X using m;` makes the macro `m`, whose result is `Impl<S: X>`, the derive macro of the trait `X`, in the package that declares `X`
+
+error[P0285]: the result of `inherent` is not `Impl<S: Plain>`
+  --> app/main.prvb:18:20
+   |
+18 | derive Plain using inherent;             // reject: not `Impl<S: Plain>`
+   |                    ^^^^^^^^ does not implement the trait
+   |
+   = `derive X using m;` makes the macro `m`, whose result is `Impl<S: X>`, the derive macro of the trait `X`, in the package that declares `X`
+
+error[P0285]: the result of `other` is not `Impl<S: Plain>`
+  --> app/main.prvb:19:20
+   |
+19 | derive Plain using other;                // reject: implements `Other`
+   |                    ^^^^^ does not implement the trait
+   |
+   = `derive X using m;` makes the macro `m`, whose result is `Impl<S: X>`, the derive macro of the trait `X`, in the package that declares `X`
+
+error[P0285]: `not_a_macro` is not a macro
+  --> app/main.prvb:20:20
+   |
+20 | derive Plain using not_a_macro;          // reject: not a macro
+   |                    ^^^^^^^^^^^ not a macro
+   |
+   = `derive X using m;` makes the macro `m`, whose result is `Impl<S: X>`, the derive macro of the trait `X`, in the package that declares `X`
+
+error[P0285]: `Point` is not a trait
+  --> app/main.prvb:21:8
+   |
+21 | derive Point using other;                // reject: not a trait
+   |        ^^^^^ not a trait
+   |
+   = `derive X using m;` makes the macro `m`, whose result is `Impl<S: X>`, the derive macro of the trait `X`, in the package that declares `X`
+
+error[P0286]: `Plain` has no derive macro
+  --> app/main.prvb:26:10
+   |
+26 | #[derive(Plain)]                         // reject: no derive macro
+   |          ^^^^^ cannot be derived
+   |
+   = a trait is derived by the macro its package names with `derive X using m;`
+help: write `impl Plain for Point`
+

@@ -1,0 +1,30 @@
+use std::macros::{Struct, Impl};
+
+pub trait Same { fn same(&self) -> u32; }
+
+// what a use of `same` generates implements `Same` for its subject
+macro fn same<S>(_s: Struct<S>) -> Impl<S: Same> {
+    `impl Same for S { fn same(&self) -> u32 { 40u32 } }`
+}
+
+// checked against `Same` where it is generated: `same` returns `u32`
+macro fn narrow<S>(_s: Struct<S>) -> Impl<S: Same> {
+    `impl Same for S { fn same(&self) -> u8 { 1u8 } }`
+}
+
+fn twice<T: Same>(t: &T) -> u32 { t.same() }
+
+#[derive(same)]
+struct P { a: u32 }
+
+#[derive(same)]
+struct Q { b: u8 }
+
+#[derive(narrow)]
+struct R { c: u32 }
+
+fn main() -> u32 {
+    let p = P { a: 1u32 };
+    let q = Q { b: 2u8 };
+    if twice(&p) == 40u32 && q.same() == 40u32 { 43u32 } else { 1u32 }
+}

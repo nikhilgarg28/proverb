@@ -65,6 +65,12 @@ impl P<'_> {
     pub(crate) fn ty_no_arrow(&mut self) -> Closed {
         let m = self.open();
         let kind = match self.nth(0) {
+            // in a template: a type the macro's code gives
+            // (`macro.template.splice`)
+            Dollar => {
+                self.abandon(m);
+                return self.splice();
+            }
             Bang => {
                 self.bump();
                 NeverType
@@ -283,6 +289,8 @@ impl P<'_> {
                 if p.at(Ident) && p.nth(1) == Eq {
                     bound = true;
                     p.type_binding(bindings);
+                } else if p.at(Ident) && p.nth(1) == Colon {
+                    p.bounded_arg();
                 } else {
                     if bound {
                         p.binding_place(
@@ -309,6 +317,18 @@ impl P<'_> {
         self.bump();
         self.ty();
         self.close(m, TypeBinding);
+    }
+
+    /// `S: X`: the type parameter `S` with a bound, the type argument of a
+    /// derive macro's result `Impl<S: X>` (`macro.value.impl`). Read in any
+    /// type arguments; the checker allows it only there.
+    /// It is a `WherePred` node, as `S: X` in a `where` clause.
+    fn bounded_arg(&mut self) {
+        let m = self.open();
+        self.ty_no_arrow();
+        self.bump();
+        self.bounds();
+        self.close(m, WherePred);
     }
 
     fn binding_place(&mut self, msg: &str, label: &str) {

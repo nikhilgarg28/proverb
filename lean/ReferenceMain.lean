@@ -103,7 +103,26 @@ def typesCase (kinds : Array String) (tokens : Array Bool) (std : SPackage) (c :
   let files := all.flatMap fun p => p.files.map fun f =>
     ({ pkg := p.name, path := f.path, standard := p.standard, src := f,
        names := nameOf s!"{p.name}/{f.path}" } : Types.TFile)
-  let (results, unsupported) := Types.checkAll files alone pointerBits
+  -- the recorded runs of the uses of declaring macros (`macro.fn.tier`)
+  let runs ← match c.getObjVal? "runs" with
+    | .error _ => pure #[]
+    | .ok value => (← value.getArr?).mapM fun r => do
+      let r ← r.getArr?
+      -- what the run placed for each of the template's own splices
+      let parts ← match r[5]? with
+        | none => pure #[]
+        | some ps => (← ps.getArr?).mapM fun part => do
+          let part ← part.getArr?
+          let k ← part[1]!.getNat?
+          return (if (← part[0]!.getStr?) == "type" then Types.Placed.fieldType k else .field k)
+      let requires ← match r[6]? with
+        | none => pure #[]
+        | some rs => (← rs.getArr?).mapM fun q => do
+          let q ← q.getArr?
+          return (← q[0]!.getStr?, ← q[1]!.getNat?, ← q[2]!.getNat?)
+      return ({ subject := ← r[0]!.getStr?, macroKey := ← r[1]!.getStr?, template := ← r[2]!.getNat?,
+                useFile := ← r[3]!.getStr?, useNode := ← r[4]!.getNat?, parts, requires } : Types.Run)
+  let (results, unsupported) := Types.checkAll files alone pointerBits runs
   let files := results.map fun r => Json.mkObj
     [("package", jstr r.pkg), ("path", jstr r.path),
      ("uses", Json.arr (r.uses.map fun (t, d) => Json.arr #[toJson t, jstr d])),

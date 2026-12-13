@@ -1,0 +1,28 @@
+error[P0281]: `base` is already declared for `P`
+  --> app/main.prvb:11:10
+   |
+ 4 |     `impl S { fn base(&self) -> u32 { 40u32 } }`
+   |                  ---- in this template
+...
+11 | #[derive(base)]
+   |          ^^^^ this derive generates `base`
+...
+15 |     fn base(&self) -> u32 { 1u32 }
+   |        ---- declared here
+   |
+   = a name a macro generates must not be one its subject has already
+help: rename the method, or derive only one of the macros
+
+error[P0281]: `base` is generated twice for `Q`
+  --> app/main.prvb:18:16
+   |
+ 8 |     `impl S { fn base(&self) -> u32 { 41u32 } }`
+   |                  ---- in this template
+...
+18 | #[derive(base, other)]
+   |          ---- and so does this one
+   |                ^^^^^ this derive generates `base`
+   |
+   = a name a macro generates must not be one its subject has already
+help: rename the method, or derive only one of the macros
+

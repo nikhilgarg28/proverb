@@ -10,6 +10,7 @@ mod associated;
 mod check;
 pub mod codes;
 mod coherence;
+mod declaring;
 mod defaults;
 mod finite;
 mod foreign;
@@ -27,6 +28,7 @@ pub mod ty;
 pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyConstruction, BodyLocal, BodyOpened, Lending};
+pub use declaring::{DeriveUse, Placed, Required, Run, fixed_runs, recorded_runs};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
@@ -77,6 +79,62 @@ pub struct Checked {
     /// What the stages after type checking key their results by, when
     /// checked with source artifact reuse (RFC 0056).
     pub incremental: Option<Incremental>,
+    /// The uses of declaring macros (`#[derive(m)]`), when the package has
+    /// any and was checked in the order of `macro.fn.tier`
+    /// ([`check_declaring`]).
+    pub declaring: Option<Declaring>,
+}
+
+/// A package with uses of declaring macros, checked in the order of
+/// `macro.fn.tier`: the declaring closure first, then, once the uses have
+/// run, the rest ([`finish_declaring`]).
+pub struct Declaring {
+    /// every `#[derive(m)]` of a macro, in the order of the items
+    pub uses: Vec<DeriveUse>,
+    /// the functions of the declaring closure: the declaring macros and
+    /// every function they reach, by the order they were found
+    pub closure: Vec<FnId>,
+    /// whether the rest of the package is still to be checked
+    pub pending: bool,
+    /// what each use's run gave, once it has run
+    pub runs: Vec<declaring::Run>,
+    /// whether the types of locals are kept
+    locals: bool,
+    /// whether the standard library's bodies are checked
+    std_bodies: bool,
+    /// what the closure's checks found beyond its typed bodies, kept for
+    /// the rest: they are not checked twice
+    carried: FastMap<FnId, Carried>,
+    /// what the checks of implementations' associated values and of
+    /// structs reported: they do not wait on the uses, and are not done
+    /// again
+    other_diags: Vec<(FileId, Diagnostic)>,
+    /// what was reused of the signatures (RFC 0056)
+    signatures: replay::Reuse,
+    signatures_differ: Vec<FileId>,
+}
+
+/// What a body's check found besides its typed bodies.
+struct Carried {
+    diags: Vec<(FileId, Diagnostic)>,
+    locals: Vec<(Span, String, String)>,
+    callees: Vec<(u32, FnId)>,
+}
+
+/// What the checks of associated values and of structs keep: the bodies
+/// of [`Checked::associated`] and [`Checked::structs`].
+type Others = (Vec<Vec<Option<Body>>>, FastMap<ItemId, Body>);
+
+/// Which bodies one call of the checker checks (`macro.fn.tier`).
+enum Phase {
+    /// every body
+    Whole,
+    /// the declaring closure alone, where the package uses a declaring
+    /// macro; every body where it does not
+    Declaring,
+    /// the rest, after the closure's check, with what the uses' runs
+    /// generate
+    Rest(Box<Checked>, Vec<declaring::Run>),
 }
 
 /// The revisions of this build and, for each function, the keys its typed
@@ -131,6 +189,7 @@ pub fn check(resolved: &Resolved, threads: usize) -> Checked {
         None,
         true,
         None,
+        Phase::Whole,
     )
     .0
 }
@@ -146,6 +205,7 @@ pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
         None,
         true,
         None,
+        Phase::Whole,
     )
     .0
 }
@@ -157,7 +217,17 @@ pub fn check_for_target(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, true, None).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        true,
+        None,
+        Phase::Whole,
+    )
+    .0
 }
 
 /// `check_for_target`, leaving the bodies of the standard library's
@@ -171,7 +241,120 @@ pub fn check_beside_checked_std(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, false, None).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        false,
+        None,
+        Phase::Whole,
+    )
+    .0
+}
+
+/// `check_for_target` in the order of `macro.fn.tier` (RFC 0016): where
+/// the package uses a declaring macro (`#[derive(m)]`), only the
+/// signatures and the declaring closure's bodies are checked, and
+/// `declaring` lists the uses, for them to run before
+/// [`finish_declaring`] checks the rest. Without such a use it is
+/// `check_for_target`.
+pub fn check_declaring(
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+    prefix: Option<&TypesPrefix>,
+) -> Checked {
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        true,
+        prefix,
+        Phase::Declaring,
+    )
+    .0
+}
+
+/// [`check_declaring`] with source artifact reuse, as [`check_with_cache`].
+pub fn check_declaring_with_cache(
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+    cache: &dyn replay::SourceCache,
+    verify: bool,
+    prefix: Option<&TypesPrefix>,
+) -> (Checked, SourceReuse) {
+    run(
+        resolved,
+        threads,
+        true,
+        target,
+        Some((cache, verify)),
+        true,
+        prefix,
+        Phase::Declaring,
+    )
+}
+
+/// The rest of a package [`check_declaring`] checked the declaring closure
+/// of: every other body, against the same signatures. The closure's bodies
+/// are not checked again. A `checked` with no pending rest is given back.
+pub fn finish_declaring(
+    resolved: &Resolved,
+    checked: Checked,
+    runs: Vec<declaring::Run>,
+    threads: usize,
+    cache: Option<(&dyn replay::SourceCache, bool)>,
+    prefix: Option<&TypesPrefix>,
+) -> (Checked, SourceReuse) {
+    if !checked.declaring.as_ref().is_some_and(|d| d.pending) {
+        return (checked, SourceReuse::default());
+    }
+    let target = checked.sigs.target;
+    let locals = checked.declaring.as_ref().is_some_and(|d| d.locals);
+    let std_bodies = checked.declaring.as_ref().is_some_and(|d| d.std_bodies);
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        cache,
+        std_bodies,
+        prefix,
+        Phase::Rest(Box::new(checked), runs),
+    )
+}
+
+/// [`check_declaring`] and then [`finish_declaring`], with the runs of the
+/// uses recorded rather than run: `runs` reads them off the uses the first
+/// phase found. For the tests of the checker and the comparison with the
+/// reference, which run no macro code.
+pub fn check_with_runs(
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+    std_bodies: bool,
+    runs: impl FnOnce(&Checked) -> Vec<declaring::Run>,
+) -> Checked {
+    let checked = run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        std_bodies,
+        None,
+        Phase::Declaring,
+    )
+    .0;
+    let runs = runs(&checked);
+    finish_declaring(resolved, checked, runs, threads, None, None).0
 }
 
 /// What type checking finds of the standard library alone, to start each
@@ -214,7 +397,17 @@ pub fn check_beside_prefix(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, false, Some(prefix)).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        false,
+        Some(prefix),
+        Phase::Whole,
+    )
+    .0
 }
 
 /// `check_for_target` for a program resolved after `std`'s prefix: the
@@ -227,7 +420,17 @@ pub fn check_with_prefix(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, true, Some(prefix)).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        true,
+        Some(prefix),
+        Phase::Whole,
+    )
+    .0
 }
 
 /// Reuse clean declaration shards and body checks. Diagnostics are always
@@ -250,6 +453,7 @@ pub fn check_with_cache(
         Some((cache, verify)),
         true,
         prefix,
+        Phase::Whole,
     )
 }
 
@@ -265,6 +469,7 @@ pub struct SourceReuse {
     pub signatures_differ: Vec<FileId>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     resolved: &Resolved,
     threads: usize,
@@ -273,6 +478,7 @@ fn run(
     cache: Option<(&dyn replay::SourceCache, bool)>,
     std_bodies: bool,
     prefix: Option<&TypesPrefix>,
+    phase: Phase,
 ) -> (Checked, SourceReuse) {
     // whether a body is left unchecked: one of the standard library's,
     // when the caller reads none of them
@@ -282,27 +488,100 @@ fn run(
     // every declaration's identity: what stored results are filed under
     // and what keeps the names of nested functions and implementations
     // apart (RFC 0056)
-    let identities = std::sync::Arc::new(match prefix {
-        Some(p) => {
-            let mut identities = p.identities.clone();
-            identities.extend(&resolved.world);
-            identities
+    let first = matches!(phase, Phase::Declaring);
+    // the closure's check, when this is the rest's: its signatures are
+    // this check's, and its bodies are not checked again
+    let (earlier, mut declared, runs) = match phase {
+        Phase::Rest(mut checked, runs) => {
+            let declared = checked.declaring.take();
+            (Some(*checked), declared, runs)
         }
-        None => identity::Identities::new(&resolved.world),
-    });
-    let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
+        _ => (None, None, Vec::new()),
+    };
+    // the closure's typed bodies, by function, when this is the rest's
+    let mut earlier_bodies: Vec<(Option<Body>, Option<Body>)> = Vec::new();
+    // and the checks the closure's did of associated values and structs
+    let mut earlier_others: Option<Others> = None;
+    let (identities, table, mut sigs, signatures, signatures_differ) = match earlier {
+        Some(earlier) => {
+            let declared = declared.as_mut().expect("a rest has a closure checked");
+            earlier_bodies = earlier.bodies.into_iter().zip(earlier.logical).collect();
+            earlier_others = Some((earlier.associated, earlier.structs));
+            let identities = earlier.sigs.identities.clone();
+            let table = earlier.incremental.map(|i| i.revisions);
+            (
+                identities,
+                table,
+                earlier.sigs,
+                std::mem::take(&mut declared.signatures),
+                std::mem::take(&mut declared.signatures_differ),
+            )
+        }
+        None => {
+            let identities = std::sync::Arc::new(match prefix {
+                Some(p) => {
+                    let mut identities = p.identities.clone();
+                    identities.extend(&resolved.world);
+                    identities
+                }
+                None => identity::Identities::new(&resolved.world),
+            });
+            let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
+            let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
+                resolved,
+                threads,
+                cache.zip(table.as_ref()),
+                verify,
+                prefix.map(|p| &p.merged),
+            );
+            sigs.target = target;
+            sigs.identities = identities.clone();
+            let reader = Reader::new(resolved);
+            derive(&reader, &mut sigs);
+            let (uses, rejected) = declaring::uses(&reader, &sigs);
+            sigs.diags.extend(rejected);
+            if first && !uses.is_empty() {
+                declared = Some(Declaring {
+                    uses,
+                    closure: Vec::new(),
+                    pending: true,
+                    locals,
+                    std_bodies,
+                    runs: Vec::new(),
+                    carried: FastMap::default(),
+                    other_diags: Vec::new(),
+                    signatures: replay::Reuse::default(),
+                    signatures_differ: Vec::new(),
+                });
+            }
+            (identities, table, sigs, signatures, signatures_differ)
+        }
+    };
     let incremental = cache.zip(table.as_ref());
-    let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(
-        resolved,
-        threads,
-        incremental,
-        verify,
-        prefix.map(|p| &p.merged),
-    );
-    sigs.target = target;
-    sigs.identities = identities.clone();
     let reader = Reader::new(resolved);
-    derive(&reader, &mut sigs);
+    // what the uses of declaring macros generate, entered beside what is
+    // written (`macro.fn.tier`, step 4)
+    if let Some(declared) = &declared
+        && !runs.is_empty()
+    {
+        let reported = declaring::inject(&reader, &mut sigs, &declared.uses, &runs);
+        sigs.diags.extend(reported);
+        // what the runs required of the subjects' fields, against the
+        // implementations written and generated (`macro.require`)
+        let body = |f: FnId| {
+            earlier_bodies
+                .get(f.0 as usize)
+                .and_then(|(b, _)| b.as_ref())
+        };
+        let unmet = declaring::requirements(&reader, &sigs, &declared.uses, &runs, &body);
+        sigs.diags.extend(unmet);
+    }
+    if let Some(declared) = &mut declared {
+        declared.runs = runs;
+    }
+    // where the package uses declaring macros, the closure is checked
+    // first, alone, and the rest after the uses ran (`macro.fn.tier`)
+    let closure_phase = first && declared.is_some();
     let foreign = foreign::Values::new(&sigs);
     let reference = |name| {
         sigs.adts.iter().find_map(|(&id, declaration)| {
@@ -331,6 +610,41 @@ fn run(
     let current = incremental.map(|(_, revisions)| {
         keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
     });
+    // the closure's checks: found now, the first time, or kept from it
+    let mut given: Vec<std::sync::Mutex<Option<check::FnResult>>> =
+        (0..sigs.fns.len()).map(|_| Default::default()).collect();
+    let mut in_closure = vec![false; sigs.fns.len()];
+    if let Some(declared) = &mut declared {
+        if closure_phase {
+            let (closure, found) = declaring::closure(&cx, &declared.uses, threads);
+            declared.closure = closure;
+            for (id, r) in found {
+                *given[id.0 as usize]
+                    .get_mut()
+                    .unwrap_or_else(|p| p.into_inner()) = Some(r);
+            }
+        } else {
+            for &id in &declared.closure {
+                let i = id.0 as usize;
+                let (body, logical) = std::mem::take(&mut earlier_bodies[i]);
+                let carried = declared.carried.remove(&id);
+                let (diags, locals, callees) = carried
+                    .map(|c| (c.diags, c.locals, c.callees))
+                    .unwrap_or_default();
+                *given[i].get_mut().unwrap_or_else(|p| p.into_inner()) = Some(check::FnResult {
+                    diags,
+                    locals,
+                    body,
+                    logical,
+                    callees,
+                    hidden: None,
+                });
+            }
+        }
+        for &id in &declared.closure {
+            in_closure[id.0 as usize] = true;
+        }
+    }
     let results = in_parallel(sigs.fns.len(), threads, |i| {
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
@@ -338,6 +652,15 @@ fn run(
         let mut text: Option<replay::Revision> = None;
         let mut body = || {
             let id = FnId(i as u32);
+            if let Some(found) = given[i].lock().unwrap_or_else(|p| p.into_inner()).take() {
+                return (found, None);
+            }
+            // the first check of a package with declaring macros checks
+            // the closure alone; a generated method's body is its
+            // template's, checked with the macro
+            if (closure_phase && !in_closure[i]) || sigs.fns[i].generated.is_some() {
+                return (check::FnResult::default(), None);
+            }
             if skipped(sigs.fns[i].file) {
                 // what a `Some` result hides is part of what a caller sees
                 // of the function (`gen.some.result`), found from its body
@@ -477,8 +800,11 @@ fn run(
         let (result, status) = body();
         (result, status, used, text)
     });
+    // the rest's associated values and structs were checked with the
+    // closure: they do not wait on the uses
+    let rest = earlier_others.is_some();
     let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
-        if skipped(sigs.impls[i].file) {
+        if rest || skipped(sigs.impls[i].file) {
             return (0..sigs.impls[i].associated.len())
                 .map(|_| check::FnResult::default())
                 .collect();
@@ -490,7 +816,7 @@ fn run(
     let mut struct_items: Vec<ItemId> = sigs.adts.keys().copied().collect();
     struct_items.sort_by_key(|id| id.0);
     let struct_results = in_parallel(struct_items.len(), threads, |i| {
-        if skipped(sigs.adts[&struct_items[i]].file) {
+        if rest || skipped(sigs.adts[&struct_items[i]].file) {
             return check::FnResult::default();
         }
         check::check_struct(&cx, struct_items[i])
@@ -504,13 +830,16 @@ fn run(
     for (file, d) in &sigs.diags {
         files[file.0 as usize].diags.push(d.clone());
     }
-    // the prefix's, found once
+    // the prefix's, found once; the passes over every declaration wait
+    // on the declarations the uses of declaring macros add
     let found = prefix.map_or(&[][..], |p| &p.reports);
-    for (file, d) in reports(&cx.reader, &sigs, &foreign)
-        .into_iter()
-        .chain(found.iter().cloned())
-    {
-        files[file.0 as usize].diags.push(d);
+    if !closure_phase {
+        for (file, d) in reports(&cx.reader, &sigs, &foreign)
+            .into_iter()
+            .chain(found.iter().cloned())
+        {
+            files[file.0 as usize].diags.push(d);
+        }
     }
     let mut bodies = Vec::with_capacity(results.len());
     let mut logical = Vec::with_capacity(results.len());
@@ -540,6 +869,20 @@ fn run(
         if incremental.is_some() {
             revisions.push(status.map(|(key, _)| key));
         }
+        // what the rest is given of the closure's check
+        if closure_phase
+            && in_closure[i]
+            && let Some(declared) = &mut declared
+        {
+            declared.carried.insert(
+                FnId(i as u32),
+                Carried {
+                    diags: r.diags.clone(),
+                    locals: r.locals.clone(),
+                    callees: r.callees.clone(),
+                },
+            );
+        }
         for (file, d) in r.diags {
             files[file.0 as usize].diags.push(d);
         }
@@ -551,11 +894,14 @@ fn run(
         logical.push(r.logical);
         callees.push(r.callees);
     }
+    // what the checks of associated values and structs report
+    let mut associated_diags: Vec<(FileId, Diagnostic)> = Vec::new();
     let mut associated = Vec::with_capacity(associated_results.len());
     for results in associated_results {
         let mut bodies = Vec::with_capacity(results.len());
         for r in results {
             for (file, d) in r.diags {
+                associated_diags.push((file, d.clone()));
                 files[file.0 as usize].diags.push(d);
             }
             bodies.push(r.logical);
@@ -565,14 +911,39 @@ fn run(
     let mut structs = FastMap::default();
     for (item, r) in struct_items.iter().zip(struct_results) {
         for (file, d) in r.diags {
+            associated_diags.push((file, d.clone()));
             files[file.0 as usize].diags.push(d);
         }
         if let Some(body) = r.logical {
             structs.insert(*item, body);
         }
     }
-    for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
-        files[file.0 as usize].diags.push(d);
+    if let Some(declared) = &mut declared {
+        if closure_phase {
+            // what these checks reported, for the rest to report again
+            declared.other_diags = associated_diags.clone();
+        } else if let Some((kept_associated, kept_structs)) = earlier_others {
+            associated = kept_associated;
+            // a generated implementation has no associated values yet
+            associated.resize_with(sigs.impls.len(), Vec::new);
+            structs = kept_structs;
+            for (file, d) in std::mem::take(&mut declared.other_diags) {
+                files[file.0 as usize].diags.push(d);
+            }
+        }
+    }
+    // which imports a body uses is known once every body is checked
+    if !closure_phase {
+        for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
+            files[file.0 as usize].diags.push(d);
+        }
+    }
+    if let Some(declared) = &mut declared {
+        declared.pending = closure_phase;
+        if closure_phase {
+            declared.signatures = signatures;
+            declared.signatures_differ = signatures_differ.clone();
+        }
     }
     for f in &mut files {
         f.diags.sort_by_key(|d| d.primary.span.start);
@@ -619,6 +990,7 @@ fn run(
                 body_keys,
                 contents,
             }),
+            declaring: declared,
         },
         SourceReuse {
             signatures,
@@ -1249,13 +1621,18 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             let imp = &sigs.impls[imp.0 as usize];
             if imp.interface.is_some()
                 || (!world.organized_modules.contains_key(&module)
-                    && world.file(imp.file).module != module)
+                    && world.file(imp.home().0).module != module)
             {
                 continue;
             }
             for f in &imp.methods {
                 let f = &sigs.fns[f.0 as usize];
                 match seen.iter().find(|g| g.name == f.name) {
+                    // a generated method is rejected at the use that
+                    // generated it (`macro.collision`)
+                    Some(first) if f.generated.is_some() => {
+                        out.push(collision(reader, world.item(*adt).name.as_str(), first, f));
+                    }
                     Some(first) => {
                         let mut d = Diagnostic::new(
                             codes::METHOD_CLASH,
@@ -1288,6 +1665,55 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         }
     }
     out
+}
+
+/// A method a derive generated whose name the subject has already
+/// (`macro.collision`): written, or generated by an earlier use. Written
+/// methods come first, since what derives generate is entered after them.
+fn collision(
+    reader: &Reader<'_>,
+    subject: &str,
+    first: &items::FnSig,
+    f: &items::FnSig,
+) -> (FileId, Diagnostic) {
+    let world = &reader.resolved().world;
+    let g = f.generated.expect("a generated method");
+    let site = reader.node(g.site.0, g.site.1).span();
+    let in_file = |d: Diagnostic, file: FileId, span: Span, label: &str| {
+        if file == g.site.0 {
+            d.also(span, label)
+        } else {
+            let other = world.file(file);
+            d.related(&Source::new(&other.path, &other.text), span, label)
+        }
+    };
+    let d = match first.generated {
+        Some(earlier) => {
+            let d = Diagnostic::new(
+                codes::MACRO_COLLISION,
+                format!("`{}` is generated twice for `{subject}`", f.name),
+                site,
+                format!("this derive generates `{}`", f.name),
+            );
+            let at = reader.node(earlier.site.0, earlier.site.1).span();
+            in_file(d, earlier.site.0, at, "and so does this one")
+        }
+        None => {
+            let d = Diagnostic::new(
+                codes::MACRO_COLLISION,
+                format!("`{}` is already declared for `{subject}`", f.name),
+                site,
+                format!("this derive generates `{}`", f.name),
+            );
+            in_file(d, first.file, first.name_span, "declared here")
+        }
+    };
+    let d = in_file(d, f.file, f.name_span, "in this template");
+    (
+        g.site.0,
+        d.note("a name a macro generates must not be one its subject has already")
+            .help("rename the method, or derive only one of the macros"),
+    )
 }
 
 fn name_span(reader: &Reader<'_>, adt: &AdtSig) -> Span {
