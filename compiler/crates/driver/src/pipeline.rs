@@ -689,10 +689,9 @@ pub fn load_in(
     });
     let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
     let export = |prefix: &proverb_types::TypesPrefix, cache| {
-        let Some((_, state)) = session
-            .as_ref()
-            .filter(|(_, state)| requests.is_some() || !state.elaboration.is_empty())
-        else {
+        // With no subscriber the ordered reducer can compare the same
+        // inputs directly, without allocating or populating worker slots.
+        let Some((priorities, (_, state))) = requests.as_ref().zip(session.as_ref()) else {
             let (checked, reuse) = proverb_types::check_for_export(
                 prefix,
                 &resolved,
@@ -702,8 +701,6 @@ pub fn load_in(
             );
             return (proverb_elab::from_typed::Exported::from(checked), reuse);
         };
-        let background = proverb_work::Requests::default();
-        let priorities = requests.as_ref().unwrap_or(&background);
         let stream = proverb_types::ExportRequests {
             priorities,
             indexed: Some(&|ids| {
