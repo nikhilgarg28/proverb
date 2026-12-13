@@ -52,12 +52,49 @@ impl<J> Pending<J> {
 /// Drain roots then newly discovered jobs in first-reference order.
 /// New work can start before the last job at the previous depth finishes.
 pub fn discover<J: Send, T: Send, E>(
-    mut roots: impl ExactSizeIterator<Item = J>,
+    roots: impl ExactSizeIterator<Item = J>,
     threads: usize,
     route: impl Fn(&J) -> u8,
     work: impl Fn(J) -> T + Sync,
-    mut publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
+    publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
 ) -> Result<(), E> {
+    dispatch(roots, threads, route, || || &work, publish)
+}
+
+/// As ordered, but fork a private state once per active worker. The
+/// coordinator creates the initializer. Only that initializer crosses the
+/// thread boundary, so the resulting worker can use thread-local state.
+pub fn ordered_with<T: Send, E, Init, Worker>(
+    count: usize,
+    threads: usize,
+    key: impl Fn(usize) -> [u8; 32],
+    fork: impl FnMut() -> Init,
+    mut publish: impl FnMut(usize, T) -> Result<(), E>,
+) -> Result<(), E>
+where
+    Init: FnOnce() -> Worker + Send,
+    Worker: FnMut(usize) -> T,
+{
+    dispatch(
+        0..count,
+        threads,
+        |i| owner(&key(*i)),
+        fork,
+        |i, r, _| publish(i, r),
+    )
+}
+
+fn dispatch<J: Send, T: Send, E, Init, Worker>(
+    mut roots: impl ExactSizeIterator<Item = J>,
+    threads: usize,
+    route: impl Fn(&J) -> u8,
+    mut fork: impl FnMut() -> Init,
+    mut publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
+) -> Result<(), E>
+where
+    Init: FnOnce() -> Worker + Send,
+    Worker: FnMut(J) -> T,
+{
     let mut pending = Pending {
         total: roots.len(),
         added: VecDeque::new(),
@@ -66,10 +103,13 @@ pub fn discover<J: Send, T: Send, E>(
     // until there is parallel work, without starting threads for a chain.
     let limit = workers(threads);
     let mut start = 0;
-    while start < pending.total && (limit == 1 || pending.total - start == 1) {
-        let job = roots.next().or_else(|| pending.added.pop_front()).unwrap();
-        publish(start, work(job), &mut pending)?;
-        start += 1;
+    if start < pending.total && (limit == 1 || pending.total == 1) {
+        let mut work = fork()();
+        while start < pending.total && (limit == 1 || pending.total - start == 1) {
+            let job = roots.next().or_else(|| pending.added.pop_front()).unwrap();
+            publish(start, work(job), &mut pending)?;
+            start += 1;
+        }
     }
     let n = limit.min(pending.total - start);
     if n == 0 {
@@ -84,14 +124,19 @@ pub fn discover<J: Send, T: Send, E>(
             .map(|home| {
                 let (send, jobs) = mpsc::channel::<(usize, J)>();
                 let finished = finished.clone();
-                let work = &work;
+                let init = fork();
                 scope.spawn(move || {
+                    let mut init = Some(init);
+                    let mut worker = None;
                     for (index, job) in jobs {
                         // Forward panics so the reducer can never wait forever for
                         // a worker that exited without reporting its claim.
-                        let result =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(job)));
-                        if finished.send((home, index, result)).is_err() {
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let work = worker.get_or_insert_with(|| init.take().unwrap()());
+                            work(job)
+                        }));
+                        let failed = result.is_err();
+                        if finished.send((home, index, result)).is_err() || failed {
                             break;
                         }
                     }
@@ -133,12 +178,10 @@ pub fn discover<J: Send, T: Send, E>(
             }
             let (worker, index, result) = done.recv().unwrap();
             idle.push(worker);
+            let result = result.unwrap_or_else(|payload| std::panic::resume_unwind(payload));
             ready[index % window] = Some(result);
             while let Some(result) = ready[start % window].take() {
-                match result {
-                    Ok(value) => publish(start, value, &mut pending)?,
-                    Err(payload) => std::panic::resume_unwind(payload),
-                }
+                publish(start, result, &mut pending)?;
                 start += 1;
             }
         }
@@ -150,6 +193,48 @@ pub fn discover<J: Send, T: Send, E>(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn workers_keep_private_state_and_stop_after_a_panic() {
+        use std::rc::Rc;
+        let mut forks = 0;
+        let mut published = vec![];
+        ordered_with(
+            30,
+            2,
+            |i| [i as u8; 32],
+            || {
+                forks += 1;
+                || {
+                    let local = Rc::new(std::cell::Cell::new(0));
+                    move |i| {
+                        local.set(local.get() + 1);
+                        (i, local.get())
+                    }
+                }
+            },
+            |i, (j, count)| {
+                assert_eq!(i, j);
+                published.push(count);
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(forks, 2);
+        assert_eq!(published.len(), 30);
+        assert!(published.contains(&15));
+        let result = std::panic::catch_unwind(|| {
+            ordered_with(
+                10,
+                2,
+                |_| [0; 32],
+                || || -> fn(usize) { panic!("init") },
+                |_, _| Ok::<_, ()>(()),
+            )
+            .unwrap();
+        });
+        assert!(result.is_err());
+    }
 
     #[test]
     fn skew_and_parallelism_preserve_order_and_exactly_once() {

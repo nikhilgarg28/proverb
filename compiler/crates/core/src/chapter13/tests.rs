@@ -132,6 +132,22 @@ fn check_corpus(parallel: bool) {
             } else {
                 super::check::check_program_with(&mut st, &whole, Some(&NewestFact))
             };
+            if parallel {
+                let mut direct = whole.clone();
+                let status =
+                    super::check::check_and_fill(&mut st, &mut direct, &NewestFact, None, 2);
+                assert_eq!(
+                    status.as_ref().err(),
+                    got.as_ref().err(),
+                    "{}",
+                    fixture.name
+                );
+                let expected = match &got {
+                    Ok(fs) => whole.filled(&mut st, fs),
+                    Err(_) => whole,
+                };
+                assert_eq!(direct, expected, "{}", fixture.name);
+            }
             let same = match &got {
                 Ok(fs) => fixture.error.is_none() && fs == want,
                 Err(e) => fixture.error.as_ref() == Some(e) && want.is_empty(),

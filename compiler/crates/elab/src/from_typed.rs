@@ -1658,9 +1658,7 @@ pub struct FnOrigins {
 /// elaboration's search in the same pass, and write what each resolved to
 /// in (`elab.hole`): the program it leaves is the one that pass checked.
 pub fn fill_holes(st: &mut Store, p: &mut c::Program) -> Result<(), c::error::CoreError> {
-    let fs = c::check::check_program_with(st, p, Some(&FactSearch))?;
-    *p = mem::take(p).filled(st, &fs);
-    Ok(())
+    c::check::check_and_fill(st, p, &FactSearch, None, 1)
 }
 
 /// Elaborate a set of declarations into one program, in their order.

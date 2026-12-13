@@ -88,9 +88,7 @@ impl<'p> Checked13<'p> {
         program: &'p mut c::Program,
         search: &dyn c::check::Search,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = c::check::check_program_with(st, program, Some(search))?;
-        *program = std::mem::take(program).filled(st, &fills);
-        Ok(Checked13 { st, program })
+        Self::filling_parallel(st, program, search, None, 1)
     }
 
     /// [`Checked13::filling`] on a program after a library checked
@@ -114,8 +112,7 @@ impl<'p> Checked13<'p> {
         library: Option<&c::kernel::LibraryKernel>,
         threads: usize,
     ) -> std::result::Result<Self, c::error::CoreError> {
-        let fills = c::check::check_parallel(st, program, Some(search), library, threads)?;
-        *program = std::mem::take(program).filled(st, &fills);
+        c::check::check_and_fill(st, program, search, library, threads)?;
         Ok(Checked13 { st, program })
     }
 
