@@ -57,3 +57,20 @@ read and write the original storage, including across calls.
 Bindings use an undo journal across branches and loops. Only changes are
 saved for a control-flow exit; the local table is not copied at branches.
 The output order is the declaration order regardless of thread scheduling.
+
+## Chapter 13 item requests
+
+`chapter13::Erasure::new` takes a checked program, target and specialization
+policy. It builds the declaration and specialization indexes once. A
+non-generic runtime declaration can be requested with `root(name)`. Its
+`Request::lower` returns a `LocalBody` without lowering callees. Following a
+callee yields another request pinned to this environment. Callers can key
+work by the structured instance identity, including normalized runtime type
+arguments. A key alone gives no assurance that the defining inputs match.
+
+The local function's types, constructor indices, calls and static operands
+address its own tables. A data slot describes a named static, member table
+or type record. The batch collector uses the same lowering function and
+assigns program-wide numbers only at link time. It also expands witness
+tables and checks the whole erasure. Producing one local body never
+authorizes execution.

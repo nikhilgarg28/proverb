@@ -687,7 +687,7 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
 
 enum CheckedTarget<'p> {
     Legacy(proverb_erase::Checked<'p>),
-    Chapter13(proverb_erase::Program),
+    Chapter13(proverb_codegen::VerifiedProgram),
 }
 
 // The source wrapper has passed the same checks as the test. Publish only
@@ -743,7 +743,11 @@ fn check<'p>(
             })
             .map_err(|e| backend_error(e.to_string()))?;
         publish_reports(&mut ir, &loaded.tests)?;
-        proverb_codegen::Interface::new(&ir, options.threads).map_err(backend_error)?;
+        let ir = timings
+            .measure("test-verify-interface", || {
+                proverb_codegen::VerifiedProgram::new(ir, options.threads)
+            })
+            .map_err(backend_error)?;
         return Ok(CheckedTarget::Chapter13(ir));
     }
     let crate::pipeline::Core::Legacy(program) = &loaded.core else {
@@ -980,17 +984,18 @@ fn build(
         return Ok(Runner::Aot(cached));
     }
     let legacy;
-    let ir = match checked {
-        CheckedTarget::Chapter13(ir) => ir,
+    let interface = match checked {
+        CheckedTarget::Chapter13(ir) => ir.interface(),
         CheckedTarget::Legacy(checked) => {
             legacy = timings
                 .measure("test-erase", || {
                     proverb_erase::erase(checked, options.threads)
                 })
                 .map_err(|e| backend_error(e.to_string()))?;
-            &legacy
+            proverb_codegen::Interface::new(&legacy, options.threads).map_err(backend_error)?
         }
     };
+    let ir = interface.program();
     let mut bindings = proverb_codegen::Options::model_memory();
     bindings.threads = options.threads;
     let wanted: std::collections::BTreeSet<_> = tests
@@ -1018,7 +1023,7 @@ fn build(
         .collect();
     let prepared = timings
         .measure("test-native-prepare", || {
-            proverb_codegen::Prepared::for_roots(ir, &bindings, &roots)
+            proverb_codegen::Prepared::for_roots(interface, &bindings, &roots)
         })
         .map_err(backend_error)?;
     #[cfg(feature = "jitter")]
