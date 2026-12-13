@@ -1739,9 +1739,10 @@ impl<'a> Emit<'a> {
             .find(|c| c.kind() == K::ProofType);
         let mut init = init;
         let proof = match written {
-            Some(pt) if init.as_ref().is_none_or(|e| {
-                matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_))
-            }) =>
+            Some(pt)
+                if init
+                    .as_ref()
+                    .is_none_or(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_))) =>
             {
                 let ty = self.proof_ty(pt)?;
                 if let Some(e) = init.as_mut().filter(|e| e.kind == t::ExprKind::Hole) {
