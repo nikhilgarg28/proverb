@@ -744,7 +744,7 @@ shape. With macros it is expressible as an ordinary derive macro whose
 template is one line:
 
 ```proverb
-macro fn clone_by_shape<S>(s: Struct<S>) -> TraitImpl<S, Clone> {
+macro fn clone_by_shape<S>(s: Struct<S>) -> Impl<S: Clone> {
     `impl Clone for S { fn clone(&self) -> S { S::from_shape(self.shape().clone()) } }`
 }
 derive Clone using clone_by_shape;
@@ -1256,3 +1256,17 @@ attribute values, `source`); `Var::new` and `Error::at` take a `Name`; a
 The reach rule and the `types.static.form` revision are withdrawn.
 Confirmed by the owner 2026-12-12 15:26Z ("yep sg"): the three readings
 above (literals as `Name`, `Name::of`, `Error::at` taking a `Name`).
+
+### 2026-12-13, the owner on what a derive macro gives
+
+Decided (in words, 04:56Z): a derive macro's result is `Impl<S: X>`, and
+an inherent implementation is `Impl<S>`; `TraitImpl<S, X>` is gone. The
+owner asked whether `Impl<S: X>` is a `Some` type: it is not. Nothing is
+hidden, and the bound holds only once the generated implementations are
+merged, so it is checked as `require`'s requirements are. Alternatives
+put to the owner: a trait-kinded generic `TraitImpl<S, trait X>`, the
+trait read from the templates' headers alone (`TraitImpl<S>`), the
+derive macro declared in its trait, and `Impl<S> gives(S: X)` (rejected:
+`gives` of a bound is not well defined). An `impl Tr` shorthand for
+`Some<|T: Tr| -> T>` is the owner's open idea, not decided. Written as
+`macro.value.impl`; the litmus cases now write `Impl<S: X>`.

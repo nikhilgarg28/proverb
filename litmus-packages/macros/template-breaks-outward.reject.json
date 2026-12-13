@@ -6,7 +6,7 @@
  "rfc": "0016",
  "entry": "app",
  "files": {
-  "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn stop_if(c: Expr<bool>) -> Expr<()> {\n    `if $c { break; }`\n}\n"
+  "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn stop_if(c: Expr<bool>) -> Expr<()> {\n    `if $c { break; }`\n}\n"
  },
  "error": {
   "path": "app/main.prvb",

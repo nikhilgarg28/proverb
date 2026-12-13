@@ -23,7 +23,7 @@ generated. Its result type is one that a use form takes
 
 The types of `std::macros` that stand for code and declarations (`Expr`,
 `Pat`, `Type`, `Struct`, `Enum`, `Decl`, `Fn`, `Field`, `FieldOf`,
-`Variant`, `Param`, `Generic`, `Name`, `Impl`, `TraitImpl`, `Var`, `Trait`, `Error`,
+`Variant`, `Param`, `Generic`, `Name`, `Impl`, `Var`, `Trait`, `Error`,
 `ConstArray` and the sequence types of `macro.template.fragment`) are
 *code types*. A code type has no value when the program runs, and code
 that runs when the program runs does not instantiate a type parameter
@@ -172,7 +172,7 @@ macro fn twice(e: Expr<u32>) -> Expr<u32> { let n = count!(1u32); `$e * $(n)` } 
 r[macro.value.decl]
 A declaration value describes an item of the program: `Struct<S>`,
 `Enum<S>`, and `Decl<S>`, which is either; `Fn`, a function; and
-`TraitImpl<S, X>` and `Impl<S>`, implementations a template declares. Its
+`Impl<S>` and `Impl<S: X>`, implementations a template declares. Its
 fields give the item's name, its parts in declaration order (`Field<S>`,
 `Variant<S>`, `Param`), its attributes and its visibility. A tuple
 struct's fields are named `"0"`, `"1"` and so on. A declaration value is
@@ -184,6 +184,24 @@ template `S` is the subject's type with those parameters as its
 arguments. `v.bind()` on a variant
 gives a pattern for it, `pat`, and one expression for each field it binds,
 `fields`, each of that field's type.
+
+r[macro.value.impl]
+`Impl<S>` is an inherent implementation for the subject type `S` that a
+template declares: `impl S { .. }`. `Impl<S: X>` is an implementation of
+the trait `X` for `S`: `impl X for S { .. }`, its members checked against
+`X`'s where the template is written. `S` is the macro's type parameter
+that its subject's type gives, and `X` is one trait, with its arguments.
+Every template of a macro whose result is `Impl<S: X>` declares that
+implementation and no other. `S: X` is not a `Some` type: nothing in it
+is hidden, and the bound does not hold where the macro runs. It holds of
+the subject's type once what the package's declaring uses generate is
+merged, and is checked as requirements are, against the implementations
+written and generated (`macro.require`).
+
+```
+macro fn same<S>(s: Struct<S>) -> Impl<S: Same> { `impl Same for S { .. }` }   // accept
+macro fn other<S>(s: Struct<S>) -> Impl<S: Same> { `impl S { fn f() {} }` }    // reject: macro.value.impl (not an implementation of `Same`)
+```
 
 r[macro.value.name]
 `Name` is text a macro computes: the name of a declaration, field,
@@ -256,7 +274,7 @@ it. A variable placed where it is not declared is rejected.
 
 r[macro.value.generated]
 A template that declares an item gives a declaration value for it: a
-`Struct`, an `Enum`, a `Fn`, an `Impl` or a `TraitImpl`. A template that
+`Struct`, an `Enum`, a `Fn` or an `Impl`. A template that
 declares one field, variant or method gives a `Field`, a `Variant` or a
 `Fn`, which is also the fragment that declares it. Its parts can be read.
 What a macro generates is referred to through these values and in no
@@ -460,7 +478,7 @@ model is rejected at the derive entry as an unmet requirement
 (`macro.require`).
 
 ```
-macro fn same<S: DerivedModel>(s: Struct<S>) -> TraitImpl<S, Same> {
+macro fn same<S: DerivedModel>(s: Struct<S>) -> Impl<S: Same> {
     ..  // templates may now write `unfold!($me == $other)`
 }
 
@@ -623,7 +641,7 @@ r[macro.derive]
 `derive X using m;` makes the macro `m` the derive macro of the trait `X`.
 It is written in the package that declares `X`, and a trait has at most
 one. The first parameter of `m` is `Struct<S>`, `Enum<S>` or `Decl<S>` and
-its result is `TraitImpl<S, X>` or `Result<TraitImpl<S, X>, Error>`.
+its result is `Impl<S: X>` or `Result<Impl<S: X>, Error>`.
 `#[derive(X)]` on an item uses `m` on it, and is rejected for a trait with
 no derive macro. `#[derive(X(args))]` gives `args` to `m` as its options.
 The classes and `Model`, which the compiler derives, are

@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn start(high: bool) -> Expr<u64> { `$if high { 100u64 } else { 0u64 }` }\n\nfn f() -> u64 { start!(true) }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn start(high: bool) -> Expr<u64> { `$if high { 100u64 } else { 0u64 }` }\n\nfn f() -> u64 { start!(true) }\n"
   },
   "unparsed": {
     "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."

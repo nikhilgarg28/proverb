@@ -215,7 +215,7 @@ looks inside it comes from a trait the macro required:
 ```
 fn copy_of<S>(g: Some<|T: Clone| -> FieldOf<S, T>>) -> Inits { `$g: self.$g.clone(),` }
 
-macro fn clone<S>(s: Struct<S>) -> TraitImpl<S, Clone> {
+macro fn clone<S>(s: Struct<S>) -> Impl<S: Clone> {
     `impl Clone for S { fn clone(&self) -> Self { S { $for f in s.fields { $(copy_of(f.require())) } } } }`
     // `self.$f.len()` in a template would be rejected here, at the macro
 }
@@ -369,7 +369,7 @@ logic fn same_nil() -> @(true <==> true) { .. }
 logic fn same_step(r: bool, rest: bool, p: Prop, q: Prop, hp: @(r <==> p), hq: @(rest <==> q))
     -> @((r && rest) <==> (p && q)) { .. }
 
-macro fn same<S: DerivedModel>(s: Struct<S>) -> TraitImpl<S, Same> {
+macro fn same<S: DerivedModel>(s: Struct<S>) -> Impl<S: Same> {
     ..
     for f in s.fields.rev() {
         let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();
@@ -601,6 +601,7 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.fn.no-macro` | `litmus-packages/macros/macro-in-function.reject.json`, `litmus-packages/macros/macro-in-template.reject.json`, `litmus-packages/macros/plain-fn-in-template.accept.json` |
 | `macro.fn.tier` | `litmus-packages/macros/declaring-template-uses-macro.reject.json`, `litmus-packages/macros/expression-macro-names-generated.accept.json`, `litmus-packages/macros/expression-template-impl.reject.json`, `litmus-packages/macros/macro-code-uses-running-macro.reject.json`, `litmus-packages/macros/macro-fn-other-result.reject.json`, `litmus-packages/macros/needs-each-other.reject.json`, `litmus-packages/macros/needs-generated-name.reject.json`, `litmus-packages/macros/needs-own-output.reject.json`, `litmus-packages/macros/order-of-items.accept.json`, `litmus-packages/macros/same-package.accept.json` |
 | `macro.value.decl` | `litmus-packages/macros/bind-variant.accept.json`, `litmus-packages/macros/param-mode.accept.json`, `litmus-packages/macros/read-declaration.accept.json`, `litmus-packages/macros/write-declaration.reject.json` |
+| `macro.value.impl` | `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/derive-macro-wrong-result.reject.json` |
 | `macro.value.code` | `litmus-packages/macros/expr-source.accept.json`, `litmus-packages/macros/expr-structure.reject.json`, `litmus-packages/macros/expr-type-read.reject.json`, `litmus-packages/macros/proposition-argument.accept.json`, `litmus-packages/macros/source-compared.accept.json` |
 | `macro.value.name` | `litmus-packages/macros/concat-at-run-time.reject.json`, `litmus-packages/macros/concat-fn-as-value.reject.json`, `litmus-packages/macros/name-as-expression.accept.json` |
 | `macro.value.any` | `litmus-packages/macros/assume-index.reject.json`, `litmus-packages/macros/convert-back.reject.json`, `litmus-packages/macros/forget-index.accept.json` |

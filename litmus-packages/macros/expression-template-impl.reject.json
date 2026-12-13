@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrait Mark {}\n\nmacro fn mark(e: Expr<u32>) -> Expr<u32> { `{ impl Mark for u32 {} $e }` }\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\ntrait Mark {}\n\nmacro fn mark(e: Expr<u32>) -> Expr<u32> { `{ impl Mark for u32 {} $e }` }\n"
   },
   "error": {
     "path": "app/main.prvb",

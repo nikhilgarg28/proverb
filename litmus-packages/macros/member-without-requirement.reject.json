@@ -6,7 +6,7 @@
   "rfc": "0016",
   "entry": "app",
   "files": {
-    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, TraitImpl, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn total_len<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let mut adds: Stmts = ``;\n    for f in s.fields { adds += `total = total + $me.$f.len();`; }\n    `impl S { fn total_len(&$me) -> usize { let mut total = 0usize; $adds total } }`\n}\n"
+    "app/main.prvb": "use std::macros::{Decl, Struct, Enum, Fn, Field, Impl, Expr, Pat, Type, Var, Error, ConstArray, Stmts, Items, Fields, Inits, Params, Arms, Elems, Generics, Mode, concat};\nmacro fn total_len<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let mut adds: Stmts = ``;\n    for f in s.fields { adds += `total = total + $me.$f.len();`; }\n    `impl S { fn total_len(&$me) -> usize { let mut total = 0usize; $adds total } }`\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
