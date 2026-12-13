@@ -271,8 +271,8 @@ def keepDynBody : S :=
 /-- `trait Mix<R> { fn mix(x: &Self, r: R) -> u32; }`, implemented for `u32`
 at `u8` (`10`) and at `u16` (`20`): one type with two member tables, one
 per argument of the trait. -/
-def u8 : Ty := .int 8 false
-def u16 : Ty := .int 16 false
+def u8 : Ty := .int 8 false false
+def u16 : Ty := .int 16 false false
 def mixTrait : TraitDecl :=
   { name := "Mix", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), params := ["R"]
     members := [("mix", { params := [("x", .shr, .param "Self"), ("r", .val, .param "R")], ret := .owned u32 })] }
@@ -306,13 +306,16 @@ def withGenerics (P : Program) : Program :=
   { P with
     structs := P.structs ++ [gpairDecl, guardDecl, outerDecl, holderDecl, vholdDecl]
     enums := P.enums ++ [goptDecl]
-    traits := P.traits ++ [valTrait, bigTrait, passTrait]
-    impls := P.impls ++ [valImpl (.int 8 false false) "u8_val", valImpl u64 "u64_val", pairValImpl, passImpl] ++ bigImpls
+    traits := P.traits ++ [valTrait, bigTrait, passTrait, mixTrait]
+    impls := P.impls ++ [valImpl (.int 8 false false) "u8_val", valImpl u64 "u64_val", pairValImpl, passImpl,
+      mixImpl u8 "u32_mix8", mixImpl u16 "u32_mix16"] ++ bigImpls
     fns := P.fns ++ [("drop", dropSig), ("add", addSig), ("u8_val", u8Sig), ("u64_val", u64Sig),
+      ("u32_mix8", mixFn u8), ("u32_mix16", mixFn u16),
       ("u8_big", (valFn (.int 8 false false) 100).1), ("guard_drop", guardDropSig)]
       ++ generics.map (fun (n, s, _) => (n, s))
     bodies := P.bodies ++ [("u8_val", u8Body), ("u64_val", u64Body), ("u8_big", (valFn (.int 8 false false) 100).2),
-      ("guard_drop", .ret (.const .unit) [])]
+      ("guard_drop", .ret (.const .unit) []), ("u32_mix8", .ret (int 10 32 false) []),
+      ("u32_mix16", .ret (int 20 32 false) [])]
       ++ generics.map (fun (n, _, b) => (n, b)) }
 
 /-- A program whose `main` returns `R` and runs `body`. -/

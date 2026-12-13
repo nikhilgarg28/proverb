@@ -359,6 +359,16 @@ struct Emit<'a> {
     /// The call of `f(..) # (..)` being emitted, with what is written for
     /// each entry of its `needs`.
     givens: Option<(u32, Vec<Option<Node<'a>>>)>,
+    /// The `# (..)` names of a `let` around a loop, by the loop's node
+    /// (`ops.loop.gives`).
+    loop_binds: Option<(u32, Node<'a>)>,
+    /// the `gives` of each loop around, innermost first, for its `break`s'
+    /// entries by name (`ops.loop.gives`)
+    loop_gives_nodes: Vec<Option<Node<'a>>>,
+    /// the tail `v # (p)` of the `else` block being emitted, with the
+    /// loop's `gives`, and the entries it passes once emitted
+    exit_tail: Option<(u32, Option<Node<'a>>)>,
+    exit_entries: Vec<t::Entry>,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
 }
@@ -459,6 +469,10 @@ impl<'a> Emit<'a> {
             moves: false,
             logic: false,
             givens: None,
+            loop_binds: None,
+            loop_gives_nodes: Vec::new(),
+            exit_tail: None,
+            exit_entries: Vec::new(),
             equalities: &[],
         }
     }

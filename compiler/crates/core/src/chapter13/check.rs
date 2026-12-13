@@ -4043,6 +4043,7 @@ pub fn prim_value(
                 Ty::Int {
                     width: w,
                     signed: true,
+                    ..
                 },
             ),
             (b, tb),

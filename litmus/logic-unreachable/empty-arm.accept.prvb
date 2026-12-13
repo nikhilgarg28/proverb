@@ -1,5 +1,6 @@
 //~ question: Is `unreachable(_)` accepted in a logic fn arm the facts rule out?
 //~ spec: logic.unreachable.logic
+//~ rfc: 0055
 
 #[derive(Logical)]
 pub enum Stack {

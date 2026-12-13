@@ -843,15 +843,15 @@ def primCases : List TraitCase :=
       expect }
   let add (a b : KTm) := apps (c "Nat.add") [a, b]
   let past (a b : KTm) := apps (c "Nat.ble") [.nat 256, add a b]
-  let i8 : Ty := .int 8 true
+  let i8 : Ty := .int 8 true false
   -- `fn main() -> i8 { r := op(a, b); s := is(copy r; Eq.refl v); return copy s }`:
   -- a signed wrapping operation on constants computes its two's-complement
   -- result (`core.check.prim`); `n` is the right operand's type.
   let signed (name : String) (op : ArithOp) (a b : Int) (n : Ty) (value : Int) (expect : String) :
       TraitCase :=
     let bConst : Const := match n with
-      | .int w s => .int b w s
-      | _ => .int b 8 true
+      | .int w s z => .int b w s z
+      | _ => .int b 8 true false
     let isSig : Sig :=
       { params := [("a0", .val, i8)], ret := .owned i8,
         needs := [{ name := "pf", ty := .ty (eq (c "Int") (intModel 8 true "a0") (intLit value)) }] }
@@ -859,7 +859,7 @@ def primCases : List TraitCase :=
       bodies := [("pair_get", pairGetBody)],
       sig := { params := [], ret := .owned i8 },
       body := .var "r" i8 (.assign (loc "r")
-        (.call { callee := .fn "op" } [.val (.const (.int a 8 true)), .val (.const bConst)] [] [] [])
+        (.call { callee := .fn "op" } [.val (.const (.int a 8 true false)), .val (.const bConst)] [] [] [])
         (.var "s" i8 (.assign (loc "s")
           (.call { callee := .fn "is" } [.val (.copy (loc "r"))]
             [.term (apps (c "Eq.refl" [1]) [c "Int", intLit value])] [] [])
@@ -878,7 +878,7 @@ def primCases : List TraitCase :=
       bodies := [("pair_get", pairGetBody)],
       sig := { params := [], ret := .owned i8 },
       body := .var "r" (.tuple [i8, .bool]) (.assign (loc "r")
-        (.call { callee := .fn "op" } [.val (.const (.int a 8 true)), .val (.const (.int b 8 true))] [] [] [])
+        (.call { callee := .fn "op" } [.val (.const (.int a 8 true false)), .val (.const (.int b 8 true false))] [] [] [])
         (.var "s" i8 (.assign (loc "s")
           (.call { callee := .fn "is" } [.val (.copy (.field (loc "r") "0")), .val (.copy (.field (loc "r") "1"))]
             [.term (apps (c "Eq.refl" [1]) [c "Int", intLit value]),
