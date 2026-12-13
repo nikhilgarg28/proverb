@@ -34,6 +34,8 @@ conversion. The caller cannot supply a representation witness.
   generic specialization, a zero-length array and an eight-element array.
 - [x] Compare a 128-byte array with its direct control, including
   the target and position of the native bulk copy.
+- [x] Check an array finish after a loop against a direct control on
+  LLVM and Cranelift. Retain separate storage on later mutation.
 - [ ] Verify shared generic bodies and callers that
   cannot share a stack slot.
 
@@ -60,6 +62,8 @@ conversion. The caller cannot supply a representation witness.
 - [x] Check repeated calls at literal capacities 0, 1, 2, 4, 8 and
   16. Reject early completion and a write past capacity. Preserve the
   effects of the operand of a zero-length repeat on all backends.
+- [x] Prove a loop carries the initialized prefix and empty suffix.
+  Reject missing and repeated writes and invalid subscript bounds.
 - [ ] Check a single in-place Filling implementation with a quantified
   full prefix and empty suffix across lengths, including zero.
 
@@ -133,3 +137,19 @@ round trip have the same bulk copy. The [paired runtime runs](../perf/runtime/SL
 show fewer helper calls and an 18.6% drop in the median time of the
 quantified Cranelift builder. The remaining constructor, push and
 completion calls still cost time.
+
+
+### 2026-12-13, loop invariants and storage reuse
+
+The [loop example](../perf/partial/prefix-loop.prvb) carries three proof
+bindings. Its index starts at zero and stays within capacity. The slots
+below it are full and the slots from it to capacity are empty. The loop
+proves all three facts again after a write and an increment. Completing
+the array and reading two positions returns 31 on all three backends.
+
+A quantified proof field can describe an array of empty slots. An
+unbounded subscript or an incorrect slot tag fails. An ordinary builder
+still needs a way to restore both dependent proof fields together after
+updating its storage and cursor. The loop checks don't require that
+mechanism. They also don't replace the per-element expansion of finish
+or the outstanding const-length work.

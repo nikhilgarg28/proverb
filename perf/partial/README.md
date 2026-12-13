@@ -237,8 +237,19 @@ leaf case.
 | Empty array round trip | 25 + 23 | 8 |
 | Eight-element array round trip | 32 + 140 | 9 |
 | 32-element array round trip | 38 + 313 | 9 |
+| Finish after filling in a loop | 25 + 138 | 12 |
 | Open record and pass to consumer | 32 + 79 | 9 |
 | Finish record | 32 + 80 | 9 |
+
+The loop comparison finishes the array in one function and finishes just
+the two scalar slots the caller reads in its control. Both write the same
+input into four slots. LLVM folds both loops. Cranelift keeps the indexed
+store. Before `91a92383` the array conversion also copied two eight-byte
+words on loop exit. The new path shares the array slot only for a verified
+identity assigned once outside branches and loops, with no subsequent
+source write or escaping address. The driver tests overwrite each side
+of a copied array in turn. The result must be 102 (99 + 3). Sharing storage
+in those cases would give 198.
 
 The direct record control binds the same by-value argument to a local.
 Inlining its constructor into the call gave the same instructions on
@@ -439,3 +450,48 @@ included processing logical call arguments. These counts overlap and
 include work done by the kernel. Erasure and backend preparation took
 about 4 ms together in that check. The harness runs `check`, so these
 times exclude native compilation, linking and program execution.
+
+## Checking one loop body
+
+[The checked loop](prefix-loop.prvb) starts with empty slots. At a loop
+header, every index below the cursor is full, the cursor is at most the
+capacity and each remaining slot is empty. The compiler fills index
+proofs under the quantifiers using the current loop parameters. It
+checks the initial state, the update and the exit. It can therefore
+check a loop with one written push regardless of its trip count.
+
+The `fill` mode builds a loop around the [generic push](quantified.prvb)
+and omits completion. The `loop` mode also completes and reads the
+array. The `calls` mode writes out each call with a different constant.
+The loop always pushes 7. These are compiler workloads with the same
+number of pushes. Neither the return values nor runtime timings are
+compared between these programs.
+
+```sh
+taskset -c 2 python3 perf/partial/prefix.py /tmp/after/proverb \
+    --modes fill --lengths 0 4 16 1024 --output /tmp/fill.json
+taskset -c 2 python3 perf/partial/prefix.py /tmp/after/proverb \
+    --modes loop calls --lengths 4 16 32 --output /tmp/loops.json
+```
+
+## How much does an empty suffix cost?
+
+[The Copy builder](copy-prefix.prvb) has a weaker contract. All slots
+below `len` are full. A caller knows nothing about a slot at or above
+`len`. A push assigns `Slot::Full(x)` at the current cursor and then
+increments it. The checker can allow replacement because the payload is
+Copy. A call to `Slot::write` with that same contract fails because
+`write` requires evidence of emptiness. Replacing a value that has
+linear or destruction obligations must still account for the old value.
+
+[The comparison](suffix.py) rotates three versions of the same local
+loop. The first calls `write` with both proofs. The second uses
+assignment with both proofs. The third uses the identical assignment
+and proves only the full prefix and length bound. Compare the last
+two to isolate the cost of carrying the suffix. The smaller case
+includes completion and a checksum. The large case stops at loop exit.
+
+```sh
+taskset -c 2 python3 perf/partial/suffix.py /tmp/after/proverb \
+    --output /tmp/suffix.json
+```

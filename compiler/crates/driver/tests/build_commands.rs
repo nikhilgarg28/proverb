@@ -5860,6 +5860,39 @@ fn partial_values_copy_arrays_remain_independent_after_a_loop() {
 }
 
 #[test]
+fn partial_values_copy_builder_can_leave_the_suffix_unspecified() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/copy-prefix.prvb");
+    w.write("copy.prvb", source);
+    for backend in ["cranelift", "llvm"] {
+        success(w.run(&[
+            "build",
+            "copy.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "copy",
+        ]));
+        let status = Command::new(w.0.join("copy")).status().unwrap();
+        assert_eq!(status.code(), Some(31), "{backend}");
+    }
+    // Replacing a Copy slot needs no tag proof. Calling write would
+    // require Empty. Omitting the store cannot establish the new prefix.
+    for change in ["self.data[i].write(x);", "let _v = x;"] {
+        w.write(
+            "copy.prvb",
+            source.replace("self.data[i] = Slot::Full(x);", change),
+        );
+        let out = w.run(&["check", "copy.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains("P0312"), "{why}");
+    }
+}
+
+#[test]
 fn partial_values_quantified_push_preserves_the_prefix_and_suffix() {
     let w = Workspace::new();
     let program = include_str!("../../../../perf/partial/quantified.prvb");
