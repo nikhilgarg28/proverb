@@ -39,7 +39,7 @@ def run(binary, root):
     cache = root / "cache"
     program = root / "example.jit"
     program.write_text("shared = call leaf | add 1\nleaf = add 0\n")
-    subprocess.run([binary, "--program", program, "--cache", cache, "--warm-only", "--prefetch", "shared"],
+    subprocess.run([binary, "--program", program, "--cache", cache, "--cache-backend", "files", "--warm-only", "--prefetch", "shared"],
                    check=True, stdout=subprocess.DEVNULL)
     # The fixture's cache records contain a 32-byte checksum, then ELF or IR.
     objects = [f.read_bytes()[32:] for f in cache.iterdir() if f.is_file()]

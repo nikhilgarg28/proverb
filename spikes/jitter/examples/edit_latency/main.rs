@@ -1,10 +1,9 @@
 //! Linux-only experiment for trusted, standalone no_std Rust functions emitted by
 //! the accompanying generator. No general Rust ABI or Cargo support is implied.
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use async_trait::async_trait;
 use jitter::{
-    Bytes, Codegen, Compiler, Config, Function, Key, Priority, Program, Revision, Service,
-    Snapshot,
+    Bytes, Config, Function, Key, Priority, Program, Revision, Service, Snapshot,
     isolate::{ImageCache, Limits, Pool},
     store::Disk,
 };
@@ -12,46 +11,14 @@ use serde_json::json;
 use std::{
     collections::BTreeMap,
     fs,
-    io::{self, BufRead, Write},
-    process::{Command, Stdio},
+    io::{self, BufRead},
+    process::Command,
     sync::{Arc, atomic::Ordering::Relaxed},
     time::Instant,
 };
 
-// The full Rust frontend runs inside the rustc process in emit. This stage
-// passes a complete, independently compilable Rust source unit through.
-struct Source;
-#[async_trait]
-impl Compiler for Source {
-    fn identity(&self) -> &str {
-        "standalone-rust-source-v1"
-    }
-    async fn compile(&self, f: Function, _: Priority) -> Result<Bytes> {
-        Ok(f.source().into())
-    }
-}
-struct Rustc {
-    exe: String,
-    flags: Vec<String>,
-    id: String,
-}
-impl Codegen for Rustc {
-    fn identity(&self) -> &str {
-        &self.id
-    }
-    fn emit(&self, _: &Function, source: &[u8]) -> Result<Vec<u8>> {
-        let mut child = Command::new(&self.exe)
-            .args(&self.flags)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        child.stdin.take().unwrap().write_all(source)?;
-        let out = child.wait_with_output()?;
-        ensure!(out.status.success(), "rustc failed");
-        Ok(out.stdout)
-    }
-}
-
+mod backend;
+use backend::{Rustc, Source};
 // The compiler knows this fixture has one independently editable source.
 // General adapters can use their own immutable query database instead.
 struct Edit {

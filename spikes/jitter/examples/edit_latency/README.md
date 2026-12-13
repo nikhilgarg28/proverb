@@ -22,7 +22,7 @@ The main run downloads and verifies the published regex-automata 0.4.13 crate, t
 
 ## Compare with the previous release build
 
-Build the archived source from Jitter-Registration.zip in its own directory using the same cargo build command. Set OLD to its crate root. Each executable must be paired with its own worker. With WILD and a fresh scratch directory d set as above, run the following from the current crate root.
+Build the [registration baseline](../../EXPERIMENTS.md#previous-engines) in its own directory using the same cargo build command. Set OLD to its crate root. Each executable must be paired with its own worker. With WILD and a fresh scratch directory d set as above, run the following from the current crate root.
 
 ```sh
 for n in 10 1 30; do
@@ -50,4 +50,3 @@ This writes Jitter-Revisions.html and Jitter-Revisions.json. The previous host u
 Time zero is a monotonic sample immediately after closing the changed file. The experiment excludes editor handling, file detection, debounce, fsync and initial provisioning. The driver knows the changed file and selected test. The first guest statement calls an inlined CLOCK_MONOTONIC probe, before invoking helpers. Two more probes mark the first statement of the edited body and the end of test work. Each samples before writing its own 32-byte record. The next interval includes the preceding write. The test body end excludes process teardown. For the matched paths it precedes the driver's external value check. For Cargo it follows the test assertion. A marker is a close approximation to the first instruction and includes the function prologue and clock syscall.
 
 The raw data uses nanoseconds from save for entry, edited, done and exit. Exit is receipt of the host response including promotion drain for Jitter, or CLI return for the other modes. Snapshot and prepared are cumulative from Jitter host request handling through snapshot creation and image preparation, respectively. Compile and link are separate elapsed intervals for AOT. Summaries use independently computed medians and nearest-rank p90s. The runner uses two unmeasured warmups per mode and rotates execution order over complete cycles. There are 16 trials per mode for the full run and 12 per mode at each extra size. Each size is measured separately on a shared machine. OS page cache is warm. No claims about cold builds, full-suite throughput, a production compiler or a physical-disk-only cache follow from this measurement.
-
