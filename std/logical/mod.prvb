@@ -212,6 +212,16 @@ impl ShiftRight<Nat> for Int { type Output = Int; logic fn shift_right(a: Int, n
 // `-a - 1`
 impl Complement for Int { type Output = Int; logic fn complement(a: Int) -> Int { !a } }
 
+// An optional logical value, for logical code: a logical type cannot hold
+// an `Option`, which is a runtime type. It is not `Option`'s model, which
+// stays structural (`types.logical.model.structural`), so contracts on an
+// `Option` keep writing `Some` and `None`.
+#[derive(Logical)]
+pub enum Maybe<T> {
+    Nothing,
+    Just(T),
+}
+
 // The logical model of array and slice contents (RFC 0031): Core's
 // prelude list, the logical twin of arrays and slices. This declaration is
 // its readable source: the compiler checks it is exactly Core's, then uses

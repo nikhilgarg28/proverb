@@ -50,6 +50,9 @@ impl<T: ?Discard + Eq> Eq for Option<T> {
 
 // The order of the models: `None` first, then the payloads' order
 // (`gen.std.ordering`).
+// TODO(agent 2): `impl<T: ?Discard + PartialOrd> PartialOrder for
+// ModelOf<Option<T>>` once impls on structural models land (Nikhil
+// 12-13 03:58Z); until then this orders the wrong type.
 impl<T: ?Discard + PartialOrder> PartialOrder for Option<T> {
     logic fn lt(a: Option<T>, b: Option<T>) -> Prop {
         match a {
