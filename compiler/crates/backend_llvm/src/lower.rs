@@ -705,7 +705,18 @@ impl Lower<'_> {
                 };
                 let ptr = self.stack(expected);
                 let stride = self.layouts[t.0].size;
-                if stride != 0 {
+                // A repeated integer zero has an all-zero representation.
+                // Avoid feeding a chain of expanding copies to LLVM.
+                if matches!(
+                    o,
+                    Operand::U32(0)
+                        | Operand::Integer {
+                            value: IntegerValue::Signed(0) | IntegerValue::Unsigned(0),
+                            ..
+                        }
+                ) {
+                    self.zero(&ptr, self.layouts[expected.0].size);
+                } else if stride != 0 && count != 0 {
                     let elem = self.operand(o);
                     self.store(&ptr, &elem);
                     let mut filled = 1;

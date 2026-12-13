@@ -272,3 +272,61 @@ const MESSAGES: &[&str] = &[
     "proverb: negative shift count\n",
     "proverb: slot stack overflow\n",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_zero_repeats_become_zero_fills() {
+        let ir = |n| {
+            let p = Program {
+                types: vec![
+                    Type::U32,
+                    Type::Array(TypeId(0), 1024),
+                    Type::Bool,
+                    Type::Unit,
+                ],
+                functions: vec![Function {
+                    name: "repeat".into(),
+                    linkage: Linkage::C,
+                    params: vec![],
+                    result: TypeId(0),
+                    locals: vec![Local {
+                        name: "array".into(),
+                        ty: TypeId(1),
+                    }],
+                    body: Some(StmtId(2)),
+                    statements: vec![
+                        Stmt::Assign(
+                            Place::local(LocalId(0)),
+                            Value::ArrayRepeat(Operand::U32(n)),
+                        ),
+                        Stmt::Return(Operand::U32(0)),
+                        Stmt::Block(vec![StmtId(0), StmtId(1)]),
+                    ],
+                }],
+                ..Program::default()
+            };
+            emit(
+                &p,
+                &Options::default(),
+                &NativeOptions {
+                    optimize: false,
+                    retain_ir: true,
+                },
+            )
+            .unwrap()
+            .ir
+            .unwrap()
+        };
+        let zero = ir(0);
+        let other = ir(7);
+        assert!(zero.contains("call void @llvm.memset"));
+        assert!(!other.contains("call void @llvm.memset"));
+        assert!(
+            zero.matches("call void @llvm.memmove").count()
+                < other.matches("call void @llvm.memmove").count()
+        );
+    }
+}
