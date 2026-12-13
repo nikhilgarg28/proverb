@@ -9,51 +9,94 @@ use jitter::{
 };
 use jitter_store::{Memory, Store};
 use proverb_backend_cranelift::{self as native, NativeOptions};
-use proverb_codegen::{Prepared, Unit};
+use proverb_codegen::{Prepared, UnitPlan, VerifiedProgram};
 use proverb_erase::Linkage;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::runtime::Runtime;
 
 struct Item {
-    unit: Unit,
-    symbols: Vec<String>,
+    plan: UnitPlan,
+    input: OnceLock<Function>,
     report: bool,
 }
 
 struct Compiler {
     items: BTreeMap<String, Item>,
-    options: NativeOptions,
-    backend: String,
+    environment: jitter::Key,
+    backend: native::UnitBackend,
+    revision: jitter::Key,
+    packed: AtomicU64,
+    decoded: AtomicU64,
+}
+
+struct View(Arc<Compiler>);
+
+#[async_trait::async_trait]
+impl jitter::Revision for View {
+    fn id(&self) -> jitter::Key {
+        self.0.revision
+    }
+
+    async fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
+        Ok(names
+            .iter()
+            .map(|name| self.0.items.contains_key(*name))
+            .collect())
+    }
+
+    async fn resolve(&self, name: &str) -> Result<Option<Function>> {
+        let Some(item) = self.0.items.get(name) else {
+            return Ok(None);
+        };
+        let input = item.input.get_or_init(|| {
+            Function::new(name, item.plan.fingerprint().into(), self.0.environment)
+                .expect("generated symbols are fixed-width hexadecimal")
+        });
+        Ok(Some(input.clone()))
+    }
 }
 
 #[async_trait::async_trait]
 impl jitter::Compiler for Compiler {
     fn identity(&self) -> &str {
-        "proverb/checked-unit/v1"
+        "proverb/packed-unit/v1"
     }
     async fn compile(&self, f: Function, _: Priority) -> Result<Bytes> {
-        // This first adapter indexes erased units at launch. The engine
-        // requests one serialized body only after a native and IR miss.
         let item = &self.items[f.name()];
-        Ok(serde_json::to_vec(item.unit.program())?.into())
+        ensure!(
+            item.plan.fingerprint() == f.source(),
+            "wrong compiler revision"
+        );
+        let bytes = item.plan.pack().map_err(anyhow::Error::msg)?;
+        self.packed.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        Ok(bytes.into())
     }
 }
 
 impl jitter::Codegen for Compiler {
     fn identity(&self) -> &str {
-        &self.backend
+        self.backend.identity()
     }
     fn emit(&self, f: &Function, bytes: &[u8]) -> Result<Vec<u8>> {
         let item = &self.items[f.name()];
-        ensure!(
-            blake3::hash(bytes).as_bytes() == f.source(),
-            "stale erased unit"
-        );
-        native::emit_unit(&item.unit, &item.symbols, item.report, &self.options)
+        let unit = item.plan.unpack(bytes).map_err(anyhow::Error::msg)?;
+        self.decoded
+            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        let symbols: Vec<_> = unit
+            .program()
+            .functions
+            .iter()
+            .map(|f| symbol(&f.name))
+            .collect();
+        self.backend
+            .emit_unit(&unit, &symbols, item.report)
             .map(|output| output.object)
             .map_err(anyhow::Error::msg)
     }
@@ -63,6 +106,7 @@ pub struct Runner {
     entries: BTreeMap<String, String>,
     image: Arc<Image>,
     service: Service,
+    compiler: Arc<Compiler>,
     runtime: Arc<Runtime>,
 }
 
@@ -77,6 +121,7 @@ fn symbol(name: &str) -> String {
 
 impl Runner {
     pub fn prepare(
+        verified: &VerifiedProgram,
         input: &Prepared<'_>,
         bridges: &BTreeSet<&str>,
         options: &NativeOptions,
@@ -84,7 +129,6 @@ impl Runner {
         timeout: Duration,
     ) -> Result<Option<Self>> {
         let mut entries = BTreeMap::new();
-        let mut sources = BTreeMap::new();
         let mut items = BTreeMap::new();
         let p = input.program();
         if bridges.is_empty()
@@ -108,41 +152,41 @@ impl Runner {
                 l if l.is_internal() => false,
                 _ => return Ok(None),
             };
-            let Some(unit) = Unit::extract(input, id) else {
+            let Some(plan) = UnitPlan::new(verified, input, id) else {
                 return Ok(None);
             };
-            let symbols = unit
-                .program()
-                .functions
-                .iter()
-                .map(|f| symbol(&f.name))
-                .collect();
-            let mut digest = blake3::Hasher::new();
-            crate::cache::encode(&mut digest, unit.program());
-            let source: Bytes = (*digest.finalize().as_bytes()).into();
-            if sources.insert(name.clone(), source).is_some() {
+            if items
+                .insert(
+                    name,
+                    Item {
+                        plan,
+                        input: OnceLock::new(),
+                        report,
+                    },
+                )
+                .is_some()
+            {
                 return Ok(None);
             }
-            items.insert(
-                name,
-                Item {
-                    unit,
-                    symbols,
-                    report,
-                },
-            );
         }
         ensure!(
             entries.len() == bridges.len(),
             "missing selected test bridge"
         );
+        // Image IDs are process-local. Stable artifact identities use only
+        // the instance inputs, compiler and code generator, never this counter.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut revision = [0; 32];
+        revision[..8].copy_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_le_bytes());
         let compiler = Arc::new(Compiler {
             items,
-            options: options.clone(),
-            backend: native::object_context(options).map_err(anyhow::Error::msg)?,
+            revision,
+            packed: AtomicU64::default(),
+            decoded: AtomicU64::default(),
+            backend: native::UnitBackend::new(options).map_err(anyhow::Error::msg)?,
+            environment: crate::cache::compiler().context("reading compiler identity")?,
         });
-        let environment = crate::cache::compiler().context("reading compiler identity")?;
-        let program = jitter::Program::new(sources, environment)?;
+        let program = View(compiler.clone());
         let (runtime, store): (Arc<Runtime>, Arc<dyn Store>) = match crate::kv::database() {
             Some(db) => (db.runtime.clone(), db.store.clone()),
             None => (
@@ -156,8 +200,12 @@ impl Runner {
             ),
         };
         let (service, image) = runtime.block_on(async {
-            let service =
-                Service::start(jitter::Config::default(), store, compiler.clone(), compiler)?;
+            let service = Service::start(
+                jitter::Config::default(),
+                store,
+                compiler.clone(),
+                compiler.clone(),
+            )?;
             let pool = Pool::new(service.client(), "/proc/self/exe", jobs)?;
             let limits = Limits {
                 test: timeout,
@@ -174,6 +222,7 @@ impl Runner {
         Ok(Some(Self {
             runtime,
             service,
+            compiler,
             image,
             entries,
         }))
@@ -205,6 +254,17 @@ impl Runner {
                 count(&stats.emits),
             );
             timings.reuse("jitter-ir", count(&stats.ir_hits), count(&stats.compiles));
+            let demanded = self
+                .compiler
+                .items
+                .values()
+                .filter(|i| i.input.get().is_some())
+                .count();
+            timings.stages.push(serde_json::json!({
+                "stage":"jitter-unit","ms":0.0,"eligible":self.compiler.items.len(),
+                "resolved":demanded,"packed_bytes":count(&self.compiler.packed),
+                "decoded_bytes":count(&self.compiler.decoded)
+            }));
             flushed?;
             Ok(())
         })

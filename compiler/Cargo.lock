@@ -972,6 +972,8 @@ dependencies = [
 name = "proverb-codegen"
 version = "0.0.0"
 dependencies = [
+ "blake3",
+ "postcard",
  "proverb-core",
  "proverb-erase",
  "proverb-target",

@@ -286,6 +286,12 @@ abort, assertion or other unsupported instruction uses AOT. So does
 Look for `jitter-object` and `jitter-ir` in the timing report.
 `jitter-fallback` indicates selection of AOT before execution. A native
 hit skips the IR lookup. Checking and batch erasure still precede launch.
-The IR cache currently saves serialization on a native miss. The backend
-uses the already indexed local body after validating the cached bytes.
+The compiler supplies a pinned revision. Import checks use its declaration
+index. On first demand it fingerprints the local signature, types, imports
+and instructions, without packing them. Jitter owns publication of the
+[packed IR](../codegen/README.md#packed-ir) in the shared store. Codegen
+decodes one record on an IR hit or after a cold compile. A native hit
+skips both packing and decoding. The `jitter-unit` counters distinguish
+eligible functions from the subset requested, and show the bytes packed
+and decoded. These counters exclude the earlier whole-target checks.
 The driver makes no persistent acceptance decisions from this store.
