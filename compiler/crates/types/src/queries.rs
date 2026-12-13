@@ -60,6 +60,12 @@ fn scope_term(scope: u32, id: ItemId) -> core::Term {
     core::Term::Const(format!("source scope {scope} {}", id.0))
 }
 
+/// An associated type member's own logical parameter, by its declaring
+/// token, as a variable of the member's definition (`gen.assoc`).
+fn own_index_name(decl: u32) -> String {
+    format!("source own {decl}")
+}
+
 /// The atom a logical type is to the trait solver: a logical value is
 /// copied and dropped freely, as a primitive is.
 fn logical_atom(kind: Kind) -> &'static str {
@@ -367,6 +373,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                             Kind::ScopedIndex(scope, actual) if opaque == actual => {
                                 scope_term(scope, actual)
                             }
+                            Kind::LocalIndex(decl, actual) if opaque == actual => {
+                                core::Term::Var(own_index_name(decl))
+                            }
                             _ => return Err("unrepresented source logical index".into()),
                         });
                     } else {
@@ -392,7 +401,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         tr.file,
                         self.reader.node(tr.file, a.node),
                     );
-                if indexed || a.logical || self.store.read_len(l) == 0 {
+                if indexed || self.store.read_len(l) == 0 {
                     return Err("unrepresented associated identity".into());
                 }
                 let name = a.name.clone();
@@ -417,6 +426,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 let key = match self.store.read_kind(self.store.read_at(l, 0)) {
                     Kind::Param(index) => core::Term::Var(parameter(trait_scope, index)),
                     Kind::ScopedIndex(scope, id) => scope_term(scope, id),
+                    Kind::LocalIndex(decl, _) => core::Term::Var(own_index_name(decl)),
                     _ => return Err("unrepresented source logical index".into()),
                 };
                 self.require(Dependency::Alive);
@@ -494,6 +504,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         match self.store.read_kind(t) {
             Kind::Param(index) => Ok(core::Term::Var(parameter(trait_scope, index))),
             Kind::ScopedIndex(scope, actual) => Ok(scope_term(scope, actual)),
+            Kind::LocalIndex(decl, _) => Ok(core::Term::Var(own_index_name(decl))),
             _ => Err("unrepresented source logical index".into()),
         }
     }
@@ -596,7 +607,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .collect();
         let bounds = self.bounds(&supers, true)?;
         let mut associated = vec![];
-        for a in t.associated.iter().filter(|a| !a.logical) {
+        for a in &t.associated {
             let n = self.reader.node(t.file, a.node);
             // logical parameters index it outside its identity
             let indexed =
@@ -613,13 +624,23 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 .flat_map(|b| b.children())
                 .filter(|b| b.kind() == K::Bound)
             {
-                self.written_bound(t.file, b.index())?;
+                // `Logical` makes the member a logical type, copied and
+                // dropped freely, as its classes below say
+                let logical = b
+                    .child(K::PathType)
+                    .and_then(last_segment)
+                    .and_then(|n| std_name(self.reader.def(t.file, n.index())))
+                    .is_some_and(|(name, _, _)| name == "Logical");
+                if !logical {
+                    self.written_bound(t.file, b.index())?;
+                }
             }
             associated.push(core::AssociatedDecl {
                 name: a.name.clone(),
-                indices: vec![],
-                copy: a.copy,
-                discard: a.discard,
+                indices: a.indices.iter().map(|i| own_index_name(i.decl)).collect(),
+                // a logical value is copied and dropped freely
+                copy: a.copy || a.logical,
+                discard: a.discard || a.logical,
                 bounds: self.bounds(&a.bounds, true)?,
             });
         }
@@ -692,12 +713,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             let bounds = self.bounds(&imp.bounds, false)?;
             let mut associated = vec![];
             for a in &imp.associated {
-                if t.associated
-                    .iter()
-                    .any(|member| member.logical && member.name == a.name)
-                {
-                    continue;
-                }
                 let node = self.reader.node(imp.file, a.node);
                 let indexed = a.indexed
                     && !crate::items::logical_parameters_only(self.reader, imp.file, node);
@@ -707,10 +722,16 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 {
                     return Err("unrepresented associated definition".into());
                 }
+                // its own logical parameters stand for the index terms of a
+                // projection (`type In<k: Lifetime> = Ref<k, u32>`)
+                let value = a
+                    .indexed_value
+                    .or(a.value)
+                    .ok_or("missing associated definition")?;
                 associated.push(core::AssociatedDefinition {
                     name: a.name.clone(),
-                    indices: vec![],
-                    value: self.encode(a.value.ok_or("missing associated definition")?, false)?,
+                    indices: a.indices.iter().map(|i| own_index_name(i.decl)).collect(),
+                    value: self.encode(value, false)?,
                 });
             }
             self.impl_sources.push(*selected);
@@ -727,6 +748,81 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             });
         }
         Ok(())
+    }
+    /// The compiler's implementation of `Scope` for a tuple of `n` scopes
+    /// (`gen.scope.tuple`): its key, what is inside and its deed are the
+    /// components', component `j` at the key's part `j`.
+    fn tuple_scope(&mut self, scope: ItemId, n: usize) {
+        let tuple = format!("source tuple {n}");
+        let ps: Vec<String> = (0..n as u32).map(|i| parameter(false, i)).collect();
+        let member = |p: &String, name: &str, own: Vec<core::Term>| {
+            core::Ty::Assoc(
+                trait_name(scope),
+                Box::new(core::Ty::Param(p.clone())),
+                vec![],
+                vec![],
+                name.into(),
+                own,
+            )
+        };
+        let part = |j: usize| {
+            core::Term::App(
+                Box::new(core::Term::Const(format!("source part {j}"))),
+                Box::new(core::Term::Var("k".into())),
+            )
+        };
+        let componentwise = |name: &str, indexed: bool| core::AssociatedDefinition {
+            name: name.into(),
+            indices: if indexed { vec!["k".into()] } else { vec![] },
+            value: core::Ty::Apply(
+                tuple.clone(),
+                ps.iter()
+                    .enumerate()
+                    .map(|(j, p)| member(p, name, if indexed { vec![part(j)] } else { vec![] }))
+                    .collect(),
+                vec![],
+            ),
+        };
+        let associated = vec![
+            componentwise("Key", false),
+            componentwise("Inside", true),
+            componentwise("Deed", true),
+        ];
+        self.program.generics.impls.push(core::ImplDecl {
+            logical_witness: None,
+            name: format!("source tuple scope {n}"),
+            parameters: ps
+                .iter()
+                .map(|p| core::TypeParameter {
+                    name: p.clone(),
+                    copy: false,
+                    discard: false,
+                })
+                .collect(),
+            indices: vec![],
+            application: core::TraitApplication {
+                name: trait_name(scope),
+                receiver: core::Ty::Apply(
+                    tuple.clone(),
+                    ps.iter().map(|p| core::Ty::Param(p.clone())).collect(),
+                    vec![],
+                ),
+                types: vec![],
+                indices: vec![],
+            },
+            bounds: ps
+                .iter()
+                .map(|p| core::TraitApplication {
+                    name: trait_name(scope),
+                    receiver: core::Ty::Param(p.clone()),
+                    types: vec![],
+                    indices: vec![],
+                })
+                .collect(),
+            equalities: vec![],
+            associated,
+            members: vec![],
+        });
     }
     fn data_decl(&mut self, id: ItemId) -> Result<()> {
         let a = self
@@ -761,10 +857,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let holds_nothing = |f: &crate::items::FieldSig| {
             f.logical && !f.proof && self.sigs.logical_value(self.store.read_kind(f.ty))
         };
-        if a.kind == AdtKind::Union
-            || a.logical
-            || a.fields.iter().any(|f| f.logical && !holds_nothing(f))
-        {
+        if a.kind == AdtKind::Union || a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
             return Err("unrepresented data class dependencies".into());
         }
         if self.sigs.impls_of.get(&id).into_iter().flatten().any(|i| {
@@ -790,11 +883,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .flat_map(|b| b.children())
             .filter(|b| b.kind() == K::Bound)
         {
-            self.written_bound(class_file, b.index())?;
             let class = b
                 .child(K::PathType)
                 .and_then(last_segment)
                 .and_then(|n| std_name(self.reader.def(class_file, n.index())));
+            // a logical type is copied and dropped freely
+            if matches!(class, Some(("Logical", _, _))) {
+                continue;
+            }
+            self.written_bound(class_file, b.index())?;
             if !matches!(class, Some(("Copy" | "Discard", _, _))) {
                 return Err("unrepresented data class requirement".into());
             }
@@ -836,6 +933,30 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn declaration(&mut self, d: Dependency) -> Result<()> {
+        // a tuple of scopes is a scope, by the compiler's own
+        // implementation (`gen.scope.tuple`), wherever both are present
+        let scope = self.reader.unrecorded().world.lang_item("scope");
+        let tuples: Vec<usize> = match &d {
+            Dependency::Trait(id) if Some(*id) == scope => self
+                .seen
+                .iter()
+                .filter_map(|s| match s {
+                    Dependency::Tuple(n) => Some(*n),
+                    _ => None,
+                })
+                .collect(),
+            Dependency::Tuple(n)
+                if scope.is_some_and(|id| self.seen.contains(&Dependency::Trait(id))) =>
+            {
+                vec![*n]
+            }
+            _ => vec![],
+        };
+        if let Some(id) = scope {
+            for n in tuples.into_iter().filter(|n| *n >= 2) {
+                self.tuple_scope(id, n);
+            }
+        }
         match d {
             Dependency::Trait(id) => self.trait_decl(id)?,
             Dependency::Data(id) => self.data_decl(id)?,
@@ -1110,9 +1231,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &core::Ty, trait_scope: bool) 
             }
             Kind::Adt(id, store.mk_list(&ts))
         }
-        core::Ty::Assoc(n, receiver, args, indices, member, own)
-            if indices.is_empty() && own.is_empty() =>
-        {
+        // its own index terms are outside its identity (`gen.assoc`)
+        core::Ty::Assoc(n, receiver, args, indices, member, _) if indices.is_empty() => {
             let id = ItemId(
                 n.strip_prefix("source trait ")
                     .ok_or("unknown source trait")?
@@ -1293,6 +1413,80 @@ pub(crate) fn iteration_item(
             (item, true)
         };
     Ok(Some((decode(store, sigs, &item, trait_scope)?, consumed)))
+}
+
+/// What a scope enters (`ops.using`): the receiver's `Key` and its
+/// `Inside` at the key of the block `using`, the statement with this node.
+pub(crate) struct ScopeEntry {
+    /// the key's type, `<S as Scope>::Key`
+    pub key: Ty,
+    /// what the pattern is bound to, `<S as Scope>::Inside<k>`
+    pub inside: Ty,
+}
+
+/// The entry of `receiver` as a scope (`ops.using`, `gen.scope.tuple`),
+/// or `None` when it is not one. The key of the block `using` is the
+/// opaque logical index `scope_term(using, K)` when the key's type is the
+/// opaque logical type `K`; otherwise the projection's index terms, which
+/// are outside its identity, stay open.
+pub(crate) fn scope_entry(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    scope: &FnSig,
+    receiver: Ty,
+    using: u32,
+) -> Result<Option<ScopeEntry>> {
+    let world = &reader.resolved().world;
+    let id = world
+        .lang_item("scope")
+        .ok_or("missing standard scope protocol")?;
+    if !sigs.traits.contains_key(&id) {
+        return Err("missing standard scope protocol".into());
+    }
+    if crate::record::derived(1, &sigs.invalid_associated_traits, &id) {
+        return Err("invalid scope protocol".into());
+    }
+    let trait_scope = scope.trait_owner.is_some();
+    let mut builder = Builder::new(reader, sigs, &*store);
+    let receiver = builder.encode(receiver, trait_scope)?;
+    let context = builder.function_scope(scope, &scope.bounds)?;
+    builder.require(Dependency::Trait(id));
+    builder.finish()?;
+    let mut env = Environment::new(&builder.program);
+    let goal = core::TraitApplication {
+        name: trait_name(id),
+        receiver,
+        types: vec![],
+        indices: vec![],
+    };
+    if env.evidence(&context, &goal).is_err() {
+        return Ok(None);
+    }
+    let member = |name: &str, own: Vec<core::Term>| {
+        core::Ty::Assoc(
+            goal.name.clone(),
+            Box::new(goal.receiver.clone()),
+            vec![],
+            vec![],
+            name.into(),
+            own,
+        )
+    };
+    let key = env.normalize(&context, &member("Key", vec![]))?;
+    let term = match &key {
+        core::Ty::Apply(name, types, indices) if types.is_empty() && indices.is_empty() => name
+            .strip_prefix("source data ")
+            .and_then(|id| id.parse().ok())
+            .map(|id| scope_term(using, ItemId(id))),
+        _ => None,
+    };
+    let own = vec![term.unwrap_or_else(|| core::Term::Const(format!("source scope {using}")))];
+    let inside = env.normalize(&context, &member("Inside", own))?;
+    Ok(Some(ScopeEntry {
+        key: decode(store, sigs, &key, trait_scope)?,
+        inside: decode(store, sigs, &inside, trait_scope)?,
+    }))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

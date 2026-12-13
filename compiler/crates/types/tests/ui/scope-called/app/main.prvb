@@ -1,0 +1,15 @@
+use std::lifetime::{Lending, Scope};
+
+struct Bag { n: u32 }
+
+fn enter_by_path(b: &Lending<Bag>) {
+    Scope::enter(&b);
+}
+
+fn exit_as_method(b: &Lending<Bag>) {
+    b.exit();
+}
+
+fn entered_by_using(b: &Bag) -> u32 {
+    using b.lend() as r { 1 }
+}

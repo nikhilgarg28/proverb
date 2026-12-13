@@ -102,6 +102,13 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             if !w.in_std(w.file(f.file).module) {
                 continue;
             }
+            // `p.lend()` heads a `using` block, which this elaboration
+            // lowers by lending `p` itself (`lends`), not by the call
+            if f.trait_owner.is_some_and(|t| {
+                w.is_std_item(t, "lifetime", "Lend") || w.is_std_item(t, "lifetime", "LendMut")
+            }) {
+                continue;
+            }
             if let Some(interface) = f.trait_owner {
                 pending.push(Dependency::Trait(interface));
             }

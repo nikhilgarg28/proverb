@@ -82,9 +82,9 @@ pub trait Scope {
     // Names one entry.
     type Key: Logical;
     // What the pattern of `using` is bound to.
-    type Inside<k: Self::Key>;
+    type Inside<k: Self::Key>: ?Discard;
     // The permission held while inside (`ops.using.deed`).
-    type Deed<k: Self::Key>;
+    type Deed<k: Self::Key>: ?Discard;
 
     fn enter(&self) -> (k: Self::Key, x: Self::Inside<{k}>) gives(Self::Deed<{k}>);
     fn exit<k: Self::Key>(&self) needs(Self::Deed<{k}>);

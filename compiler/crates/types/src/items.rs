@@ -166,6 +166,11 @@ pub struct AssociatedSig {
     pub indexed: bool,
     pub bounds: Vec<TraitApplication>,
     pub value: Option<Ty>,
+    /// `value` with each of its own logical parameters as itself
+    /// (`LocalIndex` of the parameter's token) rather than left open:
+    /// the trait solver's definition at those parameters.
+    #[serde(default)]
+    pub indexed_value: Option<Ty>,
 }
 
 /// A logical parameter of an associated type member.
@@ -356,6 +361,10 @@ pub struct ImplSig {
     pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
     pub associated: Vec<AssociatedSig>,
+    /// `derive impl<T> Tr for T`: the one implementation of a derived
+    /// trait, for every type (`gen.impl.no-blanket`)
+    #[serde(default)]
+    pub derived: bool,
 }
 
 impl ImplSig {
@@ -449,6 +458,10 @@ pub struct Sigs {
     #[serde(skip)]
     pub primitive_methods:
         crate::record::Map<crate::record::StdKey, FastMap<String, Vec<SelectedMethod>>>,
+    /// The methods of the derived traits, which every type has, by name:
+    /// the trait's declaration of each (`gen.impl.no-blanket`).
+    #[serde(skip)]
+    pub(crate) derived_methods: FastMap<String, FnId>,
     /// the names of the functions each trait of the program declares
     pub interface_fns: crate::record::ItemTable<Vec<String>>,
     /// each type alias, by where it is declared
@@ -788,6 +801,10 @@ pub(crate) struct Lower<'a, 'r, S: Store> {
     /// argument naming one is left to elaboration, as index arguments of a
     /// projection are outside its identity.
     pub own_indices: Vec<u32>,
+    /// Lower an argument naming one of `own_indices` as that parameter
+    /// (`LocalIndex`), for the trait solver, which works an associated
+    /// type out at its index terms (`gen.assoc`).
+    pub keep_own_indices: bool,
     pub self_ty: Option<Ty>,
     pub trait_context: Option<TraitApplication>,
     pub short_queries: Vec<(FileId, u32)>,
@@ -1253,6 +1270,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 generics: &scope,
                 scoped_indices: None,
                 own_indices: Vec::new(),
+                keep_own_indices: false,
                 self_ty: self_param,
                 diags: &mut scratch,
                 aliases: self.aliases,
@@ -1376,7 +1394,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             // index terms of a projection are outside its identity, and
             // elaboration reads them from the written value
             if self.own_indices.contains(&decl) {
-                return self.unknown();
+                return if self.keep_own_indices {
+                    self.mk(Kind::LocalIndex(decl, expected))
+                } else {
+                    self.unknown()
+                };
             }
             // a logical binder of a trait value type around (`gen.any.type`)
             if let Some((depth, i, hidden)) = self.binder(decl)
@@ -1654,11 +1676,23 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 .filter_map(|p| p.child(K::Ident))
                 .map(|name| name.index())
                 .collect();
+            let has_own = !own.is_empty();
             let outer = std::mem::replace(&mut self.own_indices, own);
-            let value = member
-                .children()
-                .find(|c| is_type_node(c.kind()))
-                .map(|t| self.ty(t));
+            let written = member.children().find(|c| is_type_node(c.kind()));
+            let value = written.map(|t| self.ty(t));
+            // the value again with its own indices named, for the solver
+            let indexed_value = match written {
+                Some(t) if has_own => {
+                    // what is wrong with it was reported with `value`
+                    let reported = self.diags.len();
+                    self.keep_own_indices = true;
+                    let v = self.ty(t);
+                    self.keep_own_indices = false;
+                    self.diags.truncate(reported);
+                    Some(v)
+                }
+                _ => None,
+            };
             self.own_indices = outer;
             let bounds = if let Some(app) = application {
                 let parts = std::iter::once(app.receiver)
@@ -1707,6 +1741,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 indexed: member.child(K::Generics).is_some() || member.child(K::Params).is_some(),
                 bounds,
                 value,
+                indexed_value,
             });
         }
         out
@@ -2193,6 +2228,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             generics: &generics,
             scoped_indices: None,
             own_indices: Vec::new(),
+            keep_own_indices: false,
             self_ty: None,
             diags: &mut *self.diags,
             aliases: self.aliases,
@@ -2348,6 +2384,7 @@ pub(crate) fn index_parameters<S: Store>(
         generics: &[],
         scoped_indices: None,
         own_indices: Vec::new(),
+        keep_own_indices: false,
         self_ty: None,
         diags: &mut scratch,
         aliases: lower.aliases,
@@ -2912,6 +2949,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             generics: &[],
             scoped_indices: None,
             own_indices: Vec::new(),
+            keep_own_indices: false,
             self_ty: None,
             diags: &mut sigs.diags,
             aliases: &sigs.aliases,
@@ -3026,6 +3064,7 @@ pub(crate) fn spec_struct(
         generics: &generics,
         scoped_indices: None,
         own_indices: Vec::new(),
+        keep_own_indices: false,
         self_ty: Some(self_ty),
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3083,6 +3122,7 @@ pub(crate) fn lower_in_file(reader: &Reader<'_>, sigs: &mut Sigs, file: FileId, 
         generics: &[],
         scoped_indices: None,
         own_indices: Vec::new(),
+        keep_own_indices: false,
         self_ty: None,
         diags: &mut diags,
         aliases: &sigs.aliases,
@@ -3152,6 +3192,7 @@ fn collect_file(
             generics: &generics,
             scoped_indices: None,
             own_indices: Vec::new(),
+            keep_own_indices: false,
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3364,6 +3405,7 @@ fn collect_file(
             generics: &outer,
             scoped_indices: None,
             own_indices: Vec::new(),
+            keep_own_indices: false,
             self_ty: Some(self_ty),
             diags: &mut sigs.diags,
             aliases,
@@ -3430,6 +3472,7 @@ fn collect_file(
             generics: &[],
             scoped_indices: None,
             own_indices: Vec::new(),
+            keep_own_indices: false,
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -3466,6 +3509,7 @@ fn collect_file(
             generics: &[],
             scoped_indices: None,
             own_indices: Vec::new(),
+            keep_own_indices: false,
             self_ty: None,
             diags: &mut sigs.diags,
             aliases,
@@ -3653,6 +3697,7 @@ fn merge(
                 }
                 for a in &mut imp.associated {
                     a.value = a.value.map(&mut mv);
+                    a.indexed_value = a.indexed_value.map(&mut mv);
                     for index in &mut a.indices {
                         index.ty = mv(index.ty);
                     }
@@ -3681,6 +3726,7 @@ fn merge(
                 }
                 for a in &mut tr.associated {
                     a.value = a.value.map(&mut mv);
+                    a.indexed_value = a.indexed_value.map(&mut mv);
                     for index in &mut a.indices {
                         index.ty = mv(index.ty);
                     }
@@ -3773,6 +3819,7 @@ pub(crate) fn index_impls(out: &mut Sigs) {
     out.impls_of = Default::default();
     out.adt_methods = Default::default();
     out.primitive_methods = Default::default();
+    out.derived_methods = Default::default();
     index_impls_from(out, 0);
 }
 
@@ -3788,6 +3835,16 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
         }
         if let Kind::Adt(adt, _) = out.interner.global_kind(imp.self_ty) {
             out.impls_of.entry(adt).or_default().push(ImplId(i as u32));
+        }
+    }
+    for imp in out.impls.iter().skip(from).filter(|imp| imp.derived) {
+        if let Some((Def::Item(id), _)) = imp.interface.as_ref()
+            && let Some(tr) = out.traits.get(id)
+        {
+            for &f in &tr.methods {
+                out.derived_methods
+                    .insert(out.fns[f.0 as usize].name.clone(), f);
+            }
         }
     }
     for (i, imp) in out.impls.iter().enumerate().skip(from) {
@@ -3864,6 +3921,7 @@ fn implementation(
         generics: &generics,
         scoped_indices: None,
         own_indices: Vec::new(),
+        keep_own_indices: false,
         self_ty: None,
         diags: &mut sigs.diags,
         aliases,
@@ -3971,6 +4029,9 @@ fn implementation(
         equalities,
         methods: Vec::new(),
         associated,
+        derived: n
+            .children()
+            .any(|c| c.kind() == K::Ident && c.text(text) == "derive"),
     });
     let Some(list) = n.child(K::ItemList) else {
         return;
@@ -4112,6 +4173,7 @@ fn function(
         generics: binders,
         scoped_indices: None,
         own_indices: Vec::new(),
+        keep_own_indices: false,
         self_ty,
         diags: &mut sigs.diags,
         aliases,

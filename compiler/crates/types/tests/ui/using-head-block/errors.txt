@@ -7,6 +7,12 @@ help: begin the name with `_`, or remove it
   |
 2 |     let _result = using { let bad_head: u32 = true; scope } as value {
 
+error[P0220]: the head of a `using` block must name a place
+ --> app/main.prvb:2:24
+  |
+2 |     let result = using { let bad_head: u32 = true; scope } as value {
+  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this expression does not name a place
+
 warning[W0003]: `bad_head` is never used
  --> app/main.prvb:2:30
   |
@@ -39,6 +45,12 @@ error[P0200]: expected `bool`, found `u32`
   |                       ---- annotated as `bool`
   |                              ^^^^^ this is `u32`
 
+error[P0220]: the head of a `using` block must name a place
+ --> app/main.prvb:9:11
+  |
+9 |     using { scope } as value { false }
+  |           ^^^^^^^^^ this expression does not name a place
+
 warning[W0003]: `value` is never used
  --> app/main.prvb:9:24
   |
@@ -56,6 +68,12 @@ error[P0200]: expected `u32`, found `bool`
 9 |     using { scope } as value { false }
   |                                ^^^^^ this is `bool`
 
+error[P0220]: the head of a `using` block must name a place
+  --> app/main.prvb:12:11
+   |
+12 |     using { scope } as value { 42 }
+   |           ^^^^^^^^^ this expression does not name a place
+
 warning[W0003]: `value` is never used
   --> app/main.prvb:12:24
    |
@@ -64,6 +82,12 @@ warning[W0003]: `value` is never used
 help: begin the name with `_`, or remove it
    |
 12 |     using { scope } as _value { 42 }
+
+error[P0220]: the head of a `using` block must name a place
+  --> app/main.prvb:15:11
+   |
+15 |     using { scope } as value { return true; }
+   |           ^^^^^^^^^ this expression does not name a place
 
 warning[W0003]: `value` is never used
   --> app/main.prvb:15:24
@@ -79,6 +103,12 @@ error[P0200]: expected `()`, found `bool`
    |
 18 |     using { scope } as value { true }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is `bool`
+
+error[P0220]: the head of a `using` block must name a place
+  --> app/main.prvb:18:11
+   |
+18 |     using { scope } as value { true }
+   |           ^^^^^^^^^ this expression does not name a place
 
 warning[W0003]: `value` is never used
   --> app/main.prvb:18:24
