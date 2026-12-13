@@ -145,3 +145,97 @@ fn a_request_can_follow_a_generic_edge_without_collecting_the_program() {
     assert_eq!(f.statements.len(), single.function().statements.len());
     assert_eq!(f.body, single.function().body);
 }
+
+#[test]
+fn data_imports_can_be_requested_before_linking() {
+    use crate::Operand;
+    let mut st = c::new_store();
+    let p = corpus_program(
+        &mut st,
+        "generic-runs-one-type-s-member-tables-of-one-trait-at-two-arguments-through-bounds.accept.json",
+    );
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let plan = Erasure::new(
+        &checked,
+        proverb_target::Target::LITTLE_64,
+        Specialization::AlwaysShare,
+    )
+    .unwrap();
+    let main = plan.root("main").unwrap().lower().unwrap();
+    let mut targets = Vec::new();
+    let mut witnesses = std::collections::BTreeSet::new();
+    let mut records = 0;
+    for request in main.callees().collect::<Vec<_>>().into_iter().rev() {
+        let body = request.lower().unwrap();
+        for data in body.data_requests() {
+            let local = data.lower().unwrap();
+            let item = local.initializer();
+            assert!(item.ty.0 < local.types().len());
+            let imports = local.imports().collect::<Vec<_>>();
+            match data.reference() {
+                DataRef::Record(_) => {
+                    records += 1;
+                    assert_eq!(imports.len(), 1);
+                }
+                DataRef::Members(_, _) => {
+                    witnesses.insert(item.name.clone());
+                    assert!(!imports.is_empty());
+                }
+                DataRef::Static(_) => unreachable!(),
+            }
+            for (offset, value) in item.init.iter().enumerate() {
+                match value {
+                    Operand::Function(i) => {
+                        let function = imports[*i].lower().unwrap();
+                        targets.push((item.name.clone(), offset, function.function().name.clone()));
+                    }
+                    Operand::SizeOf(t) | Operand::AlignOf(t) => assert!(t.0 < local.types().len()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert_eq!(witnesses.len(), 2);
+    assert!(records > 0);
+    let linked = plan.collect(3).unwrap();
+    assert_eq!(linked, plan.collect(1).unwrap());
+    for (name, offset, target) in targets {
+        let item = linked.statics.iter().find(|s| s.name == name).unwrap();
+        let Operand::Function(i) = item.init[offset] else {
+            panic!("missing function address")
+        };
+        assert_eq!(linked.functions[i].name, target);
+    }
+}
+
+#[test]
+fn a_named_static_can_be_requested_without_any_table() {
+    let mut st = c::new_store();
+    let p = corpus_program(
+        &mut st,
+        "statics-a-string-literal-s-static-held-shared.accept.json",
+    );
+    let checked = Checked13::new(&mut st, &p).unwrap();
+    let plan = Erasure::new(
+        &checked,
+        proverb_target::Target::LITTLE_64,
+        Specialization::AlwaysShare,
+    )
+    .unwrap();
+    let main = plan.root("main").unwrap().lower().unwrap();
+    let data = main.data_requests().next().unwrap().lower().unwrap();
+    let item = data.initializer();
+    assert_eq!(item.name, "%str0");
+    assert_eq!(item.init.len(), 5);
+    assert_eq!(data.imports().len(), 0);
+    let linked = plan.collect(1).unwrap();
+    assert_eq!(
+        linked
+            .statics
+            .iter()
+            .find(|s| s.name == item.name)
+            .unwrap()
+            .init,
+        item.init
+    );
+}
