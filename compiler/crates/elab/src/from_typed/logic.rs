@@ -751,6 +751,55 @@ impl Types<'_> {
         })
     }
 
+    /// The motive of a `match` on parameter `p` of the fn being defined
+    /// that takes the binders `g` (`This::generalized`): at a value `x` of
+    /// the matched type, the fn's type from those binders on, with `p` as
+    /// `x` (`logic.fn.total.nested`).
+    fn general_motive(
+        &self,
+        node: t::NodeId,
+        whole: &c::Tm,
+        p: usize,
+        g: &[usize],
+        s: &Scope,
+    ) -> R<c::Tm> {
+        let this = s.this.as_ref().expect("in a logic fn");
+        let p = this.logical + p;
+        // Each binder of the fn under `x` and the first `m` of `g`.
+        let vals = |m: usize| -> R<Vec<c::Tm>> {
+            let mut out = vec![];
+            for (j, x) in this.locals.iter().enumerate() {
+                let v = if j == p {
+                    c::Tm::Bound { i: m as u32 }
+                } else if let Some(at) = g.iter().position(|&i| i == j) {
+                    if at < m {
+                        c::Tm::Bound {
+                            i: (m - 1 - at) as u32,
+                        }
+                    } else {
+                        // not yet bound: no type before it mentions it
+                        c::Tm::Bound { i: 0 }
+                    }
+                } else {
+                    match s.local_at(*x) {
+                        Some(v) => super::holes::shift(&v, 1 + m as u32),
+                        None => return unsupported(node, "a parameter out of scope"),
+                    }
+                };
+                out.push(v);
+            }
+            Ok(out)
+        };
+        let mut body = rebase(&this.ret, this.locals.len(), &vals(g.len())?);
+        for (m, &j) in g.iter().enumerate().rev() {
+            body = pi(rebase(&this.domains[j], j, &vals(m)?), body);
+        }
+        Ok(c::Tm::Lam {
+            domain: Box::new(whole.clone()),
+            body: Box::new(body),
+        })
+    }
+
     /// The proposition that the binder at `level` has the shape `p`, and
     /// then `rest`, under `p`'s bindings.
     fn shape_prop(
@@ -1798,6 +1847,21 @@ impl Types<'_> {
             && let Some(i) = s.binders.iter().rev().position(|b| *b == Some(*x))
         {
             return Ok(c::Tm::Bound { i: i as u32 });
+        }
+        // a field of a model is the model's field: a logic fn's parameter
+        // of a run-time struct type is that struct's model
+        if let t::ExprKind::Field { base, field } = &place.kind
+            && self.rooted_in_binder(base, s)
+        {
+            let (path, adt, args) = self.adt_at(base.node, base.ty)?;
+            let [(_, fields)] = &adt.ctors[..] else {
+                return unsupported(e.node, "a field of a logical enum");
+            };
+            let Some(at) = fields.iter().position(|(f, _)| f == field) else {
+                return unsupported(e.node, "this field in logic");
+            };
+            let b = self.model(base, s)?;
+            return Ok(project_field(path, &adt.params, fields, &[], &args, at, b));
         }
         let at = self.snapshot(e, s)?;
         self.model_of(e.node, e.ty, at)

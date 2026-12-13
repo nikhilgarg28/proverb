@@ -81,7 +81,8 @@
   "path": 0,
   "paths": [
     "adt_models::some",
-    "std::option::Option"
+    "std::option::Option",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 37,
@@ -98,12 +99,21 @@
         "indices": []
       }
     },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          1
+        ]
+      }
+    },
     "nat",
     {
       "adt": {
         "path": 1,
         "args": [
-          2
+          3
         ],
         "indices": []
       }
@@ -116,7 +126,7 @@
   "terms": [
     {
       "node": 77,
-      "ty": 4,
+      "ty": 5,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -124,7 +134,7 @@
           "args": [
             {
               "node": 78,
-              "ty": 3,
+              "ty": 2,
               "role": "term",
               "kind": {
                 "model": {
@@ -139,7 +149,7 @@
             },
             {
               "node": 82,
-              "ty": 3,
+              "ty": 4,
               "role": "term",
               "kind": {
                 "variant": {
@@ -147,7 +157,7 @@
                   "fields": [
                     {
                       "node": 88,
-                      "ty": 2,
+                      "ty": 3,
                       "role": "term",
                       "kind": {
                         "model": {
@@ -189,7 +199,7 @@
         {
           "local": 2,
           "mode": "val",
-          "ty": 5,
+          "ty": 6,
           "after": null
         }
       ],
@@ -217,7 +227,7 @@
         },
         {
           "name": "h",
-          "ty": 5,
+          "ty": 6,
           "mutable": false,
           "node": 71
         }
@@ -252,7 +262,8 @@
   "path": 0,
   "paths": [
     "adt_models::dot",
-    "adt_models::Shape"
+    "adt_models::Shape",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 101,
@@ -267,6 +278,15 @@
     {
       "int": "u32"
     },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          0
+        ]
+      }
+    },
     "prop",
     {
       "proof": 0
@@ -275,7 +295,7 @@
   "terms": [
     {
       "node": 126,
-      "ty": 2,
+      "ty": 3,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -283,7 +303,7 @@
           "args": [
             {
               "node": 127,
-              "ty": 0,
+              "ty": 2,
               "role": "term",
               "kind": {
                 "model": {
@@ -327,7 +347,7 @@
         {
           "local": 1,
           "mode": "val",
-          "ty": 3,
+          "ty": 4,
           "after": null
         }
       ],
@@ -349,7 +369,7 @@
         },
         {
           "name": "_",
-          "ty": 3,
+          "ty": 4,
           "mutable": false,
           "node": 121
         }
@@ -376,7 +396,8 @@
   "path": 0,
   "paths": [
     "adt_models::line",
-    "adt_models::Shape"
+    "adt_models::Shape",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 145,
@@ -391,6 +412,15 @@
     {
       "int": "u32"
     },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          0
+        ]
+      }
+    },
     "nat",
     "prop",
     {
@@ -400,7 +430,7 @@
   "terms": [
     {
       "node": 177,
-      "ty": 3,
+      "ty": 4,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -408,7 +438,7 @@
           "args": [
             {
               "node": 178,
-              "ty": 0,
+              "ty": 2,
               "role": "term",
               "kind": {
                 "model": {
@@ -431,7 +461,7 @@
                   "fields": [
                     {
                       "node": 191,
-                      "ty": 2,
+                      "ty": 3,
                       "role": "term",
                       "kind": {
                         "model": {
@@ -473,7 +503,7 @@
         {
           "local": 2,
           "mode": "val",
-          "ty": 4,
+          "ty": 5,
           "after": null
         }
       ],
@@ -501,7 +531,7 @@
         },
         {
           "name": "_",
-          "ty": 4,
+          "ty": 5,
           "mutable": false,
           "node": 172
         }
@@ -536,7 +566,8 @@
   "path": 0,
   "paths": [
     "adt_models::point",
-    "adt_models::P"
+    "adt_models::P",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 204,
@@ -551,6 +582,15 @@
     {
       "int": "u32"
     },
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          0
+        ]
+      }
+    },
     "nat",
     "bool",
     "prop",
@@ -561,7 +601,7 @@
   "terms": [
     {
       "node": 229,
-      "ty": 4,
+      "ty": 5,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -569,7 +609,7 @@
           "args": [
             {
               "node": 230,
-              "ty": 0,
+              "ty": 2,
               "role": "term",
               "kind": {
                 "model": {
@@ -593,7 +633,7 @@
                       "a",
                       {
                         "node": 242,
-                        "ty": 2,
+                        "ty": 3,
                         "role": "term",
                         "kind": {
                           "lit": {
@@ -606,7 +646,7 @@
                       "b",
                       {
                         "node": 248,
-                        "ty": 3,
+                        "ty": 4,
                         "role": "term",
                         "kind": {
                           "lit": {
@@ -640,7 +680,7 @@
         {
           "local": 1,
           "mode": "val",
-          "ty": 5,
+          "ty": 6,
           "after": null
         }
       ],
@@ -662,7 +702,7 @@
         },
         {
           "name": "_",
-          "ty": 5,
+          "ty": 6,
           "mutable": false,
           "node": 224
         }
@@ -689,7 +729,8 @@
   "path": 0,
   "paths": [
     "adt_models::short",
-    "adt_models::P"
+    "adt_models::P",
+    "std::logical::Model"
   ],
   "file": 0,
   "node": 259,
@@ -705,6 +746,15 @@
       "int": "u32"
     },
     "bool",
+    {
+      "assoc": {
+        "trait": 2,
+        "name": "M",
+        "args": [
+          0
+        ]
+      }
+    },
     "nat",
     "prop",
     {
@@ -714,7 +764,7 @@
   "terms": [
     {
       "node": 298,
-      "ty": 4,
+      "ty": 5,
       "role": "prop",
       "kind": {
         "logicOp": {
@@ -722,7 +772,7 @@
           "args": [
             {
               "node": 299,
-              "ty": 0,
+              "ty": 3,
               "role": "term",
               "kind": {
                 "model": {
@@ -746,7 +796,7 @@
                       "a",
                       {
                         "node": 309,
-                        "ty": 3,
+                        "ty": 4,
                         "role": "term",
                         "kind": {
                           "model": {
@@ -813,7 +863,7 @@
         {
           "local": 3,
           "mode": "val",
-          "ty": 5,
+          "ty": 6,
           "after": null
         }
       ],
@@ -847,7 +897,7 @@
         },
         {
           "name": "_",
-          "ty": 5,
+          "ty": 6,
           "mutable": false,
           "node": 293
         }
