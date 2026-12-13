@@ -851,7 +851,7 @@ pub fn load_in(
                     checked,
                     &library.env,
                     &library.program,
-                    options.threads,
+                    options.threads.into(),
                     replay.as_deref_mut(),
                 ),
                 None => {

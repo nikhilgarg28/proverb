@@ -35,6 +35,20 @@ is checked against the signatures alone, never against another body
 (`mod.check`). Bodies do not depend on each other, so they are checked in
 parallel, and so are the files whose signatures are read.
 
+With a checked standard library, `check_for_export` exports each client
+function on the worker that checked or replayed it. `ExportRequests::check`
+also lets a consumer receive the provisional typed tree there. A consumer
+can request a declaration by its RFC 0056 identity and pass the same
+`proverb_work::Requests` to elaboration for this revision. A request raises
+the priority of an existing job. Dropping the last ticket at that priority
+withdraws the hint. Jobs already dispatched run to completion.
+
+Callbacks can enqueue more work. Waiting for that work inside a callback
+could block the only worker. The ordered collector still checks the whole
+target and reports errors in source order. The provisional tree carries
+no proof of acceptance. Elaboration waits for the declaration environment,
+and only Core can admit the result.
+
 Block-local function signatures use the declaration index produced during
 name resolution. Finding those declarations requires no additional walk of
 function bodies in this stage.

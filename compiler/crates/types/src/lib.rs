@@ -266,6 +266,16 @@ pub fn check_with_prefix(
     .0
 }
 
+/// A subscriber to this revision's function trees. The callback runs on
+/// the producing worker. It may request another item, but must not block
+/// the worker waiting for it. All outputs are provisional until validation
+/// of the complete target, including non-function jobs and Core checking.
+#[derive(Clone, Copy)]
+pub struct ExportRequests<'a> {
+    pub priorities: &'a proverb_work::Requests,
+    pub ready: &'a (dyn Fn(identity::Identity, &proverb_typed::TypedDecl) + Sync),
+}
+
 /// Finish each client function's typed tree on the same worker that
 /// checked or replayed the body. The library supplies its own bodies.
 /// Consume this result with [`typed_out::into_trees`].
@@ -282,9 +292,32 @@ pub fn check_for_export(
         true,
         target,
         cache,
-        Bodies::Export,
+        Bodies::Export(None),
         Some(prefix),
     )
+}
+
+impl ExportRequests<'_> {
+    /// Check with the same inputs and ordered result as `check_for_export`.
+    /// Requests affect only the scheduling of the current revision.
+    pub fn check(
+        self,
+        prefix: &TypesPrefix,
+        resolved: &Resolved,
+        threads: usize,
+        target: proverb_target::Target,
+        cache: Option<(&dyn replay::SourceCache, bool)>,
+    ) -> (Checked, SourceReuse) {
+        run(
+            resolved,
+            threads,
+            true,
+            target,
+            cache,
+            Bodies::Export(Some(self)),
+            Some(prefix),
+        )
+    }
 }
 
 /// Reuse clean declaration shards and body checks. Diagnostics are always
@@ -353,11 +386,11 @@ fn body_context<'r>(
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Bodies {
+#[derive(Clone, Copy)]
+enum Bodies<'a> {
     All,
     Client,
-    Export,
+    Export(Option<ExportRequests<'a>>),
 }
 
 fn run(
@@ -366,12 +399,17 @@ fn run(
     locals: bool,
     target: proverb_target::Target,
     cache: Option<(&dyn replay::SourceCache, bool)>,
-    plan: Bodies,
+    plan: Bodies<'_>,
     prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
     // whether a body is left unchecked: one of the standard library's,
     // when the caller reads none of them
-    let skipped = |file: FileId| plan != Bodies::All && resolved.world.beside_std(file);
+    let stream = match plan {
+        Bodies::Export(stream) => stream,
+        _ => None,
+    };
+    let export = matches!(plan, Bodies::Export(_));
+    let skipped = |file: FileId| !matches!(plan, Bodies::All) && resolved.world.beside_std(file);
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
     // every declaration's identity: what stored results are filed under
@@ -591,7 +629,7 @@ fn run(
         let (result, status) = body();
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
-        let tree = (plan == Bodies::Export
+        let tree = (export
             && sigs.fns[i].restated_by.is_none()
             && result.diags.iter().all(|(_, d)| d.is_warning()))
         .then(|| {
@@ -602,6 +640,9 @@ fn run(
                 result.body.as_ref().or(result.logical.as_ref()),
             )
         });
+        if let (Some(stream), Some(Ok(tree))) = (stream, &tree) {
+            (stream.ready)(route(index), tree);
+        }
         (result, status, used, text, tree)
     };
     let mut files: Vec<FileTypes> = resolved
@@ -640,58 +681,62 @@ fn run(
         .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
         .collect();
     let mut structs = FastMap::default();
-    let mut exported = (plan == Bodies::Export).then(Vec::new);
-    proverb_work::ordered(
-        jobs.len(),
+    let mut exported = export.then(Vec::new);
+    let schedule = proverb_work::Schedule {
         threads,
-        route,
-        work,
-        |index, (r, status, used, text, tree)| {
-            for (file, d) in r.diags {
-                files[file.0 as usize].diags.push(d);
-            }
-            match jobs[index] {
-                Job::Associated(i, k) => associated[i][k] = r.logical,
-                Job::Struct(item) => {
-                    if let Some(body) = r.logical {
-                        structs.insert(item, body);
-                    }
+        requests: stream.map(|s| s.priorities),
+    };
+    schedule
+        .ordered(
+            jobs.len(),
+            route,
+            work,
+            |index, (r, status, used, text, tree)| {
+                for (file, d) in r.diags {
+                    files[file.0 as usize].diags.push(d);
                 }
-                Job::Function(i) => {
-                    if let Some(trees) = &mut exported
-                        && sigs.fns[i].restated_by.is_none()
-                    {
-                        if let Some(tree) = tree {
-                            trees.push((sigs.fns[i].file.0, tree));
-                        } else {
-                            // No partial export may escape a typing error.
-                            exported = None;
+                match jobs[index] {
+                    Job::Associated(i, k) => associated[i][k] = r.logical,
+                    Job::Struct(item) => {
+                        if let Some(body) = r.logical {
+                            structs.insert(item, body);
                         }
                     }
-                    body_keys[i] = used;
-                    contents[i] = text;
-                    match status {
-                        Some((_, Outcome::Reused)) => body_reuse.record(true),
-                        Some((_, Outcome::Computed)) => body_reuse.record(false),
-                        Some((_, Outcome::Differs)) => {
-                            body_reuse.record(true);
-                            differs.push(FnId(i as u32));
+                    Job::Function(i) => {
+                        if let Some(trees) = &mut exported
+                            && sigs.fns[i].restated_by.is_none()
+                        {
+                            if let Some(tree) = tree {
+                                trees.push((sigs.fns[i].file.0, tree));
+                            } else {
+                                // No partial export may escape a typing error.
+                                exported = None;
+                            }
                         }
-                        _ => {}
+                        body_keys[i] = used;
+                        contents[i] = text;
+                        match status {
+                            Some((_, Outcome::Reused)) => body_reuse.record(true),
+                            Some((_, Outcome::Computed)) => body_reuse.record(false),
+                            Some((_, Outcome::Differs)) => {
+                                body_reuse.record(true);
+                                differs.push(FnId(i as u32));
+                            }
+                            _ => {}
+                        }
+                        if incremental.is_some() {
+                            revisions[i] = status.map(|(key, _)| key);
+                        }
+                        files[sigs.fns[i].file.0 as usize].locals.extend(r.locals);
+                        bodies[i] = r.body;
+                        logical[i] = r.logical;
+                        callees[i] = r.callees;
                     }
-                    if incremental.is_some() {
-                        revisions[i] = status.map(|(key, _)| key);
-                    }
-                    files[sigs.fns[i].file.0 as usize].locals.extend(r.locals);
-                    bodies[i] = r.body;
-                    logical[i] = r.logical;
-                    callees[i] = r.callees;
                 }
-            }
-            Ok::<_, std::convert::Infallible>(())
-        },
-    )
-    .unwrap();
+                Ok::<_, std::convert::Infallible>(())
+            },
+        )
+        .unwrap();
     for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
         files[file.0 as usize].diags.push(d);
     }

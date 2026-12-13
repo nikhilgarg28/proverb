@@ -1728,7 +1728,7 @@ pub fn elaborate_program_with_origins(
     env: &Env,
     decls: &[t::TypedDecl],
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    elaborate_program_over(st, env, decls, c::prelude(), 1, None, None)
+    elaborate_program_over(st, env, decls, c::prelude(), 1.into(), None, None)
 }
 
 /// The program of `decls` linked after `library`, a program already
@@ -1742,7 +1742,7 @@ pub fn elaborate_program_after(
     decls: &[t::TypedDecl],
     library: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    after_with_workers(st, env, decls, library, 1, None, None)
+    after_with_workers(st, env, decls, library, 1.into(), None, None)
 }
 
 pub(crate) fn after_with_workers(
@@ -1750,11 +1750,11 @@ pub(crate) fn after_with_workers(
     env: &Env,
     decls: &[t::TypedDecl],
     library: &c::Program,
-    threads: usize,
+    schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<&mut ElaborationCache>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    let (p, origins) = elaborate_program_over(st, env, decls, library, threads, ids, cache)?;
+    let (p, origins) = elaborate_program_over(st, env, decls, library, schedule, ids, cache)?;
     Ok((p.linked_after(library), origins))
 }
 
@@ -1763,7 +1763,7 @@ fn elaborate_program_over(
     env: &Env,
     decls: &[t::TypedDecl],
     base: &c::Program,
-    threads: usize,
+    schedule: proverb_work::Schedule<'_>,
     ids: Option<&proverb_types::identity::Identities>,
     cache: Option<&mut ElaborationCache>,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
@@ -1781,7 +1781,7 @@ fn elaborate_program_over(
     let mut defaults: BTreeSet<String> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![];
     let mut sigs: Vec<PendingSig> = vec![];
-    live::deliver(st, env, decls, threads, ids, cache, |i, elaborated| {
+    live::deliver(st, env, decls, schedule, ids, cache, |i, elaborated| {
         let d = &decls[i];
         let path = d.path_of(d.path).to_string();
         if let Some(m) = env.members.get(&path)
