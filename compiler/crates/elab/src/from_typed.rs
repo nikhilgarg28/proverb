@@ -5078,15 +5078,17 @@ impl<'a> Body<'a> {
                 c::Operand::Move { p: tp }
             };
         }
+        // When the aggregate is still whole after evaluating the RHS,
+        // replace just this field. Opening its parent would also require
+        // exclusive access to every sibling (values.alias.exclusive).
+        if self.seg.flow.whole.contains(&x) {
+            return self.replace_operand(e, place, p, o, dest);
+        }
         // Open the path down to the field's parent.
         let (last, inner) = fs.split_last().expect("a field place");
         let mut at = c::Place::Loc { x: x.clone() };
         let mut prefixes = vec![at.clone()];
         let mut unpacks = Vec::new();
-        if self.seg.flow.whole.remove(&x) {
-            self.seg.flow.open.insert(x.clone(), Opened::new());
-            unpacks.push(at.clone());
-        }
         let old = {
             let mut open = self.seg.flow.open.get_mut(&x).expect("the root is open");
             for f in inner {
@@ -5171,6 +5173,17 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
+        self.replace_operand(e, place, p, o, dest)
+    }
+
+    fn replace_operand(
+        &mut self,
+        e: &t::Expr,
+        place: &t::Expr,
+        p: c::Place,
+        o: c::Operand,
+        dest: Dest,
+    ) -> R<()> {
         let ty = self.ty(place)?;
         let old = self.temp(ty);
         // The place's root changes too: a join after this lists it.
