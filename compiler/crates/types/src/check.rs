@@ -7383,8 +7383,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a logical type's size and its equations (`types.logical.size`),
             // which this stage does not declare yet
             [] if associated
-                && sigs.adts.get(&adt).is_some_and(|a| a.logical)
-                && (matches!(name, "size" | "size_by") || name.starts_with("size_eq_")) =>
+                && sigs
+                    .adts
+                    .get(&adt)
+                    .is_some_and(|a| crate::size_member(a, name)) =>
             {
                 Method::Unknown
             }

@@ -1231,6 +1231,18 @@ fn associated_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
     out
 }
 
+/// The implicit declarations of a logical data type (types.logical.size).
+/// Reserve exactly the equations it has, so unrelated prefixes stay usable.
+fn size_member(adt: &AdtSig, name: &str) -> bool {
+    adt.logical
+        && (name == "size_by"
+            || (name == "size" && adt.generics.is_empty())
+            || name.strip_prefix("size_eq_").is_some_and(|variant| {
+                adt.variants.iter().any(|v| v.name == variant)
+                    || (adt.kind == AdtKind::Struct && variant == adt.name)
+            }))
+}
+
 /// Two own methods of a type with one name: an error at the later
 /// (`mod.method.clash`). A type's own methods are those of its `impl`
 /// blocks in the module that declares it, traits' included.
@@ -1253,6 +1265,22 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
             }
             for f in &imp.methods {
                 let f = &sigs.fns[f.0 as usize];
+                if sigs.adts.get(adt).is_some_and(|a| size_member(a, &f.name)) {
+                    out.push((
+                        f.file,
+                        Diagnostic::new(
+                            codes::METHOD_CLASH,
+                            format!(
+                                "`{}` already has a logical size declaration named `{}`",
+                                world.item(*adt).name,
+                                f.name
+                            ),
+                            f.name_span,
+                            "this declaration is supplied by the compiler",
+                        ),
+                    ));
+                    continue;
+                }
                 match seen.iter().find(|g| g.name == f.name) {
                     Some(first) => {
                         let mut d = Diagnostic::new(
