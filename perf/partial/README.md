@@ -468,11 +468,37 @@ number of pushes. Neither the return values nor runtime timings are
 compared between these programs.
 
 ```sh
+taskset -c 2 python3 perf/partial/prefix.py /tmp/before/proverb \
+    --modes calls --lengths 4 16 32 --output /tmp/original.json
 taskset -c 2 python3 perf/partial/prefix.py /tmp/after/proverb \
     --modes fill --lengths 0 4 16 1024 --output /tmp/fill.json
 taskset -c 2 python3 perf/partial/prefix.py /tmp/after/proverb \
     --modes loop calls --lengths 4 16 32 --output /tmp/loops.json
 ```
+
+The [earlier driver](prefix-original.json) at `1b7fe777` and the
+[updated driver](prefix-loops.json) at `51931f32` checked the same
+written-out calls. Only the latter can check the loop. Each entry is the
+median elapsed time in `chapter13-check` over three warm checks pinned
+to CPU 2 on the shared EPYC VM. All three columns include completion.
+
+| Capacity | Calls before (ms) | Calls after (ms) | Loop after (ms) |
+| ---: | ---: | ---: | ---: |
+| 4 | 548 | 474 | 599 |
+| 16 | 3,066 | 2,717 | 1,004 |
+| 32 | 13,650 | 12,085 | 2,014 |
+
+Checking the initial invariant and the step costs more than four direct
+calls in this sample. At 32 elements one loop costs about a sixth of
+the time for 32 calls. The checker can reuse the context of earlier
+counter comparisons and skip irrelevant hypotheses when looking for
+a bound. It still checks the proof in the kernel.
+
+[Without completion](prefix-fill.json), medians were 403, 556, 1,302
+and 634 ms at capacities 0, 4, 16 and 1,024. The 16-element samples
+ranged from 529 to 1,374 ms. Treat small differences cautiously. The
+1,024-element result covers the loop alone. The generated conversion
+still expands individual elements and has an expansion budget.
 
 ## How much does an empty suffix cost?
 
@@ -495,3 +521,50 @@ includes completion and a checksum. The large case stops at loop exit.
 taskset -c 2 python3 perf/partial/suffix.py /tmp/after/proverb \
     --output /tmp/suffix.json
 ```
+
+[Six samples per case](prefix-suffix.json) with the same compiler and CPU
+affinity give these medians for `chapter13-check`.
+
+| Workload | Write, both proofs | Assign, both proofs | Assign, prefix only |
+| --- | ---: | ---: | ---: |
+| 4 with completion | 554 ms | 548 ms | 225 ms |
+| 1,024 without completion | 522 ms | 461 ms | 177 ms |
+
+Dropping just the suffix proof reduced the median by 59% and 62%.
+Changing the spelling of the store alone gave much smaller differences.
+The weak contract works because no read is allowed past the prefix and
+overwriting an old `u32` has no cleanup cost. A builder for values with
+linear obligations needs evidence about the remaining storage as well.
+
+## Whole release builds
+
+The [build timings](prefix-builds.json) use the same optimized driver
+and CPU affinity. Run the command below three times for each of
+`control` and `copy-prefix`, with each of `llvm` and `cranelift`, changing
+the output paths between runs. The programs returned 7 and 31
+respectively on every run. Parsing can reuse the warm cache.
+
+```sh
+taskset -c 2 /tmp/after/proverb build perf/partial/copy-prefix.prvb \
+    --chapter13 --profile release --backend llvm \
+    --timings-json /tmp/copy-llvm.json -o /tmp/copy-llvm
+```
+
+Each entry is a median in elapsed milliseconds. Backend time sums
+code generation and object emission, including LLVM verification and
+optimization where applicable. Total also includes the rest of the
+front end, erasure, linking and other stages. Medians need not add up.
+
+| Program | Backend | Type check | Std load | Chapter 13 check | Backend time | Total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Control | LLVM | 144 | 68 | 3 | 50 | 348 |
+| Control | Cranelift | 142 | 67 | 3 | 20 | 316 |
+| Copy builder | LLVM | 148 | 63 | 387 | 76 | 840 |
+| Copy builder | Cranelift | 141 | 65 | 388 | 19 | 729 |
+
+The tiny control spends over 200 ms in ordinary type checking and
+loading the standard library. The builder adds about 385 ms in
+Chapter 13 on either backend. The [large checker control](../log.jsonl)
+for 750,031 statements went from 254 to 203 ms with one worker and 80
+to 73 ms with automatic workers. It exercises the interned checker
+separately and cannot measure the cost of finding a prefix proof.

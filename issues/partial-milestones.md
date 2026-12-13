@@ -64,6 +64,8 @@ conversion. The caller cannot supply a representation witness.
   effects of the operand of a zero-length repeat on all backends.
 - [x] Prove a loop carries the initialized prefix and empty suffix.
   Reject missing and repeated writes and invalid subscript bounds.
+- [x] Check a Copy builder with only the prefix and length bound.
+  Reject a missing store and a call to write without proof of emptiness.
 - [ ] Check a single in-place Filling implementation with a quantified
   full prefix and empty suffix across lengths, including zero.
 
@@ -153,3 +155,14 @@ still needs a way to restore both dependent proof fields together after
 updating its storage and cursor. The loop checks don't require that
 mechanism. They also don't replace the per-element expansion of finish
 or the outstanding const-length work.
+
+### 2026-12-13, sequential construction
+
+The [loop and proof measurements](../perf/partial/README.md#checking-one-loop-body)
+separate the cost of each call site from keeping a second range
+invariant. At capacity 32 with completion, one loop took 2.01 seconds
+in Chapter 13, compared with 12.09 for written-out calls. The
+[Copy builder](../perf/partial/copy-prefix.prvb) relies on ordinary
+assignment to replace the next slot. Both native release builds return
+31. The weaker invariant says nothing about the remaining slots. Keep
+the strong contract for writes that require empty storage.
