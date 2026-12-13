@@ -235,3 +235,28 @@ premises. `diff-proof` rechecks those emitted terms, while
 `diff-source-fact-scope` compares the fixture's represented runtime boundaries.
 The native Lean fixed-point tests independently check the underlying logical
 construction.
+
+## Manifest comparison
+
+From `compiler/`, build the CLI and give the resulting binary to the matrix.
+Adjust the binary path if `CARGO_TARGET_DIR` is set.
+
+```sh
+cargo build --release -p proverb-driver --features jitter
+cargo xtask package-matrix target/release/proverb > /tmp/packages.jsonl
+cargo xtask package-matrix target/release/proverb fn-entry/main-
+```
+
+An optional prefix selects names under `litmus-packages/`. Each decided
+fixture with an entry manifest and no HTTP(S) URL in a manifest gets fresh
+directories for the two offline `check` commands. The `fn-entry/main-`
+cases also select `--executable`. Each JSON line records both verdicts, error
+codes and whether a single error matched the fixture's file and message
+substring. A warning cannot satisfy a rejection.
+
+The command exits unsuccessfully for a Chapter 13 verdict or diagnostic
+mismatch. The summary counts these and the skipped cases. A missing corpus,
+malformed diagnostics or an abnormal exit also fails the command. Legacy
+results are for comparison. Some fixtures require other commands, platform
+settings, or test execution, so this survey is for triage. It cannot
+establish parity for those scenarios.

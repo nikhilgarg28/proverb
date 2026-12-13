@@ -5,6 +5,7 @@ mod bench;
 mod configuration_reference;
 mod lean_erase;
 mod messages;
+mod package_matrix;
 mod parse_reference;
 mod pipeline;
 mod proof_control;
@@ -118,6 +119,14 @@ fn main() -> ExitCode {
                 .map(|d| root.join(d));
             runtime::compare_core(&root, corpus.as_deref())
         }
+        Some("package-matrix") if (2..=3).contains(&args.len()) => {
+            package_matrix::run(&root, &args[1], args.get(2).map(String::as_str)).unwrap_or_else(
+                |e| {
+                    eprintln!("package-matrix: {e}");
+                    false
+                },
+            )
+        }
         Some("pipeline") => pipeline::pipeline(&root),
         Some("diff-run") => runtime::compare(
             &root,
@@ -174,6 +183,7 @@ fn usage() -> bool {
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
          \x20 std                       write std/prim's integer files from int.template\n\
+         \x20 package-matrix <compiler> [prefix]   compare manifest checks and errors\n\
          \x20 pr-check [--base <ref>]   the guards on a pull request\n\
          \x20 diff-core [--fuzz <n>]    the compiler's core checker against the Lean checker\n\
          \x20 diff-proof [--fuzz <n>] explicit proofs against Lean kernel\n\
