@@ -50,3 +50,17 @@ The optional `demo` feature provides the example compiler.
 Language-specific checks, report encoding and decisions about AOT fallback
 belong to the embedding driver. See the [Proverb adapter](../compiler/crates/driver/src/jit.rs)
 for a second consumer.
+
+## Packing and cache ownership
+
+On a native miss the host looks up the function's [IR slot](store/README.md#publishing-erased-ir).
+Return one complete record from `Compiler::compile`. The service publishes it
+to the same store as native objects. The compiler owns the record format and
+its identity. The store owns transactions and checksums. An eager producer
+can use the same slot without linking the execution engine.
+
+A backend that recognizes an incompatible or malformed record can attach
+`jitter::InvalidIr` as error context. Only a cached record with this marker
+triggers a fresh compiler request. Jitter releases the codegen permit first.
+An error on fresh input, a regular backend error or a guest failure propagates
+without retry.

@@ -320,3 +320,48 @@ async fn an_eager_writer_can_seed_ir_without_a_service() -> Result<()> {
     assert_eq!(stats.native_hits.load(Relaxed), 1);
     service.shutdown().await
 }
+
+#[tokio::test]
+async fn only_invalid_cached_ir_is_recompiled() -> Result<()> {
+    use crate::store::Store;
+    struct Backend;
+    impl Codegen for Backend {
+        fn identity(&self) -> &str {
+            "ir-repair-test"
+        }
+        fn emit(&self, f: &Function, ir: &[u8]) -> Result<Vec<u8>> {
+            match ir {
+                b"invalid" => Err(anyhow::anyhow!("bad schema").context(crate::InvalidIr)),
+                b"unavailable" => anyhow::bail!("backend unavailable"),
+                _ => demo::Llvm.emit(f, ir),
+            }
+        }
+    }
+    let store = Arc::new(Memory::default());
+    let compiler = Arc::new(demo::compiler());
+    let f = one();
+    let slot = f.ir_slot(compiler.identity());
+    let service = Service::start(
+        Config::default(),
+        store.clone(),
+        compiler.clone(),
+        Arc::new(Backend),
+    )?;
+    let client = service.client();
+    slot.publish(store.as_ref(), Bytes::from(&b"unavailable"[..]))
+        .await?;
+    assert!(client.request(f.clone(), Demand).await.is_err());
+    assert_eq!(client.stats().compiles.load(Relaxed), 0);
+
+    slot.publish(store.as_ref(), Bytes::from(&b"invalid"[..]))
+        .await?;
+    let obj = client.request(f.clone(), Demand).await?;
+    let expected = compiler.compile(f.clone(), Demand).await?;
+    assert_eq!(store.get(slot.key()).await?, Some(expected));
+    assert_eq!(client.request(f, Demand).await?, obj);
+    let stats = client.stats();
+    assert_eq!(stats.compiles.load(Relaxed), 1);
+    assert_eq!(stats.store_errors.load(Relaxed), 1);
+    assert_eq!(stats.native_hits.load(Relaxed), 1);
+    service.shutdown().await
+}

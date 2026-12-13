@@ -338,28 +338,45 @@ impl Workers {
             let _lookup = Stage::start(&trace, |s| &mut s.ir_lookup_ns);
             self.read(slot.key()).await
         };
-        let ir = if let Some(ir) = cached {
+        if let Some(ir) = cached {
             if let Some(t) = &trace {
                 t.source(Source::Erased);
             }
-            self.stats.ir_hits.fetch_add(1, Relaxed);
-            ir
-        } else {
-            if let Some(t) = &trace {
-                t.source(Source::Compiler);
+            match self.emit_and_save(f.clone(), ir, key, &trace).await {
+                Err(e) if e.is::<crate::InvalidIr>() => {
+                    self.stats.store_errors.fetch_add(1, Relaxed);
+                }
+                result => {
+                    self.stats.ir_hits.fetch_add(1, Relaxed);
+                    return result;
+                }
             }
-            self.stats.compiles.fetch_add(1, Relaxed);
-            let ir = {
-                let _compile = Stage::start(&trace, |s| &mut s.compiler_ns);
-                self.compiler.compile(f.clone(), p).await?
-            };
+        }
+        if let Some(t) = &trace {
+            t.source(Source::Compiler);
+        }
+        self.stats.compiles.fetch_add(1, Relaxed);
+        let ir = {
+            let _compile = Stage::start(&trace, |s| &mut s.compiler_ns);
+            self.compiler.compile(f.clone(), p).await?
+        };
+        {
             let _write = Stage::start(&trace, |s| &mut s.cache_write_ns);
             if slot.publish(self.store.as_ref(), ir.clone()).await.is_err() {
                 self.stats.store_errors.fetch_add(1, Relaxed);
             }
-            ir
-        };
-        let queued = Stage::start(&trace, |s| &mut s.codegen_queue_ns);
+        }
+        self.emit_and_save(f, ir, key, &trace).await
+    }
+
+    async fn emit_and_save(
+        &self,
+        f: Function,
+        ir: Bytes,
+        key: Key,
+        trace: &Trace,
+    ) -> Result<Bytes> {
+        let queued = Stage::start(trace, |s| &mut s.codegen_queue_ns);
         let permit = self.cpu.clone().acquire_owned().await?;
         let backend = self.backend.clone();
         self.stats.emits.fetch_add(1, Relaxed);
@@ -375,7 +392,7 @@ impl Workers {
                 Ok::<_, anyhow::Error>(Bytes::from(obj))
             })
             .await??;
-        let _write = Stage::start(&trace, |s| &mut s.cache_write_ns);
+        let _write = Stage::start(trace, |s| &mut s.cache_write_ns);
         self.save(key, obj.clone()).await;
         Ok(obj)
     }

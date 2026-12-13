@@ -86,7 +86,11 @@ impl jitter::Codegen for Compiler {
     }
     fn emit(&self, f: &Function, bytes: &[u8]) -> Result<Vec<u8>> {
         let item = &self.items[f.name()];
-        let unit = item.plan.unpack(bytes).map_err(anyhow::Error::msg)?;
+        let unit = item
+            .plan
+            .unpack(bytes)
+            .map_err(anyhow::Error::msg)
+            .context(jitter::InvalidIr)?;
         self.decoded
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         let symbols: Vec<_> = unit
