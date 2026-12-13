@@ -4621,6 +4621,52 @@ pub fn emit_perm(resolved: &Resolved, sigs: &Sigs, item: ItemId) -> R<t::TypedDe
     Ok(e.finish(path, it.file, it.node, kind))
 }
 
+/// Compiler classes are already checked on the type. The explicit
+/// structural model also requires no additional implementation
+/// (`gen.derive.model`). Every other trait request needs its own checked
+/// implementation (`gen.derive.impl`). Do not export an incomplete set of
+/// declarations while expansion of `derive impl` is unavailable.
+fn require_expanded_derives(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    item: ItemId,
+    decl: Node<'_>,
+) -> R<()> {
+    let (file, node) = resolved.world.attributed(item);
+    let reader = crate::items::Reader::new(resolved);
+    let Some(list) = reader.node(file, node).child(K::Bounds) else {
+        return Ok(());
+    };
+    for bound in list.children().filter(|b| b.kind() == K::Bound) {
+        let Some(path) = bound.child(K::PathType) else {
+            continue;
+        };
+        let Some(token) = crate::items::last_segment(path) else {
+            continue;
+        };
+        if let Some(Def::Item(id)) = reader.def(file, token.index())
+            && resolved.world.item(id).kind == ItemKind::Interface
+            && (Some(id) != sigs.model_trait || bound.child(K::DeriveArgs).is_some())
+        {
+            // An open type may have its derive on the spec in another file.
+            let at = if file == resolved.world.item(item).file {
+                bound
+            } else {
+                decl
+            };
+            return unsupported(
+                at,
+                format!(
+                    "deriving `{}` for `{}`",
+                    bound.text(reader.text(file)),
+                    resolved.world.item(item).name
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn emit_adt(
     resolved: &Resolved,
     sigs: &Sigs,
@@ -4632,6 +4678,7 @@ pub fn emit_adt(
     let it = world.item(item);
     let file = world.file(it.file);
     let decl = file.parsed.tree.node(it.node);
+    require_expanded_derives(resolved, sigs, item, decl)?;
     let empty = Body::default();
     let mut e = Emit::new(
         resolved,

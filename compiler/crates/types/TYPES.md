@@ -323,3 +323,10 @@ scope engine for Copy/Discard evidence. An evidence-only generic call still
 checks its declared class bounds; omitting a runtime carrier does not waive
 Discard. Logical body typing remains in typed elaboration and core admission,
 not in this crate's runtime-body checker or its Lean frontend comparison.
+
+Chapter 13 typed export preserves the distinction between checked class
+attributes, the default structural Model, and requests for a generated
+trait implementation. Until expansion and checking of generated impls
+are available, the latter stop export at the derive with P0900. The
+resolver's identity determines which case applies, including for aliases.
+This stop gives no verdict on whether the fields implement the trait.

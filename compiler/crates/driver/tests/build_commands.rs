@@ -5135,6 +5135,11 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-packages");
     for (name, executable, code) in [
+        (
+            "impl-termination/derive-field-without.reject",
+            false,
+            Some("P0900"),
+        ),
         ("code-organization/logical-prove.accept", false, None),
         (
             "code-organization/logical-prove.reject",
