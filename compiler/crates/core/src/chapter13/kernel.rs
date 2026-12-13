@@ -576,6 +576,9 @@ impl LogicalTy {
                 indices: indices.iter().map(|t| t.subst(st, s)).collect(),
             },
             LogicalTy::Root { r } => LogicalTy::Root { r: *r },
+            LogicalTy::Held { model } => LogicalTy::Held {
+                model: model.subst(st, s),
+            },
             LogicalTy::None => LogicalTy::None,
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
                 r#type: std::sync::Arc::new(r#type.subst(st, s)),
@@ -590,6 +593,7 @@ impl LogicalTy {
             LogicalTy::Snap { s } => s.any_var(st, p),
             LogicalTy::Perm { indices, .. } => indices.iter().any(|t| t.any_var(st, p)),
             LogicalTy::Root { .. } => false,
+            LogicalTy::Held { model } => model.any_var(st, p),
             LogicalTy::None => false,
             LogicalTy::Defined { r#type, value } => r#type.any_var(st, p) || value.any_var(st, p),
         }
@@ -610,6 +614,9 @@ impl LogicalTy {
                 r#type: std::sync::Arc::new(r#type.fill(st, fs)),
                 value: value.fill(st, fs),
             },
+            LogicalTy::Held { model } => LogicalTy::Held {
+                model: model.fill(st, fs),
+            },
             t => t.clone(),
         }
     }
@@ -620,6 +627,7 @@ impl LogicalTy {
             LogicalTy::Ty { r#type } => r#type.holes(st),
             LogicalTy::Snap { s } => TmId(s.0).holes(st),
             LogicalTy::Perm { indices, .. } => indices.iter().flat_map(|t| t.holes(st)).collect(),
+            LogicalTy::Held { model } => model.holes(st),
             LogicalTy::Defined { r#type, value } => {
                 let mut out = r#type.holes(st);
                 out.extend(value.holes(st));
@@ -2094,13 +2102,25 @@ impl<'p> Kernel<'p> {
             .iter()
             .map(|(x, (m, t))| (x.clone(), (*m, ty(st, t))))
             .collect();
+        out.held = vec![];
         out.needs = sig
             .needs
             .iter()
-            .map(|n| super::NeedsParam {
-                ty: n.ty.subst(st, &s),
-                after: n.after.as_ref().map(|a| a.subst(st, &s)),
-                ..n.clone()
+            .map(|n| {
+                let n = super::NeedsParam {
+                    ty: n.ty.subst(st, &s),
+                    after: n.after.as_ref().map(|a| a.subst(st, &s)),
+                    ..n.clone()
+                };
+                match lookup(&sig.held, n.name.as_str()) {
+                    Some(t) => {
+                        let t = ty(st, t);
+                        let (n, still) = held_entry(t, n);
+                        out.held.extend(still.map(|t| (n.name.clone(), t)));
+                        n
+                    }
+                    None => n,
+                }
             })
             .collect();
         out.ret = match &sig.ret {
@@ -2809,6 +2829,15 @@ impl<'p> Kernel<'p> {
                 }
                 Ok(())
             }
+            (LogicalTy::Held { model: a }, LogicalTy::Held { model: b }) => {
+                let a = lower(env.store(), inds, l, names, &[], *a)?;
+                let b = lower(env.store(), inds, l, names, &[], *b)?;
+                if a == b || env.equal_here(&a, &b)? {
+                    Ok(())
+                } else {
+                    Err("opaque entries over different types".into())
+                }
+            }
             (LogicalTy::Ty { r#type: a }, LogicalTy::Ty { r#type: b }) => {
                 let a = interned(ids, env, inds, l, names, *a)?;
                 let b = interned(ids, env, inds, l, names, *b)?;
@@ -2951,7 +2980,10 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn is_perm(&self, a: &LogicalTy) -> bool {
-        matches!(a, LogicalTy::Perm { .. } | LogicalTy::Root { .. })
+        matches!(
+            a,
+            LogicalTy::Perm { .. } | LogicalTy::Root { .. } | LogicalTy::Held { .. }
+        )
     }
 
     /// The root permission type `Abort`, which `abort` borrows
@@ -2973,6 +3005,8 @@ impl<'p> Kernel<'p> {
                     .copied()
                     .unwrap_or(true),
             },
+            // an opaque entry may be a linear permission (`core.entry.held`)
+            LogicalTy::Held { .. } => true,
             _ => false,
         }
     }
@@ -3000,6 +3034,7 @@ impl<'p> Kernel<'p> {
                     s: mk::scalar(st, u),
                 }
             }
+            LogicalTy::Held { model } => LogicalTy::Ty { r#type: *model },
             _ => LogicalTy::None,
         }
     }
@@ -3700,6 +3735,7 @@ fn erased_sig(
         erased: true,
         intrinsic: None,
         closed: vec![],
+        held: vec![],
     }
 }
 
@@ -4251,6 +4287,9 @@ impl Lo<'_> {
             LogicalTy::Root { .. } => {
                 Err("a root permission type is not a type of the kernel".into())
             }
+            LogicalTy::Held { .. } => {
+                Err("an opaque entry's type is not a type of the kernel".into())
+            }
             LogicalTy::None => Err("a type that is not represented in the kernel logic".into()),
             LogicalTy::Defined { r#type, .. } => self.ty(bound, r#type),
         }
@@ -4487,4 +4526,44 @@ pub fn positional(st: &mut Store, name: &str, shapes: Vec<Shape>) -> Shape {
         .map(|(i, s)| (i.to_string(), s))
         .collect();
     mk::record_shape(st, name, &fields)
+}
+
+/// A type with no type parameter and no associated type left: what an
+/// entry over it is is known (`core.entry.held`).
+fn ty_known(t: &Ty) -> bool {
+    match t {
+        Ty::Param { .. } | Ty::Assoc { .. } => false,
+        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => ty_known(t),
+        Ty::Tuple { elems: ts } | Ty::Named { args: ts, .. } => ts.iter().all(ty_known),
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            ty_known(ret) && params.iter().all(ty_known)
+        }
+        _ => true,
+    }
+}
+
+/// `core.entry.held`: a `needs` entry over the runtime type `t`, of type
+/// `held m` with `m` the model type of `t`, once `t` is replaced: a
+/// permission where `t` is a permission type, a logical value of the model
+/// type where `t` is known, and still opaque, with its type, otherwise.
+fn held_entry(t: Ty, n: super::NeedsParam) -> (super::NeedsParam, Option<Ty>) {
+    match (t, &n.ty) {
+        (Ty::Logical { ty }, _) => {
+            let perm = matches!(ty, LogicalTy::Perm { .. } | LogicalTy::Root { .. });
+            (super::NeedsParam { ty, perm, ..n }, None)
+        }
+        (t, LogicalTy::Held { model }) if ty_known(&t) => {
+            let ty = LogicalTy::Ty { r#type: *model };
+            (
+                super::NeedsParam {
+                    ty,
+                    perm: false,
+                    ..n
+                },
+                None,
+            )
+        }
+        (t, LogicalTy::Held { .. }) => (super::NeedsParam { perm: true, ..n }, Some(t)),
+        (t, _) => (n, Some(t)),
+    }
 }

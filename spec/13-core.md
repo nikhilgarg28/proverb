@@ -50,6 +50,7 @@ T ::= int(w, sign, size) | bool | char | float(w)   primitive; w is a concrete s
     | A                                       a logical type (in a field or parameter position)
 
 A ::= Int | Prop | @P | Snap T | K<T..>(t..)  | ..     the logic's types; K ranges over permission types
+    | held T                                  an entry of a type not yet known (core.entry.held)
     | N<T..>(t..)                             a logical type declared in D, opaque ones included
 
 M ::= val | & | &mut                          modes
@@ -197,6 +198,28 @@ and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).
 RFC 0011 distinguishes a checked body bearing a trust reason. A proof may
 use an explicit assumption site within that body under `trust.assume.local`.
 The check is required equally for elaborated and serialized Core input.
+
+r[core.entry.held]
+A `needs` entry may be declared over a runtime type `T` rather than a
+logical type: `z: M T`, the entry a source `needs(&T)` declares. What it is
+follows `T` once the signature's type parameters are replaced
+(`core.check.call`, `core.check.trait`), with `T` normalized
+(`core.ty.assoc`):
+
+- if `T` is a permission type (`K<T..>(t..)` or a root permission type in
+  type position), the entry is a permission of that type, taken by `M`;
+- if `T` has no type parameter or associated type left, the entry is a
+  logical value of `T`'s model type
+  ([types.logical.model.structural](02-types.md)), passed as a term;
+- otherwise the entry is opaque, of type `held T`. An opaque entry is
+  checked as a permission is: it is passed only as a variable or place whose
+  type is the same `held T`, by the entry's mode, and a `val` one is
+  consumed. Its snapshot is a value of `T`'s model type, which the logic may
+  read. No rule makes or duplicates an opaque entry.
+
+So a trait member's `&Self::N` entry is compared with an implementation's
+own entry after `Self` and `N` are replaced: with `N = Abort` it is the
+permission `Abort`, and with `N = ()` the unit value.
 
 r[core.syntax.decls]
 `D` holds the declarations of a program: structs, enums and unions;

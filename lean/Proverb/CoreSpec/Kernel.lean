@@ -109,6 +109,9 @@ inductive KTy where
   | perm (name : String) (indices : KTms)
   /-- A root permission type (`perm.root`). -/
   | root (r : RootPerm)
+  /-- An opaque entry over a runtime type not yet known, whose snapshot is
+  a value of the model type `model` (`core.entry.held`). -/
+  | held (model : KTm)
   | none
   /-- A defined variable's type and value, `v : A := t` (`core.ctx`). -/
   | defined (type : KTy) (value : KTm)
@@ -162,6 +165,7 @@ def KTy.key : KTy → String
   | .root .abort => "(root abort)"
   | .root .heap => "(root heap)"
   | .root .globals => "(root globals)"
+  | .held m => s!"(held {m.key})"
   | .none => "(none)"
   | .defined A v => s!"(defined {A.key} {v.key})"
 
@@ -361,6 +365,7 @@ def KTy.subst (σ : List (String × KTm)) : KTy → KTy
   | .snap s => .snap (s.subst σ)
   | .perm n is => .perm n (is.subst σ)
   | .root r => .root r
+  | .held m => .held (m.subst σ)
   | .none => .none
   | .defined A v => .defined (A.subst σ) (v.subst σ)
 
@@ -368,6 +373,7 @@ def KTy.fill (σ : List (Nat × KTm)) : KTy → KTy
   | .ty A => .ty (A.fill σ)
   | .snap s => .snap (s.fill σ)
   | .perm n is => .perm n (is.fill σ)
+  | .held m => .held (m.fill σ)
   | .defined A v => .defined (A.fill σ) (v.fill σ)
   | t => t
 
@@ -375,6 +381,7 @@ def KTy.holes : KTy → List (Nat × Option String)
   | .ty A => A.holes
   | .snap s => s.holes
   | .perm _ is => is.holes
+  | .held m => m.holes
   | .defined A v => A.holes ++ v.holes
   | _ => []
 
@@ -382,6 +389,7 @@ def KTy.abstr (p : String → Bool) : KTy → StateM (List KTm) KTy
   | .ty A => return .ty (← A.abstr p)
   | .snap s => return .snap (← s.abstr p)
   | .perm n is => return .perm n (← is.abstr p)
+  | .held m => return .held (← m.abstr p)
   | A => pure A
 
 def KTy.anyVar (p : String → Bool) : KTy → Bool
@@ -389,6 +397,7 @@ def KTy.anyVar (p : String → Bool) : KTy → Bool
   | .snap s => s.anyVar p
   | .perm _ is => is.anyVar p
   | .root _ => false
+  | .held m => m.anyVar p
   | .none => false
   | .defined A v => A.anyVar p || v.anyVar p
 
@@ -1758,6 +1767,7 @@ def lowerTy (inds : List ProofKernel.Inductive) (L : List (String × KTy)) (name
   | .snap s => lowerShape inds L names bound s
   | .perm n _ => throw s!"the permission type {n} is not a type of the kernel"
   | .root _ => throw "a root permission type is not a type of the kernel"
+  | .held _ => throw "an opaque entry's type is not a type of the kernel"
   | .none => throw "a type that is not represented in the kernel logic"
   | .defined A _ => lowerTy inds L names bound A
 
@@ -1860,6 +1870,7 @@ def convertible (P : Program) (L : List (String × KTy)) (A B : KTy) : Except St
     unless is.length == js.length do throw "permission types with different numbers of indices"
     for (i, j) in is.zip js do sameTerm P types i j
   | .root r, .root r' => unless r == r' do throw "different root permission types"
+  | .held m, .held m' => sameTerm P types (← lower P.inductives L names [] m) (← lower P.inductives L names [] m')
   | _, _ =>
     let a ← lowerTy P.inductives L names [] A
     let b ← lowerTy P.inductives L names [] B
@@ -1915,7 +1926,7 @@ def logic (P : Program) : Logic KTm KTy where
     | some s => .snap s
     | none => .none
   isPerm
-    | .perm _ _ | .root _ => true
+    | .perm _ _ | .root _ | .held _ => true
     | _ => false
   isAbort
     | .root .abort => true
@@ -1925,6 +1936,8 @@ def logic (P : Program) : Logic KTm KTy where
       match P.records.find? (·.name == n) with
       | some r => r.linear
       | none => (P.perms.lookup n).getD true
+    -- an opaque entry may be a linear permission (`core.entry.held`)
+    | .held _ => true
     | _ => false
   anyLT T := anyLT (image P) (normTy P T)
   permSnap
@@ -1933,6 +1946,7 @@ def logic (P : Program) : Logic KTm KTy where
       | some r => .snap (r.shape is.toList)
       | none => .snap (.scalar unitTy)
     | .root _ => .snap (.scalar unitTy)
+    | .held m => .ty m
     | _ => .none
   subst σ A := A.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
   substTm σ t := t.subst (typeModelTerms P (image P) σ.types σ.params ++ σ.terms)
@@ -2175,18 +2189,48 @@ def isRoot (_ : Program) : KTy → Bool
   | .root _ => true
   | _ => false
 
+/-- A type with no type parameter and no associated type left: what an
+entry over it is is known (`core.entry.held`). -/
+partial def tyKnown : Ty → Bool
+  | .param _ | .assoc .. => false
+  | .ptr T | .slice T | .array T _ => tyKnown T
+  | .tuple Ts | .named _ Ts _ => Ts.all tyKnown
+  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).all tyKnown
+  | _ => true
+
+/-- `core.entry.held`: a `needs` entry over the runtime type `T`, of type
+`held m` with `m` the model type of `T`, once `T` is replaced: a
+permission where `T` is a permission type, a logical value of the model
+type where `T` is known, and still opaque otherwise. -/
+def heldEntry (T : Ty) (n : NeedsParam KTy) : NeedsParam KTy × Option Ty :=
+  match T, n.ty with
+  | .logical A, _ => if A matches .perm .. | .root _ then ({ n with ty := A, perm := true }, none)
+    else ({ n with ty := A, perm := false }, none)
+  | T, .held m => if tyKnown T then ({ n with ty := .ty m, perm := false }, none)
+    else ({ n with perm := true }, some T)
+  | T, _ => (n, some T)
+
 /-- A signature with type parameters replaced by types, and the logical
 variables of those parameters (their snapshot types and dictionaries) by
-terms, as in `StructDecl.fieldsAt`. -/
+terms, as in `StructDecl.fieldsAt`. An entry over a type not yet known is
+settled where the type now is (`core.entry.held`). -/
 def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     (sig : FnSig KTm KTy) (indices : List (String × KTm) := []) : FnSig KTm KTy :=
   let σ := typeModelTerms P (image P) types params ++ indices
   let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
   let lt (A : KTy) : KTy := A.subst σ
+  let needs := sig.needs.map fun n =>
+    let n := { n with ty := lt n.ty, after := n.after.map lt }
+    match sig.held.lookup n.name with
+    | some T =>
+      let (n, T) := heldEntry (ty T) n
+      (n, T.map (n.name, ·))
+    | none => (n, none)
   { sig with
     generic := sig.generic.map fun e => (e.1, lt e.2)
     params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
-    needs := sig.needs.map fun n => { n with ty := lt n.ty, after := n.after.map lt }
+    needs := needs.map (·.1)
+    held := needs.filterMap (·.2)
     ret := match sig.ret with
       | .owned T => .owned (ty T)
       | .places cs => .places (cs.map fun c => (c.1, ty c.2))

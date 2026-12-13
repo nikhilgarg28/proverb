@@ -700,6 +700,64 @@ def tupleModel (a : KTm) : KTm :=
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
+/-- `T::Token` for the bound `T: Guard`. -/
+def tokenOf (T : Ty) : Ty := .assoc "Guard" "Token" [T] []
+
+/-- The entry `t: &T::Token` over a type not yet known (`core.entry.held`). -/
+def heldToken (T : String) : NeedsParam KTy :=
+  { name := "t", mode := .shr, ty := .held (.var s!"{T}::Guard::Token"), perm := true }
+
+/-- `trait Guard { type Token; fn fail(x: &Self) -> bool needs(t: &Self::Token); }` -/
+def guardTrait : TraitDecl :=
+  { name := "Guard", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Token"]
+    members := [("fail", { params := [("x", .shr, .param "Self")], needs := [heldToken "Self"]
+                           held := [("t", tokenOf (.param "Self"))], ret := .owned .bool })] }
+
+/-- `impl Guard for Pair { type Token = <token>; fail = pair_fail; }` -/
+def guardImpl (token : Ty) : Impl :=
+  { ty := pair, trait := "Guard", witness := star, assocTys := [("Token", token)], members := [("fail", "pair_fail")] }
+
+/-- `fn pair_fail(x: &Pair) -> bool needs(<t>) { true }` -/
+def pairFailSig (t : NeedsParam KTy) : Sig :=
+  { params := [("x", .shr, pair)], needs := [t], ret := .owned .bool }
+
+/-- `Guard::fail<T>(&x; t)`. -/
+def failOf (T : Ty) (x : String) (t : LArg KTm KTy) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .member "Guard" [T] "fail" } [.shr (loc x)] [t] [] [])
+      (.ret (.copy (loc "r")) []))
+
+/-- An entry over a type not yet known (`core.entry.held`): it is a
+permission where the type is a permission type, a logical value where the
+type is known, and opaque, passed only as itself, where it is not. -/
+def heldCases : List TraitCase :=
+  let abortT : Ty := .logical (.root .abort)
+  let unitArg : NeedsParam KTy := { name := "t", mode := .shr, ty := .ty unitTy }
+  let base (token : Ty) (t : NeedsParam KTy) : TraitCase :=
+    { name := "", traits := [guardTrait], impls := [flagImpl, guardImpl token]
+      fns := [("pair_get", pairGetSig), ("pair_fail", pairFailSig t)]
+      bodies := [("pair_get", pairGetBody), ("pair_fail", retBool true)]
+      sig := { concreteSig with needs := [{ abortNeeds with name := "t" }] }
+      body := failOf pair "p" (.perm "t" .shr), expect := "ok" }
+  let generic : Sig :=
+    { typeParams := [{ name := "T", bounds := ["Guard"] }], params := [("x", .shr, .param "T")]
+      needs := [heldToken "T"], held := [("t", tokenOf (.param "T"))], ret := .owned .bool }
+  [ { base abortT { abortNeeds with name := "t" } with
+        name := "an entry over an associated type that is a permission type is that permission" },
+    { base .bool unitArg with
+        name := "an entry over an associated type that is not a permission is a logical value"
+        impls := [flagImpl, guardImpl (.tuple [])], sig := concreteSig
+        body := failOf pair "p" (.term (c "PUnit.unit" [1])) },
+    { base abortT unitArg with
+        name := "an implementation whose entry is a value where the trait's is a permission"
+        expect := "core.check.trait" },
+    { base abortT { abortNeeds with name := "t" } with
+        name := "an opaque entry passed as itself", sig := generic
+        body := failOf (.param "T") "x" (.perm "t" .shr) },
+    { base abortT { abortNeeds with name := "t" } with
+        name := "an opaque entry is not a term", sig := generic
+        body := failOf (.param "T") "x" (.term (v "t")), expect := "core.check.call" } ]
+
 def traitCases : List TraitCase := [
   pickTuple (tupleModel (.nat 0)) "ok"
     "an implementation's witness at a tuple argument is a tuple of its components' models",
@@ -766,7 +824,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

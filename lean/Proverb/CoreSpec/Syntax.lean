@@ -417,6 +417,10 @@ structure FnSig (Tm LT : Type) where
   /-- The type, const and logical parameters bounded `Closed`, and the
   logical results declared `Closed` (`core.any.witness`). -/
   closed : List String := []
+  /-- The `needs` entries declared over a runtime type not yet known, each
+  with that type: an entry of the type `held A`, until the type is known
+  (`core.entry.held`). -/
+  held : List (String × CTy Tm LT) := []
 
 /-- The name `final x` has in a `gives` block (`core.syntax.functions`). -/
 def finalName (x : String) : String := "final " ++ x

@@ -176,6 +176,11 @@ pub enum LogicalTy {
     Root {
         r: RootPerm,
     },
+    /// An opaque entry over a runtime type not yet known, whose snapshot
+    /// is a value of the model type `model` (`core.entry.held`).
+    Held {
+        model: Tm,
+    },
     None,
     /// A defined variable's type and value, `v : A := t` (`core.ctx`).
     /// Shared: the checker's state holds one for each primitive result
@@ -945,6 +950,11 @@ pub struct FnSig {
     /// `Closed` (`core.any.witness`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub closed: Vec<String>,
+    /// The `needs` entries declared over a runtime type not yet known, each
+    /// with that type: an entry of the type `held A` until the type is
+    /// known (`core.entry.held`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub held: Vec<(String, Ty)>,
 }
 
 /// A binary arithmetic or bitwise operation.
