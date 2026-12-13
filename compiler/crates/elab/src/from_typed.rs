@@ -3724,6 +3724,11 @@ struct Body<'a> {
     tuples: BTreeSet<String>,
     /// How many blocks the current statement is inside.
     level: usize,
+    /// The rewrites in force, each with the level of the block it ends
+    /// with, innermost last (`logic.rewrite`): each is a fact
+    /// `$rewrite{n} : t = u`, and `$rewrite{n}.end` marks where it ends,
+    /// which is how the search knows which are in force at a hole.
+    rewrites: Vec<(usize, String)>,
     /// For a join point the result reaches the return through, its
     /// parameters: the `gives` at the value each arm jumps with.
     join_proofs: BTreeMap<String, Vec<(String, c::LogicalTy)>>,
@@ -3903,6 +3908,7 @@ impl<'a> Body<'a> {
             alias_holds: vec![],
             tuples: BTreeSet::new(),
             level: 0,
+            rewrites: vec![],
             join_proofs: BTreeMap::new(),
         })
     }
@@ -5190,8 +5196,8 @@ impl<'a> Body<'a> {
                 }
             }
             t::Stmt::Expr(e) => self.expr_into(e, Dest::Discard)?,
-            t::Stmt::Rewrite { from, .. } => {
-                return unsupported(from.node, "a rewrite in a run-time function");
+            t::Stmt::Rewrite { from, to, proof } => {
+                self.rewrite(from, to, proof.as_deref())?;
             }
         }
         if !self.ended() {
@@ -5221,10 +5227,63 @@ impl<'a> Body<'a> {
         self.alias_holds.retain(|(l, _)| *l < level);
         self.level -= 1;
         r?;
+        self.end_rewrites(level);
         if !self.ended() {
             self.end_to(depth)?;
         }
         Ok(())
+    }
+
+    /// `rewrite t => u using h;` in a run-time body (`logic.rewrite`):
+    /// the fact `$rewrite{n} : t = u`, by `h` or a hole for it, in force
+    /// to the end of the enclosing block. The search proves each goal
+    /// after it with the goal and the facts read along the rewrites in
+    /// force, in the order written (`search::rewrites`).
+    fn rewrite(&mut self, from: &t::Expr, to: &t::Expr, proof: Option<&t::Expr>) -> R<()> {
+        let prop = matches!(self.tys.d.ty(from.ty), t::Ty::Prop);
+        // propositions are rewritten along an equation of them; `<==>`
+        // would need propositional extensionality, which Core lacks
+        if prop
+            && let Some(p) = proof
+            && let t::Ty::Proof(q) = self.tys.d.ty(p.ty)
+            && matches!(
+                self.tys.d.term(*q).kind,
+                t::ExprKind::LogicOp {
+                    op: t::LogicOp::Iff,
+                    ..
+                }
+            )
+        {
+            return unsupported(from.node, "a rewrite of a proposition along `<==>`");
+        }
+        let ty = self.tys.logical_type(from.node, from.ty)?;
+        let t = self.logic_term(from)?;
+        let u = self.logic_term(to)?;
+        let h = match proof {
+            Some(p) => self.logic_term(p)?,
+            None => {
+                let id = self.next_id;
+                self.next_id += 1;
+                c::TmTree::Hole { id }
+            }
+        };
+        let x = self.fresh("rewrite");
+        self.let_fact(x.clone(), &c::tree::eq(ty, t, u), &h);
+        self.rewrites.push((self.level, x));
+        Ok(())
+    }
+
+    /// The rewrites of the block at `level` end with it.
+    fn end_rewrites(&mut self, level: usize) {
+        while let Some((l, x)) = self.rewrites.last()
+            && *l >= level
+        {
+            let x = format!("{x}.end");
+            self.rewrites.pop();
+            if !self.ended() {
+                self.let_fact(x, &c::tree::c("True", &[]), &c::tree::c("True.intro", &[]));
+            }
+        }
     }
 
     fn unit_into(&mut self, dest: Dest) {

@@ -2262,6 +2262,13 @@ impl<'a> Emit<'a> {
 
     /// Whether `n` is a call of an accessor (`fn.accessor`).
     fn accessor_call(&self, n: Node<'_>) -> bool {
+        // `f(..) # (h)`: the call, given its entries
+        if n.kind() == K::WithPerms {
+            return n
+                .children()
+                .find(|c| !c.is_token())
+                .is_some_and(|c| self.accessor_call(c));
+        }
         matches!(n.kind(), K::CallExpr | K::MethodCall)
             && self
                 .body
