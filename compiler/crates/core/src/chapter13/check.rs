@@ -5970,12 +5970,7 @@ fn copy_decls_ok(p: &Program) -> Chk<()> {
         };
         let unit =
             matches!(&sig.ret, FnResult::Owned { ty: Ty::Tuple { elems } } if elems.is_empty());
-        if !sig
-            .type_params
-            .iter()
-            .map(|q| (&q.name, &q.bounds))
-            .eq(ps.iter().map(|q| (&q.name, &q.bounds)))
-        {
+        if &sig.type_params != ps {
             return bad(
                 "its drop does not take the type's own type parameters, with the bounds the type declares",
             );
