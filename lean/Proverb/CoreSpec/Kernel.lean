@@ -804,6 +804,16 @@ structure EnumDecl where
   values are in a trait's logical members (`core.check.trait`). -/
   model : Option String := none
 
+/-- A struct's own model (`types.logical.model.replace`): its model type,
+a term over the logical variables of the struct's type parameters (each
+`a`'s snapshot type `a`, model type `a::model` and model function
+`a::model_of`), and the definition that reads a snapshot into it. The
+definition takes those variables in the order of the parameters, then the
+snapshot. -/
+structure OwnModel where
+  ty : KTm
+  fn : String
+
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
@@ -826,6 +836,9 @@ structure StructDecl where
   (`core.syntax.terms`), over the models of its type arguments: what its
   values are in a trait's logical members (`core.check.trait`). -/
   model : Option String := none
+  /-- Its own model, from its `Model` implementation, which replaces the
+  structural one wherever the struct is modeled. -/
+  own : Option OwnModel := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
@@ -1478,6 +1491,14 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .logical (.ty A) => some A
   | _, .param a => some (.var (modelName a))
   | fuel + 1, .named n ts _ => do
+    -- a struct's own model, at its type arguments' snapshot and model
+    -- types (`types.logical.model.replace`)
+    if let some o := (P.structs.find? (·.name == n)).bind (·.own) then
+      let d ← P.structs.find? (·.name == n)
+      let σ ← (d.typeParams.zip ts).flatMapM fun (a, T) => do
+        let M := (modelOfTy P fuel T).getD (image P T)
+        pure [(a.name, image P T), (modelName a.name, M)]
+      return o.ty.subst σ
     let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
       ((P.enums.find? (·.name == n)).bind (·.model))
     let args ← ts.mapM (modelOfTy P fuel)
@@ -1525,7 +1546,21 @@ def modelFnF (P : Program) : Nat → Ty → KTm
   | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
   | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
   | .slice U => seq U (seqList (image P U) (sliceRange (image P U)) (.bound 0))
-  | _ =>
+  | T'@(.named n ts _) =>
+    match k, P.structs.find? (·.name == n) with
+    -- a struct's own model: its definition at the type arguments' logical
+    -- variables, applied to the snapshot (`types.logical.model.replace`)
+    | k + 1, some d@{ own := some o, .. } =>
+      let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
+        [image P U, modelImage P U, modelFnF P k U]
+      let dom := match shapeOfTy P fuel T' with
+        | some s => .shapeTy s
+        | none => image P T'
+      .lam dom (apps (c o.fn) (args ++ [.bound 0]))
+    | _, _ => structural T'
+  | T' => structural T'
+  where
+  structural (T : Ty) : KTm :=
     -- the binder's domain is the snapshot type as a shape, so that the
     -- model reads it (`KTm.shape?`)
     let dom := match shapeOfTy P fuel T with
@@ -2838,6 +2873,24 @@ def Program.check (P : Program) : Chk Unit := do
           unless accepted (convertible P L q.ty (.ty B)) do
             throw { decl := name, rule := "core.check.prim",
                     detail := "the proof parameter does not have the operation's obligation" }
+  -- `types.logical.model.replace`: a struct's own model is its definition
+  -- read at its type parameters' logical variables and a snapshot, of the
+  -- model type, which names no model function
+  for d in P.structs do
+    if let some o := d.own then
+      let fail := fun (detail : String) =>
+        throw { decl := d.name, rule := "core.check.trait", detail }
+      let fns := d.typeParams.map (modelFnName ·.name)
+      if o.ty.anyVar (fns.contains ·) then
+        fail "the model type names a model function"
+      let P' := { P with scope := d.typeParams }
+      let some s := shapeOfTy P' fuel (.named d.name (d.typeParams.map (.param ·.name))
+          (d.indices.map .var))
+        | fail "the struct has no snapshot type"
+      let args := d.typeParams.flatMap fun a =>
+        [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name)]
+      unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
+        fail "the model definition does not read the struct's snapshot into its model type"
   -- `core.check.call`: only a trusted function, which has no
   -- body, gives logical results ahead of its result
   for (name, sig) in P.fns do

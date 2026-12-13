@@ -1193,6 +1193,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let model = env.models.get(&name).map(|m| m.name.clone());
             Ok(Elaborated::Struct(c::StructDecl {
                 model,
+                own: None,
                 name,
                 type_params: tys.ty_params(st, d.node, &s.type_params)?,
                 indices: s.indices.iter().map(|i| i.name.clone()).collect(),

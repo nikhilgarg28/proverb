@@ -2435,6 +2435,23 @@ impl<'p> Kernel<'p> {
             } => Some(*r#type),
             Ty::Param { name } => Some(mk::var(st, &model_name(name))),
             Ty::Named { name, args, .. } if fuel > 0 => {
+                // a struct's own model, at its type arguments' snapshot and
+                // model types (`types.logical.model.replace`)
+                if let Some(d) = self.program.structs.iter().find(|d| &d.name == name)
+                    && let Some(o) = &d.own
+                {
+                    let mut sigma = vec![];
+                    for (a, u) in d.type_params.iter().zip(args) {
+                        let image = self.image(st, u);
+                        let m = match self.model_of_ty_fuel(st, fuel - 1, u) {
+                            Some(m) => m,
+                            None => image,
+                        };
+                        sigma.push((a.name.clone(), image));
+                        sigma.push((model_name(&a.name), m));
+                    }
+                    return Some(o.ty.subst(st, &sigma));
+                }
                 let m = self
                     .program
                     .structs
@@ -2575,6 +2592,29 @@ impl<'p> Kernel<'p> {
                     unreachable!()
                 };
                 return mk::var(st, &model_fn_name(&assoc_name(a, &r#trait, &name)));
+            }
+            // a struct's own model: its definition at the type arguments'
+            // logical variables, applied to the snapshot
+            // (`types.logical.model.replace`)
+            Ty::Named { name, args, .. } if fuel > 0 => {
+                if let Some(d) = self.program.structs.iter().find(|d| d.name == name)
+                    && let Some(o) = &d.own
+                {
+                    let mut xs = vec![];
+                    for (_, u) in d.type_params.iter().zip(&args) {
+                        xs.push(self.image(st, u));
+                        xs.push(self.model_image(st, u));
+                        xs.push(self.model_fn_fuel(st, fuel - 1, u));
+                    }
+                    xs.push(mk::bound(st, 0));
+                    let f = c(st, &o.r#fn, &[]);
+                    let body = apps(st, f, xs);
+                    let domain = match self.shape_of_ty(st, t) {
+                        Some(s) => mk::shape_ty(st, s),
+                        None => self.image(st, t),
+                    };
+                    return mk::lam(st, domain, body);
+                }
             }
             _ => {}
         }

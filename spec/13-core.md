@@ -919,7 +919,15 @@ function `a::model_of : a -> a::model`; logic reads a value of `a` as
 `T`'s snapshot type, model type and `fun x => model x : M` (the identity
 where the two types agree), so that at `u32` the model of a value is its
 `Nat`. A struct or enum whose declaration names no model, or a type that
-holds one, is seen by its snapshot type. An implementation's function has
+holds one, is seen by its snapshot type. A struct whose declaration gives
+its own model, from its `Model` implementation
+([types.logical.model.replace](02-types.md)), is seen instead as that
+model type, a type over its type parameters' snapshot and model types, at
+its type arguments; its model function is the model definition the
+declaration names, at its type arguments' three variables and then the
+snapshot. The program is rejected unless that definition reads a snapshot
+of the struct into the model type under its type parameters' variables.
+An implementation's function has
 its member's signature with `Self` and the trait's parameters replaced:
 its parameter and result types are the same, and each of its generic
 parameters, `needs` and `gives` entries converts to the member's under the

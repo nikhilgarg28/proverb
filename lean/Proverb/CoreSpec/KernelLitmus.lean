@@ -694,6 +694,31 @@ def pickTuple (w : KTm) (expect : String) (name : String) : TraitCase :=
     traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
     impls := [flagImpl, { pickImpl tup with witness := w }] }
 
+/-- `Wrap<T>`'s own model, `T::model`, read by `wrap_model`, a definition
+over `T`'s three logical variables and a snapshot that reads its field `v`
+by `T::model_of` (`types.logical.model.replace`). -/
+def wrapModelDef : ProofKernel.Definition :=
+  let L := typeVarContext "T"
+  let (names, types) := telescope [] L
+  let shape := Shape.record "Wrap" (.ofList [("v", .scalar (.var "T"))])
+  let value := lower [] L names [] (.lam (.shapeTy shape) (.app (.var (modelFnName "T")) (.field (.bound 0) "v")))
+  let type := lower [] L names [] (.pi (.shapeTy shape) (.var (modelName "T")))
+  match value, type with
+  | .ok v, .ok t => { name := "wrap_model", type := closePi types t, value := closeLam types v }
+  | _, _ => { name := "wrap_model", type := .sort 0, value := .sort 0 }
+
+def ownWrap : StructDecl :=
+  { wrapDecl with own := some { ty := .var (modelName "T"), fn := "wrap_model" } }
+
+/-- `Pick` at a `Wrap<u8>` argument whose interface is its model: with its
+own model, the model of `u8`. -/
+def pickOwn (w : KTm) (expect : String) (name : String) (decl : StructDecl := ownWrap) : TraitCase :=
+  let arg := wrapOf u8
+  { pickCase name [] pair arg "p" expect (sig := concreteSig) with
+    traits := [{ pickTrait with interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }],
+    impls := [flagImpl, { pickImpl arg with witness := w }],
+    structs := [decl], definitions := [wrapModelDef] }
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
@@ -701,6 +726,13 @@ def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
 def traitCases : List TraitCase := [
+  pickOwn (.nat 0) "ok"
+    "an implementation's witness at a struct with its own model is a value of that model",
+  pickOwn (.nat 0) "core.check.trait" (decl := wrapDecl)
+    "an implementation's witness at a struct without its own model is not its argument's model",
+  pickOwn (c "Bool.true") "core.check.trait"
+    (decl := { wrapDecl with own := some { ty := boolTy, fn := "wrap_model" } })
+    "a struct's own model read by a definition of another type",
   pickTuple (tupleModel (.nat 0)) "ok"
     "an implementation's witness at a tuple argument is a tuple of its components' models",
   pickTuple (tupleSnapshot (intConst 0 8 false)) "core.check.trait"
