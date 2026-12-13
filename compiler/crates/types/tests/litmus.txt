@@ -27,6 +27,9 @@ gen-instance/argument-not-copy.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
 gen-param/field-of-parameter.reject.prvb: P0203
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0203
+mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
+mod-method/one-trait-no-application.reject.prvb: P0225
+mod-method/two-traits-still-clash.reject.prvb: P0219
 mod-vis/field-other-file.reject.prvb: P0204
 name-binding/constant-call.reject.prvb: P0209
 name-binding/nearest-call.reject.prvb: P0209
