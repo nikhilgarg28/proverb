@@ -20,3 +20,7 @@ jitter-store = { path = "store" }
 
 [features]
 demo = []
+
+[workspace]
+members = ["store"]
+resolver = "3"
