@@ -132,6 +132,23 @@ def cases : List RunCase := shiftCases ++ [
   arith "a bitwise exclusive or" .xor .checked u8 8 false 240 255,
   wide "a checked 128-bit multiplication that fits" .mul .checked true
     (2 ^ 40) (-(2 ^ 20)) (-(2 ^ 60)),
+  wide "a wide checked 128-bit multiplication that fits" .mul .checked true
+    (-(2 ^ 62)) (2 ^ 64) (-(2 ^ 126)),
+  wide "a wrapping 128-bit addition past the maximum" .add .wrapping true
+    (2 ^ 127 - 1) 1 (-(2 ^ 127)),
+  wide "a checked 128-bit addition past the maximum" .add .checked true (2 ^ 127 - 1) 1 0,
+  wide "a checked 128-bit division of the minimum by minus one" .div .checked true
+    (-(2 ^ 127)) (-1) 0,
+  wide "a wrapping 128-bit division of the minimum by minus one" .div .wrapping true
+    (-(2 ^ 127)) (-1) (-(2 ^ 127)),
+  wide "a wrapping unsigned 128-bit subtraction below zero" .sub .wrapping false
+    1 2 (2 ^ 128 - 1),
+  wide "a checked unsigned 128-bit addition past the maximum" .add .checked false
+    (2 ^ 128 - 1) 1 0,
+  wide "a wrapping unsigned 128-bit multiplication past the maximum" .mul .wrapping false
+    (2 ^ 64) (2 ^ 64) 0,
+  wide "a checked unsigned 128-bit multiplication past the maximum" .mul .checked false
+    (2 ^ 64) (2 ^ 64) 0,
   wide "a wrapping 128-bit division rounds toward zero" .div .wrapping true (-7) 2 (-3),
   wide "a checked 128-bit remainder by zero" .rem .checked true 7 0 0,
   wide "a checked unsigned 128-bit subtraction below zero" .sub .checked false 1 2 0,
@@ -168,7 +185,22 @@ def cases : List RunCase := shiftCases ++ [
   { name := "a checked conversion of a large unsigned value to signed", op := .convert .checked,
     ins := [u64], ret := i64, args := [int 9223372036854775808 64 false] }]
 
+/-- `fn ignore<T>(x: T)` drops `x` (`core.ctx.drop`), and `main` calls it
+at each of `types` before returning 42: erasure instantiates the drop at
+each type, and nothing it does can be seen. -/
+def dropProgram (P : Program) (types : List (Ty × Operand KTm KTy)) : Program :=
+  let done : S := .ret (int 42 32 true) []
+  let body := (types.zipIdx).foldr (init := done) fun ((T, v), i) k =>
+    .var s!"u{i}" (.tuple []) (.assign (loc s!"u{i}")
+      (.call { callee := .fn "ignore", types := [T] } [.val v] [] [] []) k)
+  { P with
+    fns := P.fns ++ [("drop", dropPrimSig), ("ignore", ignoreSig false),
+      ("main", { params := [], ret := .owned i32 })]
+    bodies := P.bodies ++ [("ignore", ignoreBody), ("main", body)] }
+
 def programs (base : Program) : List (String × Program) :=
-  cases.map fun t => (s!"primitive runs, {t.name}", t.program base)
+  cases.map (fun t => (s!"primitive runs, {t.name}", t.program base)) ++
+  [("primitive runs, a drop at two instances",
+    dropProgram base [(i32, int 5 32 true), (.int 8 false, int 7 8 false)])]
 
 end Proverb.CoreSpec.Kernel.PrimRunLitmus

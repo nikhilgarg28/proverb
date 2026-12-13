@@ -313,6 +313,10 @@ partial def prim (i : Intrinsic) (R : Kernel.Ty) (operands : List (List Cell)) :
 partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (args : List Binding) : M Flow := do
   tick
   let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
+  -- `drop<T>` (`core.ctx.drop`) ends a whole value. The core has no type
+  -- that implements `Drop` yet, so at every type the drop does nothing
+  -- that can be seen: the value is simply no longer used.
+  if sig.intrinsic == some .drop then return .ret []
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     return .ret (← prim i R (← args.mapM (read P)))
@@ -391,6 +395,8 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     exec P fr s
   | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ s => exec P fr s
+  -- `clear p` (RFC 0032) ends a plain value: nothing to do at run time.
+  | .clear _ s => exec P fr s
   | .release x _ s => exec P { fr with names := fr.names.filter (·.1 != x) } s
   | .endE x s => do
     match fr.names.lookup x with
@@ -423,7 +429,7 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
       let some (_, xs, s) := arms.find? (·.1 == v) | stuck s!"no arm for {v}"
       let mut names := fr.names
       let mut rest := cs
-      for (x, U) in xs.zip us do
+      for (x, U) in (xs.getD []).zip us do
         let n ← sizeM P U
         let l ← alloc (rest.take n)
         rest := rest.drop n

@@ -162,6 +162,7 @@ pub fn run_ir_native(ir: &Program, optimized: bool, llvm: bool) -> Result<String
         .position(|t| *t == Type::Unit)
         .map(TypeId)
         .ok_or("no unit type")?;
+    let wide = matches!(ir.types[result.0], Type::Integer { bits: 128, .. });
     let observe = match &ir.types[result.0] {
         Type::U32 => {
             "void test_observe(uint32_t x) { printf(\"returns %\" PRIu32 \"\\n\", x); }".to_string()
@@ -180,6 +181,15 @@ pub fn run_ir_native(ir: &Program, optimized: bool, llvm: bool) -> Result<String
                 .into()
         }
         Type::Unit => "void test_observe(void) { puts(\"returns ()\"); }".into(),
+        // A 128-bit result is passed by reference, as in `run_native`.
+        Type::Integer { bits: 128, signed } => format!(
+            "{WIDE_OBSERVER}{}",
+            if *signed {
+                "void test_observe(const test_i128 *p) { test_i128 n = *p; test_print_wide(n < 0 ? (test_u128)0 - (test_u128)n : (test_u128)n, n < 0); }"
+            } else {
+                "void test_observe(const test_u128 *p) { test_print_wide(*p, false); }"
+            }
+        ),
         other => {
             return Err(format!(
                 "the harness cannot observe a result of type {other:?}"
@@ -192,7 +202,11 @@ pub fn run_ir_native(ir: &Program, optimized: bool, llvm: bool) -> Result<String
         linkage: Linkage::Internal,
         params: vec![Param {
             local: LocalId(0),
-            mode: proverb_erase::Mode::Value,
+            mode: if wide {
+                proverb_erase::Mode::Shared
+            } else {
+                proverb_erase::Mode::Value
+            },
         }],
         result: unit,
         locals: vec![Local {
@@ -225,7 +239,11 @@ pub fn run_ir_native(ir: &Program, optimized: bool, llvm: bool) -> Result<String
                 Place::local(observed),
                 Value::Call(
                     observer,
-                    vec![Arg::Value(Operand::Read(Place::local(value)))],
+                    vec![if wide {
+                        Arg::Shared(Place::local(value))
+                    } else {
+                        Arg::Value(Operand::Read(Place::local(value)))
+                    }],
                 ),
             ),
             Stmt::Return(Operand::Unit),

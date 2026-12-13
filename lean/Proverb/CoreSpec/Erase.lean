@@ -656,6 +656,10 @@ def intrinsic (i : Intrinsic) (ret : Result KTm KTy) (as : List IArg) : LM IValu
     pure (.prim op .checked a b)
   | .not, [a] => pure (.not a)
   | .neg mode, [a] => pure (.neg mode a)
+  -- `drop<T>` (`core.ctx.drop`) at the type erasure instantiates: the
+  -- drop glue of that type. The core has no type that implements `Drop`
+  -- yet, so the glue of every type is empty and the drop is no operation.
+  | .drop, [_] => pure (.use .unit)
   | .convert mode, [a] =>
     match ret with
     | .owned (.int 32 false) => pure (.convert mode a .u32)
@@ -872,7 +876,7 @@ partial def chain : Stmt KTm KTy → LM Unit
     chain rest
   | .assign p r rest => do assign P p r; chain rest
   | .letE _ _ _ rest | .take _ _ rest | .put _ _ rest | .unpack _ rest | .destruct _ rest
-  | .pack _ _ rest | .select _ _ _ rest => chain rest
+  | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => chain rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
     chain rest
@@ -912,7 +916,7 @@ partial def chain : Stmt KTm KTy → LM Unit
         let some vi := vs.findIdx? (·.1 == v)
           | throwE (unsupported "a variant its enum does not declare")
         let mut locals := []
-        for (x, ft) in xs.zip vs[vi]!.2 do
+        for (x, ft) in (xs.getD []).zip vs[vi]!.2 do
           if let some l ← liftM (bindLocal P x ft) then locals := locals ++ [l]
         let body ← nested body
         setNames saved
