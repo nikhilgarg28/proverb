@@ -4017,7 +4017,7 @@ struct Lo<'a> {
 
 /// [`Lo::products`]: by the fields' shapes, the record's name and the
 /// binder depth.
-type Products = std::collections::HashMap<(Vec<Shape>, String, usize), Rc<Product>>;
+type Products = std::collections::HashMap<(Vec<Shape>, String, usize, u32), Rc<Product>>;
 
 /// A record shape's product at a binder depth: its field types, the
 /// family of each pair ([`runtime_model::families`]) and its unit value.
@@ -4128,42 +4128,38 @@ impl Lo<'_> {
 
     /// The shape of a term that names a struct value, read from the
     /// context.
-    ///
-    /// With it, the depth of `bound` it stands at: a binder's shape that
-    /// names binders outside it stands where the binder does, and is
-    /// lowered there and moved to where the term is (`Kernel.shapeOf`
-    /// lifts it instead); a shape that names none stands anywhere.
-    fn shape_of(&self, bound: &[Option<Shape>], t: Tm) -> Result<(Shape, usize), String> {
+    /// With the shape, the number of binders between where it was written
+    /// and here: a binder's domain was written under the binders outside
+    /// it, so the shape of the variable `i` is `i + 1` binders out.
+    fn shape_of(&self, bound: &[Option<Shape>], t: Tm) -> Result<(Shape, u32), String> {
         match self.st.tm_view(t) {
-            View::Bound { i } => {
-                let j = (i as usize)
-                    .checked_add(1)
-                    .and_then(|j| bound.len().checked_sub(j));
-                match j.and_then(|j| bound[j].map(|s| (s, j))) {
-                    Some((s, j)) if !self.st.info(s.0).closed() => Ok((s, j)),
-                    Some((s, _)) => Ok((s, bound.len())),
-                    None => Err("a bound variable that is not a described runtime value".into()),
-                }
-            }
+            View::Bound { i } => (i as usize)
+                .checked_add(1)
+                .and_then(|j| bound.len().checked_sub(j))
+                .and_then(|j| bound[j])
+                .map(|s| (s, i + 1))
+                .ok_or_else(|| {
+                    "a bound variable that is not a described runtime value".to_string()
+                }),
             View::Var { x } => {
                 let x = self.name(x);
                 lookup(self.l, x)
                     .and_then(LogicalTy::shape)
-                    .map(|s| (s, bound.len()))
+                    .map(|s| (s, 0))
                     .ok_or_else(|| format!("{x} is not a described runtime value"))
             }
             View::Field { t, f } => {
                 let f = self.name(f);
-                let (s, d) = self.shape_of(bound, t)?;
+                let (s, k) = self.shape_of(bound, t)?;
                 let Some((_, fields)) = self.record(s) else {
                     return Err(format!("a field {f} of a value that is not a struct"));
                 };
                 lookup(&fields, f)
-                    .map(|s| (*s, d))
+                    .map(|s| (*s, k))
                     .ok_or_else(|| format!("no field {f}"))
             }
             View::SetField { t, .. } => self.shape_of(bound, t),
-            View::Record { s, .. } | View::Variant { s, .. } => Ok((s, bound.len())),
+            View::Record { s, .. } | View::Variant { s, .. } => Ok((s, 0)),
             _ => Err("the type of this term is not a struct's snapshot type".into()),
         }
     }
@@ -4206,7 +4202,7 @@ impl Lo<'_> {
 
     /// Field `f` of `inner`, a struct value.
     fn field(&self, bound: &[Option<Shape>], inner: Tm, f: &str) -> Result<Term, String> {
-        let (s, d) = self.shape_of(bound, inner)?;
+        let (s, k) = self.shape_of(bound, inner)?;
         let Some((name, fields)) = self.record(s) else {
             return Err(format!("a field {f} of a value that is not a struct"));
         };
@@ -4214,44 +4210,12 @@ impl Lo<'_> {
             .iter()
             .position(|e| e.0 == f)
             .ok_or_else(|| format!("no field {f}"))?;
-        let product = self.product_at(bound, d, &name, &fields)?;
+        let product = self.product_of(bound, k, &name, &fields)?;
         runtime_model::project_at(&product.types, &product.families, self.tm(bound, inner)?, i)
     }
 
-    /// [`Self::product_of`] of a shape that stands at depth `d` of
-    /// `bound` ([`Self::shape_of`]), moved to `bound`'s depth.
-    fn product_at(
-        &self,
-        bound: &[Option<Shape>],
-        d: usize,
-        name: &str,
-        fields: &[(String, Shape)],
-    ) -> Result<Rc<Product>, String> {
-        let p = self.product_of(&bound[..d], name, fields)?;
-        let by = (bound.len() - d) as u32;
-        if by == 0 {
-            return Ok(p);
-        }
-        let lift = |ts: &[Term]| {
-            ts.iter()
-                .map(|t| runtime_model::shift(t, by, 0))
-                .collect::<Result<Vec<_>, _>>()
-        };
-        Ok(Rc::new(Product {
-            types: lift(&p.types)?,
-            families: lift(&p.families)?,
-            unit: runtime_model::shift(&p.unit, by, 0)?,
-        }))
-    }
-
-    /// [`Self::lowered`] of a shape that stands at depth `d` of `bound`,
-    /// moved to `bound`'s depth.
-    fn lowered_at(&self, bound: &[Option<Shape>], d: usize, s: Shape) -> Result<Lowered, String> {
-        let x = self.lowered(&bound[..d], s)?;
-        x.lifted((bound.len() - d) as u32)
-    }
-
-    /// The struct value of shape `name { fields }` with `values`, lowered.
+    /// The struct value of shape `name { fields }`, written `k` binders
+    /// out, with `values`, lowered.
     fn product(
         &self,
         bound: &[Option<Shape>],
@@ -4260,6 +4224,27 @@ impl Lo<'_> {
         fields: &[(String, Shape)],
         values: &[Term],
     ) -> Result<Term, String> {
+        let p = self.product_of(bound, k, name, fields)?;
+        runtime_model::product_value_at(&p.types, &p.families, values, p.unit.clone())
+    }
+
+    /// The product of a record shape's fields, built once per lowering.
+    fn product_of(
+        &self,
+        bound: &[Option<Shape>],
+        k: u32,
+        name: &str,
+        fields: &[(String, Shape)],
+    ) -> Result<Rc<Product>, String> {
+        let key = (
+            fields.iter().map(|f| f.1).collect::<Vec<_>>(),
+            name.to_string(),
+            bound.len(),
+            k,
+        );
+        if let Some(p) = self.products.borrow().get(&key) {
+            return Ok(Rc::clone(p));
+        }
         let types = self.shapes(bound, k, fields)?;
         let (tail, unit) = runtime_model::marker(&origin(name))?;
         let families = runtime_model::families(&types, &tail)?;
@@ -4323,7 +4308,7 @@ impl Lo<'_> {
             View::Field { t: inner, f } => self.field(bound, inner, self.name(f))?,
             View::SetField { t: inner, f, v } => {
                 let f = self.name(f);
-                let (s, d) = self.shape_of(bound, inner)?;
+                let (s, k) = self.shape_of(bound, inner)?;
                 let Some((name, fields)) = self.record(s) else {
                     return Err(format!("a field {f} of a value that is not a struct"));
                 };
@@ -4340,8 +4325,7 @@ impl Lo<'_> {
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let p = self.product_at(bound, d, &name, &fields)?;
-                runtime_model::product_value_at(&p.types, &p.families, &values, p.unit.clone())?
+                self.product(bound, k, &name, &fields, &values)?
             }
             View::Record { s, values } => {
                 let Some((name, fields)) = self.record(s) else {
@@ -4397,7 +4381,7 @@ impl Lo<'_> {
                 // components' models, a component whose model type is its
                 // snapshot type kept as it is
                 Some(fields) => {
-                    let (s, d) = self.shape_of(bound, inner)?;
+                    let (s, k) = self.shape_of(bound, inner)?;
                     let Some((_, sources)) = self.record(s) else {
                         return Err("the model of a tuple of a value that is not a tuple".into());
                     };
@@ -4411,21 +4395,18 @@ impl Lo<'_> {
                         };
                         let field = self.field(bound, inner, f)?;
                         let model = self.tm(bound, r#type)?;
-                        let source_ty = self.shape(&bound[..d], *source)?;
-                        let source_ty =
-                            runtime_model::shift(&source_ty, (bound.len() - d) as u32, 0)?;
-                        values.push(if source_ty == model {
+                        values.push(if self.shape_at(bound, k, *source)? == model {
                             field
                         } else {
-                            let x = self.lowered_at(bound, d, *source)?;
+                            let x = self.lowered_at(bound, k, *source)?;
                             model_term(self.inds, &x, field, &model)?
                         });
                     }
                     self.product(bound, 0, "()", &fields, &values)?
                 }
                 None => {
-                    let (s, d) = self.shape_of(bound, inner)?;
-                    let shape = self.lowered_at(bound, d, s)?;
+                    let (s, k) = self.shape_of(bound, inner)?;
+                    let shape = self.lowered_at(bound, k, s)?;
                     let value = self.tm(bound, inner)?;
                     model_term(self.inds, &shape, value, &self.tm(bound, r)?)?
                 }
@@ -4550,36 +4531,6 @@ impl Lo<'_> {
 struct Lowered {
     ty: Term,
     kind: LoweredKind,
-}
-
-impl Lowered {
-    /// Moved under `by` more binders.
-    fn lifted(self, by: u32) -> Result<Lowered, String> {
-        if by == 0 {
-            return Ok(self);
-        }
-        let lift = |t: &Term| runtime_model::shift(t, by, 0).map_err(|e| e.to_string());
-        let all = |xs: Vec<Lowered>| {
-            xs.into_iter()
-                .map(|x| x.lifted(by))
-                .collect::<Result<Vec<_>, _>>()
-        };
-        Ok(Lowered {
-            ty: lift(&self.ty)?,
-            kind: match self.kind {
-                LoweredKind::Scalar { model_of } => LoweredKind::Scalar {
-                    model_of: model_of.as_ref().map(lift).transpose()?,
-                },
-                LoweredKind::Record { fields, tail } => LoweredKind::Record {
-                    fields: all(fields)?,
-                    tail: lift(&tail)?,
-                },
-                LoweredKind::Enum { variants } => LoweredKind::Enum {
-                    variants: variants.into_iter().map(all).collect::<Result<_, _>>()?,
-                },
-            },
-        })
-    }
 }
 
 enum LoweredKind {

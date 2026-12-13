@@ -7183,7 +7183,7 @@ impl<'a> Body<'a> {
                 t::Entry::Perm {
                     ty,
                     mode: t::Mode::Shr,
-                } if !self.tys.perm_ty(*ty) => {
+                } if !self.tys.perm_ty(*ty) && !self.tys.held_ty(*ty) => {
                     match self.perms.iter().find(|(_, u)| self.same_ty(*u, *ty)) {
                         Some((x, _)) => c::LArg::Term {
                             t: c::tree::id(
