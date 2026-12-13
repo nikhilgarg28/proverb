@@ -1,0 +1,19 @@
+//~ exit 2
+// A goal proved by cases on an enum value that a fact matches on
+// (`logic.hole.fact`): each case of `r`, then of its payload.
+enum Dir { Left, Right }
+fn pick(r: Option<Dir>) -> (n: u32) gives(@(match r { Some(Dir::Left) => n == 1, Some(Dir::Right) => n == 2, None => n == 3 })) {
+    match r {
+        Some(Dir::Left) => 1,
+        Some(Dir::Right) => 2,
+        None => 3,
+    }
+}
+fn positive(n: u32) -> u32 needs(@(1 <= n && n <= 3)) { n }
+fn through(r: Option<Dir>) -> u32 {
+    let n = pick(r);
+    positive(n)
+}
+fn main() -> u32 {
+    through(Some(Dir::Right))
+}
