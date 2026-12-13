@@ -86,7 +86,7 @@ represents. The shape of `t` is read from `L`, or for a variable the term
 binds, from the binder's snapshot type.
 
 r[core.syntax.steps]
-A resource step `g` is one of: the token rules; the construction or
+A permission step `g` is one of: the deed rules; the construction or
 taking apart of a logical struct or enum that contains a permission; the
 construction of a logical trait value (core.any.construct); `cast`
 on a permission; or a logic fn whose signature mentions a permission. A
@@ -982,8 +982,8 @@ The remaining forms step as follows.
 | `[o, ..]`, `[o; n]`, `(o, ..)` | Evaluate the operands; store their cells in order |
 | `return` | Pop the frame; deliver the result |
 | `end x` | Free the block of `x` |
-| A checked primitive | Compute; on overflow, go to the abort state |
-| `abort` | Go to the abort state |
+| A primitive | Compute: a proved one the mathematical result, a wrapping one the result modulo `2^W`, an overflowing one that and whether it differs |
+| `abort &k` | Go to the abort state |
 | `Any<..>[C..; t..](o)` | Evaluate `o`; store the witness cell holding `C..` (frame substituted), then its cells |
 | `open p: T as <..> { s }` | Bind the opened type names to the types in the witness cell at `p`; continue with `s` |
 

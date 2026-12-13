@@ -943,6 +943,9 @@ pub struct Kernel<'p> {
     /// Which parameters each struct and enum holds inline, found when a
     /// trait value type first asks (`core.any.type`).
     held: Rc<std::cell::OnceCell<super::founded::Held>>,
+    /// The context of the last judgement, lowered, which `env` keeps
+    /// checked: shared with `env`.
+    tele: Rc<RefCell<Telescope>>,
     pub scope: Vec<TyParam>,
 }
 
@@ -1597,6 +1600,19 @@ impl<'p> Kernel<'p> {
             program,
             env: Rc::new(RefCell::new(admit(program))),
             held: Rc::default(),
+            tele: Rc::default(),
+            scope: vec![],
+        }
+    }
+
+    /// A kernel whose definitions `checked` names are a library's,
+    /// checked when it was built, and admitted without checking again.
+    pub fn new_after(program: &'p Program, checked: &dyn Fn(&str) -> bool) -> Kernel<'p> {
+        Kernel {
+            program,
+            env: Rc::new(RefCell::new(admit_after(program, checked))),
+            held: Rc::default(),
+            tele: Rc::default(),
             scope: vec![],
         }
     }
@@ -1626,6 +1642,7 @@ impl<'p> Kernel<'p> {
             program: self.program,
             env: Rc::clone(&self.env),
             held: Rc::clone(&self.held),
+            tele: Rc::clone(&self.tele),
             scope,
         }
     }
