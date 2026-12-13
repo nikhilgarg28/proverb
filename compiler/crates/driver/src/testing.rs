@@ -22,6 +22,8 @@ use std::{fmt::Write, fs, thread};
 pub struct Test {
     pub name: String,
     bridge: String,
+    #[serde(default)]
+    path: String,
     ignored: bool,
 }
 
@@ -279,6 +281,11 @@ pub fn discover(
             tests.push(Test {
                 name,
                 bridge: report.name.clone(),
+                path: format!(
+                    "{}::{}",
+                    world.module(file.module).path.join("::"),
+                    report.name
+                ),
                 ignored: ignored_test(node, &file.text),
             });
         }
@@ -395,7 +402,8 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--test" => {
                 integration = Some(args.next().ok_or("--test needs a target name")?.clone())
             }
-            "--lib"
+            "--chapter13"
+            | "--lib"
             | "--no-default-features"
             | "--workspace"
             | "--timings"
@@ -652,20 +660,73 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
     Ok(results)
 }
 
+enum CheckedTarget<'p> {
+    Legacy(proverb_erase::Checked<'p>),
+    Chapter13(proverb_erase::Program),
+}
+
+// The source wrapper has passed the same checks as the test. Publish only
+// that exact definition, after checking the two words our launcher reads.
+fn publish_reports(ir: &mut proverb_erase::Program, tests: &[Test]) -> Result<()> {
+    use proverb_erase::{Linkage, Type};
+    for test in tests {
+        let invalid = || backend_error(format!("invalid checked report bridge for {}", test.name));
+        let mut matches = ir.functions.iter_mut().filter(|f| f.name == test.path);
+        let f = matches.next().ok_or_else(invalid)?;
+        if matches.next().is_some() || f.body.is_none() || !f.params.is_empty() {
+            return Err(invalid());
+        }
+        let Type::Struct(i) = ir.types[f.result.0] else {
+            return Err(invalid());
+        };
+        let d = &mut ir.structs[i];
+        if !d.copy
+            || !d.discard
+            || d.has_erased_fields
+            || !d
+                .fields
+                .iter()
+                .map(|x| (x.name.as_str(), &ir.types[x.ty.0]))
+                .eq([("failed", &Type::U32), ("code", &Type::U32)])
+        {
+            return Err(invalid());
+        }
+        d.linkage = Linkage::Export("NumericReport".into());
+        f.linkage = Linkage::Export(test.bridge.clone());
+    }
+    Ok(())
+}
+
 fn check<'p>(
     loaded: &'p Loaded,
     options: &Options,
     timings: &mut Timings,
-) -> Result<proverb_erase::Checked<'p>> {
+) -> Result<CheckedTarget<'p>> {
+    if let crate::pipeline::Core::Chapter13(source) = &loaded.core {
+        let mut joined = source.program.clone();
+        let mut st = proverb_store::terms::Store::over_sealed(source.store.clone());
+        let checked =
+            crate::build::check_chapter13(source, loaded, options, timings, &mut st, &mut joined)?;
+        let mut ir = timings
+            .measure("test-erase", || {
+                proverb_erase::chapter13::erase_with(
+                    &checked,
+                    options.target,
+                    options.specialization(),
+                    options.threads,
+                )
+            })
+            .map_err(|e| backend_error(e.to_string()))?;
+        publish_reports(&mut ir, &loaded.tests)?;
+        proverb_codegen::Interface::new(&ir, options.threads).map_err(backend_error)?;
+        return Ok(CheckedTarget::Chapter13(ir));
+    }
     let crate::pipeline::Core::Legacy(program) = &loaded.core else {
-        return Err(Failure::new(
-            900,
-            "tests are not supported on the chapter 13 path yet",
-            "Test without --chapter13.",
-        ));
+        unreachable!()
     };
     loaded
         .checked(program, options.threads, timings)
+        .map(CheckedTarget::Legacy)
         .map_err(|e| {
             loaded
                 .report_index_obligation(&e.message, options.json)
@@ -686,7 +747,7 @@ fn check<'p>(
 
 fn run_target(
     loaded: &Loaded,
-    checked: &proverb_erase::Checked<'_>,
+    checked: &CheckedTarget<'_>,
     (tests, ignored): (&[usize], usize),
     directory: &Path,
     options: &Options,
@@ -833,7 +894,7 @@ fn run_target(
 
 fn build(
     loaded: &Loaded,
-    checked: &proverb_erase::Checked<'_>,
+    checked: &CheckedTarget<'_>,
     tests: &[usize],
     options: &Options,
     scratch: &Scratch,
@@ -860,11 +921,18 @@ fn build(
     if let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)? {
         return Ok(cached);
     }
-    let ir = timings
-        .measure("test-erase", || {
-            proverb_erase::erase(checked, options.threads)
-        })
-        .map_err(|e| backend_error(e.to_string()))?;
+    let legacy;
+    let ir = match checked {
+        CheckedTarget::Chapter13(ir) => ir,
+        CheckedTarget::Legacy(checked) => {
+            legacy = timings
+                .measure("test-erase", || {
+                    proverb_erase::erase(checked, options.threads)
+                })
+                .map_err(|e| backend_error(e.to_string()))?;
+            &legacy
+        }
+    };
     let mut bindings = proverb_codegen::Options::model_memory();
     bindings.threads = options.threads;
     let wanted: std::collections::BTreeSet<_> = tests
@@ -892,7 +960,7 @@ fn build(
         .collect();
     let prepared = timings
         .measure("test-native-prepare", || {
-            proverb_codegen::Prepared::for_roots(&ir, &bindings, &roots)
+            proverb_codegen::Prepared::for_roots(ir, &bindings, &roots)
         })
         .map_err(backend_error)?;
     let launcher = format!("{REPORT_ABI}{LAUNCHER}");

@@ -103,10 +103,16 @@ impl<'p> Prepared<'p> {
                         todo.push(id);
                     }
                     Reference::Static(id) => {
-                        statics
-                            .as_mut()
-                            .expect("selected roots have a static set")
-                            .insert(id);
+                        // A dictionary stores addresses of methods and drop glue.
+                        // Their bodies may themselves reference further tables.
+                        if statics.as_mut().unwrap().insert(id) {
+                            for operand in &program.statics[id].init {
+                                if let Operand::Function(g) = operand {
+                                    called.insert(*g);
+                                    todo.push(*g);
+                                }
+                            }
+                        }
                     }
                 });
             }
@@ -118,6 +124,13 @@ impl<'p> Prepared<'p> {
                         called.insert(id);
                     }
                 });
+            }
+            for data in &program.statics {
+                for operand in &data.init {
+                    if let Operand::Function(id) = operand {
+                        called.insert(*id);
+                    }
+                }
             }
             None
         };

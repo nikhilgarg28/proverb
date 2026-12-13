@@ -254,20 +254,16 @@ fn build(
     emit(ir, entry, loaded, options, timings, toolchain)
 }
 
-/// Build from a chapter 13 program: the chapter 13 checker, erasure, then
-/// the same backends as the old path.
-fn build_chapter13(
+/// Builds and test targets use the same admission, filling, diagnostic and warning path.
+pub(crate) fn check_chapter13<'p>(
     source: &Chapter13,
     loaded: &Loaded,
     options: &Options,
     timings: &mut Timings,
-    toolchain: Option<&Toolchain>,
-) -> Result<Option<PathBuf>> {
-    use proverb_erase::chapter13::{Checked13, erase_with};
-    // The program follows the toolchain's checked standard library and the
-    // prelude already.
-    let mut joined = source.program.clone();
-    let mut st = proverb_store::terms::Store::over_sealed(source.store.clone());
+    st: &'p mut proverb_store::terms::Store,
+    joined: &'p mut proverb_core::chapter13::Program,
+) -> Result<proverb_erase::chapter13::Checked13<'p>> {
+    use proverb_erase::chapter13::Checked13;
     // One pass checks the program's own bodies and fills the holes
     // elaboration left, by elaboration's search, each proof checked where
     // it stands (`elab.hole`); the library's are checked already
@@ -275,8 +271,8 @@ fn build_chapter13(
     let checked = timings
         .measure("chapter13-check", || {
             Checked13::filling_after(
-                &mut st,
-                &mut joined,
+                st,
+                joined,
                 &proverb_elab::from_typed::FactSearch,
                 source.library_kernel.as_deref(),
             )
@@ -336,6 +332,24 @@ fn build_chapter13(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
+    Ok(checked)
+}
+
+/// Build from a chapter 13 program: the chapter 13 checker, erasure, then
+/// the same backends as the old path.
+fn build_chapter13(
+    source: &Chapter13,
+    loaded: &Loaded,
+    options: &Options,
+    timings: &mut Timings,
+    toolchain: Option<&Toolchain>,
+) -> Result<Option<PathBuf>> {
+    use proverb_erase::chapter13::erase_with;
+    // The program follows the toolchain's checked standard library and the
+    // prelude already.
+    let mut joined = source.program.clone();
+    let mut st = proverb_store::terms::Store::over_sealed(source.store.clone());
+    let checked = check_chapter13(source, loaded, options, timings, &mut st, &mut joined)?;
     let policy = options.specialization();
     let unsupported = |e: proverb_erase::Error| {
         let failure = Failure::new(
