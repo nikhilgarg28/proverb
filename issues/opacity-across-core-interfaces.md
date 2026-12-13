@@ -8,7 +8,7 @@
 ## Question
 
 Should a checked Core interface enforce the same body visibility that
-source elaboration promises? RFC 0063 retains transparent kernel conversion.
+source elaboration promises? The [RFC 0063 proposal](https://github.com/nikhilgarg28/proverb/blob/ac166942382cb99fd85757e46750bc897a54285e/design/rfcs/0063-search-visible-bodies.md#L33-L41) retains transparent kernel conversion.
 A client can currently close the equation for a call of a closed function
 by reflexivity. Filtering search candidates alone leaves the same path open
 to an explicitly supplied term.
