@@ -681,6 +681,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
             linear: false,
             drops: false,
             drop: None,
+            union: false,
         }),
     };
     vec![p, e]
@@ -1168,6 +1169,7 @@ fn generic_opt() -> t::TypedDecl {
             linear: false,
             drops: false,
             drop: None,
+            union: false,
         }),
     }
 }
@@ -1519,6 +1521,7 @@ fn generic_choice() -> t::TypedDecl {
             linear: false,
             drops: false,
             drop: None,
+            union: false,
         }),
     }
 }
@@ -3065,6 +3068,7 @@ fn logical_adt(generic: bool) -> t::TypedDecl {
                 linear: false,
                 drops: false,
                 drop: None,
+                union: false,
             }),
         )
     } else {
@@ -3372,6 +3376,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
             linear: false,
             drops: false,
             drop: None,
+            union: false,
         }),
     };
     let l = b.local("l", nats);
@@ -3536,6 +3541,7 @@ fn nats_decl() -> t::TypedDecl {
             linear: false,
             drops: false,
             drop: None,
+            union: false,
         }),
     }
 }
