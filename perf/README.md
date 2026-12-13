@@ -1,5 +1,7 @@
 # Compile-time log
 
+See [checking staged record initialization](partial/README.md) for the Chapter 13 proof benchmarks.
+
 `log.jsonl` holds one line per recorded run of `cargo xtask bench`, oldest
 first. A run times the core checker on generated programs of known size and
 is recorded with `cargo xtask bench --record --note "<what changed>"`.

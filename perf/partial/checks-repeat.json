@@ -1,0 +1,56 @@
+{
+  "drivers": {
+    "before": "516a9455de2dba17713983ceb3eaed299242b980f3714781c4c35c68e7ed612d",
+    "after": "8a2db00618855a638b663529ec762d1c5fe8e284966d281dfd17039e9cda3045"
+  },
+  "runs": [
+    {
+      "program": "packet.prvb",
+      "driver": "after",
+      "wall_s": 4.22,
+      "cpu_s": 2.469
+    },
+    {
+      "program": "packet.prvb",
+      "driver": "before",
+      "wall_s": 3.419,
+      "cpu_s": 2.757
+    },
+    {
+      "program": "packet.prvb",
+      "driver": "before",
+      "wall_s": 7.478,
+      "cpu_s": 3.252
+    },
+    {
+      "program": "packet.prvb",
+      "driver": "after",
+      "wall_s": 3.435,
+      "cpu_s": 1.499
+    },
+    {
+      "program": "combo.prvb",
+      "driver": "after",
+      "wall_s": 25.838,
+      "cpu_s": 13.443
+    },
+    {
+      "program": "combo.prvb",
+      "driver": "before",
+      "wall_s": 79.885,
+      "cpu_s": 43.995
+    },
+    {
+      "program": "combo.prvb",
+      "driver": "before",
+      "wall_s": 74.534,
+      "cpu_s": 47.979
+    },
+    {
+      "program": "combo.prvb",
+      "driver": "after",
+      "wall_s": 23.933,
+      "cpu_s": 19.372
+    }
+  ]
+}
