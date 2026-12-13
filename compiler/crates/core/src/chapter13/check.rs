@@ -6153,12 +6153,17 @@ struct Body<'a> {
     checked: bool,
 }
 
+struct BodyIndex<'a> {
+    jobs: Vec<Body<'a>>,
+    /// One bit per ordinary signature, in declaration order.
+    defined: Vec<bool>,
+}
+
 fn function_bodies<'a>(
     st: &mut Store,
     p: &'a Program,
     base: Option<&Program>,
-) -> Chk<Vec<Body<'a>>> {
-    use std::collections::{HashMap, HashSet};
+) -> Chk<BodyIndex<'a>> {
     need!(
         matches!(p.pointer_width, None | Some(32 | 64)),
         Rule::SyntaxDecls,
@@ -6169,16 +6174,19 @@ fn function_bodies<'a>(
         .iter()
         .flat_map(|r| super::kernel::record_fns(st, r))
         .collect();
-    let mut names = HashSet::new();
-    for name in p
+    // Only ordinary declarations admit a separately supplied body.
+    // All four sources share one namespace. Preserve diagnostic order
+    // even for programs with both duplicates and malformed signatures.
+    let mut names = crate::intern::FxMap::default();
+    for (name, slot) in p
         .fns
         .iter()
-        .chain(&p.trusted)
-        .chain(&records)
-        .map(|e| &e.0)
-        .chain(p.erased_fns.iter().map(|e| &e.0))
+        .enumerate()
+        .map(|(i, (name, _))| (name, Some(i)))
+        .chain(p.trusted.iter().chain(&records).map(|e| (&e.0, None)))
+        .chain(p.erased_fns.iter().map(|e| (&e.0, None)))
     {
-        if !names.insert(name) {
+        if names.insert(name, slot).is_some() {
             return Err(
                 CoreError::new(Rule::SyntaxFunctions, "duplicate function signature").in_decl(name),
             );
@@ -6201,8 +6209,7 @@ fn function_bodies<'a>(
             .in_decl(name));
         }
     }
-    let signatures: HashMap<_, _> = p.fns.iter().map(|(name, sig)| (name, sig)).collect();
-    let mut seen = HashSet::new();
+    let mut defined = vec![false; p.fns.len()];
     let mut bodies = Vec::with_capacity(p.erased_fns.len() + p.bodies.len());
     for (i, (name, (sig, body))) in p.erased_fns.iter().enumerate() {
         if !sig.erased {
@@ -6228,16 +6235,17 @@ fn function_bodies<'a>(
         });
     }
     for (i, (name, body)) in p.bodies.iter().enumerate() {
-        if !seen.insert(name) {
-            return Err(
-                CoreError::new(Rule::SyntaxFunctions, "duplicate function body").in_decl(name),
-            );
-        }
-        let Some(&sig) = signatures.get(name) else {
+        let Some(&Some(slot)) = names.get(name) else {
             return Err(
                 CoreError::new(Rule::SyntaxFunctions, "a body with no signature").in_decl(name),
             );
         };
+        if std::mem::replace(&mut defined[slot], true) {
+            return Err(
+                CoreError::new(Rule::SyntaxFunctions, "duplicate function body").in_decl(name),
+            );
+        }
+        let sig = &p.fns[slot].1;
         bodies.push(Body {
             slot: Slot::Ordinary(i),
             name,
@@ -6246,7 +6254,10 @@ fn function_bodies<'a>(
             checked: base.is_some_and(|b| i < b.bodies.len()),
         });
     }
-    Ok(bodies)
+    Ok(BodyIndex {
+        jobs: bodies,
+        defined,
+    })
 }
 
 /// Last successful check of fully elaborated Core in a live store. A
@@ -6353,7 +6364,10 @@ fn check_program_bodies(
             )
         })?),
     };
-    let mut bodies = function_bodies(st, p, base)?;
+    let BodyIndex {
+        jobs: mut bodies,
+        defined,
+    } = function_bodies(st, p, base)?;
     // `core.any.kernel`: the constants of the trait value types it writes
     let p = &*super::any::with_any_types(st, p);
     let k = Kernel::new_over(st, p, library);
@@ -6365,7 +6379,7 @@ fn check_program_bodies(
     super::founded::finite_ok(p)?;
     bound_ok(p, st)?;
     copy_decls_ok(p)?;
-    for (name, sig) in &p.fns {
+    for (slot, (name, sig)) in p.fns.iter().enumerate() {
         if let Some(i) = sig.intrinsic {
             if !intrinsic_ok(i, sig) {
                 return Err(CoreError::new(
@@ -6374,7 +6388,7 @@ fn check_program_bodies(
                 )
                 .in_decl(name));
             }
-            if lookup(&p.bodies, name.as_str()).is_some() {
+            if defined[slot] {
                 return Err(
                     CoreError::new(Rule::CheckPrim, "a primitive operation has a body")
                         .in_decl(name),
@@ -6435,10 +6449,8 @@ fn check_program_bodies(
     }
     // `core.check.call`: only a trusted function, which has no
     // body, gives logical results ahead of its result
-    for (name, sig) in &p.fns {
-        if sig.results != 0
-            && (lookup(&p.bodies, name.as_str()).is_some() || sig.results > sig.gives.len())
-        {
+    for (slot, (name, sig)) in p.fns.iter().enumerate() {
+        if sig.results != 0 && (defined[slot] || sig.results > sig.gives.len()) {
             return Err(CoreError::new(
                 Rule::CheckCall,
                 "a function with a body gives logical results ahead of its result",
@@ -6471,10 +6483,10 @@ fn check_program_bodies(
         let mut reused = 0;
         if let Some(old) = &previous {
             for job in &mut bodies {
-                if matches!(job.slot, Slot::Erased(_)) {
-                    continue;
-                }
-                if old.bodies.get(job.name) == Some(job.body) {
+                // The matching environment includes the entire erased_fns
+                // row, including its body. Ordinary bodies compare by name.
+                if matches!(job.slot, Slot::Erased(_)) || old.bodies.get(job.name) == Some(job.body)
+                {
                     job.checked = true;
                     reused += 1;
                 } else {
