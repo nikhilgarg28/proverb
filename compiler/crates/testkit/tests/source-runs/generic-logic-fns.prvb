@@ -12,7 +12,7 @@ impl Widen<Nat> for Nat { type Out = Nat; logic fn widen(a: Nat, b: Nat) -> Nat 
 
 logic fn twice<T: Size>(t: T) -> Nat { T::size(t) + T::size(t) }
 
-logic fn through<T: Size>(t: T) -> Nat { twice(t) }
+logic fn through<T: Size>(t: T) -> Nat { unfold!(twice(t)) }
 
 logic fn wide<A: Widen<B>, B>(a: A, b: B) -> A::Out { A::widen(a, b) }
 
@@ -31,4 +31,9 @@ fn unfolded<T: Size>(t: T) -> T needs(@(T::size(t) === 1)) {
     t
 }
 
-fn main() -> u32 { widened(passed(sizes(42u32))) }
+fn main() -> u32 {
+    let size_eq = prove!(twice(3) === unfold!(twice(3)));
+    let through_eq = prove!(through(1) === unfold!(through(1)));
+    let wide_eq = prove!(wide<Nat, Nat>(2, 3) === unfold!(wide<Nat, Nat>(2, 3)));
+    widened(passed(sizes(42u32)))
+}

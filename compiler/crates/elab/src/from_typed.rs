@@ -135,10 +135,8 @@ pub struct Env {
     /// Each implementation's witness and its associated types' snapshot
     /// types, by its path, where its trait has logical members.
     pub witnesses: LayeredMap<String, (c::TmTree, Vec<c::TmTree>)>,
-    /// Each run-time fn with generic logical parameters and proof
-    /// parameters, by its path: those parameters' names and the proof
-    /// parameters' propositions over them, from which a call finds the
-    /// arguments it leaves out.
+    /// Run-time proof parameters by function path. A caller uses their
+    /// propositions for generic argument inference and proof transport.
     pub fn_proofs: LayeredMap<String, (Vec<String>, Vec<c::TmTree>)>,
     /// Each logic fn's type parameters with their bounds' traits and the
     /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
@@ -935,6 +933,10 @@ pub struct LogicDef {
     pub opaque: bool,
     /// Parameter telescope, including generic binders and proof arguments.
     arity: usize,
+    /// For structural recursion the one-step equation refolds the
+    /// recursive calls. Its evidence needs the equality of functions.
+    recursive: bool,
+    level: u32,
 }
 
 /// A form of the source this stage does not elaborate yet.
@@ -1283,18 +1285,16 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 opaque_body: opaque,
             };
             if opaque && env.source_logic.get(&definition.name) == Some(&true) {
-                // Proof results live in Prop. Other logical results live in
-                // Type, with a higher function universe for type parameters.
-                let (level, result) = if matches!(d.ty(f.ret), t::Ty::Proof(_)) {
-                    (0, 0)
+                let (result, arity) = if def.recursive {
+                    (def.level, 0)
                 } else {
-                    (if f.type_params.is_empty() { 1 } else { 2 }, 1)
+                    (u32::from(def.level != 0), def.arity)
                 };
                 let ds = proverb_core::proof_kernel::unfold::definition(
                     &definition,
-                    level,
+                    def.level,
                     result,
-                    def.arity,
+                    arity,
                 )
                 .or_else(|_| unsupported(d.node, "the equation of this logic fn"))?;
                 return Ok(Elaborated::Definitions(ds));
@@ -7549,9 +7549,13 @@ impl<'a> Body<'a> {
         let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
         s.parts = parts;
+        s.prerequisites = Some(vec![]);
         let t = self.tys.term(e, &mut s)?;
         self.next_id = s.next_id.unwrap_or(self.next_id);
         let openings = s.openings;
+        for (id, goal) in s.prerequisites.into_iter().flatten() {
+            self.let_fact(format!("$need{id}"), &goal, &c::TmTree::Hole { id });
+        }
         for (a, m) in logic::quotients(&t) {
             for (prop, proof) in logic::quotient_gives(&a, &m) {
                 // The fact stands before the term: its current values are

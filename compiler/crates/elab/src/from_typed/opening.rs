@@ -226,6 +226,50 @@ fn matches(
     }
 }
 
+/// The kernel equation for a structural definition relates the whole
+/// function f to its recursor v. For P(g) = (g args = arm[g]), P(v)
+/// holds by reduction. Transport that proof back to P(f) so recursive
+/// calls in the exposed arm stay closed. This proof never enters search
+/// as a general equation about f.
+pub(super) fn recursive_equation(
+    def: &super::LogicDef,
+    equation: c::TmTree,
+    f: &c::TmTree,
+    args: Vec<c::TmTree>,
+    result: c::TmTree,
+    body: &c::TmTree,
+) -> Option<c::TmTree> {
+    use super::holes::shift;
+    use c::TmTree::Bound;
+    use c::tree::{app, c, eq, lam, pi};
+    let goal = eq(result.clone(), apps(f.clone(), args.clone()), body.clone());
+    let at_g = super::search::abstract_term(&shift(&goal, 2), f, 1)?;
+    let identity = lam(goal.clone(), Bound { i: 0 });
+    let motive = lam(
+        def.ty.clone(),
+        lam(
+            apps(
+                c("Eq", &[def.level]),
+                [def.ty.clone(), f.clone(), Bound { i: 0 }],
+            ),
+            pi(at_g, shift(&goal, 3)),
+        ),
+    );
+    let back = apps(
+        c("Eq.rec", &[0, def.level]),
+        [
+            def.ty.clone(),
+            f.clone(),
+            motive,
+            identity,
+            def.value.clone(),
+            equation,
+        ],
+    );
+    let refl = apps(c("Eq.refl", &[1]), [result, apps(def.value.clone(), args)]);
+    Some(app(back, refl))
+}
+
 /// Evidence for a single explicit instance of a definition equation.
 /// This stays in the declaring scope. The exported type contains only
 /// the expanded right-hand side.
@@ -238,7 +282,7 @@ pub(super) struct Opening {
 
 // Each occurrence of a read has a different fill slot. Within one
 // statement reads of the same local observe the same version.
-fn same_site(a: &c::TmTree, b: &c::TmTree) -> bool {
+pub(super) fn same_site(a: &c::TmTree, b: &c::TmTree) -> bool {
     fn normalized(t: &c::TmTree) -> c::TmTree {
         let ids: Vec<_> = t
             .holes()
