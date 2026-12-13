@@ -236,17 +236,20 @@ structure Exported where
   statics : List StaticDecl := []
   bound : List (String × BoundDecl) := []
   reserved : List String := []
+  scopeTrait : Option String := none
   deriving ToJson, FromJson
 
 def Program.exported (P : Program) : Exported :=
   { inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
-    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved }
+    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved,
+    scopeTrait := P.scopeTrait }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
-    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved }
+    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved,
+    scopeTrait := E.scopeTrait }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the deed rules, the `Charter`

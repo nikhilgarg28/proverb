@@ -396,9 +396,10 @@ def Intrinsic.proved : Intrinsic → Bool
   | _ => false
 
 /-- `fn f<a: I + .., y: A..>(x: M T, ..; z: A, ..) -> (R; w: A, ..)`
-(`core.syntax.functions`). A function that implements `Scope::enter` or
-`Scope::exit` says so (`core.check.enter`), and so does a function with the
-C ABI (`core.check.fn-address`, `core.check.foreign`). -/
+(`core.syntax.functions`). A function with the C ABI says so
+(`core.check.fn-address`, `core.check.foreign`); whether it implements
+`Scope::enter` or `Scope::exit` comes from the implementations
+(`core.check.enter`). -/
 structure FnSig (Tm LT : Type) where
   typeParams : List (TyParam Tm LT) := []
   generic : List (String × LT) := []
@@ -412,8 +413,6 @@ structure FnSig (Tm LT : Type) where
   them before the result, whose type may name them
   (`core.check.call`). Only a function with no body has any. -/
   results : Nat := 0
-  scopeEnter : Bool := false
-  scopeExit : Bool := false
   cAbi : Bool := false
   /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/
   dropDef : Bool := false
