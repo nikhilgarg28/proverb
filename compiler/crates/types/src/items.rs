@@ -204,6 +204,9 @@ pub struct NeedSlot {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FnSig {
+    /// Prefix supplied by a trait or impl. Only the remaining parameters
+    /// can be written at a call of this function.
+    pub inherited_generics: usize,
     /// Call interface, including named and positional proof slots.
     pub needs: Vec<NeedSlot>,
     pub name: String,
@@ -4330,6 +4333,7 @@ fn function(
     let logical_tys = logical_tys(&mut lower, file, &generics);
     let id = FnId(sigs.fns.unrecorded().len() as u32);
     sigs.fns.push(FnSig {
+        inherited_generics: outer.len(),
         needs,
         name: name.map_or_else(String::new, |n| n.text(text).to_string()),
         file,

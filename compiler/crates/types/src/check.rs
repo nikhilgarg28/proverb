@@ -525,8 +525,9 @@ struct Fcx<'c, 'r> {
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
-    /// checking the call of `f(..) # (..)`, which records its target
-    contract_call: bool,
+    /// Only this call receives the written evidence. Calls nested in
+    /// its arguments still have to determine their own contract indices.
+    contract_call: Option<(u32, Node<'r>)>,
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
     for_iterator: Option<Ty>,
     /// the tails `v # (p)` of loops' `else` blocks about to be checked,
@@ -640,6 +641,34 @@ fn block_like(k: K) -> bool {
             | K::Block
             | K::UsingExpr
     )
+}
+
+/// Line up written evidence with the callee's slots. Inference, argument
+/// checking and typed export must agree about omitted and named entries.
+pub(crate) fn contract_inputs<'a>(
+    call: Node<'a>,
+    text: &str,
+    sig: &FnSig,
+) -> Result<Vec<Option<Node<'a>>>, &'static str> {
+    if let Some(args) = call.child(K::Args) {
+        return Ok(args
+            .children()
+            .filter(|child| is_expr(child.kind()))
+            .map(Some)
+            .collect());
+    }
+    let named = call.child(K::NamedPerms).ok_or("`#` with no entries")?;
+    let labels = sig
+        .needs
+        .iter()
+        .map(|e| e.label.as_deref())
+        .collect::<Vec<_>>();
+    let slots = crate::items::contract_labels(named, text, &labels)
+        .map_err(|_| "`#` entries with wrong labels")?;
+    Ok(slots
+        .into_iter()
+        .map(|slot| slot.and_then(first_expr))
+        .collect())
 }
 
 /// The expressions directly inside a node.
@@ -773,7 +802,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             pats: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
-            contract_call: false,
+            contract_call: None,
             for_iterator: None,
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
@@ -911,6 +940,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
     // the implementation's scope; the member yields its value
     let token = cx.reader.node(imp.file, a.token);
     let scope = FnSig {
+        inherited_generics: 0,
         name: a.name.clone(),
         file: imp.file,
         node: a.node,
@@ -987,6 +1017,7 @@ pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
 /// parameterless body. The scope itself never enters the signature table.
 fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     FnSig {
+        inherited_generics: 0,
         name: item.name.clone(),
         file: item.file,
         node: item.node,
@@ -1078,6 +1109,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
     // the struct's scope; it yields nothing, so its first field stands for
     // the result
     let scope = FnSig {
+        inherited_generics: 0,
         name_span: adt.class_span,
         generics: adt.generics.clone(),
         bounds: adt.bounds.clone(),
@@ -5271,7 +5303,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::WithPerms | K::WitnessExpr | K::TryExpr => {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
-                    let was = std::mem::replace(&mut self.contract_call, n.kind() == K::WithPerms);
+                    let was = std::mem::replace(
+                        &mut self.contract_call,
+                        (n.kind() == K::WithPerms).then_some((e.index(), n)),
+                    );
                     let t = self.check(e, None);
                     self.contract_call = was;
                     if n.kind() == K::WithPerms
@@ -5279,11 +5314,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
-                        let declaration = self.cx.reader.node(signature.file, signature.node);
-                        if crate::items::contract_entries(declaration, K::Needs)
-                            .next()
-                            .is_some()
-                        {
+                        if !signature.needs.is_empty() {
                             let types = types.clone();
                             self.check_contract_arguments(n, *target, &types);
                         }
@@ -5905,14 +5936,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn generic_arguments(&mut self, n: Node<'r>, f: &FnSig, written: Option<Node<'r>>) -> Vec<Ty> {
         let mut arguments = self.instantiate(f);
         let Some(written) = written else {
-            self.call_defaults(n, f, &mut arguments, 0);
+            self.call_defaults(n, f, &mut arguments, None);
             return arguments;
         };
-        let declaration = self.cx.reader.node(f.file, f.node);
-        let own = declaration.child(K::Generics).map_or(0, |g| {
-            g.children().filter(|p| p.child(K::Ident).is_some()).count()
-        });
-        let offset = f.generics.len() - own;
+        let offset = f.inherited_generics;
+        let own = f.generics.len() - offset;
         let given: Vec<_> = written.children().filter(|g| !g.is_token()).collect();
         // the parameters a call leaves out take their defaults
         // (`gen.param.default.call`)
@@ -5964,7 +5992,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
             }
         }
-        self.call_defaults(n, f, &mut arguments, written_count);
+        self.call_defaults(n, f, &mut arguments, Some(written_count));
         arguments
     }
 
@@ -5972,14 +6000,49 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// (`fn.contract.determined`, `gen.param.default.call`). One that a
     /// `needs` or `gives` entry mentions takes its default now; the others
     /// take theirs if the body's inference leaves them unfixed.
-    fn call_defaults(&mut self, n: Node<'r>, f: &FnSig, arguments: &mut [Ty], written: usize) {
-        let declaration = self.cx.reader.node(f.file, f.node);
-        let own = declaration.child(K::Generics).map_or(0, |g| {
-            g.children().filter(|p| p.child(K::Ident).is_some()).count()
-        });
-        for i in f.generics.len() - own + written..f.generics.len() {
+    fn call_defaults(
+        &mut self,
+        n: Node<'r>,
+        f: &FnSig,
+        arguments: &mut [Ty],
+        written: Option<usize>,
+    ) {
+        for i in f.inherited_generics + written.unwrap_or(0)..f.generics.len() {
             let p = &f.generics[i];
-            if p.kind != GenericKind::Type || p.opaque_index.is_some() || self.determined(f, i) {
+            if p.kind != GenericKind::Type && p.opaque_index.is_none() {
+                continue;
+            }
+            if self.determined(f, i) {
+                continue;
+            }
+            // `fn.contract.determined.gives`: check this before unifying
+            // the result with its context. An explicit list of the wrong
+            // length already has a diagnostic from generic_arguments.
+            if p.in_contract
+                && p.default.is_none()
+                && written.is_none()
+                && Self::fixes(&self.tys, f.ret, i as u32)
+                && !self.contract_input(n, f, i as u32)
+            {
+                self.report(
+                    Diagnostic::new(
+                        codes::WRONG_COUNT,
+                        format!(
+                            "the call to `{}` must supply an explicit argument for {}",
+                            f.name, p.name
+                        ),
+                        n.span(),
+                        "the ordinary parameters do not determine this contract argument",
+                    )
+                    .help(format!(
+                        "write the generic argument {} at this call",
+                        p.name
+                    )),
+                );
+                arguments[i] = self.error_ty();
+                continue;
+            }
+            if p.opaque_index.is_some() {
                 continue;
             }
             let default = (self.cx.sigs.defaults.get(&(f.file, p.decl)))
@@ -6007,26 +6070,47 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// A written permission can determine an argument only through its
+    /// own slot. Another named argument or an omitted hole cannot do so.
+    fn contract_input(&self, n: Node<'r>, f: &FnSig, i: u32) -> bool {
+        let Some((_, wrapper)) = self.contract_call.filter(|(call, _)| *call == n.index()) else {
+            return false;
+        };
+        contract_inputs(wrapper, self.text, f).is_ok_and(|slots| {
+            f.needs.iter().zip(slots).any(|(slot, arg)| {
+                arg.is_some_and(|a| a.kind() != K::Hole)
+                    && slot
+                        .permission
+                        .is_some_and(|p| Self::fixes(&self.tys, f.contract_tys[p].ty, i))
+            })
+        })
+    }
+
+    /// Whether a type fixes a generic argument by ordinary unification.
+    /// A projection cannot be inverted to recover its receiver.
+    fn fixes(tys: &Types<'_>, t: Ty, i: u32) -> bool {
+        match tys.kind(t) {
+            Kind::Param(j) => j == i,
+            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
+                tys.list(l).iter().any(|&t| Self::fixes(tys, t, i))
+            }
+            Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => Self::fixes(tys, e, i),
+            Kind::Arrow(a, b) => Self::fixes(tys, a, i) || Self::fixes(tys, b, i),
+            Kind::FnPtr(l, r, _) => {
+                tys.list(l).iter().any(|&t| Self::fixes(tys, t, i)) || Self::fixes(tys, r, i)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether a parameter occurs in an ordinary parameter's type, outside
     /// any associated type (`fn.contract.determined`).
     fn determined(&self, f: &FnSig, i: usize) -> bool {
-        fn occurs(tys: &Types<'_>, t: Ty, i: u32) -> bool {
-            match tys.kind(t) {
-                Kind::Param(j) => j == i,
-                Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
-                    tys.list(l).iter().any(|&t| occurs(tys, t, i))
-                }
-                Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) => occurs(tys, e, i),
-                Kind::Arrow(a, b) => occurs(tys, a, i) || occurs(tys, b, i),
-                Kind::FnPtr(l, r, _) => {
-                    tys.list(l).iter().any(|&t| occurs(tys, t, i)) || occurs(tys, r, i)
-                }
-                _ => false,
-            }
-        }
-        f.params.iter().any(|p| occurs(&self.tys, p.ty, i as u32))
+        f.params
+            .iter()
+            .any(|p| Self::fixes(&self.tys, p.ty, i as u32))
             || f.written_receiver
-                .is_some_and(|t| occurs(&self.tys, t, i as u32))
+                .is_some_and(|t| Self::fixes(&self.tys, t, i as u32))
     }
 
     // ---- calls -----------------------------------------------------------
@@ -7104,7 +7188,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             || !f.record_gives.is_empty()
         {
             self.calls.push((n.index(), fid, targs.clone()));
-        } else if self.contract_call {
+        } else if self
+            .contract_call
+            .is_some_and(|(call, _)| call == n.index())
+        {
             // `f(..) # (..)`: its contract arguments are checked against it
             self.calls.push((n.index(), fid, targs.clone()));
         }
@@ -7113,9 +7200,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn check_contract_arguments(&mut self, call: Node<'r>, target: FnId, types: &[Ty]) {
         let f = &self.cx.sigs.fns[target.0 as usize];
-        let arguments = if let Some(list) = call.child(K::Args) {
+        let Ok(arguments) = contract_inputs(call, self.text, f) else {
+            // The common contract elaborator reports invalid labels.
+            return;
+        };
+        if let Some(list) = call.child(K::Args) {
             let expected = f.needs.len();
-            let arguments = exprs(list);
             if arguments.len() != expected {
                 let count = if expected == 2 {
                     "two".to_owned()
@@ -7136,24 +7226,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
                 return;
             }
-            arguments.into_iter().map(Some).collect::<Vec<_>>()
-        } else if let Some(list) = call.child(K::NamedPerms) {
-            let labels = f
-                .needs
-                .iter()
-                .map(|e| e.label.as_deref())
-                .collect::<Vec<_>>();
-            let Ok(slots) = crate::items::contract_labels(list, self.text, &labels) else {
-                // The common contract elaborator reports the invalid label.
-                return;
-            };
-            slots
-                .into_iter()
-                .map(|slot| slot.and_then(first_expr))
-                .collect()
-        } else {
-            return;
-        };
+        }
         // a proof entry takes a proof; which proposition it proves is the
         // kernel's to check (`fn.contract`)
         for (entry, arg) in f.needs.iter().zip(&arguments) {
