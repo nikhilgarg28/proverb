@@ -2476,7 +2476,7 @@ impl Types<'_> {
             t::Ty::Array { elem, len } => {
                 Ok(t_::array_ty(self.snapshot_type(node, *elem)?, len_tm(len)))
             }
-            t::Ty::Slice(elem) => Ok(t_::list_ty(self.snapshot_type(node, *elem)?)),
+            t::Ty::Slice(elem) => Ok(t_::slice_ty(self.snapshot_type(node, *elem)?)),
             // a struct, enum or tuple: the shape of its parts' snapshots
             // (`Kernel.shapeOfTy`)
             t::Ty::Adt { .. } | t::Ty::Tuple(_) => {
