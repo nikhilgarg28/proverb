@@ -149,6 +149,11 @@ pub struct Macro {
     /// takes a value that stands for each, before its other parameters.
     #[serde(default)]
     pub type_params: u32,
+    /// A function the compiler supplies while macro code runs
+    /// (`macro.value.array`), by its language item: it has no body, and
+    /// the run computes its result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supplied: Option<String>,
 }
 
 impl Macro {

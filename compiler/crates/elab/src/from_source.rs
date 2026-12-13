@@ -112,7 +112,15 @@ pub trait MacroCode {
     /// Take the program to run: the macros' own code and what it calls,
     /// after the library, its terms in `st`. Called once, before the
     /// first `run`.
-    fn load(&mut self, st: &mut Store, program: c::Program) -> Result<(), Rejected>;
+    /// `supplied` names the functions with no body that the compiler
+    /// supplies (`macro.value.array`): each language item, and the path
+    /// of its function in `program`.
+    fn load(
+        &mut self,
+        st: &mut Store,
+        program: c::Program,
+        supplied: &[(String, String)],
+    ) -> Result<(), Rejected>;
     /// Call a function of that program by name, and give its result. A
     /// call in it of a function with no body yields
     /// [`Value::Template`] of that function's name and its arguments.
@@ -152,6 +160,14 @@ pub enum Value {
     Argument(u32),
     /// this type argument of the use, which the run cannot look into
     TypeArgument(u32),
+    /// the subject of a derive (`macro.value.decl`): a struct with this
+    /// many fields, a `Struct<S>` whose `fields` the run reads
+    Subject {
+        fields: u32,
+    },
+    /// the type of the subject's field at this place, which the run
+    /// cannot look into
+    FieldType(u32),
     /// an integer, extended to 128 bits as its type extends it
     Int(u128),
     Bool(bool),
@@ -162,7 +178,12 @@ pub enum Value {
 pub struct NoMacroCode;
 
 impl MacroCode for NoMacroCode {
-    fn load(&mut self, _: &mut Store, _: c::Program) -> Result<(), Rejected> {
+    fn load(
+        &mut self,
+        _: &mut Store,
+        _: c::Program,
+        _: &[(String, String)],
+    ) -> Result<(), Rejected> {
         Err(Rejected {
             why: "a macro that runs code of its own, where nothing can run it".into(),
             at: None,
@@ -244,6 +265,10 @@ fn made_type(m: &t::Macro, v: Value) -> Result<t::Made, String> {
                 .collect::<Result<_, _>>()?,
             shape,
         }),
+        Value::FieldType(_) => Err(format!(
+            "the code of `{}` passes a field's type to a template, which is not built yet",
+            m.path
+        )),
         _ => Err(format!(
             "the code of `{}` passes code where a template takes a type",
             m.path
@@ -334,9 +359,10 @@ fn made(macros: &typed_out::Macros, m: &t::Macro, v: Value) -> Result<t::Made, S
                 types,
             })
         }
-        Value::Int(_) | Value::Bool(_) | Value::Char(_) => {
+        Value::Int(_) | Value::Bool(_) | Value::Char(_) | Value::Subject { .. } => {
             Err(format!("the code of `{}` yields a value, not code", m.path))
         }
+        Value::FieldType(_) => Err(format!("the code of `{}` yields a type, not code", m.path)),
     }
 }
 
@@ -389,7 +415,12 @@ fn load_macro_code(
     let env = std_env.clone().with(st, &program);
     let (program, origins) = elaborate_program_after(st, &env, &program, library)
         .map_err(|e| format!("the code of a macro: {e}"))?;
-    code.load(st, program).map_err(|rejected| {
+    let supplied: Vec<(String, String)> = macros
+        .values()
+        .filter_map(|m| m.as_ref().ok())
+        .filter_map(|m| Some((m.supplied.clone()?, m.path.clone())))
+        .collect();
+    code.load(st, program, &supplied).map_err(|rejected| {
         if rejected.unproved
             && let Some((name, path)) = &rejected.at
             && let Some(f) = origins.iter().find(|o| o.name == *name)
@@ -478,7 +509,10 @@ pub fn run_declaring(
         return Ok(Vec::new());
     };
     let mut macros = typed_out::macros(resolved, checked);
-    macros.retain(|path, _| used.contains(path));
+    // the declaring macros, and the functions that build code or that the
+    // compiler supplies, which their code may call; one whose body is not
+    // checked yet is not reached from them
+    macros.retain(|path, m| used.contains(path) || m.as_ref().is_ok_and(|m| m.helper));
     // the closure's declarations: the rest have no checked body yet
     let before: Vec<t::TypedDecl> = typed_out::emit_unplaced(resolved, checked)
         .into_iter()
@@ -535,10 +569,14 @@ pub fn run_declaring(
                         Vec::new(),
                     ));
                 }
-                // its type parameters, then the subject, which the run
-                // cannot look into yet
+                // its type parameters, then the subject
                 let mut args: Vec<Value> = (0..m.type_params).map(Value::TypeArgument).collect();
-                args.push(Value::Argument(0));
+                let fields = checked
+                    .sigs
+                    .adts
+                    .get(&u.subject)
+                    .map_or(0, |a| a.fields.len() as u32);
+                args.push(Value::Subject { fields });
                 match code.run(&m.path, args) {
                     Ok(Value::Template(name, parts)) => {
                         let identity = parts

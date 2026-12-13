@@ -787,19 +787,27 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
         let Some(body) = f.body else {
             // A function with no body is the compiler's, if it supplies
-            // one of that name: its arguments are values.
+            // one of that name: its arguments are values, and one it
+            // reads through a shared reference is given as the value it
+            // reaches (`ConstArray::len(&self)`), which it cannot change.
             let values = match given {
                 Given::Values(values) => values,
                 Given::Args(args, caller) => {
                     let mut values = Vec::with_capacity(args.len());
                     for arg in args {
-                        let Arg::Value(o) = arg else {
-                            return stuck(format!(
-                                "a call of {}, which has no body, with an argument by reference",
-                                f.name
-                            ));
-                        };
-                        values.push(self.operand(caller, o)?.0);
+                        values.push(match arg {
+                            Arg::Value(o) => self.operand(caller, o)?.0,
+                            Arg::Shared(place) => {
+                                let (at, _) = self.place(caller, place)?;
+                                self.part(&at)?.clone()
+                            }
+                            Arg::Mutable(_) => {
+                                return stuck(format!(
+                                    "a call of {}, which has no body, with an argument by mutable reference",
+                                    f.name
+                                ));
+                            }
+                        });
                     }
                     values
                 }

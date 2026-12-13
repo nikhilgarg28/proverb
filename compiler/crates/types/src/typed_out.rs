@@ -2605,9 +2605,12 @@ impl<'a> Emit<'a> {
         mut callee: t::Callee,
         args: Vec<t::Expr>,
     ) -> R<(t::Callee, Vec<t::Expr>)> {
+        // what the compiler supplies takes no values for types: it reads
+        // the values it is given (`macro.value.array`)
         if !matches!(self.form, Form::Run { .. })
             || !sig.compile_time
             || !sig.generics.iter().any(|g| g.kind == GenericKind::Type)
+            || supplied(self.resolved, sig)
         {
             return Ok((callee, args));
         }
@@ -5574,6 +5577,22 @@ fn first_code<'a>(n: Node<'a>) -> Option<Node<'a>> {
     n.children().find(|c| !c.is_token())
 }
 
+/// Whether a compile-time function is the compiler's to supply when macro
+/// code runs (`ConstArray::len`): one written `{ .. }` in `std`
+/// (`macro.value.array`).
+pub(crate) fn supplied(resolved: &Resolved, f: &FnSig) -> bool {
+    f.compile_time
+        && resolved.world.in_std(resolved.world.file(f.file).module)
+        && resolved
+            .world
+            .file(f.file)
+            .parsed
+            .tree
+            .node(f.node)
+            .child(K::Block)
+            .is_some_and(crate::check::elided)
+}
+
 /// The templates in `n`, in the order written; one inside a splice of
 /// another follows it.
 pub(crate) fn templates_in<'a>(n: Node<'a>, out: &mut Vec<Node<'a>>) {
@@ -6018,6 +6037,7 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
             .iter()
             .filter(|g| g.kind == GenericKind::Type)
             .count() as u32,
+        supplied: None,
     })
 }
 
@@ -6053,20 +6073,39 @@ pub fn macros(resolved: &Resolved, checked: &crate::Checked) -> Macros {
         .enumerate()
         .filter(|(_, f)| f.is_macro || f.compile_time)
     {
+        let id = FnId(i as u32);
         // a compile-time function written `{ .. }` in `std` is the
-        // compiler's to supply when macro code runs (`ConstArray::len`)
-        let supplied = resolved
-            .world
-            .file(f.file)
-            .parsed
-            .tree
-            .node(f.node)
-            .child(K::Block)
-            .is_some_and(crate::check::elided);
-        if supplied {
+        // compiler's to supply when macro code runs (`ConstArray::len`):
+        // a function with no body, at its own types, which the code calls
+        // as any other
+        if supplied(resolved, f) {
+            let path = fn_path(resolved, sigs, id);
+            // the run knows it by its path: the declaration binds no
+            // language item, the macro records which it is
+            let mut lang = None;
+            let decl = emit_fn(resolved, sigs, &Body::default(), id).map(|mut d| {
+                if let t::DeclKind::Fn(f) = &mut d.kind {
+                    lang = f.attrs.lang.take();
+                }
+                d
+            });
+            let decl = decl.map(|d| t::Macro {
+                path: path.clone(),
+                templates: Vec::new(),
+                fills: Vec::new(),
+                bodies: Vec::new(),
+                code: Vec::new(),
+                fixed: None,
+                run: vec![d],
+                unrunnable: None,
+                helper: true,
+                shapes: Vec::new(),
+                type_params: 0,
+                supplied: lang,
+            });
+            macros.insert(path, decl);
             continue;
         }
-        let id = FnId(i as u32);
         let tree = checked.bodies.get(i).and_then(|b| b.as_ref()).map_or_else(
             || unsupported_at(f.node, "a macro whose body was not checked"),
             |body| emit_macro(resolved, sigs, body, id),
