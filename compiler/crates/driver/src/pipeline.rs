@@ -216,7 +216,12 @@ fn source_entry(
             decl.child(k).and_then(|c| {
                 if c.child(K::Elided).is_some() {
                     Some((c.span(), "executable main contracts cannot contain `..`"))
-                } else if k == K::Needs && c.children().any(|n| n.kind() == K::ContractItem) {
+                } else if !options.chapter13
+                    && k == K::Needs
+                    && c.children().any(|n| n.kind() == K::ContractItem)
+                {
+                    // EntrySource13 checks the resolved root identities, modes
+                    // and uniqueness. The legacy launcher supplies no roots.
                     Some((
                         c.span(),
                         "executable main must have no logical requirements",

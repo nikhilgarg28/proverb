@@ -4353,3 +4353,25 @@ fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
         );
     }
 }
+
+#[test]
+fn chapter13_root_grants_are_exclusive_to_external_entry() {
+    let w = Workspace::new();
+    let main = "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }";
+    w.write("main.prvb", main);
+    let run = w.run(&["run", "--chapter13", "--loose", "--backend", "c", "."]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    let check = ["check", "--chapter13", "--executable", "--loose", "."];
+    success(w.run(&check));
+    w.write("main.prvb", main.replace("needs(Abort)", "needs(&Abort)"));
+    let out = w.run(&check);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("P0902"), "{}", text(&out));
+    w.write(
+        "main.prvb",
+        format!("{main} fn other() -> u32 {{ main() }}"),
+    );
+    let out = w.run(&check);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!text(&out).contains("P0902"), "{}", text(&out));
+}
