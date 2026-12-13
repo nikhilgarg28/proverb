@@ -631,3 +631,94 @@ fn snap(st: &mut Store, s: &super::ShapeTree) -> super::LogicalTy {
         s: terms::intern_shape(st, s).unwrap(),
     }
 }
+
+/// A trait member can first be selected at a type parameter. Its held
+/// premise must still resolve when the caller supplies a concrete type.
+#[test]
+fn held_needs_survive_partial_member_substitution() {
+    use super::kernel::{Kernel, model_name};
+    use super::terms::mk;
+    use super::{FnResult, FnSig, LogicalTy, Mode, NeedsParam, RootPerm, Ty, TyParam};
+
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let param = |name: &str| Ty::Param { name: name.into() };
+    let unit = Ty::Tuple { elems: vec![] };
+    let abort = LogicalTy::Root { r: RootPerm::Abort };
+    let permission = |index| LogicalTy::Perm {
+        name: "State".into(),
+        indices: vec![index],
+    };
+    let old = mk::var(&mut st, "old");
+    let new = mk::var(&mut st, "new");
+    let mut sig = FnSig {
+        type_params: vec![TyParam {
+            name: "U".into(),
+            bounds: vec![],
+            maybe_linear: true,
+            copy: false,
+        }],
+        generic: vec![],
+        params: vec![],
+        needs: vec![
+            NeedsParam {
+                name: "state".into(),
+                mode: Mode::Mut,
+                ty: permission(old),
+                perm: true,
+                after: Some(permission(new)),
+            },
+            NeedsParam {
+                name: "x".into(),
+                mode: Mode::Val,
+                ty: LogicalTy::Held {
+                    model: mk::var(&mut st, &model_name("T")),
+                },
+                perm: true,
+                after: None,
+            },
+        ],
+        held: vec![("x".into(), param("T"))],
+        ret: FnResult::Owned { ty: unit.clone() },
+        result: "result".into(),
+        gives: vec![],
+        results: 0,
+        scope_enter: false,
+        scope_exit: false,
+        c_abi: false,
+        drop_def: false,
+        erased: false,
+        intrinsic: None,
+        closed: vec![],
+    };
+    let indices = [("old".into(), new), ("new".into(), old)];
+    for mode in [Mode::Val, Mode::Shr, Mode::Mut] {
+        sig.needs[1].mode = mode;
+        let member = k.subst_sig(&mut st, &[("T".into(), param("U"))], &[], &sig, &indices);
+        assert_eq!(member.held, [("x".into(), param("U"))]);
+        let model = mk::var(&mut st, &model_name("U"));
+        assert_eq!(member.needs[1].ty, LogicalTy::Held { model });
+        assert!(member.needs[1].perm);
+        assert_eq!(member.needs[0].ty, permission(new));
+        assert_eq!(member.needs[0].after, Some(permission(old)));
+        for t in [unit.clone(), Ty::Logical { ty: abort.clone() }] {
+            let call = k.settle_sig(&mut st, &member, std::slice::from_ref(&t));
+            assert!(call.held.is_empty());
+            assert_eq!(call.needs[0], member.needs[0]);
+            let n = &call.needs[1];
+            assert_eq!(n.mode, mode);
+            assert_eq!(n.perm, t != unit);
+            // Calls defer the model substitution to the call's indices.
+            let expected = if t == unit {
+                LogicalTy::Ty { r#type: model }
+            } else {
+                abort.clone()
+            };
+            assert_eq!(n.ty, expected);
+            let staged = k.subst_sig(&mut st, &[("U".into(), t.clone())], &[], &member, &[]);
+            let direct = k.subst_sig(&mut st, &[("T".into(), t)], &[], &sig, &indices);
+            assert!(staged.held.is_empty());
+            assert_eq!(staged, direct);
+        }
+    }
+}
