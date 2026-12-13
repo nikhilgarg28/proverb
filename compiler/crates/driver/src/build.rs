@@ -2,7 +2,7 @@ use crate::{
     build_options::{Backend, Emit, HELP, Mode, Options},
     manifest::Resolution,
     package_graph::PackageGraph,
-    pipeline::{self, Chapter13, Core, Failure, Loaded, PackageInput, Result},
+    pipeline::{self, Chapter13, Chapter13Source, Core, Failure, Metadata, PackageInput, Result},
     timings::Timings,
     toolchain::Toolchain,
 };
@@ -135,12 +135,13 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
     Ok(())
 }
 fn build(
-    loaded: &Loaded,
+    core: &mut Core,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
 ) -> Result<Option<PathBuf>> {
-    let program = match &loaded.core {
+    let program = match core {
         Core::Legacy(program) => &**program,
         Core::Chapter13(source) => {
             return build_chapter13(source, loaded, options, timings, toolchain);
@@ -256,8 +257,8 @@ fn build(
 
 /// Builds and test targets use the same admission, filling, diagnostic and warning path.
 pub(crate) fn check_chapter13<'p>(
-    source: &Chapter13,
-    loaded: &Loaded,
+    source: &Chapter13Source,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     st: &'p mut proverb_store::terms::Store,
@@ -313,7 +314,7 @@ pub(crate) fn check_chapter13<'p>(
                     "Report this compiler bug. Build without --chapter13 meanwhile.",
                 )
             };
-            loaded.report_chapter13(&error, failure, options.json)
+            loaded.report_chapter13(source, &error, failure, options.json)
         })?;
     // the `needs` entries and proof names that no proof, written or found,
     // uses (RFC 0050 U2): the filled program shows every proof
@@ -339,8 +340,8 @@ pub(crate) fn check_chapter13<'p>(
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
 /// the same backends as the old path.
 fn build_chapter13(
-    source: &Chapter13,
-    loaded: &Loaded,
+    input: &mut Chapter13,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
@@ -348,9 +349,12 @@ fn build_chapter13(
     use proverb_erase::chapter13::erase_with;
     // The program follows the toolchain's checked standard library and the
     // prelude already.
-    let mut joined = source.program.clone();
-    let mut st = proverb_store::terms::Store::over_sealed(source.store.clone());
-    let checked = check_chapter13(source, loaded, options, timings, &mut st, &mut joined)?;
+    let Chapter13 {
+        store: st,
+        program: joined,
+        source,
+    } = input;
+    let checked = check_chapter13(source, loaded, options, timings, st, joined)?;
     let policy = options.specialization();
     let unsupported = |e: proverb_erase::Error| {
         let failure = Failure::new(
@@ -361,7 +365,7 @@ fn build_chapter13(
             ),
             "Build without --chapter13.",
         );
-        loaded.report_chapter13(&e, failure, options.json)
+        loaded.report_chapter13(source, &e, failure, options.json)
     };
     let executable;
     let ordinary;
@@ -398,8 +402,8 @@ fn build_chapter13(
         // The filled program and its store are the pair used by Checked13.
         timings.measure("write-trust-report", || {
             let entry = source.main.as_deref().filter(|_| options.needs_entry());
-            let report = proverb_core::chapter13::terms::with_store(&mut st, || {
-                chapter13_report(&joined, options, entry, source, loaded)
+            let report = proverb_core::chapter13::terms::with_store(st, || {
+                chapter13_report(joined, options, entry, source, loaded)
             });
             save_report(&report, path)
         })?;
@@ -414,8 +418,8 @@ fn chapter13_report(
     program: &proverb_core::chapter13::Program,
     options: &Options,
     entry: Option<&str>,
-    source: &Chapter13,
-    loaded: &Loaded,
+    source: &Chapter13Source,
+    loaded: &Metadata,
 ) -> serde_json::Value {
     use serde_json::json;
     // Bind this inventory to the exact texts used for resolution. An
@@ -495,7 +499,7 @@ fn chapter13_report(
 fn emit(
     ir: &proverb_erase::Program,
     entry: Option<proverb_codegen::Entry<'_>>,
-    loaded: &Loaded,
+    loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     toolchain: Option<&Toolchain>,
@@ -761,7 +765,7 @@ pub(crate) fn cranelift_objects(
     prepared: &proverb_codegen::Prepared<'_>,
     native: &proverb_backend_cranelift::NativeOptions,
     entry: Option<proverb_codegen::Entry<'_>>,
-    loaded: &Loaded,
+    loaded: &Metadata,
     scratch: &Scratch,
     timings: &mut Timings,
 ) -> Result<Vec<PathBuf>> {
@@ -997,7 +1001,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     let toolchain = package
         .as_ref()
         .and_then(|input| input.resolution.toolchain.as_ref());
-    let loaded = pipeline::load(options, &mut timings, &mut inputs, package);
+    let mut loaded = pipeline::load(options, &mut timings, &mut inputs, package);
     // Even a failed source check must not replace a source file with its timing
     // report. The loader records inputs before parsing or checking them.
     for path in reports.into_iter().flatten() {
@@ -1006,8 +1010,14 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
             return ExitCode::FAILURE;
         }
     }
-    let result = match &loaded {
-        Ok(loaded) => build(loaded, options, &mut timings, toolchain),
+    let result = match &mut loaded {
+        Ok(loaded) => build(
+            &mut loaded.core,
+            &loaded.metadata,
+            options,
+            &mut timings,
+            toolchain,
+        ),
         Err(_) => Err(Failure {
             code: 0,
             message: String::new(),
@@ -1022,7 +1032,7 @@ fn execute(options: &Options, mut timings: Timings, package: Option<PackageInput
     if let Err(failure) = &result
         && let Ok(loaded) = &loaded
     {
-        loaded.render(failure, options);
+        loaded.metadata.render(failure, options);
     }
     let artifact = result.as_ref().ok().and_then(|p| p.as_deref());
     let report = timings.report(options, result.is_ok(), artifact);

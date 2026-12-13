@@ -70,12 +70,14 @@ pub enum Core {
     Chapter13(Box<Chapter13>),
 }
 pub struct Chapter13 {
-    /// The store of the program's terms, sealed: a layer over the
-    /// library's, which checking extends with a layer of its own.
-    pub store: std::sync::Arc<proverb_store::terms::Store>,
+    /// The program's private layer over the sealed library.
+    pub store: proverb_store::terms::Store,
     /// The program after the toolchain's checked standard library (and
     /// the prelude).
     pub program: proverb_core::chapter13::Program,
+    pub source: Chapter13Source,
+}
+pub struct Chapter13Source {
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
@@ -85,6 +87,11 @@ pub struct Chapter13 {
 }
 pub struct Loaded {
     pub core: Core,
+    pub metadata: Metadata,
+}
+/// Source locations, test registration and artifact context remain
+/// available while checking mutates the program and its term store.
+pub struct Metadata {
     pub files: Vec<SourceFile>,
     pub locations: Vec<Location>,
     pub tests: Vec<crate::testing::Test>,
@@ -92,19 +99,17 @@ pub struct Loaded {
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
 }
-impl Loaded {
+impl Metadata {
     /// Report a failure of the chapter 13 path at the source statement it
     /// is at, when the error names a function and a statement path that the
     /// function's origins map to a node; otherwise give it back.
     pub fn report_chapter13(
         &self,
+        source: &Chapter13Source,
         error: &proverb_erase::Error,
         failure: Failure,
         json: bool,
     ) -> Failure {
-        let Core::Chapter13(source) = &self.core else {
-            return failure;
-        };
         let Some(f) = error
             .function
             .as_deref()
@@ -463,12 +468,14 @@ pub fn load(
         })?;
         return Ok(Loaded {
             core: Core::Legacy(Box::new(program)),
-            files: vec![],
-            locations: vec![],
-            tests: vec![],
-            inputs: vec![path.clone()],
-            cache: None,
-            frontend_key: None,
+            metadata: Metadata {
+                files: vec![],
+                locations: vec![],
+                tests: vec![],
+                inputs: vec![path.clone()],
+                cache: None,
+                frontend_key: None,
+            },
         });
     }
     let mut report_wrappers = Vec::new();
@@ -546,12 +553,14 @@ pub fn load(
                 })?;
                 return Ok(Loaded {
                     core: Core::Legacy(Box::new(program)),
-                    files,
-                    locations,
-                    tests,
-                    inputs,
-                    cache,
-                    frontend_key,
+                    metadata: Metadata {
+                        files,
+                        locations,
+                        tests,
+                        inputs,
+                        cache,
+                        frontend_key,
+                    },
                 });
             }
             timings.reuse("frontend", 0, 1);
@@ -894,18 +903,22 @@ pub fn load(
             frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v1", &key));
         return Ok(Loaded {
             core: Core::Chapter13(Box::new(Chapter13 {
-                store: std::sync::Arc::new(st),
+                store: st,
                 program,
-                library_kernel: library.and_then(|l| l.kernel.clone()),
-                origins,
-                main,
+                source: Chapter13Source {
+                    library_kernel: library.and_then(|l| l.kernel.clone()),
+                    origins,
+                    main,
+                },
             })),
-            files: source_files(resolved),
-            locations: vec![],
-            tests,
-            inputs,
-            cache,
-            frontend_key,
+            metadata: Metadata {
+                files: source_files(resolved),
+                locations: vec![],
+                tests,
+                inputs,
+                cache,
+                frontend_key,
+            },
         });
     }
     let elaborated = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
@@ -998,12 +1011,14 @@ pub fn load(
     let files = source_files(resolved);
     Ok(Loaded {
         core: Core::Legacy(Box::new(elaborated.program)),
-        files,
-        locations,
-        tests,
-        inputs,
-        cache,
-        frontend_key,
+        metadata: Metadata {
+            files,
+            locations,
+            tests,
+            inputs,
+            cache,
+            frontend_key,
+        },
     })
 }
 
@@ -1195,7 +1210,7 @@ fn source_locations(
         .collect()
 }
 
-impl Loaded {
+impl Metadata {
     pub fn checked<'a>(
         &self,
         program: &'a proverb_core::Program,
