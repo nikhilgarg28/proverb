@@ -1,0 +1,9 @@
+//~ question: Does an unsuffixed literal stay i32 when only the implementations could fix its type?
+//~ spec: mod.method.clash
+//~ rfc: 0073
+
+trait Make<S> { fn make(x: S) -> Self; }
+impl Make<u8> for u16 { fn make(x: u8) -> u16 { 1 } }
+impl Make<u32> for u16 { fn make(x: u32) -> u16 { 2 } }
+
+fn unsure() -> u16 { u16::make(3) } //~ error[P0225]: the literal is an i32, and there is no implementation of `Make<i32>`

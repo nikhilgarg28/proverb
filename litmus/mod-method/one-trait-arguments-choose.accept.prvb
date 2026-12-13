@@ -1,0 +1,16 @@
+//~ question: Do the arguments choose among the implementations of one trait at different arguments?
+//~ spec: mod.method.clash, gen.member.qualified
+//~ rfc: 0073
+
+trait Make<S> { fn make(x: S) -> Self; }
+impl Make<u8> for u16 { fn make(x: u8) -> u16 { 1 } }
+impl Make<bool> for u16 { fn make(x: bool) -> u16 { 2 } }
+
+struct Count { n: u32 }
+trait Add<S> { fn add(&self, x: S) -> u32; }
+impl Add<u8> for Count { fn add(&self, x: u8) -> u32 { 1 } }
+impl Add<bool> for Count { fn add(&self, x: bool) -> u32 { 2 } }
+
+fn small() -> u16 { u16::make(3u8) }
+fn flag() -> u16 { u16::make(true) }
+fn either(c: &Count) -> u32 { c.add(true) }

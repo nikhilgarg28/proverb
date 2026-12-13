@@ -1,0 +1,11 @@
+//~ question: Do same-named members of two different traits still clash, whatever the arguments?
+//~ spec: mod.method.clash, gen.member.qualified
+//~ rfc: 0073
+
+trait Make<S> { fn make(x: S) -> Self; }
+trait Build { fn make(x: u8) -> Self; }
+struct V { v: u32 }
+impl Make<bool> for V { fn make(x: bool) -> V { V { v: 1 } } }
+impl Build for V { fn make(x: u8) -> V { V { v: 2 } } }
+
+fn one() -> V { V::make(3u8) } //~ error[P0219]: ambiguous: write <V as Build>::make(3u8)

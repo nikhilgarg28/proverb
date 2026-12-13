@@ -324,9 +324,16 @@ Duplicate inherent methods for a type remain an error. Members of distinct trait
 applications retain their application identity even in the type's own crate;
 same-named members of distinct traits or nonoverlapping applications do not
 conflict merely by name. At a given applicable receiver candidate, an accessible
-inherent method takes precedence over trait methods. Otherwise multiple applicable
-in-scope trait methods make the call ambiguous; select a trait application with
-`<S as Family<u32>>::make()` or an unambiguous trait-qualified call. A receiver
+inherent method takes precedence over trait methods. When every applicable
+candidate is a member of one trait at different trait arguments, the call is a
+call of that trait's member with the receiver type as `Self` and the trait's
+arguments found from the call's arguments, as `<u16 as Truncate<_>>::truncate(x)`
+would be: `u16::truncate(3u8)` selects `Truncate<u8>`. The call's arguments are
+checked as at any generic call, so an unsuffixed literal that nothing else fixes
+is an `i32` (`types.primitive`), and a call no implementation meets is rejected
+for its bound. Otherwise multiple applicable in-scope trait methods make the call
+ambiguous; select a trait application with `<S as Family<u32>>::make()` or an
+unambiguous trait-qualified call. A receiver
 passed as the first argument of either qualified form follows
 `values.modes.call-site`. For an `&self` method, write `Trait::method(&x, ..)`.
 Qualification does not repair duplicate inherent methods or overlapping impls.
