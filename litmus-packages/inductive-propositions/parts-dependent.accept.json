@@ -1,12 +1,13 @@
 {
-  "question": "May a later part use the facts of an earlier part?",
+  "question": "May a later part use the proof of an earlier part, named in the condition?",
   "spec": [
-    "logic.prop.decl.parts"
+    "logic.prop.decl.parts",
+    "logic.prop.match.parts"
   ],
   "rfc": "0070",
   "entry": "app",
   "files": {
-    "app/main.prvb": "prop Among(x: Int, s: Seq<Int>) {\n    At(i: Nat) => { i < s.len() && s[i] === x }\n}\n\nlogic fn index_ok(x: Int, s: Seq<Int>, found: @Among(x, s)) -> @(s.len() > 0) {\n    let Among::At(i) @ (bound, _) = found;\n    _                                           // bound: i < s.len()\n}\n\nfn main() {}\n"
+    "app/main.prvb": "logic fn half(n: Nat) -> Nat needs(even: @(n % 2 === 0)) { n / 2 }\n\nprop Halves(n: Nat, k: Nat) {\n    Exact => { (e: n % 2 === 0) && half(n) #(e) === k }\n}\n\nlogic fn halves_four() -> @Halves(4, 2) {\n    Halves::Exact @ (_, _)\n}\n\nlogic fn even_of(n: Nat, k: Nat, h: @Halves(n, k)) -> @(n % 2 === 0) {\n    let Halves::Exact @ (e, _) = h;\n    e\n}\n\nfn main() {}\n"
   },
   "unparsed": {
     "app/main.prvb": "proof patterns with parts, `@ (h1, .., hn)`, await the parser (logic.prop.match.parts)"

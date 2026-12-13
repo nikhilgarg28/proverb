@@ -8,6 +8,6 @@
   "rfc": "0070",
   "entry": "app",
   "files": {
-    "app/main.prvb": "logic fn step(a: Nat, b: Nat) -> Prop { b === a + 1 }\n\nprop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { step(from, middle) && Reachable(middle, to) }\n}\n\nlogic fn two_steps() -> @Reachable(0, 2) {\n    Reachable::Via(1) @ (_, Reachable::Via(2) @ (_, Reachable::Same @ _))\n}\n\nfn main() {}\n"
+    "app/main.prvb": "prop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { middle === from + 1 && Reachable(middle, to) }\n}\n\nlogic fn two_steps() -> @Reachable(0, 2) {\n    Reachable::Via(1) @ (_, Reachable::Via(2) @ (_, Reachable::Same @ _))\n}\n\nfn main() {}\n"
   }
 }
