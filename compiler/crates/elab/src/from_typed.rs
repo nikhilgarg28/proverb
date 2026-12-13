@@ -1077,6 +1077,7 @@ fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Elaborated {
     Fn(Box<ElabFn>),
+    Static(c::StaticDecl),
     Struct(c::StructDecl),
     Enum(c::EnumDecl),
     /// A trait, its members' signatures still to be filled from their
@@ -1116,6 +1117,7 @@ impl Elaborated {
                 }
                 f.prims.values_mut().for_each(|s| s.ids(m));
             }
+            Elaborated::Static(s) => s.ids(m),
             Elaborated::Struct(s) => s.ids(m),
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, _) => t.ids(m),
@@ -1345,6 +1347,21 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 return Ok(Elaborated::Definitions(ds));
             }
             Ok(Elaborated::Definitions(vec![definition]))
+        }
+        t::DeclKind::Static {
+            ty,
+            mutable: false,
+            init,
+        } => {
+            let t::ExprKind::Lit(lit) = &init.kind else {
+                return unsupported(init.node, "this static initializer");
+            };
+            Ok(Elaborated::Static(c::StaticDecl {
+                name,
+                ty: tys.ty(st, d.node, *ty)?,
+                mutable: false,
+                init: tys.literal(st, init, lit)?,
+            }))
         }
         // a logical type bound to a prelude inductive by language item
         // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
@@ -1931,6 +1948,7 @@ fn elaborate_program_over(
                 }
                 p.fns.push((name, sig));
             }
+            Elaborated::Static(s) => p.statics.push(s),
             Elaborated::Struct(s) => p.structs.push(s),
             Elaborated::Enum(e) => p.enums.push(e),
             Elaborated::Trait(t, i) => {
@@ -2518,6 +2536,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
     let mut sigs = vec![];
     for e in items {
         match e {
+            Elaborated::Static(s) => p.statics.push(s),
             Elaborated::Struct(s) => p.structs.push(s),
             Elaborated::Enum(e) => p.enums.push(e),
             Elaborated::Trait(_, i) => p.inductives.extend(i),
@@ -2762,6 +2781,35 @@ struct Types<'a> {
 }
 
 impl Types<'_> {
+    fn literal(&self, st: &mut Store, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
+        Ok(match lit {
+            t::Lit::Int(digits) => {
+                let c::Ty::Int {
+                    width,
+                    signed,
+                    size,
+                } = self.ty(st, e.node, e.ty)?
+                else {
+                    return unsupported(e.node, "a non-integer numeric literal");
+                };
+                let Ok(value) = digits.parse::<c::Integer>() else {
+                    return unsupported(e.node, "an integer literal beyond 128 bits");
+                };
+                c::Const::Int {
+                    value,
+                    width,
+                    signed,
+                    size,
+                }
+            }
+            t::Lit::Bool(b) => c::Const::Bool { value: *b },
+            t::Lit::Char(scalar) => c::Const::Char { scalar: *scalar },
+            t::Lit::Unit => c::Const::Unit,
+            t::Lit::Float(_) => return unsupported(e.node, "a floating-point literal"),
+            t::Lit::Str(_) => return unsupported(e.node, "a string literal"),
+        })
+    }
+
     /// The struct a `Model` implementation gives its own model and that
     /// model (`types.logical.model.replace`), where the implementation is
     /// for the struct at its own type parameters, in order, and its `model`
@@ -7162,32 +7210,7 @@ impl<'a> Body<'a> {
     }
 
     fn lit(&mut self, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
-        Ok(match lit {
-            t::Lit::Int(digits) => {
-                let c::Ty::Int {
-                    width,
-                    signed,
-                    size,
-                } = self.ty(e)?
-                else {
-                    return unsupported(e.node, "a non-integer numeric literal");
-                };
-                let Ok(value) = digits.parse::<c::Integer>() else {
-                    return unsupported(e.node, "an integer literal beyond 128 bits");
-                };
-                c::Const::Int {
-                    value,
-                    width,
-                    signed,
-                    size,
-                }
-            }
-            t::Lit::Bool(b) => c::Const::Bool { value: *b },
-            t::Lit::Char(scalar) => c::Const::Char { scalar: *scalar },
-            t::Lit::Unit => c::Const::Unit,
-            t::Lit::Float(_) => return unsupported(e.node, "a floating-point literal"),
-            t::Lit::Str(_) => return unsupported(e.node, "a string literal"),
-        })
+        self.tys.literal(self.st, e, lit)
     }
 
     /// The place `e` names; a value that is not a place is put in a
