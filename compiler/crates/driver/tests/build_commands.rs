@@ -4789,6 +4789,27 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     );
     assert!(invalid.stdout.is_empty());
     assert!(!text(&invalid).contains("jitter-prepare"));
+
+    // The selected code is back at its original value and has warm native
+    // objects. An unreachable failed proof must still prevent every launch.
+    edit(
+        "37u32",
+        "fn untaken() -> u32 { 10u32 } fn obligation() -> u32 gives(@(false)) { 7u32 }",
+    );
+    let rejected = run();
+    assert!(
+        !rejected.status.success() && text(&rejected).contains("P0312"),
+        "{}",
+        text(&rejected)
+    );
+    assert!(rejected.stdout.is_empty());
+    assert!(!text(&rejected).contains("jitter-prepare"));
+
+    edit("37u32", "fn untaken() -> u32 { 10u32 }");
+    let restored = run();
+    report(&restored, 37);
+    assert_reuse(&restored, "jitter-object", compiled, 0);
+    assert_reuse(&restored, "jitter-ir", 0, 0);
 }
 
 #[cfg(feature = "jitter")]

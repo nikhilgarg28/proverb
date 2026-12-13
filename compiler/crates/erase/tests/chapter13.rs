@@ -198,6 +198,8 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         .update(&mut st, &p, target, AlwaysSpecialize, 1)
         .unwrap();
     assert!(Arc::ptr_eq(warm.ir(), &pinned));
+    let judgments = p.bodies.len() + p.erased_fns.len();
+    assert_eq!(warm.retained_checks, judgments);
     assert_eq!(
         (warm.retained_instances, warm.lowered_instances),
         (total, 0)
@@ -223,6 +225,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         (updated.retained_instances, updated.lowered_instances),
         (total - 1, 1)
     );
+    assert_eq!(updated.retained_checks, judgments - 1);
     assert_ne!(updated.ir(), &pinned);
     assert_eq!(
         **updated.ir(),
@@ -244,6 +247,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     let proof = session
         .update(&mut st, &p, target, AlwaysSpecialize, 1)
         .unwrap();
+    assert_eq!(proof.retained_checks, judgments - 1);
     assert_eq!(proof.lowered_instances, 1);
     assert_eq!(proof.ir(), &specialized);
     let last = proof.ir().clone();
@@ -293,5 +297,20 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     assert_eq!(
         **renamed.ir(),
         erase_with(renamed.checked(), target, AlwaysShare, 1).unwrap()
+    );
+
+    // A changed declaration order can change the linked function numbers.
+    // Do not carry those numbers or a prior interface into the new revision.
+    let mut reordered = p.clone();
+    reordered.fns.make_mut().reverse();
+    let reordered = session
+        .update(&mut st, &reordered, target, AlwaysShare, 2)
+        .unwrap();
+    assert_eq!(reordered.retained_checks, 0);
+    assert_eq!(reordered.retained_instances, 0);
+    assert!(!Arc::ptr_eq(reordered.ir(), &original_shared));
+    assert_eq!(
+        **reordered.ir(),
+        erase_with(reordered.checked(), target, AlwaysShare, 1).unwrap()
     );
 }
