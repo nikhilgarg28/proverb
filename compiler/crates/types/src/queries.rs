@@ -1539,6 +1539,12 @@ pub(crate) fn parameter_requirements(
         }
         let mut picked = Vec::with_capacity(goals.len());
         for (i, goal) in goals.iter().enumerate() {
+            // every type meets `Model` (`types.logical.model`): it asks
+            // nothing of an implementation
+            if Some(required[i].interface) == sigs.model_trait {
+                picked.push(Picked::Bound);
+                continue;
+            }
             match env.evidence(&context, goal) {
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
                 Ok(Evidence::Bound) => picked.push(Picked::Bound),
