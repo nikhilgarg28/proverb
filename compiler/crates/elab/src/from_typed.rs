@@ -2641,6 +2641,12 @@ impl Types<'_> {
                 if self.env.perms.contains(self.d.path_of(*path)) {
                     return unsupported(node, "a permission type");
                 }
+                // a root permission is the root Core declares (`perm.root`)
+                if let Some(r) = self.root_of(id) {
+                    return Ok(c::Ty::Logical {
+                        ty: c::LogicalTy::Root { r },
+                    });
+                }
                 c::Ty::Named {
                     name: self.path(*path),
                     args: self.tys(st, node, args)?,

@@ -1,11 +1,15 @@
 impl std::lifetime::impl#2c8dfa03	elaboration: a type's own `Model` implementation is not supported yet
 impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::get`, which is not covered
 impl std::lifetime::Ref	uses: it uses `std::lifetime::Ref::deref`, which is not covered
-impl std::ops::impl#a0950f3d	elaboration: a logical member at a type without a model is not supported yet
-fn std::lifetime::impl#2c8dfa03::model	elaboration: the snapshot type of an indexed type is not supported yet
+impl std::lifetime::RefMut	uses: it uses `std::lifetime::RefMut::deref_mut`, which is not covered
+impl std::ops::impl#a0950f3d	uses: it uses `std::ops::impl#a0950f3d::fail`, which is not covered
+prop std::lifetime::Dead	elaboration: a declared proposition is not supported yet
+fn std::cmp::impl#37e57329::eq	elaboration: the model of a value of this type is not supported yet
+fn std::cmp::impl#47d29a6b::cmp	elaboration: the model of a value of this type is not supported yet
+fn std::lifetime::impl#2c8dfa03::model	elaboration: the snapshot type of this type is not supported yet
 fn std::lifetime::read	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::Ref::get	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::Ref::deref	elaboration: a logical value of this type is not supported yet
 fn std::lifetime::begin_shared	elaboration: a logical value of this type is not supported yet
 fn std::ops::impl#a0950f3d::weaken	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
-fn std::ops::impl#a0950f3d::fail	uses: it uses `std::ops::impl#a0950f3d`, which is not covered
+fn std::ops::impl#a0950f3d::fail	the chapter 13 checker: std::ops::impl#a0950f3d::fail does not have the signature of std::ops::Assurance::fail
