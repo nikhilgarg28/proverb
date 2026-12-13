@@ -7,6 +7,7 @@
 //! says (`mod.declaration.complete`).
 
 use crate::codes;
+use crate::exposure::Use;
 
 mod by;
 pub(crate) mod chain;
@@ -276,6 +277,7 @@ pub struct FnResult {
     pub logical: Option<Body>,
     /// the function each call of the body calls, by the call's node
     pub callees: Vec<(u32, FnId)>,
+    pub(crate) exposure: Vec<Use>,
 }
 
 /// The types found in one body, for the stages after this one: of each
@@ -574,6 +576,11 @@ struct Fcx<'c, 'r> {
     /// each `unfold!` of the body, by its call's node, for the access
     /// rules once the call's types are known (`logic.unfold.lookup`)
     unfolds: Vec<(u32, Span)>,
+    /// Prefix of the openings which appear in the signature.
+    signature_unfolds: usize,
+    /// First body call of a logical definition, after its signature.
+    definition_calls: Option<usize>,
+    exposure: Vec<Use>,
     /// how many of `f.bounds`, after the signature's, the scope's
     /// bounds imply through `where` clauses (`implied_where_bounds`)
     implied_bounds: usize,
@@ -748,6 +755,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let mut fcx = Fcx::new(cx, f);
     fcx.params(decl);
     fcx.signature(decl);
+    fcx.signature_unfolds = fcx.unfolds.len();
     fcx.measure(decl);
     let Some(body) = written else {
         let mut result = fcx.finish();
@@ -762,6 +770,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         reason: Reason::Returns,
     });
     if logic {
+        fcx.definition_calls = Some(fcx.calls.len());
         fcx.logical(|s| s.body(body, f.ret, why));
         fcx.unused_locals(decl);
         let mut result = fcx.finish();
@@ -827,6 +836,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             arm_scope: None,
             by_types: Vec::new(),
             unfolds: Vec::new(),
+            signature_unfolds: 0,
+            definition_calls: None,
+            exposure: Vec::new(),
             implied_bounds: 0,
             common: Common {
                 unit: Ty::default(),
@@ -2530,16 +2542,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// member only from a member of an implementation for the same type
     /// constructor, in the implementation's module or a descendant, and
     /// only where the implementation is known and supplies the member.
-    fn unfold_access(&mut self, node: u32, span: Span) {
-        let Some((fid, args)) = self
+    fn unfold_access(&mut self, node: u32, span: Span) -> Option<FnId> {
+        let (fid, args) = self
             .calls
             .iter()
             .rev()
             .find(|(i, ..)| *i == node)
-            .map(|(_, f, a)| (*f, a.clone()))
-        else {
-            return;
-        };
+            .map(|(_, f, a)| (*f, a.clone()))?;
         let sigs = self.cx.sigs;
         // where the callee is declared is part of its identity, read
         // with it below, and the body's own module is its own file's
@@ -2563,7 +2572,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
         };
         // the implementation whose member is opened, if any
-        let imp_id = match (callee.owner, callee.trait_owner) {
+        let (imp_id, target) = match (callee.owner, callee.trait_owner) {
             (None, None) => {
                 if !world.is_descendant(module_of(callee.file), here) {
                     deny(
@@ -2574,10 +2583,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         ),
                         "state the fact you need as a lemma beside the function, and use the lemma here",
                     );
+                    return None;
                 }
-                return;
+                return Some(fid);
             }
-            (Some(i), _) => i,
+            (Some(i), _) => (i, fid),
             (None, Some(tr)) => {
                 // a trait member: the implementation the call selects
                 let receiver = callee
@@ -2592,7 +2602,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "the call is resolved through a bound, so no implementation's body is known here".into(),
                         "open the body where the implementation is known, or use the trait's declared contract",
                     );
-                    return;
+                    return None;
                 };
                 // among the implementations of that trait alone
                 let found = sigs
@@ -2605,14 +2615,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         matches!(&imp.interface, Some((Def::Item(t), _)) if *t == tr)
                             && self.head_of(imp.self_ty) == Some(head)
                     });
-                let Some((i, imp)) = found else {
-                    return;
-                };
-                let supplied = imp
+                let (i, imp) = found?;
+                let Some(&target) = imp
                     .methods
                     .iter()
-                    .any(|m| sigs.fns[m.0 as usize].name == callee.name);
-                if !supplied {
+                    .find(|m| sigs.fns[m.0 as usize].name == callee.name)
+                else {
                     deny(
                         self,
                         format!(
@@ -2621,9 +2629,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         ),
                         "supply the member in the implementation to open it",
                     );
-                    return;
-                }
-                ImplId(i as u32)
+                    return None;
+                };
+                (ImplId(i as u32), target)
             }
         };
         let imp = &sigs.impls[imp_id.0 as usize];
@@ -2642,7 +2650,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 why,
                 "state the fact you need as a lemma in the implementation, and use the lemma here",
             );
-            return;
+            return None;
         }
         if !world.is_descendant(module_of(imp.file), here) {
             deny(
@@ -2650,7 +2658,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "an implementation's member may be opened only in the implementation's module and the modules inside it".into(),
                 "state the fact you need as a lemma in the implementation, and use the lemma here",
             );
+            return None;
         }
+        Some(target)
     }
 
     /// A type's outermost constructor, as `logic.unfold.context` compares
@@ -3280,8 +3290,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.report(d);
             }
         }
-        for (node, span) in std::mem::take(&mut self.unfolds) {
-            self.unfold_access(node, span);
+        for (i, (node, span)) in std::mem::take(&mut self.unfolds).into_iter().enumerate() {
+            if let Some(target) = self.unfold_access(node, span)
+                && i < self.signature_unfolds
+            {
+                self.exposure.push(Use::Opening(node, target));
+            }
+        }
+        if let Some(start) = self.definition_calls {
+            for &(_, target, _) in &self.calls[start..] {
+                if self.cx.sigs.fns[target.0 as usize].vis != Vis::Public {
+                    self.exposure.push(Use::Helper(target));
+                }
+            }
         }
         self.any_witnesses();
         let mut calls = std::mem::take(&mut self.calls);
@@ -3516,6 +3537,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             diags: self.diags,
             locals,
             callees,
+            exposure: self.exposure,
             body: body.map(|(exprs, pats, locals, calls)| Body {
                 local: self.tys.into_local(),
                 exprs,
@@ -7181,6 +7203,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         if self.cx.locals
+            || self.logic
             || !f.generics.is_empty()
             || self.f.ret_mode != Mode::Val
             || !f.unit_needs.is_empty()
@@ -8106,6 +8129,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.cx.reader.visibility_permits(vis, file, self.file)
     }
 
+    fn field_visible(&mut self, adt: &AdtSig, i: usize) -> bool {
+        let vis = adt.fields[i].vis;
+        if self.definition_calls.is_some() && vis != Vis::Public {
+            self.exposure.push(Use::Field(adt.item, i));
+        }
+        self.visible(vis, adt.file)
+    }
+
     fn field_not_visible(&mut self, at: Node<'r>, adt: &AdtSig, field: usize) {
         let f = &adt.fields[field];
         let d = Diagnostic::new(
@@ -8185,7 +8216,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 match adt.fields.iter().position(|f| f.name == name) {
                     Some(i) => {
-                        if !self.visible(adt.fields[i].vis, adt.file) {
+                        if !self.field_visible(adt, i) {
                             self.field_not_visible(name_tok, adt, i);
                         }
                         // `mod.spec.closed`: a field the spec does not list
@@ -9239,7 +9270,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             given.push((name.clone(), name_tok.span()));
             match adt.fields.iter().position(|f| f.name == name) {
                 Some(i) => {
-                    if !self.visible(adt.fields[i].vis, adt.file) {
+                    if !self.field_visible(adt, i) {
                         self.field_not_visible(name_tok, adt, i);
                     }
                     // a proof field takes a proof
@@ -9859,7 +9890,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.absorb(t);
                 continue;
             };
-            if !self.visible(field.vis, adt.file) {
+            if !self.field_visible(adt, i) {
                 self.field_not_visible(a, adt, i);
             }
             if field.logical && !matches!(self.tys.kind(field.ty), Kind::Std(Std::Alive, _)) {
@@ -9917,8 +9948,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return self.error_ty();
         }
-        for (i, f) in adt.fields.iter().enumerate() {
-            if !self.visible(f.vis, adt.file) {
+        for i in 0..adt.fields.len() {
+            if !self.field_visible(adt, i) {
                 self.field_not_visible(at, adt, i);
                 return self.error_ty();
             }
@@ -11328,7 +11359,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             named.push(name);
             match adt.fields.iter().position(|x| x.name == name) {
                 Some(i) => {
-                    if !self.visible(adt.fields[i].vis, adt.file) {
+                    if !self.field_visible(adt, i) {
                         self.field_not_visible(name_tok, adt, i);
                     }
                     let t = if adt.fields[i].logical

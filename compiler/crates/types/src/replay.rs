@@ -688,7 +688,9 @@ pub(crate) fn lists_at(content: Revision) -> Revision {
 /// these revisions.
 pub(crate) fn entry_at(content: Revision, dependencies: Revision) -> Revision {
     let mut hash = Hasher::new();
-    hash.update(b"entry");
+    // Both signature and body records changed: inherited generic arity
+    // and the visibility edges for signature openings.
+    hash.update(b"typed entry v2");
     hash.update(&content);
     hash.update(&dependencies);
     finish(hash)
@@ -753,6 +755,7 @@ impl Lookup {
 
 #[derive(Serialize, Deserialize)]
 struct CheckedBody {
+    exposure: Vec<crate::exposure::Use>,
     /// the declarations named, by identity
     names: Vec<Identity>,
     arena: Interner,
@@ -966,7 +969,13 @@ pub(crate) fn encode_body(
         .iter()
         .map(|&id| impl_name(id))
         .collect::<Option<_>>()?;
+    let exposure = checked
+        .exposure
+        .iter()
+        .map(|u| u.relocate(item, fn_name, node))
+        .collect::<Option<_>>()?;
     postcard::to_allocvec(&CheckedBody {
+        exposure,
         names: naming.into_inner().table,
         arena,
         exprs,
@@ -1001,6 +1010,7 @@ pub(crate) fn decode_body(
     wire: &[u8],
 ) -> Option<FnResult> {
     let CheckedBody {
+        exposure,
         names,
         mut arena,
         exprs,
@@ -1163,7 +1173,12 @@ pub(crate) fn decode_body(
         opened,
     });
     let (body, logical) = if logical { (None, body) } else { (body, None) };
+    let exposure = exposure
+        .iter()
+        .map(|u| u.relocate(item, fn_of, node))
+        .collect::<Option<_>>()?;
     Some(FnResult {
+        exposure,
         callees,
         body,
         locals: summaries,

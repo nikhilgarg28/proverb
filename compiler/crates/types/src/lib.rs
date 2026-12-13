@@ -11,6 +11,7 @@ mod check;
 pub mod codes;
 mod coherence;
 mod defaults;
+mod exposure;
 mod finite;
 mod foreign;
 mod founded;
@@ -681,6 +682,7 @@ fn run(
     let slots = if export { 0 } else { count };
     let mut bodies: Vec<_> = (0..slots).map(|_| None).collect();
     let mut logical: Vec<_> = (0..slots).map(|_| None).collect();
+    let mut exposures = exposure::Index::default();
     let mut callees = vec![vec![]; count];
     let mut body_reuse = replay::Reuse::default();
     let mut revisions = if incremental.is_some() {
@@ -748,6 +750,7 @@ fn run(
                             bodies[i] = r.body;
                             logical[i] = r.logical;
                         }
+                        exposures.record(FnId(i as u32), r.exposure);
                         callees[i] = r.callees;
                     }
                 }
@@ -755,6 +758,7 @@ fn run(
             },
         )
         .unwrap();
+    exposures.check(resolved, &sigs, &mut files);
     for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
         files[file.0 as usize].diags.push(d);
     }
