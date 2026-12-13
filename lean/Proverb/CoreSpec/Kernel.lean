@@ -3158,7 +3158,8 @@ def Program.check (P : Program) : Chk Unit := do
     if plain then bad "a type with a Drop implementation is declared with no cleanup"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (.param ·.name)) []
-    unless sig.typeParams.map (fun q => (q.name, q.bounds)) == ps.map (fun q => (q.name, q.bounds)) do
+    let binder := fun (q : TyParam) => (q.name, q.bounds, q.maybeLinear, q.copy)
+    unless sig.typeParams.map binder == ps.map binder do
       bad "its drop does not take the type's own type parameters, with the bounds the type declares"
     unless sig.dropDef && sig.intrinsic.isNone && !sig.erased
         && sig.params.length == 1 && sig.params.all (·.2 == (.mut, self))

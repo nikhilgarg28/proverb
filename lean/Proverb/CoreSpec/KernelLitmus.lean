@@ -1848,6 +1848,8 @@ def dropDefCases : List TraitCase :=
   [ case_ "a drop at the type's bounded parameter" [flag] [flag] "ok",
     case_ "a drop at an unbounded parameter" [{ name := "T" }] [{ name := "T" }] "ok",
     case_ "a drop that leaves out the type's bound" [flag] [{ name := "T" }] "core.check.drop-def",
+    case_ "a drop that adds Copy" [flag] [{ flag with copy := true }] "core.check.drop-def",
+    case_ "a drop that changes Discard" [{ flag with maybeLinear := true }] [flag] "core.check.drop-def",
     case_ "a drop that adds a bound the type does not declare" [{ name := "T" }] [flag] "core.check.drop-def",
     case_ "a drop of a type declared with no cleanup" [flag] [flag] "core.check.drop-def" (plain := true),
     case_ "a drop not marked as a Drop implementation's" [flag] [flag] "core.check.drop-def" (dropDef := false) ]
