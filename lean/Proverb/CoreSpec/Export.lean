@@ -193,7 +193,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, StructDecl, TraitDecl, Impl, PermRecord, StaticDecl
+deriving instance ToJson, FromJson for KTy, OwnModel, StructDecl, TraitDecl, Impl, PermRecord, StaticDecl
 
 /-- An enum; `union` is written only when it holds, so a plain enum's JSON
 is the same as before unions. -/
