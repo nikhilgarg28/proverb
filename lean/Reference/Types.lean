@@ -2101,8 +2101,12 @@ def inject (w : World) (runs : Array Run) : World := Id.run do
           equalities := #[]
           visFile := useFile
           generatedAt := some (useFile, r.useNode) }
-        w := { w with methods := w.methods.insert r.subject ((w.methods[r.subject]?.getD #[]).push w.fns.size),
-                      fns := w.fns.push s }
+        -- one whose name the subject has already is not its method: the
+        -- use is rejected (`macro.collision`)
+        let methods := w.methods[r.subject]?.getD #[]
+        if !methods.any (fun i => w.fns[i]!.name == s.name) then
+          w := { w with methods := w.methods.insert r.subject (methods.push w.fns.size) }
+        w := { w with fns := w.fns.push s }
   return w
 
 end Reference.Types

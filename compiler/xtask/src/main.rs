@@ -562,7 +562,16 @@ fn check(root: &Path) -> bool {
             };
             let resolved =
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
-            let checked = proverb_types::check_with_locals(&resolved, 1);
+            // a derive whose macro yields one template generates its
+            // declarations without running code (`macro.fn.tier`)
+            let checked = proverb_types::check_with_runs(
+                &resolved,
+                1,
+                true,
+                proverb_target::Target::host(),
+                true,
+                |checked| proverb_types::fixed_runs(&resolved, checked),
+            );
             let mut all: Vec<proverb_syntax::Diagnostic> = resolved
                 .files
                 .iter()

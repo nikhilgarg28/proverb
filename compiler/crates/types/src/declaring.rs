@@ -391,3 +391,34 @@ pub fn recorded_runs(resolved: &Resolved, checked: &crate::Checked, text: &str) 
     }
     out
 }
+
+/// The runs of the uses whose macro yields one template known without
+/// running it (`Macro::fixed`): where nothing runs macro code, as in the
+/// examples of the diagnostic pages, what those uses generate is still
+/// known. A use of a macro that must run is left out.
+pub fn fixed_runs(resolved: &Resolved, checked: &crate::Checked) -> Vec<Run> {
+    let Some(declaring) = &checked.declaring else {
+        return Vec::new();
+    };
+    let macros = crate::typed_out::macros(resolved, checked);
+    let mut out = Vec::new();
+    for (i, u) in declaring.uses.iter().enumerate() {
+        let path = crate::typed_out::fn_path(resolved, &checked.sigs, u.r#macro);
+        let Some(Ok(m)) = macros.get(&path) else {
+            continue;
+        };
+        let Some(proverb_typed::Made::Template { template, .. }) = &m.fixed else {
+            continue;
+        };
+        let k = template
+            .strip_prefix(&format!("{path}::template#"))
+            .and_then(|k| k.parse().ok());
+        if let Some(template) = k {
+            out.push(Run {
+                use_index: i as u32,
+                template,
+            });
+        }
+    }
+    out
+}
