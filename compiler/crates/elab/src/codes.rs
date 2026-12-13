@@ -4,6 +4,7 @@ use proverb_syntax::{Code, Diagnostic, Span};
 
 pub const PERMISSION_NOT_IN_SCOPE: Code = Code(224);
 pub const CHARTER_STEP_TERM: Code = Code(230);
+pub const GROWING_RECURSION: Code = Code(237);
 pub const NOT_YET: Code = Code(300);
 pub const CORE_REJECTED: Code = Code(301);
 pub const ASSIGNED_TWICE: Code = Code(302);
@@ -15,6 +16,7 @@ pub const OVERLAPS_ALIAS: Code = Code(307);
 pub const MOVED_FROM_SHARED: Code = Code(308);
 pub const ALIAS_NOT_WHOLE: Code = Code(309);
 pub const USED_MOVED: Code = Code(310);
+pub const UNCONSUMED_LINEAR: Code = Code(311);
 pub const PROOF_NOT_FOUND: Code = Code(312);
 // P0319 is retired: type checking reports an opening its declaration may
 // not make as P0250 first. The old logical path still names it until it
@@ -28,6 +30,7 @@ pub const PERMISSION_ON_ONE_PATH: Code = Code(322);
 pub const ALL: &[Code] = &[
     PERMISSION_NOT_IN_SCOPE,
     CHARTER_STEP_TERM,
+    GROWING_RECURSION,
     NOT_YET,
     CORE_REJECTED,
     ASSIGNED_TWICE,
@@ -39,6 +42,7 @@ pub const ALL: &[Code] = &[
     MOVED_FROM_SHARED,
     ALIAS_NOT_WHOLE,
     USED_MOVED,
+    UNCONSUMED_LINEAR,
     PROOF_NOT_FOUND,
     DISCARD_REQUIRED,
     UNDETERMINED_NEED,

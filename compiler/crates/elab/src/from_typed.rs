@@ -4935,7 +4935,7 @@ impl<'a> Body<'a> {
                 construct: "an unconsumed linear value",
                 diagnostic: Some(SourceError {
                     file: self.tys.d.file,
-                    code: 311,
+                    code: crate::codes::UNCONSUMED_LINEAR.0,
                     message: "a linear value would be discarded here",
                     help: "Move the value into a consuming call or explicitly take it apart before leaving this scope.".into(),
                 }),
