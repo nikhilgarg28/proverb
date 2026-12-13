@@ -1118,7 +1118,7 @@ pub struct EnumDecl {
     pub model: Option<String>,
     /// A union (`types.union`): its tag is logical, so it has no `case`
     /// (`core.check.select`) and holds no tag at run time.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
 }
 
