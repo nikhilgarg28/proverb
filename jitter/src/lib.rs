@@ -137,6 +137,18 @@ pub trait Compiler: Send + Sync + 'static {
     fn identity(&self) -> &str;
     async fn compile(&self, function: Function, priority: Priority) -> Result<Bytes>;
 }
+/// Attach this marker as anyhow context only when the packed input fails
+/// validation. Jitter can replace a bad cached record once. Fresh input
+/// failures and ordinary codegen errors propagate to the requester.
+#[derive(Debug)]
+pub struct InvalidIr;
+impl std::fmt::Display for InvalidIr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid packed IR")
+    }
+}
+impl std::error::Error for InvalidIr {}
+
 /// Emit one PIC ELF object exporting function.body(). Calls use jitter_call_NAME.
 pub trait Codegen: Send + Sync + 'static {
     fn identity(&self) -> &str;
