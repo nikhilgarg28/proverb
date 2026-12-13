@@ -4809,6 +4809,33 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     assert!(rejected.stdout.is_empty());
     assert!(!text(&rejected).contains("jitter-prepare"));
 
+    // Only the proof depends on the opened body. Changing it invalidates
+    // admission even with every native object present. Updating the law
+    // restores admission without invalidating the runtime units.
+    for (increment, expected) in [(1, 1), (2, 1), (2, 2)] {
+        edit(
+            "37u32",
+            &format!(
+                "fn untaken() -> u32 {{ 10u32 }}
+             logic fn next(n: Nat) -> Nat {{ n + {increment} }}
+             logic fn law(n: Nat) -> @(unfold!(next(n)) === n + {expected}) {{ _ }}"
+            ),
+        );
+        let result = run();
+        if increment == expected {
+            report(&result, 37);
+            assert_reuse(&result, "jitter-object", compiled, 0);
+            assert_reuse(&result, "jitter-ir", 0, 0);
+        } else {
+            assert!(
+                !result.status.success() && text(&result).contains("P0312"),
+                "{}",
+                text(&result)
+            );
+            assert!(result.stdout.is_empty() && !text(&result).contains("jitter-prepare"));
+        }
+    }
+
     edit("37u32", "fn untaken() -> u32 { 10u32 }");
     let restored = run();
     report(&restored, 37);
