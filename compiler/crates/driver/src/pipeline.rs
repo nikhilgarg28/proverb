@@ -312,7 +312,8 @@ fn read_manifest_sources(
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
         if index == 0 && options.test_build {
-            report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
+            report_wrappers =
+                crate::testing::add_report_wrappers(&mut crate_input, options.chapter13)?;
         }
         if index != 0 {
             // Aliases govern user lookup. The index keeps same-named local

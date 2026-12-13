@@ -2,7 +2,7 @@
 mod entry;
 mod foreign;
 pub mod native_layout;
-pub use entry::{Entry, EntrySource, EntrySource13, Executable};
+pub use entry::{Entry, EntrySource, EntrySource13, Executable, validate_entry_roots};
 mod unit;
 mod verify;
 use proverb_erase::*;

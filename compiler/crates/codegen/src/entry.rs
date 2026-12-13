@@ -77,31 +77,7 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
         {
             return Err("executable main must be an ordinary function with a checked body".into());
         }
-        if !sig.type_params.is_empty()
-            || !sig.generic.is_empty()
-            || !sig.params.is_empty()
-            || !sig.gives.is_empty()
-        {
-            return Err("executable main must have no arguments, logical requirements, or permission results".into());
-        }
-        // `fn.entry.roots`: the entry's `needs` holds root permissions by
-        // value, each at most once, and nothing else; one of each exists
-        // when the program starts. They are logical, so nothing is passed.
-        let mut roots = vec![];
-        for n in &sig.needs {
-            match (&n.mode, &n.ty) {
-                (c::Mode::Val, c::LogicalTy::Root { .. }) if !n.perm || n.after.is_some() => {
-                    return Err("each root must be a by-value permission".into());
-                }
-                (c::Mode::Val, c::LogicalTy::Root { r }) if !roots.contains(r) => roots.push(*r),
-                (c::Mode::Val, c::LogicalTy::Root { .. }) => {
-                    return Err("executable main may need each root permission only once".into());
-                }
-                _ => {
-                    return Err("executable main may need only root permissions (Abort, Heap, Globals), each by value".into());
-                }
-            }
-        }
+        validate_entry_roots(sig, "executable main")?;
         let unit_or_u32 = match &sig.ret {
             c::FnResult::Owned {
                 ty: c::Ty::Tuple { elems },
@@ -162,4 +138,39 @@ impl Entry<'_> {
             Err("compiler bug: executable entry belongs to a different erased program".into())
         }
     }
+}
+
+/// The same external root policy applies to main and checked test bridges.
+/// Calling either from a function still requires the ordinary evidence.
+pub fn validate_entry_roots(sig: &c::FnSig, entry: &str) -> Result<()> {
+    if !sig.type_params.is_empty()
+        || !sig.generic.is_empty()
+        || !sig.params.is_empty()
+        || !sig.gives.is_empty()
+    {
+        return Err(format!(
+            "{entry} must have no arguments, logical requirements, or permission results"
+        ));
+    }
+    // `fn.entry.roots`: the entry's `needs` holds root permissions by
+    // value, each at most once, and nothing else; one of each exists
+    // when the program starts. They are logical, so nothing is passed.
+    let mut roots = vec![];
+    for n in &sig.needs {
+        match (&n.mode, &n.ty) {
+            (c::Mode::Val, c::LogicalTy::Root { .. }) if !n.perm || n.after.is_some() => {
+                return Err("each root must be a by-value permission".into());
+            }
+            (c::Mode::Val, c::LogicalTy::Root { r }) if !roots.contains(r) => roots.push(*r),
+            (c::Mode::Val, c::LogicalTy::Root { .. }) => {
+                return Err(format!("{entry} may need each root permission only once"));
+            }
+            _ => {
+                return Err(format!(
+                    "{entry} may need only root permissions (Abort, Heap, Globals), each by value"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
