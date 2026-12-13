@@ -1283,6 +1283,9 @@ pub fn new_store() -> proverb_store::terms::Store {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Program {
+    /// Width in bits. Headerless legacy inputs use the 64-bit model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer_width: Option<u32>,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
     #[serde(default)]
@@ -1442,6 +1445,7 @@ impl Program {
     /// ([`Program::freeze`]).
     pub fn after(self, prelude: &Program) -> Program {
         Program {
+            pointer_width: self.pointer_width.or(prelude.pointer_width),
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
             structs: self.structs.after(&prelude.structs),

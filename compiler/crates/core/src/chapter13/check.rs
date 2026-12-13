@@ -1127,6 +1127,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the bounds are not unsigned integers of one type"
                     )
                 };
+                need!(
+                    iw <= k.usize(),
+                    Rule::CheckElement,
+                    "the range bound type is wider than usize"
+                );
                 let fits = k.index_fits(self.st, iw, &hi);
                 let (lo, hi) = (
                     k.index_model(self.st, iw, &lo),
@@ -6110,6 +6115,11 @@ type Body<'a> = (&'a str, &'a FnSig, &'a Stmt);
 
 fn function_bodies<'a>(st: &mut Store, p: &'a Program) -> Chk<Vec<Body<'a>>> {
     use std::collections::{HashMap, HashSet};
+    need!(
+        matches!(p.pointer_width, None | Some(32 | 64)),
+        Rule::SyntaxDecls,
+        "unsupported pointer width"
+    );
     let records: Vec<_> = p
         .records
         .iter()
