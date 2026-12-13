@@ -260,7 +260,7 @@ pub struct Checker<'k, 'p, 'x> {
 /// proposition to prove. The checker checks the proof it returns as it
 /// checks a written one, so a search can make a program fail, never pass
 /// wrongly.
-pub trait Search {
+pub trait Search: Sync {
     fn solve(
         &self,
         k: &Kernel<'_>,
@@ -6018,7 +6018,7 @@ pub fn check_program_with(
     p: &Program,
     search: Option<&dyn Search>,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, None)
+    check_program_bodies(st, p, search, None, None, 1)
 }
 
 /// Check a program that extends a checked library in its original
@@ -6029,7 +6029,19 @@ pub fn check_program_over(
     search: Option<&dyn Search>,
     library: &super::kernel::LibraryKernel,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, Some(library))
+    check_program_bodies(st, p, search, None, Some(library), 1)
+}
+
+/// The same global admission and body obligations as check_program_over.
+/// Only the final independent function judgments may run concurrently.
+pub fn check_parallel(
+    st: &mut Store,
+    p: &Program,
+    search: Option<&dyn Search>,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+) -> Chk<super::Fills> {
+    check_program_bodies(st, p, search, None, library, threads)
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -6041,7 +6053,7 @@ pub fn check_program_each(
     search: Option<&dyn Search>,
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
-    let fills = check_program_bodies(st, p, search, Some(&mut failed), None)?;
+    let fills = check_program_bodies(st, p, search, Some(&mut failed), None, 1)?;
     Ok((fills, failed))
 }
 
@@ -6193,6 +6205,7 @@ fn check_program_bodies(
     search: Option<&dyn Search>,
     mut failed: Option<&mut Vec<CoreError>>,
     library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
 ) -> Chk<super::Fills> {
     let mut out = vec![];
     // A rejected body ends the check, or is recorded and the check goes on.
@@ -6322,6 +6335,76 @@ fn check_program_bodies(
         .collect();
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     impls_ok(&k, st, base)?;
+    let workers = match threads {
+        0 => std::thread::available_parallelism().map_or(1, usize::from),
+        n => n,
+    }
+    .min(bodies.iter().filter(|b| !b.checked).count());
+    if workers > 1 {
+        use super::ids::{Ids, Moved};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let shared = Arc::new(std::mem::take(st));
+        *st = Store::over_sealed(shared.clone());
+        let next = AtomicUsize::new(0);
+        // The environment is forked once per worker. Telescope, term
+        // scratch and discovery of proof candidates are entirely private.
+        let mut done = std::thread::scope(|scope| {
+            let mut handles = vec![];
+            for _ in 0..workers {
+                let (jobs, index, logic) = (&bodies, &next, k.worker());
+                let mut local = Store::over_sealed(shared.clone());
+                handles.push(scope.spawn(move || {
+                    let mut kernel = logic();
+                    let mut results = vec![];
+                    loop {
+                        let i = index.fetch_add(1, Ordering::Relaxed);
+                        let Some(job) = jobs.get(i) else { break };
+                        if job.checked {
+                            continue;
+                        }
+                        kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
+                        results.push((
+                            i,
+                            check_fn_with(&kernel, &mut local, job.sig, job.body, search),
+                        ));
+                    }
+                    (local, results)
+                }));
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        // Even failed jobs are reduced in declaration order. Term IDs
+        // are relocated only for retained fills, never for search scratch.
+        let mut ordered: Vec<_> = (0..bodies.len()).map(|_| None).collect();
+        for (worker, (_, results)) in done.iter_mut().enumerate() {
+            for (i, result) in results.drain(..) {
+                ordered[i] = Some((worker, result));
+            }
+        }
+        for (job, result) in bodies.iter().zip(ordered) {
+            let Some((worker, result)) = result else {
+                continue;
+            };
+            match result {
+                Ok(mut fills) if !fills.is_empty() => {
+                    let mut moved = Moved::new(&done[worker].0, st);
+                    for (_, term) in &mut fills {
+                        *term = moved.tm(*term);
+                    }
+                    out.push((job.name.to_owned(), fills));
+                }
+                Ok(_) => {}
+                Err(e) => reject(e.in_decl(job.name))?,
+            }
+        }
+        return Ok(out);
+    }
     for Body {
         name,
         sig,
