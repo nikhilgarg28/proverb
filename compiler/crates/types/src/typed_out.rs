@@ -1744,9 +1744,13 @@ impl<'a> Emit<'a> {
                 t::ExprKind::Return(value)
             }
             K::AssignExpr => self.assign(n)?,
+            K::ByExpr => return self.by_expr(n),
             K::BinExpr => self.binary(n)?,
             K::ChainExpr => self.chain(n)?,
-            K::PrefixExpr => self.prefix(n)?,
+            K::PrefixExpr => match self.negative_lit(n) {
+                Some(lit) => t::ExprKind::Lit(lit?),
+                None => self.prefix(n)?,
+            },
             K::CallExpr => self.call(n)?,
             K::MethodCall => self.method_call(n)?,
             K::StructExpr => self.struct_expr(n)?,
@@ -1945,6 +1949,7 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Prim {
             op,
             args: vec![lhs, rhs],
+            proof: None,
         })
     }
 
@@ -2005,7 +2010,11 @@ impl<'a> Emit<'a> {
                 return unsupported(at, format!("`{op}` through a member with other arguments"));
             }
             let args = vec![self.operand(a, modes[0])?, self.operand(b, modes[1])?];
-            let call = t::ExprKind::Call { callee, args };
+            let call = t::ExprKind::Call {
+                callee,
+                args,
+                needs: Vec::new(),
+            };
             return match (op, sig.name.as_str()) {
                 ("==", "eq") | ("!=", "ne") => Ok(call),
                 ("!=", "eq") => {
@@ -2014,6 +2023,7 @@ impl<'a> Emit<'a> {
                     Ok(t::ExprKind::Prim {
                         op: t::PrimOp::Not,
                         args: vec![eq],
+                        proof: None,
                     })
                 }
                 _ => unsupported(at, format!("`{op}` through the member `{}`", sig.name)),
@@ -2233,6 +2243,7 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Prim {
             op,
             args: vec![value],
+            proof: None,
         })
     }
 

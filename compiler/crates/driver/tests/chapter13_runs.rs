@@ -41,11 +41,6 @@ fn source_programs_run_the_same_through_chapter_13() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.prvb"), &text).unwrap();
         // Dev builds go through shared bodies, release builds specialize.
-        let expected = text.lines().find_map(|l| {
-            l.trim()
-                .strip_prefix("//~ exit:")
-                .map(|n| n.trim().parse::<i32>().expect("an exit status"))
-        });
         for (backend, profile) in [
             ("c", "dev"),
             ("cranelift", "dev"),
