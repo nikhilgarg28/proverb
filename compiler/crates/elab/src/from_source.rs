@@ -61,6 +61,7 @@ pub fn chapter13_program(
     // The list is the standard library's check, made once by its test
     // (`std_declarations`); a build takes it as given and elaborates the
     // standard library only as part of the program.
+    let source = Env::empty(pointer_width).source(&decls);
     for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
         if crate::std_coverage::listed(&path).is_some() {
             continue;
@@ -77,7 +78,7 @@ pub fn chapter13_program(
             }
         }
     }
-    let env = Env::of(st, pointer_width, &decls);
+    let env = source.with(st, &decls);
     elaborate_program_with_origins(st, &env, &decls).map_err(|e| Stop {
         stage: "elaboration",
         why: e.to_string(),
@@ -193,7 +194,7 @@ pub fn chapter13_program_parallel(
     threads: usize,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let own = own_trees(resolved, checked)?;
-    let env = std_env.clone().with(st, &own);
+    let env = std_env.clone().source(&own).with(st, &own);
     after_with_workers(
         st,
         &env,
@@ -439,6 +440,55 @@ fn uses_only_covered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_named_bodies_get_equations_and_only_written_sites_use_them() {
+        use proverb_core::proof_kernel::unfold::equation_name;
+        let source = "
+            logic fn closed(n: Nat) -> Nat { n + 1 }
+            logic fn p(n: Nat) -> Prop { n < 10 }
+            logic fn open(n: Nat, h: @(p(n))) -> @(n < 10) {
+                let k: @(unfold!(p(n))) = h;
+                k
+            }
+        ";
+        for extra in [
+            "",
+            "logic fn implicit(n: Nat, h: @(p(n))) -> @(n < 10) { h }",
+        ] {
+            let text = format!("{source}{extra}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).expect("elaboration");
+            let closed = p
+                .definitions
+                .iter()
+                .find(|d| d.name == "example::closed")
+                .unwrap();
+            assert!(closed.opaque_body);
+            assert!(
+                !p.definitions
+                    .iter()
+                    .any(|d| d.name == equation_name(&closed.name))
+            );
+            assert!(
+                p.definitions
+                    .iter()
+                    .any(|d| d.name == equation_name("example::p"))
+            );
+            let mut program = p.after(c::prelude());
+            let result = crate::from_typed::fill_holes(st, &mut program);
+            if extra.is_empty() {
+                result.unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().decl, "example::implicit");
+            }
+        }
+    }
 
     /// A library's view extended with a program's declarations is the view
     /// of both together.

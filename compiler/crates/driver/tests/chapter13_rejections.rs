@@ -1,8 +1,7 @@
 //! Regression gate for switching the default checker. The separate
 //! testkit mark snapshot records the quality of each legacy diagnostic.
-//! This tracks acceptance only. The migration is incomplete until the
-//! difference list below is empty. A rejection for an unsupported feature
-//! still needs a separate diagnostic check.
+//! This tracks acceptance only. A rejection for an unsupported
+//! feature still needs a separate diagnostic check.
 use proverb_testkit::litmus;
 use std::process::Command;
 
@@ -51,20 +50,8 @@ fn chapter13_rejection_difference_from_legacy() {
         ))
     });
     let differences: Vec<_> = outcomes.into_iter().flatten().collect();
-    // The source-level opacity boundary is missing. Keep the four known
-    // regressions visible and remove entries as the boundary is implemented.
-    // The normative fixtures remain rejects, including in the legacy tests.
-    let remaining = [
-        "unfold-term/no-equation-without-unfold.reject.prvb",
-        "unfold-term/no-silent-open.reject.prvb",
-        "unfold-term/open-through-callee.reject.prvb",
-        "unfold-term/signature-one-layer.reject.prvb",
-    ];
-    for name in &differences {
-        eprintln!("Chapter 13 newly accepts {name}");
-    }
     assert!(
-        differences.iter().all(|s| remaining.contains(&s.as_str())),
+        differences.is_empty(),
         "unexpected rejection differences: {differences:?}"
     );
 }
