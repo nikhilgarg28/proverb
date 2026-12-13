@@ -727,6 +727,12 @@ def failOf (T : Ty) (x : String) (t : LArg KTm KTy) : S :=
     (.assign (loc "r") (.call { callee := .member "Guard" [T] "fail" } [.shr (loc x)] [t] [] [])
       (.ret (.copy (loc "r")) []))
 
+/-- `through::<Pair>(&p; t)`. -/
+def throughOf (t : LArg KTm KTy) : S :=
+  .var "r" .bool
+    (.assign (loc "r") (.call { callee := .fn "through", types := [pair] } [.shr (loc "p")] [t] [] [])
+      (.ret (.copy (loc "r")) []))
+
 /-- An entry over a type not yet known (`core.entry.held`): it is a
 permission where the type is a permission type, a logical value where the
 type is known, and opaque, passed only as itself, where it is not. -/
@@ -756,7 +762,28 @@ def heldCases : List TraitCase :=
         body := failOf (.param "T") "x" (.perm "t" .shr) },
     { base abortT { abortNeeds with name := "t" } with
         name := "an opaque entry is not a term", sig := generic
-        body := failOf (.param "T") "x" (.term (v "t")), expect := "core.check.call" } ]
+        body := failOf (.param "T") "x" (.term (v "t")), expect := "core.check.call" },
+    { base abortT { abortNeeds with name := "t" } with
+        name := "a generic function's opaque entry is a permission at a call that makes it one"
+        fns := [("pair_get", pairGetSig), ("pair_fail", pairFailSig { abortNeeds with name := "t" }),
+          ("through", generic)]
+        bodies := [("pair_get", pairGetBody), ("pair_fail", retBool true),
+          ("through", failOf (.param "T") "x" (.perm "t" .shr))]
+        body := throughOf (.perm "t" .shr) },
+    { base .bool unitArg with
+        name := "a generic function's opaque entry is a value at a call that makes it one"
+        impls := [flagImpl, guardImpl (.tuple [])], sig := concreteSig
+        fns := [("pair_get", pairGetSig), ("pair_fail", pairFailSig unitArg), ("through", generic)]
+        bodies := [("pair_get", pairGetBody), ("pair_fail", retBool true),
+          ("through", failOf (.param "T") "x" (.perm "t" .shr))]
+        body := throughOf (.term (c "PUnit.unit" [1])) },
+    { base abortT { abortNeeds with name := "t" } with
+        name := "a generic function's entry that a call makes a permission is not a term"
+        fns := [("pair_get", pairGetSig), ("pair_fail", pairFailSig { abortNeeds with name := "t" }),
+          ("through", generic)]
+        bodies := [("pair_get", pairGetBody), ("pair_fail", retBool true),
+          ("through", failOf (.param "T") "x" (.perm "t" .shr))]
+        body := throughOf (.term (c "PUnit.unit" [1])), expect := "core.check.call" } ]
 
 def traitCases : List TraitCase := [
   pickTuple (tupleModel (.nat 0)) "ok"

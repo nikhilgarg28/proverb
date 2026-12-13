@@ -2322,6 +2322,21 @@ def heldEntry (T : Ty) (n : NeedsParam KTy) : NeedsParam KTy × Option Ty :=
     else ({ n with perm := true }, some T)
   | T, _ => (n, some T)
 
+/-- `sig` at a call's type arguments `types`, with each entry over a type
+not yet known settled where that type now is (`core.entry.held`); the call's
+substitution replaces the rest. -/
+def settleSig (P : Program) (sig : FnSig KTm KTy) (types : List Ty) : FnSig KTm KTy :=
+  let types := (sig.typeParams.map (·.name)).zip types
+  let σ := typeModelTerms P (image P) types sig.typeParams
+  let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
+  let needs := sig.needs.map fun n =>
+    match sig.held.lookup n.name with
+    | some T =>
+      let (n, T) := heldEntry (ty T) n
+      (n, T.map (n.name, ·))
+    | none => (n, none)
+  { sig with needs := needs.map (·.1), held := needs.filterMap (·.2) }
+
 /-- A signature with type parameters replaced by types, and the logical
 variables of those parameters (their snapshot types and dictionaries) by
 terms, as in `StructDecl.fieldsAt`. An entry over a type not yet known is
@@ -2440,6 +2455,7 @@ def decls (P : Program) : Decls KTm KTy where
   sig
     | .fn f => P.sigs.lookup f
     | .member I ts m idx => memberSig P I ts m idx
+  settle := settleSig P
   implements T b := meets P T b = true
   copy T := isCopy P T = true
   plain T := isPlain P T = true
