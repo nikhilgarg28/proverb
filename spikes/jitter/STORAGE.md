@@ -4,7 +4,7 @@ The Jitter CLI uses LMDB via heed 0.22 when given `--cache DIR`. The existing fi
 
 ## What Gravel would implement
 
-The [Kv trait](src/store/kv.rs) has two operations. Both use opaque 32-byte keys and owned byte slices. A backend implements its own scheduling and transaction lifetime. No mapped pointer or transaction crosses an await in the LMDB implementation.
+The [Kv trait](../../jitter/store/src/kv.rs) has two operations. Both use opaque 32-byte keys and owned byte slices. A backend implements its own scheduling and transaction lifetime. No mapped pointer or transaction crosses an await in the LMDB implementation.
 
 | Operation | Required behavior |
 |---|---|
