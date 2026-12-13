@@ -1564,7 +1564,7 @@ impl Types<'_> {
     /// `<a as tr<..>>::N` for a type parameter `a`: the image of `U` when a
     /// bound `a: tr<.., N = U>` in scope fixes it (`core.ty.assoc`), else
     /// the variable Core gives the bound `a: tr` for it.
-    fn assoc_term(&self, node: t::NodeId, a: &str, tr: &str, n: &str) -> R<c::Tm> {
+    fn assoc_term(&self, node: t::NodeId, a: &str, tr: &str, n: &str) -> R<c::TmTree> {
         let params: &[t::TyParam] = match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
             t::DeclKind::Impl(i) => &i.type_params,
@@ -1579,7 +1579,7 @@ impl Types<'_> {
             .find(|(m, _)| m == n);
         match fixed {
             Some((_, u)) => self.image(node, *u),
-            None => Ok(c::Tm::Var {
+            None => Ok(c::TmTree::Var {
                 x: self.assoc_var(a, tr, n),
             }),
         }
@@ -3059,7 +3059,7 @@ impl Types<'_> {
                 };
                 // An associated type the callee's bound fixes is no binder
                 // of the callee (`generic_binders`): the call passes none.
-                let free = |assocs: Vec<c::Tm>| {
+                let free = |assocs: Vec<c::TmTree>| {
                     iface
                         .assocs
                         .iter()

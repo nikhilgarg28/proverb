@@ -341,7 +341,8 @@ def substTy (σ : Inst Tm LT) (T : CTy Tm LT) : CTy Tm LT :=
 /-- A bound under an instantiation: its arguments and its logical indices,
 which may name the callee's logical parameters. -/
 def substBound (σ : Inst Tm LT) (b : Bound Tm LT) : Bound Tm LT :=
-  { b with args := b.args.map (K.substTy σ), indices := b.indices.map (K.substTm σ) }
+  { b with args := b.args.map (K.substTy σ), indices := b.indices.map (K.substTm σ),
+           bindings := b.bindings.map fun (n, t) => (n, K.substTy σ t) }
 
 /-- The logical type of the fresh variable `r` that is the content of a
 call's result, for a function with the signature `fs` and the result type

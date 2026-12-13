@@ -838,6 +838,7 @@ fn implied_equalities(sigs: &mut items::Sigs) {
 pub(crate) fn snap_reduce<S: ty::Store>(
     store: &mut S,
     logical_adt: impl Fn(ItemId) -> bool,
+    model_trait: Option<ItemId>,
     generics: &[items::Generic],
     arg: Ty,
 ) -> Option<Ty> {
@@ -847,7 +848,22 @@ pub(crate) fn snap_reduce<S: ty::Store>(
         Kind::Std(Std::Deed, _) => Some(store.unit()),
         Kind::Adt(id, _) if logical_adt(id) => Some(arg),
         Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
+        // a model, `ModelOf<T>`, is logical (`types.logical.model`)
+        Kind::Associated(tr, _, _) if Some(tr) == model_trait => Some(arg),
         _ => None,
+    }
+}
+
+/// Whether a logical field's type is a value that holds nothing at run
+/// time and is copied freely: a logical number, proposition, function or
+/// snapshot, a declared logical type, or a model (`types.logical.model`);
+/// not a permission.
+fn logical_value(sigs: &Sigs, t: Ty) -> bool {
+    match sigs.interner.global_kind(t) {
+        k if k.logical() => true,
+        Kind::Associated(tr, ..) => Some(tr) == sigs.model_trait,
+        Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|a| a.logical),
+        _ => false,
     }
 }
 
@@ -855,10 +871,11 @@ pub(crate) fn snap_reduce<S: ty::Store>(
 pub(crate) fn snap_of<S: ty::Store>(
     store: &mut S,
     logical_adt: impl Fn(ItemId) -> bool,
+    model_trait: Option<ItemId>,
     generics: &[items::Generic],
     arg: Ty,
 ) -> Ty {
-    match snap_reduce(store, logical_adt, generics, arg) {
+    match snap_reduce(store, logical_adt, model_trait, generics, arg) {
         Some(t) => t,
         None => {
             let l = store.mk_list(&[arg]);
@@ -987,7 +1004,15 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         let parts: Vec<(&str, Span, Ty, bool)> = adt
             .fields
             .iter()
-            .map(|f| (f.name.as_str(), f.span, f.ty, f.logical && !f.proof))
+            .map(|f| {
+                let value = logical_value(sigs, f.ty);
+                (
+                    f.name.as_str(),
+                    f.span,
+                    f.ty,
+                    f.logical && !f.proof && !value,
+                )
+            })
             .chain(adt.variants.iter().flat_map(|v| {
                 v.payload
                     .iter()

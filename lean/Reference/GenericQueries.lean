@@ -227,7 +227,16 @@ private def readData (w : World) (key : String) : Build Unit := do
     modify fun s => {s with program := {s.program with genericPermissions :=
       s.program.genericPermissions ++ [{name := dataName key,parameters := ps,bounds := requirements}]}}
     return
-  if a.kind == "UnionItem" || a.fields.any (·.logical) then throw "unrepresented data class dependencies"
+  -- a logical value field (`captured: ModelOf<T>`) holds nothing at run
+  -- time and is copied and dropped freely: it adds no class requirement;
+  -- a permission or proof field is not represented
+  let holdsNothing (fl : Field) : Bool := fl.logical && match fl.ty with
+    | .nat | .logicInt | .prop | .arrow .. | .snap _ => true
+    | .assoc k _ _ => w.lang.get? "model" == some k
+    | .adt k _ => (w.adts[k]?).any fun d => hasClass w d.file d.node "Logical"
+    | _ => false
+  if a.kind == "UnionItem" || a.fields.any (fun fl => fl.logical && !holdsNothing fl) then
+    throw "unrepresented data class dependencies"
   for fi in [:w.files.size] do
     let tf := w.files[fi]!
     let f := tf.src
@@ -262,7 +271,7 @@ private def readData (w : World) (key : String) : Build Unit := do
     | _ => throw "unrepresented data class requirement"
   let ps ← parameters w a.file a.generics
   let requirements ← genericBounds w sc false
-  let fields := a.fields.toList.map (fun f => (f.name,f.ty)) ++
+  let fields := (a.fields.toList.filter (!·.logical)).map (fun f => (f.name,f.ty)) ++
     a.variants.toList.flatMap (fun (v,ts) => ts.zipIdx.map (fun (t,i) => (s!"{v}:{i}",t)))
   let fields ← fields.mapM fun (n,t) => do return (n,← encode false t)
   modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{

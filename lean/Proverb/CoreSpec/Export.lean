@@ -47,20 +47,24 @@ instance : FromJson Const where
 
 deriving instance ToJson, FromJson for RootPerm, ArithOp, CmpOp, OpMode, BitsOp, BytesOp, Intrinsic, Mode, Len, CTy
 
-/-- A bound with no arguments or bindings is written as its trait's name. -/
+/-- A bound with no arguments, indices or bindings is written as its trait's
+name; an empty list of any of them is left out. -/
 instance {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Bound Tm L) where
-  toJson b := if b.args.isEmpty && b.bindings.isEmpty then Lean.toJson b.trait
-    else Lean.Json.mkObj ([("trait", Lean.toJson b.trait), ("args", Lean.toJson b.args)]
-      ++ if b.bindings.isEmpty then [] else [("bindings", Lean.toJson b.bindings)])
+  toJson b := if b.args.isEmpty && b.indices.isEmpty && b.bindings.isEmpty then Lean.toJson b.trait
+    else Lean.Json.mkObj ([("trait", Lean.toJson b.trait)] ++
+      (if b.args.isEmpty then [] else [("args", Lean.toJson b.args)]) ++
+      (if b.indices.isEmpty then [] else [("indices", Lean.toJson b.indices)]) ++
+      (if b.bindings.isEmpty then [] else [("bindings", Lean.toJson b.bindings)]))
 
 instance {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Bound Tm L) where
   fromJson? j := match j.getStr? with
     | .ok trait => pure { trait }
     | .error _ => do
       let trait ← j.getObjValAs? String "trait"
-      let args ← j.getObjValAs? (List (CTy Tm L)) "args"
+      let args := (j.getObjValAs? (List (CTy Tm L)) "args").toOption.getD []
+      let indices := (j.getObjValAs? (List Tm) "indices").toOption.getD []
       let bindings := (j.getObjValAs? (List (String × CTy Tm L)) "bindings").toOption.getD []
-      pure { trait, args, bindings }
+      pure { trait, args, indices, bindings }
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
   Target, RVal, Stmt, NeedsParam, TyParam, Result, FnSig
@@ -183,7 +187,6 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for LangPow, Lang
 deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord, StaticDecl
 deriving instance ToJson, FromJson for BoundDecl
 
@@ -202,7 +205,6 @@ structure Exported where
   erasedFns : List (String × FnSig KTm KTy × Option (Stmt KTm KTy)) := []
   bodies : List (String × Stmt KTm KTy) := []
   statics : List StaticDecl := []
-  lang : Lang := {}
   bound : List (String × BoundDecl) := []
   reserved : List String := []
   deriving ToJson, FromJson
@@ -210,12 +212,12 @@ structure Exported where
 def Program.exported (P : Program) : Exported :=
   { inductives := P.inductives, definitions := P.definitions, structs := P.structs, enums := P.enums, traits := P.traits, impls := P.impls
     perms := P.perms, records := P.records, fns := P.fns, trusted := P.trusted
-    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, lang := P.lang, bound := P.bound, reserved := P.reserved }
+    erasedFns := P.erasedFns, bodies := P.bodies, statics := P.statics, bound := P.bound, reserved := P.reserved }
 
 def Exported.program (env : Lean.Environment) (E : Exported) : Program :=
   { env, inductives := E.inductives, definitions := E.definitions, structs := E.structs, enums := E.enums, traits := E.traits, impls := E.impls
     perms := E.perms, records := E.records, fns := E.fns, trusted := E.trusted
-    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, lang := E.lang, bound := E.bound, reserved := E.reserved }
+    erasedFns := E.erasedFns, bodies := E.bodies, statics := E.statics, bound := E.bound, reserved := E.reserved }
 
 /-- The declarations of `E` after those of `prelude`. The prelude is the
 part every program of a corpus shares (the deed rules, the `Charter`
@@ -240,7 +242,6 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     erasedFns := ← rest "erasedFns" E.erasedFns prelude.erasedFns
     bodies := ← rest "bodies" E.bodies prelude.bodies
     statics := ← rest "statics" E.statics prelude.statics
-    lang := E.lang
     bound := E.bound
     reserved := ← rest "reserved" E.reserved prelude.reserved }
 
@@ -259,7 +260,6 @@ def Exported.after (E prelude : Exported) : Exported :=
     erasedFns := prelude.erasedFns ++ E.erasedFns
     bodies := prelude.bodies ++ E.bodies
     statics := prelude.statics ++ E.statics
-    lang := E.lang
     bound := E.bound
     reserved := prelude.reserved ++ E.reserved }
 

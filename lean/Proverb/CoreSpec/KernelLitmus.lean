@@ -429,7 +429,6 @@ structure TraitCase where
   expect : String
   /-- Logical definitions after the base program's. -/
   definitions : List ProofKernel.Definition := []
-  lang : Lang := {}
   /-- Library declarations bound to prelude inductives. -/
   bound : List (String × BoundDecl) := []
   /-- Logical inductive types after the base program's. -/
@@ -767,7 +766,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ bindingCases ++ defaultCases
+    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -776,7 +775,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     traits := P.traits ++ [flagTrait] ++ t.traits, impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
     statics := P.statics ++ t.statics
-    definitions := P.definitions ++ t.definitions, lang := t.lang
+    definitions := P.definitions ++ t.definitions
     inductives := P.inductives ++ t.inductives, bound := t.bound
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
@@ -1929,6 +1928,34 @@ def listCases : List TraitCase :=
                              (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
                              (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
 
+/-- The library's deed rules and `Charter` bound to the prelude's
+(`core.check.bound`): equal up to the names of a rule's binders. -/
+def boundCases : List TraitCase :=
+  let arr : Ty := .array u8 (.lit 2)
+  let E := intTy 8 false
+  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, arrayRange E (.nat 2), v "b"]
+  let main : Sig :=
+    { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs 2))] }
+  let case (name : String) (bound : List (String × BoundDecl)) (expect : String) : TraitCase :=
+    { name, sig := main, body := .ret (.const (.bool true)) [.term snd], expect, bound }
+  let split := Deeds.split
+  let renamed := sigRenamed split ((sigBinders split).map (· ++ "'"))
+  let C : KTm := .var "C"
+  let w : KTm := .var "w"
+  let otherNeed : FnSig KTm KTy :=
+    { split with needs := [{ name := "k", perm := true,
+                             ty := Deeds.deed C w (.var "x") (.var "a") }] }
+  let fewerGives : FnSig KTm KTy := { split with gives := split.gives.take 1 }
+  let T := Deeds.charterTrait
+  [case "the library's split declared as the prelude's" [("Deed::split", .trusted split)] "ok",
+   case "the library's split with binders of its own names" [("Deed::split", .trusted renamed)] "ok",
+   case "the library's split taking a deed of another stake" [("Deed::split", .trusted otherNeed)] "core.check.bound",
+   case "the library's split giving one deed" [("Deed::split", .trusted fewerGives)] "core.check.bound",
+   case "a library rule bound to no prelude rule" [("Deed::fuse", .trusted split)] "core.check.bound",
+   case "the library's charter declared as the prelude's" [("Charter", .trait T)] "ok",
+   case "the library's charter with an associated type" [("Charter", .trait { T with assocs := ["Part"] })] "core.check.bound",
+   case "the library's charter with a parameter" [("Charter", .trait { T with params := ["P"] })] "core.check.bound"]
+
 def u32 : Ty := .int 32 false false
 def usz : Ty := .int 64 false true
 def u32c (n : Nat) : Operand KTm KTy := .const (.int n 32 false false)
@@ -2049,34 +2076,6 @@ def replaceCases : List TraitCase :=
    { name := "a variant fact about an element is used before a write at another index term"
      enums := [plainOpt], sig := twoIndexSig, body := caseThenReplace true, expect := "ok" }]
 
-/-- The library's deed rules and `Charter` bound to the prelude's
-(`core.check.bound`): equal up to the names of a rule's binders. -/
-def boundCases : List TraitCase :=
-  let arr : Ty := .array u8 (.lit 2)
-  let E := intTy 8 false
-  let snd : KTm := apps (c "PSigma.snd" [1, 0]) [listTy E, arrayRange E (.nat 2), v "b"]
-  let main : Sig :=
-    { params := [("b", .val, arr)], ret := .owned .bool, gives := [("pf", .ty (arrayLenIs 2))] }
-  let case (name : String) (bound : List (String × BoundDecl)) (expect : String) : TraitCase :=
-    { name, sig := main, body := .ret (.const (.bool true)) [.term snd], expect, bound }
-  let split := Deeds.split
-  let renamed := sigRenamed split ((sigBinders split).map (· ++ "'"))
-  let C : KTm := .var "C"
-  let w : KTm := .var "w"
-  let otherNeed : FnSig KTm KTy :=
-    { split with needs := [{ name := "k", perm := true,
-                             ty := Deeds.deed C w (.var "x") (.var "a") }] }
-  let fewerGives : FnSig KTm KTy := { split with gives := split.gives.take 1 }
-  let T := Deeds.charterTrait
-  [case "the library's split declared as the prelude's" [("Deed::split", .trusted split)] "ok",
-   case "the library's split with binders of its own names" [("Deed::split", .trusted renamed)] "ok",
-   case "the library's split taking a deed of another stake" [("Deed::split", .trusted otherNeed)] "core.check.bound",
-   case "the library's split giving one deed" [("Deed::split", .trusted fewerGives)] "core.check.bound",
-   case "a library rule bound to no prelude rule" [("Deed::fuse", .trusted split)] "core.check.bound",
-   case "the library's charter declared as the prelude's" [("Charter", .trait T)] "ok",
-   case "the library's charter with an associated type" [("Charter", .trait { T with assocs := ["Part"] })] "core.check.bound",
-   case "the library's charter with a parameter" [("Charter", .trait { T with params := ["P"] })] "core.check.bound"]
-
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -2094,7 +2093,9 @@ def programs (base : Program) : List (String × Program) :=
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   dropDefCases.map (fun t => (s!"drop definitions, {t.name}", traitProgram P t)) ++
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
-  boundCases.map fun t => (s!"bound declarations, {t.name}", traitProgram P t)
+  boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
+  seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
+  replaceCases.map fun t => (s!"replace, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

@@ -191,6 +191,8 @@ law that keeps `perm.invariant` when one is. -/
 def withDeeds (P : Program) : Program :=
   { P with
     inductives := assetInductive :: charterInductive :: P.inductives
+    -- nothing but the deed rules supplies an asset or reads its key
+    reserved := "Asset" :: P.reserved
     traits := charterTrait :: P.traits
     perms := ("Deed", false) :: P.perms
     trusted := rules ++ [("Deed::cast", cast)] ++ P.trusted }

@@ -126,10 +126,10 @@ impl i128 {
         gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i128>)
         gives(@(match r { Some(v) => v === self >> n, None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: i128, o: bool)
         gives(@(r === self >> n && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -652,10 +652,10 @@ impl i16 {
         gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i16>)
         gives(@(match r { Some(v) => v === self >> n, None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: i16, o: bool)
         gives(@(r === self >> n && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -1178,10 +1178,10 @@ impl i32 {
         gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i32>)
         gives(@(match r { Some(v) => v === self >> n, None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: i32, o: bool)
         gives(@(r === self >> n && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -1704,10 +1704,10 @@ impl i64 {
         gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i64>)
         gives(@(match r { Some(v) => v === self >> n, None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: i64, o: bool)
         gives(@(r === self >> n && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -2230,10 +2230,10 @@ impl i8 {
         gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<i8>)
         gives(@(match r { Some(v) => v === self >> n, None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: i8, o: bool)
         gives(@(r === self >> n && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -2756,10 +2756,10 @@ impl isize {
         gives(@(r === self >> n));
     pub fn checked_shr(self, n: u32) -> (r: Option<isize>)
         gives(@(match r { Some(v) => v === self >> n, None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: isize, o: bool)
         gives(@(r === self >> n && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -3254,10 +3254,10 @@ impl u128 {
         gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<u128>)
         gives(@(match r { Some(v) => v === shr(self, n), None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: u128, o: bool)
         gives(@(r === shr(self, n) && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -3741,10 +3741,10 @@ impl u16 {
         gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<u16>)
         gives(@(match r { Some(v) => v === shr(self, n), None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: u16, o: bool)
         gives(@(r === shr(self, n) && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -4228,10 +4228,10 @@ impl u32 {
         gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<u32>)
         gives(@(match r { Some(v) => v === shr(self, n), None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: u32, o: bool)
         gives(@(r === shr(self, n) && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -4715,10 +4715,10 @@ impl u64 {
         gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<u64>)
         gives(@(match r { Some(v) => v === shr(self, n), None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: u64, o: bool)
         gives(@(r === shr(self, n) && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -5202,10 +5202,10 @@ impl u8 {
         gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<u8>)
         gives(@(match r { Some(v) => v === shr(self, n), None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: u8, o: bool)
         gives(@(r === shr(self, n) && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)
@@ -5689,10 +5689,10 @@ impl usize {
         gives(@(r === shr(self, n)));
     pub fn checked_shr(self, n: u32) -> (r: Option<usize>)
         gives(@(match r { Some(v) => v === shr(self, n), None => false }))
-    { .. }
+    { Some(self >> n) }
     pub fn overflowing_shr(self, n: u32) -> (r: usize, o: bool)
         gives(@(r === shr(self, n) && o === false))
-    { .. }
+    { (self >> n, false) }
 
     // Bits (`ops.int.bit-methods`).
     pub fn count_ones(self) -> (r: u32)

@@ -1283,6 +1283,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         crate::snap_of(
             &mut self.tys,
             |id| adts.get(&id).is_some_and(|a| a.logical),
+            self.cx.sigs.model_trait,
             &self.f.generics,
             t,
         )
@@ -2018,10 +2019,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if let Some(named) = decl.child(K::Ret).and_then(|r| r.child(K::NamedRet)) {
             // each named result has its part of the signature's result type
+            // a logical result (`key: Lifetime` of a trusted std fn) is a
+            // binder of the signature, not a part of its result type
+            let logical = &self.f.logical_results;
             let names: Vec<Node<'r>> = named
                 .children()
                 .filter(|c| c.kind() == K::Param)
                 .filter_map(|p| p.child(K::Ident))
+                .filter(|n| !logical.iter().any(|g| g.decl == n.index()))
                 .collect();
             let ret = self.f.ret;
             let parts: Vec<Ty> = match self.tys.kind(ret) {
@@ -3925,8 +3930,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.unit()
     }
 
-    /// `|x: A, ..| e` in logic: a function of the logic, typed
-    /// `A -> .. -> B`. What is expected gives the types not written.
     /// `|x, h| ..` where a proof is expected: a proof of a `forall` or an
     /// implication (`logic.prop.forall`). Which proposition it proves is
     /// the logical checker's to find, from where the proof stands; a
@@ -3960,6 +3963,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         proof
     }
 
+    /// `|x: A, ..| e` in logic: a function of the logic, typed
+    /// `A -> .. -> B`. What is expected gives the types not written.
     fn logic_closure(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let mut expected = exp.map(|e| e.ty);
         let mut params = Vec::new();

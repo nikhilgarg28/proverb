@@ -159,6 +159,31 @@ def admits (initial : Environment) (inductives : List Inductive) (definitions : 
   let _ ← admitted initial inductives definitions (named := true) (reserved := reserved)
   return ()
 
+/-- `admits`, with the declaration an error is at: the inductive types
+together (`""`), or the first definition not admitted, by name, as the
+core reports it (`core.syntax.decls`). -/
+def admitsAt (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
+    (reserved : List String := []) : Except (String × String) Unit := do
+  let (env0, known0, taken) ← match admittedInductives initial inductives reserved with
+    | .ok r => pure r
+    | .error e => throw ("", s!"the logical types are not admitted: {e}")
+  let mut env := env0
+  let mut known := known0
+  for d in definitions do
+    let named {α : Type} (r : Except String α) : Except (String × String) α :=
+      r.mapError fun e => (d.name, s!"`{d.name}` is not admitted: {e}")
+    if known.contains d.name || taken.contains d.name || primitives.contains d.name then
+      named (.error s!"duplicate logical definition {d.name}" : Except String Unit)
+    let ty ← named (expression known d.type)
+    let value ← named (expression known d.value)
+    let decl := if d.opaqueBody then Declaration.opaqueDecl {
+        name := declName d.name, levelParams := [], type := ty, value, isUnsafe := false }
+      else Declaration.defnDecl {
+        name := declName d.name, levelParams := [], type := ty, value,
+        hints := .regular 0, safety := .safe }
+    env ← named (kernelError (env.addDeclCore 0 0 decl none))
+    known := known ++ [d.name]
+
 private def numeral (u : Level) : Except String Nat := do
   let some n := u.normalize.toNat | throw "inferred universe is not a represented numeral"
   return n
