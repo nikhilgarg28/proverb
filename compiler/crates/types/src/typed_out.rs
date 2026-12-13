@@ -1003,7 +1003,6 @@ impl<'a> Emit<'a> {
                 // a logic fn with a permission in its signature is an
                 // erased action (`logic.fn.kinds`)
                 erased: f.logic && f.permission_step,
-                ..t::FnAttrs::default()
             },
             unwritten: self
                 .body

@@ -257,8 +257,10 @@ mod tests {
         local(0).element(Index::Local(LocalId(1)))
     }
     fn sample() -> (Program, Function) {
-        let mut p = Program::default();
-        p.types = vec![Type::Array(TypeId(1), 16), Type::U32, Type::Bool];
+        let p = Program {
+            types: vec![Type::Array(TypeId(1), 16), Type::U32, Type::Bool],
+            ..Program::default()
+        };
         let f = Function {
             name: "fill".into(),
             linkage: Linkage::Internal,
