@@ -72,3 +72,9 @@ fingerprint. The compiler and target are part of the surrounding artifact
 keys. A record cannot substitute for checking a program. Native cache hits
 skip this decoder. The current Cranelift adapter reconstructs one owned
 arena per object job, leaving unrelated records untouched.
+
+A live consumer can pass the previous `VerifiedProgram` to
+`VerifiedProgram::for_revision`. The interface check carries over only for
+the exact immutable program retained by the erasure session. A new link
+requires a complete interface check, even when the edit only renamed a
+proof. Each launch still checks its own requested bindings and entry ABI.

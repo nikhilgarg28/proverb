@@ -20,12 +20,13 @@ pub(crate) use shared::{byte_ptr, forced_specialize, thunk_abi};
 
 /// A local data relocation. A table slot indexes only this body's table
 /// requests. No program-wide static ID appears in a lowered function.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Data {
     Static(String),
     Table(usize),
 }
 
+#[derive(Clone)]
 pub(crate) struct Lowered {
     pub(crate) data: Vec<Data>,
     pub(crate) function: Function,

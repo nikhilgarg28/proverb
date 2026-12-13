@@ -32,6 +32,8 @@
 mod body;
 mod data;
 mod link;
+mod live;
+pub use live::{LiveSession, Revision};
 mod request;
 pub use request::{DataRef, DataRequest, Erasure, LocalBody, LocalData, Request};
 pub use ty::RTy as RuntimeType;
@@ -48,6 +50,15 @@ pub(crate) fn unsupported(what: &str) -> Error {
         function: None,
         message: format!("the compiler does not support {what} yet"),
         path: vec![],
+    }
+}
+
+fn rejected(e: c::error::CoreError) -> Error {
+    Error {
+        kind: ErrorKind::Rejected,
+        function: (!e.decl.is_empty()).then(|| e.decl.clone()),
+        message: e.to_string(),
+        path: e.path.clone(),
     }
 }
 
@@ -72,12 +83,7 @@ impl<'p> Checked13<'p> {
     }
 
     pub fn new(st: &'p mut proverb_store::terms::Store, program: &'p c::Program) -> Result<Self> {
-        c::check::check_program(st, program).map_err(|e| Error {
-            kind: ErrorKind::Rejected,
-            function: (!e.decl.is_empty()).then(|| e.decl.clone()),
-            message: e.to_string(),
-            path: e.path.clone(),
-        })?;
+        c::check::check_program(st, program).map_err(rejected)?;
         Ok(Checked13 { st, program })
     }
 
@@ -225,7 +231,7 @@ impl<'p> Cx<'p> {
 }
 
 /// A runtime function at closed type arguments.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Instance {
     pub(crate) name: String,
     pub(crate) types: Vec<c::Ty>,

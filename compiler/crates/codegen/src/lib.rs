@@ -69,6 +69,20 @@ impl VerifiedProgram {
         Ok(Self(program.into()))
     }
 
+    /// Share the previous interface check only for the very same
+    /// immutable arena. A changed link must pass verification in full.
+    pub fn for_revision(
+        revision: &proverb_erase::chapter13::Revision<'_>,
+        previous: Option<&Self>,
+        threads: usize,
+    ) -> Result<Self> {
+        let ir = revision.ir();
+        if !previous.is_some_and(|p| std::sync::Arc::ptr_eq(ir, &p.0)) {
+            Interface::new(ir, threads)?;
+        }
+        Ok(Self(ir.clone()))
+    }
+
     pub fn interface(&self) -> Interface<'_> {
         Interface { program: &self.0 }
     }

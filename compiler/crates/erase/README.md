@@ -91,3 +91,23 @@ and record drop glue. Reading a table does not lower the functions it
 names. The batch collector consumes the same initializers and relocates
 them into its single data address space. Exact bounds distinguish member
 tables even when their rendered names coincide.
+
+### Live edits
+
+For fully filled Core, keep a `LiveSession` and call `update` with the
+current store, program, target, specialization policy and worker count.
+A successful `Revision` exposes checked Core and an immutable linked program.
+Clone the latter's `Arc` to keep a running image pinned across edits.
+
+Core still checks global constraints and compares declarations. A no-op
+retains the linked program. After a body edit we recompute forced
+specialization, reuse unchanged local instances with matching inputs and
+relink and verify the result. The threshold decision depends on the
+instance's own definition. Changing the declaration environment, store
+ancestry, target, policy or forced set prevents reuse of local instances.
+A rejected check leaves the last successful pair intact. If erasure fails
+after checking advances, discard the old IR before the next edit.
+
+This opt-in path retains both local and linked bodies, and copies local
+bodies for relocation. A one-shot CLI invocation still fills fresh holes
+against the selected library and goes through the ordinary collector.
