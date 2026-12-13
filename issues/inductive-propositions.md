@@ -27,8 +27,8 @@ Raised with RFC 0070 at the owner's request (2026-12-13 02:20Z: write the
 RFC now and aim to accept it; the build follows the merge). D1 decided
 (a) by the owner on 2026-12-13 02:25Z. D2 to D5 asked.
 
-D2 decided (a) by the owner at 02:41Z and D3 decided (a) at 02:46Z. D4
-asked.
+D2 decided (a) by the owner at 02:41Z, D3 (a) at 02:46Z and D4 (a) at
+04:22Z. D5 asked.
 
 A fresh adversarial review of the first draft found 14 problems. The
 revision: replaces the opaque `step` call in examples with its body so
