@@ -516,7 +516,7 @@ Other operations' results stay fresh variables.
 
 A shift is stated with the prelude's `pow2`, as `x * pow2 n` and
 `x / pow2 n`. -/
-def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy))
+def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KTm KTy)
     (proofs : List String) : Option KTm :=
   let two (n : KTm) : KTm := .app (c "pow2") n
   -- The value `e` of a `W`-bit unsigned result, from `pf : e + 1 <= 2^W`,
@@ -562,7 +562,82 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy))
     apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e,
       apps (c "Int.fits_of_bounds") [.nat half, e, apps (c "And.left") [lo, hi, .var pf],
         apps (c "And.right") [lo, hi, .var pf]]]
+  -- The snapshot of `e` of type `int(w, s)` from a proof `fits` of its range.
+  let snap (w : Nat) (s : Bool) (e fits : KTm) : KTm :=
+    let (domain, range) := intParts w s
+    apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, e, fits]
+  -- The range proof `v` carries, `mag x <= 2^(W-1) - 1` signed and
+  -- `x <= 2^W - 1` unsigned.
+  let sndOf (w : Nat) (s : Bool) (v : String) : KTm :=
+    let (domain, range) := intParts w s
+    apps (c "PSigma.snd" [1, 0]) [embed domain, embed range, .var v]
+  -- The largest magnitude of `int(w, s)`, the bound its range states.
+  let cap (w : Nat) (s : Bool) : Nat := 2 ^ (if s then w - 1 else w) - 1
+  -- `a <= b` for numerals, decided.
+  let decided (a b : Nat) : KTm :=
+    apps (c "Nat.ble.sound") [.nat a, .nat b, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+  -- The magnitude of an `Int`, as the signed range states it.
+  let mag (x : KTm) : KTm :=
+    apps (c "Int.rec" [1]) [.lam (c "Int") (c "Nat"), .lam (c "Nat") (.bound 0),
+      .lam (c "Nat") (.bound 0), x]
+  match i, ins, ret with
+  -- A conversion between integers (`ops.int.convert`) that cannot fail
+  -- keeps the value: it fits the wider range as it fits its own
+  -- (`Nat.le_trans` at the decided bounds). A proved narrowing keeps it too,
+  -- fitting by the proof it takes. A conversion from signed to unsigned and
+  -- a wrapping one that can fail stay fresh variables.
+  | .convert mode, [(a, .int ws sa _)], .int wt st _ =>
+    if ws == 0 || wt == 0 then none else
+    let x := intModel ws sa a
+    match sa, st, mode, proofs with
+    | false, false, .wrapping, _ =>
+      if wt < ws then none else
+      some (snap wt false x (apps (c "Nat.le_trans")
+        [x, .nat (cap ws false), .nat (cap wt false), sndOf ws false a,
+          decided (cap ws false) (cap wt false)]))
+    | false, true, .wrapping, _ =>
+      if wt <= ws then none else
+      some (snap wt true (.app (c "Int.ofNat") x) (apps (c "Nat.le_trans")
+        [x, .nat (cap ws false), .nat (cap wt true), sndOf ws false a,
+          decided (cap ws false) (cap wt true)]))
+    | true, true, .wrapping, _ =>
+      if wt < ws then none else
+      some (snap wt true x (apps (c "Nat.le_trans")
+        [mag x, .nat (cap ws true), .nat (cap wt true), sndOf ws true a,
+          decided (cap ws true) (cap wt true)]))
+    | false, false, .proved, [pf] => if wt < ws then some (exactly wt x pf) else none
+    | false, true, .proved, [pf] =>
+      if wt > ws then none else
+      some (snap wt true (.app (c "Int.ofNat") x) (apps (c "Nat.ble.sound") [x, .nat (cap wt true),
+        apps (c "Nat.ble.complete") [.app (c "Nat.succ") x, .nat (2 ^ (wt - 1)), .var pf]]))
+    | true, true, .proved, [pf] => if wt < ws then some (signedExact wt x pf) else none
+    | _, _, _, _ => none
+  | _, _, _ =>
   match i, ins, proofs with
+  -- A proved signed `/` or `%` is the prelude's `Int.tdiv` or `Int.tmod`,
+  -- which keep the bound the dividend meets (`Int.tmod_fits`), except
+  -- `MIN / -1`, which the right half of the proof rules out
+  -- (`Int.tdiv_fits`); a proved `-x` is `Int.neg x`, which keeps it except
+  -- at `MIN`, which the proof rules out (`Int.neg_fits`).
+  | .arith .rem .proved, [(a, .int w true _), (b, .int w' true _)], [_] =>
+    if w != w' || w == 0 then none else
+    let (x, y) := (intModel w true a, intModel w true b)
+    some (snap w true (apps (c "Int.tmod") [x, y])
+      (apps (c "Int.tmod_fits") [.nat (cap w true), x, y, sndOf w true a]))
+  | .arith .div .proved, [(a, .int w true _), (b, .int w' true _)], [pf] =>
+    if w != w' || w == 0 then none else
+    let (x, y) := (intModel w true a, intModel w true b)
+    let nonzero := notProp (eq (c "Int") y (intLit 0))
+    let notMin := notProp (andProp (eq (c "Int") x (intLit (-(2 ^ (w - 1) : Int))))
+      (eq (c "Int") y (intLit (-1))))
+    some (snap w true (apps (c "Int.tdiv") [x, y])
+      (apps (c "Int.tdiv_fits") [.nat (cap w true), x, y, sndOf w true a,
+        apps (c "And.right") [nonzero, notMin, .var pf]]))
+  | .neg .proved, [(a, .int w true _)], [pf] =>
+    if w == 0 then none else
+    let x := intModel w true a
+    some (snap w true (.app (c "Int.neg") x)
+      (apps (c "Int.neg_fits") [.nat (cap w true), x, sndOf w true a, .var pf]))
   | .arith .add .proved, [(a, .int w false _), (b, .int w' false _)], [pf] =>
     if w != w' then none else
     some (exactly w (apps (c "Nat.add") [intModel w false a, intModel w false b]) pf)
