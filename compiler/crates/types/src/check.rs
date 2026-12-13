@@ -3374,8 +3374,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let callee = &self.cx.sigs.fns[fid.0 as usize];
             let mut contract = Vec::new();
             if self.cx.locals {
+                // a `gives` entry may name the call's logical results
+                let arguments = self.call_results(*node, callee, arguments.clone());
                 for e in &callee.contract_tys {
-                    let t = self.tys.subst(e.ty, arguments);
+                    let t = self.tys.subst(e.ty, &arguments);
                     contract.push((e.node, self.resolved_type(t)));
                 }
             }
@@ -7222,18 +7224,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // `f(..) # (..)`: its contract arguments are checked against it
             self.calls.push((n.index(), fid, targs.clone()));
         }
-        let targs = self.call_results(n, f, targs);
+        let targs = self.call_results(n.index(), f, targs);
         self.tys.subst(f.ret, &targs)
     }
 
     /// `targs`, and after them each logical result of `f`
-    /// (`fn.result.logical`) as the one the call at `n` binds: the
-    /// signature's result type names them past its own parameters.
-    fn call_results(&mut self, n: Node<'r>, f: &FnSig, mut targs: Vec<Ty>) -> Vec<Ty> {
+    /// (`fn.result.logical`) as the one the call at node `n` binds: the
+    /// signature's result type and `gives` name them past its own
+    /// parameters.
+    fn call_results(&mut self, n: u32, f: &FnSig, mut targs: Vec<Ty>) -> Vec<Ty> {
         debug_assert!(f.logical_results.is_empty() || targs.len() == f.generics.len());
         for (j, g) in f.logical_results.iter().enumerate() {
             targs.push(match g.opaque_index {
-                Some(item) => self.mk(Kind::CallResult(n.index(), j as u32, item)),
+                Some(item) => self.mk(Kind::CallResult(n, j as u32, item)),
                 None => self.common.unknown,
             });
         }

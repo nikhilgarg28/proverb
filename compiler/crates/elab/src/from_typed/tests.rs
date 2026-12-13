@@ -171,6 +171,7 @@ impl B {
                 },
                 args,
                 needs: vec![],
+                gives: vec![],
             },
         )
     }
@@ -2768,6 +2769,7 @@ fn calls_in_contract(f: &str) -> t::TypedDecl {
             },
             args: vec![four],
             needs: vec![],
+            gives: vec![],
         },
     );
     let eight = b.nat_lit(8);
@@ -3213,6 +3215,7 @@ fn a_logical_field_is_its_recursors_projection() {
             },
             args: vec![made],
             needs: vec![],
+            gives: vec![],
         },
     );
     let eight = b.nat_lit(8);
@@ -3580,6 +3583,7 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
             },
             args: vec![arg],
             needs: vec![],
+            gives: vec![],
         },
     );
     let one = b.nat_lit(1);

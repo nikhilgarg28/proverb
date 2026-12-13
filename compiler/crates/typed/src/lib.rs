@@ -668,6 +668,11 @@ pub enum ExprKind {
         /// One per entry of the callee's `needs`, in order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         needs: Vec<Entry>,
+        /// One per entry of the callee's `gives`, in order: a hole for a
+        /// proposition, a permission at its exact type at this call, which
+        /// may name the call's logical results (`fn.result.logical`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gives: Vec<Entry>,
     },
     CallPtr {
         f: Box<Expr>,

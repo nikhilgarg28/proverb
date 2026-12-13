@@ -1586,6 +1586,32 @@ impl<'a> Emit<'a> {
         Ok(out)
     }
 
+    /// What a call gives for each entry of the callee's `gives`
+    /// (`fn.contract`): a hole for a proposition, a permission at its
+    /// exact type at the call.
+    fn call_gives(&mut self, n: Node<'a>, sig: &'a FnSig, types: &[t::TyId]) -> R<Vec<t::Entry>> {
+        let file = self.resolved.world.file(sig.file);
+        let callee_decl = file.parsed.tree.node(sig.node);
+        let mut out = Vec::new();
+        for entry in crate::items::contract_entries(callee_decl, K::Gives) {
+            let Some(written) = entry
+                .children()
+                .find(|c| crate::items::is_type_node(c.kind()))
+            else {
+                out.push(t::Entry::Hole);
+                continue;
+            };
+            out.push(match written.kind() {
+                K::ProofType => t::Entry::Hole,
+                _ => {
+                    let (mode, ty) = self.permission_ty(n, sig, entry, Some(types))?;
+                    t::Entry::Perm { ty, mode }
+                }
+            });
+        }
+        Ok(out)
+    }
+
     /// An argument passed in mode `m`: by value, a move or a copy; by `&`
     /// or `&mut`, a borrow of the place written, with or without the `&`.
     /// A borrowed value that is not a place is borrowed where it stands.
@@ -2916,6 +2942,7 @@ impl<'a> Emit<'a> {
                 callee,
                 args: vec![borrow],
                 needs,
+                gives: Vec::new(),
             },
         );
         let item = self.declare(in_tok, "item", item_ty, false);
@@ -3853,6 +3880,7 @@ impl<'a> Emit<'a> {
                 callee,
                 args,
                 needs: Vec::new(),
+                gives: Vec::new(),
             };
             return match (op, sig.name.as_str()) {
                 ("==", "eq")
@@ -4219,10 +4247,12 @@ impl<'a> Emit<'a> {
             .map(|(a, m)| self.argument(a, m))
             .collect::<R<Vec<_>>>()?;
         let needs = self.call_needs(n, sig, &callee.types)?;
+        let gives = self.call_gives(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
             needs,
+            gives,
         })
     }
 
@@ -4302,10 +4332,12 @@ impl<'a> Emit<'a> {
             args.push(self.argument(a, p.mode)?);
         }
         let needs = self.call_needs(n, sig, &callee.types)?;
+        let gives = self.call_gives(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
             needs,
+            gives,
         })
     }
 
