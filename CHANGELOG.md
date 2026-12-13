@@ -3,6 +3,15 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-13
+
+### `unreachable` in logical code (RFC 0055)
+
+- `logic.unreachable.logic` is no longer provisional: in logical code,
+  `unreachable(p)` is the empty match on `p` at the expected type, and its
+  argument may be a hole that the facts in scope fill with a proof of
+  `False`. The owner accepted the RFC on 2026-12-13.
+
 ## 2026-12-10
 
 ### Language changes for compile time (RFC 0050)
