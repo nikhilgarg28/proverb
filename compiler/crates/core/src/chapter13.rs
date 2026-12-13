@@ -613,6 +613,17 @@ pub enum Stmt {
         proof: Tm,
         rest: Box<Stmt>,
     },
+    /// `select o as V(x..) using t as h; s`, by value: `t` fixes that the
+    /// union `o` is `V`, `o` is moved whole, its runtime payload is the new
+    /// locals `x..`, and `h` names the payload as in a `case` arm.
+    SelectVal {
+        o: Operand,
+        v: String,
+        proof: Tm,
+        h: String,
+        binds: Vec<String>,
+        rest: Box<Stmt>,
+    },
     Join {
         j: String,
         listed: Vec<(String, String)>,
@@ -1105,6 +1116,10 @@ pub struct EnumDecl {
     /// its values are in a trait's logical members (`core.check.trait`).
     #[serde(default)]
     pub model: Option<String>,
+    /// A union (`types.union`): its tag is logical, so it has no `case`
+    /// (`core.check.select`) and holds no tag at run time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub union: bool,
 }
 
 /// A struct; a field's type may mention the type parameters and indices.

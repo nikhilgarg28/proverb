@@ -1,0 +1,13 @@
+//~ exit 7
+// A union stores no tag (`types.union`): a match on it has every arm but
+// one `unreachable(_)`, and its variant is fixed by proof (`ops.union`).
+
+union Slot<T> { Empty, Full(T) }
+
+fn main() -> u32 {
+    let s: Slot<u32> = Slot::Full(7);
+    match s {
+        Slot::Full(x) => x,
+        Slot::Empty => unreachable(_),
+    }
+}

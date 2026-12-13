@@ -703,11 +703,64 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     // -- Reading and writing a place ----------------------------------------
 
+    /// The state an arm of a `case` by value starts in (`Rules.armState`),
+    /// and a `select` by value's rest: with a binder list, even an empty
+    /// one, the operand is moved, the runtime payload is new locals and the
+    /// payload's permissions enter (RFC 0034).
+    #[allow(clippy::too_many_arguments)]
+    fn arm_state(
+        &mut self,
+        s: &State,
+        s1: &State,
+        t: &Ty,
+        v: &Tm,
+        h: &str,
+        variant: &str,
+        us: &[Ty],
+        binds: Option<&[String]>,
+    ) -> State {
+        let k = self.k;
+        let ys = payload_names(h, us.len());
+        let facts = arm_facts(k, self.st, t, v, h, variant, us);
+        let Some(listed) = binds else {
+            return s.clone().add_logic(facts);
+        };
+        let mut a = s1.clone();
+        let runtime = ys.iter().zip(us.iter()).filter(|e| !e.1.is_logical());
+        for (x, (y, u)) in listed.iter().zip(runtime) {
+            a.locals.push((
+                x.clone(),
+                Local {
+                    ty: u.clone(),
+                    access: Access::Owned,
+                    content: Content::Whole(var(self.st, y)),
+                },
+            ));
+        }
+        let mut a = a.add_logic(facts);
+        for (y, u) in ys.iter().zip(us.iter()) {
+            if let Ty::Logical {
+                ty: lt @ LogicalTy::Perm { .. },
+            } = u
+            {
+                a.perms.push((
+                    y.clone(),
+                    PermVar {
+                        ty: lt.clone(),
+                        snap: var(self.st, y),
+                        lent: None,
+                    },
+                ));
+            }
+        }
+        a
+    }
+
     /// The payload of a variant of an enum or a union type.
     fn payload_of(&mut self, t: &Ty, v: &str) -> Option<Vec<Ty>> {
         match self.k.variants(self.st, t) {
             Some(vs) => lookup(&vs, v).cloned(),
-            None => self.k.union(t).and_then(|vs| lookup(&vs, v).cloned()),
+            None => self.k.union(self.st, t).and_then(|vs| lookup(&vs, v).cloned()),
         }
     }
 
@@ -3490,46 +3543,56 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckCase,
                         "the payload names of {h} are not fresh"
                     );
-                    let facts = arm_facts(k, self.st, &t, &v, h, variant, us);
-                    // An arm with a binder list, even an empty one, moves the
-                    // operand and takes the payload's permissions (RFC 0034).
-                    let arm = if binds.is_none() {
-                        s.clone().add_logic(facts)
-                    } else {
-                        let mut a = s1.clone();
-                        let runtime = ys.iter().zip(us.iter()).filter(|e| !e.1.is_logical());
-                        for (x, (y, u)) in listed.iter().zip(runtime) {
-                            a.locals.push((
-                                x.clone(),
-                                Local {
-                                    ty: u.clone(),
-                                    access: Access::Owned,
-                                    content: Content::Whole(var(self.st, y)),
-                                },
-                            ));
-                        }
-                        let mut a = a.add_logic(facts);
-                        for (y, u) in ys.iter().zip(us.iter()) {
-                            if let Ty::Logical {
-                                ty: lt @ LogicalTy::Perm { .. },
-                            } = u
-                            {
-                                a.perms.push((
-                                    y.clone(),
-                                    PermVar {
-                                        ty: lt.clone(),
-                                        snap: var(self.st, y),
-                                        lent: None,
-                                    },
-                                ));
-                            }
-                        }
-                        a
-                    };
+                    let arm = self.arm_state(&s, &s1, &t, &v, h, variant, us, binds.as_deref());
                     self.check_stmt(sig, j, arm, body)
                         .map_err(|e| e.here().child(i as u32))?;
                 }
                 Ok(None)
+            }
+            Stmt::SelectVal {
+                o,
+                v: variant,
+                proof,
+                h,
+                binds,
+                rest,
+            } => {
+                let (t, v, s1) = self.operand(&s, o)?;
+                let Some(vs) = k.union(self.st, &t) else {
+                    fail!(Rule::CheckSelect, "not a union")
+                };
+                let Some(us) = lookup(&vs, variant.as_str()).cloned() else {
+                    fail!(Rule::CheckSelect, "no variant {variant}")
+                };
+                let a = k.is_variant(self.st, &t, &v, variant);
+                let proof = self.term_here(&s, proof, &a)?;
+                need!(
+                    k.has_type(self.st, &s.logic, &proof, &a),
+                    Rule::CheckSelect,
+                    "the proof does not fix the variant"
+                );
+                need!(!s.has_name(h), Rule::CheckSelect, "the name {h} is not fresh");
+                let payload = us.iter().filter(|u| !u.is_logical()).count();
+                let fresh = binds
+                    .iter()
+                    .enumerate()
+                    .all(|(i, x)| !binds[i + 1..].contains(x))
+                    && !binds.contains(h)
+                    && binds.iter().all(|x| !s1.has_name(x));
+                need!(
+                    binds.len() == payload && fresh,
+                    Rule::CheckSelect,
+                    "the names select binds are not fresh, or differ in number from the payload"
+                );
+                need!(
+                    payload_names(h, us.len())
+                        .iter()
+                        .all(|y| !s.has_name(y) && !binds.contains(y)),
+                    Rule::CheckSelect,
+                    "the payload names of {h} are not fresh"
+                );
+                let s2 = self.arm_state(&s, &s1, &t, &v, h, variant, &us, Some(binds));
+                Ok(Some((s2, rest)))
             }
             Stmt::CasePlace {
                 exclusive,
@@ -3582,7 +3645,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Content::Whole(w) = c else {
                     fail!(Rule::CheckSelect, "the place is not whole")
                 };
-                let Some(vs) = k.union(&t) else {
+                let Some(vs) = k.union(self.st, &t) else {
                     fail!(Rule::CheckSelect, "not a union")
                 };
                 need!(
@@ -3590,11 +3653,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckSelect,
                     "no variant {v}"
                 );
+                let a = k.is_variant(self.st, &t, &w, v);
+                let proof = self.term_here(&s, proof, &a)?;
                 need!(
-                    {
-                        let a = k.is_variant(self.st, &w, v);
-                        k.has_type(self.st, &s.logic, proof, &a)
-                    },
+                    k.has_type(self.st, &s.logic, &proof, &a),
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );

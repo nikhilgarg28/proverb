@@ -52,6 +52,9 @@ pub struct Enum {
     pub name: String,
     pub linkage: proverb_core::Linkage,
     pub variants: Vec<Variant>,
+    /// A union (`types.union`): no tag is stored, every payload starts at
+    /// offset 0.
+    pub untagged: bool,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct LocalId(pub usize);
@@ -447,6 +450,16 @@ impl Program {
                 Type::Struct(s) => {
                     path.push(t);
                     let z = p.structs[s].fields.iter().all(|f| visit(p, f.ty, path));
+                    path.pop();
+                    z
+                }
+                // a union stores no tag: it is its payloads
+                Type::Enum(e) if p.enums[e].untagged => {
+                    path.push(t);
+                    let z = p.enums[e]
+                        .variants
+                        .iter()
+                        .all(|v| v.fields.iter().all(|&f| visit(p, f, path)));
                     path.pop();
                     z
                 }

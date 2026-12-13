@@ -29,6 +29,7 @@ fn program() -> Program {
                 name: "Some".into(),
                 fields: vec![TypeId(0)],
             }],
+            untagged: false,
         }],
         functions: vec![Function {
             name: "main".into(),

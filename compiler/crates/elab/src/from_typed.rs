@@ -1326,6 +1326,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 plain: !e.linear && !e.drops,
                 copy: e.copy,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
+                union: e.union,
             }))
         }
         t::DeclKind::Trait(tr) => {
@@ -3557,6 +3558,21 @@ enum Frame {
     Destruct {
         p: c::Place,
     },
+    /// Fix the variant of a union place (`core.check.select`).
+    Select {
+        p: c::Place,
+        v: String,
+        proof: c::Tm,
+    },
+    /// Move a union whose variant is fixed into its payload's locals
+    /// (`core.check.select`, by value).
+    SelectVal {
+        o: c::Operand,
+        v: String,
+        proof: c::Tm,
+        h: String,
+        binds: Vec<String>,
+    },
     /// A fact: `let x: @P := t`.
     LetE {
         x: String,
@@ -3674,6 +3690,27 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::End { x } => (c::Stmt::EndE { x, rest }, vec![], chain),
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
+                Frame::Select { p, v, proof } => {
+                    (c::Stmt::Select { p, v, proof, rest }, vec![], chain)
+                }
+                Frame::SelectVal {
+                    o,
+                    v,
+                    proof,
+                    h,
+                    binds,
+                } => (
+                    c::Stmt::SelectVal {
+                        o,
+                        v,
+                        proof,
+                        h,
+                        binds,
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
                 Frame::Pack { p } => (
                     c::Stmt::Pack {
                         p,
@@ -8583,6 +8620,9 @@ impl<'a> Body<'a> {
             },
             Step::Test(ctors) => {
                 let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
+                if self.is_union(&ty) {
+                    return self.union_test(rows, &col, &ctors, arms, exits, end, depth, dest, arrivals);
+                }
                 let h = self.fresh("h");
                 let is_bool = ty == c::Ty::Bool;
                 let mut outs = vec![];
@@ -8691,6 +8731,97 @@ impl<'a> Body<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// A union type (`types.union`): an enum whose tag is logical.
+    fn is_union(&self, ty: &c::Ty) -> bool {
+        matches!(ty, c::Ty::Named { name, .. }
+            if self.tys.env.adts.1.iter().any(|e| e.name == *name && e.union))
+    }
+
+    /// Whether an arm's code is `unreachable(_)`: a call of the language
+    /// item "unreachable" whose proof is left to find.
+    fn unreachable_arm(&self, code: &ArmCode<'_>) -> bool {
+        let ArmCode::Expr(e) = code else {
+            return false;
+        };
+        matches!(&e.kind, t::ExprKind::Call { callee, args, .. }
+            if self.tys.env.unreachable_fns.contains(&self.tys.path(callee.item))
+                && matches!(args.as_slice(), [p] if matches!(p.kind, t::ExprKind::Hole)))
+    }
+
+    /// The test of a union's variant (`ops.union`): a union has no tag to
+    /// branch on, so every variant but one must lead only to
+    /// `unreachable(_)` arms. The one left is fixed by `select`, its proof
+    /// a hole the search fills from the facts in scope; by value, the
+    /// union moves into its payload's locals (`core.check.select`).
+    #[allow(clippy::too_many_arguments)]
+    fn union_test<'e>(
+        &mut self,
+        rows: Vec<Row<'e>>,
+        col: &Col<'e>,
+        ctors: &[(String, usize)],
+        arms: &[ArmRef<'e>],
+        exits: &[ArmExit],
+        end: &str,
+        depth: usize,
+        dest: &Dest,
+        arrivals: &mut Vec<(String, Flow)>,
+    ) -> R<()> {
+        let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
+        let mut reachable = vec![];
+        for (v, n) in ctors {
+            let sub = self.specialize(&rows, col, v, *n, |i| payload_place(&col.place, v, i))?;
+            if !sub.iter().all(|r| self.unreachable_arm(&arms[r.arm].code)) {
+                reachable.push((v.clone(), *n));
+            }
+        }
+        let [(v, n)] = reachable.as_slice() else {
+            return unsupported(
+                col.pat.node,
+                "a match on a union with more than one arm that is not `unreachable(_)`",
+            );
+        };
+        let (v, n) = (v.clone(), *n);
+        let id = self.next_id;
+        self.next_id += 1;
+        let proof = self.id(&c::TmTree::Hole { id });
+        let at = mem::replace(&mut self.at, col.pat.node);
+        let sub = if col.by_value {
+            let binds: Vec<String> = (0..n).map(|_| self.fresh("p")).collect();
+            let h = self.fresh("h");
+            self.push(Frame::SelectVal {
+                o: c::Operand::Move {
+                    p: col.place.clone(),
+                },
+                v: v.clone(),
+                proof,
+                h,
+                binds: binds.clone(),
+            });
+            if let c::Place::Loc { x } = &col.place {
+                self.seg.flow.whole.remove(x);
+            }
+            // What the arm leaves of the payload is dropped as it ends
+            // (`values.match.move`).
+            for (x, u) in binds.iter().zip(self.payload_tys(&ty, &v, n)?) {
+                self.owned.insert(x.clone(), u);
+                self.seg.flow.scope.push(x.clone());
+                self.seg.flow.whole.insert(x.clone());
+            }
+            self.specialize(&rows, col, &v, n, |i| c::Place::Loc {
+                x: binds[i].clone(),
+            })?
+        } else {
+            self.push(Frame::Select {
+                p: col.place.clone(),
+                v: v.clone(),
+                proof,
+            });
+            self.specialize(&rows, col, &v, n, |i| payload_place(&col.place, &v, i))?
+        };
+        self.at = at;
+        self.tree(sub, arms, exits, end, depth, dest, arrivals)
     }
 
     /// The runtime payload types of variant `v` of the enum type `ty`.
