@@ -115,3 +115,62 @@ impl<'e, 'p> LocalBody<'e, 'p> {
         })
     }
 }
+
+/// A data relocation pinned to the same revision as its referring body.
+pub struct DataRequest<'b, 'e, 'p> {
+    plan: &'e Erasure<'p>,
+    item: DataRef<'b>,
+}
+
+pub struct LocalData<'e, 'p> {
+    plan: &'e Erasure<'p>,
+    recipe: super::data::Recipe,
+}
+
+impl<'e, 'p> LocalBody<'e, 'p> {
+    /// In the order used by static operands. A data request does not
+    /// require linking the caller or opening any method body.
+    pub fn data_requests(&self) -> impl ExactSizeIterator<Item = DataRequest<'_, 'e, 'p>> {
+        self.data().map(|item| DataRequest {
+            plan: self.plan,
+            item,
+        })
+    }
+}
+
+impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
+    pub fn reference(&self) -> &DataRef<'b> {
+        &self.item
+    }
+    pub fn lower(&self) -> Result<LocalData<'e, 'p>> {
+        let cx = &self.plan.cx;
+        let recipe = match self.item {
+            DataRef::Static(name) => super::data::source(&cx.statics[cx.static_ids[name]])?,
+            DataRef::Record(t) => super::data::table(cx, &Table::Record, t, cx.rty(t)?)?,
+            DataRef::Members(bound, t) => {
+                super::data::table(cx, &Table::Members(bound.clone()), t, cx.rty(t)?)?
+            }
+        };
+        Ok(LocalData {
+            plan: self.plan,
+            recipe,
+        })
+    }
+}
+
+impl<'e, 'p> LocalData<'e, 'p> {
+    pub fn initializer(&self) -> &crate::Static {
+        &self.recipe.item
+    }
+    pub fn types(&self) -> &[super::RuntimeType] {
+        &self.recipe.types
+    }
+    /// Function operands index these requests, including witness thunks
+    /// and drop routines. They can be materialized in any order.
+    pub fn imports(&self) -> impl ExactSizeIterator<Item = Request<'e, 'p>> + '_ {
+        self.recipe.imports.iter().map(|inst| Request {
+            plan: self.plan,
+            instance: inst.clone(),
+        })
+    }
+}
