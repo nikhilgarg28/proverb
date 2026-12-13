@@ -163,6 +163,7 @@ def KTy.key : KTy → String
   | .root .heap => "(root heap)"
   | .root .globals => "(root globals)"
   | .none => "(none)"
+  | .defined A v => s!"(defined {A.key} {v.key})"
 
 def KTms.toList : KTms → List KTm
   | .nil => []
@@ -2450,7 +2451,7 @@ partial def anyNodes : Ty → List Ty
 
 def targetTys (f : Target KTm KTy) : List Ty :=
   f.types ++ match f.callee with
-    | .member _ args _ => args
+    | .member _ args _ _ => args
     | .fn _ => []
 
 def rvalTys : RVal KTm KTy → List Ty
@@ -2510,6 +2511,24 @@ def Program.withAnyTypes (P : Program) : Program :=
         | _ => false)]
     | _, _ => acc
   { P with definitions := P.definitions ++ defs, perms := P.perms ++ held }
+
+/-- The power the program names has type `Nat -> Nat -> Nat`, and its two
+theorems are its recursion equations (`core.check.prim`). -/
+def Program.langOk (P : Program) : Chk Unit := do
+  let some pw := P.lang.pow | pure ()
+  let nat := kc "Nat"
+  let pow (b e : KTerm) := kapps (kc pw.name) [b, e]
+  let eqN (a b : KTerm) := kapps (kc "Eq" [1]) [nat, a, b]
+  let claims : List (String × KTerm) :=
+    [(pw.name, .pi nat (.pi nat nat)),
+     (pw.zero, .pi nat (eqN (pow (.bound 0) (.nat "0")) (.nat "1"))),
+     (pw.succ, .pi nat (.pi nat (eqN (pow (.bound 1) (.app (kc "Nat.succ") (.bound 0)))
+        (kapps (kc "Nat.mul") [.bound 1, pow (.bound 1) (.bound 0)]))))]
+  for (name, type) in claims do
+    if let .error _ := ProofKernel.check P.env
+        { inductives := P.inductives, definitions := P.definitions, term := kc name, type } then
+      throw { decl := name, rule := "core.check.prim",
+              detail := "it is not the power the program names for shifts, or not one of its recursion equations" }
 
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/

@@ -358,7 +358,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       WritesAll K D S2 ws S3 → S3.fresh r →
       GivesOk K (S3.addLogic [(r, K.resultTy fs σ R)]) (σ.bind fs.result (K.var r))
         binds fs.gives S4 σ' →
-      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.callResult fs σ r)
+      RValOk S (.call f args largs binds us) (K.substTy σ R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.enter.pinned`: `exit` takes the pinned permission by value, with
   `&x` for the hold it is pinned to, and only the function the same

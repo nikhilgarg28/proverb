@@ -2,7 +2,7 @@
   "question": "Is a compound type built around a type introduced by an open rejected as a witness in the core?",
   "spec": [
     "core.any.witness",
-    "gen.any.prebuilt"
+    "gen.any.closed"
   ],
   "rfc": "0022",
   "entry": "app",
