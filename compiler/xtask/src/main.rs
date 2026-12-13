@@ -569,6 +569,17 @@ fn check(root: &Path) -> bool {
                 r.error(&at, format!("core example expected {kind}, got {result:?}"));
             }
         }
+        let chapter13 = text
+            .lines()
+            .any(|line| line == "- **Pipeline:** Chapter 13");
+        if !chapter13
+            && proverb_types::codes::CHAPTER13_ONLY
+                .iter()
+                .chain(proverb_elab::codes::CHAPTER13_ONLY)
+                .any(|code| code.to_string() == *page)
+        {
+            r.error(&at, "this diagnostic requires Chapter 13 examples");
+        }
         for (kind, code) in page_examples(&text) {
             let codes_of = |diags: &[proverb_syntax::Diagnostic]| {
                 let mut found: Vec<String> = diags.iter().map(|d| d.code.to_string()).collect();
@@ -600,9 +611,6 @@ fn check(root: &Path) -> bool {
                 .collect();
             // These examples go through checking and elaboration when all
             // earlier stages accepted the source.
-            let chapter13 = text
-                .lines()
-                .any(|line| line == "- **Pipeline:** Chapter 13");
             if !chapter13
                 && ((300..400).contains(&number)
                     || proverb_elab::codes::ALL
@@ -650,6 +658,8 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
+        .chain(proverb_types::codes::CHAPTER13_ONLY)
+        .chain(proverb_elab::codes::CHAPTER13_ONLY)
         .chain([proverb_elab::from_typed::UNUSED_NEED].iter())
         .chain(
             [

@@ -75,7 +75,11 @@ pub const UNUSED_LOCAL: Code = Code::warning(3);
 /// (RFC 0050 G5). `W0004` is kept for an unused `needs` entry.
 pub const BINDING_NAMED_AS_VARIANT: Code = Code::warning(5);
 
-/// Every code this crate reports.
+/// Only the Chapter 13 path emits these. Its diagnostic examples run
+/// in xtask and the CLI suite, outside the default pipeline UI tests.
+pub const CHAPTER13_ONLY: &[Code] = &[STATIC_LINEAR];
+
+/// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
     MISMATCH,
     WRONG_COUNT,
@@ -106,7 +110,6 @@ pub const ALL: &[Code] = &[
     BLANKET_IMPL,
     GENERIC_REQUIREMENT,
     FN_POINTER,
-    STATIC_LINEAR,
     UNTRUSTED_FOREIGN,
     NO_PROOF_SLOT,
     UNNAMED_OPERAND,

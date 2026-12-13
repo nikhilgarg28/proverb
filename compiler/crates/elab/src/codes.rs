@@ -26,11 +26,14 @@ pub const DISCARD_REQUIRED: Code = Code(320);
 pub const UNDETERMINED_NEED: Code = Code(321);
 pub const PERMISSION_ON_ONE_PATH: Code = Code(322);
 
-/// Every code this crate reports.
+/// Only the Chapter 13 path emits these. Its diagnostic examples run
+/// in xtask and the CLI suite, outside the default pipeline UI tests.
+pub const CHAPTER13_ONLY: &[Code] = &[GROWING_RECURSION, UNCONSUMED_LINEAR];
+
+/// Every code emitted by this stage of the default pipeline.
 pub const ALL: &[Code] = &[
     PERMISSION_NOT_IN_SCOPE,
     CHARTER_STEP_TERM,
-    GROWING_RECURSION,
     NOT_YET,
     CORE_REJECTED,
     ASSIGNED_TWICE,
@@ -42,7 +45,6 @@ pub const ALL: &[Code] = &[
     MOVED_FROM_SHARED,
     ALIAS_NOT_WHOLE,
     USED_MOVED,
-    UNCONSUMED_LINEAR,
     PROOF_NOT_FOUND,
     DISCARD_REQUIRED,
     UNDETERMINED_NEED,
