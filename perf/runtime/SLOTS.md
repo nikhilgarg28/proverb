@@ -301,3 +301,62 @@ python3 perf/runtime/compare_filling.py compiler/target/release/proverb \
     --cpu 2 --output /tmp/filling-quantified.json
 objdump -dr perf/runtime/build/filling/quantified-cranelift.o
 ```
+
+## Scalar write helpers
+
+The release Cranelift backend recognizes an internal helper whose
+entire body packs a scalar into the only payload of an untagged value,
+assigns the destination and ends the temporary. It emits a store if
+the field has the same layout as the destination. For example, the
+quantified push now writes the new element with
+`mov %ecx,(%rdi,%rax,4)`. Each push still calls a function to update
+the builder. The remaining operations include loading and incrementing
+the cursor, construction, completion and stack copies.
+
+The [first](records/filling-write.json) and
+[second](records/filling-write-repeat.json) runs compare the compilers
+at `7512a0ba` and `f34fe1f8`. Each run shuffles both versions in the
+same nine rounds on CPU 2. The table pools all 18 samples per executable.
+Times are median nanoseconds per call, including the adapter. Static
+call sites count the x86-64 PLT32 relocations reachable from `pair`,
+visiting each local function once. The two dynamic writes in the
+quantified example use one static site.
+
+| Cranelift release | Before | After | Reachable direct call sites |
+|---|---:|---:|---:|
+| Direct | 5.19 | 5.01 | 1 → 1 |
+| Two fixed pushes | 24.68 | 22.79 | 9 → 7 |
+| Two quantified pushes | 20.26 | 16.49 | 6 → 5 |
+
+The quantified builder used 18.6% less time and the fixed version
+used 7.7% less. Both improved in each run. The direct control had
+identical code and moved by 3.6%. The remaining gap to direct arithmetic
+is substantial. LLVM still emitted the same 12 bytes for all six
+programs. The SHA-256 hashes in the samples distinguish the generated
+code from timing noise.
+
+Each run also rebuilt the quantified Cranelift example four times with
+each compiler, alternating the order and checking the text hash on
+every build. The median code generation time rose from 7.24 to 7.91 ms
+across the eight samples per compiler. That is a 0.67 ms increase, or
+9.3% of this stage. These samples alone cannot establish its cause.
+
+In a [separate control](records/filling-write-pinned.json) the compiler
+and timed programs both ran on CPU 2. Over eight alternating builds
+per compiler, median Cranelift code generation took 22.38 → 22.20 ms
+and total build time took 837.90 → 806.78 ms. Several builds took over
+1.5 s. These results show no consistent compile-time slowdown. The
+quantified runtime median moved from 18.22 to 14.67 ns.
+
+To reproduce the two experiments, keep the build and run CPU choices
+distinct. Use two release drivers with warm standard libraries. Give
+each output a fresh path.
+
+```sh
+python3 perf/runtime/compare_filling.py /tmp/after/proverb \
+    --before /tmp/before/proverb --cpu 2 --codegen-rounds 4 \
+    --output /tmp/writes.json
+taskset -c 2 python3 perf/runtime/compare_filling.py /tmp/after/proverb \
+    --before /tmp/before/proverb --cpu 2 --codegen-rounds 8 \
+    --output /tmp/writes-pinned.json
+```

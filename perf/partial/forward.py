@@ -47,13 +47,19 @@ def inspect(obj):
             m = re.fullmatch(r"(pv_f[0-9]+)-0x0*4", fixes[0][2])
             if m:
                 core, more = body(m[1])
-                if not more or (name.startswith("open_only") and len(more) == 1):
+                # At 128 bytes even the direct Cranelift control uses
+                # memmove. Keep its exact offset, kind and destination
+                # in the comparison, and reject any conversion call.
+                bulk_copy = (name in ("thirty_two", "thirty_two_direct")
+                             and len(more) == 1 and more[0][1] == "R_X86_64_GOTPCREL"
+                             and re.fullmatch(r"memmove-0x0*4", more[0][2]))
+                if not more or bulk_copy or (name.startswith("open_only") and len(more) == 1):
                     return (data, core), more
         raise ValueError(f"unexpected relocation or surviving call in {name}")
 
     for name in (
         "leaf", "record", "array", "open_only", "finish_only",
-        "generic", "vacant", "wider", "open_only_pair", "finish_only_pair",
+        "generic", "vacant", "wider", "thirty_two", "open_only_pair", "finish_only_pair",
     ):
         direct = implementation(name + "_direct")
         actual = implementation(name)

@@ -218,8 +218,11 @@ generic test instantiates a type parameter at `u32` in a release build.
 The script compares the exact bytes within each ELF symbol, excluding
 alignment between functions. For Cranelift it follows the export wrapper
 and checks the implementation as well. The single consumer relocation
-must agree in both opening bodies. Every round trip and the isolated
-finish must be free of other relocations. Running this probe with the
+must agree in both opening bodies. The 32-element array occupies
+128 bytes. Cranelift copies it once even in the direct control. For this
+case the script permits a single `memmove` relocation and compares its
+exact offset, kind and target. Other round trips and isolated finishes
+must be free of relocations. Running this probe with the
 earlier driver from `661675bc` catches a remaining call in the Cranelift
 leaf case.
 
@@ -233,6 +236,7 @@ leaf case.
 | Generic record round trip | 32 + 80 | 9 |
 | Empty array round trip | 25 + 23 | 8 |
 | Eight-element array round trip | 32 + 140 | 9 |
+| 32-element array round trip | 38 + 313 | 9 |
 | Open record and pass to consumer | 32 + 79 | 9 |
 | Finish record | 32 + 80 | 9 |
 

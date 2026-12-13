@@ -99,3 +99,17 @@ pub extern fn finish_only_pair_direct(x: u32, y: u32) -> u32 {
     let p = Pair { x, y };
     p.x.wrapping_add(p.y)
 }
+
+// A 128-byte value also exercises the native bulk-copy path.
+pub extern fn thirty_two(x: u32, y: u32) -> u32 {
+    let a = [x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y,
+             x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y];
+    let p = open<[Slot<u32>; 32], [u32; 32]>(a);
+    let b = finish<[Slot<u32>; 32], [u32; 32]>(p);
+    b[0].wrapping_add(b[31])
+}
+pub extern fn thirty_two_direct(x: u32, y: u32) -> u32 {
+    let b = [x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y,
+             x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y];
+    b[0].wrapping_add(b[31])
+}

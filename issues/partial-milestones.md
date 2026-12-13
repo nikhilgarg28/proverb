@@ -32,7 +32,9 @@ conversion. The caller cannot supply a representation witness.
   controls on LLVM and Cranelift with `perf/partial/forward.py`.
 - [x] Compare open and finish separately for slots and products. Include
   generic specialization, a zero-length array and an eight-element array.
-- [ ] Verify shared generic bodies, larger inputs and callers that
+- [x] Compare a 128-byte array with its direct control, including
+  the target and position of the native bulk copy.
+- [ ] Verify shared generic bodies and callers that
   cannot share a stack slot.
 
 ### Ownership and loans
@@ -122,3 +124,12 @@ fields, finishes, opens, replaces one field, then finishes again. The
 result is 20 on both native release backends. The same program fails
 when a write is missing or a child field becomes private. An import
 alias, a re-export or a separate package still needs resolved metadata.
+
+### 2026-12-13, release code for scalar writes
+
+Both native backends passed all 11 byte comparisons, including a
+128-byte array. In the larger case the direct Cranelift control and the
+round trip have the same bulk copy. The [paired runtime runs](../perf/runtime/SLOTS.md#scalar-write-helpers)
+show fewer helper calls and an 18.6% drop in the median time of the
+quantified Cranelift builder. The remaining constructor, push and
+completion calls still cost time.
