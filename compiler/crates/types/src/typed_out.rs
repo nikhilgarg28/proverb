@@ -4447,7 +4447,7 @@ impl<'a> Emit<'a> {
                 part.children().find(|c| is_pattern(c.kind())),
                 part.children()
                     .skip_while(|c| c.kind() != K::Eq)
-                    .find(|c| is_expr(c.kind())),
+                    .find(|c| c.kind() == K::RefExpr || is_expr(c.kind())),
             ) else {
                 return unsupported(part, "a `let` link with no pattern or value");
             };
