@@ -282,6 +282,7 @@ example : ¬ FnChecks toy decls mainSig leak := by
   cases hj
   have := hn ("k", { ty := .perm "Tok", snap := "k" })
     (by simp [State.setContent, State.forget, State.addLocal, State.addLogic, toy]) rfl
+    (by simp [State.pinned, State.setContent, State.forget, State.addLocal, State.addLogic, toy])
   simp [toy] at this
 
 /-! ## Opening and closing a struct (`core.check.unpack`, `core.check.take`,

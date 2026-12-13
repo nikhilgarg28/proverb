@@ -836,7 +836,7 @@ def listedWhole (S : State Tm LT) : List (String × String) → Inst Tm LT → C
 
 /-- `NoLinear`. -/
 def noLinear (S : State Tm LT) : Bool :=
-  S.perms.all fun e => e.2.lent.isSome || !K.isLinear e.2.ty
+  S.perms.all fun e => e.2.lent.isSome || pinned S e.1 || !K.isLinear e.2.ty
 
 /-- `Mergeable`. -/
 def mergeable (S : State Tm LT) (x : String) : Bool :=
@@ -906,8 +906,8 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
   need (d.all fun x => mergeable O sig.base x || moved.contains x || (partly.lookup x).isSome)
     (err "core.check.join" "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local")
   need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
-  need (lentPerms S2 == lentPerms sig.base)
-    (err "core.check.join" "a lent permission differs from its state at the join point")
+  need (keptPerms S2 == keptPerms sig.base)
+    (err "core.check.join" "a lent or pinned permission differs from its state at the join point")
   recordDiffs j d moved partly
 
 /-- `Enters`. -/
@@ -941,7 +941,7 @@ def enters (base : State Tm LT) (listed : List (String × String)) (params : Lis
       holds := base.holds
       logic := base.logic ++ typed ++ shapeVars ++
         params.map (fun q => (q.1, if K.isPerm q.2 then K.permSnap q.2 else q.2))
-      perms := lentPerms base ++
+      perms := keptPerms base ++
         (params.filter fun q => K.isPerm q.2).map (fun q => (q.1, { ty := q.2, snap := K.var q.1 }))
       known := base.known.filter fun e =>
         match e.1.root with

@@ -805,12 +805,14 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<Box<ForWithin>>,
     },
-    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
+    /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several,
+    /// each a place entered as a scope (`std::lifetime::Scope`, the
+    /// language item `scope`); a tuple of them is entered part by part,
+    /// left to right, and exited right to left (`gen.scope.tuple`). `P`
+    /// binds what is inside: the one head's, or the tuple of each head's.
     Using {
-        key: Option<Pat>,
-        heads: Vec<Expr>,
+        heads: Vec<UsingHead>,
         pat: Option<Pat>,
-        scope: ImplRef,
         body: Block,
     },
     Break {
@@ -1027,6 +1029,23 @@ pub enum Stmt {
         to: Box<Expr>,
         proof: Option<Box<Expr>>,
     },
+}
+
+/// One place a `using` block enters (`ExprKind::Using`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsingHead {
+    /// The place: a written `&p` or `&mut p` stands for `p`.
+    pub place: Expr,
+    /// What entering the scope binds inside: `<S as Scope>::Inside<k>`
+    /// at its key (`ops.using.head`).
+    pub inside: TyId,
+    /// What is held while inside: `<S as Scope>::Deed<k>` at its key
+    /// (`ops.using.deed`).
+    pub deed: TyId,
+    /// The local that is the scope's key, where the block names it, by
+    /// `using<k>` or by a type that mentions it (`ops.using.key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<LocalId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -307,6 +307,11 @@ pub struct Body {
     /// Opaque argument positions fixed before unifying the call's result.
     pub call_input_indices: FastMap<u32, Vec<usize>>,
     pub lends: FastMap<u32, Lending>,
+    /// What each scope a `using` block enters binds inside, and the deed
+    /// held while inside (`ops.using.head`, `ops.using.deed`), by the node
+    /// the scope is named by: the block's statement, or a component of a
+    /// tuple of places.
+    pub scopes: FastMap<u32, (Ty, Ty)>,
     /// The expressions of logical code whose `bool` value stands where a
     /// proposition is expected, and is the proposition `b === true`
     /// (`types.logical.bool`), sorted.
@@ -534,6 +539,8 @@ struct Fcx<'c, 'r> {
     /// the type of each expression checked, when they are kept
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
+    /// `Body::scopes`
+    scopes: Vec<(u32, (Ty, Ty))>,
     /// `Body::unwritten`
     unwritten: Vec<u32>,
     calls: Vec<(u32, FnId, Vec<Ty>)>,
@@ -784,6 +791,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             result: false,
             exprs: Vec::new(),
             pats: Vec::new(),
+            scopes: Vec::new(),
             unwritten: Vec::new(),
             calls: Vec::new(),
             contract_call: false,
@@ -2186,7 +2194,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // binder of the signature, not a part of its result type
             // a logical result is a value of its opaque type in the logic
             for (j, g) in self.f.logical_results.clone().into_iter().enumerate() {
-                let ty = match (g.opaque_index, self.f.logical_result_tys.get(j).copied().flatten()) {
+                let ty = match (
+                    g.opaque_index,
+                    self.f.logical_result_tys.get(j).copied().flatten(),
+                ) {
                     (Some(item), _) => {
                         let none = self.tys.mk_list(&[]);
                         self.mk(Kind::Adt(item, none))
@@ -3565,6 +3576,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         );
         self.diags.extend(held);
         self.diags.sort_by_key(|(_, d)| d.primary.span.start);
+        let mut scopes = FastMap::default();
         let body = self.cx.locals.then(|| {
             let exprs: Vec<(u32, Ty)> = std::mem::take(&mut self.exprs);
             let exprs = exprs
@@ -3575,6 +3587,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let pats = pats
                 .into_iter()
                 .map(|(n, t)| (n, self.final_type(t)))
+                .collect();
+            let found: Vec<(u32, (Ty, Ty))> = std::mem::take(&mut self.scopes);
+            scopes = found
+                .into_iter()
+                .map(|(n, (i, d))| (n, (self.final_type(i), self.final_type(d))))
                 .collect();
             let all: Vec<(u32, Local)> = self.locals.iter().map(|(d, l)| (*d, l.clone())).collect();
             let locals = all
@@ -3633,6 +3650,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 implementations,
                 call_input_indices: self.call_input_indices,
                 lends: self.lends,
+                scopes: std::mem::take(&mut scopes),
                 props: {
                     let mut props = self.props;
                     props.sort_unstable();
@@ -4369,6 +4387,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// inside. The key of a block with one scope is named by the block's
     /// statement, of a tuple of them by each component.
     fn scope_component(&mut self, statement: Node<'r>, c: Node<'r>, tuple: bool) -> (Ty, Ty) {
+        // `&p` and `&mut p` enter the place `p` (`ops.using`); the scope
+        // is named by the component as written
+        let id = if tuple { c.index() } else { statement.index() };
+        let c = match c.kind() {
+            K::RefExpr => {
+                let Some(place) = first_expr(c) else {
+                    return (self.error_ty(), self.error_ty());
+                };
+                if c.child(K::Mut).is_some() {
+                    self.require_mutable(place, "entered by `using &mut`");
+                }
+                place
+            }
+            _ => c,
+        };
         let ty = self.check(c, None);
         self.absorb(ty);
         self.settle_numbers(ty);
@@ -4399,7 +4432,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return (self.unknown(), self.unknown());
         }
         self.old_lending(statement, c, receiver);
-        let id = if tuple { c.index() } else { statement.index() };
         let found = crate::queries::scope_entry(
             &self.cx.reader,
             self.cx.sigs,
@@ -4433,6 +4465,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => entry.key,
         };
+        self.scopes.push((id, (entry.inside, entry.deed)));
         (key, entry.inside)
     }
 
@@ -8131,7 +8164,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(&fid) = self.cx.sigs.derived_methods.get(&name)
             && !self.has_own_method(rty, &name)
         {
-            return self.call_member_of(n, name_tok, fid, &args, rty, Some(recv));
+            return self.call_signature(n, fid, name_tok, &args, Some((rty, recv)), None);
         }
         match self.kind(rty) {
             Kind::Array(..) | Kind::Slice(_) | Kind::Str if name == "len" && args.is_empty() => {

@@ -2125,7 +2125,12 @@ fn enter_result(p: &c::Program, f: &c::Target) -> Option<Ty> {
             (sig, types)
         }
     };
-    types.extend(sig.type_params.iter().map(|q| q.name.clone()).zip(f.types.iter().cloned()));
+    types.extend(
+        sig.type_params
+            .iter()
+            .map(|q| q.name.clone())
+            .zip(f.types.iter().cloned()),
+    );
     let c::FnResult::Owned { ty } = &sig.ret else {
         return None;
     };

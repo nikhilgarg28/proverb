@@ -166,7 +166,18 @@ def cases : List (String × Ty × S) := [
     .var "u" (.tuple []) <| .assign (loc "u") (.call pairExit [.shr (loc "h")] [.perm "d" .val] [] []) <|
     .endE "u" <| .release "h" [] <|
     .var "r" u32 <| .assign (loc "r") (call "add" [] [.val (.copy (loc "a")), .val (.copy (loc "b"))]) <|
-    .ret (.copy (loc "r")) [])]
+    .ret (.copy (loc "r")) []),
+  -- the deed stays pinned to the hold across a join point, which keeps it
+  -- with the hold (`core.check.join`)
+  ("a scope exited in a join point's body", u32,
+    withGate "g" 5 <|
+    .hold "h" false (loc "g") [] <|
+    .enter "v" (enterOf gate) "h" "k" "d" <|
+    .var "r" u32 <|
+    .join "j" [("r", "r0")] []
+      (.var "u" (.tuple []) <| .assign (loc "u") (.call (exitOf gate (v "k")) [.shr (loc "h")] [.perm "d" .val] [] []) <|
+        .endE "u" <| .release "h" [] <| .ret (.copy (loc "r")) [])
+      (.assign (loc "r") (.use (.copy (loc "v"))) <| .jump "j" []))]
 
 /-- Programs that misuse a deed: each is rejected. -/
 def rejected : List (String × Ty × S) := [

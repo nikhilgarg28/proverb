@@ -104,8 +104,14 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             }
             // `p.lend()` heads a `using` block, which this elaboration
             // lowers by lending `p` itself (`lends`), not by the call
-            if f.trait_owner.is_some_and(|t| {
+            let lend = |t: proverb_resolve::ItemId| {
                 w.is_std_item(t, "lifetime", "Lend") || w.is_std_item(t, "lifetime", "LendMut")
+            };
+            // a derived trait's method is called as its one implementation's
+            if f.trait_owner.is_some_and(lend) || f.owner.is_some_and(|o| {
+                let imp = &sigs.impls[o.0 as usize];
+                imp.derived
+                    && matches!(imp.interface, Some((proverb_resolve::Def::Item(t), _)) if lend(t))
             }) {
                 continue;
             }

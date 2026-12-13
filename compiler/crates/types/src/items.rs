@@ -465,7 +465,8 @@ pub struct Sigs {
     pub primitive_methods:
         crate::record::Map<crate::record::StdKey, FastMap<String, Vec<SelectedMethod>>>,
     /// The methods of the derived traits, which every type has, by name:
-    /// the trait's declaration of each (`gen.impl.no-blanket`).
+    /// the one implementation's function of each (`gen.impl.no-blanket`),
+    /// which a call names directly, as there is nothing to select.
     #[serde(skip)]
     pub(crate) derived_methods: FastMap<String, FnId>,
     /// the names of the functions each trait of the program declares
@@ -2339,7 +2340,10 @@ fn logical_member<'r>(reader: &Reader<'r>, file: FileId, id: ItemId, path: Node<
         .into_iter()
         .flat_map(|l| l.children())
         .filter(|m| m.kind() == K::TypeItem)
-        .filter(|m| m.child(K::Ident).is_some_and(|t| t.text(trait_text) == name))
+        .filter(|m| {
+            m.child(K::Ident)
+                .is_some_and(|t| t.text(trait_text) == name)
+        })
         .flat_map(|m| m.child(K::Bounds).into_iter().flat_map(|b| b.children()))
         .filter(|b| b.kind() == K::Bound && b.child(K::Question).is_none())
         .any(|b| {
@@ -3885,13 +3889,9 @@ fn index_impls_from(out: &mut Sigs, from: usize) {
         }
     }
     for imp in out.impls.iter().skip(from).filter(|imp| imp.derived) {
-        if let Some((Def::Item(id), _)) = imp.interface.as_ref()
-            && let Some(tr) = out.traits.get(id)
-        {
-            for &f in &tr.methods {
-                out.derived_methods
-                    .insert(out.fns[f.0 as usize].name.clone(), f);
-            }
+        for &f in &imp.methods {
+            out.derived_methods
+                .insert(out.fns[f.0 as usize].name.clone(), f);
         }
     }
     for (i, imp) in out.impls.iter().enumerate().skip(from) {

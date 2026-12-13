@@ -1422,6 +1422,8 @@ pub(crate) struct ScopeEntry {
     pub key: Ty,
     /// what the pattern is bound to, `<S as Scope>::Inside<k>`
     pub inside: Ty,
+    /// what is held while inside, `<S as Scope>::Deed<k>`
+    pub deed: Ty,
 }
 
 /// The entry of `receiver` as a scope (`ops.using`, `gen.scope.tuple`),
@@ -1482,10 +1484,12 @@ pub(crate) fn scope_entry(
         _ => None,
     };
     let own = vec![term.unwrap_or_else(|| core::Term::Const(format!("source scope {using}")))];
-    let inside = env.normalize(&context, &member("Inside", own))?;
+    let inside = env.normalize(&context, &member("Inside", own.clone()))?;
+    let deed = env.normalize(&context, &member("Deed", own))?;
     Ok(Some(ScopeEntry {
         key: decode(store, sigs, &key, trait_scope)?,
         inside: decode(store, sigs, &inside, trait_scope)?,
+        deed: decode(store, sigs, &deed, trait_scope)?,
     }))
 }
 

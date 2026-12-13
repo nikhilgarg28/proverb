@@ -758,6 +758,7 @@ struct CheckedBody {
     arena: Interner,
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
+    scopes: Vec<(u32, (Ty, Ty))>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
@@ -839,6 +840,10 @@ pub(crate) fn encode_body(
     let pats = sorted(&body.pats)
         .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
+        .collect::<Option<_>>()?;
+    let scopes = sorted(&body.scopes)
+        .into_iter()
+        .map(|(&index, &(inside, deed))| Some((node(index)?, (ty(inside), ty(deed)))))
         .collect::<Option<_>>()?;
     let props = body
         .props
@@ -978,6 +983,7 @@ pub(crate) fn encode_body(
         arena,
         exprs,
         pats,
+        scopes,
         locals,
         calls,
         implementations,
@@ -1012,6 +1018,7 @@ pub(crate) fn decode_body(
         mut arena,
         exprs,
         pats,
+        scopes,
         locals,
         calls,
         call_input_indices,
@@ -1083,6 +1090,10 @@ pub(crate) fn decode_body(
     let pats = pats
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
+        .collect::<Option<_>>()?;
+    let scopes = scopes
+        .into_iter()
+        .map(|(index, (inside, deed))| Some((node(index)?, (ty(inside)?, ty(deed)?))))
         .collect::<Option<_>>()?;
     let locals = locals
         .into_iter()
@@ -1165,6 +1176,7 @@ pub(crate) fn decode_body(
         local: into.into_local(),
         exprs,
         pats,
+        scopes,
         locals,
         calls,
         implementations,

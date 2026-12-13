@@ -251,7 +251,10 @@ pub fn emit_impl(
     // its logical parameters: locals, which its types name
     let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
     let (type_params, wheres) = e.type_params(decl, &imp.generics, &imp.bounds, true)?;
+    // a derived trait's one implementation: its functions are called
+    // directly, as an inherent implementation's are (`gen.impl.no-blanket`)
     let r#trait = match &imp.interface {
+        _ if imp.derived => None,
         None => None,
         Some((Def::Item(interface), _)) => {
             let Some(arguments) = imp.interface_args.clone() else {
@@ -372,6 +375,10 @@ struct Emit<'a> {
     locals: Vec<t::LocalDecl>,
     /// by the token that declares the local
     local_index: HashMap<u32, t::LocalId>,
+    /// The key local of each `using` scope, by the node the typer names
+    /// the scope by (`Kind::ScopedIndex`): the block's, or a head's in a
+    /// tuple of heads.
+    scope_keys: HashMap<u32, t::LocalId>,
     /// whether a pattern emitted since this was last cleared binds a part
     /// that is not `Copy` by value: one that moves out of what it matches
     moves: bool,
@@ -496,6 +503,7 @@ impl<'a> Emit<'a> {
             terms: Vec::new(),
             locals: Vec::new(),
             local_index: HashMap::new(),
+            scope_keys: HashMap::new(),
             moves: false,
             logic: false,
             givens: None,
@@ -611,6 +619,17 @@ impl<'a> Emit<'a> {
     }
 
     fn index_expr(&mut self, at: Node<'_>, part: Ty) -> R<t::Expr> {
+        // the key of a `using` scope (`ops.using.key`)
+        if let Kind::ScopedIndex(id, item) = self.view.kind(part) {
+            let local = self.scope_key(id, item)?;
+            let ty = self.locals[local.0 as usize].ty;
+            return Ok(t::Expr {
+                node: t::NodeId(id),
+                ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(local),
+            });
+        }
         // a logical local of the body, the index a value returned with it
         // has (`fn.result.logical`)
         if let Kind::LocalIndex(decl, _) = self.view.kind(part)
@@ -1092,7 +1111,10 @@ impl<'a> Emit<'a> {
         let mut logical = Vec::new();
         params.retain(|(name, _)| !f.logical_results.iter().any(|g| g.decl == name.index()));
         for (j, g) in f.logical_results.iter().enumerate() {
-            let ty = match (g.opaque_index, f.logical_result_tys.get(j).copied().flatten()) {
+            let ty = match (
+                g.opaque_index,
+                f.logical_result_tys.get(j).copied().flatten(),
+            ) {
                 (Some(item), _) => self.opaque_ty(decl, item)?,
                 (None, Some(ty)) => self.ty(decl, ty)?,
                 (None, None) => {
@@ -2592,6 +2614,7 @@ impl<'a> Emit<'a> {
                 }
             }
             K::ForExpr => self.for_expr(n)?,
+            K::UsingExpr => self.using_expr(n)?,
             K::LoopExpr => {
                 let gives = self.loop_gives(n)?;
                 let body = n.child(K::Block).unwrap();
@@ -2870,6 +2893,113 @@ impl<'a> Emit<'a> {
             },
             name,
         })
+    }
+
+    /// The key local of the `using` scope the typer names by node `id`,
+    /// of the opaque key type `item`: declared where first needed.
+    fn scope_key(&mut self, id: u32, item: ItemId) -> R<t::LocalId> {
+        if let Some(&local) = self.scope_keys.get(&id) {
+            return Ok(local);
+        }
+        let token = self.resolved.world.file(self.file).parsed.tree.node(id);
+        let ty = self.opaque_ty(token, item)?;
+        let local = self.declare(token, "key", ty, false);
+        self.scope_keys.insert(id, local);
+        Ok(local)
+    }
+
+    /// `using<K> H as P { body }` (RFC 0030): each place of the head, the
+    /// key `K` names, the pattern and the body. Only the outer parentheses
+    /// of the head make a tuple of places, as the typer reads it.
+    fn using_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let mut values = n.children().filter(|c| is_expr(c.kind()));
+        let (Some(head), Some(body)) = (values.next(), values.next()) else {
+            return unsupported(n, "a `using` block with no head or body");
+        };
+        let components = match head.kind() {
+            K::TupleExpr if crate::check::exprs(head).len() >= 2 => crate::check::exprs(head),
+            _ => vec![head],
+        };
+        let ids: Vec<u32> = if components.len() == 1 {
+            vec![n.index()]
+        } else {
+            components.iter().map(|c| c.index()).collect()
+        };
+        // `using<k>`, `using<(j, k)>`: each name is its scope's key
+        if let Some(pattern) = n
+            .child(K::UsingKey)
+            .and_then(|k| k.children().find(|c| is_pattern(c.kind())))
+        {
+            let mut p = pattern;
+            while p.kind() == K::ParenPat {
+                p = p.children().find(|c| is_pattern(c.kind())).unwrap_or(p);
+                if p.kind() != K::ParenPat {
+                    break;
+                }
+            }
+            let names: Vec<Node<'a>> = match p.kind() {
+                K::TuplePat if components.len() > 1 => {
+                    p.children().filter(|c| is_pattern(c.kind())).collect()
+                }
+                _ => vec![p],
+            };
+            if names.len() != ids.len() {
+                return unsupported(pattern, "a key pattern of another shape than the head");
+            }
+            for (name, &id) in names.iter().zip(&ids) {
+                match name.kind() {
+                    K::WildPat => {}
+                    K::IdentPat => {
+                        let Some(token) = name.child(K::Ident) else {
+                            return unsupported(*name, "a key binding with no name");
+                        };
+                        let item = match self.body.locals.get(&token.index()).map(|l| l.ty) {
+                            Some(ty) => match self.view.kind(ty) {
+                                Kind::ScopedIndex(_, item) => item,
+                                _ => {
+                                    return unsupported(*name, "a key of a type that is not opaque");
+                                }
+                            },
+                            None => return unsupported(*name, "a key this stage did not type"),
+                        };
+                        let ty = self.opaque_ty(*name, item)?;
+                        let local = self.declare(token, token.text(self.text), ty, false);
+                        self.scope_keys.insert(id, local);
+                    }
+                    _ => return unsupported(*name, "a key pattern other than names"),
+                }
+            }
+        }
+        let mut places = Vec::with_capacity(components.len());
+        for &c in &components {
+            // `&p` and `&mut p` enter the place `p` (`ops.using`)
+            let place = match c.kind() {
+                K::RefExpr => match c.children().find(|e| is_expr(e.kind())) {
+                    Some(p) => p,
+                    None => return unsupported(c, "a borrow of nothing"),
+                },
+                _ => c,
+            };
+            places.push(self.expr(place)?);
+        }
+        let pat = match n.children().find(|c| is_pattern(c.kind())) {
+            Some(p) => Some(self.pattern(p)?),
+            None => None,
+        };
+        let body = self.block(body)?;
+        let mut heads = Vec::with_capacity(places.len());
+        for ((place, id), c) in places.into_iter().zip(&ids).zip(&components) {
+            let Some(&(inside, deed)) = self.body.scopes.get(id) else {
+                return unsupported(*c, "a scope this stage did not type");
+            };
+            heads.push(t::UsingHead {
+                place,
+                inside: self.ty(*c, inside)?,
+                deed: self.ty(*c, deed)?,
+                key: self.scope_keys.get(id).copied(),
+            });
+        }
+        Ok(t::ExprKind::Using { heads, pat, body })
     }
 
     /// `for pat in head { .. }` (`ops.for.iter`, `ops.for.place`): the
