@@ -657,13 +657,12 @@ pub fn load(
             if options.chapter13
                 && let Some(prefix) = &prefix
             {
-                return proverb_types::check_cached_beside_prefix(
+                return proverb_types::check_for_export(
                     &prefix.types,
                     &resolved,
                     options.threads,
                     options.target,
-                    cache,
-                    options.verify_incremental,
+                    Some((cache, options.verify_incremental)),
                 );
             }
             proverb_types::check_with_cache(
@@ -714,13 +713,16 @@ pub fn load(
         timings.measure("typecheck", || match &prefix {
             // the library's bodies are checked too: the stages after this
             // lower some of them from source
-            Some(prefix) if options.chapter13 => proverb_types::check_beside_prefix(
-                &prefix.types,
-                &resolved,
-                options.threads,
-                true,
-                options.target,
-            ),
+            Some(prefix) if options.chapter13 => {
+                proverb_types::check_for_export(
+                    &prefix.types,
+                    &resolved,
+                    options.threads,
+                    options.target,
+                    None,
+                )
+                .0
+            }
             Some(prefix) => proverb_types::check_with_prefix(
                 &prefix.types,
                 &resolved,
@@ -733,6 +735,9 @@ pub fn load(
             }
         })
     };
+    if checked.exported_functions() != 0 {
+        timings.reuse("typed-export", 0, checked.exported_functions());
+    }
     if options.types {
         print!("{}", checked.dump(&resolved));
     }
@@ -816,7 +821,7 @@ pub fn load(
                 Some(library) => proverb_elab::from_source::chapter13_program_parallel(
                     &mut st,
                     &resolved,
-                    &checked,
+                    checked,
                     &library.env,
                     &library.program,
                     options.threads,

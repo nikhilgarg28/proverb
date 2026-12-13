@@ -58,6 +58,10 @@ pub struct Checked {
     /// one per function of `sigs`: the types found in its body, if they
     /// were kept and it has a body that was checked
     pub bodies: Vec<Option<Body>>,
+    /// Client function trees already exported by the body workers. Retain
+    /// their order and defer reporting any export failure until after all
+    /// type and declaration diagnostics.
+    exported: Option<Vec<typed_out::Export>>,
     /// one per function of `sigs`: for a function whose body is not checked
     /// as runtime code, the types found in its signature's logical code,
     /// if they were kept and it has any
@@ -91,6 +95,11 @@ pub struct Incremental {
 }
 
 impl Checked {
+    /// Function trees handed off by the checking workers for this revision.
+    pub fn exported_functions(&self) -> usize {
+        self.exported.as_ref().map_or(0, Vec::len)
+    }
+
     /// The current revisions of recorded dependencies, for a later stage
     /// (RFC 0056); none without source artifact reuse.
     pub fn current<'a>(&'a self, resolved: &'a Resolved) -> Option<keys::Current<'a>> {
@@ -129,7 +138,7 @@ pub fn check(resolved: &Resolved, threads: usize) -> Checked {
         false,
         proverb_target::Target::host(),
         None,
-        true,
+        Bodies::All,
         None,
     )
     .0
@@ -144,7 +153,7 @@ pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
         true,
         proverb_target::Target::host(),
         None,
-        true,
+        Bodies::All,
         None,
     )
     .0
@@ -157,7 +166,7 @@ pub fn check_for_target(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, true, None).0
+    run(resolved, threads, locals, target, None, Bodies::All, None).0
 }
 
 /// `check_for_target`, leaving the bodies of the standard library's
@@ -171,7 +180,16 @@ pub fn check_beside_checked_std(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, false, None).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        Bodies::Client,
+        None,
+    )
+    .0
 }
 
 /// What type checking finds of the standard library alone, to start each
@@ -214,7 +232,16 @@ pub fn check_beside_prefix(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, false, Some(prefix)).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        Bodies::Client,
+        Some(prefix),
+    )
+    .0
 }
 
 /// `check_for_target` for a program resolved after `std`'s prefix: the
@@ -227,26 +254,35 @@ pub fn check_with_prefix(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, true, Some(prefix)).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        Bodies::All,
+        Some(prefix),
+    )
+    .0
 }
 
-/// As in check_beside_prefix, the checked library supplies its own bodies.
-/// Retain and validate incremental inputs only for the consuming package.
-pub fn check_cached_beside_prefix(
+/// Finish each client function's typed tree on the same worker that
+/// checked or replayed the body. The library supplies its own bodies.
+/// Consume this result with [`typed_out::into_trees`].
+pub fn check_for_export(
     prefix: &TypesPrefix,
     resolved: &Resolved,
     threads: usize,
     target: proverb_target::Target,
-    cache: &dyn replay::SourceCache,
-    verify: bool,
+    cache: Option<(&dyn replay::SourceCache, bool)>,
 ) -> (Checked, SourceReuse) {
     run(
         resolved,
         threads,
         true,
         target,
-        Some((cache, verify)),
-        false,
+        cache,
+        Bodies::Export,
         Some(prefix),
     )
 }
@@ -269,7 +305,7 @@ pub fn check_with_cache(
         true,
         target,
         Some((cache, verify)),
-        true,
+        Bodies::All,
         prefix,
     )
 }
@@ -317,18 +353,25 @@ fn body_context<'r>(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bodies {
+    All,
+    Client,
+    Export,
+}
+
 fn run(
     resolved: &Resolved,
     threads: usize,
     locals: bool,
     target: proverb_target::Target,
     cache: Option<(&dyn replay::SourceCache, bool)>,
-    std_bodies: bool,
+    plan: Bodies,
     prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
     // whether a body is left unchecked: one of the standard library's,
     // when the caller reads none of them
-    let skipped = |file: FileId| !std_bodies && resolved.world.beside_std(file);
+    let skipped = |file: FileId| plan != Bodies::All && resolved.world.beside_std(file);
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
     // every declaration's identity: what stored results are filed under
@@ -412,9 +455,10 @@ fn run(
                     None,
                     None,
                     None,
+                    None,
                 );
             }
-            Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None),
+            Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None, None),
         };
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
@@ -545,7 +589,20 @@ fn run(
             (body, counted.then_some((key, Outcome::Computed)))
         };
         let (result, status) = body();
-        (result, status, used, text)
+        // Keep export outside the recorded read set of type checking.
+        // A typed result can be reused across a change to its consumer.
+        let tree = (plan == Bodies::Export
+            && sigs.fns[i].restated_by.is_none()
+            && result.diags.iter().all(|(_, d)| d.is_warning()))
+        .then(|| {
+            typed_out::function(
+                resolved,
+                &sigs,
+                FnId(i as u32),
+                result.body.as_ref().or(result.logical.as_ref()),
+            )
+        });
+        (result, status, used, text, tree)
     };
     let mut files: Vec<FileTypes> = resolved
         .world
@@ -583,12 +640,13 @@ fn run(
         .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
         .collect();
     let mut structs = FastMap::default();
+    let mut exported = (plan == Bodies::Export).then(Vec::new);
     proverb_work::ordered(
         jobs.len(),
         threads,
         route,
         work,
-        |index, (r, status, used, text)| {
+        |index, (r, status, used, text, tree)| {
             for (file, d) in r.diags {
                 files[file.0 as usize].diags.push(d);
             }
@@ -600,6 +658,16 @@ fn run(
                     }
                 }
                 Job::Function(i) => {
+                    if let Some(trees) = &mut exported
+                        && sigs.fns[i].restated_by.is_none()
+                    {
+                        if let Some(tree) = tree {
+                            trees.push((sigs.fns[i].file.0, tree));
+                        } else {
+                            // No partial export may escape a typing error.
+                            exported = None;
+                        }
+                    }
                     body_keys[i] = used;
                     contents[i] = text;
                     match status {
@@ -642,6 +710,7 @@ fn run(
             files,
             sigs,
             bodies,
+            exported,
             logical,
             associated,
             structs,

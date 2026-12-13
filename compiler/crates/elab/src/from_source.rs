@@ -92,8 +92,12 @@ fn own_trees(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
 ) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
-    let mut own = vec![];
-    for (_, tree) in typed_out::emit_all(resolved, checked) {
+    collect_trees(typed_out::emit_all(resolved, checked))
+}
+
+fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
+    let mut own = Vec::with_capacity(trees.len());
+    for (_, tree) in trees {
         own.push(tree.map_err(|why| Stop {
             stage: "typed trees",
             why: why.what,
@@ -181,29 +185,40 @@ pub fn chapter13_program_after(
     std_env: &Env,
     library: &c::Program,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    chapter13_program_parallel(st, resolved, checked, std_env, library, 1)
+    elaborate_client(
+        st,
+        own_trees(resolved, checked)?,
+        checked.identities.as_deref(),
+        std_env,
+        library,
+        1,
+    )
 }
 
 /// Elaborate independent declarations against the same immutable environment.
 pub fn chapter13_program_parallel(
     st: &mut Store,
     resolved: &Resolved,
-    checked: &proverb_types::Checked,
+    checked: proverb_types::Checked,
     std_env: &Env,
     library: &c::Program,
     threads: usize,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let own = own_trees(resolved, checked)?;
+    let identities = checked.identities.clone();
+    let own = collect_trees(typed_out::into_trees(resolved, checked))?;
+    elaborate_client(st, own, identities.as_deref(), std_env, library, threads)
+}
+
+fn elaborate_client(
+    st: &mut Store,
+    own: Vec<proverb_typed::TypedDecl>,
+    identities: Option<&proverb_types::identity::Identities>,
+    std_env: &Env,
+    library: &c::Program,
+    threads: usize,
+) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let env = std_env.clone().source(&own).with(st, &own);
-    after_with_workers(
-        st,
-        &env,
-        &own,
-        library,
-        threads,
-        checked.identities.as_deref(),
-    )
-    .map_err(elaboration_stop)
+    after_with_workers(st, &env, &own, library, threads, identities).map_err(elaboration_stop)
 }
 
 /// Each declaration of the standard library by its kind and canonical

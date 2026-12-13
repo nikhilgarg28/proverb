@@ -4773,6 +4773,24 @@ fn implements_drop(sigs: &Sigs, item: ItemId) -> bool {
         .any(|i| matches!(&sigs.impls[i.0 as usize].interface, Some((_, n)) if n == "Drop"))
 }
 
+pub type Export = (u32, Result<t::TypedDecl, Unsupported>);
+
+/// Take the trees from this revision and release its per-expression
+/// typing state before elaboration. Non-functions still read the whole
+/// header environment. Both paths publish the same declaration order.
+pub fn into_trees(resolved: &Resolved, mut checked: crate::Checked) -> Vec<Export> {
+    let Some(functions) = checked.exported.take() else {
+        return emit_all(resolved, &checked);
+    };
+    let mut trees: Vec<_> =
+        non_functions(resolved, &checked, |file| !resolved.world.beside_std(file))
+            .into_iter()
+            .map(|(file, _, tree)| (file, tree))
+            .collect();
+    trees.extend(functions);
+    trees
+}
+
 /// The typed trees of every declaration of the packages that are not the
 /// standard library: structs and enums, then traits, by item; then `impl`
 /// blocks, then functions, in the order of the signatures. Each is a tree
@@ -4805,7 +4823,7 @@ pub fn emit_std_named(
     emit_where(resolved, checked, |file| resolved.world.beside_std(file))
 }
 
-fn emit_where(
+fn non_functions(
     resolved: &Resolved,
     checked: &crate::Checked,
     wanted: impl Fn(FileId) -> bool,
@@ -4877,38 +4895,57 @@ fn emit_where(
             emit_perm(resolved, sigs, id),
         ));
     }
-    let empty = Body::default();
+    out
+}
+
+pub(super) fn function(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    id: FnId,
+    body: Option<&Body>,
+) -> R<t::TypedDecl> {
+    if let Some(body) = body {
+        return emit_fn(resolved, sigs, body, id);
+    }
+    let f = &sigs.fns[id.0 as usize];
+    let has_body = resolved
+        .world
+        .file(f.file)
+        .parsed
+        .tree
+        .node(f.node)
+        .child(K::Block)
+        .is_some_and(|b| !crate::check::elided(b));
+    if has_body {
+        return Err(Unsupported {
+            node: f.node,
+            what: "a function whose body was not checked".into(),
+        });
+    }
+    emit_fn(resolved, sigs, &Body::default(), id)
+}
+
+fn emit_where(
+    resolved: &Resolved,
+    checked: &crate::Checked,
+    wanted: impl Fn(FileId) -> bool,
+) -> Vec<(u32, String, R<t::TypedDecl>)> {
+    let sigs = &checked.sigs;
+    let mut out = non_functions(resolved, checked, &wanted);
     for (i, f) in sigs.fns.iter().enumerate() {
         if f.restated_by.is_some() || !wanted(f.file) {
             continue;
         }
         let id = FnId(i as u32);
-        // `..` as a body is a body to come (std only): the declaration
-        // stands without one, as a primitive
-        let has_body = world
-            .file(f.file)
-            .parsed
-            .tree
-            .node(f.node)
-            .child(K::Block)
-            .is_some_and(|b| !crate::check::elided(b));
-        let checked_body = checked
+        let body = checked
             .bodies
             .get(i)
-            .and_then(|b| b.as_ref())
-            .or_else(|| checked.logical.get(i).and_then(|b| b.as_ref()));
-        let tree = match checked_body {
-            Some(body) => emit_fn(resolved, sigs, body, id),
-            None if !has_body => emit_fn(resolved, sigs, &empty, id),
-            None => Err(Unsupported {
-                node: f.node,
-                what: "a function whose body was not checked".into(),
-            }),
-        };
+            .and_then(Option::as_ref)
+            .or_else(|| checked.logical.get(i).and_then(Option::as_ref));
         out.push((
             f.file.0,
             format!("fn {}", fn_path(resolved, sigs, id)),
-            tree,
+            function(resolved, sigs, id, body),
         ));
     }
     out
