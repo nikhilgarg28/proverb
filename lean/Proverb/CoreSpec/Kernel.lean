@@ -266,34 +266,33 @@ def Fields.loose (d : Nat) : Fields → Bool
 end
 
 mutual
-/-- The term with every bound variable that points outside it, from `c`
-binders in, moved `k` binders further out: the same term read under `k`
-more binders. -/
-def KTm.lift (k c : Nat) : KTm → KTm
-  | .bound i => .bound (if i ≥ c then i + k else i)
-  | .app f a => .app (f.lift k c) (a.lift k c)
-  | .lam A b => .lam (A.lift k c) (b.lift k (c + 1))
-  | .pi A b => .pi (A.lift k c) (b.lift k (c + 1))
-  | .letE A v b => .letE (A.lift k c) (v.lift k c) (b.lift k (c + 1))
-  | .field t f => .field (t.lift k c) f
-  | .setField t f v => .setField (t.lift k c) f (v.lift k c)
-  | .record s vs => .record (s.lift k c) (vs.lift k c)
-  | .variant s v vs => .variant (s.lift k c) v (vs.lift k c)
-  | .isBool t b => .isBool (t.lift k c) b
-  | .shapeTy s => .shapeTy (s.lift k c)
-  | .cases s t R arms => .cases (s.lift k c) (t.lift k c) (R.lift k c) (arms.lift k c)
-  | .model t R => .model (t.lift k c) (R.lift k c)
+/-- The term moved under `n` more binders: each bound variable that points
+outside it, from `d` binders in, `n` further out. -/
+def KTm.lift (n d : Nat) : KTm → KTm
+  | .bound i => if i ≥ d then .bound (i + n) else .bound i
+  | .app f a => .app (f.lift n d) (a.lift n d)
+  | .lam A b => .lam (A.lift n d) (b.lift n (d + 1))
+  | .pi A b => .pi (A.lift n d) (b.lift n (d + 1))
+  | .letE A v b => .letE (A.lift n d) (v.lift n d) (b.lift n (d + 1))
+  | .field t f => .field (t.lift n d) f
+  | .isBool t b => .isBool (t.lift n d) b
+  | .setField t f v => .setField (t.lift n d) f (v.lift n d)
+  | .record s vs => .record (s.lift n d) (vs.lift n d)
+  | .variant s v vs => .variant (s.lift n d) v (vs.lift n d)
+  | .shapeTy s => .shapeTy (s.lift n d)
+  | .cases s t R arms => .cases (s.lift n d) (t.lift n d) (R.lift n d) (arms.lift n d)
+  | .model t R => .model (t.lift n d) (R.lift n d)
   | t => t
-def KTms.lift (k c : Nat) : KTms → KTms
+def KTms.lift (n d : Nat) : KTms → KTms
   | .nil => .nil
-  | .cons t rest => .cons (t.lift k c) (rest.lift k c)
-def Shape.lift (k c : Nat) : Shape → Shape
-  | .scalar A => .scalar (A.lift k c)
-  | .record n fs => .record n (fs.lift k c)
-  | .enum n vs => .enum n (vs.lift k c)
-def Fields.lift (k c : Nat) : Fields → Fields
+  | .cons t rest => .cons (t.lift n d) (rest.lift n d)
+def Shape.lift (n d : Nat) : Shape → Shape
+  | .scalar A => .scalar (A.lift n d)
+  | .record m fs => .record m (fs.lift n d)
+  | .enum m fs => .enum m (fs.lift n d)
+def Fields.lift (n d : Nat) : Fields → Fields
   | .nil => .nil
-  | .cons f s rest => .cons f (s.lift k c) (rest.lift k c)
+  | .cons f s rest => .cons f (s.lift n d) (rest.lift n d)
 end
 
 mutual
@@ -1840,6 +1839,8 @@ context, or for a variable the term binds, from the binder's domain
 (`bound`, innermost last). A binder's domain was written under the binders
 outside it, so its shape is read under the `i + 1` binders since. -/
 partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := []) : KTm → Except String Shape
+  -- the binder's shape, which may name binders outside it, moved to
+  -- where the variable stands
   | .bound i =>
     match bound.reverse[i]? with
     | some (some s) => pure (s.lift (i + 1) 0)
