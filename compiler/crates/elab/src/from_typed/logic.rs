@@ -2433,6 +2433,8 @@ impl Types<'_> {
                 Ok(t_::int_ty(width, signed))
             }
             t::Ty::Bool => Ok(t_::bool_ty()),
+            // a `char`'s is its scalar value (`core.syntax.types`)
+            t::Ty::Char => Ok(t_::c("Nat", &[])),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
             // RFC 0031: the list of the elements' snapshots, with the proof
@@ -2637,7 +2639,9 @@ impl Types<'_> {
                 let (width, signed) = self.int(*i);
                 t_::int_model_of(width, signed, at)
             }
-            t::Ty::Bool => at,
+            // a `char` is seen as its snapshot, its scalar value
+            // (`types.logical.model.structural`)
+            t::Ty::Bool | t::Ty::Char => at,
             // a logic fn's own type parameter is a logical type, its own
             // model; a run-time one's model is its model function at the
             // snapshot, which instantiating `a` at `u32` makes the
@@ -4539,6 +4543,7 @@ impl Types<'_> {
         match self.d.ty(ty) {
             t::Ty::Int(i) => Ok(t_::c(if self.int(*i).1 { "Int" } else { "Nat" }, &[])),
             t::Ty::Bool => Ok(t_::c("Bool", &[])),
+            t::Ty::Char => Ok(t_::c("Nat", &[])),
             // as Core models it (`Kernel::model_of_ty`)
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             // the list of the elements' models (`Kernel::model_of_ty`)
