@@ -832,10 +832,59 @@ pub(super) fn solve_by_cases(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
+    // a goal that a fact matching on a known value states at its arm
+    // (a part of the arm): read so first, before a search that would fail
+    // without it. Only such a goal: the facts read in place of the
+    // matches (equations, say) would widen every other search.
+    if let Some((inner, read)) = read_known_matches(k, st, l)
+        && let Some(p) = fact(k, st, &inner, a)
+    {
+        return read.into_iter().rev().try_fold(p, |p, (y, f, g)| {
+            Some(c::tree::app(
+                c::TmTree::Lam {
+                    domain: Box::new(f),
+                    body: Box::new(abstract_var(&p, &y, 0)?),
+                },
+                g,
+            ))
+        });
+    }
     solve(k, st, l, a).or_else(|| {
         let goal = prop_of(st, a)?;
         value_cases(k, st, l, &goal)
     })
+}
+
+/// The scope with each fact that matches on a value an equation in scope
+/// fixes read at that value ([`read_match`]), in place of the fact, under
+/// the name `{h}$read`; and each read fact's name, proposition and proof
+/// in the scope as it was. `None` if no fact reads so.
+#[allow(clippy::type_complexity)]
+fn read_known_matches(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+) -> Option<(
+    Vec<(String, c::LogicalTy)>,
+    Vec<(String, c::TmTree, c::TmTree)>,
+)> {
+    let known = facts(st, l);
+    let mut inner = Vec::with_capacity(l.len());
+    let mut read = vec![];
+    for (h, b) in l {
+        let fact = matches!(b, c::LogicalTy::Ty { .. })
+            .then(|| prop_of(st, b))
+            .flatten();
+        match fact.and_then(|f| read_match(k, st, l, &known, h, &f)) {
+            Some((g, f)) => {
+                let y = format!("{h}$read");
+                inner.push((y.clone(), prop(st, &f)));
+                read.push((y, f, g));
+            }
+            None => inner.push((h.clone(), b.clone())),
+        }
+    }
+    (!read.is_empty()).then_some((inner, read))
 }
 
 pub(super) fn solve(
@@ -3127,30 +3176,9 @@ fn known_matches(
 ) -> Option<c::TmTree> {
     let known = facts(st, l);
     for (h, fact) in props.iter().rev() {
-        if !spine(fact).is_some_and(|(r, lv, _)| r.ends_with(".rec") && lv == [1]) {
+        let Some((g, f)) = read_match(k, st, l, &known, h, fact) else {
             continue;
-        }
-        let (mut g, mut f) = (c::TmTree::Var { x: h.clone() }, fact.clone());
-        let mut moved = false;
-        // each round reads one more known value, then computes
-        for _ in 0..MATCH_ROUNDS {
-            let read = known_values(&known, &g, &f);
-            let read_any = read.is_some();
-            if let Some((g2, f2)) = read {
-                (g, f) = (g2, f2);
-            }
-            match reduce_head(k, st, l, &f) {
-                Some(r) if r != f => {
-                    f = r;
-                    moved = true;
-                }
-                _ if read_any => {}
-                _ => break,
-            }
-        }
-        if !moved {
-            continue;
-        }
+        };
         let n = fresh(l, &["$known"]);
         let y = format!("$known{n}");
         let mut inner: Vec<_> = l.iter().filter(|(x, _)| x != h).cloned().collect();
@@ -3166,6 +3194,41 @@ fn known_matches(
         ));
     }
     None
+}
+
+/// The fact `h : fact`, a match on a value that equations of `known` fix,
+/// at that value and computed to its arm: its proof and proposition.
+/// `None` if `fact` is no match or does not compute.
+fn read_match(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    known: &[(c::TmTree, c::TmTree)],
+    h: &str,
+    fact: &c::TmTree,
+) -> Option<(c::TmTree, c::TmTree)> {
+    if !spine(fact).is_some_and(|(r, lv, _)| r.ends_with(".rec") && lv == [1]) {
+        return None;
+    }
+    let (mut g, mut f) = (c::TmTree::Var { x: h.to_owned() }, fact.clone());
+    let mut moved = false;
+    // each round reads one more known value, then computes
+    for _ in 0..MATCH_ROUNDS {
+        let read = known_values(known, &g, &f);
+        let read_any = read.is_some();
+        if let Some((g2, f2)) = read {
+            (g, f) = (g2, f2);
+        }
+        match reduce_head(k, st, l, &f) {
+            Some(r) if r != f => {
+                f = r;
+                moved = true;
+            }
+            _ if read_any => {}
+            _ => break,
+        }
+    }
+    moved.then_some((g, f))
 }
 
 /// The fact `f`, proved by `g`, at the constructor's value `v` of each
