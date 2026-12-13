@@ -2751,11 +2751,15 @@ fn or_cases(
     None
 }
 
-/// A goal `X = v` on `Bool` by cases on a `Bool` atom `b` of `X` that a
-/// fact in scope states something of (`b = true` in it) and that no fact
-/// decides yet: the goal from `b = false`, and from `b = true`, joined by
-/// `Bool.rec` at `fun x => b = x -> goal` and `Eq.refl b`. A connective's
-/// value under one of its operands' cases (`!r` from what `r` means).
+/// A goal `X = Y` on `Bool` by cases on a `Bool` atom `b` of `X` or `Y`
+/// that a fact in scope states something of (`b = true` in it, or `b`
+/// under the connectives of a fact `Z = true`) and that no fact decides
+/// yet: the goal at `false` from `b = false`, and at `true` from
+/// `b = true`, joined by `Bool.rec` at `fun x => b = x -> F[x] -> goal[x]`
+/// and `Eq.refl b`, the connective facts `F` over `b` carried at its
+/// value, where they compute. A connective's value under one of its
+/// operands' cases (`!r` from what `r` means); `a == b` on `bool` from
+/// its decider `!(a ^ b)` (`core.check.prim`).
 /// A disjunction `P || Q` by cases on a `Bool` atom of a `bool` fact in
 /// scope, the facts that mention it carried into each case at its value
 /// (`Bool.rec` at `fun x => b = x -> F[x] -> goal`).
@@ -2767,14 +2771,29 @@ fn bool_split(
 ) -> Option<c::TmTree> {
     fn atoms<'t>(t: &'t c::TmTree, out: &mut Vec<&'t c::TmTree>) {
         match spine(t) {
-            Some(("Bool.not" | "Bool.and" | "Bool.or", _, args)) => {
+            Some(("Bool.not" | "Bool.and" | "Bool.or" | "Bool.xor", _, args)) => {
                 for a in args {
                     atoms(a, out);
                 }
             }
             Some(("Bool.true" | "Bool.false", _, _)) => {}
-            _ => out.push(t),
+            _ => {
+                if !out.contains(&t) {
+                    out.push(t)
+                }
+            }
         }
+    }
+    // `X = Y` on `Bool`: a fact of the connectives over atoms, which each
+    // case of an atom carries at its value
+    fn connective_fact(u: &c::TmTree) -> Option<(&c::TmTree, &c::TmTree)> {
+        let Some(("Eq", [1], args)) = spine(u) else {
+            return None;
+        };
+        let [ty, x, y] = args.as_slice() else {
+            return None;
+        };
+        (**ty == c::tree::bool_ty()).then_some((*x, *y))
     }
     let facts = facts(st, l);
     // A `bool` equation splits on its own atoms; a disjunction on the
@@ -2784,6 +2803,7 @@ fn bool_split(
     match spine(goal) {
         Some(("Eq", [1], args)) if args.len() == 3 && *args[0] == c::tree::bool_ty() => {
             atoms(args[1], &mut found);
+            atoms(args[2], &mut found);
         }
         Some(("Or", _, args)) if args.len() == 2 => {
             for (_, u) in &facts {
@@ -2799,24 +2819,51 @@ fn bool_split(
         _ => return None,
     }
     let is = |b: &c::TmTree, v: bool| c::tree::eq(c::tree::bool_ty(), b.clone(), bool_const(v));
+    // an atom among a connective fact's atoms
+    let in_connective = |b: &c::TmTree, u: &c::TmTree| {
+        connective_fact(u).is_some_and(|(x, y)| {
+            let mut xs = vec![];
+            atoms(x, &mut xs);
+            atoms(y, &mut xs);
+            xs.contains(&b)
+        })
+    };
     let b = found.into_iter().find(|b| {
         let (yes, no) = (is(b, true), is(b, false));
-        !facts.iter().any(|(_, u)| *u == yes || *u == no)
-            && (disjunction || facts.iter().any(|(_, u)| occurs(&yes, u)))
+        let constant = |t: &c::TmTree| matches!(spine(t), Some(("Bool.true" | "Bool.false", _, _)));
+        let decides = |u: &c::TmTree| {
+            *u == yes
+                || *u == no
+                || connective_fact(u)
+                    .is_some_and(|(x, y)| x == *b && constant(y) || y == *b && constant(x))
+        };
+        !facts.iter().any(|(_, u)| decides(u))
+            && (disjunction
+                || facts
+                    .iter()
+                    .any(|(_, u)| occurs(&yes, u) || in_connective(b, u)))
     })?;
     // For a disjunction, the facts that mention `b` are taken into the
-    // cases at its value, so a case of `a || c` reads `c` alone.
-    let carried: Vec<(c::TmTree, c::TmTree)> = if disjunction {
-        facts
-            .iter()
-            .filter(|(_, u)| occurs(b, u))
-            .map(|(h, u)| (h.clone(), u.clone()))
-            .collect()
-    } else {
-        vec![]
-    };
+    // cases at its value, so a case of `a || c` reads `c` alone; for an
+    // equation, the connective facts over it, which then compute.
+    let carried: Vec<(c::TmTree, c::TmTree)> = facts
+        .iter()
+        .filter(|(_, u)| {
+            if disjunction {
+                occurs(b, u)
+            } else {
+                in_connective(b, u)
+            }
+        })
+        .map(|(h, u)| (h.clone(), u.clone()))
+        .collect();
+    // at `b`'s value, with the connectives whose operands are then all
+    // constants computed (the kernel's conversion unfolds them)
     let at = |u: &c::TmTree, v: &c::TmTree| -> Option<c::TmTree> {
-        Some(super::holes::instantiate(&abstract_term(u, b, 0)?, v))
+        Some(fold_bool(&super::holes::instantiate(
+            &abstract_term(u, b, 0)?,
+            v,
+        )))
     };
     // `b = v -> F1[v] -> .. -> goal`, its hypotheses named `names`.
     let premises = |v: &c::TmTree| -> Option<Vec<c::TmTree>> {
@@ -2858,7 +2905,7 @@ fn bool_split(
             inner.push((x.clone(), prop(st, p)));
         }
         // a case adds a fact, so the forward step is taken again
-        let p = solve_t(k, st, &inner, goal)?;
+        let p = solve_t(k, st, &inner, &at(goal, &bool_const(v))?)?;
         close(&ps, &names, p, true)
     };
     let (no, yes) = (branch(st, false)?, branch(st, true)?);
@@ -2867,7 +2914,7 @@ fn bool_split(
     let motive_body = close(
         &premises(&c::TmTree::Var { x: x.clone() })?,
         &names,
-        goal.clone(),
+        at(goal, &c::TmTree::Var { x: x.clone() })?,
         false,
     )?;
     let motive = c::TmTree::Lam {
@@ -2881,6 +2928,35 @@ fn bool_split(
             .into_iter()
             .chain(carried.iter().map(|(h, _)| h.clone())),
     ))
+}
+
+/// `t` with each `Bool.not`, `Bool.and`, `Bool.or` and `Bool.xor` whose
+/// operands are constants replaced by its value, innermost first.
+fn fold_bool(t: &c::TmTree) -> c::TmTree {
+    let c::TmTree::App { f, a } = t else {
+        return t.clone();
+    };
+    let t = c::tree::app(fold_bool(f), fold_bool(a));
+    let constant = |x: &c::TmTree| match spine(x) {
+        Some(("Bool.true", _, a)) if a.is_empty() => Some(true),
+        Some(("Bool.false", _, a)) if a.is_empty() => Some(false),
+        _ => None,
+    };
+    let value = match spine(&t) {
+        Some(("Bool.not", _, args)) if args.len() == 1 => constant(args[0]).map(|x| !x),
+        Some((op @ ("Bool.and" | "Bool.or" | "Bool.xor"), _, args)) if args.len() == 2 => {
+            match (constant(args[0]), constant(args[1])) {
+                (Some(x), Some(y)) => Some(match op {
+                    "Bool.and" => x && y,
+                    "Bool.or" => x || y,
+                    _ => x != y,
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    value.map_or(t, bool_const)
 }
 
 /// Any goal from facts `n : P -> False` and `p : P` both in scope (the
