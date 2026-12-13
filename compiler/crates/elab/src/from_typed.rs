@@ -5898,7 +5898,7 @@ impl<'a> Body<'a> {
                         els: els.as_ref(),
                         else_entries,
                     };
-                    fx.chain(links, &ce, &mut vec![])
+                    fx.condition_chain(links, &ce, &mut vec![])
                 })?;
                 if els.is_none() {
                     self.unit_into(dest);
@@ -6522,7 +6522,7 @@ impl<'a> Body<'a> {
             els: f.els,
             else_entries: f.else_entries,
         };
-        self.chain(std::slice::from_ref(f.step), &ce, &mut vec![])
+        self.condition_chain(std::slice::from_ref(f.step), &ce, &mut vec![])
     }
 
     /// A term for the value `x` holds here, which the checker reads.
@@ -8153,7 +8153,8 @@ impl<'a> Body<'a> {
             let ((chain, mut arrivals, mut written), entries) =
                 fx.with_drops(&je, &base.scope, |fx| {
                     let mut arrivals = vec![];
-                    let (chain, written) = fx.path_w(|fx| fx.chain(links, &ce, &mut arrivals))?;
+                    let (chain, written) =
+                        fx.path_w(|fx| fx.condition_chain(links, &ce, &mut arrivals))?;
                     let entries: Vec<Flow> = arrivals
                         .iter()
                         .filter(|(a, _)| *a == je)
@@ -8217,6 +8218,20 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// A borrowed link holds its place through the remaining tests
+    /// and the successful body. Earlier links end on any failed test.
+    fn condition_chain(
+        &mut self,
+        links: &[t::Link],
+        ce: &ChainEnd,
+        arrivals: &mut Vec<(String, Flow)>,
+    ) -> R<()> {
+        self.level += 1;
+        let result = self.chain(links, ce, arrivals);
+        self.level -= 1;
+        result
+    }
+
     /// The links of a condition from the first, then where it leads.
     fn chain(
         &mut self,
@@ -8241,6 +8256,7 @@ impl<'a> Body<'a> {
                         self.named_fact(*h, then.node, true)?;
                     }
                     self.block(then, dest.clone())?;
+                    self.release_aliases(self.level);
                     self.leave_to(*depth, *depth, end, arrivals)
                 }
                 ChainEnd::While { body, i, name, .. } => {
@@ -8329,7 +8345,7 @@ impl<'a> Body<'a> {
                 ];
                 let rows = self.normalize(rows)?;
                 let leaves = self.count_leaves(rows.clone(), &arms)?;
-                if leaves[0] <= 1 {
+                if leaves[0] <= 1 || binds_alias(pat) {
                     let depth = self.seg.flow.scope.len();
                     let exits = [ArmExit::Inline, ArmExit::Inline];
                     return self.tree(rows, &arms, &exits, "", depth, &Dest::Discard, arrivals);
@@ -8382,6 +8398,7 @@ impl<'a> Body<'a> {
         }
         match ce {
             ChainEnd::If { els, depth, .. } => {
+                self.release_aliases(self.level);
                 self.drop_doomed(els)?;
                 self.end_to(*depth)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
@@ -8400,16 +8417,25 @@ impl<'a> Body<'a> {
                 ..
             } => {
                 // the name of `while h: let ..` is the body's alone
-                self.false_exit(*i, None, *els, else_entries)?;
+                self.release_aliases(self.level);
+                let outer = self
+                    .alias_holds
+                    .partition_point(|(level, _)| *level < self.level);
+                let ended = self.alias_holds.split_off(outer);
+                let result = self.false_exit(*i, None, *els, else_entries);
+                self.alias_holds.extend(ended);
+                result?;
             }
         }
         Ok(())
     }
 
-    /// `let p = e`, or `let p = e else { b }`, with a pattern that is not
-    /// a name: its bindings are declared first, the tree on a path of its
-    /// own, and the code after the `let` a join point a match jumps to.
     fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
+        // Releasing an exclusive path writes its final snapshot back to
+        // the parent, even on a link that fails before the first write.
+        if exclusive && let Some(parent) = root(&place) {
+            self.seg.written.insert(parent.to_string());
+        }
         let x = self.fresh(&HELD[1..]);
         self.push(Frame::Hold {
             x: x.clone(),
@@ -8420,6 +8446,9 @@ impl<'a> Body<'a> {
         x
     }
 
+    /// `let p = e`, or `let p = e else { b }`, with a pattern that is not
+    /// a name: its bindings are declared first, the tree on a path of its
+    /// own, and the code after the `let` a join point a match jumps to.
     fn let_pattern(
         &mut self,
         pat: &t::Pat,
@@ -8530,6 +8559,18 @@ impl<'a> Body<'a> {
             rest: tree,
         });
         self.seg.flow = flow;
+        // Every successful path agrees on a place for each alias. Begin
+        // the holds at the common continuation, after the decision tree
+        // has finished reading the scrutinee and before any use.
+        for (x, mode) in pat_bindings(pat) {
+            if mode != t::BindMode::ByValue {
+                let Some(place) = self.aliases.get(&x).cloned() else {
+                    return unsupported(pat.node, "a reference pattern without a matched place");
+                };
+                let h = self.hold_path(x, place, mode == t::BindMode::ByRefMut);
+                self.holds.push(h);
+            }
+        }
         Ok(())
     }
 
@@ -9020,6 +9061,7 @@ impl<'a> Body<'a> {
         let at = mem::replace(&mut self.at, arm.node);
         let bound_from = self.seg.flow.scope.len();
         let outer_holds = self.alias_holds.len();
+        let chain_scope = matches!(arm.code, ArmCode::Chain(..));
         let arm_scope = matches!(arm.code, ArmCode::Expr(_))
             && row
                 .binds
@@ -9030,7 +9072,7 @@ impl<'a> Body<'a> {
         }
         for (x, place, how) in &row.binds {
             if let Binding::Alias(exclusive) = how {
-                if arm_scope {
+                if arm_scope || chain_scope {
                     let h = self.hold_path(*x, place.clone(), *exclusive);
                     self.seg.flow.whole.insert(h.clone());
                     self.alias_holds.push((self.level, h));
@@ -9111,8 +9153,10 @@ impl<'a> Body<'a> {
             Ok(())
         };
         let leave_arm = |fx: &mut Self| {
-            if arm_scope {
+            if arm_scope || chain_scope {
                 fx.alias_holds.truncate(outer_holds);
+            }
+            if arm_scope {
                 fx.level -= 1;
             }
         };
@@ -9702,39 +9746,15 @@ fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {
     }
 }
 
-/// Whether a pattern binds an alias: a name bound by `&` or `&mut`.
-fn binds_alias(p: &t::Pat) -> bool {
-    match &p.kind {
-        t::PatKind::Bind { mode, sub, .. } => {
-            *mode != t::BindMode::ByValue || sub.as_deref().is_some_and(binds_alias)
-        }
-        t::PatKind::Tuple(ps) | t::PatKind::Variant { fields: ps, .. } | t::PatKind::Or(ps) => {
-            ps.iter().any(binds_alias)
-        }
-        t::PatKind::Struct { fields, .. } => fields.iter().any(|(_, p)| binds_alias(p)),
-        t::PatKind::Slice {
-            prefix,
-            rest,
-            suffix,
-        } => prefix
-            .iter()
-            .chain(suffix)
-            .chain(rest.as_deref())
-            .any(binds_alias),
-        t::PatKind::Deref(p) => binds_alias(p),
-        t::PatKind::Wild | t::PatKind::Lit(_) | t::PatKind::Range { .. } => false,
-    }
-}
-
-/// The locals a pattern binds by value, in order: one bound by `&` or
-/// `&mut` is an alias of a place, not a local of its own.
-fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
+/// All the bindings, including those inside another binding. Alternatives
+/// name the same locals, so each appears just once.
+fn pat_bindings(p: &t::Pat) -> Vec<(t::LocalId, t::BindMode)> {
     let mut out = vec![];
-    fn go(p: &t::Pat, out: &mut Vec<t::LocalId>) {
+    fn go(p: &t::Pat, out: &mut Vec<(t::LocalId, t::BindMode)>) {
         match &p.kind {
             t::PatKind::Bind { local, sub, mode } => {
-                if *mode == t::BindMode::ByValue && !out.contains(local) {
-                    out.push(*local);
+                if !out.iter().any(|(x, _)| x == local) {
+                    out.push((*local, *mode));
                 }
                 if let Some(s) = sub {
                     go(s, out);
@@ -9760,6 +9780,19 @@ fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
     }
     go(p, &mut out);
     out
+}
+
+fn binds_alias(p: &t::Pat) -> bool {
+    pat_bindings(p)
+        .iter()
+        .any(|(_, mode)| *mode != t::BindMode::ByValue)
+}
+
+fn pat_locals(p: &t::Pat) -> Vec<t::LocalId> {
+    pat_bindings(p)
+        .into_iter()
+        .filter_map(|(x, mode)| (mode == t::BindMode::ByValue).then_some(x))
+        .collect()
 }
 
 /// `if a && b {T} else {E}` as `if a { if b {T} else {E} } else {E}`, and
