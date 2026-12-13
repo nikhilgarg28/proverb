@@ -719,6 +719,21 @@ def pickOwn (w : KTm) (expect : String) (name : String) (decl : StructDecl := ow
     impls := [flagImpl, { pickImpl arg with witness := w }],
     structs := [decl], definitions := [wrapModelDef] }
 
+/-- `struct Cap<T> { captured: ModelOf<T> }`: a logical field of its type
+parameter's model type (`types.logical.model`). -/
+def capDecl : StructDecl :=
+  { name := "Cap", typeParams := [{ name := "T" }],
+    fields := [("captured", .logical (.ty (.var (modelName "T"))))], plain := true }
+
+/-- `fn main(c: Cap<u8>) -> (bool; pf: @(c.captured === c.captured : A))`
+proved by reflexivity at `A`: the field is the model of `u8`, a `Nat`,
+not its snapshot type. -/
+def capCase (A : KTm) (expect : String) (name : String) : TraitCase :=
+  let cap := KTm.field (v "c") "captured"
+  { name, structs := [capDecl], expect, body := .ret (.const (.bool true)) [.term (refl A cap)],
+    sig := { params := [("c", .val, .named "Cap" [u8] [])], ret := .owned .bool
+             gives := [("pf", .ty (eq A cap cap))] } }
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
@@ -726,6 +741,9 @@ def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
 def traitCases : List TraitCase := [
+  capCase (c "Nat") "ok" "a field of a type parameter's model type is the type argument's model",
+  capCase (intTy 8 false) "core.check.join"
+    "a field of a type parameter's model type is not the type argument's snapshot",
   pickOwn (.nat 0) "ok"
     "an implementation's witness at a struct with its own model is a value of that model",
   pickOwn (.nat 0) "core.check.trait" (decl := wrapDecl)

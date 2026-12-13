@@ -1244,13 +1244,16 @@ def Shape.asType : Option Shape → KTm
 
 /-- The fields of a struct at type arguments and indices; none where the
 number of type arguments differs or one does not meet its bounds. -/
-def StructDecl.fieldsAt (P : Program) (image : Ty → KTm) (d : StructDecl)
+def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl)
     (types : List Ty) (indices : List KTm) : Option (List (String × Ty)) :=
   if types.length == d.typeParams.length &&
       (d.typeParams.zip types).all (fun e => e.1.bounds.all fun b =>
         meets P e.2 (b.subst ((d.typeParams.map TyParam.name).zip types))) then
     let types := (d.typeParams.map TyParam.name).zip types
-    let σ := typeTerms P image types d.typeParams ++ d.indices.zip indices
+    -- a logical field of type `ModelOf<a>` names `a::model`, the type
+    -- argument's model type (`types.logical.model`)
+    let models := types.map fun (a, T) => (modelName a, model T)
+    let σ := typeTerms P image types d.typeParams ++ models ++ d.indices.zip indices
     some (d.fields.map fun f => (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
   else none
 
@@ -1424,6 +1427,7 @@ def listMap (E M f l : KTm) : KTm :=
      .lam E (.lam (listTy E) (.lam (listTy M) (apps (c "List.Cons") [M, .app f (.bound 2), .bound 0]))),
      l]
 
+mutual
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
@@ -1447,7 +1451,8 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
         some (v.1, positional (n ++ "::" ++ v.1) ps)
       return .enum n (.ofList shapes)
     let d ← P.structs.find? (·.name == n)
-    let fields ← d.fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts is
+    let fields ← d.fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T))
+      (fun T => (modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T))) ts is
     let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
     some (.record n (.ofList shapes))
   | fuel + 1, .assoc I N ts is =>
@@ -1474,11 +1479,6 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
     some (.scalar (apps (c (anyConst skeleton)) (holes.map fun H => Shape.asType (shapeOfTy P fuel H))))
   | _, _ => none
 
-def fuel : Nat := 64
-
-/-- The snapshot type of a type argument, as a term. -/
-def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
-
 /-- The model type of a runtime type (`types.logical.model.structural`),
 where it is represented: an integer's is `Nat` or `Int`, any other scalar
 and a logical type are their own, a struct or enum's is the inductive type
@@ -1496,8 +1496,8 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
     if let some o := (P.structs.find? (·.name == n)).bind (·.own) then
       let d ← P.structs.find? (·.name == n)
       let σ ← (d.typeParams.zip ts).flatMapM fun (a, T) => do
-        let M := (modelOfTy P fuel T).getD (image P T)
-        pure [(a.name, image P T), (modelName a.name, M)]
+        let I := Shape.asType (shapeOfTy P fuel T)
+        pure [(a.name, I), (modelName a.name, (modelOfTy P fuel T).getD I)]
       return o.ty.subst σ
     let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
       ((P.enums.find? (·.name == n)).bind (·.model))
@@ -1516,13 +1516,19 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
     let ms := Us.map (modelOfTy P fuel)
     if ms.all Option.isNone then none
     else some (.shapeTy (positional "()"
-      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (image P U)))))
+      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (Shape.asType (shapeOfTy P fuel U))))))
   -- an array's or a slice's is the list of its elements' models
   -- (`types.logical.model.structural`)
   | fuel + 1, .array T _ | fuel + 1, .slice T => do
     let M ← (modelOfTy P fuel T) <|> ((shapeOfTy P fuel T).map fun s => Shape.asType (some s))
     some (listTy M)
   | _, _ => none
+end
+
+def fuel : Nat := 64
+
+/-- The snapshot type of a type argument, as a term. -/
+def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
 
 /-- The model type of a type argument, as a term; a type whose
 declaration names no model, or that holds one, is seen by its snapshot
@@ -1595,7 +1601,7 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
   | .named n ts is => do
     let d ← P.structs.find? (·.name == n)
-    d.fieldsAt P (image P) ts is
+    d.fieldsAt P (image P) (modelImage P) ts is
   | _ => none
 
 /-- The logical variables of the type parameters in scope. -/

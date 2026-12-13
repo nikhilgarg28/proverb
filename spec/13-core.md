@@ -918,8 +918,10 @@ function `a::model_of : a -> a::model`; logic reads a value of `a` as
 `a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
 `T`'s snapshot type, model type and `fun x => model x : M` (the identity
 where the two types agree), so that at `u32` the model of a value is its
-`Nat`. A struct or enum whose declaration names no model, or a type that
-holds one, is seen by its snapshot type. A struct whose declaration gives
+`Nat`. A logical field of a struct may have the model type `a::model` of
+one of its type parameters (`ModelOf<a>`); at type arguments it has the
+argument's model type. A struct or enum whose declaration names no model,
+or a type that holds one, is seen by its snapshot type. A struct whose declaration gives
 its own model, from its `Model` implementation
 ([types.logical.model.replace](02-types.md)), is seen instead as that
 model type, a type over its type parameters' snapshot and model types, at

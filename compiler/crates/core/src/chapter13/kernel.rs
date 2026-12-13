@@ -2218,6 +2218,7 @@ impl<'p> Kernel<'p> {
         &self,
         st: &mut Store,
         image: &dyn Fn(&mut Store, &Ty) -> Tm,
+        model: &dyn Fn(&mut Store, &Ty) -> Tm,
         d: &StructDecl,
         types: &[Ty],
         indices: &[Tm],
@@ -2240,6 +2241,12 @@ impl<'p> Kernel<'p> {
         }
         let types = sigma;
         let mut s = self.type_terms(st, image, &types, &d.type_params, false);
+        // a logical field of type `ModelOf<a>` names `a::model`, the type
+        // argument's model type (`types.logical.model`)
+        for (a, t) in &types {
+            let m = model(st, t);
+            s.push((model_name(a), m));
+        }
         s.extend(d.indices.iter().cloned().zip(indices.iter().cloned()));
         Some(
             d.fields
@@ -2351,7 +2358,11 @@ impl<'p> Kernel<'p> {
                     return Some(mk::enum_shape(st, name, &variants));
                 }
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
-                let fields = self.fields_at(st, &image, d, args, indices)?;
+                let model = |st: &mut Store, t: &Ty| match self.model_of_ty_fuel(st, fuel - 1, t) {
+                    Some(m) => m,
+                    None => image(st, t),
+                };
+                let fields = self.fields_at(st, &image, &model, d, args, indices)?;
                 let shapes = fields
                     .iter()
                     .map(|(f, t)| {
@@ -2442,7 +2453,8 @@ impl<'p> Kernel<'p> {
                 {
                     let mut sigma = vec![];
                     for (a, u) in d.type_params.iter().zip(args) {
-                        let image = self.image(st, u);
+                        let s = self.shape_of_ty_fuel(st, fuel - 1, u);
+                        let image = Shape::as_type(st, s);
                         let m = match self.model_of_ty_fuel(st, fuel - 1, u) {
                             Some(m) => m,
                             None => image,
@@ -2504,7 +2516,10 @@ impl<'p> Kernel<'p> {
                 for (u, m) in elems.iter().zip(ms) {
                     let r = match m {
                         Some(m) => m,
-                        None => self.image(st, u),
+                        None => {
+                            let s = self.shape_of_ty_fuel(st, fuel - 1, u);
+                            Shape::as_type(st, s)
+                        }
                     };
                     parts.push(mk::scalar(st, r));
                 }
@@ -2641,7 +2656,14 @@ impl<'p> Kernel<'p> {
                 indices,
             } => {
                 let d = self.program.structs.iter().find(|d| &d.name == name)?;
-                self.fields_at(st, &|st, t| self.image(st, t), d, args, indices)
+                self.fields_at(
+                    st,
+                    &|st, t| self.image(st, t),
+                    &|st, t| self.model_image(st, t),
+                    d,
+                    args,
+                    indices,
+                )
             }
             _ => None,
         }
