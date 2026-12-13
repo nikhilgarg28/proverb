@@ -906,6 +906,9 @@ pub enum Elaborated {
     /// written, for Core to check (`core.check.bound`): each prelude
     /// declaration's name with std's (a trait's comes with its interface).
     Bound(Vec<(String, c::BoundDecl)>),
+    /// An opaque permission type, with whether it is linear
+    /// (`perm.linear`).
+    Perm(String, bool),
     /// A declaration Core has nothing for: an inherent `impl` block, whose
     /// members are ordinary functions.
     Nothing,
@@ -939,6 +942,7 @@ impl Elaborated {
             Elaborated::Definition(_)
             | Elaborated::Pending(_)
             | Elaborated::Inductive(_)
+            | Elaborated::Perm(..)
             | Elaborated::Nothing => {}
         }
     }
@@ -1358,8 +1362,42 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     .collect(),
             }))
         }
-        // the Core form of a declared proposition is not settled
-        t::DeclKind::Prop { .. } => unsupported(d.node, "a declared proposition"),
+        // An opaque proposition, `prop Dead(k: Lifetime);`
+        // (`logic.prop.opaque`, RFC 0063): a definition of type
+        // `Π params. Prop` whose value is `True`, marked opaque so that
+        // neither the kernel nor search unfolds it. Only trusted rules
+        // give its proofs.
+        // An opaque permission, `perm Alive(k: Lifetime);`: a permission
+        // type of the program that only trusted rules give.
+        t::DeclKind::Perm(p) if p.fields.is_empty() && p.type_params.is_empty() => {
+            Ok(Elaborated::Perm(name, p.linear))
+        }
+        t::DeclKind::Prop { params } => {
+            let domains = params
+                .iter()
+                .map(|p| tys.model_type(d.node, p.ty))
+                .collect::<R<Vec<_>>>()?;
+            let ty = domains
+                .iter()
+                .rev()
+                .fold(c::TmTree::Sort { u: 0 }, |r, a| c::tree::pi(a.clone(), r));
+            let value = domains
+                .iter()
+                .rev()
+                .fold(c::tree::c("True", &[]), |r, a| c::tree::lam(a.clone(), r));
+            let lower = |t: &c::TmTree| {
+                c::tree::lower_closed(t)
+                    .or_else(|_| unsupported(d.node, "a proposition the kernel does not represent"))
+            };
+            Ok(Elaborated::Definition(
+                proverb_core::proof_kernel::Definition {
+                    name,
+                    r#type: lower(&ty)?,
+                    value: lower(&value)?,
+                    opaque_body: true,
+                },
+            ))
+        }
         _ => unsupported(d.node, "this kind of declaration"),
     }
 }
@@ -1633,6 +1671,7 @@ fn elaborate_program_over(
             Elaborated::Pending(def) => pending.push(*def),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
+            Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
             Elaborated::Nothing => {}
         }
     }
@@ -2205,6 +2244,7 @@ pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(Strin
             Elaborated::Pending(d) => pending.push(*d),
             Elaborated::Inductive(i) => p.inductives.push(i),
             Elaborated::Bound(b) => p.bound.extend(b),
+            Elaborated::Perm(name, linear) => p.perms.push((name, linear)),
             Elaborated::Fn(f) if !f.sig_holes.is_empty() => {
                 sigs.push(PendingSig {
                     name: f.name.clone(),
@@ -2624,6 +2664,7 @@ impl Types<'_> {
                 ret: Box::new(self.ty(st, node, *ret)?),
             },
             t::Ty::Closure(_) => return unsupported(node, "a closure"),
+            t::Ty::Infer => return unsupported(node, "a type its arguments do not determine"),
             // A logical value in a run-time position (a field, a
             // parameter): its logical type (`core.syntax.types`).
             t::Ty::Nat | t::Ty::IntLogic | t::Ty::Prop | t::Ty::Arrow { .. } => c::Ty::Logical {
@@ -5155,6 +5196,41 @@ impl<'a> Body<'a> {
                 let x = self.local(*local);
                 self.fact(x, e)?;
                 // a logical local of the body from here on
+                self.contract.push(*local);
+            }
+            // `let before = snap!(p);`: a logical value of the body, defined
+            // where it stands (`core.ctx`), from here on a logical local
+            t::Stmt::Let {
+                pat:
+                    t::Pat {
+                        kind:
+                            t::PatKind::Bind {
+                                local, sub: None, ..
+                            },
+                        node,
+                        ty,
+                    },
+                init: Some(e),
+                els: None,
+                name: None,
+            } if e.role == t::Role::Term => {
+                let c::Ty::Logical { ty } = self.tys.ty(self.st, *node, *ty)? else {
+                    return unsupported(e.node, "a logical value of a run-time type");
+                };
+                // a snapshot of a struct, enum or tuple is of its shape
+                let ty = match &ty {
+                    c::LogicalTy::Ty { r#type } => match c::tree::tree(self.st, *r#type) {
+                        c::TmTree::ShapeTy { s } => c::LogicalTy::Snap {
+                            s: c::tree::shape_id(self.st, &s),
+                        },
+                        _ => ty,
+                    },
+                    _ => ty,
+                };
+                let x = self.local(*local);
+                let value = self.logic_term(e)?;
+                let value = self.id(&value);
+                self.push(Frame::LetE { x, ty, value });
                 self.contract.push(*local);
             }
             t::Stmt::Expr(e) if e.role == t::Role::Proof => {

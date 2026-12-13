@@ -308,7 +308,12 @@ pub struct EnumDecl {
 pub struct PermDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
+    /// None for an opaque permission, `perm Alive(k: Lifetime);`, which
+    /// only trusted rules give.
     pub fields: Vec<FieldDecl>,
+    /// Declared `!Discard` (`perm.linear`): it must be consumed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linear: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1077,6 +1082,11 @@ pub enum Ty {
     /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), apart from
     /// its model `ModelOf<T>`.
     Snap(TyId),
+    /// A type that only the propositions of proofs fix: a type argument of
+    /// a call of a logic fn that appears in no value it is given, such as
+    /// `T` of `sym<T, a: T, b: T>(h: @(a === b))`. Elaboration finds it
+    /// from the types of the proofs, and stops where they do not fix it.
+    Infer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

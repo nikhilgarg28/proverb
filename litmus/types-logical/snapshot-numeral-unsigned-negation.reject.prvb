@@ -1,0 +1,5 @@
+//~ question: Is a negated numeral a value of an unsigned bounded integer type?
+//~ spec: types.logical.snapshot.int
+//~ rfc: 0068
+
+logic fn below() -> Snap<u8> { -1 } //~ error[P0206]: is not defined
