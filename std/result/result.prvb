@@ -52,6 +52,8 @@ impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {
 
 // The order of the models: every `Ok` before every `Err`, then the
 // payloads' order (`gen.std.ordering`).
+// TODO(agent 2): an impl on `ModelOf<Result<T, E>>` once impls on
+// structural models land (Nikhil 12-13 03:58Z).
 impl<T: ?Discard + PartialOrder, E: ?Discard + PartialOrder> PartialOrder for Result<T, E> {
     logic fn lt(a: Result<T, E>, b: Result<T, E>) -> Prop {
         match a {
