@@ -84,6 +84,7 @@ impl LogicalTy {
             LogicalTy::Snap { s } => *s = m.shape(*s),
             LogicalTy::Perm { indices, .. } => terms(indices, m),
             LogicalTy::Root { .. } | LogicalTy::None => {}
+            LogicalTy::Held { model } => *model = m.tm(*model),
             LogicalTy::Defined { r#type, value } => {
                 let mut a = (**r#type).clone();
                 a.ids(m);
