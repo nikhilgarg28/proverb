@@ -2949,6 +2949,9 @@ impl<'w> R<'w> {
                     match c.kind() {
                         Kind::Generics => self.generics(c),
                         Kind::Params => self.params(c, LocalKind::Param),
+                        Kind::Bounds if matches!(n.kind(), Kind::EnumItem | Kind::UnionItem) => {
+                            self.derive_list(c)
+                        }
                         _ => self.walk(c),
                     }
                 }
@@ -3141,6 +3144,7 @@ impl<'w> R<'w> {
                         self.walk(placed);
                     }
                 }
+                Kind::Bounds => self.derive_list(c),
                 _ => self.walk(c),
             }
         }
@@ -3598,6 +3602,34 @@ impl<'w> R<'w> {
             }
         }
         self.type_namespace = old;
+    }
+
+    /// A declaration's `#[derive(..)]` list (`macro.derive`): each entry
+    /// a class or a trait, or else a declaring macro, which is in the
+    /// namespace of functions.
+    fn derive_list(&mut self, n: Node<'w>) {
+        for bound in n.children().filter(|b| b.kind() == Kind::Bound) {
+            for x in bound.children() {
+                if x.kind() != Kind::PathType {
+                    self.walk(x);
+                    continue;
+                }
+                let names = self.segments(x);
+                let is_macro = !names.is_empty()
+                    && self.probe(&names, absolute_path(x), true) == Def::Unresolved
+                    && {
+                        let value = self.probe(&names, absolute_path(x), false);
+                        matches!(
+                            self.canonical(value),
+                            Def::Item(id) if self.w.item(id).kind == ItemKind::Macro
+                        )
+                    };
+                let old = self.type_namespace;
+                self.type_namespace = !is_macro;
+                self.path_type(x);
+                self.type_namespace = old;
+            }
+        }
     }
 
     fn segments(&self, path: Node<'w>) -> Vec<Node<'w>> {

@@ -83,6 +83,9 @@ pub const MACRO_COMPILE_TIME_CALL: Code = Code(278);
 /// a macro's own code that computes with a type parameter of the macro
 /// (`macro.value.type`)
 pub const MACRO_OPAQUE_TYPE: Code = Code(279);
+/// `#[derive(m)]` of a macro that does not declare, or does not take
+/// this kind of item (`macro.use.attribute`)
+pub const MACRO_DERIVE_SUBJECT: Code = Code(280);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
 /// function, or a restating `impl` block, differs from the spec
 pub const SPEC_RESTATE: Code = Code(251);
@@ -161,6 +164,7 @@ pub const ALL: &[Code] = &[
     MACRO_FILL_POSITION,
     MACRO_COMPILE_TIME_CALL,
     MACRO_OPAQUE_TYPE,
+    MACRO_DERIVE_SUBJECT,
     SPEC_RESTATE,
     SPEC_FIELDS,
     SPEC_INCOMPLETE,

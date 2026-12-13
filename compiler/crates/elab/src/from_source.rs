@@ -443,6 +443,65 @@ pub fn std_env(
     Ok(Env::of(st, pointer_width, &std))
 }
 
+/// The paths of the macros a package's `#[derive(..)]` lists use: their
+/// code is loaded with the declaring closure, before the rest
+/// (`macro.fn.tier`).
+fn declaring_macros(
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+) -> std::collections::BTreeSet<String> {
+    checked
+        .declaring
+        .iter()
+        .flat_map(|d| &d.uses)
+        .map(|u| typed_out::fn_path(resolved, &checked.sigs, u.r#macro))
+        .collect()
+}
+
+/// Check the code of a package's declaring macros and what it reaches,
+/// the declaring closure, and hand it to `code` to run
+/// (`macro.fn.tier`, step 2): `checked` is the closure's check
+/// ([`proverb_types::check_declaring`]), with the rest of the package
+/// still to check. Nothing is done for a package with no uses of
+/// declaring macros.
+pub fn load_declaring(
+    st: &mut Store,
+    resolved: &Resolved,
+    checked: &proverb_types::Checked,
+    std_env: &Env,
+    library: &c::Program,
+    code: &mut dyn MacroCode,
+) -> Result<(), Stop> {
+    let used = declaring_macros(resolved, checked);
+    if used.is_empty() {
+        return Ok(());
+    }
+    let mut macros = typed_out::macros(resolved, checked);
+    macros.retain(|path, _| used.contains(path));
+    // the closure's declarations: the rest have no checked body yet
+    let before: Vec<t::TypedDecl> = typed_out::emit_unplaced(resolved, checked)
+        .into_iter()
+        .filter_map(|(_, _, d)| d.ok())
+        .collect();
+    let mut unproved = None;
+    load_macro_code(
+        st,
+        &macros,
+        &before,
+        std_env,
+        Some(library),
+        code,
+        &mut unproved,
+    )
+    .map_err(|why| Stop {
+        stage: "typed trees",
+        why,
+        unproved,
+        stopped: Vec::new(),
+        internal: false,
+    })
+}
+
 /// The typed trees of a program's own declarations, each use of a macro
 /// placed.
 ///
@@ -461,7 +520,11 @@ fn own_trees(
     library: Option<&c::Program>,
     code: &mut dyn MacroCode,
 ) -> Result<Vec<t::TypedDecl>, Stop> {
-    let macros = typed_out::macros(resolved, checked);
+    let mut macros = typed_out::macros(resolved, checked);
+    // the code of declaring macros was loaded and run before the rest of
+    // the package was checked ([`load_declaring`])
+    let declaring = declaring_macros(resolved, checked);
+    macros.retain(|path, _| !declaring.contains(path));
     let mut named = typed_out::emit_unplaced(resolved, checked);
     // the declarations the macros' code may reach, as they are before
     // placement; none where no macro has code to run

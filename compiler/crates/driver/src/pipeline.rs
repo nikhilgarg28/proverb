@@ -643,9 +643,9 @@ pub fn load(
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
-    let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
+    let mut checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
-            proverb_types::check_with_cache(
+            proverb_types::check_declaring_with_cache(
                 &resolved,
                 options.threads,
                 options.target,
@@ -690,21 +690,70 @@ pub fn load(
         timings.reuse("typed-body", reuse.bodies.reused, reuse.bodies.recomputed);
         checked
     } else {
-        timings.measure("typecheck", || match &prefix {
-            // the library's bodies are checked too: the stages after this
-            // lower some of them from source
-            Some(prefix) => proverb_types::check_with_prefix(
-                &prefix.types,
+        // the library's bodies are checked too: the stages after this
+        // lower some of them from source
+        timings.measure("typecheck", || {
+            proverb_types::check_declaring(
                 &resolved,
                 options.threads,
                 true,
                 options.target,
-            ),
-            None => {
-                proverb_types::check_for_target(&resolved, options.threads, true, options.target)
-            }
+                prefix.as_ref().map(|p| &p.types),
+            )
         })
     };
+    // A package that uses declaring macros has only its declaring closure
+    // checked so far (`macro.fn.tier`): its code is loaded and the uses
+    // run before the rest is checked.
+    if checked.declaring.as_ref().is_some_and(|d| d.pending) {
+        if checked.errors() > 0 {
+            for (i, f) in checked.files.iter().enumerate() {
+                for d in &f.diags {
+                    report_source(&resolved, i, d, options.json);
+                }
+            }
+            return Err(Failure::reported());
+        }
+        if options.chapter13 {
+            let width = options.target.pointer_width.bits();
+            let library = timings.measure("std-load", || crate::sysroot::load(width))?;
+            let library_fns = library.checked_fns();
+            let mut st = library.new_store();
+            timings
+                .measure("macro-declaring", || {
+                    proverb_elab::from_source::load_declaring(
+                        &mut st,
+                        &resolved,
+                        &checked,
+                        &library.env,
+                        &library.program,
+                        &mut crate::macro_code::MacroRun::new(
+                            &library_fns,
+                            library.kernel.as_deref(),
+                            options.target,
+                            options.threads,
+                        ),
+                    )
+                })
+                .map_err(|stop| chapter13_stop(&resolved, stop, options))?;
+        }
+        let cached = cache.as_ref().filter(|_| frontend_key.is_some()).map(|c| {
+            (
+                c as &dyn proverb_types::replay::SourceCache,
+                options.verify_incremental,
+            )
+        });
+        checked = timings.measure("typecheck-rest", || {
+            proverb_types::finish_declaring(
+                &resolved,
+                checked,
+                options.threads,
+                cached,
+                prefix.as_ref().map(|p| &p.types),
+            )
+            .0
+        });
+    }
     if options.types {
         print!("{}", checked.dump(&resolved));
     }
@@ -771,70 +820,7 @@ pub fn load(
                     ),
                 )
             })
-            .map_err(|stop| {
-                if !stop.stopped.is_empty() {
-                    for stopped in &stop.stopped {
-                        let Some(f) = resolved.world.files.get(stopped.file as usize) else {
-                            continue;
-                        };
-                        let file = &SourceFile {
-                            path: f.path.clone(),
-                            text: f.text.clone(),
-                            tree: f.parsed.tree.clone(),
-                        };
-                        let name = stopped.name.rsplit("::").next().unwrap_or(&stopped.name);
-                        let d = Diagnostic::new(
-                            Code(908),
-                            format!(
-                                "the macro `{name}` gives no code here: its code {}",
-                                stopped.how
-                            ),
-                            file.tree.node(stopped.node.0).span(),
-                            "this use",
-                        )
-                        .note(
-                            "a macro's code runs when the macro is used, within fixed bounds, \
-                             and must end with the code to place",
-                        );
-                        diagnostic(file, &d, options.json);
-                    }
-                    return Failure::reported();
-                }
-                if let Some((file, node, help)) = &stop.unproved
-                    && let Some(f) = resolved.world.files.get(*file as usize)
-                {
-                    let file = &SourceFile {
-                        path: f.path.clone(),
-                        text: f.text.clone(),
-                        tree: f.parsed.tree.clone(),
-                    };
-                    let span = file.tree.node(node.0).span();
-                    let d = Diagnostic::new(
-                        Code(312),
-                        proverb_elab::from_typed::Unproved::MESSAGE,
-                        span,
-                        "here",
-                    )
-                    .help(help.clone());
-                    diagnostic(file, &d, options.json);
-                    return Failure::reported();
-                }
-                if stop.internal {
-                    return Failure::new(
-                        907,
-                        format!("the compiler broke one of its own rules: {}", stop.why),
-                        "This is a compiler bug; please report it with the program.",
-                    );
-                }
-                Failure::new(
-                    900,
-                    format!(
-                        "the chapter 13 path cannot compile this program yet: {}",
-                        stop.why
-                    ),
-                    "Build without --chapter13.",
-                )
-            })?;
+            .map_err(|stop| chapter13_stop(&resolved, stop, options))?;
         return Ok(Loaded {
             core: Core::Chapter13(Box::new(Chapter13 {
                 store: std::sync::Arc::new(st),
@@ -960,6 +946,76 @@ pub fn load(
         cache,
         frontend_key,
     })
+}
+
+/// What the build reports of a program the chapter 13 path stops at.
+fn chapter13_stop(
+    resolved: &proverb_resolve::Resolved,
+    stop: proverb_elab::from_source::Stop,
+    options: &Options,
+) -> Failure {
+    if !stop.stopped.is_empty() {
+        for stopped in &stop.stopped {
+            let Some(f) = resolved.world.files.get(stopped.file as usize) else {
+                continue;
+            };
+            let file = &SourceFile {
+                path: f.path.clone(),
+                text: f.text.clone(),
+                tree: f.parsed.tree.clone(),
+            };
+            let name = stopped.name.rsplit("::").next().unwrap_or(&stopped.name);
+            let d = Diagnostic::new(
+                Code(908),
+                format!(
+                    "the macro `{name}` gives no code here: its code {}",
+                    stopped.how
+                ),
+                file.tree.node(stopped.node.0).span(),
+                "this use",
+            )
+            .note(
+                "a macro's code runs when the macro is used, within fixed bounds, \
+                 and must end with the code to place",
+            );
+            diagnostic(file, &d, options.json);
+        }
+        return Failure::reported();
+    }
+    if let Some((file, node, help)) = &stop.unproved
+        && let Some(f) = resolved.world.files.get(*file as usize)
+    {
+        let file = &SourceFile {
+            path: f.path.clone(),
+            text: f.text.clone(),
+            tree: f.parsed.tree.clone(),
+        };
+        let span = file.tree.node(node.0).span();
+        let d = Diagnostic::new(
+            Code(312),
+            proverb_elab::from_typed::Unproved::MESSAGE,
+            span,
+            "here",
+        )
+        .help(help.clone());
+        diagnostic(file, &d, options.json);
+        return Failure::reported();
+    }
+    if stop.internal {
+        return Failure::new(
+            907,
+            format!("the compiler broke one of its own rules: {}", stop.why),
+            "This is a compiler bug; please report it with the program.",
+        );
+    }
+    Failure::new(
+        900,
+        format!(
+            "the chapter 13 path cannot compile this program yet: {}",
+            stop.why
+        ),
+        "Build without --chapter13.",
+    )
 }
 
 fn source_files(resolved: proverb_resolve::Resolved) -> Vec<SourceFile> {

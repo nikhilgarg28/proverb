@@ -33,7 +33,7 @@ pub trait SourceCache: Sync {
     );
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy, Debug)]
 pub struct Reuse {
     pub reused: usize,
     pub recomputed: usize,

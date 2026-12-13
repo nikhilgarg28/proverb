@@ -1,0 +1,21 @@
+//~ exit 43
+// A use of a declaring macro (RFC 0016, `macro.fn.tier`): `#[derive(m)]`
+// names the macro, whose code and what it reaches, the declaring closure,
+// is checked and loaded before the rest of the package is checked. What
+// a use generates is not placed yet: this program uses none of it.
+use std::macros::{Struct, Impl};
+
+fn count(on: bool) -> u32 { if on { 1u32 } else { 0u32 } }
+
+macro fn one<S>(_s: Struct<S>) -> Impl<S> {
+    let _k = count(true);
+    `impl S { fn one(&self) -> u32 { 1u32 } }`
+}
+
+#[derive(one)]
+struct P { a: u32 }
+
+fn main() -> u32 {
+    let p = P { a: 42u32 };
+    if count(false) == 0u32 { p.a + 1u32 } else { 0u32 }
+}

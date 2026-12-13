@@ -1,0 +1,34 @@
+// Uses of declaring macros (RFC 0016, `macro.use.attribute`): `#[derive(m)]`
+// names a macro in the namespace of functions, whose result is
+// declarations and whose first parameter takes the item.
+use std::macros::{Struct, Impl, Items, Expr};
+
+macro fn one<S>(_s: Struct<S>) -> Impl<S> {
+    `impl S { fn one(&self) -> u32 { 1u32 } }`
+}
+
+macro fn nothing() -> Items {
+    ``
+}
+
+macro fn code(e: Expr<u32>) -> Expr<u32> {
+    `$e + 1u32`
+}
+
+// accepted: a struct, with a class beside the macro
+#[derive(Copy, one)]
+struct A { a: u32 }
+
+// P0280: a macro whose result is code
+#[derive(code)]
+struct B { b: u32 }
+
+// P0280: a macro that takes no item
+#[derive(nothing)]
+struct C {}
+
+// P0280: a macro that takes a struct, on an enum
+#[derive(one)]
+enum E { X, Y }
+
+fn main() -> u32 { 0u32 }

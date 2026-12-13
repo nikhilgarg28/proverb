@@ -5684,7 +5684,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0256", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "P0279", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0256", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "P0279", "P0280", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6301,6 +6301,32 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
           let some word := f.child a "Ident" | continue
           if f.text word != "derive" then
             out := out.modify fi fun r => {r with errors := r.errors.push ("P0240", f.line word)}
+  -- A derive list's macro (`macro.use.attribute`): a macro whose result
+  -- is declarations and whose first parameter takes this kind of item.
+  for fi in [:files.size] do
+    let tf := files[fi]!
+    let f := tf.src
+    for n in [:f.elems.size] do
+      let kind := f.kind n
+      if !["StructItem", "EnumItem", "UnionItem"].contains kind then continue
+      let some list := f.child n "Bounds" | continue
+      for b in f.nodes list do
+        let some path := f.child b "PathType" | continue
+        let some name := (segments f path).1.back? | continue
+        let some (.item key) := tf.names[name]? | continue
+        let some i := w.fnOf[key]? | continue
+        let m := w.fns[i]!
+        if !m.isMacro then continue
+        let some (params, result) := m.written | continue
+        let lang (l : String) (k : String) : Bool := w.lang[l]? == some k
+        let declaring := match (result : Ty) with
+          | .adt k _ => ["macros.items", "macros.impl", "macros.struct"].any (lang · k)
+          | _ => false
+        let takes : Option String := match (params[0]? : Option Ty) with
+          | some (.adt k [.param _]) => if lang "macros.struct" k then some "StructItem" else none
+          | _ => none
+        if !declaring || takes != some kind then
+          out := out.modify fi fun r => {r with errors := r.errors.push ("P0280", f.line path)}
   -- Constant evaluation and its expression typing are not implemented by
   -- this reference. Report that boundary explicitly, including associated
   -- constants, rather than silently accepting their unchecked literals.

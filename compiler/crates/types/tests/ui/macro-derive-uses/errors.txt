@@ -1,0 +1,30 @@
+error[P0280]: `code` is not a macro that declares
+  --> app/main.prvb:23:10
+   |
+14 | macro fn code(e: Expr<u32>) -> Expr<u32> {
+   |          ---- the macro is declared here
+...
+23 | #[derive(code)]
+   |          ^^^^ a macro whose result is code
+help: a derive uses a macro whose result is declarations, such as `Impl<S>`; use `code!(..)` where its code goes
+
+error[P0280]: `nothing` takes no declaration to derive from
+  --> app/main.prvb:27:10
+   |
+10 | macro fn nothing() -> Items {
+   |          ------- the macro is declared here
+...
+27 | #[derive(nothing)]
+   |          ^^^^^^^ a macro with no subject
+help: a derive's macro takes the item as its first parameter: `s: Struct<S>`
+
+error[P0280]: `one` derives from a struct, and `E` is an enum
+  --> app/main.prvb:31:10
+   |
+ 6 | macro fn one<S>(_s: Struct<S>) -> Impl<S> {
+   |          --- the macro is declared here
+...
+31 | #[derive(one)]
+   |          ^^^ not this kind of item
+help: use `one` on a struct
+
