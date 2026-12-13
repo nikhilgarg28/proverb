@@ -500,6 +500,12 @@ For a call `p0 := f(args; ts) -> (xs) apart (us)`:
   this way, except as [core.check.enter.pinned](#checking-statements) allows
   for `exit`.
 
+A function's first `gives` entries may be its *logical results*: logical
+values it gives ahead of its result, as `begin_shared` gives the fresh
+`key` of the reference it returns. A call binds them first, and the result's
+type and the later entries may name them. Only a trusted function, which
+has no body, has logical results.
+
 r[core.check.call.part]
 A part of a whole place `r` is a field `r.f`, an element `r[o; t]`, a range
 `r[o1..o2; t]`, or a part of one of these. Passing a part `q` by `&mut`

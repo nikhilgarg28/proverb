@@ -1689,6 +1689,31 @@ def tupleCases : List Case := [
   ⟨"a tuple of places lent by &, the fact of another part",
     tupleMainSig (v "y"), tupleMainBody "first_of" (.shrs [loc "a", loc "b"]) "r", "core.check.join"⟩]
 
+/-! ## Logical results (`core.check.call`) -/
+
+/-- `struct Tag<; a: Nat> { b: bool }`. -/
+def tagStruct : StructDecl :=
+  { name := "Tag", indices := ["a"], fields := [("b", .bool)], plain := true }
+
+/-- `fn fresh_tag() -> (k: Nat; Tag<; k>)`, trusted: its logical result `k`
+is bound before the result, whose type names it. -/
+def freshTagSig : Sig :=
+  { params := [], ret := .owned (.named "Tag" [] [v "k"]), gives := [("k", .ty (c "Nat"))],
+    results := 1 }
+
+/-- `var r: Tag<; <idx>>; r := fresh_tag() -> (k); return true` -/
+def freshTagBody (idx : KTm) : S :=
+  .var "r" (.named "Tag" [] [idx])
+    (.assign (loc "r") (.call { callee := .fn "fresh_tag" } [] [] ["k"] [])
+      (.ret (.const (.bool true)) []))
+
+def freshMainSig : Sig := { params := [], ret := .owned .bool }
+
+def logicalResultCases : List Case := [
+  ⟨"a call binds a logical result the result's type names", freshMainSig, freshTagBody (v "k"), "ok"⟩,
+  ⟨"the result's type at another index than the logical result", freshMainSig, freshTagBody (.nat 0),
+    "core.check.assign"⟩]
+
 def cases : List Case := [
   ⟨"a field's value is proved at return", firstSig "a", firstBody, "ok"⟩,
   ⟨"the proof is of another field", firstSig "b", firstBody, "core.check.join"⟩,
@@ -1757,7 +1782,7 @@ def cases : List Case := [
   ⟨"a path ended by a proof of False", { callerSig with generic := [("no", .ty (c "False"))] },
     .absurd (v "no"), "ok"⟩,
   ⟨"a path ended by a proof of something else", { callerSig with generic := [("yes", .ty (c "True"))] },
-    .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases
+    .absurd (v "yes"), "core.check.absurd"⟩] ++ tupleCases ++ logicalResultCases
 
 /-- `fn takes_true<p: @True>() -> bool`, a trusted declaration with a proof
 in its generic group, as a proved primitive has. -/
@@ -1768,10 +1793,11 @@ def takesTrueSig : Sig :=
 `check`, the record `Box` and a linear permission type `Token`. -/
 def withDecls (base : Program) : Program :=
   { base with
-    structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true }, sameDecl]
+    structs := base.structs ++ [{ name := "Pair", fields := [("a", .bool), ("b", .bool)], plain := true },
+      tagStruct, sameDecl]
     enums := base.enums ++ [{ name := "Opt", variants := [("None", []), ("Some", [.bool])] }]
     fns := base.fns ++ [("check", checkSig), ("order", orderSig), ("first_of", firstOfSig),
-      ("takes_true", takesTrueSig)]
+      ("takes_true", takesTrueSig), ("fresh_tag", freshTagSig)]
     records := base.records ++ [box]
     perms := base.perms ++ [("Token", true)] }
 
