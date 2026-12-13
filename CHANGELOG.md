@@ -5,7 +5,7 @@ only the current rules; the history lives here.
 
 ## 2026-12-08
 
-### Charter, asset, deed and stake; `perm` records (proposed RFC 0017)
+### Charter, asset, deed and stake; `perm` records (RFC 0017)
 
 - Rename the permission algebra: `Resource` is `Charter`, `Loc<R>` is
   `Asset<C>`, `Token<R>(loc, v)` is `Deed<C>(asset, stake)`, and a
@@ -21,6 +21,7 @@ only the current rules; the history lives here.
   `perm Name(indices) { fields }` and is always `Logical`. It was written
   `#[derive(Logical)] struct Name(indices) { fields }`, which is now
   rejected.
+- The owner accepted the RFC on 2026-12-13.
 
 ## 2026-12-05
 
