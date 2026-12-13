@@ -403,6 +403,10 @@ structure FnSig (Tm LT : Type) where
   /-- The name of the result in `gives`. -/
   result : String := "result"
   gives : List (String × LT) := []
+  /-- How many of `gives`, from the first, are logical results: a call binds
+  them before the result, whose type may name them
+  (`core.check.call`). Only a function with no body has any. -/
+  results : Nat := 0
   scopeEnter : Bool := false
   scopeExit : Bool := false
   cAbi : Bool := false
