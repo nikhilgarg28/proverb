@@ -1699,7 +1699,10 @@ fn elaborate_program_over(
     decls: &[t::TypedDecl],
     base: &c::Program,
 ) -> R<(c::Program, Vec<FnOrigins>)> {
-    let mut p = c::Program::default();
+    let mut p = c::Program {
+        pointer_width: Some(env.pointer_width),
+        ..Default::default()
+    };
     let mut origins = Vec::new();
     let mut prims = BTreeMap::new();
     // A trait member's declaration gives its trait the member's signature,
@@ -2361,7 +2364,10 @@ fn fill_sig(
 /// by path, and why: what a program of these declarations would leave
 /// out (`elab.hole`).
 pub fn unfilled(st: &mut Store, env: &Env, items: Vec<Elaborated>) -> Vec<(String, String)> {
-    let mut p = c::Program::default();
+    let mut p = c::Program {
+        pointer_width: Some(env.pointer_width),
+        ..Default::default()
+    };
     let mut pending = vec![];
     let mut sigs = vec![];
     for e in items {
@@ -4776,7 +4782,11 @@ impl<'a> Body<'a> {
                         (xs, h)
                     }
                     None => {
-                        let xs = proverb_core::chapter13::tree::slice_list(snapshot.clone(), base);
+                        let xs = proverb_core::chapter13::tree::slice_list(
+                            self.tys.env.pointer_width,
+                            snapshot.clone(),
+                            base,
+                        );
                         let len =
                             proverb_core::chapter13::tree::list_len(snapshot.clone(), xs.clone());
                         (

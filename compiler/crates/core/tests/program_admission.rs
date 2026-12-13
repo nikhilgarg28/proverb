@@ -114,3 +114,37 @@ fn a_held_row_cannot_reclassify_an_ordinary_premise() {
         rejected(p, "the held types do not match the opaque premises");
     }
 }
+
+#[test]
+fn slice_length_and_its_proof_use_the_checked_target() {
+    let program = include_str!(
+        "../../../../litmus-chapter13/sequence-contents-a-slice-s-len-is-its-list-s-length.accept.json"
+    );
+    for target in [32, 64] {
+        for width in [32, 64] {
+            // Instantiate the reference theorem at the chosen width too:
+            // changing just the local storage type would miss a stale proof.
+            let mut fixture: Value =
+                serde_json::from_str(&program.replace("u64.fits", &format!("u{width}.fits")))
+                    .unwrap();
+            let mut p = fixture["program"].take();
+            p["pointerWidth"] = json!(target);
+            let sig = p["fns"].as_array_mut().unwrap().last_mut().unwrap();
+            assert_eq!(sig[0], "main");
+            sig[1]["ret"]["owned"]["ty"]["int"]["width"] = json!(width);
+            let body = p["bodies"].as_array_mut().unwrap().last_mut().unwrap();
+            assert_eq!(body[0], "main");
+            body[1]["var"]["ty"]["int"]["width"] = json!(width);
+            if target == width {
+                let mut st = c::new_store();
+                let p = read(&mut st, p).after(c::prelude());
+                c::check::check_program(&mut st, &p).unwrap();
+            } else {
+                rejected(p, "core.check.assign");
+            }
+        }
+    }
+    let mut p = cycle();
+    p["pointerWidth"] = json!(17);
+    rejected(p, "unsupported pointer width");
+}

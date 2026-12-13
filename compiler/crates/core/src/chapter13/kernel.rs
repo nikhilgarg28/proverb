@@ -343,17 +343,11 @@ pub fn array_list(st: &mut Store, e: Tm, n: Tm, x: Tm) -> Tm {
     seq_list(st, e, r, x)
 }
 
-/// The width of `usize` that snapshots are stated at (`Kernel::usize`).
-pub const USIZE_WIDTH: u32 = 64;
-
-/// `usize`'s largest value.
-pub const USIZE_MAX: u128 = u64::MAX as u128;
-
 /// What a slice's snapshot proves of its list: its length fits `usize`
 /// (`core.check.len`), so that `len(&p)` has a `usize` content.
-pub fn slice_range(st: &mut Store, e: Tm) -> Tm {
+pub fn slice_range(st: &mut Store, width: u32, e: Tm) -> Tm {
     let domain = list_ty(st, e);
-    let fits = c(st, &fits_name(USIZE_WIDTH, false), &[]);
+    let fits = c(st, &fits_name(width, false), &[]);
     let b0 = mk::bound(st, 0);
     let len = list_len(st, e, b0);
     let body = app(st, fits, len);
@@ -361,8 +355,8 @@ pub fn slice_range(st: &mut Store, e: Tm) -> Tm {
 }
 
 /// The snapshot type of a slice of elements of snapshot type `E`.
-pub fn slice_ty(st: &mut Store, e: Tm) -> Tm {
-    let r = slice_range(st, e);
+pub fn slice_ty(st: &mut Store, width: u32, e: Tm) -> Tm {
+    let r = slice_range(st, width, e);
     seq_ty(st, e, r)
 }
 
@@ -2492,7 +2486,7 @@ impl<'p> Kernel<'p> {
             Ty::Slice { elem } if fuel > 0 => {
                 let e = self.shape_of_ty_fuel(st, fuel - 1, elem)?;
                 let e = Shape::as_type(st, Some(e));
-                let l = slice_ty(st, e);
+                let l = slice_ty(st, self.usize(), e);
                 scalar(st, l)
             }
             Ty::Array { elem, len } if fuel > 0 => {
@@ -2687,7 +2681,7 @@ impl<'p> Kernel<'p> {
             }
             Ty::Slice { elem } => {
                 let e = self.image(st, &elem);
-                let r = slice_range(st, e);
+                let r = slice_range(st, self.usize(), e);
                 let b0 = mk::bound(st, 0);
                 let xs = seq_list(st, e, r, b0);
                 return seq(st, &elem, xs);
@@ -3299,8 +3293,8 @@ impl<'p> Kernel<'p> {
             }
             Ty::Slice { elem } => {
                 let e = self.image(st, elem);
-                let r = slice_range(st, e);
-                let l = c(st, &fits_name(USIZE_WIDTH, false), &[]);
+                let r = slice_range(st, self.usize(), e);
+                let l = c(st, &fits_name(self.usize(), false), &[]);
                 Some((e, r, l, None))
             }
             _ => None,
@@ -3346,7 +3340,7 @@ impl<'p> Kernel<'p> {
     /// `len(&p)` of a slice of content `t`: its length, a `usize`.
     pub fn len(&self, st: &mut Store, ty: &Ty, t: &Tm) -> Tm {
         match (ty, self.seq_parts(st, ty)) {
-            (Ty::Slice { .. }, Some((e, r, _, _))) => match int_parts(USIZE_WIDTH, false) {
+            (Ty::Slice { .. }, Some((e, r, _, _))) => match int_parts(self.usize(), false) {
                 Ok((domain, range)) => {
                     let xs = seq_list(st, e, r, *t);
                     let n = list_len(st, e, xs);
@@ -3407,12 +3401,12 @@ impl<'p> Kernel<'p> {
                 let sub = apps(st, drop, [e, *lo, taken]);
                 // the range is at most `hi` long, and `hi` fits `usize`
                 let len = list_len(st, e, sub);
-                let max = mk::nat(st, USIZE_MAX);
+                let max = mk::nat(st, self.usize_max());
                 let range_le = c(st, "List.range_le", &[]);
                 let le = apps(st, range_le, [e, *lo, *hi, xs]);
                 let trans = c(st, "Nat.le_trans", &[]);
                 let h = apps(st, trans, [len, *hi, max, le, f]);
-                let sr = slice_range(st, e);
+                let sr = slice_range(st, self.usize(), e);
                 seq_mk(st, e, sr, sub, h)
             }
             None => mk::unrepresented(st, "a range of a value that is not an array or a slice"),
@@ -3429,14 +3423,14 @@ impl<'p> Kernel<'p> {
         let (d, r) = (embed(st, &domain), embed(st, &range));
         let snd = c(st, "PSigma.snd", &[1, 0]);
         let fits = apps(st, snd, [d, r, *t]);
-        if w == USIZE_WIDTH {
+        if w == self.usize() {
             return fits;
         }
         let max = (1u128 << w) - 1;
         let fst = c(st, "PSigma.fst", &[1, 0]);
         let value = apps(st, fst, [d, r, *t]);
-        let (m, um) = (mk::nat(st, max), mk::nat(st, USIZE_MAX));
-        let le = embed(st, &numeral_le(max, USIZE_MAX));
+        let (m, um) = (mk::nat(st, max), mk::nat(st, self.usize_max()));
+        let le = embed(st, &numeral_le(max, self.usize_max()));
         let trans = c(st, "Nat.le_trans", &[]);
         apps(st, trans, [value, m, um, fits, le])
     }
@@ -3875,7 +3869,11 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn usize(&self) -> u32 {
-        64
+        self.program.pointer_width.unwrap_or(64)
+    }
+
+    fn usize_max(&self) -> u128 {
+        (1u128 << self.usize()) - 1
     }
 
     pub fn complete(&self, _t: &Ty) -> bool {
