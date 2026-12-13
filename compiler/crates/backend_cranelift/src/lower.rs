@@ -12,6 +12,45 @@ struct Value {
     ty: TypeId,
     value: ir::Value,
 }
+/// The verified helper constructs a one-field untagged value, writes
+/// the whole destination and returns unit. Forward checks that the
+/// field occupies the entire representation. A scalar argument is read
+/// before the store, even when it came from the same address.
+fn payload_write(p: &Program, forward: &proverb_codegen::forward::Forward, f: &Function) -> bool {
+    if f.linkage.is_internal()
+        && let [
+            Param {
+                local: dst,
+                mode: Mode::Mutable,
+            },
+            Param {
+                local: src,
+                mode: Mode::Value,
+            },
+        ] = f.params.as_slice()
+        && let Some(id) = f.body
+        && let Stmt::Block(block) = &f.statements[id.0]
+        && let [pack, write, end, ret] = block.as_slice()
+        && let Stmt::Assign(tmp, value @ proverb_erase::Value::Enum(..)) = &f.statements[pack.0]
+        && let Some(Operand::Read(field)) = forward.input(value)
+        && let Stmt::Assign(out, proverb_erase::Value::Use(Operand::Read(input))) =
+            &f.statements[write.0]
+        && let Stmt::End(ended) = &f.statements[end.0]
+        && let Stmt::Return(Operand::Unit) = &f.statements[ret.0]
+        && let Some(local) = tmp.as_local()
+    {
+        local == *ended
+            && local != *src
+            && local != *dst
+            && tmp == input
+            && field.as_local() == Some(*src)
+            && out.as_local() == Some(*dst)
+            && abi::scalar(p, f.locals[src.0].ty).is_some()
+    } else {
+        false
+    }
+}
+
 /// Recognize only a complete, effect-free wrapper. Match the verified body
 /// rather than a library name. Any additional statement (including a check),
 /// projection, reference parameter or change of operand order keeps the call.
@@ -1112,6 +1151,18 @@ impl Lower<'_, '_> {
                 Value { ty, value }
             }
             proverb_erase::Value::Call(id, args) => {
+                if let [Arg::Mutable(dst), Arg::Value(src)] = args.as_slice()
+                    && payload_write(
+                        self.shared.p,
+                        &self.shared.forward,
+                        &self.shared.p.functions[*id],
+                    )
+                {
+                    let (ptr, _) = self.place(dst);
+                    let value = self.operand(src);
+                    self.store(ptr, value);
+                    return Ok(self.operand(&Operand::Unit));
+                }
                 if let [Arg::Value(a), Arg::Value(b)] = args.as_slice()
                     && let Some(op) = wrapping_op(&self.shared.p.functions[*id])
                 {
@@ -1558,6 +1609,79 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn payload_write_requires_a_complete_single_store() {
+        use proverb_codegen::{forward::Forward, native_layout::layouts};
+        use proverb_erase::Value as V;
+        let types = [Type::Enum(0), Type::U32, Type::Unit];
+        let mut p = Program {
+            types: types.to_vec(),
+            enums: vec![Enum {
+                name: "Wrapper".into(),
+                linkage: Linkage::Internal,
+                untagged: true,
+                variants: vec![
+                    Variant {
+                        name: "Absent".into(),
+                        fields: vec![],
+                    },
+                    Variant {
+                        name: "Present".into(),
+                        fields: vec![TypeId(1)],
+                    },
+                ],
+            }],
+            ..Default::default()
+        };
+        let local = |i| Place::local(LocalId(i));
+        let mut f = Function {
+            name: "arbitrary".into(),
+            linkage: Linkage::Internal,
+            params: vec![
+                Param {
+                    local: LocalId(0),
+                    mode: Mode::Mutable,
+                },
+                Param {
+                    local: LocalId(1),
+                    mode: Mode::Value,
+                },
+            ],
+            result: TypeId(2),
+            locals: [0, 1, 0]
+                .into_iter()
+                .map(|i| Local {
+                    name: String::new(),
+                    ty: TypeId(i),
+                })
+                .collect(),
+            body: Some(StmtId(4)),
+            statements: vec![
+                Stmt::Assign(local(2), V::Enum(0, 1, vec![Operand::Read(local(1))])),
+                Stmt::Assign(local(0), V::Use(Operand::Read(local(2)))),
+                Stmt::End(LocalId(2)),
+                Stmt::Return(Operand::Unit),
+                Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2), StmtId(3)]),
+            ],
+        };
+        let plan = Forward::analyze(&p, &layouts(&p).unwrap());
+        assert!(payload_write(&p, &plan, &f));
+        assert!(!payload_write(&p, &Forward::default(), &f));
+        let original = f.clone();
+        f.statements.push(Stmt::Assert(Operand::Bool(false)));
+        f.statements[4] = Stmt::Block(vec![StmtId(0), StmtId(5), StmtId(1), StmtId(2), StmtId(3)]);
+        assert!(!payload_write(&p, &plan, &f));
+        f = original.clone();
+        f.statements[1] = Stmt::Assign(local(2), V::Use(Operand::Read(local(2))));
+        assert!(!payload_write(&p, &plan, &f));
+        f = original.clone();
+        f.statements[0] = Stmt::Assign(local(2), V::Enum(0, 1, vec![Operand::U32(9)]));
+        assert!(!payload_write(&p, &plan, &f));
+        p.enums[0].untagged = false;
+        let tagged = Forward::analyze(&p, &layouts(&p).unwrap());
+        assert!(!payload_write(&p, &tagged, &original));
+    }
 
     #[test]
     fn wrapping_forwarder_requires_the_whole_body_in_order() {

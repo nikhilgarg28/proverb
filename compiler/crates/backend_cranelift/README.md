@@ -42,6 +42,15 @@ This prototype emits neither source-level debug information nor unwind tables;
 abort never unwinds. It does not provide an incremental compilation cache or
 cross-compilation. The target ISA is selected from the host.
 
+Whole-program release builds can lower an internal scalar write helper
+to a single store. The function must pack the scalar into an untagged
+variant, assign the temporary to its entire mutable parameter, end
+the temporary and return unit. The shared layout analysis must identify
+the variant as the sole payload occupying the entire representation.
+An additional assertion, another destination or a tagged layout keeps
+the normal call. The [builder comparison](../../../perf/runtime/SLOTS.md#scalar-write-helpers)
+checks the generated code and runtime cost.
+
 Both profiles preserve overflow checks, assertions and explicit aborts.
 Remainder and shifts use unsigned instructions; the core proves nonzero
 divisors and counts below 32 before erasure. Bitwise instructions preserve
