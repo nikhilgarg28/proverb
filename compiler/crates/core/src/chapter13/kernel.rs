@@ -2825,28 +2825,22 @@ impl<'p> Kernel<'p> {
         tele.full.truncate(p);
         tele.before.truncate(p);
         tele.names.truncate(keep);
-        let mut more = vec![];
-        for (x, a) in wanted.skip(p) {
-            tele.before.push(tele.names.len());
-            tele.full.push((x.clone(), a.clone()));
-            // an entry is lowered under those before it, as `telescope`
-            if let Ok(t) = lower_ty(st, inds, &tele.full, &tele.names, &[], a) {
-                let value = match a {
-                    LogicalTy::Defined { value, .. } => {
-                        lower(st, inds, &tele.full, &tele.names, &[], *value).ok()
-                    }
-                    _ => None,
-                };
-                tele.names.push(x.clone());
-                more.push((t, value));
-            }
-        }
         let mut bad = false;
         let result = self.with_env(st, |env| {
-            if let Err(why) = env.set_telescope(keep, &more) {
-                bad = true;
-                return Err(why);
+            bad = true;
+            let mut more = vec![];
+            for (x, a) in wanted.skip(p) {
+                tele.before.push(tele.names.len());
+                tele.full.push((x.clone(), a.clone()));
+                // Each entry has its own de Bruijn scope. Share the nodes
+                // of its domain and value, never an id across binders.
+                if let Some(entry) = telescope_entry(env, inds, &tele.full, &tele.names, a)? {
+                    tele.names.push(x.clone());
+                    more.push(entry);
+                }
             }
+            env.set_telescope_ids(keep, &more)?;
+            bad = false;
             let at = tele.full.len();
             if tele.ids.len() <= at {
                 tele.ids.resize_with(at + 1, Ids::default);
@@ -4080,6 +4074,48 @@ fn interned(
     interned_under(ids, env, inds, l, names, &[], t)
 }
 
+/// Lower a new binder in the surrounding scope. As in the tree path,
+/// an unrepresented domain binds no name, and an unrepresented definition
+/// contributes only its domain. A kernel input error must still fail.
+/// Retry tree lowering only on error to distinguish these cases.
+fn telescope_entry(
+    env: &mut CheckedLogicEnv,
+    inds: &LayeredVec<Inductive>,
+    l: &[(String, LogicalTy)],
+    names: &[String],
+    a: &LogicalTy,
+) -> Result<Option<(Id, Option<Id>)>, String> {
+    let mut ids = Ids::new();
+    let mut term = |env: &mut CheckedLogicEnv, t: Tm| -> Result<Option<Id>, String> {
+        match interned(&mut ids, env, inds, l, names, t) {
+            Ok(id) => Ok(Some(id)),
+            Err(_) => lower(env.store(), inds, l, names, &[], t)
+                .ok()
+                .map(|tree| env.input_here(&tree))
+                .transpose(),
+        }
+    };
+    let mut ty = a;
+    while let LogicalTy::Defined { r#type, .. } = ty {
+        ty = r#type;
+    }
+    let domain = match ty {
+        LogicalTy::Ty { r#type } => term(env, *r#type)?,
+        _ => lower_ty(env.store(), inds, l, names, &[], ty)
+            .ok()
+            .map(|tree| env.input_here(&tree))
+            .transpose()?,
+    };
+    let Some(domain) = domain else {
+        return Ok(None);
+    };
+    let value = match a {
+        LogicalTy::Defined { value, .. } => term(env, *value)?,
+        _ => None,
+    };
+    Ok(Some((domain, value)))
+}
+
 fn interned_under(
     ids: &mut Ids,
     env: &mut CheckedLogicEnv,
@@ -4163,6 +4199,18 @@ fn interned_under(
             let r = lo.tm(bound, r)?;
             let value = part(ids, env, t)?;
             runtime_model::cases_with(env, &payloads, &r, &arms, value)?
+        }
+        View::Model { t: inner, r } if lo.tuple_model(r).is_none() => {
+            let (s, k) = lo.shape_of(bound, inner)?;
+            let shape = lo.lowered_at(bound, k, s)?;
+            let r = lo.tm(bound, r)?;
+            match &shape.kind {
+                LoweredKind::Enum { variants } => {
+                    let value = part(ids, env, inner)?;
+                    enum_model_with(env, inds, variants, value, &r)?
+                }
+                _ => env.input_here(&model_term(inds, &shape, lo.tm(bound, inner)?, &r)?)?,
+            }
         }
         _ => env.input_here(&lo.tm(bound, t)?)?,
     };
@@ -4861,42 +4909,52 @@ fn model_term(
             }
             Ok(kapps(kc(ctor, &[]), parts))
         }
-        LoweredKind::Enum { variants } => {
-            let (ctors, args) = ctors_at(inds, r)?;
-            if ctors.len() != variants.len() {
-                return Err("the model of an enum at a type with other constructors".into());
-            }
-            let mut arms = vec![];
-            for ((ctor, rs), fields) in ctors.iter().zip(variants) {
-                if rs.len() != fields.len() {
-                    return Err(format!("the model {ctor} has a different number of fields"));
-                }
-                // `fun c0 .. cn => ctor args (model c0) .. (model cn)`.
-                let n = fields.len() as u32;
-                let mut parts = args
-                    .iter()
-                    .map(|a| runtime_model::shift(a, n, 0))
-                    .collect::<Result<Vec<_>, _>>()?;
-                for (j, (f, r)) in fields.iter().zip(rs).enumerate() {
-                    let at = Term::Bound {
-                        index: n - 1 - j as u32,
-                    };
-                    let r = runtime_model::shift(r, n, 0)?;
-                    parts.push(model_term(inds, &f.shift(n)?, at, &r)?);
-                }
-                let mut arm = kapps(kc(ctor, &[]), parts);
-                for (j, f) in fields.iter().enumerate().rev() {
-                    arm = Term::Lam {
-                        domain: Box::new(runtime_model::shift(&f.ty, j as u32, 0)?),
-                        body: Box::new(arm),
-                    };
-                }
-                arms.push(arm);
-            }
-            let payloads: Vec<Vec<Term>> = variants.iter().map(|v| Lowered::types(v)).collect();
-            Ok(runtime_model::enum_cases(&payloads, r, &arms, value)?)
-        }
+        LoweredKind::Enum { variants } => enum_model_with(&mut (), inds, variants, value, r),
     }
+}
+
+/// Build the same model on trees and ids. The case arms depend on
+/// the shape only, so no arm has to expand the value being observed.
+fn enum_model_with<A: runtime_model::Apply>(
+    build: &mut A,
+    inds: &LayeredVec<Inductive>,
+    variants: &[Vec<Lowered>],
+    value: A::Value,
+    r: &Term,
+) -> Result<A::Value, String> {
+    let (ctors, args) = ctors_at(inds, r)?;
+    if ctors.len() != variants.len() {
+        return Err("the model of an enum at a type with other constructors".into());
+    }
+    let mut arms = vec![];
+    for ((ctor, rs), fields) in ctors.iter().zip(variants) {
+        if rs.len() != fields.len() {
+            return Err(format!("the model {ctor} has a different number of fields"));
+        }
+        // `fun c0 .. cn => ctor args (model c0) .. (model cn)`.
+        let n = fields.len() as u32;
+        let mut parts = args
+            .iter()
+            .map(|a| runtime_model::shift(a, n, 0))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (j, (f, r)) in fields.iter().zip(rs).enumerate() {
+            let at = Term::Bound {
+                index: n - 1 - j as u32,
+            };
+            let r = runtime_model::shift(r, n, 0)?;
+            parts.push(model_term(inds, &f.shift(n)?, at, &r)?);
+        }
+        let mut arm = kapps(kc(ctor, &[]), parts);
+        for (j, f) in fields.iter().enumerate().rev() {
+            arm = Term::Lam {
+                domain: Box::new(runtime_model::shift(&f.ty, j as u32, 0)?),
+                body: Box::new(arm),
+            };
+        }
+        arms.push(arm);
+    }
+    let payloads: Vec<Vec<Term>> = variants.iter().map(|v| Lowered::types(v)).collect();
+    runtime_model::cases_with(build, &payloads, r, &arms, value)
 }
 
 /// The record shape of a tuple or a payload: its components named by
@@ -5020,7 +5078,77 @@ fn interned_updates_match_tree_lowering() {
         Ok(())
     })
     .unwrap();
+    // A model of the slot must also share the projections inside its
+    // subject, even if no earlier query cached the field update.
+    // Give the model builder the constructor signatures of the
+    // kernel's built-in Nat, corresponding to Empty and Full(Nat).
+    let mut inds = program.inductives.clone();
+    let result = kc("Nat", &[]);
+    inds.push(Inductive {
+        name: "Nat".into(),
+        params: 0,
+        r#type: Term::Sort { level: 1 },
+        ctors: vec![
+            crate::proof_kernel::Ctor {
+                name: "Nat.zero".into(),
+                r#type: result.clone(),
+            },
+            crate::proof_kernel::Ctor {
+                name: "Nat.succ".into(),
+                r#type: Term::Pi {
+                    domain: Box::new(kc("Nat", &[])),
+                    body: Box::new(result),
+                },
+            },
+        ],
+    });
+    let model = mk::model(&mut st, projected, nat);
+    k.with_env(&mut st, |env| {
+        let mut ids = Ids::new();
+        let id = interned(&mut ids, env, &inds, &[], &[], model)?;
+        let tree = lower(env.store(), &inds, &[], &[], &[], model)?;
+        assert_eq!(id, env.input_here(&tree)?);
+        assert!(ids.contains_key(&update) && ids.contains_key(&projected));
+        Ok(())
+    })
+    .unwrap();
+
     let expected = LogicalTy::Ty { r#type: nat };
     k.check(&mut st, &[], &sum, &expected).unwrap();
     assert!(k.check(&mut st, &[], &invalid_read, &expected).is_err());
+}
+
+/// Telescope entries are checked even when the query does not use them.
+/// A failed extension must leave only the previously checked prefix.
+#[test]
+fn interned_definitions_check_values_and_restore_the_prefix() {
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let nat = mk::c(&mut st, "Nat", &[]);
+    let n = mk::nat(&mut st, 7);
+    let x = mk::var(&mut st, "x");
+    let y = mk::var(&mut st, "y");
+    let expected = LogicalTy::Ty { r#type: nat };
+    let defined = |value| LogicalTy::Defined {
+        r#type: expected.clone().into(),
+        value,
+    };
+    let mut l = vec![
+        ("x".into(), defined(n)),
+        ("skipped".into(), LogicalTy::None),
+    ];
+    k.check(&mut st, &l, &x, &expected).unwrap();
+    l.push(("y".into(), defined(nat)));
+    let error = k.check(&mut st, &l, &x, &expected).unwrap_err();
+    assert!(error.contains("another type"), "{error}");
+    l[2].1 = LogicalTy::Ty { r#type: n };
+    assert!(k.check(&mut st, &l, &x, &expected).is_err());
+    l[2].1 = defined(mk::c(&mut st, "NoSuchConstant", &[]));
+    assert!(k.check(&mut st, &l, &x, &expected).is_err());
+    l[2].1 = defined(x);
+    k.check(&mut st, &l, &y, &expected).unwrap();
+    l[2].1 = defined(mk::var(&mut st, "skipped"));
+    k.check(&mut st, &l, &y, &expected).unwrap();
+    let skipped = mk::var(&mut st, "skipped");
+    assert!(k.check(&mut st, &l, &skipped, &expected).is_err());
 }

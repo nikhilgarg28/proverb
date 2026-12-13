@@ -2021,17 +2021,38 @@ impl CheckedLogicEnv {
     /// entries. When one does not check, the telescope keeps those before
     /// it and the error is returned.
     pub fn set_telescope(&mut self, keep: usize, more: &[(Term, Option<Term>)]) -> Result<()> {
+        self.keep_telescope(keep)?;
+        for (domain, value) in more {
+            check_entry(
+                &mut self.kernel,
+                &mut self.telescope,
+                domain,
+                value.as_ref(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn keep_telescope(&mut self, keep: usize) -> Result<()> {
         self.own();
         if keep > self.telescope.entries.len() {
             return Err("a telescope kept longer than it is".into());
         }
         self.telescope.truncate(keep);
-        let mut context = std::mem::take(&mut self.telescope);
-        let result = more
-            .iter()
-            .try_for_each(|(d, v)| check_entry(&mut self.kernel, &mut context, d, v.as_ref()));
-        self.telescope = context;
-        result
+        Ok(())
+    }
+
+    /// As in `set_telescope`, with inputs interned in this environment.
+    pub(crate) fn set_telescope_ids(
+        &mut self,
+        keep: usize,
+        more: &[(Id, Option<Id>)],
+    ) -> Result<()> {
+        self.keep_telescope(keep)?;
+        for &(domain, value) in more {
+            check_entry_with(&mut self.kernel, &mut self.telescope, domain, |_| Ok(value))?;
+        }
+        Ok(())
     }
 
     /// Run `f` under the kept telescope extended by `extra` entries. The
@@ -2255,10 +2276,20 @@ fn check_entry(
     value: Option<&Term>,
 ) -> Result<()> {
     let domain = k.input(domain)?;
+    check_entry_with(k, context, domain, |k| {
+        value.map(|v| k.input(v)).transpose()
+    })
+}
+
+fn check_entry_with(
+    k: &mut Kernel,
+    context: &mut Context,
+    domain: Id,
+    value: impl FnOnce(&mut Kernel) -> Result<Option<Id>>,
+) -> Result<()> {
     k.sort_of(context, domain)?;
-    match value {
+    match value(k)? {
         Some(value) => {
-            let value = k.input(value)?;
             let inferred = k.infer(context, value)?;
             if !k.equal(context, inferred, domain)? {
                 return Err("a defined variable's value has another type".into());
