@@ -295,6 +295,8 @@ fn build_chapter13(
                     "no fact in scope proves what this needs",
                     "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
                 )
+            } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
+                Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
                 && e.detail.contains("does not have the signature of")
             {

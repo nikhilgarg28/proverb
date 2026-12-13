@@ -3587,6 +3587,13 @@ enum Frame {
         params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     },
+    /// A lexical borrow of a path. The name is a Core local for the
+    /// duration of the hold, so reborrows are rooted in that local.
+    Hold {
+        x: String,
+        exclusive: bool,
+        p: c::Place,
+    },
     /// `hold x = f(args; ts) -> (ys)` (`core.check.accessor`): the place
     /// an accessor yields, held until `release x`.
     HoldCall {
@@ -3721,6 +3728,17 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                     chain,
                 ),
                 Frame::Destruct { p } => (c::Stmt::Destruct { p, rest }, vec![], chain),
+                Frame::Hold { x, exclusive, p } => (
+                    c::Stmt::Hold {
+                        x,
+                        exclusive,
+                        p,
+                        apart: vec![],
+                        rest,
+                    },
+                    vec![],
+                    chain,
+                ),
                 Frame::HoldCall {
                     x,
                     f,
@@ -7560,7 +7578,7 @@ enum Binding {
     /// Copied out of a place matched by `&` or `&mut`.
     Read,
     /// By `&` or `&mut`: the name stands for the place.
-    Alias,
+    Alias(bool),
 }
 
 #[derive(Debug, Clone)]
@@ -7859,7 +7877,10 @@ impl<'a> Body<'a> {
             let copied = a.guard.is_none()
                 && a.name.is_none()
                 && matches!(a.code, ArmCode::Expr(e) if plain_expr(e));
-            if leaves[i] > 1 && !copied {
+            // Each arm with path holds has its own lexical roots. The
+            // body must live inside those holds even for an or-pattern.
+            let borrowed = matches!(a.code, ArmCode::Expr(_)) && a.pat.is_some_and(binds_alias);
+            if leaves[i] > 1 && !copied && !borrowed {
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
                     let ty = self.tys.ty(self.st, a.node, self.f_local_ty(x))?;
                     let x = self.local(x);
@@ -8290,6 +8311,17 @@ impl<'a> Body<'a> {
     /// `let p = e`, or `let p = e else { b }`, with a pattern that is not
     /// a name: its bindings are declared first, the tree on a path of its
     /// own, and the code after the `let` a join point a match jumps to.
+    fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
+        let x = self.fresh(&HELD[1..]);
+        self.push(Frame::Hold {
+            x: x.clone(),
+            exclusive,
+            p: place,
+        });
+        self.aliases.insert(local, c::Place::Loc { x: x.clone() });
+        x
+    }
+
     fn let_pattern(
         &mut self,
         pat: &t::Pat,
@@ -8299,6 +8331,22 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         let (place, by_value) = self.matched(init)?;
         if self.ended() {
+            return Ok(());
+        }
+        // A simple reference binding always succeeds. Emit the borrow
+        // here, outside any decision-tree join, so it surrounds the
+        // continuation and uses the same exit paths as accessor holds.
+        if let t::PatKind::Bind {
+            local,
+            mode,
+            sub: None,
+        } = &pat.kind
+            && *mode != t::BindMode::ByValue
+            && name.is_none()
+            && els.is_none()
+        {
+            let x = self.hold_path(*local, place, *mode == t::BindMode::ByRefMut);
+            self.holds.push(x);
             return Ok(());
         }
         for x in pat_locals(pat) {
@@ -8439,7 +8487,8 @@ impl<'a> Body<'a> {
                                     "a binding by reference to an element of an array",
                                 );
                             }
-                            _ => Binding::Alias,
+                            t::BindMode::ByRefMut => Binding::Alias(true),
+                            t::BindMode::ByRef => Binding::Alias(false),
                         };
                         row.binds.push((*local, col.place.clone(), how));
                         match sub {
@@ -8872,8 +8921,23 @@ impl<'a> Body<'a> {
         let arm = &arms[row.arm];
         let at = mem::replace(&mut self.at, arm.node);
         let bound_from = self.seg.flow.scope.len();
+        let outer_holds = self.alias_holds.len();
+        let arm_scope = matches!(arm.code, ArmCode::Expr(_))
+            && row
+                .binds
+                .iter()
+                .any(|(_, _, b)| matches!(b, Binding::Alias(_)));
+        if arm_scope {
+            self.level += 1;
+        }
         for (x, place, how) in &row.binds {
-            if *how == Binding::Alias {
+            if let Binding::Alias(exclusive) = how {
+                if arm_scope {
+                    let h = self.hold_path(*x, place.clone(), *exclusive);
+                    self.seg.flow.whole.insert(h.clone());
+                    self.alias_holds.push((self.level, h));
+                    continue;
+                }
                 // the same place on every path to the arm
                 match self.aliases.get(x) {
                     Some(p) if p != place => {
@@ -8918,7 +8982,13 @@ impl<'a> Body<'a> {
             match &exits[row.arm] {
                 ArmExit::Inline => {
                     let outer = fx.match_depths.last().copied().unwrap_or(depth);
-                    fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
+                    if arm_scope && let ArmCode::Expr(body) = &arm.code {
+                        fx.expr_into(body, dest.clone())?;
+                        fx.release_aliases(fx.level);
+                        fx.leave_to(depth, outer.min(depth), end, arrivals)?;
+                    } else {
+                        fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
+                    }
                 }
                 ArmExit::Join(j) => {
                     if !fx.ended() {
@@ -8942,11 +9012,20 @@ impl<'a> Body<'a> {
             }
             Ok(())
         };
+        let leave_arm = |fx: &mut Self| {
+            if arm_scope {
+                fx.alias_holds.truncate(outer_holds);
+                fx.level -= 1;
+            }
+        };
         let Some(guard) = arm.guard else {
-            return go(self, arrivals);
+            let result = go(self, arrivals);
+            leave_arm(self);
+            return result;
         };
         let o = self.operand(guard)?;
         if self.ended() {
+            leave_arm(self);
             return Ok(());
         }
         let h = self.fresh("h");
@@ -8968,6 +9047,10 @@ impl<'a> Body<'a> {
         let fail = {
             let child = Seg::new(self.seg.flow.clone());
             let parent = mem::replace(&mut self.seg, child);
+            if arm_scope {
+                self.release_aliases(self.level);
+            }
+            leave_arm(self);
             let r = self.end_to(bound_from).and_then(|()| {
                 self.tree(rows[1..].to_vec(), arms, exits, end, depth, dest, arrivals)
             });
