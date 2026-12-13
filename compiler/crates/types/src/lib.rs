@@ -56,15 +56,19 @@ pub struct Checked {
     /// the signatures every body was checked against
     pub sigs: Sigs,
     /// one per function of `sigs`: the types found in its body, if they
-    /// were kept and it has a body that was checked
+    /// were kept and it has a body that was checked. Empty when the
+    /// workers exported function trees directly.
     pub bodies: Vec<Option<Body>>,
     /// Client function trees already exported by the body workers. Retain
     /// their order and defer reporting any export failure until after all
     /// type and declaration diagnostics.
     exported: Option<Vec<typed_out::Export>>,
+    /// Export workers drop their type maps. Keep the same call sites used
+    /// for trait-import warnings for the later foreign declaration check.
+    exported_calls: Option<Vec<Vec<(u32, FnId)>>>,
     /// one per function of `sigs`: for a function whose body is not checked
     /// as runtime code, the types found in its signature's logical code,
-    /// if they were kept and it has any
+    /// if they were kept and it has any. Empty on direct export.
     pub logical: Vec<Option<Body>>,
     /// one per implementation of `sigs`, one per associated type of it:
     /// the types found in the logical code of its value, if they were kept
@@ -626,7 +630,7 @@ fn run(
             }
             (body, counted.then_some((key, Outcome::Computed)))
         };
-        let (result, status) = body();
+        let (mut result, status) = body();
         // Keep export outside the recorded read set of type checking.
         // A typed result can be reused across a change to its consumer.
         let tree = (export
@@ -640,6 +644,12 @@ fn run(
                 result.body.as_ref().or(result.logical.as_ref()),
             )
         });
+        if export {
+            // Keep the call summary and diagnostics. No expression table
+            // needs to cross the worker boundary alongside the tree.
+            result.body = None;
+            result.logical = None;
+        }
         if let (Some(stream), Some(Ok(tree))) = (stream, &tree) {
             (stream.ready)(route(index), tree);
         }
@@ -663,8 +673,9 @@ fn run(
         files[file.0 as usize].diags.push(d);
     }
     let count = sigs.fns.len();
-    let mut bodies: Vec<_> = (0..count).map(|_| None).collect();
-    let mut logical: Vec<_> = (0..count).map(|_| None).collect();
+    let slots = if export { 0 } else { count };
+    let mut bodies: Vec<_> = (0..slots).map(|_| None).collect();
+    let mut logical: Vec<_> = (0..slots).map(|_| None).collect();
     let mut callees = vec![vec![]; count];
     let mut body_reuse = replay::Reuse::default();
     let mut revisions = if incremental.is_some() {
@@ -728,8 +739,10 @@ fn run(
                             revisions[i] = status.map(|(key, _)| key);
                         }
                         files[sigs.fns[i].file.0 as usize].locals.extend(r.locals);
-                        bodies[i] = r.body;
-                        logical[i] = r.logical;
+                        if !export {
+                            bodies[i] = r.body;
+                            logical[i] = r.logical;
+                        }
                         callees[i] = r.callees;
                     }
                 }
@@ -756,6 +769,7 @@ fn run(
             sigs,
             bodies,
             exported,
+            exported_calls: export.then_some(callees),
             logical,
             associated,
             structs,
