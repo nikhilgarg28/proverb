@@ -547,6 +547,9 @@ struct Fcx<'c, 'r> {
     /// the results `v # (p)` that pass the function's own `gives`: its
     /// body's tail and a `return`'s value (`fn.contract.return`)
     return_tails: Vec<u32>,
+    /// The keys a value returned alone leaves to its type, each with
+    /// the value (`fn.result.logical`): its type must fix each.
+    returned_keys: Vec<(Ty, usize, u32, Span)>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
@@ -756,6 +759,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         fcx.return_tails.push(t.index());
     }
     fcx.body(body, ret, why);
+    fcx.returned_keys_fixed();
     fcx.unused_locals(decl);
     fcx.finish()
 }
@@ -790,6 +794,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             for_iterator: None,
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
+            returned_keys: Vec::new(),
             call_input_indices: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
@@ -1704,7 +1709,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .locals
                 .get(&decl)
                 .map_or_else(|| "a logical index".into(), |local| local.name.clone()),
-            Kind::CallResult(..) => "the call's logical result".into(),
+            // the key a call gives, named by the call as written
+            Kind::CallResult(call, _, _) => {
+                let n = self.cx.reader.node(self.file, call);
+                let text = self.cx.reader.text(self.file);
+                format!(
+                    "the key {} gives",
+                    &text[n.span().start as usize..n.span().end as usize]
+                )
+            }
             Kind::Never => "!".to_string(),
             Kind::Var(i) => match self.vars[i as usize].kind {
                 VarKind::Int => "{integer}".to_string(),
@@ -3056,6 +3069,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Each key a value returned alone leaves to its type is fixed by it
+    /// (`fn.result.logical`): `None` for `Option<Ref<j, u32>>` fixes none.
+    fn returned_keys_fixed(&mut self) {
+        for (v, j, node, span) in std::mem::take(&mut self.returned_keys) {
+            let t = self.resolved_type(v);
+            if !matches!(self.kind(t), Kind::Var(_)) {
+                continue;
+            }
+            // a value that does not return, or one already in error
+            let value = self.exprs.iter().rev().find(|e| e.0 == node).map(|e| e.1);
+            if value.is_some_and(|t| {
+                let t = self.resolved_type(t);
+                matches!(self.kind(t), Kind::Never | Kind::Error)
+            }) || self.diags.iter().any(|(file, d)| {
+                *file == self.file
+                    && !d.is_warning()
+                    && d.primary.span.start >= span.start
+                    && d.primary.span.start < span.end
+            }) {
+                continue;
+            }
+            let name = self.sig.logical_results[j].name.clone();
+            let d = Diagnostic::new(
+                codes::MISMATCH,
+                format!("the returned value does not fix the logical result `{name}`"),
+                span,
+                format!("its type does not say which `{name}` it is at"),
+            )
+            .help("return every result as a tuple, the logical result first");
+            self.report(d);
+        }
+    }
+
     /// A function's body against its result.
     /// The type a body gives back: the result, and before it each logical
     /// result the signature names (`fn.result.logical`), as written
@@ -3127,7 +3173,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let named = (0..f.logical_results.len())
             .all(|j| crate::defaults::mentions(&self.tys, f.ret, (f.generics.len() + j) as u32));
         if items.len() != f.logical_results.len() + runtime && named {
-            return ret;
+            // each key is inferred from the value, once for the whole of
+            // it: arms that give different keys do not agree
+            let mut inferred: Vec<Ty> = (0..f.generics.len() as u32)
+                .map(|i| self.mk(Kind::Param(i)))
+                .collect();
+            for (j, g) in f.logical_results.iter().enumerate() {
+                inferred.push(match g.opaque_index {
+                    Some(_) => {
+                        let v = self.fresh(VarKind::Any);
+                        if let Some(value) = value {
+                            self.returned_keys.push((v, j, value.index(), value.span()));
+                        }
+                        v
+                    }
+                    None => unknown,
+                });
+            }
+            return self.tys.subst(f.ret, &inferred);
         }
         match self.kind(ret) {
             Kind::Tuple(l) if runtime != 1 && self.tys.list(l).len() == runtime => {

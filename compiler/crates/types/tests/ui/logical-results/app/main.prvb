@@ -38,6 +38,15 @@ fn same<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) { r }
 // a result whose type does not name the logical result: the body returns both
 fn lost(x: u32) -> (j: Lifetime, y: u32) { x }
 
+// arms that give different keys, and a value that fixes none
+fn pick<M: Mint2>(m: &M, n: &M, c: bool) -> (k: Lifetime, r: Ref<k, u32>) {
+    if c { m.mint() } else { n.mint() }
+}
+fn none() -> (j: Lifetime, x: Option<Ref<j, u32>>) {
+    None
+}
+trait Mint2 { fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>); }
+
 trait A { type In<k: Lifetime>; }
 struct S { }
 impl A for S { type In<k: Lifetime> = Ref<k, u32>; }
