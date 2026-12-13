@@ -4565,3 +4565,27 @@ fn chapter13_keeps_path_borrows_until_their_lexical_exit() {
         }
     }
 }
+
+#[test]
+fn chapter13_distinguishes_possible_assignment_from_definite_initialization() {
+    let w = Workspace::new();
+    for (body, allowed) in [
+        ("let x; x = 1u32; x = 2u32; x", false),
+        ("let mut x; x = 1u32; x = 2u32; x", true),
+        ("let x; if flag { x = 1u32; } x = 2u32; x", false),
+        ("let x; if flag { x = 1u32; } else { x = 2u32; } x", true),
+        ("let x; loop { x = 1u32; if flag { break; } } x", false),
+    ] {
+        w.write("main.prvb", format!("fn f(flag: bool) -> u32 {{ {body} }}"));
+        let out = w.run(&["check", "--chapter13", "--loose", "."]);
+        if allowed {
+            success(out);
+        } else {
+            assert!(
+                out.status.code() == Some(1) && text(&out).contains("P0302"),
+                "{body}: {}",
+                text(&out)
+            );
+        }
+    }
+}

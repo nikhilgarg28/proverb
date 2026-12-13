@@ -20,9 +20,8 @@ pub struct Stop {
     /// that stops.
     pub stage: &'static str,
     pub why: String,
-    /// A proof of a logic fn's `needs` the search does not find, where the
-    /// call stands (file, node): a user error, not a form left for later.
-    pub unproved: Option<(u32, proverb_typed::NodeId, String)>,
+    /// A source error at a particular node.
+    pub diagnostic: Option<(crate::from_typed::SourceError, proverb_typed::NodeId)>,
     /// A compiler bug, not a form left for later (P0907).
     pub internal: bool,
 }
@@ -53,7 +52,7 @@ pub fn chapter13_program(
                 return Err(Stop {
                     stage: "typed trees",
                     why: why.what,
-                    unproved: None,
+                    diagnostic: None,
                     internal: false,
                 });
             }
@@ -72,7 +71,7 @@ pub fn chapter13_program(
                 return Err(Stop {
                     stage: "typed trees",
                     why: format!("the standard library's `{path}`: {}", why.what),
-                    unproved: None,
+                    diagnostic: None,
                     internal: false,
                 });
             }
@@ -82,7 +81,7 @@ pub fn chapter13_program(
     elaborate_program_with_origins(st, &env, &decls).map_err(|e| Stop {
         stage: "elaboration",
         why: e.to_string(),
-        unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
+        diagnostic: e.diagnostic.map(|d| (d, e.node)),
         internal: e.internal,
     })
 }
@@ -97,7 +96,7 @@ fn own_trees(
         own.push(tree.map_err(|why| Stop {
             stage: "typed trees",
             why: why.what,
-            unproved: None,
+            diagnostic: None,
             internal: false,
         })?);
     }
@@ -118,7 +117,7 @@ fn std_trees(
         std.push(tree.map_err(|why| Stop {
             stage: "typed trees",
             why: format!("the standard library's `{path}`: {}", why.what),
-            unproved: None,
+            diagnostic: None,
             internal: false,
         })?);
     }
@@ -143,7 +142,7 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
     Stop {
         stage: "elaboration",
         why: e.to_string(),
-        unproved: e.unproved.as_ref().map(|u| (u.file, e.node, u.help())),
+        diagnostic: e.diagnostic.map(|d| (d, e.node)),
         internal: e.internal,
     }
 }
