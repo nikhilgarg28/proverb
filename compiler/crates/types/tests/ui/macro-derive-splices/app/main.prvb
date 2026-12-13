@@ -1,0 +1,27 @@
+// Splices in a derive's template (RFC 0016, `macro.template`): what a run
+// places for each splice is recorded in `runs.txt` (`type:k` is the type
+// of the subject's field `k`, `field:k` the field itself). A generated
+// method's types are the subject's own: `P`'s `first` gives `u32`, `Q`'s
+// gives `bool`.
+use std::macros::{Struct, Impl};
+
+macro fn first<S>(s: Struct<S>) -> Impl<S> {
+    match s.fields.get(0usize) {
+        Some(f) => `impl S { fn first(&self) -> $(f.ty) { self.$f } }`,
+        None => `impl S {}`,
+    }
+}
+
+#[derive(first)]
+struct P { a: u32, b: bool }
+
+#[derive(first)]
+struct Q { on: bool }
+
+fn main() -> u32 {
+    let p = P { a: 43u32, b: true };
+    let q = Q { on: true };
+    let _on: bool = q.first();
+    let _wrong: bool = p.first();
+    p.first()
+}

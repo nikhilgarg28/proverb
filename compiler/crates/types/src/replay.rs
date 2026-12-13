@@ -781,6 +781,8 @@ struct CheckedBody {
     arena: Interner,
     exprs: Vec<(u32, Ty)>,
     pats: Vec<(u32, Ty)>,
+    /// what each splice of a template places, in a macro's body
+    spliced: Vec<(u32, Ty)>,
     locals: Vec<(u32, BodyLocal)>,
     calls: Vec<EncodedCall>,
     implementations: Vec<crate::ImplId>,
@@ -866,6 +868,11 @@ pub(crate) fn encode_body(
     let pats = sorted(&body.pats)
         .into_iter()
         .map(|(&index, &value)| Some((node(index)?, ty(value))))
+        .collect::<Option<_>>()?;
+    let spliced = body
+        .spliced
+        .iter()
+        .map(|&(index, value)| Some((node(index)?, ty(value))))
         .collect::<Option<_>>()?;
     let props = body
         .props
@@ -1029,6 +1036,7 @@ pub(crate) fn encode_body(
         arena,
         exprs,
         pats,
+        spliced,
         locals,
         calls,
         implementations,
@@ -1066,6 +1074,7 @@ pub(crate) fn decode_body(
         mut arena,
         exprs,
         pats,
+        spliced,
         locals,
         calls,
         call_input_indices,
@@ -1170,6 +1179,10 @@ pub(crate) fn decode_body(
         .into_iter()
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
         .collect::<Option<_>>()?;
+    let spliced = spliced
+        .into_iter()
+        .map(|(index, value)| Some((node(index)?, ty(value)?)))
+        .collect::<Option<_>>()?;
     let locals = locals
         .into_iter()
         .map(|(index, value)| {
@@ -1251,6 +1264,7 @@ pub(crate) fn decode_body(
         local: into.into_local(),
         exprs,
         pats,
+        spliced,
         locals,
         calls,
         implementations,

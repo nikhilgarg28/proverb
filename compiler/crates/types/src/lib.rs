@@ -28,7 +28,7 @@ pub mod ty;
 pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyConstruction, BodyLocal, BodyOpened, Lending};
-pub use declaring::{DeriveUse, Run, fixed_runs, recorded_runs};
+pub use declaring::{DeriveUse, Placed, Run, fixed_runs, recorded_runs};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
@@ -96,6 +96,8 @@ pub struct Declaring {
     pub closure: Vec<FnId>,
     /// whether the rest of the package is still to be checked
     pub pending: bool,
+    /// what each use's run gave, once it has run
+    pub runs: Vec<declaring::Run>,
     /// whether the types of locals are kept
     locals: bool,
     /// whether the standard library's bodies are checked
@@ -545,6 +547,7 @@ fn run(
                     pending: true,
                     locals,
                     std_bodies,
+                    runs: Vec::new(),
                     carried: FastMap::default(),
                     other_diags: Vec::new(),
                     signatures: replay::Reuse::default(),
@@ -563,6 +566,9 @@ fn run(
     {
         let reported = declaring::inject(&reader, &mut sigs, &declared.uses, &runs);
         sigs.diags.extend(reported);
+    }
+    if let Some(declared) = &mut declared {
+        declared.runs = runs;
     }
     // where the package uses declaring macros, the closure is checked
     // first, alone, and the rest after the uses ran (`macro.fn.tier`)

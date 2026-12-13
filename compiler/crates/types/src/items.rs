@@ -4267,6 +4267,36 @@ pub(crate) fn function(
     owner: Option<ImplId>,
     trait_context: Option<TraitApplication>,
 ) -> FnId {
+    function_spliced(
+        reader,
+        sigs,
+        aliases,
+        file,
+        n,
+        outer,
+        self_ty,
+        owner,
+        trait_context,
+        None,
+    )
+}
+
+/// [`function`] for a declaration a derive generates from a template
+/// (`macro.fn.tier`): each splice in its signature is the type `spliced`
+/// gives it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn function_spliced(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
+    file: FileId,
+    n: Node<'_>,
+    outer: &[Generic],
+    self_ty: Option<Ty>,
+    owner: Option<ImplId>,
+    trait_context: Option<TraitApplication>,
+    spliced: Option<&crate::ty::FastMap<u32, Ty>>,
+) -> FnId {
     let text = reader.text(file);
     let mut generics = read_generics(reader, file, n, outer);
     // where a `Some` type may be written in the signature
@@ -4380,8 +4410,10 @@ pub(crate) fn function(
         filled: Some(&mut filled),
         equalities: Vec::new(),
         some: SomeAt::No,
-        spliced: None,
+        spliced,
     };
+    // in a generated declaration, a type may be placed by a splice
+    let written_type = |k: K| is_type_node(k) || (spliced.is_some() && k == K::Splice);
     let mut receiver = None;
     let mut written_receiver = None;
     let mut params = Vec::new();
@@ -4409,7 +4441,7 @@ pub(crate) fn function(
                 K::Param => {
                     let (Some(pname), Some(tnode)) = (
                         p.child(K::Ident),
-                        p.children().find(|c| is_type_node(c.kind())),
+                        p.children().find(|c| written_type(c.kind())),
                     ) else {
                         continue;
                     };
@@ -4452,7 +4484,7 @@ pub(crate) fn function(
                 let mut tys = Vec::new();
                 let mut mode = Mode::Val;
                 for p in named.children().filter(|c| c.kind() == K::Param) {
-                    let Some(tnode) = p.children().find(|c| is_type_node(c.kind())) else {
+                    let Some(tnode) = p.children().find(|c| written_type(c.kind())) else {
                         continue;
                     };
                     if p.child(K::Ident)
@@ -4484,7 +4516,7 @@ pub(crate) fn function(
                 };
                 (ty, mode, Some(named.span()))
             }
-            None => match r.children().find(|c| is_type_node(c.kind())) {
+            None => match r.children().find(|c| written_type(c.kind())) {
                 Some(tnode) => {
                     let (mode, inner) = mode_of(tnode);
                     let ty = match inner {

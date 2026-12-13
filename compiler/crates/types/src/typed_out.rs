@@ -165,10 +165,104 @@ fn emit_generated(resolved: &Resolved, checked: &crate::Checked, id: FnId) -> R<
     else {
         return unsupported(decl, "a generated method whose macro was not checked");
     };
-    let mut e = Emit::new(resolved, sigs, body, &m.generics, f.file);
+    // what the run placed at each splice of the template: a field of the
+    // subject, or its type (`macro.value.decl`)
+    let placed: Vec<(u32, crate::declaring::Placed)> = checked
+        .declaring
+        .as_ref()
+        .and_then(|d| d.runs.iter().find(|r| r.use_index == g.use_index))
+        .map(|run| {
+            let macro_decl = resolved.world.file(m.file).parsed.tree.node(m.node);
+            let mut templates = Vec::new();
+            if let Some(block) = macro_decl.child(K::Block) {
+                templates_in(block, &mut templates);
+            }
+            templates
+                .get(run.template as usize)
+                .map(|t| {
+                    own_parts(*t)
+                        .0
+                        .iter()
+                        .map(|s| s.index())
+                        .zip(run.parts.iter().copied())
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    let fields = &sigs.adts[&g.subject].fields;
+    let field_of = |p: crate::declaring::Placed| match p {
+        crate::declaring::Placed::FieldType(k) | crate::declaring::Placed::Field(k) => {
+            fields.get(k as usize)
+        }
+    };
+    // the types only the run knows: each a type parameter the macro's body
+    // was checked with, standing here for the field's type
+    let view = crate::ty::View {
+        global: &sigs.interner,
+        local: &body.local,
+    };
+    let mut opaque: HashMap<u32, Ty> = HashMap::new();
+    for &(node, p) in &placed {
+        if let (Some(&(_, ty)), Some(field)) =
+            (body.spliced.iter().find(|(n, _)| *n == node), field_of(p))
+            && let Kind::Param(i) = view.kind(ty)
+        {
+            opaque.insert(i, field.ty);
+        }
+    }
+    let mut generics = m.generics.clone();
+    let mut extended = Vec::new();
+    if let Some(&most) = opaque.keys().max() {
+        for i in generics.len() as u32..=most {
+            let mut g = m
+                .generics
+                .first()
+                .cloned()
+                .unwrap_or_else(|| crate::items::Generic {
+                    decl: u32::MAX,
+                    name: String::new(),
+                    kind: GenericKind::Type,
+                    opaque_index: None,
+                    maybe_linear: true,
+                    copy: false,
+                    logical: false,
+                    bound_nodes: Vec::new(),
+                    default: None,
+                    in_contract: false,
+                    closed: false,
+                });
+            g.decl = u32::MAX;
+            g.name = format!("$placed#{i}");
+            g.bound_nodes = Vec::new();
+            extended.push(i);
+            generics.push(g);
+        }
+    }
+    let mut e = Emit::new(resolved, sigs, body, &generics, f.file);
+    for &(node, p) in &placed {
+        if let (crate::declaring::Placed::Field(_), Some(field)) = (p, field_of(p)) {
+            e.spliced_fields.insert(node, field.name.clone());
+        }
+    }
     let path = e.path(fn_path(resolved, sigs, id));
     let kind = t::DeclKind::Fn(e.fn_decl(decl, f)?);
+    // each placed type as the typed program writes it
+    let mut placed_tys = Vec::new();
+    for i in &extended {
+        if let Some(&ty) = opaque.get(i) {
+            placed_tys.push((format!("$placed#{i}"), e.ty(decl, ty)?));
+        }
+    }
     let mut d = e.finish(path, f.file, f.node, kind);
+    for (name, tid) in placed_tys {
+        let concrete = d.tys[tid.0 as usize].clone();
+        for ty in &mut d.tys {
+            if matches!(ty, t::Ty::Param(p) if *p == name) {
+                *ty = concrete.clone();
+            }
+        }
+    }
     // the subject for the macro's type parameter
     if let Some(name) = crate::declaring::subject_param(sigs, m)
         .and_then(|i| m.generics.get(i))
@@ -457,6 +551,9 @@ struct Emit<'a> {
     /// the types that code names as type arguments of functions that build
     /// code, each numbered as `Macro::shape_path` numbers it
     shapes: Vec<Ty>,
+    /// in a method a derive generated, the field of the subject each
+    /// `.$f` names, by the splice's node (`macro.value.decl`)
+    spliced_fields: HashMap<u32, String>,
 }
 
 /// What of a macro an [`Emit`] is emitting (`macro.fn`).
@@ -619,6 +716,7 @@ impl<'a> Emit<'a> {
             form: Form::Plain,
             type_locals: HashMap::new(),
             shapes: Vec::new(),
+            spliced_fields: HashMap::new(),
         }
     }
 
@@ -795,17 +893,12 @@ impl<'a> Emit<'a> {
             },
             Kind::Array(..) => return unsupported(at, "an array whose length is a parameter"),
             Kind::Slice(elem) => t::Ty::Slice(self.ty_in(at, elem, args)?),
-            // in a macro's own code, a code type is opaque: the run never
-            // looks at what its type arguments are, so they are `()`
-            Kind::Adt(item, l)
-                if matches!(self.form, Form::Run { .. })
-                    && self
-                        .resolved
-                        .world
-                        .lang
-                        .iter()
-                        .any(|(name, id)| *id == item && name.starts_with("macros.")) =>
-            {
+            // code is opaque in the core: nothing that runs looks at the
+            // type arguments of a type that stands for code, so they are
+            // `()` wherever one is written, in a macro's own code and in
+            // the fields of the declarations it reads (`f.ty`). The data a
+            // macro reads (`Struct`, `Field`, `ConstArray`) keeps its own.
+            Kind::Adt(item, l) if self.phantom_code(item) => {
                 let unit = self.intern(t::Ty::Tuple(Vec::new()));
                 t::Ty::Adt {
                     path: self.path(item_path(self.resolved, item)),
@@ -1032,6 +1125,21 @@ impl<'a> Emit<'a> {
             Some(&ty) => self.ty(n, ty),
             None => unsupported(n, "an expression this stage did not type"),
         }
+    }
+
+    /// Whether `item` is a type of `std::macros` that stands for code and
+    /// holds nothing: `Expr`, `Type`, `Items`, `Fields`, `Impl`.
+    fn phantom_code(&self, item: ItemId) -> bool {
+        const PHANTOM: [&str; 5] = [
+            "macros.expr",
+            "macros.type",
+            "macros.items",
+            "macros.fields",
+            "macros.impl",
+        ];
+        PHANTOM
+            .iter()
+            .any(|name| self.resolved.world.lang_item(name) == Some(item))
     }
 
     fn is_copy(&self, ty: Ty) -> bool {
@@ -2488,11 +2596,13 @@ impl<'a> Emit<'a> {
             return unsupported(n, "a template this stage did not number");
         };
         let item = t::Macro::template_path(path, k);
-        let Some(code) = first_code(n) else {
+        if first_code(n).is_none() {
             return unsupported(n, "an empty template");
-        };
+        }
         let ty = self.expr_ty(n)?;
-        let mut call = self.made_call(n, item, code, ty)?;
+        // what the template's own splices and fillers place: of all the
+        // declarations of a template of declarations
+        let mut call = self.made_call(n, item, n, ty)?;
         // the template's types are those of the code that makes it
         if let t::ExprKind::Call { args, .. } = &mut call.kind {
             let mut types = self.own_type_values(n)?;
@@ -3120,20 +3230,29 @@ impl<'a> Emit<'a> {
             K::MatchesExpr => self.matches_form(n)?,
             K::FieldExpr => {
                 let base = n.children().find(|c| !c.is_token()).unwrap();
-                let field = n
-                    .children()
-                    .filter(|c| matches!(c.kind(), K::Ident | K::Int))
-                    .last()
-                    .ok_or_else(|| Unsupported {
-                        node: n.index(),
-                        what: "a field with no name".into(),
-                    })?;
+                // `.$f` in a generated method: the field the run placed
+                let field = match n.children().find(|c| c.kind() == K::Splice) {
+                    Some(s) => match self.spliced_fields.get(&s.index()) {
+                        Some(name) => name.clone(),
+                        None => return unsupported(n, "a field a template places"),
+                    },
+                    None => n
+                        .children()
+                        .filter(|c| matches!(c.kind(), K::Ident | K::Int))
+                        .last()
+                        .ok_or_else(|| Unsupported {
+                            node: n.index(),
+                            what: "a field with no name".into(),
+                        })?
+                        .text(self.text)
+                        .to_string(),
+                };
                 if !self.place_expr(base) {
                     return unsupported(n, "a field of a value that is not a place");
                 }
                 t::ExprKind::Field {
                     base: Box::new(self.expr(base)?),
-                    field: field.text(self.text).to_string(),
+                    field,
                 }
             }
             K::TupleExpr => {
@@ -5660,7 +5779,7 @@ fn direct_splices<'a>(n: Node<'a>) -> Vec<Node<'a>> {
 /// The splices and fillers of a piece of template code that are its own:
 /// not those in the body of one of its fillers, nor in a template inside
 /// one of its splices.
-fn own_parts<'a>(code: Node<'a>) -> (Vec<Node<'a>>, Vec<Node<'a>>) {
+pub(crate) fn own_parts<'a>(code: Node<'a>) -> (Vec<Node<'a>>, Vec<Node<'a>>) {
     fn walk<'a>(n: Node<'a>, splices: &mut Vec<Node<'a>>, fills: &mut Vec<Node<'a>>) {
         for c in n.children().filter(|c| !c.is_token()) {
             match c.kind() {
@@ -5757,11 +5876,8 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
         // use and typed from this body there (`macro.fn.tier`); for the
         // macro's code it is a template with no body, as any is.
         if declares(resolved, sigs, body, *template) {
-            if !direct_splices(*template).is_empty() || first_fill(*template).is_some() {
-                return unsupported(
-                    *template,
-                    "a template of declarations with splices or fillers",
-                );
+            if first_fill(*template).is_some() {
+                return unsupported(*template, "a template of declarations with fillers");
             }
             let ret = e.expr_ty(*template)?;
             fills.push(0);
@@ -5949,12 +6065,12 @@ pub fn emit_macro(resolved: &Resolved, sigs: &Sigs, body: &Body, id: FnId) -> R<
             let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
             e.form = form();
             let own = e.path(t::Macro::template_path(&path, k));
-            let Some(code) = first_code(*template) else {
+            if first_code(*template).is_none() {
                 return unsupported(*template, "an empty template");
-            };
+            }
             // the values that stand for the type parameters, then the parts
             let mut params = e.type_value_params(decl, f)?;
-            params.extend(e.made_params(code)?);
+            params.extend(e.made_params(*template)?);
             let ret = e.expr_ty(*template)?;
             let kind = made_fn(params, ret, std::mem::take(&mut e.locals));
             run.push(e.finish(own, f.file, template.index(), t::DeclKind::Fn(kind)));

@@ -168,6 +168,8 @@ pub enum Value {
     /// the type of the subject's field at this place, which the run
     /// cannot look into
     FieldType(u32),
+    /// the subject's field at this place (`Field<S>`)
+    Field(u32),
     /// an integer, extended to 128 bits as its type extends it
     Int(u128),
     Bool(bool),
@@ -265,8 +267,8 @@ fn made_type(m: &t::Macro, v: Value) -> Result<t::Made, String> {
                 .collect::<Result<_, _>>()?,
             shape,
         }),
-        Value::FieldType(_) => Err(format!(
-            "the code of `{}` passes a field's type to a template, which is not built yet",
+        Value::FieldType(_) | Value::Field(_) => Err(format!(
+            "the code of `{}` passes a field to a template of code, which is not built yet",
             m.path
         )),
         _ => Err(format!(
@@ -363,12 +365,20 @@ fn made(macros: &typed_out::Macros, m: &t::Macro, v: Value) -> Result<t::Made, S
             Err(format!("the code of `{}` yields a value, not code", m.path))
         }
         Value::FieldType(_) => Err(format!("the code of `{}` yields a type, not code", m.path)),
+        Value::Field(_) => Err(format!("the code of `{}` yields a field, not code", m.path)),
     }
 }
 
 /// Elaborate the macros' own code and what it reaches, after `library`,
 /// and hand it to `code`, which checks and compiles it. A proof the code
 /// lacks is the user's to give: where it is needed goes to `unproved`.
+/// Whether a macro's code must be loaded: it yields what running it
+/// makes. One the compiler supplies has no code to load: only a macro that
+/// runs reaches it.
+fn needs_run(m: &t::Macro) -> bool {
+    m.fixed.is_none() && m.supplied.is_none()
+}
+
 fn load_macro_code(
     st: &mut Store,
     macros: &typed_out::Macros,
@@ -527,9 +537,7 @@ pub fn run_declaring(
     };
     // the code is loaded only when a use must run it: a macro that is one
     // template yields it without running
-    let runs = macros
-        .values()
-        .any(|m| m.as_ref().is_ok_and(|m| m.fixed.is_none()));
+    let runs = macros.values().any(|m| m.as_ref().is_ok_and(needs_run));
     if runs {
         let mut unproved = None;
         load_macro_code(
@@ -552,6 +560,7 @@ pub fn run_declaring(
             Some(Err(why)) => return Err(stop(why.what.clone(), None, Vec::new())),
             None => continue,
         };
+        let mut placed = Vec::new();
         let yielded = match &m.fixed {
             Some(t::Made::Template { template, .. }) => template.clone(),
             Some(_) => {
@@ -584,7 +593,24 @@ pub fn run_declaring(
                             .take(m.type_params as usize)
                             .enumerate()
                             .all(|(k, p)| *p == Value::TypeArgument(k as u32));
-                        if !identity || parts.len() != m.type_params as usize {
+                        // what each splice places: a field of the
+                        // subject, or its type
+                        let fields = parts
+                            .iter()
+                            .skip(m.type_params as usize)
+                            .map(|p| match p {
+                                Value::FieldType(k) => Some(proverb_types::Placed::FieldType(*k)),
+                                Value::Field(k) => Some(proverb_types::Placed::Field(*k)),
+                                _ => None,
+                            })
+                            .collect::<Option<Vec<_>>>();
+                        if let Some(fields) = fields {
+                            placed = fields;
+                        }
+                        if !identity
+                            || parts.len() < m.type_params as usize
+                            || placed.len() != parts.len() - m.type_params as usize
+                        {
                             return Err(stop(
                                 format!(
                                     "a use of `{path}` whose template is given other types or parts"
@@ -628,6 +654,7 @@ pub fn run_declaring(
         out.push(proverb_types::Run {
             use_index: i as u32,
             template,
+            parts: placed,
         });
     }
     if !stopped.is_empty() {
@@ -666,9 +693,7 @@ fn own_trees(
     let mut named = typed_out::emit_unplaced(resolved, checked);
     // the declarations the macros' code may reach, as they are before
     // placement; none where no macro has code to run
-    let runs = macros
-        .values()
-        .any(|m| m.as_ref().is_ok_and(|m| m.fixed.is_none()));
+    let runs = macros.values().any(|m| m.as_ref().is_ok_and(needs_run));
     let before: Vec<t::TypedDecl> = if runs {
         named
             .iter()

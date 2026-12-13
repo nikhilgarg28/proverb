@@ -920,7 +920,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let ty = self.in_macro_code(|cx| cx.check(code, None));
         let ty = self.shallow(ty);
-        match self.declaration_type(ty) {
+        let placed = match self.declaration_type(ty) {
             Some("macros.field_of") => {
                 let Kind::Adt(_, args) = self.tys.kind(ty) else {
                     return self.error_ty();
@@ -944,7 +944,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
                 self.error_ty()
             }
-        }
+        };
+        // the field's type, by the splice that names it: what a use
+        // generates reads it there
+        self.spliced.insert(s.index(), placed);
+        placed
     }
 
     /// An `impl` a template declares, for a type its macro names: each

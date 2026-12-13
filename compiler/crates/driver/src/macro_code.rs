@@ -201,6 +201,7 @@ impl MacroCode for MacroRun<'_> {
                         .collect(),
                 )])),
                 Value::FieldType(k) => Ok(made(Made::FieldType(k), Vec::new())),
+                Value::Field(k) => Ok(Val::Struct(vec![made(Made::FieldType(k), Vec::new())])),
                 Value::Int(v) => Ok(Val::Int(v)),
                 Value::Bool(b) => Ok(Val::Bool(b)),
                 Value::Char(ch) => Ok(Val::Char(ch)),
@@ -237,6 +238,16 @@ impl MacroCode for MacroRun<'_> {
                 Val::Int(v) => Value::Int(v),
                 Val::Bool(b) => Value::Bool(b),
                 Val::Char(ch) => Value::Char(ch),
+                // a `Field<S>`: its type, which says which field it is
+                Val::Struct(parts) => match parts.as_slice() {
+                    [Val::Made(at, inner)] if inner.is_empty() => {
+                        match Made::kind(*at, names.len() as u32) {
+                            Some(Made::FieldType(k)) => Value::Field(k),
+                            _ => return Err("a value that is neither code nor a literal".into()),
+                        }
+                    }
+                    _ => return Err("a value that is neither code nor a literal".into()),
+                },
                 _ => return Err("a value that is neither code nor a literal".into()),
             })
         }

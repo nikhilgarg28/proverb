@@ -605,7 +605,14 @@ fn runs_json(r: &Resolved, case: &Case) -> Value {
                     format!("{mp}/{mf}#{}", m.node),
                     run.template,
                     format!("{up}/{uf}"),
-                    u.node
+                    u.node,
+                    run.parts
+                        .iter()
+                        .map(|part| match part {
+                            proverb_types::Placed::FieldType(k) => json!(["type", k]),
+                            proverb_types::Placed::Field(k) => json!(["field", k]),
+                        })
+                        .collect::<Vec<_>>()
                 ])
             })
             .collect(),

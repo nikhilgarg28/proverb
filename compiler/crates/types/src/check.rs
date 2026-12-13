@@ -405,6 +405,9 @@ pub struct Body {
     pub exprs: FastMap<u32, Ty>,
     /// What each pattern takes apart.
     pub pats: FastMap<u32, Ty>,
+    /// In a macro's body, what each splice of a template places where a
+    /// type or a field is named, by node, sorted (`macro.value.decl`).
+    pub spliced: Vec<(u32, Ty)>,
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
@@ -3608,6 +3611,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 opened,
                 constructions,
                 let_hidden,
+                spliced: {
+                    let mut spliced: Vec<(u32, Ty)> = self.spliced.into_iter().collect();
+                    spliced.sort_unstable_by_key(|(n, _)| *n);
+                    spliced
+                },
             }),
             logical: None,
             hidden,

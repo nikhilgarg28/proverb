@@ -1735,7 +1735,8 @@ where
   each (ts : List Ty) (out : Array (List Ty × Nat)) (somes : Array Ty) : List Ty × Array (List Ty × Nat) × Array Ty :=
     ts.foldl (fun (acc, o, s) t => let (t, o, s) := hideResult key args t o s; (acc ++ [t], o, s)) ([], out, somes)
 
-def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none) : FnSig :=
+def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : Option Ty) (traitContext : Option TraitApplication := none)
+    (spliced : Std.HashMap Nat Ty := {}) : FnSig :=
   Id.run do
   let f := w.files[fi]!.src
   let tf := w.files[fi]!
@@ -1752,7 +1753,9 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     for tok in [clause:f.elems[clause]!.next] do
       if let some (.loc d "generic") := tf.names[tok]? then
         gens := gens.map fun g => if g.decl == d then {g with inContract := true} else g
-  let sc : TyScope := { file := fi, generics := gens, selfTy := owner, traitContext }
+  let sc : TyScope := { file := fi, generics := gens, selfTy := owner, traitContext, spliced }
+  -- in a generated declaration, a type may be placed by a splice
+  let isType k := isType k || (k == "Splice" && !spliced.isEmpty)
   let psc := { sc with someAt }
   let rsc := { sc with someAt := if someAt == .param then .value else someAt }
   let mut receiver := none
@@ -2040,6 +2043,13 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
                       fns := w.fns.push (collectFn w fi n #[] none) }
   return w
 
+/-- What a run placed for one splice of a template: the type of the
+subject's field `k`, or the field itself. -/
+inductive Placed where
+  | fieldType (k : Nat)
+  | field (k : Nat)
+  deriving Inhabited
+
 /-- A recorded run of a use of a declaring macro (`macro.fn.tier`): the
 subject's and the macro's keys, the template the run yields by its place
 among the macro's templates, and the use, by its file's `package/path`
@@ -2050,7 +2060,18 @@ structure Run where
   template : Nat
   useFile : String
   useNode : Nat
+  /-- one for each of the template's own splices, in the order written -/
+  parts : Array Placed := #[]
   deriving Inhabited
+
+/-- The splices of a template that are its own, in the order written: a
+splice's own code is not looked into. -/
+partial def ownSplices (f : SFile) (n : Nat) : Array Nat := Id.run do
+  let mut out := #[]
+  for c in f.nodes n do
+    if f.kind c == "Splice" then out := out.push c
+    else out := out ++ ownSplices f c
+  return out
 
 /-- The templates in `n`, in the order written; one inside a splice of
 another follows it. -/
@@ -2086,12 +2107,19 @@ def inject (w : World) (runs : Array Run) : World := Id.run do
     let f := w.files[m.file]!.src
     let some block := f.child m.node "Block" | continue
     let some template := (templatesIn f block)[r.template]? | continue
+    -- the type each type splice places: the subject field's
+    let splices := ownSplices f template
+    let mut spliced : Std.HashMap Nat Ty := {}
+    for (n, part) in splices.zip r.parts do
+      if let .fieldType k := part then
+        let some field := adt.fields[k]? | continue
+        spliced := spliced.insert n field.ty
     for item in f.nodes template do
       if f.kind item != "ImplItem" || f.has item "For" || f.has item "Generics" then continue
       let some list := f.child item "ItemList" | continue
       for fnNode in f.nodes list do
         if f.kind fnNode != "FnItem" then continue
-        let s := collectFn w m.file fnNode m.generics (some subject)
+        let s := collectFn w m.file fnNode m.generics (some subject) (spliced := spliced)
         let s := { s with
           params := s.params.map fun p => { p with ty := p.ty.subst args }
           ret := s.ret.subst args

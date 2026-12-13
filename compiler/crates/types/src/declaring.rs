@@ -205,11 +205,22 @@ pub(crate) fn closure(
 /// What a run of a use of a declaring macro gave: the template of its
 /// macro it yields, by the order the macro's templates are written, with
 /// the macro's own type parameters for the types it was given.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     /// the use, by its place in [`crate::Declaring::uses`]
     pub use_index: u32,
     pub template: u32,
+    /// what it placed at each of the template's own splices, in order
+    pub parts: Vec<Placed>,
+}
+
+/// What a run placed at a splice of a template of declarations
+/// (`macro.value.decl`): a field of the subject, by its place, or its
+/// type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placed {
+    FieldType(u32),
+    Field(u32),
 }
 
 /// Enter what each run generates into `sigs` (`macro.fn.tier`, step 4):
@@ -258,6 +269,17 @@ pub(crate) fn inject(
         let Some(template) = templates.get(run.template as usize) else {
             continue;
         };
+        // what the run placed at each of the template's own splices: in a
+        // type, the type of the subject's field (`macro.value.decl`)
+        let (splices, _) = crate::typed_out::own_parts(*template);
+        let mut spliced = crate::ty::FastMap::default();
+        for (splice, part) in splices.iter().zip(&run.parts) {
+            if let Placed::FieldType(k) | Placed::Field(k) = *part
+                && let Some(field) = adt.fields.get(k as usize)
+            {
+                spliced.insert(splice.index(), field.ty);
+            }
+        }
         let generated = crate::items::Generated {
             use_index: run.use_index,
             site: (u.file, u.node),
@@ -313,7 +335,7 @@ pub(crate) fn inject(
                 continue;
             };
             for f in list.children().filter(|c| c.kind() == K::FnItem) {
-                let fid = crate::items::function(
+                let fid = crate::items::function_spliced(
                     reader,
                     sigs,
                     &aliases,
@@ -323,6 +345,7 @@ pub(crate) fn inject(
                     Some(subject),
                     Some(id),
                     None,
+                    Some(&spliced),
                 );
                 let known = known_by(sigs, f.index());
                 let interner = &mut sigs.interner;
@@ -361,10 +384,12 @@ pub(crate) fn subject_param(sigs: &Sigs, m: &crate::items::FnSig) -> Option<usiz
 }
 
 /// Runs recorded by hand, for tests and the reference comparison, which
-/// run no macro code: each line of `text` is `Subject macro template`, the
-/// use of `macro` on the item named `Subject` yielding the macro's
-/// template at that place among its templates. A line naming no use of
-/// `checked` is left out.
+/// run no macro code: each line of `text` is `Subject macro template
+/// part..`, the use of `macro` on the item named `Subject` yielding the
+/// macro's template at that place among its templates, with what it
+/// placed at each splice: `type:k`, the type of the subject's field `k`,
+/// or `field:k`, that field. A line naming no use of `checked` is left
+/// out.
 pub fn recorded_runs(resolved: &Resolved, checked: &crate::Checked, text: &str) -> Vec<Run> {
     let Some(declaring) = &checked.declaring else {
         return Vec::new();
@@ -372,10 +397,21 @@ pub fn recorded_runs(resolved: &Resolved, checked: &crate::Checked, text: &str) 
     let mut out = Vec::new();
     for line in text.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let [subject, m, template] = words[..] else {
+        let [subject, m, template, ref parts @ ..] = words[..] else {
             continue;
         };
         let Ok(template) = template.parse() else {
+            continue;
+        };
+        let parts: Option<Vec<Placed>> = parts
+            .iter()
+            .map(|p| match p.split_once(':')? {
+                ("type", k) => Some(Placed::FieldType(k.parse().ok()?)),
+                ("field", k) => Some(Placed::Field(k.parse().ok()?)),
+                _ => None,
+            })
+            .collect();
+        let Some(parts) = parts else {
             continue;
         };
         let found = declaring.uses.iter().position(|u| {
@@ -386,6 +422,7 @@ pub fn recorded_runs(resolved: &Resolved, checked: &crate::Checked, text: &str) 
             out.push(Run {
                 use_index: i as u32,
                 template,
+                parts,
             });
         }
     }
@@ -417,6 +454,7 @@ pub fn fixed_runs(resolved: &Resolved, checked: &crate::Checked) -> Vec<Run> {
             out.push(Run {
                 use_index: i as u32,
                 template,
+                parts: Vec::new(),
             });
         }
     }
