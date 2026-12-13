@@ -394,7 +394,7 @@ def Exported.own (E prelude : Exported) : Except String Exported := do
     statics := ← rest "statics" E.statics prelude.statics
     bound := E.bound
     reserved := ← rest "reserved" E.reserved prelude.reserved
-    scopeTrait := E.scopeTrait }
+    scopeTrait := if E.scopeTrait == prelude.scopeTrait then none else E.scopeTrait }
 
 /-- A program's own declarations after the prelude's. -/
 def Exported.after (E prelude : Exported) : Exported :=
@@ -410,7 +410,8 @@ def Exported.after (E prelude : Exported) : Exported :=
     statics := prelude.statics ++ E.statics
     bound := E.bound
     reserved := prelude.reserved ++ E.reserved
-    scopeTrait := E.scopeTrait }
+    -- the `scope` item is declared once, in the prelude or the program
+    scopeTrait := E.scopeTrait <|> prelude.scopeTrait }
 
 /-- The program's own declarations written as JSON text, read back, and
 put after the prelude. -/

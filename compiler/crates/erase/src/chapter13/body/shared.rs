@@ -33,7 +33,7 @@ fn shared_sig(cx: &Cx<'_>, name: &str) -> Result<c::FnSig> {
     let sig = cx
         .signature(name)
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
-    Ok(close_sig_in(cx, sig, &Subst::new(), &sig.type_params))
+    Ok(close_sig_in(cx, &sig, &Subst::new(), &sig.type_params))
 }
 
 /// Each open snapshots the package's static addresses at that program
@@ -1081,7 +1081,7 @@ impl Fx<'_, '_> {
                 if sig.intrinsic.is_some() {
                     return Err(unsupported("a primitive operation at a type parameter"));
                 }
-                let (closed, out) = self.shared_fn_args(sig, &types, args)?;
+                let (closed, out) = self.shared_fn_args(&sig, &types, args)?;
                 let id = self.shared_callee(g);
                 self.shared_result(&sig.ret, &closed.ret, dest, out, |args| {
                     Value::Call(id, args)
@@ -1521,7 +1521,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     }
     let result_id = fx.type_id(result);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => fx.block(b)?,
+        Some(b) => fx.block(&b)?,
         None => return Err(unsupported("a bodiless generic function, shared")),
     };
     let mut all = fx.sh().prologue.clone();
@@ -2660,13 +2660,21 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
     }
 }
 
+/// A signature's type parameters, borrowed where the signature is.
+fn type_params<'p>(sig: std::borrow::Cow<'p, c::FnSig>) -> std::borrow::Cow<'p, [c::TyParam]> {
+    match sig {
+        std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(&s.type_params),
+        std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.type_params),
+    }
+}
+
 /// What a call target calls, for [`requirement`].
 struct Called<'p> {
     /// The function; none for a member called through its receiver's table.
     g: Option<String>,
     types: Vec<Ty>,
     /// The type parameters whose bounds the call needs met.
-    params: &'p [c::TyParam],
+    params: std::borrow::Cow<'p, [c::TyParam]>,
     /// The substitution those bounds are read under.
     subst: Subst,
 }
@@ -2680,7 +2688,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
             Some(Called {
                 g: Some(g.clone()),
                 types,
-                params: &sig.type_params,
+                params: type_params(sig),
                 subst,
             })
         }
@@ -2699,7 +2707,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
                 Some(Called {
                     g: None,
                     types,
-                    params: &msig.type_params,
+                    params: std::borrow::Cow::Borrowed(&msig.type_params),
                     subst,
                 })
             } else {
@@ -2709,7 +2717,7 @@ fn called<'p>(cx: &Cx<'p>, f: &c::Target) -> Option<Called<'p>> {
                 Some(Called {
                     g: Some(g),
                     types,
-                    params: &sig.type_params,
+                    params: type_params(sig),
                     subst,
                 })
             }
@@ -2752,7 +2760,7 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
         return Some(Requirement::Concrete);
     };
     let mut targets = vec![];
-    body_targets(body, &mut targets);
+    body_targets(&body, &mut targets);
     let mut calls = vec![];
     for target in targets {
         // A shared body has tables for its type parameters' bounds only, not

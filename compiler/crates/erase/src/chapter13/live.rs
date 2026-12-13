@@ -99,7 +99,7 @@ impl Snapshot {
         // name is fixed by the unchanged batch declaration environment.
         let root = |inst: &Instance| {
             let sig = cx.signature(inst.name.as_str())?;
-            if Instance::root(&inst.name, sig)? != *inst {
+            if Instance::root(&inst.name, &sig)? != *inst {
                 return None;
             }
             self.by_name.get(&inst.name)?.first().copied()

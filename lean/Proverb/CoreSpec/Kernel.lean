@@ -1565,6 +1565,14 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
     let ts := ts.map (normTyIn P seen)
     match ts with
     | recv :: args =>
+      let viaImpl : Unit → Ty := fun () =>
+        match (implAt P recv I args).bind (fun (i, σ, ι) =>
+            (i.assocTys.lookup N).map fun T =>
+              -- the definition's own logical parameters, at the indices written
+              let ι := ι ++ ((i.assocBinders.lookup N).getD []).zip is
+              T.subst σ (KTm.subst ι) (KTy.subst ι)) with
+        | some T => normTyIn P seen T
+        | none => .assoc I N ts is
       match recv with
       | .param _ =>
         let me : Ty := .assoc I N ts is
@@ -1584,15 +1592,8 @@ partial def normTyIn (P : Program) (seen : List Ty) : Ty → Ty
           | "Inside", [k] | "Deed", [k] =>
             .tuple (Us.mapIdx fun j U => normTyIn P seen (.assoc I N [U] [.field k (toString j)]))
           | _, _ => .assoc I N ts is
-        else .assoc I N ts is
-      | _ =>
-        match (implAt P recv I args).bind (fun (i, σ, ι) =>
-            (i.assocTys.lookup N).map fun T =>
-              -- the definition's own logical parameters, at the indices written
-              let ι := ι ++ ((i.assocBinders.lookup N).getD []).zip is
-              T.subst σ (KTm.subst ι) (KTy.subst ι)) with
-        | some T => normTyIn P seen T
-        | none => .assoc I N ts is
+        else viaImpl ()
+      | _ => viaImpl ()
     | [] => .assoc I N ts is
   | T => T
 

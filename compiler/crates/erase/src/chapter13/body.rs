@@ -525,7 +525,7 @@ impl Fx<'_, '_> {
             return Ok(None);
         };
         let s = bind(&sig.type_params, &types)?;
-        let sig = close_sig_in(self.cx, sig, &s, &self.scope);
+        let sig = close_sig_in(self.cx, &sig, &s, &self.scope);
         Ok(Some((g, types, sig)))
     }
 
@@ -2020,6 +2020,17 @@ pub(crate) fn member_fn(
     let (recv, rest) = args
         .split_first()
         .ok_or_else(|| unsupported("a member call with no receiver"))?;
+    // `core.check.enter.tuple`: the built-in implementation for tuples
+    if let c::Ty::Tuple { elems, proofs } = recv
+        && proofs.is_empty()
+        && cx.p.scope_trait.as_deref() == Some(r#trait)
+        && elems.len() >= 2
+        && rest.is_empty()
+    {
+        let mut all = elems.clone();
+        all.extend(types);
+        return Ok((crate::chapter13::tuple_scope_name(elems.len(), m), all));
+    }
     let (i, s) = cx
         .impl_at(recv, r#trait, rest)
         .ok_or_else(|| unsupported("a member call with no implementation"))?;
@@ -2221,7 +2232,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         .signature(inst.name.as_str())
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let s = bind(&sig.type_params, &inst.types)?;
-    let closed = close_sig(cx, sig, &s);
+    let closed = close_sig(cx, &sig, &s);
     let mut fx = Fx::new(cx, s);
     let mut params = vec![];
     for (x, (mode, t)) in &closed.params {
@@ -2230,7 +2241,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
     let body = match cx.body(inst.name.as_str()) {
-        Some(b) => Some(fx.block(b)?),
+        Some(b) => Some(fx.block(&b)?),
         None => fx.shared_lifetime(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {
@@ -2285,14 +2296,12 @@ impl Fx<'_, '_> {
         let ps: Vec<(CMode, &Ty)> = sig.params.iter().map(|q| (q.1.0, &q.1.1)).collect();
         let (reference, pointee, entered) = match (name, ps.as_slice()) {
             (END, [(CMode::Shr, _), (CMode::Val, a)])
-                if sig.scope_exit
-                    && alive(a)
+                if alive(a)
                     && matches!(output, Ty::Tuple { elems, .. } if elems.is_empty()) =>
             {
                 return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
             }
-            (BEGIN, [(CMode::Shr, input)])
-                if sig.scope_enter.as_deref() == Some(END) && sig.results == 1 =>
+            (BEGIN, [(CMode::Shr, input)]) if sig.results == 1 =>
             {
                 let Ty::Tuple { elems, .. } = output else {
                     return Err(invalid());

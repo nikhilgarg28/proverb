@@ -269,6 +269,25 @@ impl Cx<'_> {
                             None => kept,
                         }
                     }
+                    Some((Ty::Tuple { elems, proofs }, rest))
+                        if proofs.is_empty() && self.tuple_scope(r#trait, elems, rest, scope) =>
+                    {
+                        // `gen.scope.tuple`: component by component; the
+                        // indices are erased
+                        let part = |u: &Ty| {
+                            let a = Ty::Assoc {
+                                r#trait: r#trait.clone(),
+                                name: name.clone(),
+                                args: vec![u.clone()],
+                                indices: indices.clone(),
+                            };
+                            self.norm(&a, scope, seen)
+                        };
+                        match name.as_str() {
+                            "Key" | "Inside" | "Deed" => Ty::tuple(elems.iter().map(part).collect()),
+                            _ => kept,
+                        }
+                    }
                     Some((recv, rest)) => {
                         let given = self.impl_at(recv, r#trait, rest).and_then(|(i, s)| {
                             c::kernel::lookup(&i.assoc_tys, name.as_str())
@@ -283,6 +302,16 @@ impl Cx<'_> {
             }
             _ => t.clone(),
         }
+    }
+
+    /// The built-in implementation of `Scope` covers the tuple at `i`
+    /// (`gen.scope.tuple`): two or more components, each a scope.
+    fn tuple_scope(&self, i: &str, elems: &[Ty], args: &[Ty], scope: &[c::TyParam]) -> bool {
+        let impls = c::kernel::Impls {
+            program: self.p,
+            scope,
+        };
+        impls.tuple_scope(i, elems, args) && elems.iter().all(|u| impls.implements_types(u, i, &[]))
     }
 
     /// The one implementation of `i` at the concrete receiver and
