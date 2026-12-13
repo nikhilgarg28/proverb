@@ -27,7 +27,7 @@ fn programs() -> Vec<(String, Program)> {
         .iter()
         .map(|p| {
             let f: Fixture = read(p);
-            (f.name, f.program.after(&prelude))
+            (f.name.clone(), f.whole(&prelude))
         })
         .collect()
 }

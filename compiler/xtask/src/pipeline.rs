@@ -120,7 +120,9 @@ pub fn pipeline(root: &Path) -> bool {
             .to_string_lossy()
             .to_string();
         let result = elaborate_source(&text).and_then(|p| {
-            let joined = p.clone().after(&prelude);
+            let mut joined = p.clone().after(&prelude);
+            proverb_elab::from_typed::fill_holes(&mut joined)
+                .map_err(|e| ("filling holes", e.to_string()))?;
             let checked =
                 Checked13::new(&joined).map_err(|e| ("the chapter 13 checker", e.to_string()))?;
             for (policy, _, _, _) in compared_policies() {
@@ -170,6 +172,7 @@ pub fn pipeline(root: &Path) -> bool {
                     accept: true,
                     error: None,
                     program: p,
+                    fills: None,
                 };
                 let file = out_dir.join(format!("{}.accept.json", rel.replace(['/', '.'], "-")));
                 if let Err(e) = fs::write(&file, serde_json::to_string(&fixture).unwrap()) {

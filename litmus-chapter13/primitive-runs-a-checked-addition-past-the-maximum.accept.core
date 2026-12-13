@@ -1,8 +1,0 @@
-#[intrinsic(add checked)]
-fn op(a0: u8, a1: u8) -> (result: val u8);
-
-fn main() -> (result: val u8) {
-    var r: u8;
-    r := op(200u8, 100u8);
-    return (copy r)
-}

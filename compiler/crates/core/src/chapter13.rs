@@ -864,6 +864,17 @@ pub struct StaticDecl {
 }
 
 impl Program {
+    /// The program with the holes and current values of each body written
+    /// in as `fills` resolves them (`elab.hole`).
+    pub fn filled(mut self, fills: &Fills) -> Program {
+        for (name, fs) in fills {
+            if let Some(b) = self.bodies.iter_mut().find(|b| b.0 == *name) {
+                b.1.fill(fs);
+            }
+        }
+        self
+    }
+
     /// The program's own declarations after those of a prelude.
     pub fn after(self, prelude: &Program) -> Program {
         fn join<T: Clone>(first: &[T], rest: Vec<T>) -> Vec<T> {
@@ -905,6 +916,18 @@ pub struct Fixture {
 /// What each hole and current value resolves to (`elab.hole`): by
 /// function, each id with its term.
 pub type Fills = Vec<(String, Vec<(u32, Tm)>)>;
+
+impl Fixture {
+    /// The fixture's program after `prelude`, with what its fill resolves
+    /// written in: the program a later stage receives.
+    pub fn whole(self, prelude: &Program) -> Program {
+        let p = self.program.after(prelude);
+        match &self.fills {
+            Some(fs) => p.filled(fs),
+            None => p,
+        }
+    }
+}
 
 /// An `i128` as a decimal string in JSON.
 /// A mathematical integer in the range of the integer types, from
@@ -1038,8 +1061,8 @@ impl<'de> Deserialize<'de> for Integer {
 pub mod check;
 pub mod context;
 pub mod erase;
-pub mod fill;
 pub mod error;
+pub mod fill;
 pub mod kernel;
 pub mod print;
 

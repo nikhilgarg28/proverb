@@ -1,8 +1,0 @@
-#[intrinsic(shr wrapping)]
-fn op(a0: u16, a1: i8) -> (result: val u16);
-
-fn main() -> (result: val u16) {
-    var r: u16;
-    r := op(7u16, -3i8);
-    return (copy r)
-}

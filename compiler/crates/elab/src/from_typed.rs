@@ -405,11 +405,8 @@ pub struct FnOrigins {
 /// current values (`elab.hole`): run after a program is elaborated with
 /// the declarations it calls, and before it is checked.
 pub fn fill_holes(p: &mut c::Program) -> Result<(), c::error::CoreError> {
-    for (name, fs) in c::check::fill_program(p)? {
-        if let Some(b) = p.bodies.iter_mut().find(|b| b.0 == name) {
-            b.1.fill(&fs);
-        }
-    }
+    let fs = c::check::fill_program(p)?;
+    *p = mem::take(p).filled(&fs);
     Ok(())
 }
 
@@ -1043,6 +1040,9 @@ struct Body<'a> {
     contract: Vec<t::LocalId>,
     /// The permissions of the function's `needs`, with their types.
     perms: Vec<(t::LocalId, t::TyId)>,
+    /// In the `drop` of a `Drop` implementation, `self`, whose remaining
+    /// fields are dropped at each return (`core.check.drop-def`).
+    drop_self: Option<String>,
     /// The next id of a hole or a current value (`elab.hole`).
     next_id: u32,
     /// The number of propositions the function gives: each return proves
@@ -1148,6 +1148,7 @@ impl<'a> Body<'a> {
                 .filter(|q| !matches!(tys.d.ty(q.ty), t::Ty::Proof(_)))
                 .map(|q| (q.local, q.ty))
                 .collect(),
+            drop_self,
             next_id: 0,
             gives: f.gives.len(),
         })
@@ -1174,9 +1175,11 @@ impl<'a> Body<'a> {
             };
             if self.seg.tail.is_none() {
                 self.at = b.tail.as_ref().map_or(b.node, |e| e.node);
-                self.drop_all()?;
-                let gives = self.give_holes();
-                self.end_with(c::Stmt::Ret { o, gives }, vec![]);
+                let ty = match &b.tail {
+                    Some(e) => Some(self.ty(e)?),
+                    None => None,
+                };
+                self.ret(o, ty)?;
             }
         }
         let tail = self.seg.tail.take().expect("a body ends");
@@ -1207,7 +1210,8 @@ impl<'a> Body<'a> {
             (o, _) => o,
         };
         self.drop_all()?;
-        self.end_with(c::Stmt::Ret { o, gives: vec![] }, vec![]);
+        let gives = self.give_holes();
+        self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
     }
 
@@ -1873,9 +1877,11 @@ impl<'a> Body<'a> {
                     None => c::Operand::Const { c: c::Const::Unit },
                 };
                 if !self.ended() {
-                    self.drop_all()?;
-                    let gives = self.give_holes();
-                    self.end_with(c::Stmt::Ret { o, gives }, vec![]);
+                    let ty = match v {
+                        Some(v) => Some(self.ty(v)?),
+                        None => None,
+                    };
+                    self.ret(o, ty)?;
                 }
                 Ok(())
             }
@@ -2476,7 +2482,11 @@ impl<'a> Body<'a> {
                 fields: self.operands(fields)?,
                 logical: vec![],
             },
-            K::Call { callee, args, .. } => {
+            K::Call {
+                callee,
+                args,
+                needs,
+            } => {
                 let f = self.target(e.node, callee)?;
                 let largs = self.entries(e.node, needs)?;
                 c::RVal::Call {

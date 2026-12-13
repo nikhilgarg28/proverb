@@ -10,10 +10,12 @@ programs, written to `litmus-chapter13/` by `Export.lean`, so that
 (`CoreSpec.Run`), by the model of its erased IR (`CoreSpec.IRRun`) and
 compiled by every backend, and `cargo xtask lean-compare erase` compares
 their erasure. The cases sit at the edges of each mode
-(issues/ir-primitive-modes.md): results that fit and results that do not,
-`MIN / -1`, `MIN % -1`, zero divisors, and conversions across signedness
-and width, and shifts by counts of several types, past the width and
-negative.
+(issues/ir-primitive-modes.md, RFC 0003): results that fit and results
+that do not, conversions across signedness and width, and shifts by counts
+of several types and past the width. An overflowing operation gives a pair,
+and each is two programs: one returns its value and one its flag. Division,
+remainder and every proved operation take a proof, which these programs do
+not write yet.
 -/
 namespace Proverb.CoreSpec.Kernel.PrimRunLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
@@ -33,19 +35,29 @@ structure RunCase where
   args : List (Operand KTm KTy)
   /-- For a 128-bit result: the value `main` compares it with. -/
   want : Option (Operand KTm KTy) := none
+  /-- For an overflowing operation: the half of its pair `main` returns,
+  its value `0` or its flag `1`. -/
+  half : Option String := none
+
+/-- What `main` returns of the operation's result, and its type. -/
+def RunCase.result (t : RunCase) : Place KTm KTy × Ty :=
+  match t.half, t.ret with
+  | some h, .tuple [v, f] => (.field (loc "r") h, if h == "0" then v else f)
+  | _, r => (loc "r", r)
 
 def RunCase.program (P : Program) (t : RunCase) : Program :=
   let call : RVal KTm KTy := .call { callee := .fn "op" } (t.args.map .val) [] [] []
+  let (res, resTy) := t.result
   let (mainRet, body) : Ty × S := match t.want with
-    | none => (t.ret, .var "r" t.ret (.assign (loc "r") call (.ret (.copy (loc "r")) [])))
+    | none => (resTy, .var "r" t.ret (.assign (loc "r") call (.ret (.copy res) [])))
     | some w =>
       (.bool, .var "r" t.ret (.assign (loc "r") call
         (.var "b" .bool (.assign (loc "b")
-          (.call { callee := .fn "eq" } [.val (.copy (loc "r")), .val w] [] [] [])
+          (.call { callee := .fn "eq" } [.val (.copy res), .val w] [] [] [])
           (.ret (.copy (loc "b")) [])))))
   let eqFns := match t.want with
     | none => []
-    | some _ => [("eq", primSig (.cmp .eq) [t.ret, t.ret] .bool)]
+    | some _ => [("eq", primSig (.cmp .eq) [resTy, resTy] .bool)]
   { P with
     fns := P.fns ++ [("op", primSig t.op t.ins t.ret)] ++ eqFns
       ++ [("main", { params := [], ret := .owned mainRet })]
@@ -63,6 +75,19 @@ def arith (name : String) (op : ArithOp) (mode : OpMode) (T : Ty) (w : Nat) (s :
     (a b : Int) : RunCase :=
   { name, op := .arith op mode, ins := [T, T], ret := T, args := [int a w s, int b w s] }
 
+/-- An overflowing operation's two programs: its value (compared with
+`want` when 128 bits wide) and its flag. Give the case as the wrapping
+one. -/
+def overflowing (t : RunCase) (want : Option (Operand KTm KTy) := none) : List RunCase :=
+  let op := match t.op with
+    | .arith o _ => .arith o .overflowing
+    | .neg _ => .neg .overflowing
+    | .convert _ => .convert .overflowing
+    | o => o
+  let t := { t with op, ret := .tuple [t.ret, .bool], want := none }
+  [{ t with name := s!"{t.name}, its value", half := some "0", want },
+   { t with name := s!"{t.name}, its flag", half := some "1" }]
+
 def wide (name : String) (op : ArithOp) (mode : OpMode) (s : Bool) (a b want : Int) : RunCase :=
   let T : Ty := .int 128 s
   { name, op := .arith op mode, ins := [T, T], ret := T, args := [int a 128 s, int b 128 s],
@@ -79,79 +104,87 @@ def shift (name : String) (op : ArithOp) (mode : OpMode) (w : Nat) (s : Bool) (a
 def wideShift (name : String) (op : ArithOp) (mode : OpMode) (s : Bool) (a n want : Int) : RunCase :=
   { shift name op mode 128 s a 32 false n with want := some (int want 128 s) }
 
-def shiftCases : List RunCase := [
-  shift "a checked left shift that fits" .shl .checked 8 false 1 32 false 7,
-  shift "a checked left shift that loses bits" .shl .checked 8 false 3 32 false 7,
-  shift "a checked left shift into the sign bit" .shl .checked 8 true 1 32 false 7,
-  shift "a checked left shift of minus one to the minimum" .shl .checked 8 true (-1) 32 false 7,
-  shift "a checked left shift of zero past the width" .shl .checked 8 false 0 8 false 200,
-  shift "a checked left shift past the width" .shl .checked 32 false 1 64 false 40,
-  shift "a checked left shift by a negative count" .shl .checked 32 true 1 32 true (-1),
+def shiftCases : List RunCase :=
+  overflowing (shift "an overflowing left shift that fits" .shl .wrapping 8 false 1 32 false 7) ++
+  overflowing (shift "an overflowing left shift that loses bits" .shl .wrapping 8 false 3 32 false 7) ++
+  overflowing (shift "an overflowing left shift into the sign bit" .shl .wrapping 8 true 1 32 false 7) ++
+  overflowing (shift "an overflowing left shift of minus one to the minimum" .shl .wrapping
+    8 true (-1) 32 false 7) ++
+  overflowing (shift "an overflowing left shift of zero past the width" .shl .wrapping
+    8 false 0 8 false 200) ++
+  overflowing (shift "an overflowing left shift past the width" .shl .wrapping 32 false 1 64 false 40) ++
+  overflowing ({ shift "an overflowing 128-bit left shift that fits" .shl .wrapping
+    128 true 1 32 false 126 with want := none }) (some (int (2 ^ 126) 128 true)) ++
+  overflowing ({ shift "an overflowing 128-bit left shift into the sign bit" .shl .wrapping
+    128 true 1 32 false 127 with want := none }) (some (int (-(2 ^ 127)) 128 true)) ++ [
   shift "a wrapping left shift that loses bits" .shl .wrapping 8 false 3 32 false 7,
-  shift "a wrapping left shift by the width" .shl .wrapping 8 false 1 32 true 8,
+  shift "a wrapping left shift by the width" .shl .wrapping 8 false 1 32 false 8,
   shift "a wrapping left shift into the sign bit" .shl .wrapping 32 true 1 8 false 31,
-  shift "a wrapping left shift far past the width" .shl .wrapping 64 false 12345 64 true
-    9223372036854775807,
-  shift "a right shift past the width" .shr .checked 8 false 255 32 false 9,
-  shift "a right shift of a negative value past the width" .shr .checked 8 true (-128) 8 false 200,
-  shift "a right shift rounds toward negative infinity" .shr .checked 32 true (-7) 32 false 1,
-  shift "a wrapping right shift by the width less one" .shr .wrapping 64 true (-1) 16 false 63,
-  shift "a right shift by a huge count" .shr .checked 32 false 7 64 false 9223372036854775808,
-  shift "a wrapping right shift by a negative count" .shr .wrapping 16 false 7 8 true (-3),
-  wideShift "a checked 128-bit left shift that fits" .shl .checked true 1 126 (2 ^ 126),
-  wideShift "a checked 128-bit left shift into the sign bit" .shl .checked true 1 127 0,
+  shift "a wrapping left shift far past the width" .shl .wrapping 64 false 12345 64 false
+    9223372036854775808,
+  shift "a right shift past the width" .shr .wrapping 8 false 255 32 false 9,
+  shift "a right shift of a negative value past the width" .shr .wrapping 8 true (-128) 8 false 200,
+  shift "a right shift rounds toward negative infinity" .shr .wrapping 32 true (-7) 32 false 1,
+  shift "a right shift by the width less one" .shr .wrapping 64 true (-1) 16 false 63,
+  shift "a right shift by a huge count" .shr .wrapping 32 false 7 64 false 9223372036854775808,
   wideShift "a wrapping 128-bit left shift of minus one" .shl .wrapping true (-1) 127 (-(2 ^ 127)),
   wideShift "a wrapping unsigned 128-bit left shift by the width" .shl .wrapping false 1 128 0,
-  wideShift "a 128-bit right shift of a negative value past the width" .shr .checked true
+  wideShift "a 128-bit right shift of a negative value past the width" .shr .wrapping true
     (-(2 ^ 100)) 200 (-1),
-  wideShift "a 128-bit right shift across the halves" .shr .checked false (2 ^ 100 + 5) 70 (2 ^ 30)]
+  wideShift "a 128-bit right shift across the halves" .shr .wrapping false (2 ^ 100 + 5) 70 (2 ^ 30)]
 
-def cases : List RunCase := shiftCases ++ [
-  arith "a checked addition that fits" .add .checked u8 8 false 100 27,
-  arith "a checked addition past the maximum" .add .checked u8 8 false 200 100,
+/-- A negation or conversion of `a`, from `T` to `R`. -/
+def unary (name : String) (op : Intrinsic) (T R : Ty) (a : Operand KTm KTy) : RunCase :=
+  { name, op, ins := [T], ret := R, args := [a] }
+
+/-- A 128-bit operation's overflowing programs, the value compared with
+`want`. -/
+def wideOverflowing (name : String) (op : ArithOp) (s : Bool) (a b want : Int) : List RunCase :=
+  overflowing { wide name op .wrapping s a b want with want := none } (some (int want 128 s))
+
+def cases : List RunCase := shiftCases ++
+  overflowing (arith "an overflowing addition that fits" .add .wrapping u8 8 false 100 27) ++
+  overflowing (arith "an overflowing addition past the maximum" .add .wrapping u8 8 false 200 100) ++
+  overflowing (arith "an overflowing subtraction below zero" .sub .wrapping u8 8 false 3 5) ++
+  overflowing (arith "an overflowing signed subtraction that fits" .sub .wrapping i32 32 true (-5) 7) ++
+  overflowing (arith "an overflowing multiplication of the minimum by minus one" .mul .wrapping
+    i8 8 true (-128) (-1)) ++
+  overflowing (arith "an overflowing 64-bit addition past the maximum" .add .wrapping
+    i64 64 true 9223372036854775807 1) ++
+  overflowing (arith "an overflowing 64-bit multiplication" .mul .wrapping
+    u64 64 false 4294967296 4294967297) ++
+  wideOverflowing "an overflowing 128-bit multiplication that fits" .mul true
+    (2 ^ 40) (-(2 ^ 20)) (-(2 ^ 60)) ++
+  wideOverflowing "a wide overflowing 128-bit multiplication that fits" .mul true
+    (-(2 ^ 62)) (2 ^ 64) (-(2 ^ 126)) ++
+  wideOverflowing "an overflowing 128-bit addition past the maximum" .add true
+    (2 ^ 127 - 1) 1 (-(2 ^ 127)) ++
+  wideOverflowing "an overflowing unsigned 128-bit addition past the maximum" .add false
+    (2 ^ 128 - 1) 1 0 ++
+  wideOverflowing "an overflowing unsigned 128-bit multiplication past the maximum" .mul false
+    (2 ^ 64) (2 ^ 64) 0 ++
+  wideOverflowing "an overflowing unsigned 128-bit subtraction below zero" .sub false
+    1 2 (2 ^ 128 - 1) ++
+  overflowing (unary "an overflowing negation that fits" (.neg .wrapping) i32 i32 (int 5 32 true)) ++
+  overflowing (unary "an overflowing negation of the minimum" (.neg .wrapping) i8 i8 (int (-128) 8 true)) ++
+  overflowing (unary "an overflowing narrowing conversion that does not fit" (.convert .wrapping) i32 u8 (int 300 32 true)) ++
+  overflowing (unary "an overflowing narrowing conversion that fits" (.convert .wrapping) i32 i8 (int (-100) 32 true)) ++
+  overflowing (unary "an overflowing conversion of a negative value to unsigned" (.convert .wrapping) i8 u64 (int (-1) 8 true)) ++
+  overflowing (unary "an overflowing widening conversion" (.convert .wrapping) u8 i32 (int 200 8 false)) ++
+  overflowing (unary "an overflowing conversion of a large unsigned value to signed" (.convert .wrapping) u64 i64 (int 9223372036854775808 64 false)) ++ [
   arith "a wrapping addition past the maximum" .add .wrapping u8 8 false 200 100,
-  arith "a checked subtraction below zero" .sub .checked u8 8 false 3 5,
   arith "a wrapping subtraction below zero" .sub .wrapping u8 8 false 3 5,
-  arith "a checked signed subtraction that fits" .sub .checked i32 32 true (-5) 7,
-  arith "a checked multiplication of the minimum by minus one" .mul .checked i8 8 true (-128) (-1),
   arith "a wrapping multiplication of the minimum by minus one" .mul .wrapping i8 8 true (-128) (-1),
   arith "a wrapping 64-bit multiplication" .mul .wrapping u64 64 false 4294967296 4294967297,
-  arith "a checked 64-bit addition past the maximum" .add .checked i64 64 true 9223372036854775807 1,
-  arith "a checked division rounds toward zero" .div .checked i32 32 true (-7) 2,
-  arith "a checked remainder takes the dividend's sign" .rem .checked i32 32 true (-7) 2,
-  arith "a checked division of the minimum by minus one" .div .checked i8 8 true (-128) (-1),
-  arith "a wrapping division of the minimum by minus one" .div .wrapping i8 8 true (-128) (-1),
-  arith "a checked remainder of the minimum by minus one" .rem .checked i8 8 true (-128) (-1),
-  arith "a wrapping remainder of the minimum by minus one" .rem .wrapping i8 8 true (-128) (-1),
-  arith "a checked division by zero" .div .checked u8 8 false 7 0,
-  arith "a wrapping division by zero" .div .wrapping u8 8 false 7 0,
-  arith "a wrapping remainder by zero" .rem .wrapping i32 32 true 7 0,
-  arith "a u32 division" .div .checked u32 32 false 4000000000 3,
-  arith "a bitwise and of a negative value" .and .checked i8 8 true (-1) 5,
-  arith "a bitwise or reaching the sign bit" .or .checked i8 8 true (-128) 1,
-  arith "a bitwise exclusive or" .xor .checked u8 8 false 240 255,
-  wide "a checked 128-bit multiplication that fits" .mul .checked true
-    (2 ^ 40) (-(2 ^ 20)) (-(2 ^ 60)),
-  wide "a wide checked 128-bit multiplication that fits" .mul .checked true
-    (-(2 ^ 62)) (2 ^ 64) (-(2 ^ 126)),
+  arith "a bitwise and of a negative value" .and .wrapping i8 8 true (-1) 5,
+  arith "a bitwise or reaching the sign bit" .or .wrapping i8 8 true (-128) 1,
+  arith "a bitwise exclusive or" .xor .wrapping u8 8 false 240 255,
   wide "a wrapping 128-bit addition past the maximum" .add .wrapping true
     (2 ^ 127 - 1) 1 (-(2 ^ 127)),
-  wide "a checked 128-bit addition past the maximum" .add .checked true (2 ^ 127 - 1) 1 0,
-  wide "a checked 128-bit division of the minimum by minus one" .div .checked true
-    (-(2 ^ 127)) (-1) 0,
-  wide "a wrapping 128-bit division of the minimum by minus one" .div .wrapping true
-    (-(2 ^ 127)) (-1) (-(2 ^ 127)),
   wide "a wrapping unsigned 128-bit subtraction below zero" .sub .wrapping false
     1 2 (2 ^ 128 - 1),
-  wide "a checked unsigned 128-bit addition past the maximum" .add .checked false
-    (2 ^ 128 - 1) 1 0,
   wide "a wrapping unsigned 128-bit multiplication past the maximum" .mul .wrapping false
     (2 ^ 64) (2 ^ 64) 0,
-  wide "a checked unsigned 128-bit multiplication past the maximum" .mul .checked false
-    (2 ^ 64) (2 ^ 64) 0,
-  wide "a wrapping 128-bit division rounds toward zero" .div .wrapping true (-7) 2 (-3),
-  wide "a checked 128-bit remainder by zero" .rem .checked true 7 0 0,
-  wide "a checked unsigned 128-bit subtraction below zero" .sub .checked false 1 2 0,
   { name := "a signed comparison", op := .cmp .lt, ins := [i8, i8], ret := .bool,
     args := [int (-1) 8 true, int 1 8 true] },
   { name := "an unsigned comparison", op := .cmp .ge, ins := [u8, u8], ret := .bool,
@@ -164,26 +197,12 @@ def cases : List RunCase := shiftCases ++ [
     args := [int 5 8 true] },
   { name := "a complement of a boolean", op := .not, ins := [.bool], ret := .bool,
     args := [.const (.bool true)] },
-  { name := "a checked negation that fits", op := .neg .checked, ins := [i32], ret := i32,
-    args := [int 5 32 true] },
-  { name := "a checked negation of the minimum", op := .neg .checked, ins := [i8], ret := i8,
-    args := [int (-128) 8 true] },
   { name := "a wrapping negation of the minimum", op := .neg .wrapping, ins := [i8], ret := i8,
     args := [int (-128) 8 true] },
-  { name := "a checked narrowing conversion that does not fit", op := .convert .checked, ins := [i32],
-    ret := u8, args := [int 300 32 true] },
   { name := "a wrapping narrowing conversion", op := .convert .wrapping, ins := [i32], ret := u8,
     args := [int 300 32 true] },
-  { name := "a checked narrowing conversion that fits", op := .convert .checked, ins := [i32],
-    ret := i8, args := [int (-100) 32 true] },
-  { name := "a checked conversion of a negative value to unsigned", op := .convert .checked,
-    ins := [i8], ret := u64, args := [int (-1) 8 true] },
   { name := "a wrapping conversion of a negative value to u32", op := .convert .wrapping,
-    ins := [i8], ret := u32, args := [int (-1) 8 true] },
-  { name := "a checked widening conversion", op := .convert .checked, ins := [u8], ret := i32,
-    args := [int 200 8 false] },
-  { name := "a checked conversion of a large unsigned value to signed", op := .convert .checked,
-    ins := [u64], ret := i64, args := [int 9223372036854775808 64 false] }]
+    ins := [i8], ret := u32, args := [int (-1) 8 true] }]
 
 /-- `fn ignore<T>(x: T)` drops `x` (`core.ctx.drop`), and `main` calls it
 at each of `types` before returning 42: erasure instantiates the drop at
