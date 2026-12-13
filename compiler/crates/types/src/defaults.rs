@@ -101,6 +101,7 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             file,
             generics: &generics,
             scoped_indices: None,
+            own_indices: Vec::new(),
             self_ty,
             diags: &mut scratch,
             aliases,

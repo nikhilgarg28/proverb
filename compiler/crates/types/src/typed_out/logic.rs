@@ -154,8 +154,87 @@ impl<'a> Emit<'a> {
         if let Kind::Std(Std::Deed, l) = self.view.kind(ty) {
             return self.deed_ty(syntax, self.view.list(l)[0]);
         }
+        if let Some(id) = self.written_indices(syntax, ty)? {
+            return Ok(id);
+        }
         let id = self.ty(syntax, ty)?;
         self.with_indices(syntax, id)
+    }
+
+    /// A struct or enum type whose index arguments checking left open
+    /// (the logical parameters of an associated type member, `type
+    /// In<k: Lifetime> = Ref<k, u32>;`): each index as written, a logical
+    /// local in scope. `None` when no index is open.
+    fn written_indices(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::TyId>> {
+        let Kind::Adt(item, l) = self.view.kind(ty) else {
+            return Ok(None);
+        };
+        let parts = self.view.list(l).to_vec();
+        let Some(adt) = self.sigs.adts.get(&item) else {
+            return Ok(None);
+        };
+        let opaque: Vec<bool> = adt
+            .generics
+            .iter()
+            .map(|g| g.kind == crate::GenericKind::Logical && g.opaque_index.is_some())
+            .collect();
+        if opaque.len() != parts.len()
+            || !parts
+                .iter()
+                .zip(&opaque)
+                .any(|(p, o)| *o && self.view.kind(*p) == Kind::Unknown)
+        {
+            return Ok(None);
+        }
+        let Some(written) = crate::items::last_args(syntax) else {
+            return Ok(None);
+        };
+        let written: Vec<Node<'a>> = written
+            .children()
+            .filter(|c| !c.is_token() && c.kind() != K::TypeBinding)
+            .collect();
+        if written.len() != parts.len() {
+            return Ok(None);
+        }
+        let uses = &self.resolved.files[self.file.0 as usize].uses;
+        let (mut types, mut indices) = (Vec::new(), Vec::new());
+        for ((part, is_index), arg) in parts.into_iter().zip(opaque).zip(written) {
+            if !is_index {
+                types.push(self.written_ty(arg, part)?);
+                continue;
+            }
+            if self.view.kind(part) != Kind::Unknown {
+                indices.push(self.index_arg(arg, part)?);
+                continue;
+            }
+            let local = crate::items::last_segment(arg)
+                .and_then(|name| {
+                    uses.binary_search_by_key(&name.index(), |u| u.at)
+                        .ok()
+                        .map(|i| uses[i].def)
+                })
+                .and_then(|d| match d {
+                    Def::Local(l) => self.local_index.get(&l.decl).copied(),
+                    _ => None,
+                });
+            let Some(local) = local else {
+                return unsupported(arg, "an index that is not a parameter in scope");
+            };
+            let ty = self.locals[local.0 as usize].ty;
+            indices.push(t::TermId(self.terms.len() as u32));
+            self.terms.push(t::Expr {
+                node: t::NodeId(arg.index()),
+                ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(local),
+            });
+        }
+        let path = self.path(super::item_path(self.resolved, item));
+        Ok(Some(self.intern(t::Ty::Adt {
+            path,
+            args: types,
+            indices,
+        })))
     }
 
     /// `Deed<C>(asset, stake)` as written: its indices are the terms

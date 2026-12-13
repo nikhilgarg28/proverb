@@ -4470,6 +4470,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             file: self.file,
             generics: &self.f.generics,
             scoped_indices: Some(&self.named_scope_keys),
+            own_indices: Vec::new(),
             self_ty,
             trait_context: self
                 .f
