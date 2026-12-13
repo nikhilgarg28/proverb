@@ -1,0 +1,11 @@
+//~ question: May a body give its logical result back by name, ahead of the result?
+//~ spec: fn.result.logical, core.check.return
+//~ rfc: 0077
+
+use std::lifetime::{Lifetime, Ref};
+
+fn rename<k: Lifetime>(r: Ref<k, u32>) -> (j: Lifetime, x: Ref<j, u32>) {
+    (k, r)
+}
+
+fn main() {}

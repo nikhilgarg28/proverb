@@ -1,0 +1,17 @@
+//~ question: Does a value's type name the key of the call that made it, not an earlier call's?
+//~ spec: fn.result.logical, fn.contract.return, core.check.return
+//~ rfc: 0077
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+trait Mint {
+    fn mint(&self) -> (key: Lifetime, r: Ref<key, u32>) gives(Alive(key));
+}
+
+fn first<M: Mint>(m: &M, n: &M) -> (k: Lifetime, r: Ref<k, u32>) gives(Alive(k)) {
+    let a = m.mint();
+    let _b = n.mint();
+    a
+}
+
+fn main() {}
