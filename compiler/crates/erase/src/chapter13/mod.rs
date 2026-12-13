@@ -142,7 +142,7 @@ pub(crate) struct RuntimeStatic<'p> {
 impl<'p> Cx<'p> {
     /// `usize` of the target: the type of sizes, offsets and indexes.
     pub(crate) fn usize_rty(&self) -> ty::RTy {
-        ty::RTy::Int {
+        ty::RTy::Size {
             bits: self.target.pointer_width.bits(),
             signed: false,
         }
