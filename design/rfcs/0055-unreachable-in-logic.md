@@ -1,6 +1,6 @@
 # RFC 0055: `unreachable` in logical code
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/provisional-rules.md
 - **Supersedes:** none
 
@@ -61,7 +61,7 @@ Lean's `absurd` / `False.elim` and the empty `nomatch`; Rust's
 
 ## Unresolved questions
 
-- The owner has not confirmed the rule (issues/provisional-rules.md).
+- None. The owner accepted the RFC, and with it the rule, on 2026-12-13.
 
 ## Rules
 
