@@ -190,6 +190,10 @@ enum Method {
     Unknown,
     /// none; the error is reported
     Missing,
+    /// several, each a member of an implementation of one trait at its
+    /// own arguments: the call names the trait's member, the trait's
+    /// arguments found from the call's (`mod.method.clash`)
+    Member(FnId),
 }
 
 /// How a struct or enum is read in logical code: as its structural model
@@ -6209,6 +6213,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Method::Fn(fid, owner) => {
                             self.call_selected_on(n, fid, owner, last, &args, None, Some(receiver))
                         }
+                        Method::Member(fid) => {
+                            self.call_member_of(n, last, fid, &args, receiver, None)
+                        }
                         Method::Unknown => self.unchecked_args(&args),
                         Method::Missing => {
                             self.unchecked_args(&args);
@@ -6249,6 +6256,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Method::Fn(fid, owner) => {
                             self.call_selected(n, fid, owner, last, &args, None)
                         }
+                        Method::Member(fid) => {
+                            let receiver = self.mk(Kind::Int(t));
+                            self.call_member_of(n, last, fid, &args, receiver, None)
+                        }
                         Method::Unknown => self.unchecked_args(&args),
                         Method::Missing => {
                             self.unchecked_args(&args);
@@ -6288,6 +6299,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Method::Fn(fid, owner) => {
                             self.call_selected_on(n, fid, owner, last, &args, None, owner_type)
                         }
+                        Method::Member(fid) => {
+                            let receiver = match owner_type {
+                                Some(t) => t,
+                                None => self.mk(head),
+                            };
+                            self.call_member_of(n, last, fid, &args, receiver, None)
+                        }
                         Method::Unknown => self.unchecked_args(&args),
                         Method::Missing => {
                             self.unchecked_args(&args);
@@ -6312,6 +6330,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Method::Fn(fid, owner) => {
                             return self
                                 .call_selected_on(n, fid, owner, last, &args, None, owner_type);
+                        }
+                        Method::Member(fid) => {
+                            let receiver = match owner_type {
+                                Some(t) => t,
+                                None => {
+                                    let n_args = self.cx.sigs.adts[&id].generics.len();
+                                    let fresh = self.fresh_args(n_args);
+                                    let l = self.tys.mk_list(&fresh);
+                                    self.mk(Kind::Adt(id, l))
+                                }
+                            };
+                            return self.call_member_of(n, last, fid, &args, receiver, None);
                         }
                         Method::Missing => {
                             self.unchecked_args(&args);
@@ -6634,6 +6664,61 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .iter()
             .copied()
             .find(|f| sigs.fns[f.0 as usize].name == name)
+    }
+
+    /// The member of one trait that several same-named methods each
+    /// implement, at the trait's different arguments (`impl Truncate<u8>
+    /// for u16`, `impl Truncate<i8> for u16`): a call of the name is a
+    /// call of that member, whose arguments choose the implementation
+    /// (`mod.method.clash`). None where an inherent method or a second
+    /// trait is among them.
+    fn one_trait_member(&self, many: &[(FnId, Option<ImplId>)], name: &str) -> Option<FnId> {
+        let sigs = self.cx.sigs;
+        let mut found = None;
+        for (f, selected) in many {
+            let owner = selected.or(sigs.fns[f.0 as usize].owner)?;
+            let Some((Def::Item(t), _)) = &sigs.impls[owner.0 as usize].interface else {
+                return None;
+            };
+            if found.is_some_and(|u| u != *t) {
+                return None;
+            }
+            found = Some(*t);
+        }
+        sigs.traits
+            .get(&found?)?
+            .methods
+            .iter()
+            .copied()
+            .find(|f| sigs.fns[f.0 as usize].name == name)
+    }
+
+    /// A call of the member of one trait a name stands for, the receiver
+    /// type its `Self` (`Method::Member`).
+    fn call_member_of(
+        &mut self,
+        n: Node<'r>,
+        at: Node<'r>,
+        fid: FnId,
+        args: &[Node<'r>],
+        receiver: Ty,
+        value: Option<Node<'r>>,
+    ) -> Ty {
+        match value {
+            None => self.call_trait_member(n, at, fid, args, &[receiver]),
+            Some(recv) => {
+                let f = &self.cx.sigs.fns[fid.0 as usize];
+                if !self.visible(f.vis, f.visibility_file) {
+                    self.report(Diagnostic::new(
+                        codes::MEMBER_NOT_VISIBLE,
+                        format!("the trait declaring `{}` is not visible here", f.name),
+                        at.span(),
+                        "used outside its visibility",
+                    ));
+                }
+                self.call_signature(n, fid, at, args, Some((receiver, recv)), Some(&[receiver]))
+            }
+        }
     }
 
     fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
@@ -7424,6 +7509,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if many.iter().all(own) {
                     return Method::Fn(many[0].0, many[0].1);
                 }
+                if let Some(member) = self.one_trait_member(many, name) {
+                    return Method::Member(member);
+                }
                 let mut d = Diagnostic::new(
                     codes::METHOD_CLASH,
                     format!("`{}` has {} methods named `{name}`", a.name, many.len()),
@@ -7484,6 +7572,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
             return Method::Missing;
         };
+        if methods.len() > 1
+            && let Some(member) = self.one_trait_member(methods, name)
+        {
+            return Method::Member(member);
+        }
         if methods.len() != 1 {
             self.report(Diagnostic::new(
                 codes::METHOD_CLASH,
@@ -7758,6 +7851,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let shown = self.show(rty);
                 let (fid, owner) = match self.find_primitive_method(kind, &shown, &name, name_tok) {
                     Method::Fn(fid, owner) => (fid, owner),
+                    Method::Member(fid) if self.cx.sigs.fns[fid.0 as usize].receiver.is_some() => {
+                        return self.call_member_of(n, name_tok, fid, &args, rty, Some(recv));
+                    }
+                    Method::Member(fid) => (fid, None),
                     Method::Unknown => return self.unchecked_args(&args),
                     Method::Missing => {
                         self.unchecked_args(&args);
@@ -7799,6 +7896,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return self.error_ty();
                     }
                     self.call_selected(n, fid, owner, name_tok, &args, Some((rty, recv)))
+                }
+                Method::Member(fid) if self.cx.sigs.fns[fid.0 as usize].receiver.is_some() => {
+                    self.call_member_of(n, name_tok, fid, &args, rty, Some(recv))
+                }
+                Method::Member(_) => {
+                    let adt = self.cx.sigs.adts[&id].name.clone();
+                    self.report(
+                        Diagnostic::new(
+                            codes::NO_MEMBER,
+                            format!("`{name}` takes no `self`, so it is not called on a value"),
+                            name_tok.span(),
+                            "an associated function",
+                        )
+                        .help(format!("call it as `{adt}::{name}(..)`")),
+                    );
+                    self.unchecked_args(&args);
+                    self.error_ty()
                 }
                 Method::Unknown => self.unchecked_args(&args),
                 Method::Missing => {
