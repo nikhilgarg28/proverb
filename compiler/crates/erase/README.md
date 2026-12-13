@@ -74,3 +74,11 @@ or type record. The batch collector uses the same lowering function and
 assigns program-wide numbers only at link time. It also expands witness
 tables and checks the whole erasure. Producing one local body never
 authorizes execution.
+
+Chapter 13 uses the same lowering for a single checked request and eager
+collection. The [scheduler](../work/src/lib.rs) publishes results in input
+order. On publication, the collector assigns each newly referenced instance
+its permanent index for this build. Workers can pick it up while earlier
+siblings finish. A recursive edge only records the existing index. No worker
+waits on its own dependency. Relocation runs as each result is published.
+Discovery errors still take precedence over relocation errors.

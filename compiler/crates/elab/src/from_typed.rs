@@ -1735,8 +1735,7 @@ fn elaborate_program_over(
     *st = Store::over_sealed(shared.clone());
     // Bound retained scratch stores, even if an early declaration is slow.
     // Only the ordered reducer below may allocate program-wide IDs.
-    use proverb_resolve::shards;
-    shards::ordered(
+    proverb_work::ordered(
         decls.len(),
         threads,
         |i| {

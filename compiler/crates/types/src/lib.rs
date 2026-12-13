@@ -583,7 +583,7 @@ fn run(
         .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
         .collect();
     let mut structs = FastMap::default();
-    proverb_resolve::shards::ordered(
+    proverb_work::ordered(
         jobs.len(),
         threads,
         route,

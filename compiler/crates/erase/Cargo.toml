@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+proverb-work = { path = "../work" }
 proverb-target = { path = "../target_config" }
 proverb-core = { path = "../core" }
 proverb-store = { path = "../store" }
