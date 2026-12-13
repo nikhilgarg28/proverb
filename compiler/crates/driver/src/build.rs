@@ -349,7 +349,7 @@ fn build_chapter13(
         loaded.report_chapter13(&e, failure, options.json)
     };
     let executable;
-    let ordinary;
+    let mut ordinary;
     let (ir, entry) = if options.needs_entry() {
         let main = source.main.as_deref().ok_or_else(|| {
             Failure::new(
@@ -375,6 +375,16 @@ fn build_chapter13(
                 erase_with(&checked, options.target, policy, options.threads)
             })
             .map_err(unsupported)?;
+        // Only publish checked definitions. Backend preparation still
+        // validates the C interface, including duplicate and reserved names.
+        for f in &mut ordinary.functions {
+            if f.linkage == proverb_erase::Linkage::C
+                && f.body.is_some()
+                && let Some(name) = source.exports.get(&f.name)
+            {
+                f.linkage = proverb_erase::Linkage::Export(name.clone());
+            }
+        }
         (&ordinary, None)
     };
     let artifact = emit(ir, entry, loaded, options, timings, toolchain)?;
@@ -585,12 +595,12 @@ fn emit(
                         retain_ir: options.emit == Emit::LlvmIr,
                     };
                     let started = std::time::Instant::now();
-                    let result = match entry {
-                        Some(entry) => proverb_backend_llvm::emit_executable_prepared(
-                            &prepared, &native, entry,
-                        ),
-                        None => proverb_backend_llvm::emit_prepared(&prepared, &native),
-                    }
+                    let result = proverb_backend_llvm::emit_for_cpu(
+                        &prepared,
+                        &native,
+                        entry,
+                        options.target_cpu.unwrap_or_default(),
+                    )
                     .map_err(|error| {
                         timings.add("codegen-llvm", started.elapsed().as_secs_f64() * 1000.0);
                         backend_error(error)

@@ -1,20 +1,38 @@
-// Combine each odd step with the guaranteed following even step.
-pub extern fn bench(n: u32) -> u32 {
-    assert(n <= 100000);
-    let mut total = 0u32;
-    let mut start = 1u32;
-    while start <= n {
-        let mut x = start;
-        while x > 1 {
-            if (x & 1) == 0 {
-                x >>= 1;
-                total += 1;
-            } else {
-                x += (x >> 1) + 1;
-                total += 2;
-            }
+// Walk only to the first smaller start. The loop exit proves x < start,
+// so the lookup is in bounds and uses a previously computed length.
+fn length(cache: &[u32; 100001], start: u32) -> u32
+    needs(@(start <= 100000))
+{
+    let mut x = start;
+    let mut steps = 0u32;
+    while x >= start {
+        if (x & 1) == 0 {
+            x = x >> 1;
+            steps = steps.wrapping_add(1);
+        } else {
+            // (3*x + 1)/2 for odd x, including the following even step.
+            x = x.wrapping_add(x >> 1).wrapping_add(1);
+            steps = steps.wrapping_add(2);
         }
-        start += 1;
+    } else {
+        let prior = cache[x as usize];
+        steps.wrapping_add(prior)
     }
-    total
+}
+
+pub extern fn bench(n: u32) -> u32 {
+    if n < 2 { return 0; }
+    if n <= 100000 {
+        // Zero initializes cache[1]. The entire table is local to this call.
+        let mut cache = [0u32; 100001];
+        let mut total = 0u32;
+        let mut start = 2u32;
+        while start <= n {
+            let len = length(&cache, start);
+            cache[start as usize] = len;
+            total = total.wrapping_add(len);
+            start = start + 1;
+        }
+        total
+    } else { 4294967295 }
 }

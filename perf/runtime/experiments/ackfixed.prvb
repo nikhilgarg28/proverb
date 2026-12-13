@@ -1,0 +1,5 @@
+fn a0(n: u32) -> u32 { n.wrapping_add(1) }
+fn a1(n: u32) -> u32 { if n == 0 { a0(1) } else { a0(a1(n-1)) } }
+fn a2(n: u32) -> u32 { if n == 0 { a1(1) } else { a1(a2(n-1)) } }
+fn a3(n: u32) -> u32 { if n == 0 { a2(1) } else { a2(a3(n-1)) } }
+pub extern fn bench(n: u32) -> u32 { if n <= 12 { a3(n) } else { 4294967295 } }

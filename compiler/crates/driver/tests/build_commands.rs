@@ -133,6 +133,59 @@ fn root() -> PathBuf {
 }
 
 #[test]
+fn chapter13_library_publishes_only_public_extern_functions() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "pub extern fn decrement(n: u32) -> u32 { if n > 0 { n - 1 } else { 0 } }
+         extern fn hidden() -> u32 { 2 }
+         pub fn ordinary() -> u32 { 3 }",
+    );
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--chapter13",
+        "--emit",
+        "header",
+        "-o",
+        "lib.h",
+    ]));
+    let header = fs::read_to_string(w.0.join("lib.h")).unwrap();
+    assert!(header.contains("decrement("), "{header}");
+    assert!(
+        !header.contains("hidden") && !header.contains("ordinary"),
+        "{header}"
+    );
+    w.write(
+        "call.c",
+        "#include \"lib.h\"\nint main(void) { return decrement(43) != 42 || decrement(0) != 0; }",
+    );
+    for backend in backends() {
+        success(w.run(&[
+            "build",
+            "main.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "release",
+            "--emit",
+            "obj",
+            "-o",
+            "lib.o",
+        ]));
+        success(
+            Command::new("cc")
+                .current_dir(&w.0)
+                .args(["call.c", "lib.o", "-o", "call"])
+                .output()
+                .unwrap(),
+        );
+        success(Command::new(w.0.join("call")).output().unwrap());
+    }
+}
+
+#[test]
 fn float_abi_limitation_is_reported_at_the_declaration() {
     let w = Workspace::new();
     for (source, label) in [
@@ -4303,6 +4356,56 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     success(w.run(&["check", "--std", std, "app"]));
     let out = w.run(&["check", "--std", "missing", "main.prvb"]);
     assert!(text(&out).contains("missing"), "{}", text(&out));
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn llvm_target_cpu_is_opt_in_and_preserved_in_ir() {
+    let w = Workspace::new();
+    w.write("cpu.prvb", "pub extern fn probe(x: u32) -> u32 { x }");
+    let emit = |cpu: &str| {
+        success(w.run(&[
+            "build",
+            "cpu.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--emit=llvm-ir",
+            "-o",
+            "out.ll",
+            "--target-cpu",
+            cpu,
+        ]));
+        fs::read_to_string(w.0.join("out.ll")).unwrap()
+    };
+    for level in ["x86-64-v2", "x86-64-v3", "x86-64-v4"] {
+        assert!(emit(level).contains(&format!(r#""target-cpu"="{level}""#)));
+    }
+    assert!(emit("native").contains("\"target-features\"="));
+    let baseline = emit("x86-64");
+    success(w.run(&[
+        "build",
+        "cpu.prvb",
+        "--chapter13",
+        "--profile",
+        "release",
+        "--emit=llvm-ir",
+        "-o",
+        "out.ll",
+    ]));
+    assert_eq!(baseline, fs::read_to_string(w.0.join("out.ll")).unwrap());
+    for (backend, cpu) in [("cranelift", "native"), ("c", "native"), ("llvm", "bogus")] {
+        let out = w.run(&[
+            "build",
+            "cpu.prvb",
+            "--backend",
+            backend,
+            "--target-cpu",
+            cpu,
+        ]);
+        assert!(!out.status.success());
+        assert!(text(&out).contains("target"), "{}", text(&out));
+    }
 }
 
 #[test]

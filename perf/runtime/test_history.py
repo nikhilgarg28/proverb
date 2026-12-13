@@ -121,6 +121,21 @@ class History(unittest.TestCase):
         self.assertIn('&lt;script&gt;', result)
         self.assertIn('No matching observations', report.render([], 'time'))
 
+    def test_variants_have_three_matching_sources(self):
+        import run
+        suite = json.loads((run.HERE / 'suite.json').read_text())
+        ids = {p['id'] for p in suite['programs']}
+        self.assertLessEqual(set(suite['extra_variants']), ids)
+        for name in ids:
+            variants = run.variants(suite, name)
+            self.assertEqual(len(variants), len(set(variants)))
+            for variant in variants:
+                for ext in ('c', 'rs', 'prvb'):
+                    path = run.HERE / name / f'{variant}.{ext}'
+                    self.assertTrue(path.is_file(), path)
+        self.assertIn('pairs', run.variants(suite, 'matmul'))
+        self.assertIn('odd', run.variants(suite, 'sieve'))
+
     def test_suite_answers_match_independent_oracles(self):
         import run
         run.prepare_reference()
@@ -129,6 +144,30 @@ class History(unittest.TestCase):
             for n, answer in program['checks'] + program['optimized_checks']:
                 self.assertEqual(run.reference(program['id'], n), answer)
             self.assertEqual([run.reference(program['id'], program['input']-i) for i in range(4)], program['expected'])
+
+        # Check the explicit wrapping operations against unbounded integers.
+        # Paired Fibonacci computes one extra term. Ackermann's largest
+        # intermediate in the closed form is the power before subtraction.
+        self.assertLess(run.reference("fibonacci", 47), 2**32)
+        self.assertLess(8 << 12, 2**32)
+        self.assertLess(run.MAX_TRAJECTORY, 2**32)
+        self.assertLess(run.COLLATZ[-1], 2**32)
+
+        # Compare every memoized length with the independent, unfused walk.
+        lengths = [0, 0]
+        for start in range(2, run.BASE["collatz"] + 1):
+            x, steps = start, 0
+            while x >= start:
+                if x & 1:
+                    x += (x >> 1) + 1
+                    steps += 2
+                else:
+                    x >>= 1
+                    steps += 1
+                self.assertLess(x, 2**32)
+            length = steps + lengths[x]
+            self.assertEqual(length, run.COLLATZ[start] - run.COLLATZ[start - 1])
+            lengths.append(length)
 
 
 if __name__ == '__main__':

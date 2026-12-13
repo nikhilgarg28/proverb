@@ -1,0 +1,773 @@
+{
+  "run_id": "20261213T053409Z-7f3321d89b28",
+  "revision": "305156c739855af9bfb2b9d285d0e715e12eab0a",
+  "proverb_revision": "c614fa191cf3ecf2f8733c7563600b13a6b04a75",
+  "proverb_sha256": "88654214f3a4b35da72bfe5a3eeb6f191dbaa98c5e134920590aad52ecbe4cf8",
+  "cc": "cc (Debian 14.2.0-19) 14.2.0",
+  "proverb_llvm": "19.1.7",
+  "harness_sha256": "f30d8257dd3f9e96e7bd03bb7d64c5cac6081748f2db59e6fae50793e4de3234",
+  "suite_sha256": "af2d7ddc336bf32f4b9c0906362340abce6e7190a2e2e0af004107a1a13a188e",
+  "cpu": 2,
+  "rounds": 9,
+  "shuffle_seed": 74,
+  "gcc_recursion": [
+    {
+      "algorithm": "fibonacci",
+      "cmd": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-c",
+        "perf/runtime/fibonacci/idiomatic.c",
+        "-o",
+        "/tmp/gcc-fibonacci-0.o"
+      ],
+      "argv": [
+        "taskset",
+        "-c",
+        "2",
+        "/tmp/gcc-fibonacci-0",
+        "20",
+        "35",
+        "9227465",
+        "5702887",
+        "3524578",
+        "2178309"
+      ],
+      "samples": [
+        {
+          "seconds": 0.138039644,
+          "calls": 20,
+          "checksum": 103166195
+        },
+        {
+          "seconds": 0.139107445,
+          "calls": 20,
+          "checksum": 103166195
+        },
+        {
+          "seconds": 0.152630443,
+          "calls": 20,
+          "checksum": 103166195
+        },
+        {
+          "seconds": 0.144542278,
+          "calls": 20,
+          "checksum": 103166195
+        },
+        {
+          "seconds": 0.139322875,
+          "calls": 20,
+          "checksum": 103166195
+        },
+        {
+          "seconds": 0.147983603,
+          "calls": 20,
+          "checksum": 103166195
+        },
+        {
+          "seconds": 0.203343464,
+          "calls": 20,
+          "checksum": 103166195
+        },
+        {
+          "seconds": 0.14839822,
+          "calls": 20,
+          "checksum": 103166195
+        },
+        {
+          "seconds": 0.130591002,
+          "calls": 20,
+          "checksum": 103166195
+        }
+      ],
+      "median_ns": 7227113.9
+    },
+    {
+      "algorithm": "fibonacci",
+      "cmd": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-fno-inline",
+        "-c",
+        "perf/runtime/fibonacci/idiomatic.c",
+        "-o",
+        "/tmp/gcc-fibonacci-1.o"
+      ],
+      "argv": [
+        "taskset",
+        "-c",
+        "2",
+        "/tmp/gcc-fibonacci-1",
+        "12",
+        "35",
+        "9227465",
+        "5702887",
+        "3524578",
+        "2178309"
+      ],
+      "samples": [
+        {
+          "seconds": 0.205121946,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.232200907,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.183987258,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.183505311,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.194437901,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.200350266,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.223044342,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.2412185,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.178713886,
+          "calls": 12,
+          "checksum": 61899717
+        }
+      ],
+      "median_ns": 16695855.499999998
+    },
+    {
+      "algorithm": "fibonacci",
+      "cmd": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-fno-omit-frame-pointer",
+        "-c",
+        "perf/runtime/fibonacci/idiomatic.c",
+        "-o",
+        "/tmp/gcc-fibonacci-2.o"
+      ],
+      "argv": [
+        "taskset",
+        "-c",
+        "2",
+        "/tmp/gcc-fibonacci-2",
+        "16",
+        "35",
+        "9227465",
+        "5702887",
+        "3524578",
+        "2178309"
+      ],
+      "samples": [
+        {
+          "seconds": 0.096678812,
+          "calls": 16,
+          "checksum": 82532956
+        },
+        {
+          "seconds": 0.101490606,
+          "calls": 16,
+          "checksum": 82532956
+        },
+        {
+          "seconds": 0.133478202,
+          "calls": 16,
+          "checksum": 82532956
+        },
+        {
+          "seconds": 0.101100866,
+          "calls": 16,
+          "checksum": 82532956
+        },
+        {
+          "seconds": 0.168611055,
+          "calls": 16,
+          "checksum": 82532956
+        },
+        {
+          "seconds": 0.123797861,
+          "calls": 16,
+          "checksum": 82532956
+        },
+        {
+          "seconds": 0.12521396,
+          "calls": 16,
+          "checksum": 82532956
+        },
+        {
+          "seconds": 0.161814428,
+          "calls": 16,
+          "checksum": 82532956
+        },
+        {
+          "seconds": 0.103764103,
+          "calls": 16,
+          "checksum": 82532956
+        }
+      ],
+      "median_ns": 7737366.3125
+    },
+    {
+      "algorithm": "fibonacci",
+      "cmd": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-fno-inline",
+        "-fno-omit-frame-pointer",
+        "-c",
+        "perf/runtime/fibonacci/idiomatic.c",
+        "-o",
+        "/tmp/gcc-fibonacci-3.o"
+      ],
+      "argv": [
+        "taskset",
+        "-c",
+        "2",
+        "/tmp/gcc-fibonacci-3",
+        "12",
+        "35",
+        "9227465",
+        "5702887",
+        "3524578",
+        "2178309"
+      ],
+      "samples": [
+        {
+          "seconds": 0.242404852,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.193834138,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.203787459,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.176720156,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.235394448,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.176498977,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.188555872,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.184135489,
+          "calls": 12,
+          "checksum": 61899717
+        },
+        {
+          "seconds": 0.169436209,
+          "calls": 12,
+          "checksum": 61899717
+        }
+      ],
+      "median_ns": 15712989.333333334
+    },
+    {
+      "algorithm": "ackermann",
+      "cmd": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-c",
+        "perf/runtime/ackermann/idiomatic.c",
+        "-o",
+        "/tmp/gcc-ackermann-4.o"
+      ],
+      "argv": [
+        "taskset",
+        "-c",
+        "2",
+        "/tmp/gcc-ackermann-4",
+        "88",
+        "9",
+        "4093",
+        "2045",
+        "1021",
+        "509"
+      ],
+      "samples": [
+        {
+          "seconds": 0.130994864,
+          "calls": 88,
+          "checksum": 168696
+        },
+        {
+          "seconds": 0.132920912,
+          "calls": 88,
+          "checksum": 168696
+        },
+        {
+          "seconds": 0.153122615,
+          "calls": 88,
+          "checksum": 168696
+        },
+        {
+          "seconds": 0.190710536,
+          "calls": 88,
+          "checksum": 168696
+        },
+        {
+          "seconds": 0.14071585,
+          "calls": 88,
+          "checksum": 168696
+        },
+        {
+          "seconds": 0.143243034,
+          "calls": 88,
+          "checksum": 168696
+        },
+        {
+          "seconds": 0.198391744,
+          "calls": 88,
+          "checksum": 168696
+        },
+        {
+          "seconds": 0.151566127,
+          "calls": 88,
+          "checksum": 168696
+        },
+        {
+          "seconds": 0.13294655,
+          "calls": 88,
+          "checksum": 168696
+        }
+      ],
+      "median_ns": 1627761.75
+    },
+    {
+      "algorithm": "ackermann",
+      "cmd": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-fno-inline",
+        "-c",
+        "perf/runtime/ackermann/idiomatic.c",
+        "-o",
+        "/tmp/gcc-ackermann-5.o"
+      ],
+      "argv": [
+        "taskset",
+        "-c",
+        "2",
+        "/tmp/gcc-ackermann-5",
+        "16",
+        "9",
+        "4093",
+        "2045",
+        "1021",
+        "509"
+      ],
+      "samples": [
+        {
+          "seconds": 0.074761818,
+          "calls": 16,
+          "checksum": 30672
+        },
+        {
+          "seconds": 0.067732536,
+          "calls": 16,
+          "checksum": 30672
+        },
+        {
+          "seconds": 0.058720265,
+          "calls": 16,
+          "checksum": 30672
+        },
+        {
+          "seconds": 0.11323705,
+          "calls": 16,
+          "checksum": 30672
+        },
+        {
+          "seconds": 0.060300308,
+          "calls": 16,
+          "checksum": 30672
+        },
+        {
+          "seconds": 0.052209299,
+          "calls": 16,
+          "checksum": 30672
+        },
+        {
+          "seconds": 0.05779054,
+          "calls": 16,
+          "checksum": 30672
+        },
+        {
+          "seconds": 0.085149867,
+          "calls": 16,
+          "checksum": 30672
+        },
+        {
+          "seconds": 0.056352098,
+          "calls": 16,
+          "checksum": 30672
+        }
+      ],
+      "median_ns": 3768769.25
+    },
+    {
+      "algorithm": "ackermann",
+      "cmd": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-fno-omit-frame-pointer",
+        "-c",
+        "perf/runtime/ackermann/idiomatic.c",
+        "-o",
+        "/tmp/gcc-ackermann-6.o"
+      ],
+      "argv": [
+        "taskset",
+        "-c",
+        "2",
+        "/tmp/gcc-ackermann-6",
+        "56",
+        "9",
+        "4093",
+        "2045",
+        "1021",
+        "509"
+      ],
+      "samples": [
+        {
+          "seconds": 0.081713305,
+          "calls": 56,
+          "checksum": 107352
+        },
+        {
+          "seconds": 0.138357813,
+          "calls": 56,
+          "checksum": 107352
+        },
+        {
+          "seconds": 0.105156696,
+          "calls": 56,
+          "checksum": 107352
+        },
+        {
+          "seconds": 0.105356243,
+          "calls": 56,
+          "checksum": 107352
+        },
+        {
+          "seconds": 0.140939453,
+          "calls": 56,
+          "checksum": 107352
+        },
+        {
+          "seconds": 0.133794418,
+          "calls": 56,
+          "checksum": 107352
+        },
+        {
+          "seconds": 0.096551572,
+          "calls": 56,
+          "checksum": 107352
+        },
+        {
+          "seconds": 0.088075359,
+          "calls": 56,
+          "checksum": 107352
+        },
+        {
+          "seconds": 0.117068735,
+          "calls": 56,
+          "checksum": 107352
+        }
+      ],
+      "median_ns": 1881361.482142857
+    },
+    {
+      "algorithm": "ackermann",
+      "cmd": [
+        "cc",
+        "-std=c11",
+        "-O3",
+        "-march=x86-64",
+        "-fPIC",
+        "-fno-inline",
+        "-fno-omit-frame-pointer",
+        "-c",
+        "perf/runtime/ackermann/idiomatic.c",
+        "-o",
+        "/tmp/gcc-ackermann-7.o"
+      ],
+      "argv": [
+        "taskset",
+        "-c",
+        "2",
+        "/tmp/gcc-ackermann-7",
+        "40",
+        "9",
+        "4093",
+        "2045",
+        "1021",
+        "509"
+      ],
+      "samples": [
+        {
+          "seconds": 0.200775949,
+          "calls": 40,
+          "checksum": 76680
+        },
+        {
+          "seconds": 0.166010898,
+          "calls": 40,
+          "checksum": 76680
+        },
+        {
+          "seconds": 0.190472091,
+          "calls": 40,
+          "checksum": 76680
+        },
+        {
+          "seconds": 0.22972188,
+          "calls": 40,
+          "checksum": 76680
+        },
+        {
+          "seconds": 0.18222937,
+          "calls": 40,
+          "checksum": 76680
+        },
+        {
+          "seconds": 0.190963017,
+          "calls": 40,
+          "checksum": 76680
+        },
+        {
+          "seconds": 0.178097047,
+          "calls": 40,
+          "checksum": 76680
+        },
+        {
+          "seconds": 0.188597174,
+          "calls": 40,
+          "checksum": 76680
+        },
+        {
+          "seconds": 0.169552172,
+          "calls": 40,
+          "checksum": 76680
+        }
+      ],
+      "median_ns": 4714929.35
+    }
+  ],
+  "collatz": {
+    "source": "// Chapter 13 control with the original odd/even fusion and no memo table.\npub extern fn bench(n: u32) -> u32 {\n    if n <= 100000 {\n        let mut total = 0u32;\n        let mut start = 1u32;\n        while start <= n {\n            let mut x = start;\n            while x > 1 {\n                if (x & 1) == 0 {\n                    x = x >> 1;\n                    total = total.wrapping_add(1);\n                } else {\n                    x = x.wrapping_add(x >> 1).wrapping_add(1);\n                    total = total.wrapping_add(2);\n                }\n            }\n            start = start + 1;\n        }\n        total\n    } else { 4294967295 }\n}\n",
+    "commands": [
+      [
+        "compiler/target/release/proverb",
+        "build",
+        "/tmp/trials/fused.prvb",
+        "--chapter13",
+        "--profile",
+        "release",
+        "--backend",
+        "llvm",
+        "--emit=obj",
+        "-o",
+        "/tmp/fused.o"
+      ],
+      [
+        "cc",
+        "-O3",
+        "perf/runtime/build/harness.o",
+        "/tmp/fused.o",
+        "-ldl",
+        "-lpthread",
+        "-lm",
+        "-o",
+        "/tmp/fused"
+      ]
+    ],
+    "results": [
+      {
+        "name": "fused",
+        "argv": [
+          "taskset",
+          "-c",
+          "2",
+          "/tmp/fused",
+          "12",
+          "100000",
+          "10753840",
+          "10753712",
+          "10753486",
+          "10753397"
+        ],
+        "samples": [
+          {
+            "seconds": 0.183388045,
+            "calls": 12,
+            "checksum": 129043305
+          },
+          {
+            "seconds": 0.17091037,
+            "calls": 12,
+            "checksum": 129043305
+          },
+          {
+            "seconds": 0.161443622,
+            "calls": 12,
+            "checksum": 129043305
+          },
+          {
+            "seconds": 0.1370429,
+            "calls": 12,
+            "checksum": 129043305
+          },
+          {
+            "seconds": 0.133386135,
+            "calls": 12,
+            "checksum": 129043305
+          },
+          {
+            "seconds": 0.152285655,
+            "calls": 12,
+            "checksum": 129043305
+          },
+          {
+            "seconds": 0.138477978,
+            "calls": 12,
+            "checksum": 129043305
+          },
+          {
+            "seconds": 0.161095078,
+            "calls": 12,
+            "checksum": 129043305
+          },
+          {
+            "seconds": 0.155362335,
+            "calls": 12,
+            "checksum": 129043305
+          }
+        ],
+        "median_ns": 12946861.249999998
+      },
+      {
+        "name": "memoized",
+        "argv": [
+          "taskset",
+          "-c",
+          "2",
+          "perf/runtime/build/collatz-optimized-proverb-release",
+          "216",
+          "100000",
+          "10753840",
+          "10753712",
+          "10753486",
+          "10753397"
+        ],
+        "samples": [
+          {
+            "seconds": 0.141178634,
+            "calls": 216,
+            "checksum": 2322779490
+          },
+          {
+            "seconds": 0.15507652,
+            "calls": 216,
+            "checksum": 2322779490
+          },
+          {
+            "seconds": 0.166851615,
+            "calls": 216,
+            "checksum": 2322779490
+          },
+          {
+            "seconds": 0.10865785,
+            "calls": 216,
+            "checksum": 2322779490
+          },
+          {
+            "seconds": 0.122411466,
+            "calls": 216,
+            "checksum": 2322779490
+          },
+          {
+            "seconds": 0.108025824,
+            "calls": 216,
+            "checksum": 2322779490
+          },
+          {
+            "seconds": 0.113062139,
+            "calls": 216,
+            "checksum": 2322779490
+          },
+          {
+            "seconds": 0.108583859,
+            "calls": 216,
+            "checksum": 2322779490
+          },
+          {
+            "seconds": 0.122159626,
+            "calls": 216,
+            "checksum": 2322779490
+          }
+        ],
+        "median_ns": 565553.824074074
+      }
+    ]
+  },
+  "machine_fingerprint": "bdcda5dbd8d38c2b305ab81140feebbd8300f15fdf90a955f0252a20592f0a51"
+}
