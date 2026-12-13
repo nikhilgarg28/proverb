@@ -146,7 +146,7 @@ private def readTrait (w : World) (key : String) : Build Unit := do
   let some (fi,n) := w.locate key | throw "trait declaration is unavailable"
   let tf := w.files[fi]!
   let f := tf.src
-  if f.kind n != "TraitItem" || (f.child n "WhereClause").isSome then throw "unrepresented trait declaration"
+  if f.kind n != "TraitItem" then throw "unrepresented trait declaration"
   let gs := genericsOf w fi n
   let ps ← parameters w fi gs
   let selfParam : Generic := {decl := f.elems.size,name := "Self",kind := .type}
@@ -160,6 +160,17 @@ private def readTrait (w : World) (key : String) : Build Unit := do
     | some (.builtin ..) | some (.planned ..) => throw "unrepresented trait Self class requirement"
     | _ => pure ()
   let inherited ← bounds w sc (.param 0) (((f.child n "Bounds").map f.nodes).getD #[]) true
+  -- a `where` bound on another receiver (`where ModelOf<Self>:
+  -- PartialOrder`) is checked of each implementation by its own rule
+  -- (`core.check.impl.founded`) and assumed where the trait is
+  -- (`impliedWhereBounds`); the solver keeps those on `Self`
+  let mut inherited := inherited
+  for p in ((f.child n "WhereClause").map f.nodes).getD #[] do
+    if f.kind p != "WherePred" then continue
+    let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+    if readTy w sc r != .param 0 then continue
+    let nodes := (((f.child p "Bounds").map f.nodes).getD #[]).filter (f.kind · == "Bound")
+    inherited := inherited ++ (← bounds w sc (.param 0) nodes true)
   let ordinary ← genericBounds w sc true
   let mut associated := []
   for a in ((f.child n "ItemList").map f.nodes).getD #[] do
