@@ -52,6 +52,9 @@ conversion. The caller cannot supply a representation witness.
   index. Check counterexamples with insufficient bounds or separation.
 - [x] Check an in-place push with a quantified full prefix and empty
   suffix, including the previously vacuous prefix at construction.
+- [x] Check repeated calls at literal capacities 0, 1, 2, 4, 8 and
+  16. Reject early completion and a write past capacity. Preserve the
+  effects of the operand of a zero-length repeat on all backends.
 - [ ] Check a single in-place Filling implementation with a quantified
   full prefix and empty suffix across lengths, including zero.
 
@@ -89,3 +92,18 @@ inside Chapter 13. Investigate repeated instantiation and comparison of
 quantified premises at call sites. Keep this distinct from the
 [two-input runtime measurement](../perf/runtime/SLOTS.md#after-native-conversion-forwarding),
 which exercises the existing fixed-step builder.
+
+
+### 2026-12-13, quantified call sites
+
+The [repeated call measurements](../perf/partial/README.md#repeated-calls-on-quantified-prefixes)
+compare the same caller before and after 89015078. Two pushes and
+completion fell from 26.351 to 1.428 median CPU seconds. Sixteen pushes
+now verify in 5.515 median CPU seconds. Each capacity still instantiates
+a distinct source program with a literal length. Const lengths remain
+open.
+
+The [runtime comparison](../perf/runtime/SLOTS.md#quantified-pushes)
+checks the same inputs and result for both builders and direct
+arithmetic. LLVM emitted identical code. Cranelift eliminated the branch
+in the quantified version but retained the calls and stack traffic.

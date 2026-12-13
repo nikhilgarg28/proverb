@@ -278,13 +278,64 @@ compiler/target/release/proverb check /tmp/push2.prvb --chapter13 \
     --profile release --backend llvm --timings-json /tmp/push2.json
 ```
 
-One warm check took 21.20 s, including 20.91 s in Chapter 13.
+Before the search changes, one warm check took 21.20 s, including 20.91 s in Chapter 13.
 Skipping unrelated tag predicates before proving their numeric bounds
 reduced the measured CPU cost from 49.39 s to 21.24 s in two development
 snapshots with release optimizations. Load differed between those runs.
-Even after filtering, verifying a sequence of pushes is too expensive.
+This was the baseline for the repeated call measurements below.
 The small two-step builder in the ordinary compile-time comparison
 uses separate proofs for each index. It does not exercise this problem.
+
+## Repeated calls on quantified prefixes
+
+The checker first introduces the index and the bound of a quantified
+tag test. It specializes the preceding postcondition at that index.
+Where the length has changed names, a checked equality transports the
+bound. To compare a cursor with a constant, the checker follows one
+chain of increments back to its initial value and tries the ordinary
+closed comparison. The proof uses the same equality eliminator as
+other rewrites. Missing evidence falls back to ordinary search.
+No arithmetic or kernel limit was raised.
+
+In a sampling profile of the previous release compiler, 3,497 of
+3,688 samples included recursive rewriting. Most came from proving
+call requirements. Rewriting the whole proposition repeatedly before
+introducing its index explored many copies of the previous snapshots.
+
+Use separate directories for the two release drivers so that each can
+reuse its own standard library. The programs vary the literal capacity
+and the number of calls in the caller. The zero-length program finishes
+without a read. The other programs read the first element.
+
+```sh
+python3 perf/partial/prefix.py /tmp/before/proverb --lengths 1 2 \
+    --output /tmp/prefix-before.json
+python3 perf/partial/prefix.py /tmp/after/proverb --lengths 0 1 2 4 8 \
+    --output /tmp/prefix-after.json
+```
+
+The [before](prefix-before.json) and [after](prefix-after.json) files
+identify the optimized compilers and each source by SHA-256. Matching
+capacities used identical source. Each row reports the median process
+CPU seconds of three warm checks, including startup and loading the
+library. Other jobs ran on this shared machine. The difference between
+two and four calls is within the variation of the runs. The
+[sixteen-call run](prefix-sixteen.json) used the same flags and compiler
+as the other new measurements.
+
+| Capacity and calls | Before | After |
+|---:|---:|---:|
+| 0 | Rejected during erasure | 0.994 |
+| 1 | 2.761 | 1.000 |
+| 2 | 26.351 | 1.428 |
+| 4 | Unmeasured | 1.328 |
+| 8 | Unmeasured | 1.995 |
+| 16 | Unmeasured | 5.515 |
+
+The two-call example used 94.6% less CPU time. Sixteen calls still
+cost seconds. The driver tests also reject completion with a short
+prefix and a write past the end. The [runtime comparison](../runtime/SLOTS.md#quantified-pushes)
+uses the same builder with two external inputs.
 
 ## Compile-time controls for owned arrays
 
@@ -319,3 +370,27 @@ the new xtask on the identical input, the medians of four
 were 209.63 → 212.56 ms with one worker and 64.82 → 69.28 ms with
 automatic workers. The artifact identifies both tools by hash. These
 wall times do not measure the instruction-count gate.
+
+## Controls for the prefix search
+
+The [alternating run](checks-prefix.json) compares the compiler at
+`dde058f6` with `89015078`. Each entry is median process CPU seconds
+over four checks of the same source, with separate warm libraries.
+
+| Program | Before | After |
+|---|---:|---:|
+| Constant | 0.466 | 0.413 |
+| Packet | 0.701 | 0.634 |
+| Tuple and array | 1.351 | 1.308 |
+| Fixed two-step builder | 0.648 | 0.667 |
+
+The fixed builder rose 2.9%. Its median elapsed time inside Chapter 13
+fell from 201 to 184 ms. This small shared-machine sample cannot
+establish a change in general compiler performance.
+
+The [large checker log](../log.jsonl) records 211.09 ms with one worker
+and 71.29 ms with automatic workers before the change. With the type
+tests running the next measurement took 378.86 and 142.08 ms. After
+they finished, a repeat took 218.70 and 66.98 ms. This check measures
+the interned checker on 750,031 statements. It does not run the source
+proof search or measure the instruction-count gate.

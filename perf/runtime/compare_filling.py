@@ -6,9 +6,13 @@ import json
 import os
 from pathlib import Path
 import statistics
+import sys
 
 from compare_backends import measure
 from run import BUILD, HERE, command
+
+sys.path.insert(0, str(HERE.parent / "partial"))
+from prefix import builder as quantified_builder
 
 
 def sha(path):
@@ -30,7 +34,7 @@ def main():
     cc = os.environ.get("CC", "cc")
     entry = "pub extern fn pair(first: u32, second: u32) -> u32 {"
     # Use the tested builder with a two-argument ABI. Keep input
-    # generation outside both Proverb functions, in a separate object.
+    # generation outside the Proverb functions, in a separate object.
     builder = (HERE.parent / "partial/in_place.prvb").read_text()
     for original, replacement in [("fn main() -> u32 {", entry),
                                   ("b.push(2);", "b.push(first);"),
@@ -38,6 +42,7 @@ def main():
         if builder.count(original) != 1:
             raise ValueError(f"Expected one occurrence of {original!r}")
         builder = builder.replace(original, replacement)
+    quantified = quantified_builder(2) + "\n" + entry + builder.split(entry)[1]
     direct = entry + " first.wrapping_mul(10).wrapping_add(second) }\n"
     adapter = out / "inputs.c"
     adapter.write_text("""#include <stdint.h>
@@ -46,7 +51,7 @@ uint32_t bench(uint32_t n) { return pair(n, n >> 16); }
 """)
     jobs = {}
     n = 123456789
-    for label, program in [("direct", direct), ("push", builder)]:
+    for label, program in [("direct", direct), ("push", builder), ("quantified", quantified)]:
         source = out / f"{label}.prvb"
         source.write_text(program)
         for backend in ("llvm", "cranelift"):

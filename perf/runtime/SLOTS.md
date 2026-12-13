@@ -265,3 +265,39 @@ eliminating the helper calls, branches on the known lengths and
 intermediate stack traffic. This benchmark still measures
 [in_place.prvb](../partial/in_place.prvb) with its two explicit
 cases. It does not time the quantified prefix proof.
+
+## Quantified pushes
+
+[The three-way run](records/filling-quantified.json) uses the same
+external inputs, wrapping arithmetic and return convention for each
+program. The fixed builder chooses between two explicit cases.
+The [quantified builder](../partial/quantified.prvb) uses one indexed
+write and a proof of the prefix and suffix. Its capacity here is two.
+The runner checks five inputs before timing, then checks each batch
+against the expected result. The table reports median nanoseconds
+per call over nine shuffled rounds on CPU 2, including the adapter.
+
+| Release backend | Direct | Fixed builder | Quantified builder |
+|---|---:|---:|---:|
+| LLVM | 1.88 | 1.76 | 1.78 |
+| Cranelift | 4.78 | 27.82 | 21.87 |
+
+LLVM produced the same 12 bytes of text for all three. Differences
+in their measured times are noise. In the Cranelift object the
+quantified push computes the address with a scaled index and calls
+the write helper directly. The fixed version first branches on the
+length and calls a first- or second-element helper. Both versions
+retain the constructor, two pushes, two writes and the call to
+complete. The quantified caller reserves 96 bytes of stack. Completion
+copies the data through stack temporaries but contains no nested call.
+The [conversion tests](../partial/forward.py) separately check open
+and finish. No proof, tag test or loop over the prefix runs here.
+
+To reproduce from the repository root, choose an allowed CPU and a
+new output path.
+
+```sh
+python3 perf/runtime/compare_filling.py compiler/target/release/proverb \
+    --cpu 2 --output /tmp/filling-quantified.json
+objdump -dr perf/runtime/build/filling/quantified-cranelift.o
+```

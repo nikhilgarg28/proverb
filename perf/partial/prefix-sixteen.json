@@ -1,0 +1,81 @@
+{
+  "compiler": "a773efc04850137529876c0bf486a4676d0f81ee40e1a55d4ee83d741536e987",
+  "flags": [
+    "--chapter13",
+    "--profile",
+    "release",
+    "--backend",
+    "llvm"
+  ],
+  "cases": [
+    {
+      "length": 16,
+      "source": "c7c07ccb0be758ecf1f17bc95e53df20db0aff7480cd8c47d58882f6fceceb27",
+      "samples": [
+        {
+          "wall_s": 8.753172466000251,
+          "cpu_s": 5.515289,
+          "stages_ms": {
+            "package-resolution": 7.358493,
+            "package-graph": 0.127697,
+            "cache-context": 42.402072,
+            "load-modules": 5.048988,
+            "parse-files": 0.0,
+            "dependency-trust": 0.001452,
+            "std-prefix": 127.14223999999999,
+            "resolve": 9.019592,
+            "typecheck": 313.684094,
+            "std-load": 289.977553,
+            "chapter13-frontend": 135.552494,
+            "generic-growth": 14.295488,
+            "chapter13-check": 7638.072532,
+            "chapter13-erase": 48.340501,
+            "backend-prepare": 5.1776469999999994
+          }
+        },
+        {
+          "wall_s": 8.181038530005026,
+          "cpu_s": 5.542923,
+          "stages_ms": {
+            "package-resolution": 0.32093999999999995,
+            "package-graph": 0.056604,
+            "cache-context": 87.557668,
+            "load-modules": 0.348381,
+            "parse-files": 0.0,
+            "dependency-trust": 0.000871,
+            "std-prefix": 166.738719,
+            "resolve": 43.229999,
+            "typecheck": 414.579603,
+            "std-load": 208.156434,
+            "chapter13-frontend": 116.278304,
+            "generic-growth": 13.193256,
+            "chapter13-check": 7039.987982000001,
+            "chapter13-erase": 9.932098,
+            "backend-prepare": 6.986339
+          }
+        },
+        {
+          "wall_s": 7.609078031993704,
+          "cpu_s": 4.714874,
+          "stages_ms": {
+            "package-resolution": 1.418702,
+            "package-graph": 0.08084000000000001,
+            "cache-context": 42.229453,
+            "load-modules": 0.500004,
+            "parse-files": 0.0,
+            "dependency-trust": 0.0009620000000000001,
+            "std-prefix": 85.898147,
+            "resolve": 3.425118,
+            "typecheck": 203.453251,
+            "std-load": 167.79646100000002,
+            "chapter13-frontend": 185.783952,
+            "generic-growth": 14.550996999999999,
+            "chapter13-check": 6822.748462,
+            "chapter13-erase": 14.151816,
+            "backend-prepare": 2.954959
+          }
+        }
+      ]
+    }
+  ]
+}
