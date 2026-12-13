@@ -6004,6 +6004,54 @@ fn check_program_bodies(
             }
         }
     }
+    // `types.logical.model.replace`: a struct's own model is its definition
+    // read at its type parameters' logical variables and a snapshot, of the
+    // model type, which names no model function
+    for d in &p.structs {
+        let Some(o) = &d.own else { continue };
+        let fail = |detail: &str| Err(CoreError::new(Rule::CheckTrait, detail).in_decl(&d.name));
+        let fns: Vec<String> = d
+            .type_params
+            .iter()
+            .map(|a| super::kernel::model_fn_name(&a.name))
+            .collect();
+        if o.ty.any_var(st, &|x| fns.iter().any(|f| f == x)) {
+            return fail("the model type names a model function");
+        }
+        let under = k.scoped(d.type_params.clone());
+        let me = Ty::Named {
+            name: d.name.clone(),
+            args: d
+                .type_params
+                .iter()
+                .map(|a| Ty::Param {
+                    name: a.name.clone(),
+                })
+                .collect(),
+            indices: d.indices.iter().map(|i| mk::var(st, i)).collect(),
+        };
+        let Some(shape) = under.shape_of_ty(st, &me) else {
+            return fail("the struct has no snapshot type");
+        };
+        let mut xs = vec![];
+        for a in &d.type_params {
+            xs.push(mk::var(st, &a.name));
+            xs.push(mk::var(st, &super::kernel::model_name(&a.name)));
+            xs.push(mk::var(st, &super::kernel::model_fn_name(&a.name)));
+        }
+        xs.push(mk::var(st, "s"));
+        let f = super::kernel::c(st, &o.r#fn, &[]);
+        let read = super::kernel::apps(st, f, xs);
+        let l = [("s".to_string(), LogicalTy::Snap { s: shape })];
+        if under
+            .check(st, &l, &read, &LogicalTy::Ty { r#type: o.ty })
+            .is_err()
+        {
+            return fail(
+                "the model definition does not read the struct's snapshot into its model type",
+            );
+        }
+    }
     // `core.check.call`: only a trusted function, which has no
     // body, gives logical results ahead of its result
     for (name, sig) in &p.fns {
