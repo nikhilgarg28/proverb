@@ -831,6 +831,17 @@ or `<<` on unsigned operands gives the snapshot of the result modulo `2^W`
 (`x - y` as `(x + 2^W) - y`), whose fit follows from the prelude's
 `Nat.mod_lt`; an overflowing one gives that snapshot paired with whether it
 differs from the mathematical result (`2^W <= x + y`, or `x < y` for `-`).
+A proved signed `/` or `%` gives the snapshot of the prelude's `Int.tdiv`
+or `Int.tmod` of its operands (truncating toward zero), and a proved `-x`
+that of `Int.neg x`: each keeps the bound the operand's snapshot meets,
+by the prelude's `Int.tdiv_fits`, `Int.tmod_fits` and `Int.neg_fits`,
+except `MIN / -1` and `-MIN`, which their proof parameters rule out. A
+conversion between integer types that cannot fail (to a type whose range
+holds every value of the source's, signed to unsigned excluded) gives the
+snapshot of the same value, `Int.ofNat x` from unsigned to signed, whose
+fit follows from the source's bound, decided against the target's; a
+proved narrowing conversion from unsigned, or from signed to signed, does
+too, its fit following from its proof parameter.
 A primitive operation's declaration has no `gives`: what it gives is this
 value. Its result's content is a fresh variable `r`, defined in `L` as that
 value (`r : Snap T := t`, [core.ctx](#contexts)): the value mentions the
