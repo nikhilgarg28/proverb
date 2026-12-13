@@ -6018,7 +6018,7 @@ pub fn check_program_with(
     p: &Program,
     search: Option<&dyn Search>,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, None, 1)
+    check_program_bodies(st, p, search, None, None, 1, None)
 }
 
 /// Check a program that extends a checked library in its original
@@ -6029,7 +6029,7 @@ pub fn check_program_over(
     search: Option<&dyn Search>,
     library: &super::kernel::LibraryKernel,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, Some(library), 1)
+    check_program_bodies(st, p, search, None, Some(library), 1, None)
 }
 
 /// The same global admission and body obligations as check_program_over.
@@ -6041,7 +6041,7 @@ pub fn check_parallel(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<super::Fills> {
-    check_program_bodies(st, p, search, None, library, threads)
+    check_program_bodies(st, p, search, None, library, threads, None)
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -6053,7 +6053,7 @@ pub fn check_program_each(
     search: Option<&dyn Search>,
 ) -> Chk<(super::Fills, Vec<CoreError>)> {
     let mut failed = vec![];
-    let fills = check_program_bodies(st, p, search, Some(&mut failed), None, 1)?;
+    let fills = check_program_bodies(st, p, search, Some(&mut failed), None, 1, None)?;
     Ok((fills, failed))
 }
 
@@ -6199,23 +6199,65 @@ fn function_bodies<'a>(
     Ok(bodies)
 }
 
+/// Last successful check of fully elaborated Core in a live store. A
+/// session never imports verdicts from disk. The key includes all declarations
+/// (including generated trait-value logic), not just called signatures.
+#[derive(Default)]
+pub struct Session {
+    previous: Option<Snapshot>,
+    reused: usize,
+}
+
+struct Snapshot {
+    lineage: Vec<proverb_store::terms::Layer>,
+    environment: Program,
+    bodies: crate::intern::FxMap<String, Stmt>,
+}
+
+impl Session {
+    /// Re-run global checks even when every body is unchanged. Only a
+    /// successful check replaces the previous snapshot. This entry has
+    /// neither an external library prefix nor a proof-search callback.
+    pub fn check(&mut self, st: &mut Store, p: &Program, threads: usize) -> Chk<usize> {
+        check_program_bodies(st, p, None, None, None, threads, Some(self))?;
+        Ok(self.reused)
+    }
+}
+
+impl Snapshot {
+    fn capture(st: &Store, p: &Program) -> Self {
+        let mut environment = p.clone();
+        let bodies = std::mem::take(&mut environment.bodies)
+            .into_iter()
+            .collect();
+        Self {
+            lineage: st.lineage(),
+            environment,
+            bodies,
+        }
+    }
+    fn matches(&self, next: &Self) -> bool {
+        // Store layers only grow. Equal numeric IDs in sibling layers
+        // cannot stand for one another.
+        self.lineage.len() <= next.lineage.len()
+            && self
+                .lineage
+                .iter()
+                .zip(&next.lineage)
+                .all(|(a, b)| a.serial == b.serial)
+            && self.environment == next.environment
+    }
+}
+
 fn check_program_bodies(
     st: &mut Store,
     p: &Program,
     search: Option<&dyn Search>,
-    mut failed: Option<&mut Vec<CoreError>>,
+    failed: Option<&mut Vec<CoreError>>,
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
+    session: Option<&mut Session>,
 ) -> Chk<super::Fills> {
-    let mut out = vec![];
-    // A rejected body ends the check, or is recorded and the check goes on.
-    let mut reject = |e: CoreError| match failed.as_deref_mut() {
-        Some(v) => {
-            v.push(e);
-            Ok(())
-        }
-        None => Err(e),
-    };
     let base = match library {
         None => None,
         Some(lib) => Some(lib.prefix(st, p).ok_or_else(|| {
@@ -6225,10 +6267,10 @@ fn check_program_bodies(
             )
         })?),
     };
-    let bodies = function_bodies(st, p, base)?;
+    let mut bodies = function_bodies(st, p, base)?;
     // `core.any.kernel`: the constants of the trait value types it writes
     let p = &*super::any::with_any_types(st, p);
-    let mut k = Kernel::new_over(st, p, library);
+    let k = Kernel::new_over(st, p, library);
     if let Some((decl, why)) = k.admission_error() {
         return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
     }
@@ -6335,6 +6377,46 @@ fn check_program_bodies(
         .collect();
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     impls_ok(&k, st, base)?;
+    if let Some(session) = session {
+        // Only complete checks without external evidence may issue receipts.
+        assert!(search.is_none() && failed.is_none() && library.is_none());
+        let current = Snapshot::capture(st, p);
+        let mut reused = 0;
+        if let Some(old) = &session.previous
+            && old.matches(&current)
+        {
+            for job in &mut bodies {
+                if old.bodies.get(job.name) == Some(job.body) {
+                    job.checked = true;
+                    reused += 1;
+                }
+            }
+        }
+        let fills = check_local(st, k, bodies, None, None, threads)?;
+        session.previous = Some(current);
+        session.reused = reused;
+        return Ok(fills);
+    }
+    check_local(st, k, bodies, search, failed, threads)
+}
+
+fn check_local(
+    st: &mut Store,
+    mut k: Kernel<'_>,
+    bodies: Vec<Body<'_>>,
+    search: Option<&dyn Search>,
+    mut failed: Option<&mut Vec<CoreError>>,
+    threads: usize,
+) -> Chk<super::Fills> {
+    let mut out = vec![];
+    // A rejected body ends the check, or is recorded and the check goes on.
+    let mut reject = |e: CoreError| match failed.as_deref_mut() {
+        Some(v) => {
+            v.push(e);
+            Ok(())
+        }
+        None => Err(e),
+    };
     let workers = match threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
         n => n,
