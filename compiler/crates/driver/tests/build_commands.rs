@@ -4759,7 +4759,7 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     report(&warm, 37);
     assert_reuse(&warm, "jitter-object", compiled, 0);
     assert_reuse(&warm, "jitter-ir", 0, 0);
-    assert!(text(&warm).contains("0 bytes packed, 0 bytes decoded"));
+    assert!(text(&warm).contains(", 0 bytes packed, 0 bytes decoded"));
     let resolved = text(&warm);
     let fields: Vec<_> = resolved
         .lines()
@@ -4859,9 +4859,48 @@ fn chapter13_jitter_reuses_packed_ir_across_codegen_profiles() {
     assert!(hits > 0, "{}", text(&switch));
     assert_eq!(packed, 0);
     assert_reuse(&switch, "jitter-object", 0, hits);
-    assert!(text(&switch).contains("0 bytes packed, "));
+    assert!(text(&switch).contains(", 0 bytes packed, "));
     assert!(!text(&switch).contains(" 0 bytes decoded"));
     let warm = run("release");
     assert_reuse(&warm, "jitter-object", hits, 0);
-    assert!(text(&warm).contains("0 bytes packed, 0 bytes decoded"));
+    assert!(text(&warm).contains(", 0 bytes packed, 0 bytes decoded"));
+}
+
+#[test]
+fn chapter13_test_entries_only_grant_explicit_roots() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname=\"suite\"\n");
+    let edit = |need: &str, extra: &str| {
+        w.write("src/lib.prvb",format!("use std::perm::Abort; #[test] fn check() needs({need}) {{ assert(true); }} #[test] fn ok() {{}} {extra}"));
+    };
+    edit("Abort", "");
+    success(w.run(&["test", "--chapter13", "check"]));
+    edit("&Abort", "");
+    let invalid = w.run(&["test", "--chapter13", "ok", "--", "--list"]);
+    assert!(!invalid.status.success());
+    assert!(
+        text(&invalid).contains("P0904")
+            && text(&invalid).contains("test `check` may need only root permissions"),
+        "{}",
+        text(&invalid)
+    );
+    assert!(invalid.stdout.is_empty());
+    edit("Abort, Abort", "");
+    let duplicate = w.run(&["test", "--chapter13", "ok"]);
+    assert!(!duplicate.status.success());
+    assert!(
+        text(&duplicate).contains("P0904")
+            && text(&duplicate).contains("test `check` may need each root permission only once"),
+        "{}",
+        text(&duplicate)
+    );
+    edit("Abort", "#[cfg(test)] fn caller() { check(); }");
+    let caller = w.run(&["test", "--chapter13", "ok"]);
+    assert!(!caller.status.success());
+    assert!(
+        text(&caller).contains("permission the caller does not hold"),
+        "{}",
+        text(&caller)
+    );
 }
