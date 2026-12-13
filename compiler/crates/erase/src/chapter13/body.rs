@@ -1185,7 +1185,11 @@ impl Fx<'_, '_> {
                 }
             }
             c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
-            c::RVal::Repeated { o, .. } => match self.operand(o)? {
+            // The operand was evaluated even at length zero. Runtime
+            // repetition starts by writing element zero, so use the
+            // existing empty array literal when there are no elements.
+            c::RVal::Repeated { o, n } => match self.operand(o)? {
+                Some(_) if *n == 0 => Some(Value::Array(vec![])),
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },

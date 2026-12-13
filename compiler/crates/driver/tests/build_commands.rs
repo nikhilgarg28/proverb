@@ -5707,6 +5707,129 @@ fn partial_values_quantified_push_preserves_the_prefix_and_suffix() {
 }
 
 #[test]
+fn partial_values_quantified_calls_reuse_only_the_current_bounds() {
+    let w = Workspace::new();
+    let mut program = include_str!("../../../../perf/partial/quantified.prvb").to_owned();
+    program.push_str(
+        r#"
+fn main() -> u32 {
+    let mut b: Filling<u32> = Filling::new();
+    b.push(1);
+    b.push(2);
+    b.push(3);
+    b.push(4);
+    let a = b.complete();
+    let left = a[0].wrapping_mul(3).wrapping_add(a[1]);
+    let right = a[2].wrapping_mul(3).wrapping_add(a[3]);
+    left.wrapping_mul(9).wrapping_add(right)
+}
+"#,
+    );
+    w.write("sequence.prvb", &program);
+    for backend in ["llvm", "cranelift"] {
+        success(w.run(&[
+            "build",
+            "sequence.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "sequence",
+        ]));
+        // A positional checksum exercises both ends of the array.
+        let status = Command::new(w.0.join("sequence")).status().unwrap();
+        assert_eq!(status.code(), Some(58), "{backend}");
+    }
+    for (bad, site) in [
+        (
+            program.replace("    b.push(3);\n    b.push(4);", ""),
+            "b.complete()",
+        ),
+        (
+            program.replace("    b.push(4);", "    b.push(4);\n    b.push(5);"),
+            "b.push(5)",
+        ),
+    ] {
+        w.write("sequence.prvb", bad);
+        let out = w.run(&["check", "sequence.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(site),
+            "{why}"
+        );
+    }
+}
+
+fn quantified_filling(n: usize) -> String {
+    include_str!("../../../../perf/partial/quantified.prvb")
+        .replace("4usize", &format!("{n}usize"))
+        .replace("; 4]", &format!("; {n}]"))
+        .replace("j < 4", &format!("j < {n}"))
+}
+
+#[test]
+fn partial_values_lengths_beyond_the_linear_fact_budget() {
+    let w = Workspace::new();
+    let mut program = quantified_filling(16);
+    program.push_str("fn main() -> u32 {\n    let mut b: Filling<u32> = Filling::new();\n");
+    for i in 1..=16 {
+        program.push_str(&format!("    b.push({i});\n"));
+    }
+    program.push_str("    let ys = b.complete();\n    ys[15]\n}\n");
+    w.write("sixteen.prvb", program);
+    success(w.run(&["check", "sixteen.prvb", "--chapter13"]));
+}
+
+#[test]
+fn partial_values_zero_length_repeats_evaluate_the_operand_once() {
+    let w = Workspace::new();
+    let mut empty = quantified_filling(0);
+    empty.push_str(
+        r#"
+fn main() -> u32 {
+    let b: Filling<u32> = Filling::new();
+    let _values = b.complete();
+    0
+}
+"#,
+    );
+    let effects = r#"fn next(n: &mut u32) -> u32 {
+    n = n.wrapping_add(1);
+    n
+}
+fn empty<T: Copy>(x: T) -> [T; 0] { [x; 0] }
+fn main() -> u32 {
+    let mut n = 6u32;
+    let _xs = [next(&mut n); 0];
+    let _ys = empty(next(&mut n));
+    n
+}
+"#;
+    // The first program uses an empty union and a vacuous prefix.
+    // The second also tests the generic path with an ordinary integer.
+    for (program, expected) in [(empty.as_str(), 0), (effects, 8)] {
+        w.write("zero.prvb", program);
+        for (backend, profile) in [("cranelift", "dev"), ("llvm", "release"), ("c", "release")] {
+            success(w.run(&[
+                "build",
+                "zero.prvb",
+                "--chapter13",
+                "--profile",
+                profile,
+                "--backend",
+                backend,
+                "-o",
+                "zero",
+            ]));
+            let status = Command::new(w.0.join("zero")).status().unwrap();
+            assert_eq!(status.code(), Some(expected), "{backend} {profile}");
+        }
+    }
+}
+
+#[test]
 fn partial_values_repeated_empty_slot_in_a_shared_generic_body() {
     let w = Workspace::new();
     let methods = include_str!("../../../../perf/partial/quantified.prvb");

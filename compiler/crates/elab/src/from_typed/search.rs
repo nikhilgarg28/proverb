@@ -818,6 +818,175 @@ fn opening(
     has_type(k, st, l, &proof, &a).then_some(proof)
 }
 
+fn numeric_bound(t: &c::TmTree) -> bool {
+    match spine(t) {
+        Some(("Nat.le", _, _)) => true,
+        Some(("And", _, args)) => args.iter().all(|a| numeric_bound(a)),
+        _ => false,
+    }
+}
+
+/// Introduce the index and its bound before rewriting the whole
+/// quantified proposition. Rewriting the snapshot under the binder
+/// creates a different copy of the same search for each earlier write.
+fn bounded_read_goal(goal: &c::TmTree) -> bool {
+    use c::TmTree as T;
+    let T::Pi { domain, body } = goal else {
+        return false;
+    };
+    let (bound, result) = if **domain == konst("Nat") {
+        let T::Pi { domain, body } = body.as_ref() else {
+            return false;
+        };
+        (domain, body)
+    } else {
+        (domain, body)
+    };
+    numeric_bound(bound)
+        && matches!(spine(result), Some(("Eq", _, args))
+            if matches!(args.as_slice(), [_, T::Cases { t, .. }, _]
+                if matches!(spine(t), Some(("List.get", _, _)))))
+}
+
+/// Decide a comparison against a constant when successive snapshots
+/// give a chain x = previous + n, ..., x0 = m. Follow one predecessor
+/// per step, then transport the checked result back along those same
+/// equalities. This keeps the arithmetic solver's fact budget independent
+/// of the number of calls. A cycle or a missing link falls through.
+fn counter_bound(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    use c::TmTree as T;
+    let ("Nat.ble" | "Nat.beq", lhs, rhs) = decider(goal)? else {
+        return None;
+    };
+    let projected = |x: &T| matches!(spine(x), Some(("PSigma.fst", [1, 0], _)));
+    let mut x = match spine(lhs) {
+        Some(("Nat.succ", _, args)) if args.len() == 1 => args[0],
+        _ => lhs,
+    };
+    if !projected(x) || !closed(rhs) || closed(x) {
+        return None;
+    }
+    let nat = konst("Nat");
+    let equations = facts(st, l);
+    let mut steps = Vec::new();
+    let mut at = goal.clone();
+    for _ in 0..equations.len().min(64) {
+        let (h, y) = equations.iter().find_map(|(h, eq)| {
+            let ("Eq", [1], sides) = spine(eq)? else {
+                return None;
+            };
+            let [ty, t, v] = sides[..] else { return None };
+            (*ty == nat && t == x).then_some((h, v))
+        })?;
+        let body = abstract_term(&at, x, 1)?;
+        at = super::holes::instantiate(&abstract_term(&at, x, 0)?, y);
+        steps.push((x, y, h, body));
+        if closed(&at) {
+            let mut proof = compute(&at)?;
+            let a = prop(st, &at);
+            if !has_type(k, st, l, &proof, &a) {
+                return None;
+            }
+            for (t, v, h, body) in steps.into_iter().rev() {
+                proof = transport(&nat, t, v, h, body, proof);
+            }
+            return Some(proof);
+        }
+        x = match spine(y)? {
+            ("Nat.add", _, args) if args.len() == 2 && closed(args[1]) => args[0],
+            ("Nat.succ", _, args) if args.len() == 1 => args[0],
+            _ => return None,
+        };
+        if !projected(x) {
+            return None;
+        }
+    }
+    None
+}
+
+/// An earlier postcondition can give the exact bound up to one
+/// equation. For example, from j < len and len = old + 1, transport
+/// the first fact along the second instead of collecting all older
+/// bounds into a linear arithmetic certificate.
+fn bound_at_equal(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    let ("Nat.le", _, args) = spine(goal)? else {
+        return None;
+    };
+    let [a, b] = args.as_slice() else { return None };
+    let nat = konst("Nat");
+    let facts = facts(st, l);
+    for (p, statement) in &facts {
+        let Some(("Nat.le", _, sides)) = spine(statement) else {
+            continue;
+        };
+        let [x, y] = sides.as_slice() else { continue };
+        if x == a && y == b {
+            return Some(p.clone());
+        }
+        let (from, target, motive) = if x == a {
+            (y, b, [(*a).clone(), c::tree::bound(1)])
+        } else if y == b {
+            (x, a, [c::tree::bound(1), (*b).clone()])
+        } else {
+            continue;
+        };
+        for (h, eq) in &facts {
+            if let Some(("Eq", [1], parts)) = spine(eq)
+                && let [ty, t, v] = parts.as_slice()
+                && **ty == nat
+                && t == from
+                && same(k, st, l, v, target)
+            {
+                return Some(forward(
+                    &nat,
+                    t,
+                    v,
+                    h,
+                    apps(konst("Nat.le"), motive),
+                    p.clone(),
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// A bound of a previously checked universal fact often differs only
+/// by a cursor equation. Prove the arithmetic directly, leaving the
+/// usual search as the fallback. The kernel checks the certificate.
+fn bound_proof(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    match spine(goal) {
+        Some(("And", _, args)) if args.len() == 2 => Some(apps(
+            konst("And.intro"),
+            [
+                args[0].clone(),
+                args[1].clone(),
+                bound_proof(k, st, l, args[0])?,
+                bound_proof(k, st, l, args[1])?,
+            ],
+        )),
+        Some(("Nat.le", _, _)) => bound_at_equal(k, st, l, goal)
+            .or_else(|| fact_t(k, st, l, goal))
+            .or_else(|| super::linear::prove(k, st, l, goal).ok()),
+        _ => None,
+    }
+}
+
 /// Specialize a bounded universal fact about an array at the index we
 /// actually need. Only numeric bounds are eligible as subgoals, so a fact
 /// about a read cannot recursively ask for evidence of the same read.
@@ -828,13 +997,6 @@ fn bounded_read(
     goal: &c::TmTree,
 ) -> Option<c::TmTree> {
     use c::TmTree as T;
-    fn numeric(t: &T) -> bool {
-        match spine(t) {
-            Some(("Nat.le", _, _)) => true,
-            Some(("And", _, args)) => args.iter().all(|a| numeric(a)),
-            _ => false,
-        }
-    }
     let ("Eq", _, args) = spine(goal)? else {
         return None;
     };
@@ -856,7 +1018,7 @@ fn bounded_read(
         }
         let at = super::holes::instantiate(&body, index);
         let T::Pi { domain, body } = at else { continue };
-        if !numeric(&domain) {
+        if !numeric_bound(&domain) {
             continue;
         }
         // Discard irrelevant predicates before trying to prove their
@@ -879,7 +1041,7 @@ fn bounded_read(
         if candidate != arms {
             continue;
         }
-        let Some(h) = solve_t(k, st, l, &domain) else {
+        let Some(h) = bound_proof(k, st, l, &domain).or_else(|| solve_t(k, st, l, &domain)) else {
             continue;
         };
         let conclusion = super::holes::instantiate(&body, &h);
@@ -1779,6 +1941,15 @@ pub(super) fn derive(
     {
         return derive_t(k, st, l, &arm);
     }
+    if let Some(proof) = counter_bound(k, st, l, goal) {
+        return Some(proof);
+    }
+    // Try the most recent quantified postcondition at the new
+    // index before asking the kernel to compare with every earlier one.
+    let introduce_first = bounded_read_goal(goal);
+    if introduce_first && let Some(p) = intro(k, st, l, goal) {
+        return Some(p);
+    }
     if let Some(t) = fact(k, st, l, a)
         .or_else(|| equation(k, st, l, goal))
         .or_else(|| reflect(k, st, l, goal))
@@ -1799,7 +1970,13 @@ pub(super) fn derive(
         .or_else(|| constructors_differ(k, st, l, goal))
         .or_else(|| ex_falso(k, st, l, goal))
         .or_else(|| complete(k, st, l, goal))
-        .or_else(|| intro(k, st, l, goal))
+        .or_else(|| {
+            if introduce_first {
+                None
+            } else {
+                intro(k, st, l, goal)
+            }
+        })
         .or_else(|| cases(k, st, l, goal))
         .or_else(|| bool_split(k, st, l, goal))
         .or_else(|| or_cases(k, st, l, goal))

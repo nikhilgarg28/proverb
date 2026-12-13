@@ -653,6 +653,9 @@ impl Fx<'_, '_> {
                     }
                 }
             }
+            // The operand's evaluation precedes this assignment. An
+            // empty array needs no element witness or dynamic copy.
+            c::RVal::Repeated { n: 0, .. } => {}
             c::RVal::Array { elems, .. } => {
                 let Ty::Array {
                     elem,
