@@ -18,6 +18,12 @@ type Digest = [u8; 32];
 use proverb_types::identity::Identity;
 
 pub struct TargetCache {
+    #[cfg(feature = "kv")]
+    db: Option<&'static crate::kv::Database>,
+    #[cfg(feature = "kv")]
+    item_context: Digest,
+    #[cfg(feature = "kv")]
+    configuration_context: Digest,
     directory: PathBuf,
     /// What every configuration of the same packages and target shares:
     /// the per-item stages, whose keys already cover each item's selected
@@ -153,6 +159,12 @@ impl TargetCache {
                 .join(blake3::Hash::from(digest).to_hex().as_str())
         };
         Some(Self {
+            #[cfg(feature = "kv")]
+            db: crate::kv::database(),
+            #[cfg(feature = "kv")]
+            item_context: items,
+            #[cfg(feature = "kv")]
+            configuration_context: context,
             directory: at(context),
             shared: at(shared_context),
             shared_context,
@@ -256,6 +268,33 @@ impl TargetCache {
         let mut groups = self.source.lock().unwrap();
         if groups.values().all(|archive| archive.pending.is_empty()) {
             groups.clear();
+            return;
+        }
+        #[cfg(feature = "kv")]
+        if let Some(db) = self.db {
+            let work = std::mem::take(&mut *groups);
+            drop(groups);
+            let mut puts = Vec::new();
+            let mut size = 0;
+            for ((stage, module), archive) in work {
+                let context = if Self::SEVERAL_STAGES.contains(&stage) {
+                    &self.item_context
+                } else {
+                    &self.configuration_context
+                };
+                for ((slot, rev), payload) in archive.pending {
+                    size += payload.len();
+                    puts.push((
+                        crate::kv::key(context, stage, &module, &slot, &rev),
+                        payload.into(),
+                    ));
+                    if size >= 4 * 1024 * 1024 || puts.len() >= 512 {
+                        db.publish(std::mem::take(&mut puts));
+                        size = 0;
+                    }
+                }
+            }
+            db.publish(puts);
             return;
         }
         let Ok(scratch) = Scratch::new(&self.directory.join("source-archives")) else {
@@ -575,6 +614,25 @@ impl proverb_types::replay::SourceCache for TargetCache {
         slot: Identity,
         revision: Digest,
     ) -> Option<Vec<u8>> {
+        #[cfg(feature = "kv")]
+        if let Some(db) = self.db {
+            if let Some(bytes) = self
+                .source
+                .lock()
+                .unwrap()
+                .get(&(stage, archive))
+                .and_then(|a| a.pending.get(&(slot, revision)))
+                .cloned()
+            {
+                return Some(bytes);
+            }
+            let context = if Self::SEVERAL_STAGES.contains(&stage) {
+                &self.item_context
+            } else {
+                &self.configuration_context
+            };
+            return db.read(crate::kv::key(context, stage, &archive, &slot, &revision));
+        }
         let archive_identity = archive;
         let mut groups = self.source.lock().unwrap();
         let archive = groups.entry((stage, archive)).or_insert_with(|| {

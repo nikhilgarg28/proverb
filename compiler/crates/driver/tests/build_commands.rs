@@ -4666,3 +4666,41 @@ fn chapter13_test_bridges_are_checked_before_selection() {
     );
     assert!(bad.stdout.is_empty());
 }
+
+#[cfg(feature = "kv")]
+#[test]
+fn chapter13_kv_replays_typed_bodies_across_processes() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let check = || {
+        w.command(&["check", "--chapter13", "--timings", "--verify-incremental"])
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .output()
+            .unwrap()
+    };
+    w.write(
+        "src/lib.prvb",
+        "fn leaf() -> u32 { 1u32 } fn caller() -> u32 { leaf() }",
+    );
+    let cold = success(check());
+    let (_, typed) = reuse_counts(&cold, "typed-body");
+    assert!(typed >= 2, "{}", text(&cold));
+    assert!(w.0.join("db/data.mdb").exists());
+    assert_reuse(&success(check()), "typed-body", typed, 0);
+    w.write(
+        "src/lib.prvb",
+        "fn leaf() -> u32 { 2u32 } fn caller() -> u32 { leaf() }",
+    );
+    assert_reuse(&success(check()), "typed-body", typed - 1, 1);
+    w.write(
+        "src/lib.prvb",
+        "fn leaf() -> u32 { 4294967295u32 + 1u32 } fn caller() -> u32 { leaf() }",
+    );
+    let invalid = check();
+    assert!(
+        !invalid.status.success() && text(&invalid).contains("P0312"),
+        "{}",
+        text(&invalid)
+    );
+}
