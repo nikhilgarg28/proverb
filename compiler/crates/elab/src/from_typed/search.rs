@@ -2773,10 +2773,11 @@ pub(super) fn abstract_term(t: &c::TmTree, target: &c::TmTree, depth: u32) -> Op
             t: Box::new(abstract_term(t, target, depth)?),
             value: *value,
         },
-        c::TmTree::Cases { s, t, r, arms } => c::TmTree::Cases {
+        c::TmTree::Cases { s, t, r, u, arms } => c::TmTree::Cases {
             s: abstract_shape(s, target, depth)?,
             t: Box::new(abstract_term(t, target, depth)?),
             r: Box::new(abstract_term(r, target, depth)?),
+            u: *u,
             arms: abstract_all(arms, target, depth)?,
         },
         // a shape's types, which may name a type parameter's model

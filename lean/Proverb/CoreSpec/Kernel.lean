@@ -67,9 +67,10 @@ inductive KTm where
   /-- A snapshot type, as a type of the kernel. -/
   | shapeTy (s : Shape)
   /-- `cases t : R`, case analysis of `t`, a value of the enum shape `s`,
-  into the type `R`: each arm, in variant order, a function of its
-  variant's payload to `R`. -/
-  | cases (s : Shape) (t : KTm) (R : KTm) (arms : KTms)
+  into `R`, a function of the shape's snapshots to types of `Sort u`: each
+  arm, in variant order, a function of its variant's payload to `R` at the
+  value made of it; the whole is of type `R t`. -/
+  | cases (s : Shape) (t : KTm) (R : KTm) (u : Nat) (arms : KTms)
   /-- `model t : R`, the model of `t`, a snapshot of a struct or enum
   value, as a value of `R`, an inductive type whose constructors correspond
   to the variants in order (one for a struct), each taking the models of
@@ -141,7 +142,7 @@ def KTm.key : KTm → String
   | .isBool t b => s!"(is {t.key} {b})"
   | .variant s v vs => s!"(variant {s.key} {keyName v}{vs.key})"
   | .shapeTy s => s!"(shape {s.key})"
-  | .cases s t R arms => s!"(cases {s.key} {t.key} {R.key}{arms.key})"
+  | .cases s t R u arms => s!"(cases {s.key} {t.key} {R.key} {u}{arms.key})"
   | .model t R => s!"(model {t.key} {R.key})"
   | .unrepresented w => s!"(unrepresented {keyName w})"
   | .hole i => s!"(hole {i})"
@@ -200,7 +201,7 @@ def KTm.subst (σ : List (String × KTm)) : KTm → KTm
   | .variant s v vs => .variant (s.subst σ) v (vs.subst σ)
   | .isBool t b => .isBool (t.subst σ) b
   | .shapeTy s => .shapeTy (s.subst σ)
-  | .cases s t R arms => .cases (s.subst σ) (t.subst σ) (R.subst σ) (arms.subst σ)
+  | .cases s t R u arms => .cases (s.subst σ) (t.subst σ) (R.subst σ) u (arms.subst σ)
   | .model t R => .model (t.subst σ) (R.subst σ)
   | t => t
 def KTms.subst (σ : List (String × KTm)) : KTms → KTms
@@ -226,7 +227,7 @@ def KTm.anyVar (p : String → Bool) : KTm → Bool
   | .setField t _ v => t.anyVar p || v.anyVar p
   | .record s vs | .variant s _ vs => s.anyVar p || vs.anyVar p
   | .shapeTy s => s.anyVar p
-  | .cases s t R arms => s.anyVar p || t.anyVar p || R.anyVar p || arms.anyVar p
+  | .cases s t R _ arms => s.anyVar p || t.anyVar p || R.anyVar p || arms.anyVar p
   | .model t R => t.anyVar p || R.anyVar p
   | _ => false
 def KTms.anyVar (p : String → Bool) : KTms → Bool
@@ -251,7 +252,7 @@ def KTm.loose (d : Nat) : KTm → Bool
   | .setField t _ v => t.loose d || v.loose d
   | .record s vs | .variant s _ vs => s.loose d || vs.loose d
   | .shapeTy s => s.loose d
-  | .cases s t R arms => s.loose d || t.loose d || R.loose d || arms.loose d
+  | .cases s t R _ arms => s.loose d || t.loose d || R.loose d || arms.loose d
   | .model t R => t.loose d || R.loose d
   | _ => false
 def KTms.loose (d : Nat) : KTms → Bool
@@ -281,7 +282,7 @@ def KTm.lift (k c : Nat) : KTm → KTm
   | .variant s v vs => .variant (s.lift k c) v (vs.lift k c)
   | .isBool t b => .isBool (t.lift k c) b
   | .shapeTy s => .shapeTy (s.lift k c)
-  | .cases s t R arms => .cases (s.lift k c) (t.lift k c) (R.lift k c) (arms.lift k c)
+  | .cases s t R u arms => .cases (s.lift k c) (t.lift k c) (R.lift k c) u (arms.lift k c)
   | .model t R => .model (t.lift k c) (R.lift k c)
   | t => t
 def KTms.lift (k c : Nat) : KTms → KTms
@@ -318,7 +319,7 @@ partial def KTm.abstr (p : String → Bool) (t : KTm) : StateM (List KTm) KTm :=
   | .record s vs => return .record (← s.abstr p) (← vs.abstr p)
   | .variant s v vs => return .variant (← s.abstr p) v (← vs.abstr p)
   | .shapeTy s => return .shapeTy (← s.abstr p)
-  | .cases s t R arms => return .cases (← s.abstr p) (← t.abstr p) (← R.abstr p) (← arms.abstr p)
+  | .cases s t R u arms => return .cases (← s.abstr p) (← t.abstr p) (← R.abstr p) u (← arms.abstr p)
   | .model t R => return .model (← t.abstr p) (← R.abstr p)
   | t => pure t
 partial def KTms.abstr (p : String → Bool) : KTms → StateM (List KTm) KTms
@@ -349,7 +350,7 @@ def KTm.fill (σ : List (Nat × KTm)) : KTm → KTm
   | .variant s v vs => .variant (s.fill σ) v (vs.fill σ)
   | .isBool t b => .isBool (t.fill σ) b
   | .shapeTy s => .shapeTy (s.fill σ)
-  | .cases s t R arms => .cases (s.fill σ) (t.fill σ) (R.fill σ) (arms.fill σ)
+  | .cases s t R u arms => .cases (s.fill σ) (t.fill σ) (R.fill σ) u (arms.fill σ)
   | .model t R => .model (t.fill σ) (R.fill σ)
   | t => t
 def KTms.fill (σ : List (Nat × KTm)) : KTms → KTms
@@ -377,7 +378,7 @@ def KTm.holes : KTm → List (Nat × Option String)
   | .setField t _ v => t.holes ++ v.holes
   | .record s vs | .variant s _ vs => s.holes ++ vs.holes
   | .shapeTy s => s.holes
-  | .cases s t R arms => s.holes ++ t.holes ++ R.holes ++ arms.holes
+  | .cases s t R _ arms => s.holes ++ t.holes ++ R.holes ++ arms.holes
   | .model t R => t.holes ++ R.holes
   | _ => []
 def KTms.holes : KTms → List (Nat × Option String)
@@ -1926,11 +1927,11 @@ partial def lower (inds : List ProofKernel.Inductive) (L : List (String × KTy))
     return kapps (kc "Eq" [1])
       [kc "Bool", ← lower inds L names bound t, kc (if b then "Bool.true" else "Bool.false")]
   | .shapeTy s => lowerShape inds L names bound s
-  | .cases s t R arms => do
+  | .cases s t R u arms => do
     let .enum _ variants := s | throw "a case analysis of a value that is not an enum"
     let payloads ← variants.toList.mapM fun e => payloadTypes inds L names bound e.2
     let arms ← arms.toList.mapM (lower inds L names bound)
-    EnumModel.cases payloads (← lower inds L names bound R) arms (← lower inds L names bound t)
+    EnumModel.cases payloads (← lower inds L names bound R) u arms (← lower inds L names bound t)
   -- a tuple's model (`modelOfTy`): the tuple of its components' models,
   -- a component whose model type is its snapshot type kept as it is
   | .model t (.shapeTy s@(.record "()" fs)) => do
@@ -2279,7 +2280,7 @@ def logic (P : Program) : Logic KTm KTy where
         comps.foldr (fun s body => .lam (.shapeTy s) body)
           (c (if w == v then "Bool.true" else "Bool.false"))
       .ty (apps (.const "Eq" [1])
-        [c "Bool", .cases (.enum n vs) t (c "Bool") (.ofList arms), c "Bool.true"])
+        [c "Bool", .cases (.enum n vs) t (.lam (.shapeTy (.enum n vs)) (c "Bool")) 1 (.ofList arms), c "Bool.true"])
     | _, _ => .none
   variantEq T t v ys :=
     match T, shapeOfTy P fuel T with

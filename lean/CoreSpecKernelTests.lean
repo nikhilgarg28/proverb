@@ -94,7 +94,7 @@ def main : IO UInt32 := do
   let nat := KTm.const "Nat" []
   let opt := Shape.enum "Opt" (.cons "None" (.record "Opt::None" .nil)
     (.cons "Some" (.record "Opt::Some" (.cons "0" (.scalar nat) .nil)) .nil))
-  let casesOf (t : KTm) := KTm.cases opt t nat
+  let casesOf (t : KTm) := KTm.cases opt t (.lam (.shapeTy opt) nat) 1
     (.cons (.nat 0) (.cons (.lam nat (.app (.app (.const "Nat.add" []) (.bound 0)) (.nat 1))) .nil))
   let eqTy (a b : KTm) := KTy.ty (.app (.app (.app (.const "Eq" [1]) nat) a) b)
   let refl (a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) nat) a
@@ -131,10 +131,34 @@ def main : IO UInt32 := do
     ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),
     ("model under a binder", (check Pm [] (.lam (.shapeTy pair) (.model (.bound 0) pairM)) (.ty (.pi (.shapeTy pair) pairM))).toBool),
     ("model at the wrong type", !(check Pm [("o", .snap pair)] (.model (.var "o") optNat) (.ty optNat)).toBool)]
+  -- `cases` into a family over the value: a proof by cases on a run-time
+  -- value, each arm proving the proposition at its variant.
+  let boolT := KTm.const "Bool" []
+  let tt := KTm.const "Bool.true" []
+  let ff := KTm.const "Bool.false" []
+  let eqB (a b : KTm) := KTm.app (.app (.app (.const "Eq" [1]) boolT) a) b
+  let reflB (a : KTm) := KTm.app (.app (.const "Eq.refl" [1]) boolT) a
+  let isSome (t : KTm) := KTm.cases opt t (.lam (.shapeTy opt) boolT) 1
+    (.cons ff (.cons (.lam nat tt) .nil))
+  let either (b : KTm) := KTm.app (.app (.const "Or" []) (eqB b tt)) (eqB b ff)
+  let orIn (side : String) (b : KTm) (h : KTm) :=
+    KTm.app (.app (.app (.const side []) (eqB b tt)) (eqB b ff)) h
+  let byCases (noneArm someArm : KTm) (u : Nat) (t : KTm) :=
+    KTm.cases opt t (.lam (.shapeTy opt) (either (isSome (.bound 0)))) u
+      (.cons noneArm (.cons someArm .nil))
+  let noneArm := orIn "Or.inr" ff (reflB ff)
+  let someArm := KTm.lam nat (orIn "Or.inl" tt (reflB tt))
+  let casesChecks := casesChecks ++ [
+    ("cases into a family over the value proves a proposition at each variant",
+      (check P [("o", .snap opt)] (byCases noneArm someArm 0 (.var "o")) (.ty (either (isSome (.var "o"))))).toBool),
+    ("cases into a family over the value: an arm proving another variant's case",
+      !(check P [("o", .snap opt)] (byCases (orIn "Or.inl" tt (reflB tt)) someArm 0 (.var "o")) (.ty (either (isSome (.var "o"))))).toBool),
+    ("cases into a family of propositions at the sort of types",
+      !(check P [("o", .snap opt)] (byCases noneArm someArm 1 (.var "o")) (.ty (either (isSome (.var "o"))))).toBool)]
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok  " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 9
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + staticCases.length + primCases.length + joinCases.length + dropCases.length + clearCases.length + consumeCases.length + copyCases.length + dropDefCases.length + listCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + 12
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   -- The model's deed litmus programs: its checker on its own syntax, and
   -- this checker on the same programs in chapter 13 form.
