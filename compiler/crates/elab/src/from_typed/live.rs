@@ -5,12 +5,14 @@ use super::{Elaborated, Env, R, c, elaborate, t};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::{Layer, Store};
 use proverb_types::identity::Identities;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Default)]
 pub struct ElaborationCache {
     previous: Option<Snapshot>,
     counts: (usize, usize),
+    streamed: usize,
 }
 
 impl ElaborationCache {
@@ -18,15 +20,143 @@ impl ElaborationCache {
     pub fn counts(&self) -> (usize, usize) {
         self.counts
     }
+
+    /// A cold, unfiltered export needs no callbacks or priority queue.
+    pub fn is_empty(&self) -> bool {
+        self.previous.as_ref().is_none_or(|s| s.items.is_empty())
+    }
+
+    /// Reused products prepared by type workers and accepted by the reducer.
+    pub fn streamed(&self) -> usize {
+        self.streamed
+    }
+
+    /// Compare exported functions with the last revision on their producing
+    /// workers. No provisional result escapes the checked input that supplied it.
+    pub fn export(
+        &self,
+        requests: proverb_types::ExportRequests<'_>,
+        prefix: &proverb_types::TypesPrefix,
+        resolved: &proverb_resolve::Resolved,
+        threads: usize,
+        target: proverb_target::Target,
+        cache: Option<(&dyn proverb_types::replay::SourceCache, bool)>,
+    ) -> (Exported, proverb_types::SourceReuse) {
+        let Some(old) = &self.previous else {
+            let (checked, reuse) = requests.check(prefix, resolved, threads, target, cache);
+            return (checked.into(), reuse);
+        };
+        let staged = Staged::new(old);
+        let (checked, reuse) = proverb_types::ExportRequests {
+            ready: &|key, tree| {
+                staged.prepare(old, key, tree);
+                (requests.ready)(key, tree);
+            },
+            ..requests
+        }
+        .check(prefix, resolved, threads, target, cache);
+        (
+            Exported {
+                checked,
+                staged: Some(staged),
+            },
+            reuse,
+        )
+    }
+}
+
+/// Immutable until consumed by the elaborator. In particular, the trees
+/// compared on workers cannot be substituted between export and delivery.
+pub struct Exported {
+    checked: proverb_types::Checked,
+    staged: Option<Staged>,
+}
+
+impl From<proverb_types::Checked> for Exported {
+    fn from(checked: proverb_types::Checked) -> Self {
+        Self {
+            checked,
+            staged: None,
+        }
+    }
+}
+
+impl std::ops::Deref for Exported {
+    type Target = proverb_types::Checked;
+    fn deref(&self) -> &Self::Target {
+        &self.checked
+    }
+}
+
+impl Exported {
+    pub(crate) fn consume(
+        self,
+        cache: Option<&mut ElaborationCache>,
+    ) -> (proverb_types::Checked, Option<Replay<'_>>) {
+        (
+            self.checked,
+            cache.map(|cache| Replay {
+                cache,
+                staged: self.staged,
+            }),
+        )
+    }
+}
+
+pub(crate) struct Replay<'a> {
+    cache: &'a mut ElaborationCache,
+    staged: Option<Staged>,
+}
+
+impl<'a> From<&'a mut ElaborationCache> for Replay<'a> {
+    fn from(cache: &'a mut ElaborationCache) -> Self {
+        Self {
+            cache,
+            staged: None,
+        }
+    }
+}
+
+// Dense slots belong to one immutable snapshot. No worker locks the
+// declaration map or reads term IDs out of the previous store.
+struct Staged {
+    snapshot: Arc<()>,
+    slots: Vec<OnceLock<Option<Box<Elaborated>>>>,
+    duplicate: AtomicBool,
+}
+
+impl Staged {
+    fn new(old: &Snapshot) -> Self {
+        Self {
+            snapshot: old.tag.clone(),
+            slots: (0..old.len).map(|_| OnceLock::new()).collect(),
+            duplicate: AtomicBool::new(false),
+        }
+    }
+
+    fn prepare(&self, old: &Snapshot, key: [u8; 32], tree: &t::TypedDecl) {
+        if let Some(entry) = old.items.get(&key) {
+            let hit = (entry.input == *tree).then(|| Box::new(entry.output.clone()));
+            if self.slots[entry.slot].set(hit).is_err() {
+                // A key that routes two trees cannot identify a result.
+                self.duplicate.store(true, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 struct Snapshot {
+    tag: Arc<()>,
+    len: usize,
     lineage: Vec<Layer>,
     env: Env,
-    items: FxMap<[u8; 32], Entry>,
+    // Keep the tree and raw product stationary as the entry moves
+    // from snapshot to ordered publication and into the next snapshot.
+    items: FxMap<[u8; 32], Box<Entry>>,
 }
 
 struct Entry {
+    slot: usize,
     input: t::TypedDecl,
     output: Elaborated,
 }
@@ -52,7 +182,7 @@ pub(super) fn deliver(
     decls: &[t::TypedDecl],
     schedule: proverb_work::Schedule<'_>,
     ids: Option<&Identities>,
-    mut cache: Option<&mut ElaborationCache>,
+    replay: Option<Replay<'_>>,
     mut publish: impl FnMut(usize, Elaborated) -> R<()>,
 ) -> R<()> {
     let key = |i: usize| {
@@ -60,23 +190,54 @@ pub(super) fn deliver(
         ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
             .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
     };
+    let (mut cache, mut staged) = match replay {
+        Some(replay) => (Some(replay.cache), replay.staged),
+        None => (None, None),
+    };
     let mut previous = cache
         .as_deref_mut()
         .and_then(|cache| cache.previous.take())
         .filter(|old| old.matches(st, env));
-    let mut ready = Vec::new();
+    let mut streamed = 0;
+    let mut ready = Vec::with_capacity(if previous.is_some() { decls.len() } else { 0 });
     let mut missing = Vec::new();
     if let Some(old) = &mut previous {
+        let mut slots = staged
+            .as_mut()
+            .filter(|s| Arc::ptr_eq(&s.snapshot, &old.tag) && !s.duplicate.load(Ordering::Relaxed))
+            .map(|s| &mut s.slots);
         for (i, d) in decls.iter().enumerate() {
             // The key only locates a candidate. Equality includes all
             // types, paths, evidence, syntax node IDs and file identity.
-            let hit = old.items.remove(&key(i)).filter(|entry| entry.input == *d);
+            let hit = old.items.remove(&key(i)).and_then(|mut entry| {
+                // Only function trees came through the worker callback.
+                let prepared = slots
+                    .as_mut()
+                    .filter(|_| {
+                        entry.input.file == d.file
+                            && entry.input.node == d.node
+                            && matches!(d.kind, t::DeclKind::Fn(_) | t::DeclKind::LogicFn(_))
+                    })
+                    .and_then(|slots| slots[entry.slot].take());
+                entry.slot = i;
+                let output = match prepared {
+                    Some(hit) => {
+                        let item = hit?;
+                        streamed += 1;
+                        Some(item)
+                    }
+                    None if entry.input == *d => None,
+                    None => return None,
+                };
+                Some((entry, output))
+            });
             if hit.is_none() {
                 missing.push(i);
             }
             ready.push(hit);
         }
     }
+    drop(staged);
     let count = if previous.is_some() {
         missing.len()
     } else {
@@ -84,26 +245,33 @@ pub(super) fn deliver(
     };
     let index = |j: usize| if previous.is_some() { missing[j] } else { j };
     let mut next = FxMap::default();
+    if cache.is_some() {
+        next.reserve(decls.len());
+    }
     let mut cursor = 0;
     let mut advance = |fresh: Option<Elaborated>, end: usize| -> R<()> {
         if let Some(item) = fresh {
             if cache.is_some() {
                 next.insert(
                     key(cursor),
-                    Entry {
+                    Box::new(Entry {
+                        slot: cursor,
                         input: decls[cursor].clone(),
                         output: item.clone(),
-                    },
+                    }),
                 );
             }
             publish(cursor, item)?;
             cursor += 1;
         }
         while cursor < end {
-            let entry = ready[cursor]
+            let (entry, output) = ready[cursor]
                 .take()
                 .expect("a retained slot between two misses");
-            publish(cursor, entry.output.clone())?;
+            publish(
+                cursor,
+                output.map_or_else(|| entry.output.clone(), |item| *item),
+            )?;
             next.insert(key(cursor), entry);
             cursor += 1;
         }
@@ -134,12 +302,124 @@ pub(super) fn deliver(
         )?;
     }
     if let Some(cache) = cache {
+        cache.streamed = streamed;
         cache.counts = (decls.len() - count, count);
         cache.previous = Some(Snapshot {
+            tag: Arc::new(()),
+            len: decls.len(),
             lineage: st.lineage(),
             env: previous.map_or_else(|| env.clone(), |old| old.env),
             items: next,
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::from_source::chapter13_program_parallel;
+    use proverb_resolve::{PackageSource, StdPrefix, parse_all, resolve_beside};
+    use proverb_types::{ExportRequests, TypesPrefix, check_for_export};
+
+    #[test]
+    fn provisional_worker_hits_require_the_same_snapshot_environment_and_store() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let resolve = |value| {
+            let text = format!("fn a() -> u32 {{ 1u32 }}\nfn b() -> u32 {{ {value}u32 }}");
+            let sources = PackageSource::from_example(&text);
+            let parsed = parse_all(&sources, 1);
+            let resolved = resolve_beside(&std, sources, parsed, 1);
+            assert_eq!(resolved.errors(), 0);
+            resolved
+        };
+        let original = resolve(2);
+        let edited = resolve(3);
+        let requests = proverb_work::Requests::default();
+        let prepare = |cache: &ElaborationCache, resolved, expected| {
+            let (exported, _) = cache.export(
+                ExportRequests {
+                    priorities: &requests,
+                    indexed: None,
+                    ready: &|_, _| {},
+                },
+                &prefix,
+                resolved,
+                3,
+                target,
+                None,
+            );
+            assert_eq!(exported.errors(), 0);
+            // Read the worker slots before computing the new environment.
+            let hits = exported
+                .staged
+                .iter()
+                .flat_map(|s| &s.slots)
+                .filter(|s| matches!(s.get(), Some(Some(_))))
+                .count();
+            assert_eq!(hits, expected);
+            exported
+        };
+        let mut cache = ElaborationCache::default();
+        let mut st = c::new_store();
+        let check = |cache: &mut ElaborationCache,
+                     st: &mut Store,
+                     resolved,
+                     exported: Exported,
+                     width,
+                     hits,
+                     streamed| {
+            let env = Env::empty(width);
+            let actual = chapter13_program_parallel(
+                st,
+                resolved,
+                exported,
+                &env,
+                c::prelude(),
+                3.into(),
+                Some(cache),
+            )
+            .unwrap();
+            assert_eq!(cache.counts(), (hits, 2 - hits));
+            assert_eq!(cache.streamed(), streamed);
+            let (fresh, _) = check_for_export(&prefix, resolved, 1, target, None);
+            let control =
+                chapter13_program_parallel(st, resolved, fresh, &env, c::prelude(), 1.into(), None)
+                    .unwrap();
+            assert_eq!(actual, control);
+        };
+        let cold = prepare(&cache, &original, 0);
+        check(&mut cache, &mut st, &original, cold, 64, 0, 0);
+        let warm = prepare(&cache, &original, 2);
+        check(&mut cache, &mut st, &original, warm, 64, 2, 2);
+        let duplicate = prepare(&cache, &original, 2);
+        let old = cache.previous.as_ref().unwrap();
+        let (&key, entry) = old.items.iter().next().unwrap();
+        duplicate
+            .staged
+            .as_ref()
+            .unwrap()
+            .prepare(old, key, &entry.input);
+        check(&mut cache, &mut st, &original, duplicate, 64, 2, 0);
+        let delayed = prepare(&cache, &original, 2);
+        let change = prepare(&cache, &edited, 1);
+        check(&mut cache, &mut st, &edited, change, 64, 1, 1);
+        // The slots of the two snapshots have the same numbers. Only
+        // the unchanged declaration is still reusable by comparison.
+        check(&mut cache, &mut st, &original, delayed, 64, 1, 0);
+        let retargeted = prepare(&cache, &original, 2);
+        check(&mut cache, &mut st, &original, retargeted, 32, 0, 0);
+        let unrelated = prepare(&cache, &original, 2);
+        check(
+            &mut cache,
+            &mut c::new_store(),
+            &original,
+            unrelated,
+            32,
+            0,
+            0,
+        );
+    }
 }

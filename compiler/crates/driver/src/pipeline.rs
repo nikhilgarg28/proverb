@@ -689,27 +689,40 @@ pub fn load_in(
     });
     let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
     let export = |prefix: &proverb_types::TypesPrefix, cache| {
-        let Some(requests) = &requests else {
-            return proverb_types::check_for_export(
+        let Some((_, state)) = session
+            .as_ref()
+            .filter(|(_, state)| requests.is_some() || !state.elaboration.is_empty())
+        else {
+            let (checked, reuse) = proverb_types::check_for_export(
                 prefix,
                 &resolved,
                 options.threads,
                 options.target,
                 cache,
             );
+            return (proverb_elab::from_typed::Exported::from(checked), reuse);
         };
-        proverb_types::ExportRequests {
-            priorities: requests,
+        let background = proverb_work::Requests::default();
+        let priorities = requests.as_ref().unwrap_or(&background);
+        let stream = proverb_types::ExportRequests {
+            priorities,
             indexed: Some(&|ids| {
                 for &(file, node) in &roots {
                     if let Some(key) = ids.of(file, node) {
-                        requests.add(key, proverb_work::Priority::Launch);
+                        priorities.add(key, proverb_work::Priority::Launch);
                     }
                 }
             }),
             ready: &|_, _| {},
-        }
-        .check(prefix, &resolved, options.threads, options.target, cache)
+        };
+        state.elaboration.export(
+            stream,
+            prefix,
+            &resolved,
+            options.threads,
+            options.target,
+            cache,
+        )
     };
     let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
@@ -718,14 +731,15 @@ pub fn load_in(
             {
                 return export(&prefix.types, Some((cache, options.verify_incremental)));
             }
-            proverb_types::check_with_cache(
+            let (checked, reuse) = proverb_types::check_with_cache(
                 &resolved,
                 options.threads,
                 options.target,
                 cache,
                 options.verify_incremental,
                 prefix.as_ref().map(|p| &p.types),
-            )
+            );
+            (checked.into(), reuse)
         });
         if std::env::var_os("PROVERB_WIDE_READS").is_some() {
             eprintln!(
@@ -773,9 +787,11 @@ pub fn load_in(
                 options.threads,
                 true,
                 options.target,
-            ),
+            )
+            .into(),
             None => {
                 proverb_types::check_for_target(&resolved, options.threads, true, options.target)
+                    .into()
             }
         })
     };
@@ -916,6 +932,9 @@ pub fn load_in(
         if let (Some(cache), Some(_)) = (replay, &library) {
             let (hits, misses) = cache.counts();
             timings.reuse("elaborated-decl", hits, misses);
+            timings.stages.push(serde_json::json!({
+                "stage": "elaboration-ready", "ms": 0.0, "jobs": cache.streamed()
+            }));
         }
         // The language rejects unbounded instantiation even for an
         // unreachable function or a profile using shared bodies.

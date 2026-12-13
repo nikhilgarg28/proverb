@@ -195,12 +195,13 @@ pub fn chapter13_program_after(
 pub fn chapter13_program_parallel(
     st: &mut Store,
     resolved: &Resolved,
-    checked: proverb_types::Checked,
+    checked: impl Into<crate::from_typed::Exported>,
     std_env: &Env,
     library: &c::Program,
     schedule: proverb_work::Schedule<'_>,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+    let (checked, cache) = checked.into().consume(cache);
     let identities = checked.sigs.identities.clone();
     let own = collect_trees(typed_out::into_trees(resolved, checked))?;
     elaborate_client(
@@ -221,7 +222,7 @@ fn elaborate_client(
     std_env: &Env,
     library: &c::Program,
     schedule: proverb_work::Schedule<'_>,
-    cache: Option<&mut crate::from_typed::ElaborationCache>,
+    cache: Option<crate::from_typed::Replay<'_>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let env = std_env.clone().source(&own).with(st, &own);
     after_with_workers(st, &env, &own, library, schedule, identities, cache)
@@ -628,7 +629,7 @@ mod tests {
                     requests: Some(&requests),
                 },
                 Some(ids),
-                Some(&mut cache),
+                Some((&mut cache).into()),
             )
             .unwrap();
             assert_eq!(cache.counts(), (own.len() - misses, misses));
