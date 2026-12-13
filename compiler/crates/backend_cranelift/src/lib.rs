@@ -576,7 +576,8 @@ fn emit_input(
     let defines_statics = part.as_ref().is_none_or(|p| p.defines_statics);
     for (index, s) in p.statics.iter().enumerate() {
         let layout = &layouts[s.ty.0];
-        if !prepared.is_some_and(|a| a.emits_static(index)) || layout.size == 0 {
+        // A localized unit already contains only its own immutable data.
+        if prepared.is_some_and(|a| !a.emits_static(index)) || layout.size == 0 {
             statics.push(None);
             continue;
         }

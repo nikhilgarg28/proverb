@@ -1,6 +1,6 @@
 //! Closed native work items. Numbering is local to an item, in first-use
-//! order. A direct call imports a name and signature only. This initial
-//! subset has no global data, indirect calls, foreign functions or slots.
+//! order. A direct call imports a name and signature only. Immutable
+//! data read by value can be private to a unit. No addresses escape.
 use super::{Prepared, VerifiedProgram, native_layout};
 use proverb_erase::*;
 use std::borrow::Cow;
@@ -51,7 +51,7 @@ impl UnitRequest {
             for ty in std::iter::once(source.result).chain(source.locals.iter().map(|l| l.ty)) {
                 eligible_type(ty, p, &mut layouts)?;
             }
-            eligible_body(root, p)?;
+            eligible_body(root, p, &mut layouts)?;
             requests.push(Self {
                 source: verified.0.clone(),
                 root,
@@ -105,7 +105,26 @@ fn eligible_type(
     (layouts[t.0].as_ref()?.size <= 8).then_some(())
 }
 
-fn eligible_body(root: usize, p: &Program) -> Option<()> {
+fn eligible_body(
+    root: usize,
+    p: &Program,
+    layouts: &mut [Option<native_layout::Layout>],
+) -> Option<()> {
+    // Only by-value reads can use a private copy. Storage identity would
+    // matter for address operations. Shared or mutable arguments, case
+    // places and destinations below still require locals.
+    let mut operand = |o: &Operand| match o {
+        Operand::Read(Place {
+            root: Root::Static(id),
+            ..
+        }) => {
+            let data = &p.statics[*id];
+            eligible_type(data.ty, p, layouts)?;
+            data.init.iter().all(literal).then_some(())
+        }
+        Operand::Read(_) => Some(()),
+        _ => literal(o).then_some(()),
+    };
     let source = &p.functions[root];
     for stmt in &source.statements {
         match stmt {
@@ -186,33 +205,40 @@ impl UnitPlan {
             },
             types: HashMap::new(),
             functions: HashMap::from([(root, 0)]),
+            statics: HashMap::new(),
         };
         cx.signature(&mut f)?;
         let mut relocations = Vec::new();
         for (offset, stmt) in source.statements.iter().enumerate() {
-            let Stmt::Assign(destination, value) = stmt else {
-                continue;
-            };
-            let (id, index) = match value {
-                Value::Call(id, _) => (*id, cx.import(*id)?),
-                Value::Struct(id, _) | Value::Enum(id, _, _) => {
-                    let Root::Local(l) = destination.root else {
-                        return None;
-                    };
-                    let mut dest = f.locals[l.0].ty;
-                    for &proj in &destination.path {
-                        dest = cx.output.project(dest, proj)?;
+            // A call or constructor can read several data items. Keep
+            // one local index per reference in walk order, but omit the
+            // entire instruction if every reference is already local.
+            let start = relocations.len();
+            let mut changed = false;
+            stmt.try_for_each_global(|reference| {
+                let (old, new) = match reference {
+                    GlobalRef::Function(&id) => (id, cx.import(id).ok_or(())?),
+                    GlobalRef::Static(&id) => (id, cx.data(id).ok_or(())?),
+                    GlobalRef::Struct(&id) | GlobalRef::Enum(&id) => {
+                        let Stmt::Assign(dest, _) = stmt else {
+                            return Err(());
+                        };
+                        let ty = cx.output.place_ty(&f, dest);
+                        let index = match cx.output.types[ty.0] {
+                            Type::Struct(i) | Type::Enum(i) => i,
+                            _ => return Err(()),
+                        };
+                        (id, index)
                     }
-                    let index = match cx.output.types[dest.0] {
-                        Type::Struct(i) | Type::Enum(i) => i,
-                        _ => return None,
-                    };
-                    (*id, index)
-                }
-                _ => continue,
-            };
-            if id != index {
-                relocations.push((offset, index));
+                    GlobalRef::Type(&id) => (id.0, cx.ty(id).ok_or(())?.0),
+                };
+                changed |= old != new;
+                relocations.push((offset, new));
+                Ok(())
+            })
+            .ok()?;
+            if !changed {
+                relocations.truncate(start);
             }
         }
         cx.output.functions.insert(0, f);
@@ -232,18 +258,20 @@ impl UnitPlan {
             .iter()
             .enumerate()
             .map(move |(i, s)| {
-                if let Some(&&(at, new)) = edits.peek()
-                    && at == i
-                {
-                    edits.next();
+                if edits.peek().is_some_and(|(at, _)| *at == i) {
                     let mut statement = s.clone();
-                    match &mut statement {
-                        Stmt::Assign(
-                            _,
-                            Value::Call(id, _) | Value::Struct(id, _) | Value::Enum(id, _, _),
-                        ) => *id = new,
-                        _ => unreachable!("only calls and constructors are relocated"),
-                    }
+                    let Ok(()) = statement.try_for_each_global_mut(|reference| {
+                        let &(at, new) = edits.next().expect("one index per global reference");
+                        debug_assert_eq!(at, i);
+                        match reference {
+                            GlobalRef::Function(id)
+                            | GlobalRef::Static(id)
+                            | GlobalRef::Struct(id)
+                            | GlobalRef::Enum(id) => *id = new,
+                            GlobalRef::Type(id) => *id = TypeId(new),
+                        }
+                        Ok::<_, std::convert::Infallible>(())
+                    });
                     Cow::Owned(statement)
                 } else {
                     Cow::Borrowed(s)
@@ -320,12 +348,11 @@ fn fingerprint(
 fn local(p: &Place) -> Option<()> {
     matches!(p.root, Root::Local(_)).then_some(())
 }
-fn operand(o: &Operand) -> Option<()> {
-    match o {
-        Operand::Read(p) => local(p),
-        Operand::Unit | Operand::Bool(_) | Operand::U32(_) | Operand::Char(_) => Some(()),
-        _ => None,
-    }
+fn literal(o: &Operand) -> bool {
+    matches!(
+        o,
+        Operand::Unit | Operand::Bool(_) | Operand::U32(_) | Operand::Char(_)
+    )
 }
 
 struct Localize<'a> {
@@ -333,6 +360,7 @@ struct Localize<'a> {
     output: Program,
     types: HashMap<TypeId, TypeId>,
     functions: HashMap<usize, usize>,
+    statics: HashMap<usize, usize>,
 }
 impl Localize<'_> {
     fn signature(&mut self, f: &mut Function) -> Option<()> {
@@ -341,6 +369,18 @@ impl Localize<'_> {
             l.ty = self.ty(l.ty)?;
         }
         Some(())
+    }
+
+    fn data(&mut self, id: usize) -> Option<usize> {
+        if let Some(&index) = self.statics.get(&id) {
+            return Some(index);
+        }
+        let mut data = self.source.statics[id].clone();
+        data.ty = self.ty(data.ty)?;
+        let index = self.output.statics.len();
+        self.output.statics.push(data);
+        self.statics.insert(id, index);
+        Some(index)
     }
 
     fn import(&mut self, id: usize) -> Option<usize> {
@@ -476,6 +516,97 @@ mod tests {
         let mut selected = UnitRequest::selected(&program, &prepared).unwrap();
         assert_eq!(selected.len(), 2);
         (selected.pop().unwrap(), selected.pop().unwrap())
+    }
+
+    fn data_plan(shift: bool, value: u32) -> UnitRequest {
+        let data = |name: &str, value| Static {
+            name: name.to_string(),
+            ty: TypeId(0),
+            init: vec![Operand::U32(value)],
+        };
+        let mut statics = vec![data("left", 20), data("right", value)];
+        if shift {
+            statics.insert(0, data("other", 99));
+        }
+        let read = |i: usize| Operand::Read(Place::static_(usize::from(shift) + i));
+        let dst = Place::local(LocalId(0));
+        let f = Function {
+            name: "sum".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: TypeId(0),
+            locals: vec![Local {
+                name: "tmp".into(),
+                ty: TypeId(0),
+            }],
+            body: Some(StmtId(3)),
+            statements: vec![
+                Stmt::Assign(
+                    dst.clone(),
+                    Value::Prim(Op::Add, Overflow::Wrapping, read(1), read(0)),
+                ),
+                Stmt::Assign(
+                    dst.clone(),
+                    Value::Prim(
+                        Op::Sub,
+                        Overflow::Wrapping,
+                        Operand::Read(dst.clone()),
+                        read(0),
+                    ),
+                ),
+                Stmt::Return(Operand::Read(dst)),
+                Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+            ],
+        };
+        let program = VerifiedProgram::new(
+            Program {
+                types: vec![Type::U32, Type::Bool, Type::Unit],
+                functions: vec![f],
+                statics,
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        let opts = Options::default();
+        let input = Prepared::for_roots(program.interface(), &opts, &[0]).unwrap();
+        UnitRequest::selected(&program, &input)
+            .unwrap()
+            .pop()
+            .unwrap()
+    }
+
+    #[test]
+    fn packed_data_follows_first_read_and_participates_in_the_key() {
+        let original = data_plan(false, 22);
+        let shifted = data_plan(true, 22);
+        let changed = data_plan(true, 24);
+        assert!(!original.is_materialized());
+        let plan = original.plan().unwrap();
+        let bytes = plan.pack().unwrap();
+        assert_eq!(shifted.plan().unwrap().pack().unwrap(), bytes);
+        assert_eq!(plan.fingerprint(), shifted.plan().unwrap().fingerprint());
+        let edited = changed.plan().unwrap();
+        assert_ne!(plan.fingerprint(), edited.fingerprint());
+        assert!(edited.unpack(&bytes).is_err());
+        let unit = plan.unpack(&bytes).unwrap();
+        let p = unit.program();
+        assert_eq!(p.statics.len(), 2);
+        assert_eq!(p.statics[0].name, "right");
+        assert_eq!(p.statics[1].name, "left");
+        assert_eq!(p.statics[0].ty, TypeId(2));
+        assert_eq!(
+            p.functions[0].statements[0].operands(),
+            [
+                &Operand::Read(Place::static_(0)),
+                &Operand::Read(Place::static_(1)),
+            ]
+        );
+        assert_eq!(
+            p.functions[0].statements[1].operands()[1],
+            &Operand::Read(Place::static_(1))
+        );
+        crate::verify(p, 1).unwrap();
     }
 
     #[test]

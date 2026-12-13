@@ -285,8 +285,9 @@ proverb test --jitter --release --timings
 policy and requests optimized code. An existing matching executable takes
 precedence. Otherwise the driver checks the selected closure before it
 creates an image. Direct calls, unit, boolean, character, u32 and small
-struct and enum values are supported for a subset of operations. A target
-with a runtime binding, static data, indirect call, slot stack, explicit
+struct and enum values are supported for a subset of operations. Jitter
+can read immutable scalar statics by value. A target with a runtime
+binding, borrowed static, witness table, indirect call, slot stack, explicit
 abort, assertion or other unsupported instruction uses AOT. So does
 `--no-run`. A failure after launch never causes an AOT retry.
 
