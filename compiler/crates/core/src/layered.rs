@@ -391,6 +391,16 @@ impl<T: Clone> LayeredVec<T> {
         first.iter().cloned().chain(self).collect()
     }
 
+    /// Move out the tail after a validated prefix, without flattening
+    /// the frozen library when the boundary is at or past its end.
+    pub(crate) fn into_suffix(self, prefix: usize) -> impl Iterator<Item = T> {
+        if let Some(skip) = prefix.checked_sub(self.base.len()) {
+            self.own.into_iter().skip(skip)
+        } else {
+            self.into_iter().skip(prefix)
+        }
+    }
+
     /// Compare the complete prefix. Frozen library tables normally share
     /// their allocation, even after appending program declarations.
     pub(crate) fn starts_with(&self, first: &Self) -> bool

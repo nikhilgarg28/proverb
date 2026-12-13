@@ -6085,16 +6085,19 @@ enum Slot {
 }
 type Answers = Vec<(Slot, Vec<(u32, super::Tm)>)>;
 
+impl Slot {
+    fn name(self, p: &Program) -> &str {
+        match self {
+            Self::Ordinary(i) => &p.bodies[i].0,
+            Self::Erased(i) => &p.erased_fns[i].0,
+        }
+    }
+}
+
 fn named(p: &Program, fills: Answers) -> super::Fills {
     fills
         .into_iter()
-        .map(|(slot, terms)| {
-            let name = match slot {
-                Slot::Ordinary(i) => &p.bodies[i].0,
-                Slot::Erased(i) => &p.erased_fns[i].0,
-            };
-            (name.clone(), terms)
-        })
+        .map(|(slot, terms)| (slot.name(p).to_owned(), terms))
         .collect()
 }
 
@@ -6109,6 +6112,11 @@ pub fn check_and_fill(
     threads: usize,
 ) -> Chk<()> {
     let fills = check_program_bodies(st, p, Some(search), None, library, threads, None)?;
+    apply_fills(st, p, fills);
+    Ok(())
+}
+
+fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
     for (slot, terms) in fills {
         let body = match slot {
             Slot::Ordinary(i) => &mut p.bodies[i].1,
@@ -6119,7 +6127,6 @@ pub fn check_and_fill(
         };
         body.fill(st, &terms);
     }
-    Ok(())
 }
 
 /// `check_program_with`, going on past a function body the checker
@@ -6305,6 +6312,54 @@ struct Snapshot {
     lineage: Vec<proverb_store::terms::Layer>,
     environment: Program,
     bodies: crate::intern::FxMap<String, Stmt>,
+    // Sparse. Store only solutions that escaped checking, keyed by
+    // declaration name. Hole numbers and body positions are both local.
+    solutions: crate::intern::FxMap<String, Vec<(u32, super::Tm)>>,
+}
+
+/// Live checking of elaborated programs with proof holes. Keep search and
+/// the admitted library fixed for the lifetime of these results. The inner
+/// session is private so a strict check can never reuse an unfilled input.
+/// Use a deterministic search whose choices depend on the checked context.
+pub struct FillingSession<'lib, S> {
+    session: Session,
+    search: S,
+    library: Option<&'lib super::kernel::LibraryKernel>,
+}
+
+impl<'lib, S: Search> FillingSession<'lib, S> {
+    pub fn new(search: S, library: Option<&'lib super::kernel::LibraryKernel>) -> Self {
+        Self {
+            session: Session::default(),
+            search,
+            library,
+        }
+    }
+
+    /// Supply the unfilled revision each time. On success, write both
+    /// retained and fresh solutions into this revision's own body slots.
+    pub fn check_and_fill(
+        &mut self,
+        st: &mut Store,
+        p: &mut Program,
+        threads: usize,
+    ) -> Chk<usize> {
+        let fills = check_program_bodies(
+            st,
+            p,
+            Some(&self.search),
+            None,
+            self.library,
+            threads,
+            Some(&mut self.session),
+        )?;
+        apply_fills(st, p, fills);
+        Ok(self.session.reused)
+    }
+
+    pub fn changed_bodies(&self) -> Option<&std::collections::HashSet<String>> {
+        self.session.changed_bodies()
+    }
 }
 
 impl Session {
@@ -6325,15 +6380,16 @@ impl Session {
 }
 
 impl Snapshot {
-    fn capture(st: &Store, p: &Program) -> Self {
+    fn capture(st: &Store, p: &Program, prefix: usize) -> Self {
         let mut environment = p.clone();
         let bodies = std::mem::take(&mut environment.bodies)
-            .into_iter()
+            .into_suffix(prefix)
             .collect();
         Self {
             lineage: st.lineage(),
             environment,
             bodies,
+            solutions: Default::default(),
         }
     }
     fn matches(&self, st: &Store, p: &Program) -> bool {
@@ -6507,25 +6563,33 @@ fn check_program_bodies(
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
     impls_ok(&k, st, base)?;
     if let Some(session) = session {
-        // Only complete checks without external evidence may issue receipts.
-        assert!(search.is_none() && failed.is_none() && library.is_none());
+        // A partial, diagnostic-only pass must never publish judgments.
+        assert!(failed.is_none());
+        let prefix = base.map_or(0, |b| b.bodies.len());
         let previous = session.previous.as_mut().filter(|old| old.matches(st, p));
         let mut changed = Vec::new();
+        let mut replay = Answers::new();
         let mut reused = 0;
         if let Some(old) = &previous {
             for job in &mut bodies {
+                if job.checked {
+                    continue; // the validated library prefix is never a client result
+                }
                 // The matching environment includes the entire erased_fns
                 // row, including its body. Ordinary bodies compare by name.
                 if matches!(job.slot, Slot::Erased(_)) || old.bodies.get(job.name) == Some(job.body)
                 {
                     job.checked = true;
                     reused += 1;
+                    if let Some(terms) = old.solutions.get(job.name) {
+                        replay.push((job.slot, terms.clone()));
+                    }
                 } else {
                     changed.push((job.name, job.body));
                 }
             }
         }
-        let fills = check_local(st, k, bodies, None, None, threads)?;
+        let mut fills = check_local(st, k, bodies, search, None, threads)?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some(old) = previous {
@@ -6537,9 +6601,13 @@ fn check_program_bodies(
                     old.bodies.insert(name.to_owned(), body.clone());
                 }
             }
-            if old.bodies.len() != p.bodies.len() {
-                let live: std::collections::HashSet<_> =
-                    p.bodies.iter().map(|(n, _)| n.as_str()).collect();
+            if old.bodies.len() != p.bodies.len() - prefix {
+                let live: std::collections::HashSet<_> = p
+                    .bodies
+                    .iter()
+                    .skip(prefix)
+                    .map(|(n, _)| n.as_str())
+                    .collect();
                 old.bodies.retain(|name, _| {
                     if live.contains(name.as_str()) {
                         true
@@ -6549,12 +6617,23 @@ fn check_program_bodies(
                     }
                 });
             }
+            // A body can lose its last hole or disappear altogether.
+            for name in &edits {
+                old.solutions.remove(name);
+            }
             session.changed = Some(edits);
         } else {
             session.changed = None;
-            session.previous = Some(Snapshot::capture(st, p));
+            session.previous = Some(Snapshot::capture(st, p, prefix));
+        }
+        let snapshot = session.previous.as_mut().unwrap();
+        for (slot, terms) in &fills {
+            snapshot
+                .solutions
+                .insert(slot.name(p).to_owned(), terms.clone());
         }
         session.reused = reused;
+        fills.append(&mut replay);
         return Ok(fills);
     }
     check_local(st, k, bodies, search, failed, threads)
