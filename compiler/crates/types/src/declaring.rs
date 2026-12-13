@@ -7,7 +7,7 @@ use crate::codes;
 use crate::items::{AdtKind, FnId, Reader, Sigs, last_segment};
 use crate::ty::Kind;
 use crate::ty::Store as _;
-use proverb_resolve::{Def, FileId, ItemId};
+use proverb_resolve::{Def, FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Kind as K};
 
 /// A use of a declaring macro: `#[derive(m)]` on `subject`.
@@ -350,4 +350,36 @@ pub(crate) fn subject_param(sigs: &Sigs, m: &crate::items::FnSig) -> Option<usiz
         },
         _ => None,
     }
+}
+
+/// Runs recorded by hand, for tests and the reference comparison, which
+/// run no macro code: each line of `text` is `Subject macro template`, the
+/// use of `macro` on the item named `Subject` yielding the macro's
+/// template at that place among its templates. A line naming no use of
+/// `checked` is left out.
+pub fn recorded_runs(resolved: &Resolved, checked: &crate::Checked, text: &str) -> Vec<Run> {
+    let Some(declaring) = &checked.declaring else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [subject, m, template] = words[..] else {
+            continue;
+        };
+        let Ok(template) = template.parse() else {
+            continue;
+        };
+        let found = declaring.uses.iter().position(|u| {
+            resolved.world.item(u.subject).name == subject
+                && checked.sigs.fns[u.r#macro.0 as usize].name == m
+        });
+        if let Some(i) = found {
+            out.push(Run {
+                use_index: i as u32,
+                template,
+            });
+        }
+    }
+    out
 }

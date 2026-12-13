@@ -6237,8 +6237,9 @@ def impliedEqualities (w : World) (tb : Founded.Tables) : World := Id.run do
     return {s with equalities := own}
   return {w with fns}
 
-def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Array FileResult × Array String := Id.run do
-  let mut w := build files pointerBits
+def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64)
+    (runs : Array Run := #[]) : Array FileResult × Array String := Id.run do
+  let mut w := inject (build files pointerBits) runs
   w := { w with inline := Finite.inlineOf w }
   w := { w with atCall := Finite.atCallOf w w.inline }
   let mut out : Array FileResult := files.map fun tf =>
@@ -6447,6 +6448,11 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   let mut hidden : Array (String × Array Ty) := #[]
   for s in w.fns do
     if skipped s.file then continue
+    -- a generated method's signature is reported at its use; its body is
+    -- its template's, checked with the macro
+    if let some (fi, node) := s.generatedAt then
+      out := out.modify fi fun r => { r with uses := r.uses.push (node, "generated " ++ s.text) }
+      continue
     let f := w.files[s.file]!.src
     -- a trait's method has one member table entry, so its own parameters
     -- are not specialized: none is `Closed` (`gen.any.closed`)

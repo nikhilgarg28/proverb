@@ -1,0 +1,38 @@
+// What the uses of declaring macros generate (RFC 0016, `macro.fn.tier`):
+// the methods of the `impl` the template a run gave declares, each the
+// subject's. `runs.txt` records which template each run gave.
+use std::macros::{Struct, Impl};
+
+macro fn base<S>(_s: Struct<S>) -> Impl<S> {
+    `impl S { fn base(&self) -> u32 { 40u32 } }`
+}
+
+fn pick(on: bool) -> bool { on }
+
+macro fn extra<S>(_s: Struct<S>) -> Impl<S> {
+    if pick(true) {
+        `impl S { fn extra(&self, on: bool) -> u32 { if on { 43u32 } else { 2u32 } } }`
+    } else {
+        `impl S { fn extra(&self, _on: bool, other: S) -> S { other } }`
+    }
+}
+
+#[derive(base, extra)]
+struct P { a: u32 }
+
+#[derive(base, extra)]
+struct Q { b: bool }
+
+#[derive(base)]
+struct R { c: u32 }
+
+fn main() -> u32 {
+    let p = P { a: 2u32 };
+    let q = Q { b: true };
+    let r = R { c: 1u32 };
+    let _b = p.base();
+    let _c = r.base();
+    let _made: Q = q.extra(true, Q { b: false });
+    let _none = r.extra(true);
+    p.extra(p.a == 2u32)
+}

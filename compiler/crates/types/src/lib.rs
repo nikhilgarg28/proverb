@@ -28,7 +28,7 @@ pub mod ty;
 pub mod typed_out;
 
 pub use check::{Body, BodyCall, BodyConstruction, BodyLocal, BodyOpened, Lending};
-pub use declaring::{DeriveUse, Run};
+pub use declaring::{DeriveUse, Run, recorded_runs};
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
 };
@@ -98,6 +98,8 @@ pub struct Declaring {
     pub pending: bool,
     /// whether the types of locals are kept
     locals: bool,
+    /// whether the standard library's bodies are checked
+    std_bodies: bool,
     /// what the closure's checks found beyond its typed bodies, kept for
     /// the rest: they are not checked twice
     carried: FastMap<FnId, Carried>,
@@ -313,16 +315,44 @@ pub fn finish_declaring(
     }
     let target = checked.sigs.target;
     let locals = checked.declaring.as_ref().is_some_and(|d| d.locals);
+    let std_bodies = checked.declaring.as_ref().is_some_and(|d| d.std_bodies);
     run(
         resolved,
         threads,
         locals,
         target,
         cache,
-        true,
+        std_bodies,
         prefix,
         Phase::Rest(Box::new(checked), runs),
     )
+}
+
+/// [`check_declaring`] and then [`finish_declaring`], with the runs of the
+/// uses recorded rather than run: `runs` reads them off the uses the first
+/// phase found. For the tests of the checker and the comparison with the
+/// reference, which run no macro code.
+pub fn check_with_runs(
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+    std_bodies: bool,
+    runs: impl FnOnce(&Checked) -> Vec<declaring::Run>,
+) -> Checked {
+    let checked = run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        std_bodies,
+        None,
+        Phase::Declaring,
+    )
+    .0;
+    let runs = runs(&checked);
+    finish_declaring(resolved, checked, runs, threads, None, None).0
 }
 
 /// What type checking finds of the standard library alone, to start each
@@ -514,6 +544,7 @@ fn run(
                     closure: Vec::new(),
                     pending: true,
                     locals,
+                    std_bodies,
                     carried: FastMap::default(),
                     other_diags: Vec::new(),
                     signatures: replay::Reuse::default(),

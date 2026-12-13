@@ -461,6 +461,10 @@ structure FnSig where
   /-- the `Some` types written in the result, in order: their binders are
   `opaques`, numbered through them -/
   somes : Array Ty := #[]
+  /-- a method a derive generated (`macro.fn.tier`): the use's file and
+  node, where its signature is reported; its body is its template's,
+  checked with the macro -/
+  generatedAt : Option (Nat × Nat) := none
   deriving Inhabited
 
 /-- How many of a function's generic parameters are written, those of an
@@ -2034,6 +2038,71 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
       if let some tok := tf.src.child n "Ident" then
         w := { w with localFns := w.localFns.insert (keyOf tf tok) w.fns.size,
                       fns := w.fns.push (collectFn w fi n #[] none) }
+  return w
+
+/-- A recorded run of a use of a declaring macro (`macro.fn.tier`): the
+subject's and the macro's keys, the template the run yields by its place
+among the macro's templates, and the use, by its file's `package/path`
+and its node. -/
+structure Run where
+  subject : String
+  macroKey : String
+  template : Nat
+  useFile : String
+  useNode : Nat
+  deriving Inhabited
+
+/-- The templates in `n`, in the order written; one inside a splice of
+another follows it. -/
+partial def templatesIn (f : SFile) (n : Nat) : Array Nat := Id.run do
+  let mut out := #[]
+  for c in f.nodes n do
+    if f.kind c == "TemplateExpr" then out := out.push c
+    out := out ++ templatesIn f c
+  return out
+
+/-- Enter what each recorded run generates (`macro.fn.tier`): an
+implementation of the subject with the template's methods, read from the
+template with the macro's type parameter that its subject is (`s:
+Struct<S>`) standing for the subject. Their bodies are checked with the
+macro, not here. Only an inherent `impl` of a subject that is not generic
+is generated; the compiler reports the rest at the use. -/
+def inject (w : World) (runs : Array Run) : World := Id.run do
+  let mut w := w
+  for r in runs do
+    let some mi := w.fnOf[r.macroKey]? | continue
+    let some useFile := w.byPath[r.useFile]? | continue
+    let some adt := w.adts[r.subject]? | continue
+    if !adt.generics.isEmpty then continue
+    let m := w.fns[mi]!
+    let subject := Ty.adt r.subject []
+    let taken : Option Nat := match m.written with
+      | some (ps, _) => match (ps[0]? : Option Ty) with
+        | some (.adt _ [.param i]) => some i
+        | _ => none
+      | none => none
+    let args := (Array.range m.generics.size).map fun i =>
+      if some i == taken then subject else Ty.unknown
+    let f := w.files[m.file]!.src
+    let some block := f.child m.node "Block" | continue
+    let some template := (templatesIn f block)[r.template]? | continue
+    for item in f.nodes template do
+      if f.kind item != "ImplItem" || f.has item "For" || f.has item "Generics" then continue
+      let some list := f.child item "ItemList" | continue
+      for fnNode in f.nodes list do
+        if f.kind fnNode != "FnItem" then continue
+        let s := collectFn w m.file fnNode m.generics (some subject)
+        let s := { s with
+          params := s.params.map fun p => { p with ty := p.ty.subst args }
+          ret := s.ret.subst args
+          writtenReceiver := s.writtenReceiver.map (·.subst args)
+          generics := #[]
+          bounds := #[]
+          equalities := #[]
+          visFile := useFile
+          generatedAt := some (useFile, r.useNode) }
+        w := { w with methods := w.methods.insert r.subject ((w.methods[r.subject]?.getD #[]).push w.fns.size),
+                      fns := w.fns.push s }
   return w
 
 end Reference.Types

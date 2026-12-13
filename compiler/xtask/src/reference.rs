@@ -37,6 +37,9 @@ struct Case {
     pointer_bits: u32,
     name: String,
     packages: Vec<PackageSource>,
+    /// what the uses of declaring macros gave, recorded in a test case's
+    /// `runs.txt` (`proverb_types::recorded_runs`); empty for none
+    runs: String,
 }
 
 /// What a stage answered for one case: by file, `(package, path)`, its
@@ -108,6 +111,7 @@ fn corpus(root: &Path) -> Vec<Case> {
         pointer_bits: 64,
         name: "std".to_string(),
         packages: Vec::new(),
+        runs: String::new(),
     }];
     for path in repo::files(&root.join("litmus"), "prvb") {
         let text = fs::read_to_string(&path).unwrap_or_default();
@@ -115,6 +119,7 @@ fn corpus(root: &Path) -> Vec<Case> {
             pointer_bits: 64,
             name: repo::rel(root, &path),
             packages: PackageSource::from_example(&text),
+            runs: String::new(),
         });
     }
     // the test cases of the stages, each a directory of packages
@@ -147,6 +152,7 @@ fn corpus(root: &Path) -> Vec<Case> {
                 pointer_bits: 64,
                 name: repo::rel(root, &dir),
                 packages,
+                runs: fs::read_to_string(dir.join("runs.txt")).unwrap_or_default(),
             });
         }
     }
@@ -157,6 +163,7 @@ fn corpus(root: &Path) -> Vec<Case> {
                 pointer_bits: 64,
                 name: format!("{}#{}", repo::rel(root, &path), i + 1),
                 packages: PackageSource::from_example(code),
+                runs: String::new(),
             });
         }
     }
@@ -273,6 +280,9 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                     .iter()
                     .all(|p| !p["standard"].as_bool().unwrap_or(false));
                 case["names"] = names_json(answer_of(r, !shared));
+                if !c.runs.is_empty() {
+                    case["runs"] = runs_json(r, c);
+                }
             }
             case
         })
@@ -518,21 +528,96 @@ fn mode_text(m: Mode) -> &'static str {
     }
 }
 
-/// What the compiler's type checker made of a case: for each function its
-/// signature, and for each body it checked the type of each expression and
-/// of each local; and the errors.
-fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
-    let w = &r.world;
+/// A function's signature, as the reference writes it.
+fn fn_text(
+    v: View<'_>,
+    w: &World,
+    s: &proverb_types::items::Sigs,
+    f: &proverb_types::items::FnSig,
+) -> String {
+    let mut params: Vec<String> = Vec::new();
+    if let Some((m, _)) = f.receiver {
+        let mut receiver = format!("{}self", mode_text(m));
+        if let Some(ty) = f.written_receiver {
+            receiver.push(':');
+            receiver.push_str(&ty_text(v, w, s, ty));
+        }
+        params.push(receiver);
+    }
+    for p in &f.params {
+        params.push(format!("{}{}", mode_text(p.mode), ty_text(v, w, s, p.ty)));
+    }
+    format!(
+        "fn{} {}<{}>({}) -> {}{}",
+        if f.logic { " logic" } else { "" },
+        f.name,
+        f.generics.len(),
+        params.join(", "),
+        mode_text(f.ret_mode),
+        ty_text(v, w, s, f.ret)
+    )
+}
+
+/// The compiler's type check of a case: with the runs its test recorded
+/// for its uses of declaring macros, if any. The library's own bodies are
+/// checked in the case of it alone.
+fn checked_case(
+    r: &Resolved,
+    alone: bool,
+    pointer_bits: u32,
+    runs: &str,
+) -> proverb_types::Checked {
     let target = proverb_target::Target {
         pointer_width: proverb_target::PointerWidth::from_bits(pointer_bits).unwrap(),
         ..proverb_target::Target::host()
     };
-    // the library's own bodies are compared in the case of it alone
-    let checked = if alone {
+    if !runs.is_empty() {
+        proverb_types::check_with_runs(r, 1, true, target, alone, |checked| {
+            proverb_types::recorded_runs(r, checked, runs)
+        })
+    } else if alone {
         proverb_types::check_for_target(r, 1, true, target)
     } else {
         proverb_types::check_beside_checked_std(r, 1, true, target)
+    }
+}
+
+/// The recorded runs of a case as the reference reads them: each the
+/// subject's and the macro's keys, the template, and the use's file and
+/// node.
+fn runs_json(r: &Resolved, case: &Case) -> Value {
+    let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
+    let checked = checked_case(r, alone, case.pointer_bits, &case.runs);
+    let Some(declaring) = &checked.declaring else {
+        return json!([]);
     };
+    let w = &r.world;
+    let runs = proverb_types::recorded_runs(r, &checked, &case.runs);
+    Value::Array(
+        runs.iter()
+            .map(|run| {
+                let u = &declaring.uses[run.use_index as usize];
+                let m = &checked.sigs.fns[u.r#macro.0 as usize];
+                let (mp, mf) = file_key(w, m.file);
+                let (up, uf) = file_key(w, u.file);
+                json!([
+                    item_key(w, u.subject),
+                    format!("{mp}/{mf}#{}", m.node),
+                    run.template,
+                    format!("{up}/{uf}"),
+                    u.node
+                ])
+            })
+            .collect(),
+    )
+}
+
+/// What the compiler's type checker made of a case: for each function its
+/// signature, and for each body it checked the type of each expression and
+/// of each local; and the errors.
+fn types_of(r: &Resolved, alone: bool, pointer_bits: u32, runs: &str) -> Answer {
+    let w = &r.world;
+    let checked = checked_case(r, alone, pointer_bits, runs);
     let sigs = &checked.sigs;
     let s = sigs;
     let none = Interner::default();
@@ -541,35 +626,21 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         if w.beside_std(f.file) && !alone {
             continue;
         }
-        let fa = out.files.entry(file_key(w, f.file)).or_default();
         let v = View {
             global: &sigs.interner,
             local: &none,
         };
-        let mut params: Vec<String> = Vec::new();
-        if let Some((m, _)) = f.receiver {
-            let mut receiver = format!("{}self", mode_text(m));
-            if let Some(ty) = f.written_receiver {
-                receiver.push(':');
-                receiver.push_str(&ty_text(v, w, s, ty));
-            }
-            params.push(receiver);
+        // a generated method's signature, at the use that generated it;
+        // its body is its template's, checked with the macro
+        if let Some(g) = &f.generated {
+            out.files
+                .entry(file_key(w, g.site.0))
+                .or_default()
+                .bind(g.site.1, format!("generated {}", fn_text(v, w, s, f)));
+            continue;
         }
-        for p in &f.params {
-            params.push(format!("{}{}", mode_text(p.mode), ty_text(v, w, s, p.ty)));
-        }
-        fa.uses.insert(
-            f.node,
-            format!(
-                "fn{} {}<{}>({}) -> {}{}",
-                if f.logic { " logic" } else { "" },
-                f.name,
-                f.generics.len(),
-                params.join(", "),
-                mode_text(f.ret_mode),
-                ty_text(v, w, s, f.ret)
-            ),
-        );
+        let fa = out.files.entry(file_key(w, f.file)).or_default();
+        fa.uses.insert(f.node, fn_text(v, w, s, f));
         let Some(body) = checked.bodies[i].as_ref().or(checked.logical[i].as_ref()) else {
             continue;
         };
@@ -835,7 +906,7 @@ fn compare_target(
         let alone = case.packages.is_empty() || case.packages.iter().all(|p| p.standard);
         match stage {
             Stage::Resolve => answer_of(r, alone),
-            Stage::Types => types_of(r, alone, case.pointer_bits),
+            Stage::Types => types_of(r, alone, case.pointer_bits, &case.runs),
         }
     });
     for ((case, _), mut ours) in cases.iter().zip(&resolved).zip(answers) {
@@ -961,6 +1032,7 @@ mod tests {
             name: "replacement".into(),
             pointer_bits: 64,
             packages: vec![custom.clone()],
+            runs: String::new(),
         }];
         let resolved = vec![proverb_resolve::resolve(vec![custom])];
         let serialized = input(&cases, &resolved, Stage::Types);

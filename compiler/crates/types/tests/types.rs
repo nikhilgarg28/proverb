@@ -49,7 +49,8 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
 /// Each directory of `tests/ui` holds one or more packages, each a
 /// directory. Its errors, name resolution's and type checking's, are
 /// recorded in `errors.txt`, and if there is a `types.txt`, the type of
-/// every local. Run with `BLESS=1` to record what is produced now; read the
+/// every local. A `runs.txt` records what the uses of declaring macros
+/// gave, as `proverb_types::recorded_runs` reads it. Run with `BLESS=1` to record what is produced now; read the
 /// difference before committing it.
 #[test]
 fn packages_check_as_recorded() {
@@ -67,7 +68,19 @@ fn packages_check_as_recorded() {
             .collect();
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let resolved = resolve(sources);
-        let checked = check_with_locals(&resolved, 0);
+        // a case with uses of declaring macros records what their runs
+        // gave (`macro.fn.tier`), each line `Subject macro template`
+        let checked = match fs::read_to_string(case.join("runs.txt")) {
+            Ok(text) => proverb_types::check_with_runs(
+                &resolved,
+                0,
+                true,
+                proverb_target::Target::host(),
+                true,
+                |checked| proverb_types::recorded_runs(&resolved, checked, &text),
+            ),
+            Err(_) => check_with_locals(&resolved, 0),
+        };
         for f in &checked.files {
             seen.extend(f.diags.iter().map(|d| d.code));
         }
