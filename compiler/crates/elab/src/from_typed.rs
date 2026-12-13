@@ -918,6 +918,10 @@ fn logic_fns_in_dependency_order(decls: &[t::TypedDecl]) -> Vec<(&t::TypedDecl, 
     out
 }
 
+/// Keep source information out of term identities. Sharing these trees
+/// avoids copying closed goals into each consumer of the environment.
+type ComputationSites = std::sync::Arc<[(t::NodeId, c::TmTree)]>;
+
 /// A logic fn's definition in Core terms: its type, its value, and the
 /// holes its value leaves to the search (`elab.hole`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -925,6 +929,9 @@ pub struct LogicDef {
     pub ty: c::TmTree,
     pub value: c::TmTree,
     pub holes: Vec<holes::Hole>,
+    /// Only for reporting errors in the current source package.
+    #[serde(skip)]
+    computations: Option<ComputationSites>,
     /// A fn with a measure: `value` is its functional, `f.body`
     /// (`logic.fn.total`).
     pub fuel: Option<fuel::Fuel>,
@@ -978,6 +985,17 @@ impl SourceMessage {
             }
             Self::Plain(text) => (*text).to_owned(),
             Self::CannotCompute => format!("cannot prove {source} by compute"),
+        }
+    }
+}
+
+impl SourceError {
+    fn cannot_compute(file: u32) -> Self {
+        Self {
+            file,
+            code: 312,
+            message: SourceMessage::CannotCompute,
+            help: "Computation uses no local facts. Omit `by compute` to search for a proof, or give one explicitly.".into(),
         }
     }
 }
@@ -1730,6 +1748,32 @@ pub struct FnOrigins {
     pub origins: Origins,
     /// What the body may leave unused (RFC 0050 U2).
     pub unwritten: Vec<Unwritten>,
+    computations: Option<ComputationSites>,
+}
+
+impl FnOrigins {
+    /// Logical definitions have no statement path. On admission failure,
+    /// replay just their closed computation sites in the prelude. Check
+    /// the goal is a proposition there before blaming its certificate.
+    /// A goal requiring client definitions keeps the original error.
+    pub fn failed_computation(&self) -> Option<(SourceError, t::NodeId)> {
+        let sites = self.computations.as_deref()?;
+        let st = &mut c::new_store();
+        let admission = c::kernel::Admission::new_after(st, c::prelude(), c::prelude());
+        let k = admission.view();
+        let prop = search::prop(st, &c::TmTree::Sort { u: 0 });
+        for (node, goal) in sites {
+            if search::has_type(k, st, &[], goal, &prop)
+                && let Some(proof) = search::by_compute(goal)
+            {
+                let expected = search::prop(st, goal);
+                if !search::has_type(k, st, &[], &proof, &expected) {
+                    return Some((SourceError::cannot_compute(self.file), *node));
+                }
+            }
+        }
+        None
+    }
 }
 
 /// Check a program, filling each body's holes and current values by
@@ -1835,6 +1879,19 @@ fn elaborate_program_over(
                 return Ok(());
             }
             defaults.insert(path);
+        } else if matches!(d.kind, t::DeclKind::LogicFn(_))
+            && let Some(def) = env.logic_fns.get(&path)
+            && def.computations.is_some()
+        {
+            origins.push(FnOrigins {
+                identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
+                name: path,
+                file: d.file,
+                decl: d.node,
+                origins: Origins::default(),
+                computations: def.computations.clone(),
+                unwritten: vec![],
+            });
         }
         match elaborated {
             Elaborated::Fn(f) => {
@@ -1861,6 +1918,7 @@ fn elaborate_program_over(
                     file: d.file,
                     decl: d.node,
                     origins: o,
+                    computations: None,
                     unwritten,
                 });
                 if let Some(b) = body {

@@ -5205,3 +5205,21 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
         );
     }
 }
+
+#[test]
+fn chapter13_locates_false_computations_in_logical_definitions() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "logic fn wrong() -> @(2 === 3) {
+    prove!(2 === 3) by compute
+}
+fn main() {}",
+    );
+    let out = w.run(&["check", "--chapter13", "--loose", ".", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["code"], "P0312", "{d}");
+    assert_eq!(d["primary"]["line"], 2, "{d}");
+    assert_eq!(d["message"], "cannot prove 2 === 3 by compute");
+}

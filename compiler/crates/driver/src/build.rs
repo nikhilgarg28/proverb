@@ -360,6 +360,13 @@ pub(crate) fn chapter13_rejection(
     options: &Options,
     e: &proverb_core::chapter13::error::CoreError,
 ) -> Failure {
+    if e.rule == proverb_core::chapter13::error::Rule::SyntaxDecls
+        && let Some(f) = source.origins.iter().find(|f| f.name == e.decl)
+        && let Some((error, node)) = f.failed_computation()
+        && let Some(file) = loaded.files.get(error.file as usize)
+    {
+        return pipeline::report_source_error(file, &error, node.0, options.json);
+    }
     loaded.report_chapter13(
         source,
         (!e.decl.is_empty()).then_some(e.decl.as_str()),

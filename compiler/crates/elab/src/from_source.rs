@@ -510,6 +510,27 @@ mod tests {
     }
 
     #[test]
+    fn locate_only_the_failed_certificate_in_a_rejected_definition() {
+        // Both definitions are rejected. In the second, the computation
+        // succeeds but proves a proposition other than the declared one.
+        for (rhs, blame) in [(3, true), (2, false)] {
+            let text = format!("logic fn bad() -> @(2 === 3) {{ prove!(2 === {rhs}) by compute }}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).expect(&text);
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, origins) = elaborate_program_with_origins(st, &env, &own).expect(&text);
+            let mut program = p.after(c::prelude());
+            let error = crate::from_typed::fill_holes(st, &mut program).unwrap_err();
+            assert_eq!(error.rule, c::error::Rule::SyntaxDecls);
+            let origin = origins.iter().find(|f| f.name == error.decl).unwrap();
+            assert_eq!(origin.failed_computation().is_some(), blame);
+        }
+    }
+
+    #[test]
     fn named_computation_does_not_use_assumptions() {
         for (text, valid) in [
             ("fn same(x: u32) { prove!(x == x) by compute; }", true),

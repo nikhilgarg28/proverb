@@ -69,6 +69,8 @@ pub(super) struct Scope<'s> {
     /// In a logic fn's body, the holes its calls leave to the search
     /// (`elab.hole`); elsewhere `None`, and a call must be given its proof.
     pub holes: Option<Vec<super::holes::Hole>>,
+    /// Proof sites of a logical definition, for errors during admission.
+    computations: Vec<(t::NodeId, c::TmTree)>,
     /// In a trait's logical member's signature, the trait: a call of one
     /// of its members at `Self` is that member's field of the interface
     /// (`core.check.trait`), named by [`field_var`].
@@ -200,6 +202,7 @@ impl<'s> Scope<'s> {
             ih: vec![],
             next_id: None,
             holes: None,
+            computations: vec![],
             interface: None,
             goal: None,
             openings: vec![],
@@ -2513,17 +2516,18 @@ impl Types<'_> {
             K::Use { place, .. } if self.logical_value(e.ty) => self.snapshot(place, s),
             K::ByCompute(p) => {
                 let goal = self.term(p, s)?;
-                super::search::by_compute(&goal).ok_or_else(|| super::Unsupported {
-                    node: p.node,
-                    construct: "a proof by compute",
-                    diagnostic: Some(super::SourceError {
-                        file: self.d.file,
-                        code: 312,
-                        message: super::SourceMessage::CannotCompute,
-                        help: "Computation uses no local facts. Omit `by compute` to search for a proof, or give one explicitly.".into(),
-                    }),
-                    internal: false,
-                })
+                let Some(proof) = super::search::by_compute(&goal) else {
+                    return Err(super::Unsupported {
+                        node: p.node,
+                        construct: "a proof by compute",
+                        diagnostic: Some(super::SourceError::cannot_compute(self.d.file)),
+                        internal: false,
+                    });
+                };
+                if s.this.is_some() && super::search::closed_computation(&goal) {
+                    s.computations.push((p.node, goal));
+                }
+                Ok(proof)
             }
             // A proof left to the search: `prove!(p)`, or `_` where a proof
             // of the expression's proposition is due (`elab.hole`).
@@ -4535,6 +4539,7 @@ impl Types<'_> {
             .rev()
             .fold(ret.clone(), |r, d| pi(d.clone(), r));
         let mut holes = vec![];
+        let mut computations = vec![];
         let mut fuel = None;
         let mut recursive = false;
         let value = match (&f.body, &f.attrs.lang) {
@@ -4594,6 +4599,7 @@ impl Types<'_> {
                 }
                 recursive = scope.recursive;
                 holes = scope.holes.take().unwrap_or_default();
+                computations = scope.computations;
                 if let Some(measure) = measure {
                     let shape = super::fuel::Fuel {
                         domains: domains.clone(),
@@ -4633,6 +4639,7 @@ impl Types<'_> {
             ty,
             value,
             holes,
+            computations: (!computations.is_empty()).then(|| computations.into()),
             fuel,
             elided: with_body && f.body.is_none(),
             opaque: !own
