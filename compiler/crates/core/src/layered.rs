@@ -559,7 +559,16 @@ impl<'a, T: Clone> IntoIterator for &'a mut LayeredVec<T> {
 
 impl<T: Clone + PartialEq> PartialEq for LayeredVec<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().eq(other.iter())
+        if self.len() != other.len() {
+            return false;
+        }
+        if self.base.len() == other.base.len() {
+            // Arc equality can skip a shared frozen library for Eq rows.
+            // Keep PartialEq semantics (e.g. NaN) and compare client rows.
+            self.base == other.base && self.own == other.own
+        } else {
+            self.iter().eq(other.iter())
+        }
     }
 }
 
@@ -615,6 +624,25 @@ mod tests {
         assert_eq!(m, flat);
         m.insert(5, "E");
         assert_eq!(m.get(&5), Some(&"E"));
+    }
+
+    #[test]
+    fn vector_equality_preserves_value_semantics_across_layers() {
+        let mut shared: LayeredVec<u32> = vec![1, 2].into();
+        shared.freeze();
+        shared.push(3);
+        let mut changed = shared.clone();
+        changed[2] = 4;
+        assert_ne!(shared, changed);
+        let mut flat: LayeredVec<u32> = vec![1, 2, 3].into();
+        assert_eq!(shared, flat);
+        flat.freeze();
+        assert_eq!(shared, flat);
+        flat[0] = 0;
+        assert_ne!(shared, flat);
+        let mut nonreflexive: LayeredVec<f32> = vec![f32::NAN].into();
+        nonreflexive.freeze();
+        assert_ne!(nonreflexive, nonreflexive.clone());
     }
 
     /// A list after a frozen one shares it; changing an item copies.
