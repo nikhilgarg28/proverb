@@ -1,13 +1,14 @@
 //! Jitter. Lazy linking and sharded artifact resolution.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
 compile_error!("Jitter targets x86-64 Linux with LLVM 19.");
+#[cfg(any(test, feature = "demo"))]
 pub mod demo;
 mod engine;
 pub mod isolate;
 mod orc;
 mod revision;
+pub use jitter_store as store;
 pub use revision::{Revision, Snapshot};
-pub mod store;
 mod timing;
 use anyhow::{Context, Result, ensure};
 use async_trait::async_trait;
@@ -17,18 +18,10 @@ use std::{collections::BTreeMap, sync::Arc};
 pub use timing::{Origin, Source, Stages, Timing, Timings};
 use tokio::sync::{mpsc, oneshot};
 
-pub type Bytes = Arc<[u8]>;
-pub type Key = [u8; 32];
+use jitter_store::hash;
+pub use jitter_store::{Bytes, Key};
 pub const ABI: &str = "x86_64-unknown-linux-gnu/sysv/u64-u64/v1";
 
-fn hash(fields: &[&[u8]]) -> Key {
-    let mut h = blake3::Hasher::new();
-    for part in fields {
-        h.update(&(part.len() as u64).to_le_bytes());
-        h.update(part);
-    }
-    h.finalize().into()
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Priority {
     Demand,
