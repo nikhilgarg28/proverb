@@ -4407,3 +4407,319 @@ fn llvm_target_cpu_is_opt_in_and_preserved_in_ir() {
         assert!(text(&out).contains("target"), "{}", text(&out));
     }
 }
+
+#[test]
+fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
+    fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let e = entry.unwrap();
+            let dest = to.join(e.file_name());
+            if e.path().is_dir() {
+                copy_sources(&e.path(), &dest);
+            } else if e.path().extension().is_some_and(|ext| ext == "prvb") {
+                fs::copy(e.path(), dest).unwrap();
+            }
+        }
+    }
+    let src = Workspace::new();
+    let library = Workspace::new();
+    copy_sources(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../std"),
+        &library.0,
+    );
+    let ops = fs::read_to_string(library.0.join("ops/ops.prvb")).unwrap();
+    src.write(
+        "main.prvb",
+        "use std::ops::revision; fn main() -> u32 { revision() }",
+    );
+    for expected in [17, 23] {
+        library.write(
+            "ops/ops.prvb",
+            format!("{ops}\npub fn revision() -> u32 {{ {expected}u32 }}\n"),
+        );
+        let out = src.run(&[
+            "run",
+            "--chapter13",
+            "--loose",
+            "--backend",
+            "c",
+            "--std",
+            library.0.to_str().unwrap(),
+            ".",
+        ]);
+        assert_eq!(
+            out.status.code(),
+            Some(expected),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn chapter13_root_grants_are_exclusive_to_external_entry() {
+    let w = Workspace::new();
+    let main = "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }";
+    w.write("main.prvb", main);
+    let run = w.run(&["run", "--chapter13", "--loose", "--backend", "c", "."]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    let check = ["check", "--chapter13", "--executable", "--loose", "."];
+    success(w.run(&check));
+    w.write("main.prvb", main.replace("needs(Abort)", "needs(&Abort)"));
+    let out = w.run(&check);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("P0902"), "{}", text(&out));
+    w.write(
+        "main.prvb",
+        format!("{main} fn other() -> u32 {{ main() }}"),
+    );
+    let out = w.run(&check);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!text(&out).contains("P0902"), "{}", text(&out));
+}
+
+#[test]
+fn chapter13_reports_the_admitted_environment_and_actual_grants() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::perm::Abort; fn main() -> u32 needs(Abort) { 42u32 }",
+    );
+    let args = [
+        "check",
+        "--chapter13",
+        "--loose",
+        "--trust-report",
+        "proofs.json",
+        ".",
+    ];
+    success(w.run(&args));
+    let read = || -> Value {
+        serde_json::from_slice(&fs::read(w.0.join("proofs.json")).unwrap()).unwrap()
+    };
+    let report = read();
+    assert_eq!(report["pipeline"], "chapter13");
+    assert_eq!(report["scope"], "all-declarations");
+    let digest = blake3::hash(&fs::read(w.0.join("main.prvb")).unwrap()).to_hex();
+    assert!(report["inputs"].as_array().unwrap().iter().any(|file| {
+        file["path"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("main.prvb"))
+            && file["blake3"] == digest.as_str()
+    }));
+    let assumptions = report["assumptions"].as_array().unwrap();
+    assert!(!assumptions.is_empty());
+    assert!(assumptions.iter().all(|a| {
+        a["signature_json"]
+            .as_str()
+            .is_some_and(|s| s.starts_with('{'))
+    }));
+    assert_eq!(report["grants"], json!([]));
+    w.write("proofs.json", "stale");
+    let mut executable = args.to_vec();
+    executable.insert(1, "--executable");
+    success(w.run(&executable));
+    let report = read();
+    assert_eq!(report["grants"], json!([{"root":{"r":"abort"}}]));
+    assert!(report["entry"].as_str().unwrap().ends_with("main"));
+    let out = w.run(&[
+        "check",
+        "--chapter13",
+        "--loose",
+        "--trust-report",
+        "main.prvb",
+        ".",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("would overwrite an input"));
+}
+
+#[test]
+fn chapter13_checks_generic_growth_before_choosing_a_profile() {
+    let cases = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus/gen-recursion");
+    let w = Workspace::new();
+    for file in fs::read_dir(cases).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "prvb") {
+            continue;
+        }
+        w.write("main.prvb", fs::read(&path).unwrap());
+        for profile in ["dev", "release"] {
+            let out = w.run(&["check", "--loose", "--chapter13", "--profile", profile, "."]);
+            if path.to_string_lossy().ends_with(".reject.prvb") {
+                assert_eq!(
+                    out.status.code(),
+                    Some(1),
+                    "{path:?} {profile}: {}",
+                    text(&out)
+                );
+                assert!(
+                    text(&out).contains("P0237"),
+                    "{path:?} {profile}: {}",
+                    text(&out)
+                );
+            } else {
+                success(out);
+            }
+        }
+    }
+}
+
+#[test]
+fn chapter13_accounts_for_declarations_before_export() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "."];
+    for (src, code) in [
+        ("fn unused() -> u32;", "P0115"),
+        ("fn claim() -> u32 gives(@(false));", "P0115"),
+        ("fn claim() -> u32; fn call() -> u32 { claim() }", "P0115"),
+        ("fn later() -> u32 { .. }", "P0111"),
+        (
+            r#"use "cache.h" { fn reset_cache(); } fn f() { reset_cache(); }"#,
+            "P0231",
+        ),
+    ] {
+        w.write("main.prvb", format!("{src}\nfn main() {{}}"));
+        let out = w.run(&args);
+        assert!(
+            out.status.code() == Some(1) && text(&out).contains(code),
+            "{src}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "main.prvb",
+        r#"use "cache.h" { fn unused(); } fn main() {}"#,
+    );
+    success(w.run(&args));
+}
+
+#[test]
+fn chapter13_checks_unused_initializers() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "."];
+    for (src, code) in [
+        ("const BAD: u32 = true;", "P0200"),
+        ("static BAD: u32 = true;", "P0200"),
+        ("const BAD: u32 = 4u32 / 0u32;", "P0300"),
+        (
+            "#[derive(!Discard)] struct Ticket {} static T: Ticket = Ticket {};",
+            "P0227",
+        ),
+        ("static PENDING: u32 = 3u32;", "P0300"),
+    ] {
+        w.write("main.prvb", format!("{src}\nfn main() {{}}"));
+        let out = w.run(&args);
+        assert!(
+            out.status.code() == Some(1) && text(&out).contains(code),
+            "{src}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "main.prvb",
+        "const X: u32 = 42u32; const Y: u32 = X; fn main() {}",
+    );
+    success(w.run(&args));
+}
+
+#[test]
+fn chapter13_keeps_path_borrows_until_their_lexical_exit() {
+    let w = Workspace::new();
+    let pair = "struct Pair { x: u32, y: u32 }";
+    let slot = "enum Slot { Empty, Full(u32) }";
+    let args = ["check", "--chapter13", "--loose", "."];
+    for (decl, src, accepted) in [
+        (
+            pair,
+            "fn f(p: &mut Pair) -> u32 { let a = &p.x; p.y = 1; p.x = 2; a }",
+            false,
+        ),
+        (
+            pair,
+            "fn f(p: &mut Pair) { let a = &mut p.x; let b = &mut p.x; a = 1; b = 2; }",
+            false,
+        ),
+        (
+            pair,
+            "fn f(p: &mut Pair) -> u32 { let a = &p.x; p.y = 1; a }",
+            true,
+        ),
+        (
+            pair,
+            "fn f(p: &mut Pair) -> u32 { { let a = &mut p.x; a = 1; } p.x }",
+            true,
+        ),
+        (
+            slot,
+            "fn f(p: &mut Slot) { match &mut p { Slot::Empty => {}, Slot::Full(unused) => { p = Slot::Empty; } } }",
+            false,
+        ),
+        (
+            slot,
+            "fn f(p: &mut Slot) { match &mut p { Slot::Empty => {}, Slot::Full(_) => { p = Slot::Empty; } } }",
+            true,
+        ),
+    ] {
+        w.write("main.prvb", format!("{decl}\n{src}"));
+        let out = w.run(&args);
+        if accepted {
+            success(out);
+        } else {
+            assert!(
+                out.status.code() == Some(1) && text(&out).contains("P0307"),
+                "{src}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn chapter13_distinguishes_possible_assignment_from_definite_initialization() {
+    let w = Workspace::new();
+    for (body, allowed) in [
+        ("let x; x = 1u32; x = 2u32; x", false),
+        ("let mut x; x = 1u32; x = 2u32; x", true),
+        ("let x; if flag { x = 1u32; } x = 2u32; x", false),
+        ("let x; if flag { x = 1u32; } else { x = 2u32; } x", true),
+        ("let x; loop { x = 1u32; if flag { break; } } x", false),
+    ] {
+        w.write("main.prvb", format!("fn f(flag: bool) -> u32 {{ {body} }}"));
+        let out = w.run(&["check", "--chapter13", "--loose", "."]);
+        if allowed {
+            success(out);
+        } else {
+            assert!(
+                out.status.code() == Some(1) && text(&out).contains("P0302"),
+                "{body}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn chapter13_requires_consumption_before_automatic_field_cleanup() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "."];
+    let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
+    for body in [
+        "fn lose(t: Ticket) {}",
+        "struct Auto { t: Ticket } impl Drop for Auto { fn drop(&mut self) {} }",
+    ] {
+        w.write("main.prvb", format!("{ticket}\n{body}"));
+        let out = w.run(&args);
+        assert!(
+            out.status.code() == Some(1) && text(&out).contains("P0311"),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "main.prvb",
+        include_str!("../../../../litmus/values-drop/drop-wraps-linear.accept.prvb"),
+    );
+    success(w.run(&args));
+}
