@@ -22,7 +22,10 @@ for file in sys.argv[2:]:
 assert sorted(runs) == [1000, 10000, 30000]
 compare = "previous-lazy" in runs[10000]["summary_ms"]
 assert all(("previous-lazy" in r["summary_ms"]) == compare for r in runs.values())
-name = "Jitter-Registration" if compare else "Jitter-Edit-Latency"
+if runs[10000].get("factory_ns"):
+    name = "Jitter-Revisions"
+else:
+    name = "Jitter-Registration" if compare else "Jitter-Edit-Latency"
 (out / f"{name}.json").write_text(json.dumps(runs, indent=2) + "\n")
 (out / f"{name}.html").write_text(
     (src / "report.html")

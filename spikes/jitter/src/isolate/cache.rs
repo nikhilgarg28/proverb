@@ -1,6 +1,6 @@
 //! Keep a bounded hot set of templates. Eviction never retargets live tests.
-use super::{Image, Limits, Pool};
-use crate::{Key, Program, hash};
+use super::{Factory, Image, Limits, Pool};
+use crate::{Key, Revision, Snapshot, hash};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::VecDeque,
@@ -19,12 +19,15 @@ pub struct ImageCache {
     roots: Vec<String>,
     limits: Limits,
     entries: Mutex<VecDeque<(Key, Slot)>>,
+    factory: tokio::sync::Mutex<Option<Arc<Factory>>>,
 }
 
 impl ImageCache {
     pub fn new(pool: Pool, capacity: usize, roots: Vec<String>, limits: Limits) -> Result<Self> {
         ensure!(capacity > 0, "image cache must admit at least one template");
+        limits.validate()?;
         Ok(Self {
+            factory: Default::default(),
             pool,
             capacity,
             roots,
@@ -35,12 +38,32 @@ impl ImageCache {
 
     /// Identifies program contents under this service's compiler, ABI and
     /// codegen identities. Link progress is deliberately absent from the key.
-    pub fn key(&self, program: &Program) -> Key {
-        hash(&[&self.pool.client.build, &program.digest])
+    pub fn key(&self, program: &impl Revision) -> Key {
+        hash(&[&self.pool.client.build, &program.id()])
     }
 
-    pub async fn get(&self, program: Program) -> Result<Arc<Image>> {
-        let key = self.key(&program);
+    /// Start the shared blank worker during compiler startup. No user code
+    /// or revision data enters the factory, even when roots are configured.
+    pub async fn prewarm(&self) -> Result<()> {
+        self.factory().await.map(drop)
+    }
+    async fn factory(&self) -> Result<Arc<Factory>> {
+        tokio::time::timeout(self.limits.prepare, async {
+            let mut slot = self.factory.lock().await;
+            if let Some(factory) = slot.as_ref().filter(|f| f.live()) {
+                return Ok(factory.clone());
+            }
+            let factory = Arc::new(Factory::start(&self.pool, &self.limits).await?);
+            *slot = Some(factory.clone());
+            Ok(factory)
+        })
+        .await
+        .context("factory startup timed out")?
+    }
+
+    pub async fn get(&self, program: impl Into<Snapshot>) -> Result<Arc<Image>> {
+        let program = program.into();
+        let key = hash(&[&self.pool.client.build, &program.id()]);
         let mut retired = None;
         let slot = {
             let mut entries = self.entries.lock().unwrap();
@@ -77,7 +100,12 @@ impl ImageCache {
         // Process teardown and async preparation both happen outside the lock.
         drop(retired);
         let image = slot
-            .get_or_try_init(|| self.pool.prepare(program, &self.roots, self.limits.clone()))
+            .get_or_try_init(|| async {
+                let factory = self.factory().await?;
+                self.pool
+                    .prepare_with(program, &self.roots, &self.limits, Some(factory))
+                    .await
+            })
             .await?;
         Ok(image.clone())
     }

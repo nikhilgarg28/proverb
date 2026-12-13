@@ -310,7 +310,12 @@ class Matched:
             stderr=self.errors.open("wb"),
             cwd=work,
         )
-        assert self.response() == b"ready"
+        ready = self.response()
+        self.factory_ns = None
+        if ready.startswith(b"factory "):
+            self.factory_ns = int(ready.split()[1])
+            ready = self.response()
+        assert ready == b"ready", ready
         self.send("seed")
         assert self.response() == b"seeded"
         self.hot = [f"hot/{name}.o" for name in names]
@@ -494,6 +499,7 @@ def measure(args):
             previous.close()
     data = {
         "versions": versions,
+        "factory_ns": m.factory_ns,
         "size": args.size,
         "depth": args.depth,
         "trials": args.trials,
