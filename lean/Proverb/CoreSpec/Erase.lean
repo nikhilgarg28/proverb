@@ -411,9 +411,32 @@ def placeArmsCount {Tm LT : Type} : List (String × Stmt Tm LT) → Nat
   | (_, b) :: r => statementCount b + placeArmsCount r
 end
 
+mutual
+/-- The call targets of a body, in order. -/
+def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
+  | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => f :: bodyTargets s
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .endE _ s
+  | .clear _ s | .hold _ _ _ _ s | .release _ _ s
+  | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => bodyTargets s
+  | .case _ _ arms => armsTargets arms
+  | .casePlace _ _ _ arms => placeArmsTargets arms
+  | .join _ _ _ body rest | .loop _ _ _ _ _ _ body rest => bodyTargets body ++ bodyTargets rest
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .abort .. | .absurd .. => []
+def armsTargets {Tm LT : Type} : List (String × Option (List String) × Stmt Tm LT) → List (Target Tm LT)
+  | [] => []
+  | (_, _, b) :: r => bodyTargets b ++ armsTargets r
+def placeArmsTargets {Tm LT : Type} : List (String × Stmt Tm LT) → List (Target Tm LT)
+  | [] => []
+  | (_, b) :: r => bodyTargets b ++ placeArmsTargets r
+end
+
 /-- Whether an instance of the generic function `name` goes through its
-shared body. -/
-def Specialization.shares (s : Specialization) (P : Kernel.Program) (name : String) : Bool :=
+shared body. A function in `forced` (`forcedSpecialize`) is compiled once
+per argument whatever the policy. -/
+def Specialization.shares (s : Specialization) (P : Kernel.Program) (forced : List String)
+    (name : String) : Bool :=
+  if forced.contains name then false else
   match s with
   | .alwaysSpecialize => false
   | .alwaysShare => true
@@ -798,6 +821,60 @@ def thunkAbi (sig : FnSig KTm KTy) : Except String RTy := do
   let .owned ty := sig.ret | throw (unsupported "a trait member that returns places, through a bound")
   if mentionsParam ty then pure (.fnPtr (ps ++ [(.value, bytePtr)]) (.tuple []))
   else pure (.fnPtr ps (← rty P ty))
+
+/-- Whether the call `f`, in the body of a generic function whose type
+parameters are not known, needs what that function's shared body cannot
+give it: the member table of a bound at a type that is not a type parameter
+but mentions one (a shared body has static tables for concrete types and
+its caller's for its type parameters), or the shared body of a function in
+`forced`, at type arguments that mention a type parameter. -/
+def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
+  let types := f.types.map (normTy P)
+  -- the function called, its type arguments, and its type parameters with
+  -- the substitution its bounds are read under
+  let called : Option (Option String × List Kernel.Ty × List Kernel.TyParam × List (String × Kernel.Ty)) :=
+    match f.callee with
+    | .fn g => do
+      let sig ← runtimeSig P g
+      let s ← (bindTypes' sig.typeParams types).toOption
+      pure (some g, types, sig.typeParams, s)
+    | .member I args m _ =>
+      let args := args.map (normTy P)
+      match args.head? with
+      | some (.param _) => do
+        -- through the receiver's table: the member's own type parameters
+        let (_, msig) ← ((runtimeMembers P I).toOption.getD []).find? (·.1 == m)
+        let own ← (bindTypes' msig.typeParams types).toOption
+        let s ← (traitSubst P I args).toOption
+        pure (none, types, msig.typeParams, s ++ own)
+      | _ => do
+        let (g, ts) ← (memberFn P I args m types).toOption
+        let sig ← runtimeSig P g
+        let s ← (bindTypes' sig.typeParams ts).toOption
+        pure (some g, ts, sig.typeParams, s)
+  match called with
+  | none => false
+  | some (g, ts, params, s) =>
+    let dynamic := ts.any mentionsParam
+    let throughTable := g.isNone
+    (dynamic && g.any forced.contains) ||
+    ((dynamic || throughTable) && (params.zip ts).any fun (p, u) =>
+      !(u matches .param _) &&
+        (boundRefs P p).any fun b => mentionsParam u || (boundAt P b s).args.any mentionsParam)
+
+/-- The generic functions compiled once per argument whatever the policy:
+those with a call that `needsSpecializing`, to a fixed point, since a call
+at type arguments that mention a type parameter reaches its callee's shared
+body. -/
+partial def forcedSpecialize : List String :=
+  let generic := P.bodies.filter fun (n, _) => match runtimeSig P n with
+    | some sig => !sig.typeParams.isEmpty
+    | none => false
+  let rec go (forced : List String) : List String :=
+    let more := generic.filterMap fun (n, b) =>
+      if !forced.contains n && (bodyTargets b).any (needsSpecializing P forced) then some n else none
+    if more.isEmpty then forced else go (forced ++ more)
+  go []
 
 /-- The structs and enums of the program, as they are first met. -/
 structure Reg where
@@ -2977,7 +3054,8 @@ def lowerRecordDrop (word : Nat) (inst : Instance) : Except EraseError Lowered :
 
 /-- Lower one instance: the work item. `policy` says whether a generic
 function at its type arguments is an adapter to its shared body. -/
-def lower (inst : Instance) (policy : Specialization) (word : Nat) : Except EraseError Lowered :=
+def lower (inst : Instance) (policy : Specialization) (forced : List String) (word : Nat) :
+    Except EraseError Lowered :=
   match inst.kind with
   | .shared => lowerShared P word inst
   | .thunk I m => lowerThunk P word inst I m
@@ -2985,12 +3063,29 @@ def lower (inst : Instance) (policy : Specialization) (word : Nat) : Except Eras
   | .recordDrop => lowerRecordDrop P word inst
   | .sharedGlue => lowerSharedGlue P word inst
   | .inst =>
-    if !inst.types.isEmpty && policy.shares P inst.name then lowerAdapter P word inst
+    if !inst.types.isEmpty && policy.shares P forced inst.name then lowerAdapter P word inst
     else lowerSpecialized P word inst
 
 end
 
 /-! ## Linking -/
+
+/-- How deeply a type nests: 1 for a type with no type in it. -/
+partial def tyDepth : Kernel.Ty → Nat
+  | .ptr t | .array t _ | .slice t => 1 + tyDepth t
+  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => 1 + (ts.map tyDepth).foldl max 0
+  | .fnPtr _ ps r | .externFn ps r => 1 + ((r :: ps).map tyDepth).foldl max 0
+  | _ => 1
+
+/-- The deepest type argument an instance may take. A generic function that
+calls itself at ever larger types would ask for instances without end, so
+compiling it once per argument stops here. -/
+def instanceDepth : Nat := 64
+
+/-- The error of an instance whose function asks for instances at ever
+larger types. -/
+def unbounded (f : String) : String :=
+  s!"{f} is called at ever larger types, so it cannot be compiled once per type"
 
 /-- The drop entry of the record of the concrete type `t`, of runtime type
 `rt`: its drop glue, or the entry that does nothing when `t` has no
@@ -3011,6 +3106,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
     if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty then continue
     if queue.any (·.key == name) then throw (EraseError.of (unsupported "two functions of one name"))
     queue := queue.push { name, types := [], key := name }
+  let forced := forcedSpecialize P
   let mut next := 0
   let mut lowered : Array Lowered := #[]
   -- The member tables: their static's name, trait and type, and the name
@@ -3020,10 +3116,12 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
   for _ in [0:100000] do
     if h : next < queue.size then
       let inst := queue[next]
-      let l ← match lower P inst policy word with
+      let l ← match lower P inst policy forced word with
         | .ok l => pure l
         | .error e => throw { e with message := s!"{inst.name}: {e.message}" }
       for c in l.callees do
+        if c.types.any fun t => tyDepth t > instanceDepth then
+          throw (EraseError.of (unbounded inst.name))
         if !(queue.any (·.key == c.key)) then queue := queue.push c
       for (k, t) in l.tables do
         let rt ← rty P t
