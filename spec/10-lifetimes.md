@@ -143,8 +143,7 @@ impl<T: ?Discard> Scope for Lending<T> {
 }
 
 let mut n = 5u32;
-{
-    using r = n.lend_mut();                // r: RefMut<k, u32>; n cannot be touched
+using n.lend_mut() as r {                  // r: RefMut<k, u32>; n cannot be touched
     bump(r);
 }                                          // k ends; n is whatever r last held
 ```
@@ -163,8 +162,9 @@ reference to a tuple is split into references to its parts, by the rules
 Project and Split.
 
 ```
-using r = (&xs, &allowed).lend();
-let (xs, allowed) = r.split();             // Ref<k, Vec<User>>, Ref<k, Set<Id>>
+using (&xs, &allowed).lend() as r {
+    let (xs, allowed) = r.split();         // Ref<k, Vec<User>>, Ref<k, Set<Id>>
+}
 ```
 
 r[life.one-lifetime]
@@ -190,10 +190,11 @@ result may be absent.
 | A position | An index returned with a fact about it, as `str::find` does |
 
 ```
-using m = map.lend();
-match m.get(&id) {
-    Some(u) => u.score,
-    None    => 0,
+using map.lend() as m {
+    match m.get(&id) {
+        Some(u) => u.score,
+        None    => 0,
+    }
 }
 ```
 

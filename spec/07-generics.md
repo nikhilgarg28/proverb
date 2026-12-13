@@ -260,6 +260,19 @@ implementation. Arrays, slices, `Option` and `Result` use ordinary
 conditional library implementations. All use
 [gen.compile](#compilation-of-generics).
 
+r[gen.scope.tuple]
+A tuple `(A1, .., An)`, `n` two or more, each of whose components
+implements `Scope`, implements `Scope`; the compiler provides the
+implementation, at any depth of nesting. Its `Key` is
+`(A1::Key, .., An::Key)`; its `Inside<k>` is
+`(A1::Inside<k.0>, .., An::Inside<k.(n-1)>)`; its `Deed<k>` is the tuple of
+the components' deeds at those keys, a tuple of permissions under
+[perm.tuple](08-permissions.md). Its `enter` enters each component in order
+and gives every deed; its `exit` exits each in reverse order with its own
+deed. A program does not declare this implementation and cannot declare
+another. It may be used wherever a `Scope` bound is required, including by
+a generic function whose body enters a scope of its type parameter.
+
 r[gen.std.iter]
 The traits of iteration, which `for` uses
 ([ops.for.iter](06-operations.md)):

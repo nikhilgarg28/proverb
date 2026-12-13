@@ -708,7 +708,21 @@ of mode `&`, and the hold must not have been entered before. `v` is bound to
 the runtime result, and `ys` to the key and the share, as for a call. A
 function that implements `Scope::enter` is called only by `enter`. That the
 key is new on every entry is a promise of the implementation's contract
-([life.rules](10-lifetimes.md) for lending), not of the names `ys`.
+([life.rules](10-lifetimes.md) for lending), not of the names `ys`. The
+built-in implementation for tuples ([gen.scope.tuple](07-generics.md)) is
+checked by `core.check.enter.tuple`.
+
+r[core.check.enter.tuple]
+The implementation of [gen.scope.tuple](07-generics.md) is built in: its
+`enter` and `exit` have no core body. `enter v := f(&x) -> (ys)` with `f`
+its `enter` is checked as the `enter` of each component of `x`, in order,
+on the component places of the hold `x`; `v` is the tuple of their results
+and `ys` the tuple of their keys and the tuple of their deeds. Its `exit`
+is checked as each component's `exit`, in reverse order, with the
+component of the deed. A tuple deed is pinned to `x` as one deed
+(`core.check.enter.pinned`). When types are known, elaboration may emit
+the components' enters and exits directly, which this rule makes
+equivalent.
 
 r[core.check.enter.pinned]
 The permission that `enter` gives is *pinned* to the hold `x`. It may be passed
