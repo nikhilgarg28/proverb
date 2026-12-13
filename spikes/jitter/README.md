@@ -1,6 +1,6 @@
 # Jitter
 
-[Lazy registration benchmark](Jitter-Registration.html) · [Method and prior results with rustc, Cargo, Wild and LLD](EDIT-LATENCY.md)
+[Compiler revisions and warm workers](Jitter-Revisions.html) · [Proverb test integration proposal](PROVERB-TEST.md) · [Method and prior results with rustc, Cargo, Wild and LLD](EDIT-LATENCY.md)
 
 [See the measured promotion, prelinking and multi-image results](BENCHMARKS.md).
 
@@ -48,7 +48,7 @@ python3 examples/bench.py "$j"
 python3 examples/bench.py "$j" --warm
 ```
 
-Each suite starts one template process. Its ORC definition generator asks the host about referenced symbols as they appear. The worker receives no full list of functions. `--prelink NAME` links a selected function once in that template. Its callees remain lazy unless separately selected. `--prelink-all` links every body, so even an unused invalid body can fail preparation. By default, child faults promote every successfully linked function into the parent once. Newly forked cases can then inherit that code. Already running children retain their previous view. Use `--no-promote` with no prelinks for purely lazy linking. The output lists the extra bodies linked privately by each case. In this mode `--runs` repeats the cases against the same image. Cases report return values or execution errors. Assertions belong to the test adapter.
+Each suite starts one template process. The host checks each delivered object’s imports against its snapshot. ORC registers the referenced symbols as needed. The worker receives no full list of functions. `--prelink NAME` links a selected function once in that template. Its callees remain lazy unless separately selected. `--prelink-all` links every body, so even an unused invalid body can fail preparation. By default, child faults promote every successfully linked function into the parent once. Newly forked cases can then inherit that code. Already running children retain their previous view. Use `--no-promote` with no prelinks for purely lazy linking. The output lists the extra bodies linked privately by each case. In this mode `--runs` repeats the cases against the same image. Cases report return values or execution errors. Assertions belong to the test adapter.
 
 The defaults are one slot for named tests, 30 seconds per admitted case, a 120-second preparation deadline and a 1 GiB virtual address limit per process including LLVM. A crash or timeout fails its own case. The CLI continues the suite and exits unsuccessfully if any case failed. Dropping an active run future cancels that child. The JSON report separates shared prelink costs, per-case queue and elapsed times, and first-use waits. A crash can prevent delivery of the child's final timing records.
 
@@ -66,13 +66,16 @@ Use the same pool for overlapping revisions to bound concurrency across them. Ea
 ```rust
 use jitter::isolate::ImageCache;
 let cache = ImageCache::new(pool, 8, vec![], Limits::default())?;
+cache.prewarm().await?; // Optional. The first miss can initialize the worker.
 let a = cache.get(revision_a).await?;
 let b = cache.get(revision_b).await?;
 let (x, y) = tokio::join!(a.run("main", 10), b.run("main", 10));
 let progress = a.flush_promotions().await?;
 ```
 
-Keep one cache in a long-running host. Each lookup takes a pinned snapshot and returns a handle to the matching process. Concurrent lookups coalesce. Drop handles when done to make entries evictable. The cache reports an error if all entries are pinned and a new version needs space. `image.linked` lists initial prelinks. The barrier returns cumulative parent additions and fault counts. Disable promotion at pool construction with `pool.with_promotion(false)`.
+Keep one cache in a long-running host. Each cache owns a single blank LLJIT worker in addition to the configured image slots. A cache miss forks a revision template from this worker. A standalone `Pool::prepare` still launches a dedicated template directly. The worker protocol changed, so rebuild the CLI and host together.
+
+Both APIs accept `Program` or an implementation of the async [Revision trait](src/revision.rs). The compiler owns the immutable inputs. A view only needs to identify the revision and answer point lookups. Override `declared` for efficient batch checks. See [the example adapter](examples/edit_latency/main.rs). Each lookup takes a pinned snapshot and returns a handle to the matching process. Concurrent lookups coalesce. Drop handles when done to make entries evictable. The cache reports an error if all entries are pinned and a new version needs space. `image.linked` lists initial prelinks. The barrier returns cumulative parent additions and fault counts. Disable promotion at pool construction with `pool.with_promotion(false)`.
 
 Run `cargo run --release --example images` after building the release CLI to measure eight overlapping revisions. Run `python3 examples/shared_text.py "$j"` with Python 3 and cc to try sharing executable pages across independent processes. See [DESIGN.md](DESIGN.md) for the process protocol and tradeoffs.
 
@@ -97,7 +100,7 @@ j=./target/release/jitter
 
 Both flags are optional and independent. `--timings` prints the slowest requests first on stderr, in microseconds. Each batch shows the sum, nearest-rank p95 and maximum across requests, including failures. The first run of the example compiles four bodies. The second loads all four from the native cache. Repeated calls to `inc` within a session produce just one row. Prefetches are reported separately and may overlap execution.
 
-`--timings-json FILE` writes per-run events in completion order plus a separate prefetch array. Durations are integer nanoseconds. For lazy calls, `total_ns` measures entry into the materialization callback through ORC's Ready notification. It splits into `object_ns` and `orc_ns`. Initial entry registration precedes this timer. A name lookup triggered by linking a caller contributes to that caller’s ORC time. The end-to-end edit benchmark includes both. A failed request records the elapsed time to failure and an error. The CLI groups cache reads and writes as `cache` and labels the codegen queue as `sched`. JSON keeps each stage separate.
+`--timings-json FILE` writes per-run events in completion order plus a separate prefetch array. Durations are integer nanoseconds. For lazy calls, `total_ns` measures entry into the materialization callback through ORC's Ready notification. It splits into `object_ns` and `orc_ns`. Initial entry registration precedes this timer. For isolated tests, validating the caller’s imports contributes to its object delivery time. In process, declaration lookup during linking contributes to its ORC time. The end-to-end edit benchmark includes both. A failed request records the elapsed time to failure and an error. The CLI groups cache reads and writes as `cache` and labels the codegen queue as `sched`. JSON keeps each stage separate.
 
 Library users can attach a log to a client. Call `take()` periodically to drain completed records. The log retains every event until drained.
 

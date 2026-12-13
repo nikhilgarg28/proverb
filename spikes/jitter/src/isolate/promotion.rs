@@ -1,7 +1,7 @@
 //! Serialize parent links for one snapshot. The template also serializes
 //! these operations with fork, so no child inherits a partially linked body.
 use super::{Operation, Pool, wire};
-use crate::{Bytes, Program};
+use crate::{Bytes, Snapshot};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::HashSet,
@@ -46,7 +46,7 @@ impl Promoter {
     }
     pub fn start(
         pool: Pool,
-        program: Program,
+        program: Snapshot,
         control: Arc<UnixStream>,
         deadline: Duration,
     ) -> Self {

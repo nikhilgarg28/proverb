@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Init {
+    pub factory: bool,
     pub roots: Vec<String>,
     pub timed: bool,
     pub memory_bytes: u64,
@@ -24,8 +25,6 @@ pub(super) struct Call {
 }
 #[derive(Serialize, Deserialize)]
 pub(super) enum Event {
-    /// One batch of unresolved ORC names. Reply in the same order.
-    Declared(Vec<String>),
     Need(String),
     Ready,
     Done {
@@ -88,6 +87,7 @@ pub(super) async fn read<T: DeserializeOwned>(
 
 // A single byte associates exactly one descriptor with each launch, even
 // when many tasks concurrently send to the same template control socket.
+pub(super) const IMAGE: u8 = 4;
 pub(super) const FORK: u8 = 1;
 pub(super) const PROMOTE: u8 = 2;
 pub(super) const PID: u8 = 3;
