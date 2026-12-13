@@ -7,7 +7,7 @@ mod unit;
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
-pub use unit::Unit;
+pub use unit::{Unit, UnitPlan};
 pub use verify::verify;
 
 #[derive(Clone, Debug)]
@@ -62,11 +62,11 @@ impl<'p> Interface<'p> {
 
 /// An immutable runtime program whose interface has passed validation.
 /// A test target owns this between discovery and selection of its roots.
-pub struct VerifiedProgram(Program);
+pub struct VerifiedProgram(std::sync::Arc<Program>);
 impl VerifiedProgram {
     pub fn new(program: Program, threads: usize) -> Result<Self> {
         Interface::new(&program, threads)?;
-        Ok(Self(program))
+        Ok(Self(program.into()))
     }
 
     pub fn interface(&self) -> Interface<'_> {

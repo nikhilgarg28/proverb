@@ -686,7 +686,7 @@ fn run(options: &Options, flags: HarnessOptions, timings: &mut Timings) -> Resul
 }
 
 enum CheckedTarget<'p> {
-    Legacy(proverb_erase::Checked<'p>),
+    Legacy(Box<proverb_erase::Checked<'p>>),
     Chapter13(proverb_codegen::VerifiedProgram),
 }
 
@@ -755,6 +755,7 @@ fn check<'p>(
     };
     loaded
         .checked(program, options.threads, timings)
+        .map(Box::new)
         .map(CheckedTarget::Legacy)
         .map_err(|e| {
             loaded
@@ -1027,14 +1028,18 @@ fn build(
         })
         .map_err(backend_error)?;
     #[cfg(feature = "jitter")]
-    if _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift {
+    if _flags.jitter
+        && !_flags.no_run
+        && options.backend == Backend::Cranelift
+        && let CheckedTarget::Chapter13(verified) = checked
+    {
         let jobs = _flags
             .jobs
             .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
         let timeout = _flags.timeout.unwrap_or(Duration::from_secs(60));
         if let Some(image) = timings
             .measure("jitter-prepare", || {
-                crate::jit::Runner::prepare(&prepared, &wanted, &native, jobs, timeout)
+                crate::jit::Runner::prepare(verified, &prepared, &wanted, &native, jobs, timeout)
             })
             .map_err(|e| backend_error(format!("preparing Jitter image: {e:#}")))?
         {

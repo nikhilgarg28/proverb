@@ -49,3 +49,24 @@ or u32. Pure postconditions remain checked. Library emission needs no entry.
 `native_layout` computes the shared Linux x86-64 layout for Cranelift and LLVM.
 It is only used after verification; it does not establish source soundness.
 Extern layouts obey C field order/padding. Other layouts remain private.
+
+## Packed IR
+
+A [UnitPlan](src/unit.rs) pins a verified revision. Its header contains local
+types, the root signature and locals, and imported signatures. The plan
+records which calls and constructors need local numbering. Instructions
+remain in the original arena until requested.
+
+Each packed record starts with the bytes `PVIR` and version byte `1`.
+Postcard encodes the header, instruction count and instruction sequence.
+Indices are local. Signed and unsigned integer constants have distinct tags.
+The schema is private to one compiler build. Changing enum order or layout
+requires a new compiler identity. The record omits callee bodies and the
+compiler's proof state.
+
+An IR hit supplies the actual instructions used by Cranelift. The decoder
+rejects trailing bytes, a different header or a different instruction
+fingerprint. The compiler and target are part of the surrounding artifact
+keys. A record cannot substitute for checking a program. Native cache hits
+skip this decoder. The current Cranelift adapter reconstructs one owned
+arena per object job, leaving unrelated records untouched.
