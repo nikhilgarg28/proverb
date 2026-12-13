@@ -2797,14 +2797,7 @@ fn cases(
         };
         let proof = apps(
             c::tree::c("Bool.rec", &[0]),
-            [
-                motive,
-                no,
-                yes,
-                (*d).clone(),
-                (*e).clone(),
-                fact,
-            ],
+            [motive, no, yes, (*d).clone(), (*e).clone(), fact],
         );
         return Some(proof);
     }
@@ -3508,7 +3501,9 @@ fn injections_of(
             // fields differ only by `reduced`, and the kernel accepts the
             // proof by conversion
             let side = |v: &CtorValue<'_>, r: &c::TmTree| {
-                v.written.as_ref().map_or_else(|| r.clone(), |w| w[i].clone())
+                v.written
+                    .as_ref()
+                    .map_or_else(|| r.clone(), |w| w[i].clone())
             };
             out.push((
                 forward(&ty, &x, &y, &h, motive, refl),

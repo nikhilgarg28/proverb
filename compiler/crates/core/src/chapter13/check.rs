@@ -2733,10 +2733,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Place::Loc { .. } | Place::Stat { .. } => Ok(false),
             Place::Field { p: q, f } => {
                 let (_, t, _) = self.place(s, q)?;
-                let mentioned = self.k.fields_of(self.st, &t).is_some_and(|fs| {
-                    fs.iter()
-                        .any(|(g, u)| g != f && u.mentions(self.st, f))
-                });
+                let mentioned = self
+                    .k
+                    .fields_of(self.st, &t)
+                    .is_some_and(|fs| fs.iter().any(|(g, u)| g != f && u.mentions(self.st, f)));
                 if mentioned {
                     Ok(true)
                 } else {
