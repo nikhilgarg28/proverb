@@ -72,13 +72,14 @@ enum Kind {
     Trusted(usize),
     Export(usize),
     Entry(usize),
+    Report(usize),
 }
 impl Kind {
     fn cache_slot(self) -> usize {
         match self {
             Self::Core(id) | Self::Trusted(id) => id * 3,
             Self::Export(id) => id * 3 + 1,
-            Self::Entry(id) => id * 3 + 2,
+            Self::Entry(id) | Self::Report(id) => id * 3 + 2,
         }
     }
 }
@@ -99,9 +100,9 @@ struct Shared<'a> {
     type_ids: HashMap<&'a Type, TypeId>,
     layouts: &'a [Layout],
     functions: &'a [Option<Decl>],
-    imports: &'a Imports,
+    imports: Option<&'a Imports>,
     messages: &'a [(DataId, usize)],
-    stderr: DataId,
+    stderr: Option<DataId>,
     statics: &'a [Option<DataId>],
     /// The slot stack's base and top, when the program uses it.
     slot_stack: Option<(DataId, DataId)>,
@@ -274,11 +275,57 @@ fn emit_impl(
     cache: Option<&dyn FunctionCache>,
     part: Option<ObjectPart<'_>>,
 ) -> Result<Output> {
+    emit_input(Input::Aot(prepared), native, entry, cache, part)
+}
+
+/// A pure, self-contained instance with one exported body. All other
+/// declarations refer to lazy call gates. The report adapter alone has
+/// Jitter's host entry ABI. Internal calls retain Proverb's ordinary ABI.
+pub fn emit_unit(
+    unit: &proverb_codegen::Unit,
+    symbols: &[String],
+    report: bool,
+    native: &NativeOptions,
+) -> Result<Output> {
+    let p = unit.program();
+    if symbols.len() != p.functions.len() {
+        return Err("incomplete unit symbol map".into());
+    }
+    let f = &p.functions[0];
+    if report {
+        let valid = matches!(p.types[f.result.0],Type::Struct(i) if
+            p.structs[i].fields.iter().map(|field| (field.name.as_str(),&p.types[field.ty.0])).eq([("failed",&Type::U32),("code",&Type::U32)]));
+        if !f.params.is_empty() || !valid {
+            return Err("invalid report entry".into());
+        }
+    }
+    emit_input(Input::Unit(unit, symbols, report), native, None, None, None)
+}
+
+enum Input<'a> {
+    Aot(&'a Prepared<'a>),
+    Unit(&'a proverb_codegen::Unit, &'a [String], bool),
+}
+
+fn emit_input(
+    input: Input<'_>,
+    native: &NativeOptions,
+    entry: Option<usize>,
+    cache: Option<&dyn FunctionCache>,
+    part: Option<ObjectPart<'_>>,
+) -> Result<Output> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the Cranelift prototype supports Linux x86-64 hosts only; use the C backend on this host".into());
     }
     let started = Instant::now();
-    let p = prepared.program();
+    let local_options = Options {
+        threads: 1,
+        ..Default::default()
+    };
+    let (p, options, prepared, lazy) = match input {
+        Input::Aot(a) => (a.program(), a.options(), Some(a), None),
+        Input::Unit(u, names, report) => (u.program(), &local_options, None, Some((names, report))),
+    };
     if p.target
         .is_some_and(|t| t != proverb_target::Target::host())
     {
@@ -304,14 +351,16 @@ fn emit_impl(
         };
     let mut functions = Vec::new();
     let mut jobs = Vec::new();
-    let defines =
-        |id| prepared.emits(id) && part.as_ref().is_none_or(|p| p.functions.contains(&id));
+    let defines = |id| {
+        prepared.map_or(id == 0, |a| a.emits(id))
+            && part.as_ref().is_none_or(|p| p.functions.contains(&id))
+    };
     let mut referenced = BTreeSet::new();
     if let Some(part) = &part {
         // A member table static refers to the functions it holds.
         if part.defines_statics {
             for (id, s) in p.statics.iter().enumerate() {
-                if !prepared.emits_static(id) {
+                if !prepared.is_some_and(|a| a.emits_static(id)) {
                     continue;
                 }
                 for o in &s.init {
@@ -331,7 +380,7 @@ fn emit_impl(
     }
     for (id, f) in p.functions.iter().enumerate() {
         let defined = defines(id);
-        if !defined && !referenced.contains(&id) {
+        if !defined && lazy.is_none() && !referenced.contains(&id) {
             functions.push(None);
             continue;
         }
@@ -340,12 +389,14 @@ fn emit_impl(
             (true, true) => NativeLinkage::Hidden,
             (true, false) => NativeLinkage::Local,
         };
-        let decl = declare(
-            &mut module,
-            &format!("pv_f{id}"),
-            Abi::internal(p, f),
-            linkage,
-        )?;
+        let (name, linkage) = match lazy {
+            Some((names, _)) if !defined => {
+                (format!("jitter_call_{}", names[id]), NativeLinkage::Import)
+            }
+            Some((names, false)) => (format!("jitter_body_{}", names[id]), NativeLinkage::Export),
+            _ => (format!("pv_f{id}"), linkage),
+        };
+        let decl = declare(&mut module, &name, Abi::internal(p, f), linkage)?;
         if defined {
             jobs.push(Job {
                 decl: decl.clone(),
@@ -359,7 +410,7 @@ fn emit_impl(
         functions.push(Some(decl));
     }
     for (id, f) in p.functions.iter().enumerate() {
-        if defines(id) && f.body.is_some() && !f.linkage.is_internal() {
+        if lazy.is_none() && defines(id) && f.body.is_some() && !f.linkage.is_internal() {
             let (name, linkage) = match &f.linkage {
                 Linkage::Export(name) => (name.clone(), NativeLinkage::Export),
                 _ => (format!("pv_c{id}"), NativeLinkage::Local),
@@ -386,82 +437,109 @@ fn emit_impl(
             kind: Kind::Entry(id),
         });
     }
-    let mut imported = |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
+    if let Some((names, true)) = lazy {
         let mut sig = module.make_signature();
-        sig.params
-            .extend(args.iter().copied().map(ir::AbiParam::new));
-        sig.returns.extend(result.map(ir::AbiParam::new));
+        sig.params.push(ir::AbiParam::new(ir::types::I64));
+        sig.returns.push(ir::AbiParam::new(ir::types::I64));
         let abi = Abi {
             sig,
-            args: args.iter().copied().map(abi::Pass::Scalar).collect(),
-            result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
+            args: vec![],
+            result: abi::Pass::Scalar(ir::types::I64),
             sret: false,
         };
-        declare(&mut module, name, abi, NativeLinkage::Import)
-    };
-    use ir::types::{I32, I64, I128};
-    let mut imports = Imports {
-        fputs: imported("fputs", &[I64, I64], Some(I32))?,
-        abort: imported("abort", &[], None)?,
-        malloc: imported("malloc", &[I64], Some(I64))?,
-        free: imported("free", &[I64], None)?,
-        wide_div_rem: if p
-            .types
-            .iter()
-            .any(|t| matches!(t, Type::Integer { bits: 128, .. }))
-        {
-            Some([
-                imported("__udivti3", &[I128, I128], Some(I128))?,
-                imported("__divti3", &[I128, I128], Some(I128))?,
-                imported("__umodti3", &[I128, I128], Some(I128))?,
-                imported("__modti3", &[I128, I128], Some(I128))?,
-            ])
-        } else {
-            None
-        },
-        external: BTreeMap::new(),
-    };
-    for &id in prepared.called() {
-        let f = &p.functions[id];
-        if defines(id)
-            && f.body.is_none()
-            && let Some(Binding::External(name)) = prepared.options().bindings.get(&f.name)
-        {
-            imports.external.insert(
-                id,
-                declare(
-                    &mut module,
-                    name,
-                    Abi::c(p, f, &layouts)?,
-                    NativeLinkage::Import,
-                )?,
-            );
+        let decl = declare(
+            &mut module,
+            &format!("jitter_body_{}", names[0]),
+            abi,
+            NativeLinkage::Export,
+        )?;
+        jobs.push(Job {
+            decl,
+            kind: Kind::Report(0),
+        });
+    }
+    let (imports, stderr, messages) = if let Some(prepared) = prepared {
+        let mut imported =
+            |name: &str, args: &[ir::Type], result: Option<ir::Type>| -> Result<Decl> {
+                let mut sig = module.make_signature();
+                sig.params
+                    .extend(args.iter().copied().map(ir::AbiParam::new));
+                sig.returns.extend(result.map(ir::AbiParam::new));
+                let abi = Abi {
+                    sig,
+                    args: args.iter().copied().map(abi::Pass::Scalar).collect(),
+                    result: result.map_or(abi::Pass::Void, abi::Pass::Scalar),
+                    sret: false,
+                };
+                declare(&mut module, name, abi, NativeLinkage::Import)
+            };
+        use ir::types::{I32, I64, I128};
+        let mut imports = Imports {
+            fputs: imported("fputs", &[I64, I64], Some(I32))?,
+            abort: imported("abort", &[], None)?,
+            malloc: imported("malloc", &[I64], Some(I64))?,
+            free: imported("free", &[I64], None)?,
+            wide_div_rem: if p
+                .types
+                .iter()
+                .any(|t| matches!(t, Type::Integer { bits: 128, .. }))
+            {
+                Some([
+                    imported("__udivti3", &[I128, I128], Some(I128))?,
+                    imported("__divti3", &[I128, I128], Some(I128))?,
+                    imported("__umodti3", &[I128, I128], Some(I128))?,
+                    imported("__modti3", &[I128, I128], Some(I128))?,
+                ])
+            } else {
+                None
+            },
+            external: BTreeMap::new(),
+        };
+        for &id in prepared.called() {
+            let f = &p.functions[id];
+            if defines(id)
+                && f.body.is_none()
+                && let Some(Binding::External(name)) = options.bindings.get(&f.name)
+            {
+                imports.external.insert(
+                    id,
+                    declare(
+                        &mut module,
+                        name,
+                        Abi::c(p, f, &layouts)?,
+                        NativeLinkage::Import,
+                    )?,
+                );
+            }
         }
-    }
-    let stderr = module
-        .declare_data("stderr", NativeLinkage::Import, false, false)
-        .map_err(|e| e.to_string())?;
-    let mut messages = Vec::new();
-    for message in MESSAGES {
-        let id = module
-            .declare_anonymous_data(false, false)
+        let stderr = module
+            .declare_data("stderr", NativeLinkage::Import, false, false)
             .map_err(|e| e.to_string())?;
-        let mut data = DataDescription::new();
-        data.define(
-            message
-                .bytes()
-                .chain([0])
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        );
-        module.define_data(id, &data).map_err(|e| e.to_string())?;
-        messages.push((id, message.len()));
-    }
+        let mut messages = Vec::new();
+        for message in MESSAGES {
+            let id = module
+                .declare_anonymous_data(false, false)
+                .map_err(|e| e.to_string())?;
+            let mut data = DataDescription::new();
+            data.define(
+                message
+                    .bytes()
+                    .chain([0])
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            );
+            module.define_data(id, &data).map_err(|e| e.to_string())?;
+            messages.push((id, message.len()));
+        }
+        (Some(imports), Some(stderr), messages)
+    } else {
+        (None, None, Vec::new())
+    };
     let mut statics = Vec::new();
     let defines_statics = part.as_ref().is_none_or(|p| p.defines_statics);
     for (index, s) in p.statics.iter().enumerate() {
         let layout = &layouts[s.ty.0];
-        if !prepared.emits_static(index) || layout.size == 0 {
+        if !prepared.is_some_and(|a| a.emits_static(index)) || layout.size == 0 {
             statics.push(None);
             continue;
         }
@@ -569,60 +647,56 @@ fn emit_impl(
             .collect(),
         layouts: &layouts,
         functions: &functions,
-        imports: &imports,
+        imports: imports.as_ref(),
         messages: &messages,
         stderr,
         statics: &statics,
-        bindings: &prepared.options().bindings,
+        bindings: &options.bindings,
         target: module.target_config(),
     };
-    let results = map_items(
-        jobs.len(),
-        prepared.options().threads,
-        |index| -> Result<_> {
-            let started = Instant::now();
-            let job = &jobs[index];
-            let mut context = Context::new();
-            context.func = ir::Function::with_name_signature(
-                ir::UserFuncName::user(0, job.decl.id.as_u32()),
-                job.decl.abi.sig.clone(),
-            );
-            lower::function(&mut context.func, &shared, job)?;
-            let text = native.retain_ir.then(|| context.func.display().to_string());
-            let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let started = Instant::now();
-            let reused = if let Some(cache) = cache {
-                context
-                    .compile_with_cache(
-                        module.isa(),
-                        &mut Stencils(cache, job.kind.cache_slot()),
-                        &mut Default::default(),
-                    )
-                    .map(|(_, reused)| reused)
-            } else {
-                context
-                    .compile(module.isa(), &mut Default::default())
-                    .map(|_| false)
-            }
-            .map_err(|e| format!("Cranelift compilation failed: {e:?}"))?;
-            let code = context.compiled_code().unwrap();
-            let relocations = code
-                .buffer
-                .relocs()
-                .iter()
-                .map(|r| ModuleReloc::from_mach_reloc(r, &context.func, job.decl.id))
-                .collect::<Vec<_>>();
-            Ok((
-                code.buffer.min_alignment as u64,
-                code.buffer.data().to_vec(),
-                relocations,
-                text,
-                reused,
-                lower_work_ms,
-                started.elapsed().as_secs_f64() * 1000.0,
-            ))
-        },
-    );
+    let results = map_items(jobs.len(), options.threads, |index| -> Result<_> {
+        let started = Instant::now();
+        let job = &jobs[index];
+        let mut context = Context::new();
+        context.func = ir::Function::with_name_signature(
+            ir::UserFuncName::user(0, job.decl.id.as_u32()),
+            job.decl.abi.sig.clone(),
+        );
+        lower::function(&mut context.func, &shared, job)?;
+        let text = native.retain_ir.then(|| context.func.display().to_string());
+        let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        let reused = if let Some(cache) = cache {
+            context
+                .compile_with_cache(
+                    module.isa(),
+                    &mut Stencils(cache, job.kind.cache_slot()),
+                    &mut Default::default(),
+                )
+                .map(|(_, reused)| reused)
+        } else {
+            context
+                .compile(module.isa(), &mut Default::default())
+                .map(|_| false)
+        }
+        .map_err(|e| format!("Cranelift compilation failed: {e:?}"))?;
+        let code = context.compiled_code().unwrap();
+        let relocations = code
+            .buffer
+            .relocs()
+            .iter()
+            .map(|r| ModuleReloc::from_mach_reloc(r, &context.func, job.decl.id))
+            .collect::<Vec<_>>();
+        Ok((
+            code.buffer.min_alignment as u64,
+            code.buffer.data().to_vec(),
+            relocations,
+            text,
+            reused,
+            lower_work_ms,
+            started.elapsed().as_secs_f64() * 1000.0,
+        ))
+    });
     let lower_compile_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
     let mut texts = String::new();

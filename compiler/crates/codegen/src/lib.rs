@@ -3,9 +3,11 @@ mod entry;
 mod foreign;
 pub mod native_layout;
 pub use entry::{Entry, EntrySource, EntrySource13, Executable};
+mod unit;
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
+pub use unit::Unit;
 pub use verify::verify;
 
 #[derive(Clone, Debug)]
