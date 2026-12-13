@@ -24,3 +24,13 @@ fork. Child processes request artifacts from the host.
 
 Run `cargo test --locked -p jitter-store` for the LMDB tests. Adapt the
 [conformance tests](tests/kv.rs) to another backend by replacing `open`.
+
+## Publishing erased IR
+
+The compiler chooses a versioned format, supplies the instance name, immutable
+input bytes and environment digest, and returns one complete packed record.
+During execution Jitter owns lookup, coalescing and publication. Its compiler
+callback never writes a second copy. An eager build can call
+`IrSlot::new(compiler, name, input, environment).publish(store, bytes)`
+directly without a JIT service. Use the same compiler identity and inputs
+as the lazy path. A native backend change leaves this slot reusable.
