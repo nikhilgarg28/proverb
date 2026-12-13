@@ -245,6 +245,11 @@ pub struct FnSig {
     /// emitted, and the module's item is the copy.
     #[serde(default)]
     pub restated_by: Option<FnId>,
+    /// For the implementation's copy of an open function or member of a
+    /// spec, the spec's declaration it restates: the reverse of
+    /// `restated_by`.
+    #[serde(default)]
+    pub restates: Option<FnId>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -620,6 +625,13 @@ impl<'r> Reader<'r> {
     pub fn tree(&self, file: FileId) -> &'r proverb_syntax::Tree {
         crate::record::record(crate::record::Dep::File(file));
         &self.resolved.world.file(file).parsed.tree
+    }
+
+    /// A node of a file, recorded as a read of the declaration that holds
+    /// it. A node reaches only what is under it.
+    pub fn node(&self, file: FileId, node: u32) -> proverb_syntax::Node<'r> {
+        crate::record::record(crate::record::Dep::At(file, node));
+        self.resolved.world.file(file).parsed.tree.node(node)
     }
 
     /// Whether `at` is in a spec outside every function body, where
@@ -2176,7 +2188,7 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
     } else {
         reader.unrecorded().world.attributed(id)
     };
-    let decl = reader.tree(file).node(node);
+    let decl = reader.node(file, node);
     // A permission record is logical without saying so.
     let (mut copy, mut not_discard, mut logical) =
         (false, false, proverb_resolve::package::is_perm_record(decl));
@@ -2189,7 +2201,7 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> (bool, bool, bo
             continue;
         };
         match last_segment(path)
-            .and_then(|n| reader.def(item.file, n.index()))
+            .and_then(|n| reader.def(file, n.index()))
             .and_then(|d| std_name(Some(d)))
             .map(|(name, _, _)| name)
         {
@@ -2513,7 +2525,7 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     if crate::specs::fold(&mut sigs, resolved) {
         index_impls(&mut sigs);
     }
-    let reader = Reader { resolved };
+    let reader = Reader::new(resolved);
     let mut ids: Vec<_> = sigs.aliases.keys().copied().collect();
     ids.sort_by_key(|id| id.0);
     for id in ids {
@@ -3838,6 +3850,7 @@ fn function(
         equalities,
         filled,
         restated_by: None,
+        restates: None,
     });
     id
 }

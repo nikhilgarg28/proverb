@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/proverb.toml": "[package]\nname = \"app\"\n",
-    "app/main.prvb": "struct S {}\nimpl S { logic fn q(n: Nat) -> Prop { n === n } logic fn p(n: Nat) -> Prop { Self::q(n) } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (Self::q(n)) using unfold!(Self::p(n)); rewrite Self::q(n) => (n === n) using unfold!(Self::q(n)); _ } }\n"
+    "app/main.prvb": "struct S {}\nimpl S { logic fn q(n: Nat) -> Prop { n === n } logic fn p(n: Nat) -> Prop { Self::q(n) } logic fn law(n: Nat) -> @(Self::p(n)) { rewrite Self::p(n) => (Self::q(n)) using prove!(Self::p(n) === unfold!(Self::p(n))); rewrite Self::q(n) => (n === n) using prove!(Self::q(n) === unfold!(Self::q(n))); _ } }\n"
   }
 }

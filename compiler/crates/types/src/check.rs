@@ -771,6 +771,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         equalities: imp.equalities.clone(),
         filled: Vec::new(),
         restated_by: None,
+        restates: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
     for index in &a.indices {
@@ -874,6 +875,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         equalities: Vec::new(),
         filled: Vec::new(),
         restated_by: None,
+        restates: None,
     };
     let mut fcx = Fcx::new(cx, &scope);
     for ((name, _), field) in fields.iter().zip(&adt.fields) {
@@ -1350,7 +1352,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Proof => "@(..)".to_string(),
             Kind::Arrow(a, b) => format!("{} -> {}", self.show_zonked(a), self.show_zonked(b)),
             Kind::Associated(id, member, l) => {
-                let tr = self.cx.reader.resolved().world.item(id);
+                let tr = self.cx.reader.item(id);
                 let member = self
                     .cx
                     .reader
@@ -2002,7 +2004,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let sigs = self.cx.sigs;
-        let world = &self.cx.reader.resolved().world;
+        // where the callee is declared is part of its identity, read
+        // with it below, and the body's own module is its own file's
+        let world = &self.cx.reader.unrecorded().world;
         let callee = &sigs.fns[fid.0 as usize];
         let module_of = |file: FileId| world.file(file).module;
         let here = module_of(self.file);
@@ -2053,10 +2057,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     return;
                 };
-                let found = sigs.impls.iter().enumerate().find(|(_, imp)| {
-                    matches!(&imp.interface, Some((Def::Item(t), _)) if *t == tr)
-                        && self.head_of(imp.self_ty) == Some(head)
-                });
+                // among the implementations of that trait alone
+                let found = sigs
+                    .impls_of_trait
+                    .get(&tr)
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .filter_map(|&i| Some((i.0 as usize, sigs.impls.get(i.0 as usize)?)))
+                    .find(|(_, imp)| {
+                        matches!(&imp.interface, Some((Def::Item(t), _)) if *t == tr)
+                            && self.head_of(imp.self_ty) == Some(head)
+                    });
                 let Some((i, imp)) = found else {
                     return;
                 };
@@ -3065,14 +3076,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 picked.push(crate::queries::Picked::Bound);
                 continue;
             }
-            let mut heads = sigs.impls.iter().enumerate().filter(|(i, imp)| {
-                (imp.generics.is_empty() || self.f.owner == Some(ImplId(*i as u32)))
-                    && imp.application().as_ref() == Some(&goal)
+            // the implementations of the goal's trait alone (RFC 0056):
+            // a body reads that trait's set, not every implementation
+            let candidates = sigs
+                .impls_of_trait
+                .get(&goal.interface)
+                .map_or(&[][..], Vec::as_slice);
+            let mut heads = candidates.iter().copied().filter(|&i| {
+                sigs.impls.get(i.0 as usize).is_some_and(|imp| {
+                    (imp.generics.is_empty() || self.f.owner == Some(i))
+                        && imp.application().as_ref() == Some(&goal)
+                })
             });
-            let (Some((i, _)), None) = (heads.next(), heads.next()) else {
+            let (Some(i), None) = (heads.next(), heads.next()) else {
                 return None;
             };
-            picked.push(crate::queries::Picked::Impl(ImplId(i as u32)));
+            picked.push(crate::queries::Picked::Impl(i));
         }
         Some(picked)
     }
@@ -5469,11 +5488,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     };
                 }
+                // which item a path names is part of the body's content
                 if let Some(Def::Item(id)) = base
                     && self
                         .cx
                         .reader
-                        .resolved()
+                        .unrecorded()
                         .world
                         .is_std_item(id, "perm", "Deed")
                 {
@@ -5993,8 +6013,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// only inside one, or an inherent member written inside one that the
     /// spec does not declare.
     fn spec_closed_member(&mut self, at: Node<'r>, fid: FnId, owner: Option<ImplId>) {
-        let resolved = self.cx.reader.resolved;
-        if !resolved.in_spec_signature(self.file, at.span()) {
+        let reader = &self.cx.reader;
+        if !reader.in_spec_signature(self.file, at.span()) {
             return;
         }
         let sigs = self.cx.sigs;
@@ -6005,14 +6025,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => None,
             })
             .or(f.trait_owner);
-        let module = resolved.world.file(self.file).module;
         let found = match interface {
-            Some(t) => resolved
-                .implementation_trait(module, t)
-                .map(|how| (resolved.world.item(t).name.clone(), how)),
-            None => (resolved.inside_implementation(f.file)
-                && !sigs.fns.iter().any(|s| s.restated_by == Some(fid)))
-            .then(|| (f.name.clone(), "declared")),
+            Some(t) => reader
+                .implementation_trait(self.file, t)
+                .map(|how| (reader.item(t).name.clone(), how)),
+            None => (f.restates.is_none() && reader.inside_implementation(f.file))
+                .then(|| (f.name.clone(), "declared")),
         };
         if let Some((name, how)) = found {
             self.report(
@@ -7041,9 +7059,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         // `mod.spec.closed`: a field the spec does not list
                         // is declared in the implementation
-                        let resolved = self.cx.reader.resolved;
-                        if resolved.in_spec_signature(self.file, name_tok.span())
-                            && resolved.listed_in_spec(id, &name) == Some(false)
+                        let reader = &self.cx.reader;
+                        if reader.in_spec_signature(self.file, name_tok.span())
+                            && reader.listed_in_spec(id, &name) == Some(false)
                         {
                             self.report(
                                 Diagnostic::new(

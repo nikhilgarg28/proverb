@@ -5,6 +5,28 @@ only the current rules; the history lives here.
 
 ## 2026-12-10
 
+### Language changes for compile time (RFC 0050)
+
+- Remove glob imports. `mod.use.glob` now rejects every `*` in a use tree,
+  for a module's contents, an enum's variants, a brace-list entry and a
+  re-export. Before, a final `*` imported the accessible contents of a
+  module or the variants of an enum, with shadowing by named bindings,
+  ambiguity reported at a use and a fixpoint for cycles.
+  `mod.names.collision`, `mod.names.lookup` and `mod.vis.local` lose the
+  sentences that deferred to the glob rule.
+- `mod.use.forms` states that an enum's variants are imported by name and
+  that trait associated items and other type members are not imported.
+  Before, only the glob rule said either.
+- `cfg.placement`: nothing inside a declaration is gated except an impl
+  member and the contents of a body. Before, `cfg` could gate a parameter,
+  a field, a variant and a trait member. A field of a struct literal and
+  of a pattern can still be gated.
+- The compiler is to warn about unused imports, unused parameters, `needs`
+  entries and local names, and a binding pattern name that is also a
+  variant of the matched enum. These are the first warnings about source
+  code and add no rule.
+- The owner accepted the RFC on PR #163. Nothing is implemented yet.
+
 ### `unfold!` names a body ([RFC 0046](design/rfcs/0046-unfold-term.md))
 
 - `unfold!(f(args))` is a logical term for one layer of `f`'s body, under
@@ -18,6 +40,23 @@ only the current rules; the history lives here.
   (`logic.unfold.signature`, `gen.trait.contract.restate`).
 
 ## 2026-12-09
+
+### `std::class` is `std::marker`
+
+- The module that declares `Copy`, `Discard`, `Drop` and `Logical` is
+  renamed `std::marker` (owner's decision, 2026-12-09), the name Rust uses
+  for its marker traits. `mod.std.builtin` and the prelude table of
+  `mod.prelude` say so; nothing else changes.
+
+### Facts of left operands, and their names ([RFC 0042](design/rfcs/0042-operand-facts.md))
+
+- In a chain of `&&`, `||` or `==>`, each operand is checked knowing the
+  operands before it: true for `&&` and `==>`, false for `||`
+  (`logic.facts.flow`, now covering `==>`).
+- `(h: c)` names an operand other than the last: `h` proves `c` (`!c`
+  for `||`) in the later operands of its chain and nowhere else. A
+  guarded branch gets the whole condition's proof through `if g: c`,
+  and names a part with `prove!` (`logic.facts.flow.named`).
 
 ### Range loops through `Range<T>` ([RFC 0041](design/rfcs/0041-range-loops.md))
 

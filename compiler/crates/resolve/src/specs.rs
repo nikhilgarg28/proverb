@@ -997,7 +997,7 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
             .filter(|(file, _)| *file == spec)
             .map(|(_, node)| *node)
             .collect();
-        let open: Vec<(Span, String)> = f
+        let mut open: Vec<(Span, String)> = f
             .parsed
             .tree
             .root()
@@ -1008,6 +1008,7 @@ fn completeness(world: &World, specs: &[FileId], out: &mut Report) {
                     .map(|i| (i.span(), i.text(&f.text).to_string()))
             })
             .collect();
+        open.extend(open_members(world, spec, out));
         if implemented(module) {
             for (at, name) in open {
                 out.push(

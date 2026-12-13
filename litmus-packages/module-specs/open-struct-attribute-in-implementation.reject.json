@@ -1,0 +1,16 @@
+{
+  "question": "May the implementation write the classes of an open struct?",
+  "spec": [
+    "mod.spec.fields"
+  ],
+  "rfc": "0051",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod ring {\n    pub struct Stats { pub pushes: u64, .. }\n    pub fn fresh() -> Stats;\n}\nimpl mod ring {\n    #[derive(Copy)]\n    struct Stats { pushes: u64, dropped: u64 }\n    fn fresh() -> Stats { Stats { pushes: 0, dropped: 0 } }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Stats` has its classes and attributes in the spec"
+  }
+}
