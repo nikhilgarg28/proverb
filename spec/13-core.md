@@ -338,7 +338,8 @@ only if every payload is. A type parameter is plain only when it is bounded
 `Copy`.
 
 A type is *Copy* when a value of it may be copied: a primitive, a pointer,
-a function pointer, a tuple or array of Copy types, a type parameter
+a function pointer, a proof or logical value other than a permission, which
+holds nothing, a tuple or array of Copy types, a type parameter
 bounded `Copy`, or a struct or enum declared `Copy` whose fields or
 payloads are Copy at its arguments. A Copy type has no cleanup: a program
 that declares a struct or enum `Copy` and `!Discard`, or `Copy` with a
@@ -966,8 +967,18 @@ function `a::model_of : a -> a::model`; logic reads a value of `a` as
 `a::model_of` of its snapshot. Instantiating `a` at `T` replaces them by
 `T`'s snapshot type, model type and `fun x => model x : M` (the identity
 where the two types agree), so that at `u32` the model of a value is its
-`Nat`. A struct or enum whose declaration names no model, or a type that
-holds one, is seen by its snapshot type. An implementation's function has
+`Nat`. A logical field of a struct may have the model type `a::model` of
+one of its type parameters (`ModelOf<a>`); at type arguments it has the
+argument's model type. A struct or enum whose declaration names no model,
+or a type that holds one, is seen by its snapshot type. A struct whose declaration gives
+its own model, from its `Model` implementation
+([types.logical.model.replace](02-types.md)), is seen instead as that
+model type, a type over its type parameters' snapshot and model types, at
+its type arguments; its model function is the model definition the
+declaration names, at its type arguments' three variables and then the
+snapshot. The program is rejected unless that definition reads a snapshot
+of the struct into the model type under its type parameters' variables.
+An implementation's function has
 its member's signature with `Self` and the trait's parameters replaced:
 its parameter and result types are the same, and each of its generic
 parameters, `needs` and `gives` entries converts to the member's under the

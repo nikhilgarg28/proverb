@@ -266,6 +266,37 @@ def Fields.loose (d : Nat) : Fields → Bool
 end
 
 mutual
+/-- The term with every bound variable that points outside it, from `c`
+binders in, moved `k` binders further out: the same term read under `k`
+more binders. -/
+def KTm.lift (k c : Nat) : KTm → KTm
+  | .bound i => .bound (if i ≥ c then i + k else i)
+  | .app f a => .app (f.lift k c) (a.lift k c)
+  | .lam A b => .lam (A.lift k c) (b.lift k (c + 1))
+  | .pi A b => .pi (A.lift k c) (b.lift k (c + 1))
+  | .letE A v b => .letE (A.lift k c) (v.lift k c) (b.lift k (c + 1))
+  | .field t f => .field (t.lift k c) f
+  | .setField t f v => .setField (t.lift k c) f (v.lift k c)
+  | .record s vs => .record (s.lift k c) (vs.lift k c)
+  | .variant s v vs => .variant (s.lift k c) v (vs.lift k c)
+  | .isBool t b => .isBool (t.lift k c) b
+  | .shapeTy s => .shapeTy (s.lift k c)
+  | .cases s t R arms => .cases (s.lift k c) (t.lift k c) (R.lift k c) (arms.lift k c)
+  | .model t R => .model (t.lift k c) (R.lift k c)
+  | t => t
+def KTms.lift (k c : Nat) : KTms → KTms
+  | .nil => .nil
+  | .cons t rest => .cons (t.lift k c) (rest.lift k c)
+def Shape.lift (k c : Nat) : Shape → Shape
+  | .scalar A => .scalar (A.lift k c)
+  | .record n fs => .record n (fs.lift k c)
+  | .enum n vs => .enum n (vs.lift k c)
+def Fields.lift (k c : Nat) : Fields → Fields
+  | .nil => .nil
+  | .cons f s rest => .cons f (s.lift k c) (rest.lift k c)
+end
+
+mutual
 /-- The term with every largest part that mentions no variable satisfying
 `p` (and is closed under its binders) replaced by a hole `_i`, the parts
 collected in order (`core.any.kernel`'s abstraction, for terms). The
@@ -937,6 +968,16 @@ structure EnumDecl where
   values are in a trait's logical members (`core.check.trait`). -/
   model : Option String := none
 
+/-- A struct's own model (`types.logical.model.replace`): its model type,
+a term over the logical variables of the struct's type parameters (each
+`a`'s snapshot type `a`, model type `a::model` and model function
+`a::model_of`), and the definition that reads a snapshot into it. The
+definition takes those variables in the order of the parameters, then the
+snapshot. -/
+structure OwnModel where
+  ty : KTm
+  fn : String
+
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
@@ -959,6 +1000,9 @@ structure StructDecl where
   (`core.syntax.terms`), over the models of its type arguments: what its
   values are in a trait's logical members (`core.check.trait`). -/
   model : Option String := none
+  /-- Its own model, from its `Model` implementation, which replaces the
+  structural one wherever the struct is modeled. -/
+  own : Option OwnModel := none
 
 /-- `static X: T = c` or `static mut X: T = c` (`core.syntax.programs`):
 its initializer is a constant. A string literal is a static of type `str`
@@ -1364,13 +1408,16 @@ def Shape.asType : Option Shape → KTm
 
 /-- The fields of a struct at type arguments and indices; none where the
 number of type arguments differs or one does not meet its bounds. -/
-def StructDecl.fieldsAt (P : Program) (image : Ty → KTm) (d : StructDecl)
+def StructDecl.fieldsAt (P : Program) (image model : Ty → KTm) (d : StructDecl)
     (types : List Ty) (indices : List KTm) : Option (List (String × Ty)) :=
   if types.length == d.typeParams.length &&
       (d.typeParams.zip types).all (fun e => e.1.bounds.all fun b =>
         meets P e.2 (b.subst ((d.typeParams.map TyParam.name).zip types))) then
     let types := (d.typeParams.map TyParam.name).zip types
-    let σ := typeTerms P image types d.typeParams ++ d.indices.zip indices
+    -- a logical field of type `ModelOf<a>` names `a::model`, the type
+    -- argument's model type (`types.logical.model`)
+    let models := types.map fun (a, T) => (modelName a, model T)
+    let σ := typeTerms P image types d.typeParams ++ models ++ d.indices.zip indices
     some (d.fields.map fun f => (f.1, f.2.subst types (KTm.subst σ) (KTy.subst σ)))
   else none
 
@@ -1544,6 +1591,7 @@ def listMap (E M f l : KTm) : KTm :=
      .lam E (.lam (listTy E) (.lam (listTy M) (apps (c "List.Cons") [M, .app f (.bound 2), .bound 0]))),
      l]
 
+mutual
 /-- The snapshot type of a runtime type, where it is represented. The fuel
 bounds the nesting of structs; a recursive struct has no snapshot type
 here. -/
@@ -1568,7 +1616,8 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
         some (v.1, positional (n ++ "::" ++ v.1) ps)
       return .enum n (.ofList shapes)
     let d ← P.structs.find? (·.name == n)
-    let fields ← d.fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T)) ts is
+    let fields ← d.fieldsAt P (fun T => Shape.asType (shapeOfTy P fuel T))
+      (fun T => (modelOfTy P fuel T).getD (Shape.asType (shapeOfTy P fuel T))) ts is
     let shapes ← fields.mapM fun f => (shapeOfTy P fuel f.2).map fun s => (f.1, s)
     some (.record n (.ofList shapes))
   | fuel + 1, .assoc I N ts is =>
@@ -1595,11 +1644,6 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
     some (.scalar (apps (c (anyConst skeleton)) (holes.map fun H => Shape.asType (shapeOfTy P fuel H))))
   | _, _ => none
 
-def fuel : Nat := 64
-
-/-- The snapshot type of a type argument, as a term. -/
-def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
-
 /-- The model type of a runtime type (`types.logical.model.structural`),
 where it is represented: an integer's is `Nat` or `Int`, any other scalar
 and a logical type are their own, a permission's is `()`, a struct or enum's is the inductive type
@@ -1614,6 +1658,14 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
   | _, .logical (.perm ..) | _, .logical (.root _) => some unitTy
   | _, .param a => some (.var (modelName a))
   | fuel + 1, .named n ts _ => do
+    -- a struct's own model, at its type arguments' snapshot and model
+    -- types (`types.logical.model.replace`)
+    if let some o := (P.structs.find? (·.name == n)).bind (·.own) then
+      let d ← P.structs.find? (·.name == n)
+      let σ ← (d.typeParams.zip ts).flatMapM fun (a, T) => do
+        let I := Shape.asType (shapeOfTy P fuel T)
+        pure [(a.name, I), (modelName a.name, (modelOfTy P fuel T).getD I)]
+      return o.ty.subst σ
     let m ← ((P.structs.find? (·.name == n)).bind (·.model)) <|>
       ((P.enums.find? (·.name == n)).bind (·.model))
     let args ← ts.mapM (modelOfTy P fuel)
@@ -1631,13 +1683,19 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
     let ms := Us.map (modelOfTy P fuel)
     if ms.all Option.isNone then none
     else some (.shapeTy (positional "()"
-      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (image P U)))))
+      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (Shape.asType (shapeOfTy P fuel U))))))
   -- an array's or a slice's is the list of its elements' models
   -- (`types.logical.model.structural`)
   | fuel + 1, .array T _ | fuel + 1, .slice T => do
     let M ← (modelOfTy P fuel T) <|> ((shapeOfTy P fuel T).map fun s => Shape.asType (some s))
     some (listTy M)
   | _, _ => none
+end
+
+def fuel : Nat := 64
+
+/-- The snapshot type of a type argument, as a term. -/
+def image (P : Program) (T : Ty) : KTm := Shape.asType (shapeOfTy P fuel T)
 
 /-- The model type of a type argument, as a term; a type whose
 declaration names no model, or that holds one, is seen by its snapshot
@@ -1661,7 +1719,21 @@ def modelFnF (P : Program) : Nat → Ty → KTm
   | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
   | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
   | .slice U => seq U (seqList (image P U) (sliceRange (image P U)) (.bound 0))
-  | _ =>
+  | T'@(.named n ts _) =>
+    match k, P.structs.find? (·.name == n) with
+    -- a struct's own model: its definition at the type arguments' logical
+    -- variables, applied to the snapshot (`types.logical.model.replace`)
+    | k + 1, some d@{ own := some o, .. } =>
+      let args := (d.typeParams.zip ts).flatMap fun (_, U) =>
+        [image P U, modelImage P U, modelFnF P k U]
+      let dom := match shapeOfTy P fuel T' with
+        | some s => .shapeTy s
+        | none => image P T'
+      .lam dom (apps (c o.fn) (args ++ [.bound 0]))
+    | _, _ => structural T'
+  | T' => structural T'
+  where
+  structural (T : Ty) : KTm :=
     -- the binder's domain is the snapshot type as a shape, so that the
     -- model reads it (`KTm.shape?`)
     let dom := match shapeOfTy P fuel T with
@@ -1696,7 +1768,7 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us => some (Us.mapIdx fun i U => (toString i, U))
   | .named n ts is => do
     let d ← P.structs.find? (·.name == n)
-    d.fieldsAt P (image P) ts is
+    d.fieldsAt P (image P) (modelImage P) ts is
   | _ => none
 
 /-- The logical variables of the type parameters in scope. -/
@@ -1754,11 +1826,12 @@ def KTm.shape? : KTm → Option Shape
 
 /-- The shape of a term that names a struct or enum value, read from the
 context, or for a variable the term binds, from the binder's domain
-(`bound`, innermost last). -/
+(`bound`, innermost last). A binder's domain was written under the binders
+outside it, so its shape is read under the `i + 1` binders since. -/
 partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := []) : KTm → Except String Shape
   | .bound i =>
     match bound.reverse[i]? with
-    | some (some s) => pure s
+    | some (some s) => pure (s.lift (i + 1) 0)
     | _ => throw "a bound variable that is not a described runtime value"
   | .var x =>
     match L.lookup x with
@@ -2187,8 +2260,9 @@ def Program.inAny (P : Program) (bs : List (List (String × List Ty) × Bool)) :
 pointer or a function pointer; a tuple or array of Copy types; a type
 parameter bounded `Copy` (`core.check.generic`); or a struct or enum
 declared `Copy` whose fields or payloads, at its arguments, are Copy
-(`types.class.copy`). A permission or logical value is not. `fuel` only
-bounds a malformed program, as in `isPlainF`. -/
+(`types.class.copy`); a proof or logical value, which holds nothing. A
+permission is not. `fuel` only bounds a malformed program, as in
+`isPlainF`. -/
 def isCopyF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
   | n + 1, t =>
@@ -2197,6 +2271,8 @@ def isCopyF (P : Program) : Nat → Ty → Bool
     | .tuple ts => ts.all (isCopyF P n)
     | .array e _ => isCopyF P n e
     | .any bs _ body => isCopyF (P.inAny bs) n body
+    | .logical (.perm ..) => false
+    | .logical _ => true
     | .param x => (P.scope.find? (·.name == x)).any (·.copy)
     | .named nm args _ =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
@@ -3029,6 +3105,24 @@ def Program.check (P : Program) : Chk Unit := do
           unless accepted (convertible P L q.ty (.ty B)) do
             throw { decl := name, rule := "core.check.prim",
                     detail := "the proof parameter does not have the operation's obligation" }
+  -- `types.logical.model.replace`: a struct's own model is its definition
+  -- read at its type parameters' logical variables and a snapshot, of the
+  -- model type, which names no model function
+  for d in P.structs do
+    if let some o := d.own then
+      let fail := fun (detail : String) =>
+        throw { decl := d.name, rule := "core.check.trait", detail }
+      let fns := d.typeParams.map (modelFnName ·.name)
+      if o.ty.anyVar (fns.contains ·) then
+        fail "the model type names a model function"
+      let P' := { P with scope := d.typeParams }
+      let some s := shapeOfTy P' fuel (.named d.name (d.typeParams.map (.param ·.name))
+          (d.indices.map .var))
+        | fail "the struct has no snapshot type"
+      let args := d.typeParams.flatMap fun a =>
+        [KTm.var a.name, .var (modelName a.name), .var (modelFnName a.name)]
+      unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ [.var "s"])) (.ty o.ty)) do
+        fail "the model definition does not read the struct's snapshot into its model type"
   -- `core.check.call`: only a trusted function, which has no
   -- body, gives logical results ahead of its result
   for (name, sig) in P.fns do
