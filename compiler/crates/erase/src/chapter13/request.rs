@@ -7,7 +7,7 @@ use crate::{Function, Program, Result};
 /// Shared immutable environment for a checked revision. Building this
 /// index computes specialization constraints, but lowers no instances.
 pub struct Erasure<'p> {
-    cx: Cx<'p>,
+    pub(super) cx: Cx<'p>,
     policy: Specialization,
 }
 

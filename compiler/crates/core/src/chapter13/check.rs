@@ -6255,6 +6255,7 @@ fn function_bodies<'a>(
 #[derive(Default)]
 pub struct Session {
     previous: Option<Snapshot>,
+    changed: Option<std::collections::HashSet<String>>,
     reused: usize,
 }
 
@@ -6265,6 +6266,13 @@ struct Snapshot {
 }
 
 impl Session {
+    /// Ordinary definitions added, edited or removed between the two
+    /// most recent successful checks. None requires full invalidation,
+    /// including on a change to any interface or store ancestry.
+    pub fn changed_bodies(&self) -> Option<&std::collections::HashSet<String>> {
+        self.changed.as_ref()
+    }
+
     /// Re-run global checks even when every body is unchanged. Only a
     /// successful check replaces the previous snapshot. This entry has
     /// neither an external library prefix nor a proof-search callback.
@@ -6478,18 +6486,29 @@ fn check_program_bodies(
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some(old) = previous {
+            let mut edits = std::collections::HashSet::new();
             if !changed.is_empty() {
                 old.lineage = st.lineage();
                 for (name, body) in changed {
+                    edits.insert(name.to_owned());
                     old.bodies.insert(name.to_owned(), body.clone());
                 }
             }
             if old.bodies.len() != p.bodies.len() {
                 let live: std::collections::HashSet<_> =
                     p.bodies.iter().map(|(n, _)| n.as_str()).collect();
-                old.bodies.retain(|name, _| live.contains(name.as_str()));
+                old.bodies.retain(|name, _| {
+                    if live.contains(name.as_str()) {
+                        true
+                    } else {
+                        edits.insert(name.clone());
+                        false
+                    }
+                });
             }
+            session.changed = Some(edits);
         } else {
+            session.changed = None;
             session.previous = Some(Snapshot::capture(st, p));
         }
         session.reused = reused;
