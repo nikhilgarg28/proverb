@@ -2217,13 +2217,31 @@ impl<'p> Kernel<'p> {
         Some(self.subst_sig(st, &types, &lead, sig, &index_names(&t.indices, idx)))
     }
 
-    /// The dictionary of `T` for `I<args..>` (`Kernel.witnessOf`).
-    fn witness_of(&self, st: &mut Store, t: &Ty, i: &str, args: &[Ty]) -> Option<Tm> {
+    /// The dictionary of `T` for `I<args..>`: a bound's variable, or the
+    /// witness of the implementation that applies, with its parameters'
+    /// logical variables replaced as [`Self::type_terms`] gives them
+    /// (`Kernel.witnessOf`, `core.check.trait`).
+    fn witness_of(
+        &self,
+        st: &mut Store,
+        image: &dyn Fn(&mut Store, &Ty) -> Tm,
+        models: bool,
+        t: &Ty,
+        i: &str,
+        args: &[Ty],
+    ) -> Option<Tm> {
         match t {
             Ty::Param { name } => self
                 .implements(st, t, i, args)
                 .then(|| mk::var(st, &dict_name(name, i))),
-            _ => self.impl_of(st, t, i, args).map(|m| m.witness),
+            _ => {
+                let (m, sigma) = self.impl_at(st, t, i, args)?;
+                if m.type_params.is_empty() {
+                    return Some(m.witness);
+                }
+                let terms = self.type_terms(st, image, &sigma, &m.type_params, models);
+                Some(m.witness.subst(st, &terms))
+            }
         }
     }
 
@@ -2261,7 +2279,10 @@ impl<'p> Kernel<'p> {
             };
             for b in self.impls().brought_at(st, q, types, t) {
                 let tr = self.program.traits.iter().find(|tr| tr.name == b.r#trait);
-                let (Some(tr), Some(w)) = (tr, self.witness_of(st, t, &b.r#trait, &b.args)) else {
+                let (Some(tr), Some(w)) = (
+                    tr,
+                    self.witness_of(st, image, models, t, &b.r#trait, &b.args),
+                ) else {
                     continue;
                 };
                 out.push((dict_name(a, &tr.name), w));

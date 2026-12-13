@@ -964,7 +964,12 @@ entries before it, so an implementation may state its contract with logic
 fns unfolded ([gen.trait.contract](07-generics.md)). A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
-its receiver, arguments and associated types. The trait's indices are not
+its receiver, arguments and associated types. A generic implementation's
+witness may mention its type parameters' model types, their associated
+types and the interfaces its bounds bring; selecting the implementation at
+types instantiates the witness with them, as it instantiates the
+implementation's signatures, so the witness checked once serves every
+selection. The trait's indices are not
 among the interface's arguments: a logical member whose type mentions them
 takes them as its first arguments, so a witness serves every index of its
 uses. An implementation's index that only its receiver's or arguments'
