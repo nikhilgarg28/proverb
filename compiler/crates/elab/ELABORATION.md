@@ -59,7 +59,7 @@ driver loads the checked program and its elaboration environment as a
 prefix. The type worker exports each client function before releasing
 its expression tables.
 
-In a live session that worker also compares the typed tree against the
+In a live target with launch requests that worker also compares the typed tree against the
 previous input and prepares the matching raw declaration. The result
 travels with that revision's immutable export. Each slot belongs to one
 snapshot. If the session advanced in the meantime or two functions used

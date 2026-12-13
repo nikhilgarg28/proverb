@@ -21,11 +21,6 @@ impl ElaborationCache {
         self.counts
     }
 
-    /// A cold, unfiltered export needs no callbacks or priority queue.
-    pub fn is_empty(&self) -> bool {
-        self.previous.as_ref().is_none_or(|s| s.items.is_empty())
-    }
-
     /// Reused products prepared by type workers and accepted by the reducer.
     pub fn streamed(&self) -> usize {
         self.streamed
