@@ -2,7 +2,7 @@
 
 **Can a checked program start executing before all its functions have native code?** Yes, in this prototype. Jitter resolves the bodies that a run reaches, caches relocatable objects across commands and shares linked code across isolated tests. The benefit depends on how much code is shared and how expensive it is to validate the program before execution.
 
-Start with [the vision and compiler interface](VISION.md). This directory is an independent spike. Nothing in the Proverb build depends on it. The standalone engine runs a small unary language. The [earlier Cranelift experiment](studies/proverb-jit/README.md) runs a subset of actual Proverb, and the [compiler study](studies/pipeline/report.md) measures the existing AOT driver. End-to-end Proverb integration remains open.
+Start with [the vision and compiler interface](VISION.md). This directory is an independent spike. Nothing in the Proverb build depends on it. The [standalone engine](../../jitter/README.md) and its storage crate live at the repository root. This CLI runs a small unary language. The [earlier Cranelift experiment](studies/proverb-jit/README.md) runs a subset of actual Proverb, and the [compiler study](studies/pipeline/report.md) measures the existing AOT driver.
 
 | For a review of… | Start here |
 | --- | --- |
@@ -84,7 +84,7 @@ let progress = a.flush_promotions().await?;
 
 Keep one cache in a long-running host. Each cache owns a single blank LLJIT worker in addition to the configured image slots. A cache miss forks a revision template from this worker. A standalone `Pool::prepare` still launches a dedicated template directly. The worker protocol changed, so rebuild the CLI and host together.
 
-Both APIs accept `Program` or an implementation of the async [Revision trait](src/revision.rs). The compiler owns the immutable inputs. A view only needs to identify the revision and answer point lookups. Override `declared` for efficient batch checks. See [the example adapter](examples/edit_latency/main.rs). Each lookup takes a pinned snapshot and returns a handle to the matching process. Concurrent lookups coalesce. Drop handles when done to make entries evictable. The cache reports an error if all entries are pinned and a new version needs space. `image.linked` lists initial prelinks. The barrier returns cumulative parent additions and fault counts. Disable promotion at pool construction with `pool.with_promotion(false)`.
+Both APIs accept `Program` or an implementation of the async [Revision trait](../../jitter/src/revision.rs). The compiler owns the immutable inputs. A view only needs to identify the revision and answer point lookups. Override `declared` for efficient batch checks. See [the example adapter](examples/edit_latency/main.rs). Each lookup takes a pinned snapshot and returns a handle to the matching process. Concurrent lookups coalesce. Drop handles when done to make entries evictable. The cache reports an error if all entries are pinned and a new version needs space. `image.linked` lists initial prelinks. The barrier returns cumulative parent additions and fault counts. Disable promotion at pool construction with `pool.with_promotion(false)`.
 
 Run `cargo run --release --example images` after building the release CLI to measure eight overlapping revisions. Run `python3 examples/shared_text.py "$j"` with Python 3 and cc to try sharing executable pages across independent processes. See [DESIGN.md](DESIGN.md) for the process protocol and tradeoffs.
 
@@ -124,17 +124,17 @@ let events = log.take();
 
 | File | Responsibility |
 |---|---|
-| [src/lib.rs](src/lib.rs) | Program manifest, identities, compiler channel and codegen traits |
-| [src/store/kv.rs](src/store/kv.rs) | Storage engine contract and artifact adapter |
-| [src/store/lmdb.rs](src/store/lmdb.rs) | LMDB transactions and environment |
-| [src/engine.rs](src/engine.rs) | Shard ownership, priority, coalescing, limits, shutdown |
-| [src/timing.rs](src/timing.rs) | Per-request timings and stage counters |
-| [src/store.rs](src/store.rs) | Artifact store, bounded memory and legacy file records |
-| [src/orc.rs](src/orc.rs) | Application thread, ORC callbacks, lazy reexports, cleanup |
-| [src/isolate](src/isolate) | Image preparation, process control, lazy object transport and cancellation |
+| [src/lib.rs](../../jitter/src/lib.rs) | Program manifest, identities, compiler channel and codegen traits |
+| [src/store/kv.rs](../../jitter/store/src/kv.rs) | Storage engine contract and artifact adapter |
+| [src/store/lmdb.rs](../../jitter/store/src/lmdb.rs) | LMDB transactions and environment |
+| [src/engine.rs](../../jitter/src/engine.rs) | Shard ownership, priority, coalescing, limits, shutdown |
+| [src/timing.rs](../../jitter/src/timing.rs) | Per-request timings and stage counters |
+| [src/store.rs](../../jitter/store/src/lib.rs) | Artifact store, bounded memory and legacy file records |
+| [src/orc.rs](../../jitter/src/orc.rs) | Application thread, ORC callbacks, lazy reexports, cleanup |
+| [src/isolate](../../jitter/src/isolate) | Image preparation, process control, lazy object transport and cancellation |
 | [src/watch.rs](src/watch.rs) | File watcher and selective warming |
-| [src/demo.rs](src/demo.rs) | Fixture compiler and serialized IR |
-| [src/demo/llvm.rs](src/demo/llvm.rs) | Example synchronous LLVM object generator |
+| [src/demo.rs](../../jitter/src/demo.rs) | Fixture compiler and serialized IR |
+| [src/demo/llvm.rs](../../jitter/src/demo/llvm.rs) | Example synchronous LLVM object generator |
 | [tests](tests) | Execution, cache, failure and concurrency regressions |
 
 ## Check
