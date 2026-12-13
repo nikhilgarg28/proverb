@@ -7568,6 +7568,18 @@ impl<'a> Body<'a> {
             K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
                 (self.place(scrutinee)?, false)
             }
+            // an element: its index is read once, where it is matched or
+            // bound, so a later write to the index's local does not move a
+            // binding by reference (`values.alias`)
+            K::Index {
+                index, via: None, ..
+            } => {
+                let place = self.place(scrutinee)?;
+                let ty = self.ty(index)?;
+                let place = self.frozen_index(place, ty);
+                self.note_element(scrutinee, &place)?;
+                (place, false)
+            }
             // the places an accessor call yields (`values.alias.tuple`)
             K::Call { callee, .. }
                 if self.tys.env.accessors.contains(&self.tys.path(callee.item)) =>
