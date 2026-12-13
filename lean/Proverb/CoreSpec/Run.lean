@@ -194,7 +194,7 @@ def constCells : Const → List Cell
 callee (a deed rule, an erased function, a step of a permission record) is
 erased. -/
 def runtimeSig (P : Kernel.Program) (g : String) : Option (FnSig KTm KTy) :=
-  match P.fns.lookup g with
+  match P.fnSig g with
   | some s => if s.erased then none else some s
   | none => none
 
@@ -206,6 +206,11 @@ def resolve (P : Kernel.Program) (fr : Frame) (f : Target KTm KTy) : M (Option (
   | .fn g => pure ((runtimeSig P g).map fun _ => (g, types))
   | .member I args m _ =>
     match args.map (close P fr) with
+    | [.tuple Us] =>
+      if P.scopeTrait == some I && Us.length ≥ 2 then
+        let g := Kernel.tupleScopeName Us.length m
+        pure ((runtimeSig P g).map fun _ => (g, Us ++ types))
+      else stuck "a member call P with no implementation"
     | recv :: rest =>
       -- The implementation's function takes its parameters first; a member
       -- it names no function for is the trait's default, which takes the
@@ -420,7 +425,7 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (a
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)
     return .ret (← prim i R ins (← args.mapM (read P)))
-  let some body := P.bodies.lookup g | stuck s!"{g} has no body to run"
+  let some body := P.bodyOf g | stuck s!"{g} has no body to run"
   let fr : Frame := {
     types := (sig.typeParams.map TyParam.name).zip types
     names := (sig.params.map Prod.fst).zip args }

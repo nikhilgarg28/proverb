@@ -2851,6 +2851,55 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
       | .places cs => .places (cs.map fun c => (c.1, ty c.2))
     gives := sig.gives.map fun e => (e.1, lt e.2) }
 
+/-- The name of the function that runs the member `m` (`enter` or `exit`)
+of the built-in implementation of `Scope` for tuples of `n` scopes
+(`gen.scope.tuple`). -/
+def tupleScopeName (n : Nat) (m : String) : String := s!"scope.tuple.{n}.{m}"
+
+/-- The function `tupleScopeName n m` names, generic over the `n`
+component types, each bounded by `Scope`: its signature is the trait's
+member at the tuple, and its body calls the member of each component on
+its component place, `enter` in order and `exit` in reverse
+(`core.check.enter.tuple`). It is not checked as a body: the rule checks
+the tuple's `enter` and `exit` where they are called. It only runs. -/
+def Program.tupleScopeFn (P : Program) (g : String) : Option (FnSig KTm KTy × Stmt KTm KTy) := do
+  let I ← P.scopeTrait
+  let ["scope", "tuple", n, m] := g.splitOn "." | none
+  let n ← n.toNat?
+  guard (n ≥ 2 && (m == "enter" || m == "exit"))
+  let t ← P.traits.find? (·.name == I)
+  let msig ← t.members.lookup m
+  let names := (List.range n).map fun j => s!"A{j}"
+  let tuple : Ty := .tuple (names.map .param)
+  let sig := substSig P [("Self", tuple)] t.lead msig
+  let self ← sig.params.head?.map (·.1)
+  let sig := { sig with typeParams := names.map fun a => { name := a, bounds := [{ trait := I }] } }
+  let part (j : Nat) : Target KTm KTy := { callee := .member I [.param s!"A{j}"] m [] }
+  let arg (j : Nat) : Arg KTm KTy := .shr (.field (.loc self) (toString j))
+  let order := if m == "enter" then List.range n else (List.range n).reverse
+  let out (j : Nat) : String := s!"part{j}"
+  let R : Ty := match sig.ret with | .owned R => R | _ => .tuple []
+  let partTy (j : Nat) : Ty := match R with
+    | .tuple Rs => Rs.getD j (.tuple [])
+    | _ => .tuple []
+  let done : Stmt KTm KTy :=
+    if m == "enter" then
+      .var "result" R (.assign (.loc "result") (.tuple (List.range n |>.map fun j => .move (.loc (out j))))
+        (.ret (.move (.loc "result")) []))
+    else .ret (.const .unit) []
+  let body := order.foldr (fun j rest =>
+    .var (out j) (if m == "enter" then partTy j else .tuple [])
+      (.assign (.loc (out j)) (.call (part j) [arg j] [] [] []) rest)) done
+  pure (sig, body)
+
+/-- A function's signature: declared, or the built-in tuple scope's. -/
+def Program.fnSig (P : Program) (g : String) : Option (FnSig KTm KTy) :=
+  (P.fns.lookup g) <|> (P.tupleScopeFn g).map (·.1)
+
+/-- A function's body: declared, or the built-in tuple scope's. -/
+def Program.bodyOf (P : Program) (g : String) : Option (Stmt KTm KTy) :=
+  (P.bodies.lookup g) <|> (P.tupleScopeFn g).map (·.2)
+
 /-- The signature of `I::m` for a full trait application, receiver first,
 at the trait's indices `idx`: the member's declaration with `Self`, the
 trait's parameters and its indices replaced. The receiver implements `I` at
