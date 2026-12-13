@@ -3940,6 +3940,12 @@ fn merge(
                 for s in &mut f.somes {
                     *s = mv(*s);
                 }
+                if let Some(d) = &mut f.declares {
+                    d.receiver = mv(d.receiver);
+                    for t in &mut d.arguments {
+                        *t = mv(*t);
+                    }
+                }
                 for o in &mut f.opaques {
                     for b in &mut o.bounds {
                         b.receiver = mv(b.receiver);
