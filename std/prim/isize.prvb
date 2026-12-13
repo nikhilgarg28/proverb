@@ -3,8 +3,8 @@
 // The methods of `isize`, a 64-bit integer (`types.primitive`). `isize` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
-use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, ModelOf};
+use std::ops::{Assurance, Truncate, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
@@ -181,6 +181,93 @@ impl isize {
     pub fn to_ne_bytes(self) -> (b: [u8; 8])
         gives(@(forall |i: Nat| i < 8 ==> b[i] === (((self + pow2(64)) % pow2(64)) / pow2(8 * (i))) % 256))
     { .. }
+}
+
+// `isize::truncate(x)` from every integer type (`ops.int.convert`, T20): the
+// value modulo 2^64, read as a `isize`; sign extension on widening a signed
+// source follows from taking the value, not the bits.
+impl Truncate<u8> for isize {
+    logic fn truncated(x: ModelOf<u8>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u8.isize" })]
+    fn truncate(x: u8) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<u16> for isize {
+    logic fn truncated(x: ModelOf<u16>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u16.isize" })]
+    fn truncate(x: u16) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<u32> for isize {
+    logic fn truncated(x: ModelOf<u32>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u32.isize" })]
+    fn truncate(x: u32) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<u64> for isize {
+    logic fn truncated(x: ModelOf<u64>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u64.isize" })]
+    fn truncate(x: u64) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<u128> for isize {
+    logic fn truncated(x: ModelOf<u128>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u128.isize" })]
+    fn truncate(x: u128) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<usize> for isize {
+    logic fn truncated(x: ModelOf<usize>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.usize.isize" })]
+    fn truncate(x: usize) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<i8> for isize {
+    logic fn truncated(x: ModelOf<i8>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i8.isize" })]
+    fn truncate(x: i8) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<i16> for isize {
+    logic fn truncated(x: ModelOf<i16>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i16.isize" })]
+    fn truncate(x: i16) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<i32> for isize {
+    logic fn truncated(x: ModelOf<i32>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i32.isize" })]
+    fn truncate(x: i32) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<i64> for isize {
+    logic fn truncated(x: ModelOf<i64>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i64.isize" })]
+    fn truncate(x: i64) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<i128> for isize {
+    logic fn truncated(x: ModelOf<i128>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i128.isize" })]
+    fn truncate(x: i128) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
+}
+
+impl Truncate<isize> for isize {
+    logic fn truncated(x: ModelOf<isize>) -> Int { ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.isize.isize" })]
+    fn truncate(x: isize) -> (r: isize)
+        gives(@(r === ((x + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)));
 }
 
 // The comparison traits for `isize` (`gen.std`), so that code generic in

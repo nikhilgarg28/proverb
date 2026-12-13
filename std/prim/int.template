@@ -8,8 +8,8 @@
 // The methods of `{T}`, a {W}-bit integer (`types.primitive`). `{T}` itself
 // is declared by `mod.std.builtin`.
 
-use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen};
-use std::ops::{Assurance, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
+use std::logical::{pow, pow_int, pow2, shl, shr, count_finite, widen, ModelOf};
+use std::ops::{Assurance, Truncate, Add, Sub, Mul, Div, Rem, Shl, Shr, BitAnd, BitOr, BitXor, Neg, Not,
     AddAssign, SubAssign, MulAssign, DivAssign, RemAssign, ShlAssign, ShrAssign,
     BitAndAssign, BitOrAssign, BitXorAssign};
 use std::cmp::{PartialEq, Eq, PartialOrd, Ord, Ordering};
@@ -288,6 +288,189 @@ impl {T} {
     pub fn to_ne_bytes(self) -> (b: [u8; {BYTES}])
         gives(@(forall |i: Nat| i < {BYTES} ==> b[i] === ({SELF_BITS} / pow2(8 * ({NATIVE_BYTE_INDEX}))) % 256))
     { .. }
+}
+
+// `{T}::truncate(x)` from every integer type (`ops.int.convert`, T20): the
+// value modulo 2^{W}, read as a `{T}`; sign extension on widening a signed
+// source follows from taking the value, not the bits.
+impl Truncate<u8> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<u8>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u8.{T}" })]
+    fn truncate(x: u8) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<u8>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u8.{T}" })]
+    fn truncate(x: u8) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<u16> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<u16>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u16.{T}" })]
+    fn truncate(x: u16) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<u16>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u16.{T}" })]
+    fn truncate(x: u16) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<u32> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<u32>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u32.{T}" })]
+    fn truncate(x: u32) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<u32>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u32.{T}" })]
+    fn truncate(x: u32) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<u64> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<u64>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u64.{T}" })]
+    fn truncate(x: u64) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<u64>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u64.{T}" })]
+    fn truncate(x: u64) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<u128> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<u128>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u128.{T}" })]
+    fn truncate(x: u128) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<u128>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.u128.{T}" })]
+    fn truncate(x: u128) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<usize> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<usize>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.usize.{T}" })]
+    fn truncate(x: usize) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<usize>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.usize.{T}" })]
+    fn truncate(x: usize) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<i8> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<i8>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i8.{T}" })]
+    fn truncate(x: i8) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<i8>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i8.{T}" })]
+    fn truncate(x: i8) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<i16> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<i16>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i16.{T}" })]
+    fn truncate(x: i16) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<i16>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i16.{T}" })]
+    fn truncate(x: i16) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<i32> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<i32>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i32.{T}" })]
+    fn truncate(x: i32) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<i32>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i32.{T}" })]
+    fn truncate(x: i32) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<i64> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<i64>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i64.{T}" })]
+    fn truncate(x: i64) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<i64>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i64.{T}" })]
+    fn truncate(x: i64) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<i128> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<i128>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i128.{T}" })]
+    fn truncate(x: i128) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<i128>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.i128.{T}" })]
+    fn truncate(x: i128) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
+}
+
+impl Truncate<isize> for {T} {
+#unsigned
+    logic fn truncated(x: ModelOf<isize>) -> Nat { (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.isize.{T}" })]
+    fn truncate(x: isize) -> (r: {T})
+        gives(@(r === (x % pow(2, {W}) + pow(2, {W})) % pow(2, {W})));
+#end
+#signed
+    logic fn truncated(x: ModelOf<isize>) -> Int { ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1}) }
+    #[attr(Lang { item: "intrinsic.convert.wrapping.isize.{T}" })]
+    fn truncate(x: isize) -> (r: {T})
+        gives(@(r === ((x + pow(2, {W1})) % pow(2, {W}) + pow(2, {W})) % pow(2, {W}) - pow(2, {W1})));
+#end
 }
 
 // The comparison traits for `{T}` (`gen.std`), so that code generic in
