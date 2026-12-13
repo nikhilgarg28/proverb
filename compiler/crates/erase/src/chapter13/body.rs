@@ -307,7 +307,10 @@ impl Fx<'_, '_> {
             c::Operand::Const {
                 c: Const::Int { value, .. },
             } => Ok(Index::Literal(
-                u64::try_from(*value).map_err(|_| unsupported("a negative index"))?,
+                value
+                    .to_u128()
+                    .and_then(|v| u64::try_from(v).ok())
+                    .ok_or_else(|| unsupported("an index out of range"))?,
             )),
             c::Operand::Copy { p } | c::Operand::Move { p } => {
                 let PlaceL::Whole(path, t) = self.place(p)? else {
@@ -577,6 +580,11 @@ impl Fx<'_, '_> {
             }
             (c::Intrinsic::Not, [a]) => Value::Not(a.clone()),
             (c::Intrinsic::Neg { mode: m }, [a]) => Value::Neg(mode(m), a.clone()),
+            // `drop<T>` (`core.ctx.drop`) at the type erasure instantiates:
+            // the drop glue of that type. The core has no type that
+            // implements `Drop` yet, so the glue of every type is empty and
+            // the drop is no operation.
+            (c::Intrinsic::Drop, [_]) => Value::Use(Operand::Unit),
             (c::Intrinsic::Convert { mode: m }, [a]) => {
                 let rt = result_rty(self.cx, ret)?;
                 Value::Convert(mode(m), a.clone(), self.type_id(rt))
@@ -792,7 +800,9 @@ impl Fx<'_, '_> {
                 | c::Stmt::Unpack { rest, .. }
                 | c::Stmt::Destruct { rest, .. }
                 | c::Stmt::Pack { rest, .. }
-                | c::Stmt::Select { rest, .. } => rest,
+                | c::Stmt::Select { rest, .. }
+                // `clear p` (RFC 0032) ends a plain value: no run-time effect.
+                | c::Stmt::Clear { rest, .. } => rest,
                 c::Stmt::Release { x, rest, .. } => {
                     self.names.remove(x);
                     rest
@@ -1059,7 +1069,7 @@ impl Fx<'_, '_> {
     fn case(
         &mut self,
         o: &c::Operand,
-        arms: &[(String, (Vec<String>, c::Stmt))],
+        arms: &[(String, c::CaseArm)],
         start: usize,
         out: &mut Vec<StmtId>,
     ) -> Result<StmtId> {
@@ -1101,7 +1111,7 @@ impl Fx<'_, '_> {
                 .position(|(n, _)| n == v)
                 .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
             let mut locals = vec![];
-            for (x, ft) in binds.iter().zip(&variants[vi].1) {
+            for (x, ft) in binds.iter().flatten().zip(&variants[vi].1) {
                 locals.extend(self.bind_local(x, ft.clone())?);
             }
             let body = self.block(body)?;
@@ -1353,22 +1363,19 @@ pub(crate) fn constant(c: &Const) -> Result<Operand> {
             width,
             signed,
         } => {
+            if !value.fits(*width, *signed) {
+                return Err(unsupported("a constant out of its type's range"));
+            }
             if *width == 32 && !*signed {
-                Operand::U32(
-                    u32::try_from(*value)
-                        .map_err(|_| unsupported("a u32 constant out of range"))?,
-                )
+                Operand::U32(value.to_u128().and_then(|v| u32::try_from(v).ok()).unwrap())
             } else {
                 Operand::Integer {
                     bits: *width,
                     signed: *signed,
                     value: if *signed {
-                        IntegerValue::Signed(*value)
+                        IntegerValue::Signed(value.to_i128().unwrap())
                     } else {
-                        IntegerValue::Unsigned(
-                            u128::try_from(*value)
-                                .map_err(|_| unsupported("a negative unsigned constant"))?,
-                        )
+                        IntegerValue::Unsigned(value.to_u128().unwrap())
                     },
                 }
             }

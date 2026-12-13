@@ -689,7 +689,7 @@ impl Fx<'_, '_> {
         &mut self,
         l: LocalId,
         t: &Ty,
-        arms: &[(String, (Vec<String>, c::Stmt))],
+        arms: &[(String, c::CaseArm)],
         start: usize,
         out: &mut Vec<StmtId>,
     ) -> Result<StmtId> {
@@ -720,7 +720,7 @@ impl Fx<'_, '_> {
                 .position(|(n, _)| n == v)
                 .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
             let arm_start = self.stmts.len();
-            for (j, (x, ft)) in binds.iter().zip(&variants[vi].1).enumerate() {
+            for (j, (x, ft)) in binds.iter().flatten().zip(&variants[vi].1).enumerate() {
                 let bind = match layout.variants[vi][j].clone() {
                     None => Bind::Erased(ft.clone()),
                     Some(at) => match self.dyn_part(l, at, ft.clone())? {
