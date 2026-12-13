@@ -51,7 +51,10 @@ def inspect(obj):
                     return (data, core), more
         raise ValueError(f"unexpected relocation or surviving call in {name}")
 
-    for name in ("leaf", "record", "array", "open_only", "finish_only"):
+    for name in (
+        "leaf", "record", "array", "open_only", "finish_only",
+        "generic", "vacant", "wider", "open_only_pair", "finish_only_pair",
+    ):
         direct = implementation(name + "_direct")
         actual = implementation(name)
         if direct != actual:

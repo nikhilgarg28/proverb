@@ -199,3 +199,51 @@ additional caller contract that simply states both concrete output
 values after two pushes and a finish. The example checks the final
 tags and computes the result at runtime. The [release code comparison](../runtime/SLOTS.md#two-in-place-pushes)
 also tests the calculation with variable inputs.
+
+## Conversion instructions
+
+On Linux x86-64, run the following with GNU binutils on the path.
+
+```sh
+python3 perf/partial/forward.py compiler/target/release/proverb
+```
+
+[The source](forward.prvb) compares scalar, two-field and two-element
+round trips with direct code. It also compares opening a single slot
+with constructing its full variant and passing both to the same consumer,
+and finishing a full slot with returning the input. There are also isolated record conversions. The consumers
+perform arithmetic so the identity analysis cannot remove them. The
+generic test instantiates a type parameter at `u32` in a release build.
+
+The script compares the exact bytes within each ELF symbol, excluding
+alignment between functions. For Cranelift it follows the export wrapper
+and checks the implementation as well. The single consumer relocation
+must agree in both opening bodies. Every round trip and the isolated
+finish must be free of other relocations. Running this probe with the
+earlier driver from `661675bc` catches a remaining call in the Cranelift
+leaf case.
+
+| Case | Cranelift wrapper + body, bytes | LLVM, bytes |
+| --- | ---: | ---: |
+| Single slot round trip | 25 + 23 | 8 |
+| Two-field record round trip | 32 + 80 | 9 |
+| Two-element array round trip | 32 + 71 | 9 |
+| Open and pass to consumer | 25 + 36 | 9 |
+| Finish | 25 + 23 | 8 |
+| Generic record round trip | 32 + 80 | 9 |
+| Empty array round trip | 25 + 23 | 8 |
+| Eight-element array round trip | 32 + 140 | 9 |
+| Open record and pass to consumer | 32 + 79 | 9 |
+| Finish record | 32 + 80 | 9 |
+
+The direct record control binds the same by-value argument to a local.
+Inlining its constructor into the call gave the same instructions on
+Cranelift with the offsets of two stack slots exchanged. The byte
+comparison caught the difference. The check does no normalization of
+stack references.
+
+Each row matches its own direct control in release. These probes do not
+measure the full builder, dev mode, shared generic bodies or arbitrary
+surrounding code. In particular, the Cranelift storage optimization
+conservatively declines aliases when a reference may escape or control
+flow would require a liveness analysis.

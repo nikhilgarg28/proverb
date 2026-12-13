@@ -47,3 +47,55 @@ pub extern fn finish_only(x: u32) -> u32 {
     finish<u32>(s)
 }
 pub extern fn finish_only_direct(x: u32) -> u32 { x }
+
+#[derive(Partible, Copy)]
+pub struct Generic<T: Copy> { pub head: T, pub tail: T }
+fn through<T: Copy>(p: Generic<T>) -> Generic<T> { p.open().finish() }
+pub extern fn generic(x: u32, y: u32) -> u32 {
+    let p = Generic { head: x, tail: y };
+    let q = through(p);
+    q.head.wrapping_add(q.tail)
+}
+pub extern fn generic_direct(x: u32, y: u32) -> u32 {
+    let q = Generic { head: x, tail: y };
+    q.head.wrapping_add(q.tail)
+}
+pub extern fn vacant(x: u32) -> u32 {
+    let a: [u32; 0] = [];
+    let s = open<[Slot<u32>; 0], [u32; 0]>(a);
+    let _b = finish<[Slot<u32>; 0], [u32; 0]>(s);
+    x
+}
+pub extern fn vacant_direct(x: u32) -> u32 { x }
+
+pub extern fn wider(x: u32, y: u32) -> u32 {
+    let a = [x, y, x, y, x, y, x, y];
+    let p = open<[Slot<u32>; 8], [u32; 8]>(a);
+    let b = finish<[Slot<u32>; 8], [u32; 8]>(p);
+    b[0].wrapping_add(b[7])
+}
+pub extern fn wider_direct(x: u32, y: u32) -> u32 {
+    let b = [x, y, x, y, x, y, x, y];
+    b[0].wrapping_add(b[7])
+}
+
+fn consumer(s: PartialPair) -> u32
+    needs(@(matches!(s.x, Slot::Full(_))), @(matches!(s.y, Slot::Full(_))))
+{ s.x.get().wrapping_add(s.y.get()) }
+pub extern fn open_only_pair(x: u32, y: u32) -> u32 {
+    let p = Pair { x, y };
+    consumer(p.open())
+}
+pub extern fn open_only_pair_direct(x: u32, y: u32) -> u32 {
+    let s = PartialPair { x: Slot::Full(x), y: Slot::Full(y) };
+    consumer(s)
+}
+pub extern fn finish_only_pair(x: u32, y: u32) -> u32 {
+    let s = PartialPair { x: Slot::Full(x), y: Slot::Full(y) };
+    let p = s.finish();
+    p.x.wrapping_add(p.y)
+}
+pub extern fn finish_only_pair_direct(x: u32, y: u32) -> u32 {
+    let p = Pair { x, y };
+    p.x.wrapping_add(p.y)
+}
