@@ -1,6 +1,6 @@
 # RFC 0074: Decisions recorded during the subset build
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/subset-build-decisions.md
 - **Supersedes:** none
 
@@ -131,8 +131,9 @@ None: this is a record of decisions, not a design.
 
 ## Unresolved questions
 
-L2 in the issue asks the owner to confirm `select` on a union by value,
-the one row that no owner decision backs yet. The issue also lists the
-row whose decision the build still has to cite (`core.check.trait`) and
-the missing `Drop` bound error. None blocks landing; acceptance confirms
-the text as written.
+None. The owner accepted this RFC on 2026-12-13, including L2: Core
+`select` reads a union's variant by value. The citation behind the
+`core.check.trait` row is still to be added to the issue's log; acceptance
+confirms the text as written. The missing front-end error for a `Drop`
+implementation whose bounds differ from the type's is a build item
+(issues/subset-build-decisions.md).
