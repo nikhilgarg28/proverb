@@ -28,7 +28,8 @@ RFC now and aim to accept it; the build follows the merge). D1 decided
 (a) by the owner on 2026-12-13 02:25Z. D2 to D5 asked.
 
 D2 decided (a) by the owner at 02:41Z, D3 (a) at 02:46Z and D4 (a) at
-04:22Z. D5 asked.
+04:22Z, and D5 (a) at 04:23Z. All five are decided; the issue closes
+when the owner accepts or rejects RFC 0070.
 
 A fresh adversarial review of the first draft found 14 problems. The
 revision: replaces the opaque `step` call in examples with its body so
