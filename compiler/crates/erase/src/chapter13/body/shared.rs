@@ -321,6 +321,12 @@ impl Fx<'_, '_> {
         })
     }
 
+    /// A union type (`types.union`): an enum that stores no tag.
+    fn is_union(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Named { name, .. }
+            if self.cx.enums.get(name.as_str()).is_some_and(|d| d.union))
+    }
+
     /// The layout of a dynamic struct, tuple or enum, computed on entry once.
     fn layout(&mut self, t: &Ty) -> Result<Rc<Layout>> {
         if let Some((_, l)) = self.sh().layouts.iter().find(|(u, _)| u == t) {
@@ -342,6 +348,19 @@ impl Fx<'_, '_> {
                 for p in &payloads {
                     union_size = self.max(union_size, p.size.clone());
                     union_align = self.max(union_align, p.align.clone());
+                }
+                if self.is_union(t) {
+                    // A union stores no tag (`types.union`): its payloads
+                    // start at 0.
+                    let size = self.align_up(union_size, union_align.clone());
+                    let l = Rc::new(Layout {
+                        size,
+                        align: union_align,
+                        fields: vec![],
+                        variants: payloads.into_iter().map(|p| p.fields).collect(),
+                    });
+                    self.sh().layouts.push((t.clone(), l.clone()));
+                    return Ok(l);
                 }
                 let start = self.align_up(self.cx.usize_const(4), union_align.clone());
                 let align = self.max(self.cx.usize_const(4), union_align);
@@ -551,18 +570,21 @@ impl Fx<'_, '_> {
                     .iter()
                     .position(|(n, _)| n == v)
                     .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
-                let tag = self.offset(
-                    l,
-                    self.cx.usize_const(0),
-                    RTy::Int {
-                        bits: 32,
-                        signed: false,
-                    },
-                );
-                self.emit(Stmt::Assign(
-                    Place::local(tag).deref(),
-                    Value::Use(Operand::U32(vi as u32)),
-                ));
+                // a union stores no tag (`types.union`)
+                if !self.is_union(t) {
+                    let tag = self.offset(
+                        l,
+                        self.cx.usize_const(0),
+                        RTy::Int {
+                            bits: 32,
+                            signed: false,
+                        },
+                    );
+                    self.emit(Stmt::Assign(
+                        Place::local(tag).deref(),
+                        Value::Use(Operand::U32(vi as u32)),
+                    ));
+                }
                 let layout = self.layout(t)?;
                 for (j, (ft, o)) in variants[vi].1.iter().zip(fields).enumerate() {
                     if let Some(at) = layout.variants[vi][j].clone() {
@@ -2367,6 +2389,7 @@ fn body_targets<'s>(st: &'s c::Stmt, out: &mut Vec<&'s c::Target>) {
         | S::Destruct { rest, .. }
         | S::Pack { rest, .. }
         | S::Select { rest, .. }
+        | S::SelectVal { rest, .. }
         | S::EndE { rest, .. }
         | S::Clear { rest, .. }
         | S::Hold { rest, .. }

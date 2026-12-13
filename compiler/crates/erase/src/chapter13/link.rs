@@ -531,10 +531,12 @@ impl<'a, 'p> Types<'a, 'p> {
                 }
                 let e = self.program.enums.len();
                 let id = self.reserve(t, Type::Enum(e));
+                let untagged = self.cx.enums.get(name.as_str()).is_some_and(|d| d.union);
                 self.program.enums.push(Enum {
                     name: t.to_string(),
                     linkage: crate::Linkage::Internal,
                     variants: vec![],
+                    untagged,
                 });
                 let mut variants = vec![];
                 for (v, payload) in self.cx.enum_variants(&ty)? {

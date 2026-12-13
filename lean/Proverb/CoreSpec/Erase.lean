@@ -2217,8 +2217,13 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
     let vs ← liftE (enumVariants P t)
     let some vi := vs.findIdx? (·.1 == v)
       | throwE (unsupported "a variant its enum does not declare")
-    let tag ← offsetL l (← liftM (wordC 0)) (.int 32 false)
-    emit (.assign ⟨tag, [.deref]⟩ (.use (.u32 vi)))
+    -- a union stores no tag (`types.union`)
+    let union := match t with
+      | .named n _ _ => P.enums.any fun d => d.name == n && d.union
+      | _ => false
+    unless union do
+      let tag ← offsetL l (← liftM (wordC 0)) (.int 32 false)
+      emit (.assign ⟨tag, [.deref]⟩ (.use (.u32 vi)))
     let ly ← liftM (layout P t)
     for ((ft, o), j) in (vs[vi]!.2.zip fields).zipIdx do
       if let some off := ly.variants[vi]![j]! then writePart P l off ft o

@@ -135,6 +135,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
     | select p as V using t; s                fix the variant of a union place; t proves it
+    | select o as V(x..) using t as h; s      move a union whose variant t proves; x.. take its payload
     | join J[x -> v, ..](y: A, ..) = s in s   a join point
     | jump J(t..)
     | loop L[x -> v, ..](y: A := t, ..)
@@ -659,6 +660,12 @@ G(p) = t        p : union        L |- t' : @(t === V(..))
 ----------------------------------------------
 select p as V using t'   makes  p@V  usable in the rest of the statement
 ```
+
+By value, `select o as V(x..) using t as h; s` moves the union operand
+`o` whole, as an arm of a `case` by value with a binder list does: its
+runtime payload fields become the new locals `x..`, and `s` is checked as
+that arm's body, with the payload's logical names and
+`h: @(o === V(y..))`. Nothing of the union is left to drop.
 
 There is no `case` on a union: a union has no tag to branch on.
 
