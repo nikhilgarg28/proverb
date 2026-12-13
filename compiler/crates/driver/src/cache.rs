@@ -44,8 +44,12 @@ pub(crate) fn compiler() -> Option<Digest> {
     static EXECUTABLE_DIGEST: OnceLock<Option<Digest>> = OnceLock::new();
     *EXECUTABLE_DIGEST.get_or_init(|| {
         let mut hash = blake3::Hasher::new();
-        hash.update_reader(File::open(std::env::current_exe().ok()?).ok()?)
-            .ok()?;
+        // A rebuild can replace the path while this revision is running.
+        #[cfg(target_os = "linux")]
+        let image = File::open("/proc/self/exe").ok()?;
+        #[cfg(not(target_os = "linux"))]
+        let image = File::open(std::env::current_exe().ok()?).ok()?;
+        hash.update_reader(image).ok()?;
         Some(*hash.finalize().as_bytes())
     })
 }

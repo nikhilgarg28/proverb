@@ -158,7 +158,7 @@ impl Runner {
         let (service, image) = runtime.block_on(async {
             let service =
                 Service::start(jitter::Config::default(), store, compiler.clone(), compiler)?;
-            let pool = Pool::new(service.client(), std::env::current_exe()?, jobs)?;
+            let pool = Pool::new(service.client(), "/proc/self/exe", jobs)?;
             let limits = Limits {
                 test: timeout,
                 ..Default::default()
