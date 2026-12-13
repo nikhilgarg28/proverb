@@ -48,8 +48,8 @@ the summary here is for review.
 | `values.open.join` | An owned local that is not plain may be whole on some paths to a join and moved on others; it is dropped at the end of the paths where it is whole. | Owner, 2026-12-09 (commit 73a01df54). |
 | `core.check.join` | A local partly moved in the same shape at every jump to a join enters the join in that shape. | Owner, 2026-12-12 06:13Z (join question 3, option A). |
 | `core.check.drop-def` | A `Drop` implementation is written for the type at its own parameters with exactly the bounds the type declares. | Owner, 2026-12-09: a `Drop` implementation's bounds equal the type's. |
-| `core.check.accessor-def` | The components an accessor yields with one exclusive are apart from each other. | Accessor tuples of places (commit d53f40b6b); decision to be cited, see the issue. |
-| `core.check.select` | `select` on a union by value moves the payload out. | Unions build (commit b3a6a2aab); decision to be cited, see the issue. |
+| `core.check.accessor-def` | The components an accessor yields with one exclusive are apart from each other. | RFC 0005 (accepted), decision T8: the Core form of `fn.accessor.one`'s "coexisting exclusive results must be disjoint" (commit d53f40b6b). |
+| `core.check.select` | `select` on a union by value moves the payload out. | Not yet decided: the build's choice of Core form (commit b3a6a2aab), logged for the owner; decision L2 in the issue. |
 | `core.check.trait` | Implementation selection, coherence and witnesses: generic witnesses instantiated at selection, index parameters, interfaces over `Self`. | Builds of RFC 0022 and the index-parameter decision; to be cited, see the issue. |
 | `core.ctx` | A primitive operation's result is a defined logical variable (a context `let`), not a restated term. | Owner, 2026-12-11 04:32Z (results named SSA-style). |
 | `core.syntax.decls` | The kernel admits logical declarations first; library bodies are checked once, when the library is built. | Owner, 2026-12-10 16:41Z (std checked once). |
@@ -131,7 +131,8 @@ None: this is a record of decisions, not a design.
 
 ## Unresolved questions
 
-The issue lists the rows whose decision the build still has to cite
-(`core.check.accessor-def`, `core.check.select`, `core.check.trait`) and
+L2 in the issue asks the owner to confirm `select` on a union by value,
+the one row that no owner decision backs yet. The issue also lists the
+row whose decision the build still has to cite (`core.check.trait`) and
 the missing `Drop` bound error. None blocks landing; acceptance confirms
 the text as written.
