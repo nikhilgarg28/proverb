@@ -144,3 +144,52 @@ Frontend checks are not verification of these generic implementations.
 Checked unbounded-arity tuple implementation generation and all generic
 conversion pairs still require the generic-core/RFC 0003 streams. These
 gaps remain open in the reconciliation task and std-library issue.
+
+## Constructing a value in stages
+
+`std::partial::Slot<T>` holds one payload. A slot has no runtime tag.
+The checker needs evidence of `Empty` at `write`, and of `Full` at
+`get`, `get_mut`, `take` and `finish`. A take transfers the value
+and leaves the slot empty. A mutable borrow restores the full slot with
+the final value of the borrow. An empty slot can end even if its payload
+type is linear. A full linear slot still owes its payload.
+
+`Partial<T>` names the associated representation of `Partible`.
+The compiler expands the following derive into a companion product and
+ordinary checked methods. The companion preserves each field's visibility.
+
+```proverb
+use std::partial::{Partible, Partial};
+
+#[derive(Partible)]
+pub struct Point { pub x: u32, pub y: u32 }
+
+fn main() -> u32 {
+    let mut p: Partial<Point> = Point::uninit();
+    p.x.write(7);
+    let v = p.x.get();
+    p.y.write(v);
+    let point = p.finish();
+    point.y
+}
+```
+
+Use `point.open()` for the reverse direction. The current derive handles
+non-generic public structs with named fields, tuples and other derived
+products in the same module file. Use `Partial<[u32; 8]>` for an array of
+independent slots. An ordinary array still requires a valid initializer.
+Array-valued fields, general conversion of arrays and generic structural
+bounds remain outside the derive's coverage.
+
+Indexing a partial array borrows just the selected component. Using the
+same `Point` declaration, the following program returns 9. Replacing the
+last read by `p[0].x.get()` or `p[1].y.get()` fails the proof of fullness.
+
+```proverb
+fn main() -> u32 {
+    let mut p: Partial<[Point; 2]> = [Point::uninit(), Point::uninit()];
+    p[1].x.write(7);
+    p[1].x.get_mut() = 9;
+    p[1].x.get()
+}
+```

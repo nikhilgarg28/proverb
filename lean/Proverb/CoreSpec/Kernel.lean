@@ -1877,6 +1877,9 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
     let some s := fs.toList.lookup f | throw s!"no field {f}"
     pure s
   | .setField t _ _ => shapeOf L bound t
+  -- An array projection carries its element type at this binder depth.
+  -- The kernel still checks the application, including its bounds proof.
+  | .app (.app (.app (.app (.const "List.get" []) (.shapeTy s)) _) _) _ => pure s
   | .record s _ | .variant s _ _ => pure s
   | _ => throw "the type of this term is not a struct's snapshot type"
 

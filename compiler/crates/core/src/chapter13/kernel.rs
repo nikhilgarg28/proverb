@@ -4186,6 +4186,22 @@ impl Lo<'_> {
                     .ok_or_else(|| format!("no field {f}"))
             }
             View::SetField { t, .. } => self.shape_of(bound, t),
+            // List.get E xs i h returns an E. The element type is
+            // already under these binders. The proof kernel still checks
+            // all four arguments, including the bounds proof.
+            View::App { .. } => {
+                let (head, args) = mk::spine(self.st, t);
+                if let View::Const { name, levels } = self.st.tm_view(head)
+                    && self.name(name) == "List.get"
+                    && self.st.items(levels).is_empty()
+                    && let [element, _, _, _] = args.as_slice()
+                    && let View::ShapeTy { s } = self.st.tm_view(*element)
+                {
+                    Ok((s, 0))
+                } else {
+                    Err("the type of this term is not a struct's snapshot type".into())
+                }
+            }
             View::Record { s, .. } | View::Variant { s, .. } => Ok((s, 0)),
             _ => Err("the type of this term is not a struct's snapshot type".into()),
         }

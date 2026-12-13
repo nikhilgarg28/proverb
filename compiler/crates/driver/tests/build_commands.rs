@@ -4598,3 +4598,52 @@ impl Partible for Seal { type Partial = Replica; }
         text(&out)
     );
 }
+
+#[test]
+fn partial_values_can_finish_a_product_with_a_tuple_field() {
+    let w = Workspace::new();
+    w.write(
+        "bounds.prvb",
+        r#"
+use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Packet { pub bounds: (u32, u32) }
+fn main() -> u32 {
+    let mut p: Partial<Packet> = Packet::uninit();
+    p.bounds.0.write(2);
+    p.bounds.1.write(8);
+    let q = p.finish();
+    let r = q.open();
+    r.bounds.1.get()
+}
+"#,
+    );
+    success(w.run(&["check", "bounds.prvb", "--chapter13"]));
+}
+
+#[test]
+fn partial_values_in_an_array_are_distinct_at_each_index_and_field() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::{Partible, Partial};
+#[derive(Partible)]
+pub struct Point { pub x: u32, pub y: u32 }
+fn main() -> u32 {
+    let mut p: Partial<[Point; 2]> = [Point::uninit(), Point::uninit()];
+    p[1].x.write(7);
+    p[1].x.get_mut() = 9;
+    p[1].x.get()
+}
+"#;
+    w.write("points.prvb", program);
+    success(w.run(&["check", "points.prvb", "--chapter13"]));
+    for read in ["p[0].x.get()", "p[1].y.get()"] {
+        w.write("points.prvb", program.replace("p[1].x.get()", read));
+        let out = w.run(&["check", "points.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains("P0312") && why.contains(read),
+            "{why}"
+        );
+    }
+}
