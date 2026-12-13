@@ -611,6 +611,18 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
   let mag (x : KTm) : KTm :=
     apps (c "Int.rec" [1]) [.lam (c "Int") (c "Nat"), .lam (c "Nat") (.bound 0),
       .lam (c "Nat") (.bound 0), x]
+  -- The two's-complement wrap of the `Int` `e` into the signed type of
+  -- width `w`, `((e + h) % 2h + 2h) % 2h - h` with `h = 2^(W-1)`, as the
+  -- `ops.int` wrapping rules state it, which fits by `Int.wrap_fits`.
+  let signedWrapped (w : Nat) (e : KTm) : KTm :=
+    let lim : KTm := .nat (2 ^ w)
+    let half : KTm := .nat (2 ^ (w - 1))
+    let z := apps (c "Int.add") [e, .app (c "Int.ofNat") half]
+    let modM (t : KTm) := apps (c "Int.tmod") [t, .app (c "Int.ofNat") lim]
+    let value := apps (c "Int.sub")
+      [modM (apps (c "Int.add") [modM z, .app (c "Int.ofNat") lim]), .app (c "Int.ofNat") half]
+    let one := apps (c "Nat.ble.sound") [.nat 1, half, apps (c "Eq.refl" [1]) [c "Bool", c "Bool.true"]]
+    snap w true value (apps (c "Int.wrap_fits") [half, lim, apps (c "Eq.refl" [1]) [c "Nat", lim], one, z])
   match i, ins, ret with
   -- A conversion between integers (`ops.int.convert`) that cannot fail
   -- keeps the value: it fits the wider range as it fits its own
@@ -620,22 +632,32 @@ def primValue (i : Intrinsic) (ins : List (String × CTy KTm KTy)) (ret : CTy KT
   | .convert mode, [(a, .int ws sa _)], .int wt st _ =>
     if ws == 0 || wt == 0 then none else
     let x := intModel ws sa a
+    -- A wrapping conversion keeps the low `W` bits of the source's two's
+    -- complement, read in the target's signedness (`ops.int.convert`): to
+    -- unsigned, `u % 2^W` of the source's bits `u` at the wider of the two
+    -- widths (`Int.toBits`), which fits by `Nat.mod_lt`; to signed, the
+    -- source's `Int` value wrapped into the target. Where every value of
+    -- the source fits the target, that is the value itself, stated as such.
+    let wrapping : KTm :=
+      if st then signedWrapped wt (if sa then x else .app (c "Int.ofNat") x)
+      else wrapped wt (if sa then apps (c "Int.toBits") [.nat (2 ^ (max ws wt)), x] else x)
     match sa, st, mode, proofs with
     | false, false, .wrapping, _ =>
-      if wt < ws then none else
+      if wt < ws then some wrapping else
       some (snap wt false x (apps (c "Nat.le_trans")
         [x, .nat (cap ws false), .nat (cap wt false), sndOf ws false a,
           decided (cap ws false) (cap wt false)]))
     | false, true, .wrapping, _ =>
-      if wt <= ws then none else
+      if wt <= ws then some wrapping else
       some (snap wt true (.app (c "Int.ofNat") x) (apps (c "Nat.le_trans")
         [x, .nat (cap ws false), .nat (cap wt true), sndOf ws false a,
           decided (cap ws false) (cap wt true)]))
     | true, true, .wrapping, _ =>
-      if wt < ws then none else
+      if wt < ws then some wrapping else
       some (snap wt true x (apps (c "Nat.le_trans")
         [mag x, .nat (cap ws true), .nat (cap wt true), sndOf ws true a,
           decided (cap ws true) (cap wt true)]))
+    | true, false, .wrapping, _ => some wrapping
     | false, false, .proved, [pf] => if wt < ws then some (exactly wt x pf) else none
     | false, true, .proved, [pf] =>
       if wt > ws then none else

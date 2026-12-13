@@ -1429,8 +1429,20 @@ def primCases : List TraitCase :=
       (.int 16 false false) none 200 "ok",
     valued "a widening conversion is not another value" (.convert .wrapping) [(200, u8)]
       (.int 16 false false) none 201 "core.check.call",
-    valued "a wrapping narrowing conversion's value is not known" (.convert .wrapping) [(200, .int 16 false false)]
-      u8 none 200 "core.check.call",
+    valued "a wrapping narrowing conversion keeps the low bits" (.convert .wrapping) [(300, .int 16 false false)]
+      u8 none 44 "ok",
+    valued "a wrapping narrowing conversion is not the source value" (.convert .wrapping) [(300, .int 16 false false)]
+      u8 none 300 "core.check.call",
+    valued "a wrapping conversion of -1 from i8 to u16 sign-extends" (.convert .wrapping) [(-1, i8)]
+      (.int 16 false false) none 65535 "ok",
+    valued "a wrapping conversion of -1 from i16 to u8 keeps the low bits" (.convert .wrapping)
+      [(-1, .int 16 true false)] u8 none 255 "ok",
+    valued "a wrapping conversion of -1 from i8 to u8" (.convert .wrapping) [(-1, i8)] u8 none 255 "ok",
+    valued "a wrapping conversion from u8 to i8 reads the sign bit" (.convert .wrapping) [(200, u8)] i8 none (-56) "ok",
+    valued "a wrapping conversion from i16 to i8 wraps" (.convert .wrapping) [(-129, .int 16 true false)] i8
+      none 127 "ok",
+    valued "a wrapping conversion from i16 to i8 is not the source value" (.convert .wrapping)
+      [(-129, .int 16 true false)] i8 none (-129) "core.check.call",
     valued "a proved narrowing conversion from u16 to u8 keeps the value" (.convert .proved)
       [(200, .int 16 false false)] u8
       (some (natLt (intModel 16 false "a0") (.nat 256), natLt (.nat 200) (.nat 256))) 200 "ok",

@@ -39,15 +39,15 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 #[intrinsic(convert wrapping)]
-fn op(a0: u16) -> (result: val u8);
+fn op(a0: i16) -> (result: val u8);
 
-fn is(a0: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits a0) 200) -> (result: val u8);
+fn is(a0: u8; pf: Eq.{1} Nat (PSigma.fst.{1, 0} Nat u8.fits a0) 255) -> (result: val u8);
 
 fn main() -> (result: val u8) {
     var r: u8;
-    r := op(200u16);
+    r := op(-1i16);
     var s: u8;
-    s := is(copy r; Eq.refl.{1} Nat 200);
+    s := is(copy r; Eq.refl.{1} Nat 255);
     return (copy s)
 }
 

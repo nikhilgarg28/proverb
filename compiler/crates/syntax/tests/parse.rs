@@ -510,7 +510,10 @@ fn using_has_a_body_and_binds_with_as() {
         ("using r = s.lend();", "names what it enters with `as`"),
         ("using r = s.lend() { r }", "names what it enters with `as`"),
         // an error in the scope comes after the one at `=`
-        ("using (k, r) = set. :: lend();", "names what it enters with `as`"),
+        (
+            "using (k, r) = set. :: lend();",
+            "names what it enters with `as`",
+        ),
         ("using s.lend() as r;", "has a body"),
     ] {
         let text = format!("fn f() {{ {form} }}");
