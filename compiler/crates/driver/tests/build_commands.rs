@@ -5080,6 +5080,18 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             assert!(dispatch.is_none());
         }
         let raw = counts("elaborated-decl");
+        // Both targets contain only functions, including generated wrappers.
+        // All accepted hits should have been prepared on their type workers.
+        let prepared = stages
+            .iter()
+            .filter(|e| e["stage"] == "elaboration-ready")
+            .map(|e| e["jobs"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            prepared,
+            raw.iter().map(|&(hits, _)| hits).collect::<Vec<_>>(),
+            "request {i}"
+        );
         match i {
             0 => assert_eq!(raw, [(0, 4), (0, 6)]),
             1 => assert_eq!(raw, [(4, 0), (6, 0)]),
