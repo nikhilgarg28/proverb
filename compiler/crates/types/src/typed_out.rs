@@ -372,6 +372,7 @@ struct Emit<'a> {
     path_index: HashMap<String, u32>,
     /// The language items among `paths` (`TypedDecl.langs`).
     langs: Vec<(t::PathId, String)>,
+    opened_bodies: Vec<t::PathId>,
     tys: Vec<t::Ty>,
     ty_index: HashMap<t::Ty, u32>,
     terms: Vec<t::Expr>,
@@ -497,6 +498,7 @@ impl<'a> Emit<'a> {
             paths: Vec::new(),
             path_index: HashMap::new(),
             langs: Vec::new(),
+            opened_bodies: Vec::new(),
             tys: Vec::new(),
             ty_index: HashMap::new(),
             terms: Vec::new(),
@@ -522,6 +524,7 @@ impl<'a> Emit<'a> {
         t::TypedDecl {
             lang,
             langs: self.langs,
+            opened_bodies: self.opened_bodies,
             path,
             paths: self.paths,
             file: file.0,
