@@ -360,14 +360,13 @@ pub(crate) fn chapter13_rejection(
     options: &Options,
     e: &proverb_core::chapter13::error::CoreError,
 ) -> Failure {
-    let error = proverb_erase::Error {
-        kind: proverb_erase::ErrorKind::Rejected,
-        function: (!e.decl.is_empty()).then(|| e.decl.clone()),
-        message: e.to_string(),
-        path: e.path.clone(),
-    };
-    let failure = chapter13_failure(e);
-    loaded.report_chapter13(source, &error, failure, options.json)
+    loaded.report_chapter13(
+        source,
+        (!e.decl.is_empty()).then_some(e.decl.as_str()),
+        Some(&e.path),
+        chapter13_failure(e),
+        options.json,
+    )
 }
 
 pub(crate) fn chapter13_warnings(
@@ -425,7 +424,13 @@ fn build_chapter13(
             ),
             "Build without --chapter13.",
         );
-        loaded.report_chapter13(source, &e, failure, options.json)
+        loaded.report_chapter13(
+            source,
+            e.function.as_deref(),
+            Some(&e.path),
+            failure,
+            options.json,
+        )
     };
     let executable;
     let ordinary;
@@ -441,7 +446,10 @@ fn build_chapter13(
             .measure("entry-check", || {
                 proverb_codegen::EntrySource13::new(&checked, main)
             })
-            .map_err(|e| Failure::new(902, e, "Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
+            .map_err(|e| {
+                let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. List only Abort, Heap or Globals in needs, each once and by value.");
+                loaded.report_chapter13(source, Some(main), None, failure, options.json)
+            })?;
         executable = timings
             .measure("chapter13-erase", || {
                 entry.erase(options.target, policy, options.threads)

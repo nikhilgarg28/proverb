@@ -77,7 +77,7 @@ impl<'a, 'p> EntrySource13<'a, 'p> {
         {
             return Err("executable main must be an ordinary function with a checked body".into());
         }
-        validate_entry_roots(sig, "executable main")?;
+        validate_entry_roots(sig, "an entry")?;
         let unit_or_u32 = match &sig.ret {
             c::FnResult::Owned {
                 ty: c::Ty::Tuple { elems },
@@ -158,16 +158,18 @@ pub fn validate_entry_roots(sig: &c::FnSig, entry: &str) -> Result<()> {
     let mut roots = vec![];
     for n in &sig.needs {
         match (&n.mode, &n.ty) {
-            (c::Mode::Val, c::LogicalTy::Root { .. }) if !n.perm || n.after.is_some() => {
-                return Err("each root must be a by-value permission".into());
+            (c::Mode::Val, c::LogicalTy::Root { r }) if n.perm && n.after.is_none() => {
+                if roots.contains(r) {
+                    return Err(format!("{entry} may list each root once"));
+                }
+                roots.push(*r);
             }
-            (c::Mode::Val, c::LogicalTy::Root { r }) if !roots.contains(r) => roots.push(*r),
-            (c::Mode::Val, c::LogicalTy::Root { .. }) => {
-                return Err(format!("{entry} may need each root permission only once"));
+            (_, c::LogicalTy::Root { .. }) => {
+                return Err(format!("{entry} takes its roots by value"));
             }
             _ => {
                 return Err(format!(
-                    "{entry} may need only root permissions (Abort, Heap, Globals), each by value"
+                    "{entry} may need only root permissions (Abort, Heap, Globals)"
                 ));
             }
         }

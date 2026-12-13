@@ -101,27 +101,25 @@ pub struct Metadata {
     pub frontend_key: Option<[u8; 32]>,
 }
 impl Metadata {
-    /// Report a failure of the chapter 13 path at the source statement it
-    /// is at, when the error names a function and a statement path that the
-    /// function's origins map to a node; otherwise give it back.
+    /// Report a Chapter 13 failure at a statement or, for a declaration
+    /// error, at the function itself. Fall back to the input file when
+    /// the function has no source origin.
     pub fn report_chapter13(
         &self,
         source: &Chapter13Source,
-        error: &proverb_erase::Error,
+        function: Option<&str>,
+        path: Option<&[u32]>,
         failure: Failure,
         json: bool,
     ) -> Failure {
-        let Some(f) = error
-            .function
-            .as_deref()
-            .and_then(|name| source.origins.iter().find(|o| o.name == name))
+        let Some(f) = function.and_then(|name| source.origins.iter().find(|o| o.name == name))
         else {
             return failure;
         };
         let file = &self.files[f.file as usize];
         // The statement's own node where the origins map it, else the
         // function's declaration.
-        let node = f.origins.node_at(&error.path).unwrap_or(f.decl);
+        let node = path.and_then(|p| f.origins.node_at(p)).unwrap_or(f.decl);
         let span = file.tree.node(node.0).span();
         let d =
             Diagnostic::new(Code(failure.code), failure.message, span, "here").help(failure.help);
