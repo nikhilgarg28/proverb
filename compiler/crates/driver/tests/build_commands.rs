@@ -4304,3 +4304,52 @@ fn a_standard_library_directory_replaces_the_built_in_one() {
     let out = w.run(&["check", "--std", "missing", "main.prvb"]);
     assert!(text(&out).contains("missing"), "{}", text(&out));
 }
+
+#[test]
+fn chapter13_uses_the_selected_library_from_resolution_through_execution() {
+    fn copy_sources(from: &std::path::Path, to: &std::path::Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let e = entry.unwrap();
+            let dest = to.join(e.file_name());
+            if e.path().is_dir() {
+                copy_sources(&e.path(), &dest);
+            } else if e.path().extension().is_some_and(|ext| ext == "prvb") {
+                fs::copy(e.path(), dest).unwrap();
+            }
+        }
+    }
+    let src = Workspace::new();
+    let library = Workspace::new();
+    copy_sources(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../std"),
+        &library.0,
+    );
+    let ops = fs::read_to_string(library.0.join("ops/ops.prvb")).unwrap();
+    src.write(
+        "main.prvb",
+        "use std::ops::revision; fn main() -> u32 { revision() }",
+    );
+    for expected in [17, 23] {
+        library.write(
+            "ops/ops.prvb",
+            format!("{ops}\npub fn revision() -> u32 {{ {expected}u32 }}\n"),
+        );
+        let out = src.run(&[
+            "run",
+            "--chapter13",
+            "--loose",
+            "--backend",
+            "c",
+            "--std",
+            library.0.to_str().unwrap(),
+            ".",
+        ]);
+        assert_eq!(
+            out.status.code(),
+            Some(expected),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
