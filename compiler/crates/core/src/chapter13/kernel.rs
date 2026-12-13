@@ -1890,16 +1890,14 @@ impl<'p> Impls<'p, '_> {
     }
 }
 
-impl<'p> Kernel<'p> {
-    /// The program's kernel, its definitions admitted in `st`, the store
-    /// its terms are in.
-    pub fn new(st: &mut Store, program: &'p Program) -> Kernel<'p> {
-        Self::from_admission(program, admit(st, program))
-    }
+/// Provisional admission during elaboration. Search receives only the
+/// current kernel view. Final checking builds its own admission independently.
+pub struct Admission<'p>(Kernel<'p>);
 
+impl<'p> Admission<'p> {
     /// Elaboration's search environment. Only the exact logical
     /// declarations of its base can be taken as already checked.
-    pub fn new_after(st: &mut Store, program: &'p Program, base: &Program) -> Kernel<'p> {
+    pub fn new_after(st: &mut Store, program: &'p Program, base: &Program) -> Self {
         let prefix_len = if program.definitions.starts_with(&base.definitions)
             && program.inductives.starts_with(&base.inductives)
             && program.reserved.starts_with(&base.reserved)
@@ -1908,7 +1906,32 @@ impl<'p> Kernel<'p> {
         } else {
             0
         };
-        Self::from_admission(program, admit_after(st, program, prefix_len))
+        Self(Kernel::from_admission(program, admit_after(st, program, prefix_len)))
+    }
+
+    /// Admit one more definition after the program's own: elaboration
+    /// admits a logic fn's definition once its proofs are found, for the
+    /// search of those after it. One not admitted leaves the environment
+    /// as it was. The checker's admission of the program stays independent
+    /// of this one.
+    pub fn admit_definition(&mut self, st: &mut Store, d: Definition) -> Result<(), String> {
+        let name = d.name.clone();
+        self.0.with_env(st, |e| {
+            e.admit(d)
+                .map_err(|e| format!("`{name}` is not admitted: {e}"))
+        })
+    }
+
+
+    pub fn view(&self) -> &Kernel<'p> { &self.0 }
+    pub fn finish(self) -> Kernel<'p> { self.0 }
+}
+
+impl<'p> Kernel<'p> {
+    /// The program's kernel, its definitions admitted in `st`, the store
+    /// its terms are in.
+    pub fn new(st: &mut Store, program: &'p Program) -> Kernel<'p> {
+        Self::from_admission(program, admit(st, program))
     }
 
     /// The caller verified the library prefix before deriving any types.
@@ -1970,19 +1993,6 @@ impl<'p> Kernel<'p> {
             tele: Rc::clone(&self.tele),
             scope,
         }
-    }
-
-    /// Admit one more definition after the program's own: elaboration
-    /// admits a logic fn's definition once its proofs are found, for the
-    /// search of those after it. One not admitted leaves the environment
-    /// as it was. The checker's admission of the program stays independent
-    /// of this one.
-    pub fn admit_definition(&self, st: &mut Store, d: Definition) -> Result<(), String> {
-        let name = d.name.clone();
-        self.with_env(st, |e| {
-            e.admit(d)
-                .map_err(|e| format!("`{name}` is not admitted: {e}"))
-        })
     }
 
     /// Why the program's logical declarations are not admitted, and the
@@ -2773,7 +2783,19 @@ impl<'p> Kernel<'p> {
         out
     }
 
-    pub fn with_env<T>(
+    pub fn infer_in_context(&self, st: &mut Store, domains: &[Term], term: &Term) -> Result<Term, String> {
+        self.with_env(st, |env| env.infer_in_context(domains, term))
+    }
+
+    pub fn whnf_in_context(&self, st: &mut Store, domains: &[Term], term: &Term) -> Result<Term, String> {
+        self.with_env(st, |env| env.whnf_in_context(domains, term))
+    }
+
+    pub fn sort_in_context(&self, st: &mut Store, domains: &[Term], term: &Term) -> Result<u32, String> {
+        self.with_env(st, |env| env.sort_in_context(domains, term))
+    }
+
+    fn with_env<T>(
         &self,
         st: &mut Store,
         f: impl FnOnce(&mut CheckedLogicEnv) -> Result<T, String>,
