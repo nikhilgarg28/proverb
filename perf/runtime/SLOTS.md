@@ -117,3 +117,42 @@ python3 perf/runtime/compare_slots.py "$AFTER" --cpu 2 --output dot.json
 python3 perf/runtime/compare_slot_array.py --before "$BEFORE" --after "$AFTER" --cpu 2 --output array.json
 python3 perf/runtime/compare_build_cpu.py --before "$CPU_BASE" --after "$CPU_BUILD" --output build.json
 ```
+
+## Two-row matrix multiplication
+
+The [staged variant](candidates/matmul-partial.prvb) groups the two
+coefficients from A in a derived product containing a fixed array. It
+writes index 1 before index 0, then calls the checked free conversion.
+The [ordinary version](matmul/pairs.prvb) reads the same two scalars
+directly. Both use the same nested loops, wrapping arithmetic and final
+hash. The helper is called 512 times per matrix.
+
+The first native release comparison produced byte-identical LLVM objects
+with 1,054 bytes of text. Ten independently checked seeds included 0,
+123456789 and 4294967295. The construction, index proofs and conversion
+added no instructions here. The improvement over the original matrix loop
+comes from processing two rows together. See [the matched C, Rust and
+Proverb examples](KERNELS.md).
+
+A second build confirmed identical objects for each target. The runner
+checked every reference input and all timed checksums. Each [repeat on
+the same binaries](records/slot-matmul.json) also checked ten seeds per
+binary. The background compiler and test workers were kept off CPU 2
+during the last nine shuffled rounds. The VM was still shared.
+
+| LLVM target | Ordinary two rows | Staged pair | Text bytes in either object |
+|---|---:|---:|---:|
+| Native | 4.024 µs | 3.927 µs | 1,054 |
+| Portable x86-64 | 11.945 µs | 12.428 µs | 1,639 |
+
+The [loaded run](records/slot-matmul-loaded.json) and its [first
+repeat](records/slot-matmul-repeat.json) varied much more. These are
+medians, and timing differences between identical objects are noise.
+
+From the repository root, build a driver with LLVM, then run the paired
+measurement on a free CPU. Omitting `--workload` selects the dot experiment.
+
+```sh
+python3 perf/runtime/compare_slots.py compiler/target/release/proverb \
+    --workload matmul --cpu 2 --output /tmp/slot-matmul.json
+```
