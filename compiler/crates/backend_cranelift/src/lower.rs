@@ -276,7 +276,13 @@ impl Lower<'_, '_> {
     fn wide_div_rem(&mut self, op: Op, signed: bool, a: ir::Value, b: ir::Value) -> ir::Value {
         // `div_rem` has excluded a zero divisor and `MIN / -1`.
         let idx = 2 * usize::from(op == Op::Mod) + usize::from(signed);
-        let decl = &self.shared.imports.wide_div_rem.as_ref().unwrap()[idx];
+        let decl = &self
+            .shared
+            .imports
+            .expect("AOT runtime")
+            .wide_div_rem
+            .as_ref()
+            .unwrap()[idx];
         let reference = self.reference(decl);
         let call = self.b.ins().call(reference, &[a, b]);
         self.b.inst_results(call)[0]
@@ -660,14 +666,23 @@ impl Lower<'_, '_> {
         self.b.ins().symbol_value(types::I64, global)
     }
     fn abort(&mut self, message: usize) {
+        // Explicit abort, fallible arithmetic and assertions are excluded
+        // from units. An impossible tag remains a trap in the test child.
+        if self.shared.imports.is_none() {
+            self.b.ins().trap(ir::TrapCode::user(1).unwrap());
+            return;
+        }
         let addr = self.data_address(self.shared.messages[message].0, true);
-        let stderr = self.data_address(self.shared.stderr, false);
+        let stderr = self.data_address(self.shared.stderr.unwrap(), false);
         let stream = self
             .b
             .ins()
             .load(types::I64, MemFlagsData::new(), stderr, 0);
-        self.raw_call(&self.shared.imports.fputs, &[addr, stream]);
-        self.raw_call(&self.shared.imports.abort, &[]);
+        self.raw_call(
+            &self.shared.imports.expect("AOT runtime").fputs,
+            &[addr, stream],
+        );
+        self.raw_call(&self.shared.imports.expect("AOT runtime").abort, &[]);
         self.b.ins().trap(ir::TrapCode::user(1).unwrap());
     }
     fn require(&mut self, condition: ir::Value, message: usize) {
@@ -1343,7 +1358,8 @@ impl Lower<'_, '_> {
         let value = match &self.shared.bindings[&self.f.name] {
             Binding::AllocU32 => {
                 let size = self.b.ins().iconst(types::I64, 4);
-                let ptr = self.raw_call(&self.shared.imports.malloc, &[size])[0];
+                let ptr =
+                    self.raw_call(&self.shared.imports.expect("AOT runtime").malloc, &[size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1357,19 +1373,28 @@ impl Lower<'_, '_> {
             }
             Binding::ReadU32 | Binding::TakeU32 => self.load(args[0].value, self.f.result),
             Binding::FreeU32 => {
-                self.raw_call(&self.shared.imports.free, &[args[0].value]);
+                self.raw_call(
+                    &self.shared.imports.expect("AOT runtime").free,
+                    &[args[0].value],
+                );
                 self.operand(&Operand::Unit)
             }
-            Binding::External(_) => {
-                self.call(&self.shared.imports.external[&id], self.f.result, &args)?
-            }
+            Binding::External(_) => self.call(
+                &self.shared.imports.expect("AOT runtime").external[&id],
+                self.f.result,
+                &args,
+            )?,
         };
         self.return_(value)
     }
 }
 pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) -> Result<()> {
     let id = match job.kind {
-        Kind::Core(id) | Kind::Trusted(id) | Kind::Export(id) | Kind::Entry(id) => id,
+        Kind::Core(id)
+        | Kind::Trusted(id)
+        | Kind::Export(id)
+        | Kind::Entry(id)
+        | Kind::Report(id) => id,
     };
     let f = &shared.p.functions[id];
     let mut context = FunctionBuilderContext::new();
@@ -1399,7 +1424,7 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             })
             .collect(),
     };
-    if !matches!(job.kind, Kind::Entry(_)) {
+    if !matches!(job.kind, Kind::Entry(_) | Kind::Report(_)) {
         for l in &f.locals {
             let ptr = lower.stack(l.ty)?;
             lower.locals.push(ptr);
@@ -1451,6 +1476,22 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             }
         }
         Kind::Trusted(id) => lower.trusted(id)?,
+        Kind::Report(id) => {
+            let result = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
+            let failed = lower
+                .b
+                .ins()
+                .load(types::I32, MemFlagsData::new(), result.value, 0);
+            let code = lower
+                .b
+                .ins()
+                .load(types::I32, MemFlagsData::new(), result.value, 4);
+            let failed = lower.b.ins().uextend(types::I64, failed);
+            let code = lower.b.ins().uextend(types::I64, code);
+            let high = lower.b.ins().ishl_imm_u(code, 32);
+            let word = lower.b.ins().bor(failed, high);
+            lower.b.ins().return_(&[word]);
+        }
         Kind::Entry(id) => {
             let value = lower.call(shared.functions[id].as_ref().unwrap(), f.result, &[])?;
             let status = if shared.p.types[f.result.0] == Type::Unit {
