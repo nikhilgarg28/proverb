@@ -1,0 +1,6 @@
+same native foo(20), interpreted bar v1 -> 41
+same native foo(20), native bar v1 -> 41
+same native foo(20), interpreted bar v2 -> 65
+same native foo(20), native bar v2 -> 65
+same native foo(20), old snapshot after promoting v2 -> 41
+Warm 2-op callee through finalize, 1000 samples: median 29.384µs, p95 129.505µs
