@@ -209,40 +209,81 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
     }
 }
 
-/// The functions a body calls by name (`Stmt.callees`).
-fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
+/// Visit the statements of each chain in source order. Recurse only
+/// into nested chains, carrying the path used for source diagnostics.
+pub(crate) fn statements<'s>(body: &'s Stmt, mut visit: impl FnMut(&'s Stmt, &[u32])) {
+    fn walk<'s>(mut s: &'s Stmt, path: &mut Vec<u32>, visit: &mut impl FnMut(&'s Stmt, &[u32])) {
+        path.push(0);
+        loop {
+            visit(s, path);
+            let mut branch = |i: usize, nested| {
+                path.push(i as u32);
+                walk(nested, path, visit);
+                path.pop();
+            };
+            s = match s {
+                Stmt::Var { rest, .. }
+                | Stmt::Assign { rest, .. }
+                | Stmt::LetE { rest, .. }
+                | Stmt::Take { rest, .. }
+                | Stmt::Put { rest, .. }
+                | Stmt::Unpack { rest, .. }
+                | Stmt::Destruct { rest, .. }
+                | Stmt::Pack { rest, .. }
+                | Stmt::Select { rest, .. }
+                | Stmt::SelectVal { rest, .. }
+                | Stmt::EndE { rest, .. }
+                | Stmt::Clear { rest, .. }
+                | Stmt::Hold { rest, .. }
+                | Stmt::Release { rest, .. }
+                | Stmt::HoldCall { rest, .. }
+                | Stmt::Enter { rest, .. }
+                | Stmt::AnyHold { rest, .. } => rest,
+                Stmt::OpenAny { body, .. } => {
+                    branch(0, body);
+                    break;
+                }
+                Stmt::Case { arms, .. } => {
+                    for (i, a) in arms.iter().enumerate() {
+                        branch(i, &a.1.1)
+                    }
+                    break;
+                }
+                Stmt::CasePlace { arms, .. } => {
+                    for (i, a) in arms.iter().enumerate() {
+                        branch(i, &a.1)
+                    }
+                    break;
+                }
+                Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
+                    branch(0, body);
+                    branch(1, rest);
+                    break;
+                }
+                Stmt::Jump { .. }
+                | Stmt::Continue { .. }
+                | Stmt::Break { .. }
+                | Stmt::Ret { .. }
+                | Stmt::RetPlaces { .. }
+                | Stmt::Abort { .. }
+                | Stmt::Absurd { .. } => break,
+            };
+            *path.last_mut().unwrap() += 1;
+        }
+        path.pop();
+    }
+    walk(body, &mut Vec::new(), &mut visit);
+}
+
+pub(crate) fn target(s: &Stmt) -> Option<&super::Target> {
     match s {
-        Stmt::Var { rest, .. }
-        | Stmt::LetE { rest, .. }
-        | Stmt::Take { rest, .. }
-        | Stmt::Put { rest, .. }
-        | Stmt::Unpack { rest, .. }
-        | Stmt::Destruct { rest, .. }
-        | Stmt::Pack { rest, .. }
-        | Stmt::Select { rest, .. }
-        | Stmt::SelectVal { rest, .. }
-        | Stmt::EndE { rest, .. }
-        | Stmt::Clear { rest, .. }
-        | Stmt::Hold { rest, .. }
-        | Stmt::Release { rest, .. } => callees(rest, out),
-        Stmt::Assign { r, rest, .. } => {
-            if let RVal::Call { f, .. } = r {
-                out.push(&f.callee);
-            }
-            callees(rest, out)
+        Stmt::Assign {
+            r: RVal::Call { f, .. },
+            ..
         }
-        Stmt::HoldCall { f, rest, .. } | Stmt::Enter { f, rest, .. } => {
-            out.push(&f.callee);
-            callees(rest, out)
-        }
-        Stmt::OpenAny { body: rest, .. } | Stmt::AnyHold { rest, .. } => callees(rest, out),
-        Stmt::Case { arms, .. } => arms.iter().for_each(|a| callees(&a.1.1, out)),
-        Stmt::CasePlace { arms, .. } => arms.iter().for_each(|a| callees(&a.1, out)),
-        Stmt::Join { body, rest, .. } | Stmt::Loop { body, rest, .. } => {
-            callees(body, out);
-            callees(rest, out)
-        }
-        _ => {}
+        | Stmt::HoldCall { f, .. }
+        | Stmt::Enter { f, .. } => Some(f),
+        _ => None,
     }
 }
 
@@ -257,7 +298,11 @@ pub fn erased_acyclic<'a>(
         .iter()
         .map(|(name, body)| {
             let mut cs = vec![];
-            callees(body, &mut cs);
+            statements(body, |s, _| {
+                if let Some(f) = target(s) {
+                    cs.push(&f.callee);
+                }
+            });
             let calls = cs
                 .into_iter()
                 .flat_map(|c| -> Vec<&'a str> {

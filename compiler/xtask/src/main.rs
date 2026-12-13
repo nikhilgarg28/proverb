@@ -248,6 +248,43 @@ fn valid_code(code: &str) -> bool {
         && code[1..].chars().all(|c| c.is_ascii_digit())
 }
 
+/// Diagnostics documented for the chapter 13 path are exercised with
+/// its declaration checks and elaborator. An unrelated stop must fail
+/// even a positive example, so include the reason in that case.
+fn chapter13_diagnostics(
+    resolved: &proverb_resolve::Resolved,
+    checked: &proverb_types::Checked,
+) -> Vec<String> {
+    use proverb_core::chapter13 as c;
+    use proverb_elab::{from_source::chapter13_program, from_typed::FactSearch};
+    let errors = proverb_types::typed_out::declaration_errors(resolved, checked);
+    if !errors.is_empty() {
+        return errors
+            .into_iter()
+            .map(|(_, d)| d.code.to_string())
+            .collect();
+    }
+    let mut st = c::new_store();
+    let (p, _) = match chapter13_program(&mut st, resolved, checked, 64) {
+        Ok(output) => output,
+        Err(stop) => {
+            return vec![match stop.diagnostic {
+                Some((error, _)) => proverb_syntax::Code(error.code).to_string(),
+                None => stop.why,
+            }];
+        }
+    };
+    let p = p.after(c::prelude());
+    if proverb_core::generics::chapter13::growing_call(&p).is_some() {
+        return vec![proverb_elab::codes::GROWING_RECURSION.to_string()];
+    }
+    c::check::check_program_with(&mut st, &p, Some(&FactSearch))
+        .err()
+        .map(|e| e.to_string())
+        .into_iter()
+        .collect()
+}
+
 fn check(root: &Path) -> bool {
     let mut r = Report {
         errors: Vec::new(),
@@ -532,6 +569,17 @@ fn check(root: &Path) -> bool {
                 r.error(&at, format!("core example expected {kind}, got {result:?}"));
             }
         }
+        let chapter13 = text
+            .lines()
+            .any(|line| line == "- **Pipeline:** Chapter 13");
+        if !chapter13
+            && proverb_types::codes::CHAPTER13_ONLY
+                .iter()
+                .chain(proverb_elab::codes::CHAPTER13_ONLY)
+                .any(|code| code.to_string() == *page)
+        {
+            r.error(&at, "this diagnostic requires Chapter 13 examples");
+        }
         for (kind, code) in page_examples(&text) {
             let codes_of = |diags: &[proverb_syntax::Diagnostic]| {
                 let mut found: Vec<String> = diags.iter().map(|d| d.code.to_string()).collect();
@@ -563,10 +611,11 @@ fn check(root: &Path) -> bool {
                 .collect();
             // These examples go through checking and elaboration when all
             // earlier stages accepted the source.
-            if ((300..400).contains(&number)
-                || proverb_elab::codes::ALL
-                    .iter()
-                    .any(|code| code.to_string() == *page))
+            if !chapter13
+                && ((300..400).contains(&number)
+                    || proverb_elab::codes::ALL
+                        .iter()
+                        .any(|code| code.to_string() == *page))
                 && all.is_empty()
             {
                 let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
@@ -577,7 +626,11 @@ fn check(root: &Path) -> bool {
                     all.push(d);
                 }
             }
-            let all = codes_of(&all);
+            let all = if chapter13 && all.is_empty() {
+                chapter13_diagnostics(&resolved, &checked)
+            } else {
+                codes_of(&all)
+            };
             match kind.strip_prefix("reject ") {
                 Some(want) if want != page => r.error(
                     &at,
@@ -605,6 +658,8 @@ fn check(root: &Path) -> bool {
         .chain(proverb_resolve::codes::ALL)
         .chain(proverb_types::codes::ALL)
         .chain(proverb_elab::codes::ALL)
+        .chain(proverb_types::codes::CHAPTER13_ONLY)
+        .chain(proverb_elab::codes::CHAPTER13_ONLY)
         .chain([proverb_elab::from_typed::UNUSED_NEED].iter())
         .chain(
             [
@@ -796,19 +851,23 @@ fn coverage(root: &Path, all: bool) -> bool {
     let rules = repo::rules(root);
     let examples = rfc::all_examples(root);
     let model = repo::model_status(root);
-    let count = |id: &str, o: Outcome| {
-        examples
-            .iter()
-            .filter(|e| e.outcome.as_ref() == Some(&o) && e.spec.iter().any(|s| s == id))
-            .count()
-    };
+    // Count decided examples by rule once. Multiple citations of a
+    // rule in one example still contribute a single outcome.
+    let mut sides = BTreeMap::new();
+    for example in &examples {
+        for id in &example.spec {
+            let (accepted, rejected) = sides.entry(id.as_str()).or_insert((false, false));
+            match example.outcome {
+                Some(Outcome::Accept) => *accepted = true,
+                Some(Outcome::Reject) => *rejected = true,
+                _ => {}
+            }
+        }
+    }
     let (mut both, mut accept_only, mut reject_only, mut none) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for rule in &rules {
-        match (
-            count(&rule.id, Outcome::Accept) > 0,
-            count(&rule.id, Outcome::Reject) > 0,
-        ) {
+        match sides.get(rule.id.as_str()).copied().unwrap_or_default() {
             (true, true) => both.push(&rule.id),
             (true, false) => accept_only.push(&rule.id),
             (false, true) => reject_only.push(&rule.id),
@@ -877,7 +936,7 @@ fn coverage(root: &Path, all: bool) -> bool {
         "  accepted examples with no `//~ run` line:    {}",
         accepts.iter().filter(|e| e.runs.is_empty()).count()
     );
-    println!("  run by a compiler: 0");
+    println!("  execution results are measured separately by `diff-run` on the pipeline corpus");
     if all {
         for (title, list) in [
             ("accepted example only", &accept_only),

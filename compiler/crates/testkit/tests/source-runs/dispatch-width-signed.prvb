@@ -1,0 +1,6 @@
+//~ exit 20
+trait Tag { fn tag(self) -> u32; }
+impl Tag for isize { fn tag(self) -> u32 { 10u32 } }
+impl Tag for i64 { fn tag(self) -> u32 { 20u32 } }
+fn via<T: Tag>(x: T) -> u32 { x.tag() }
+fn main() -> u32 { let a = via(0isize); let b = via(0i64); if a == 10u32 { b } else { 99u32 } }

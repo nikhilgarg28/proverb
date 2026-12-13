@@ -2544,7 +2544,10 @@ impl Types<'_> {
                         let elem = *elem;
                         let at = self.snapshot(place, s)?;
                         let e_ty = self.snapshot_type(e.node, elem)?;
-                        Ok(t_::list_len(e_ty.clone(), t_::slice_list(e_ty, at)))
+                        Ok(t_::list_len(
+                            e_ty.clone(),
+                            t_::slice_list(self.env.pointer_width, e_ty, at),
+                        ))
                     }
                     _ => unsupported(e.node, "the length of text in logic"),
                 }
@@ -2777,7 +2780,10 @@ impl Types<'_> {
             t::Ty::Array { elem, len } => {
                 Ok(t_::array_ty(self.snapshot_type(node, *elem)?, len_tm(len)))
             }
-            t::Ty::Slice(elem) => Ok(t_::slice_ty(self.snapshot_type(node, *elem)?)),
+            t::Ty::Slice(elem) => Ok(t_::slice_ty(
+                self.env.pointer_width,
+                self.snapshot_type(node, *elem)?,
+            )),
             // a struct, enum or tuple: the shape of its parts' snapshots
             // (`Kernel.shapeOfTy`)
             t::Ty::Adt { .. } | t::Ty::Tuple(_) => {
@@ -3105,7 +3111,7 @@ impl Types<'_> {
                 let e = self.snapshot_type(node, *elem)?;
                 let list = match self.d.ty(ty) {
                     t::Ty::Array { len, .. } => t_::array_list(e.clone(), len_tm(len), at),
-                    _ => t_::slice_list(e.clone(), at),
+                    _ => t_::slice_list(self.env.pointer_width, e.clone(), at),
                 };
                 let m = self.model_type(node, *elem)?;
                 if m == e {
