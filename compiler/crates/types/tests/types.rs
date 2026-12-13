@@ -756,3 +756,47 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
         assert_eq!(declaration_errors(&resolved, &checked), expected);
     }
 }
+
+#[test]
+fn expected_results_cannot_supply_a_contract_index() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../litmus-packages/fn-determined/expected-result-does-not-fix.reject.json"
+    ))
+    .unwrap();
+    let source = fixture["files"]["app/src/lib.prvb"].as_str().unwrap();
+    let check = |text: &str, missing: bool| {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(text));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), usize::from(missing), "{shown}");
+        if missing {
+            assert!(
+                shown.contains("supply an explicit argument for k"),
+                "{shown}"
+            );
+        }
+    };
+    check(source, true);
+    check(&source.replace("{ make() }", "{ make<k>() }"), false);
+    check(&source.replace(" gives(@(k === k))", ""), false);
+    // Neither a proof hole nor evidence on an enclosing call fixes k.
+    check(
+        &source
+            .replace(" gives(", " needs(@(true)) gives(")
+            .replace("{ make() }", "{ make() # (_) }"),
+        true,
+    );
+    check(
+        "use std::lifetime::{Lifetime, Ref};
+        fn make<k: Lifetime>() -> Ref<k, u32> gives(@(k === k)) { loop {} }
+        fn take<k: Lifetime>(x: Ref<k, u32>) needs(@(true)) {}
+        fn pass<k: Lifetime>() { take<k>(make()) # (_); }",
+        true,
+    );
+    check(
+        "use std::lifetime::{Lifetime, Ref};
+        fn same<k: Lifetime>(x: Ref<k, u32>) -> Ref<k, u32> gives(@(k === k)) { x }
+        fn pass<k: Lifetime>(x: Ref<k, u32>) -> Ref<k, u32> { same(x) }",
+        false,
+    );
+}

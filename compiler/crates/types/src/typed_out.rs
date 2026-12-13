@@ -2705,22 +2705,9 @@ impl<'a> Emit<'a> {
             return unsupported(call, "a call this stage did not resolve");
         };
         let sig = &self.sigs.fns[target.0 as usize];
-        let slots = if let Some(list) = n.child(K::Args) {
-            list.children()
-                .filter(|c| !c.is_token())
-                .map(Some)
-                .collect()
-        } else if let Some(list) = n.child(K::NamedPerms) {
-            let labels: Vec<_> = sig.needs.iter().map(|e| e.label.as_deref()).collect();
-            match crate::items::contract_labels(list, self.text, &labels) {
-                Ok(slots) => slots
-                    .into_iter()
-                    .map(|s| s.and_then(|e| e.children().find(|c| !c.is_token())))
-                    .collect(),
-                Err(_) => return unsupported(n, "`#` entries with wrong labels"),
-            }
-        } else {
-            return unsupported(n, "`#` with no entries");
+        let slots = match crate::check::contract_inputs(n, self.text, sig) {
+            Ok(slots) => slots,
+            Err(why) => return unsupported(n, why),
         };
         let was = self.givens.replace((call.index(), slots));
         let e = self.expr(call);
