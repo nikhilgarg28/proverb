@@ -113,3 +113,41 @@ pub extern fn thirty_two_direct(x: u32, y: u32) -> u32 {
              x, y, x, y, x, y, x, y, x, y, x, y, x, y, x, y];
     b[0].wrapping_add(b[31])
 }
+
+// Compare finishing the array after the loop with finishing just the two
+// scalar slots read by the consumer. Both inputs remain observable.
+pub extern fn prefix(x: u32) -> u32 {
+    let mut data: [Slot<u32>; 4] = [Slot::Empty; 4];
+    let mut i = 0usize;
+    let mut limit: @(i <= 4usize) = _;
+    let mut full: @(forall |j: Nat| j < i ==> matches!(data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| i <= j && j < 4 ==> matches!(data[j], Slot::Empty)) = _;
+    while i < 4usize gives(@(i === 4usize)) {
+        data[i].write(x);
+        i = i + 1;
+        limit = _;
+        full = _;
+        empty = _;
+    }
+    let ys = finish<[Slot<u32>; 4], [u32; 4]>(data);
+    let a = ys[3];
+    let b = ys[1];
+    a.wrapping_mul(10).wrapping_add(b)
+}
+pub extern fn prefix_direct(x: u32) -> u32 {
+    let mut data: [Slot<u32>; 4] = [Slot::Empty; 4];
+    let mut i = 0usize;
+    let mut limit: @(i <= 4usize) = _;
+    let mut full: @(forall |j: Nat| j < i ==> matches!(data[j], Slot::Full(_))) = _;
+    let mut empty: @(forall |j: Nat| i <= j && j < 4 ==> matches!(data[j], Slot::Empty)) = _;
+    while i < 4usize gives(@(i === 4usize)) {
+        data[i].write(x);
+        i = i + 1;
+        limit = _;
+        full = _;
+        empty = _;
+    }
+    let a = data[3].finish();
+    let b = data[1].finish();
+    a.wrapping_mul(10).wrapping_add(b)
+}

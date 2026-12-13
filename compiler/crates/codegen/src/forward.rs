@@ -121,6 +121,90 @@ impl Forward {
         aliases
     }
 
+    /// A loop may initialize an array in place before a layout identity
+    /// consumes it. The destination may share its slot if it is assigned
+    /// exactly once, outside all branches and loops, and the source is
+    /// never written afterwards. Walk in execution order, since statement
+    /// IDs order children before parents but need not order siblings.
+    /// The only reference argument allowed is a store the backend has
+    /// proved writes a scalar directly without retaining its address.
+    pub fn after_loop(
+        &self,
+        p: &Program,
+        f: &Function,
+        scalar_store: impl Fn(usize) -> bool,
+    ) -> Vec<Option<LocalId>> {
+        let Some(body) = f.body else { return vec![] };
+        if self.functions.is_empty()
+            || !f.statements.iter().any(|s| matches!(s, Stmt::Loop(..)))
+            || !f
+                .statements
+                .iter()
+                .any(|s| matches!(s, Stmt::Assign(_, v) if self.input(v).is_some()))
+        {
+            return vec![];
+        }
+        let mut writes = vec![(0usize, 0usize); f.locals.len()];
+        let mut candidates = vec![];
+        let mut pending = vec![(body, true)];
+        let mut step = 0;
+        while let Some((id, straight)) = pending.pop() {
+            step += 1;
+            let mut write = |place: &Place| {
+                if let Root::Local(x) = place.root {
+                    writes[x.0].0 += 1;
+                    writes[x.0].1 = step;
+                }
+            };
+            match &f.statements[id.0] {
+                Stmt::Block(items) => pending.extend(items.iter().rev().map(|s| (*s, straight))),
+                Stmt::If(_, a, b) => pending.extend([(*a, false), (*b, false)]),
+                Stmt::Loop(_, inner) => pending.push((*inner, false)),
+                Stmt::Assign(dst, v) => {
+                    write(dst);
+                    match v {
+                        Value::Address(_) | Value::Range(..) | Value::CallPtr(..) => return vec![],
+                        Value::Call(id, args) => match args.as_slice() {
+                            [Arg::Mutable(place), Arg::Value(_)] if scalar_store(*id) => {
+                                write(place)
+                            }
+                            _ if args.iter().all(|a| matches!(a, Arg::Value(_))) => (),
+                            _ => return vec![],
+                        },
+                        _ => (),
+                    }
+                    if straight
+                        && let Some(x) = dst.as_local()
+                        && let Some(y) = self
+                            .input(v)
+                            .and_then(Operand::as_place)
+                            .and_then(Place::as_local)
+                        && y.0 < x.0
+                        && matches!(p.types[f.locals[y.0].ty.0], Type::Array(..))
+                        && !f.params.iter().any(|a| a.local == x || a.local == y)
+                    {
+                        candidates.push((x, y, step));
+                    }
+                }
+                Stmt::Break(_)
+                | Stmt::Continue(_)
+                | Stmt::End(_)
+                | Stmt::Return(_)
+                | Stmt::Assert(_)
+                | Stmt::Abort
+                | Stmt::Unreachable => (),
+                _ => return vec![],
+            }
+        }
+        let mut aliases = vec![None; f.locals.len()];
+        for (x, y, at) in candidates {
+            if writes[x.0].0 == 1 && writes[y.0].1 < at {
+                aliases[x.0] = Some(y);
+            }
+        }
+        aliases
+    }
+
     fn check(&mut self, p: &Program, layouts: &[Layout], id: usize, depth: usize) -> bool {
         if let Some(result) = self.functions[id] {
             return result;
@@ -319,6 +403,56 @@ mod tests {
 
     fn plan(p: &Program) -> Forward {
         Forward::analyze(p, &crate::native_layout::layouts(p).unwrap())
+    }
+
+    #[test]
+    fn array_storage_is_frozen_only_after_the_loop() {
+        let p = Program {
+            types: vec![Type::U32, Type::Array(TypeId(0), 4)],
+            functions: vec![unary(1, 1, Value::Use(read(0)))],
+            ..Default::default()
+        };
+        let proof = plan(&p);
+        let local = |i| Place::local(LocalId(i));
+        let mut f = unary(1, 1, call(0, 0));
+        f.params.clear();
+        // Use the conversion's earlier arena ID after the loop.
+        f.statements = vec![
+            Stmt::Assign(local(1), call(0, 0)),
+            Stmt::Assign(local(0), Value::ArrayRepeat(Operand::U32(3))),
+            Stmt::Break(0),
+            Stmt::Block(vec![StmtId(1), StmtId(2)]),
+            Stmt::Loop(0, StmtId(3)),
+            Stmt::Return(read(1)),
+            Stmt::Block(vec![StmtId(4), StmtId(0), StmtId(5)]),
+        ];
+        f.body = Some(StmtId(6));
+        let merged = |f: &Function| {
+            proof
+                .after_loop(&p, f, |_| false)
+                .iter()
+                .any(Option::is_some)
+        };
+        assert!(merged(&f));
+        let original = f.clone();
+        f.statements[6] = Stmt::Block(vec![StmtId(0), StmtId(4), StmtId(5)]);
+        assert!(!merged(&f), "the source is written again");
+        f = original.clone();
+        f.statements[3] = Stmt::Block(vec![StmtId(1), StmtId(0), StmtId(2)]);
+        f.statements[6] = Stmt::Block(vec![StmtId(4), StmtId(5)]);
+        assert!(
+            !merged(&f),
+            "a conversion inside the loop can execute repeatedly"
+        );
+        for other in [
+            Stmt::Assign(local(1), Value::ArrayRepeat(Operand::U32(4))),
+            Stmt::Assign(local(0), Value::Address(local(1))),
+            Stmt::Assign(local(0), Value::Call(0, vec![Arg::Mutable(local(1))])),
+        ] {
+            let mut f = original.clone();
+            f.statements[1] = other;
+            assert!(!merged(&f));
+        }
     }
 
     #[test]

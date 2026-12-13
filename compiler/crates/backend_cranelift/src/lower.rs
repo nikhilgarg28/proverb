@@ -1530,7 +1530,12 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
             .collect(),
     };
     if !matches!(job.kind, Kind::Entry(_)) {
-        let aliases = shared.forward.aliases(f);
+        let mut aliases = shared.forward.aliases(f);
+        if aliases.is_empty() {
+            aliases = shared.forward.after_loop(shared.p, f, |id| {
+                payload_write(shared.p, &shared.forward, &shared.p.functions[id])
+            });
+        }
         for (i, l) in f.locals.iter().enumerate() {
             let ptr = match aliases.get(i) {
                 Some(Some(src)) => lower.locals[src.0],
