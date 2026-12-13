@@ -4513,3 +4513,55 @@ fn chapter13_checks_unused_initializers() {
     );
     success(w.run(&args));
 }
+
+#[test]
+fn chapter13_keeps_path_borrows_until_their_lexical_exit() {
+    let w = Workspace::new();
+    let pair = "struct Pair { x: u32, y: u32 }";
+    let slot = "enum Slot { Empty, Full(u32) }";
+    let args = ["check", "--chapter13", "--loose", "."];
+    for (decl, src, accepted) in [
+        (
+            pair,
+            "fn f(p: &mut Pair) -> u32 { let a = &p.x; p.y = 1; p.x = 2; a }",
+            false,
+        ),
+        (
+            pair,
+            "fn f(p: &mut Pair) { let a = &mut p.x; let b = &mut p.x; a = 1; b = 2; }",
+            false,
+        ),
+        (
+            pair,
+            "fn f(p: &mut Pair) -> u32 { let a = &p.x; p.y = 1; a }",
+            true,
+        ),
+        (
+            pair,
+            "fn f(p: &mut Pair) -> u32 { { let a = &mut p.x; a = 1; } p.x }",
+            true,
+        ),
+        (
+            slot,
+            "fn f(p: &mut Slot) { match &mut p { Slot::Empty => {}, Slot::Full(unused) => { p = Slot::Empty; } } }",
+            false,
+        ),
+        (
+            slot,
+            "fn f(p: &mut Slot) { match &mut p { Slot::Empty => {}, Slot::Full(_) => { p = Slot::Empty; } } }",
+            true,
+        ),
+    ] {
+        w.write("main.prvb", format!("{decl}\n{src}"));
+        let out = w.run(&args);
+        if accepted {
+            success(out);
+        } else {
+            assert!(
+                out.status.code() == Some(1) && text(&out).contains("P0307"),
+                "{src}: {}",
+                text(&out)
+            );
+        }
+    }
+}
