@@ -310,7 +310,10 @@ fn emit_impl(
     if let Some(part) = &part {
         // A member table static refers to the functions it holds.
         if part.defines_statics {
-            for s in &p.statics {
+            for (id, s) in p.statics.iter().enumerate() {
+                if !prepared.emits_static(id) {
+                    continue;
+                }
                 for o in &s.init {
                     if let proverb_erase::Operand::Function(callee) = o {
                         referenced.insert(*callee);
