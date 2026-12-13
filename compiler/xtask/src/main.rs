@@ -796,19 +796,23 @@ fn coverage(root: &Path, all: bool) -> bool {
     let rules = repo::rules(root);
     let examples = rfc::all_examples(root);
     let model = repo::model_status(root);
-    let count = |id: &str, o: Outcome| {
-        examples
-            .iter()
-            .filter(|e| e.outcome.as_ref() == Some(&o) && e.spec.iter().any(|s| s == id))
-            .count()
-    };
+    // Count decided examples by rule once. Multiple citations of a
+    // rule in one example still contribute a single outcome.
+    let mut sides = BTreeMap::new();
+    for example in &examples {
+        for id in &example.spec {
+            let (accepted, rejected) = sides.entry(id.as_str()).or_insert((false, false));
+            match example.outcome {
+                Some(Outcome::Accept) => *accepted = true,
+                Some(Outcome::Reject) => *rejected = true,
+                _ => {}
+            }
+        }
+    }
     let (mut both, mut accept_only, mut reject_only, mut none) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for rule in &rules {
-        match (
-            count(&rule.id, Outcome::Accept) > 0,
-            count(&rule.id, Outcome::Reject) > 0,
-        ) {
+        match sides.get(rule.id.as_str()).copied().unwrap_or_default() {
             (true, true) => both.push(&rule.id),
             (true, false) => accept_only.push(&rule.id),
             (false, true) => reject_only.push(&rule.id),
@@ -877,7 +881,7 @@ fn coverage(root: &Path, all: bool) -> bool {
         "  accepted examples with no `//~ run` line:    {}",
         accepts.iter().filter(|e| e.runs.is_empty()).count()
     );
-    println!("  run by a compiler: 0");
+    println!("  execution results are measured separately by `diff-run` on the pipeline corpus");
     if all {
         for (title, list) in [
             ("accepted example only", &accept_only),
