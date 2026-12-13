@@ -279,7 +279,12 @@ impl Emit<'_> {
                     .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                if fs.is_empty() {
+                    // An empty alternative has no corresponding C member.
+                    format!("(pv_e{id}){{0}}")
+                } else {
+                    format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                }
             }
             Value::Enum(id, v, fields) => {
                 if self.p.enums[*id].variants[*v]

@@ -949,11 +949,16 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           payloads := (rp, a.1, K.variant T a.1 ((payloadNames h Us.length).map K.var)) ::
             S2.payloads } a.2) →
       Checks J S (.casePlace ex p h arms)
-  /-- `core.check.select`: there is no `case` on a union. -/
-  | select {J S p rp T t vs v pr s} :
-      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → v ∈ vs.map Prod.fst →
-      K.hasType S.logic pr (K.isVariant T t v) →
-      Checks J { S with known := (rp, v) :: S.known } s →
+  /-- `core.check.select`: a proved tag gives exactly the corresponding
+  arm's snapshot equation. This never transfers payload ownership. -/
+  | select {J S p rp T t vs v Us pr h s} :
+      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → vs.lookup v = some Us →
+      K.hasType S.logic pr (K.isVariant T t v) → S.fresh h →
+      (∀ y ∈ payloadNames h Us.length, S.fresh y) →
+      (let S2 := S.addLogic (armFacts K T t h v Us)
+       Checks J { S2 with known := (rp, v) :: S2.known
+                          payloads := (rp, v, K.variant T v ((payloadNames h Us.length).map K.var)) ::
+                            S2.payloads } s) →
       Checks J S (.select p v pr s)
   /-- `core.check.select`, by value: the union is moved whole, as by a
   `case` arm with a binder list, and its runtime payload is the new locals;

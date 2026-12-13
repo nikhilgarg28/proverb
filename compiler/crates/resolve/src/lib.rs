@@ -16,6 +16,7 @@ mod imports;
 pub mod names;
 pub mod organization;
 pub mod package;
+mod partial;
 mod resolve;
 mod specs;
 

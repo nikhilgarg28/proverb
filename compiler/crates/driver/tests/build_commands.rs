@@ -4407,3 +4407,135 @@ fn llvm_target_cpu_is_opt_in_and_preserved_in_ir() {
         assert!(text(&out).contains("target"), "{}", text(&out));
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn partial_values_run_through_each_backend() {
+    let w = Workspace::new();
+    w.write(
+        "staged.prvb",
+        r#"
+use std::partial::{Partible, Partial, Slot};
+#[derive(Partible)]
+pub struct Point { pub x: u32, pub y: u32 }
+#[derive(Partible)]
+pub struct Line { pub a: Point, pub b: Point }
+fn main() -> u32 {
+    let mut p: Partial<Line> = Line::uninit();
+    p.a.x.write(4);
+    p.b.x.write(3);
+    p.b.y.write(9);
+    let v = p.a.x.get();
+    p.a.y.write(v);
+    let w = p.finish();
+    let q = w.open();
+    let line = q.finish();
+    let mut slots: [Slot<u32>; 8] = [Slot::Empty; 8];
+    slots[2].write(line.a.y);
+    let x = slots[2].take();
+    slots[2].write(x);
+    slots[2].get()
+}
+"#,
+    );
+    for backend in ["c", "cranelift", "llvm"] {
+        success(w.run(&[
+            "build",
+            "staged.prvb",
+            "--chapter13",
+            "--backend",
+            backend,
+            "--profile",
+            "release",
+            "-o",
+            "staged",
+        ]));
+        let status = Command::new(w.0.join("staged")).status().unwrap();
+        assert_eq!(status.code(), Some(4), "{backend}");
+    }
+}
+
+#[test]
+fn partial_values_require_the_current_tag_for_every_use() {
+    let w = Workspace::new();
+    for body in [
+        "s.take()",
+        "s.get()",
+        "s.finish()",
+        "s.write(1); s.write(2); s.take()",
+        "s.write(3); let _old = s.take(); s.get()",
+        "s.write(3); s = Slot::Empty; s.get()",
+    ] {
+        w.write(
+            "slot.prvb",
+            format!(
+                "use std::partial::Slot;
+fn main() -> u32 {{ let mut s: Slot<u32> = Slot::Empty; {body} }}"
+            ),
+        );
+        let out = w.run(&["check", "slot.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{body}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "hole.prvb",
+        r#"
+use std::partial::{Partial,Partible};
+#[derive(Partible)]
+pub struct Point { pub x: u32, pub y: u32 }
+fn main() -> u32 {
+    let mut p: Partial<Point> = Point::uninit();
+    p.x.write(7);
+    let v = p.finish();
+    v.x
+}
+"#,
+    );
+    let out = w.run(&["check", "hole.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn empty_tag_disposes_no_linear_payload() {
+    let w = Workspace::new();
+    let prefix = r#"
+use std::partial::Slot;
+#[derive(!Discard)]
+pub struct Ticket { pub number: u32 }
+"#;
+    w.write(
+        "linear_slot.prvb",
+        format!(
+            "{prefix}
+pub fn exchange(x: Ticket) -> Ticket {{
+    let mut s: Slot<Ticket> = Slot::Empty;
+    s.write(x);
+    s.take()
+}}"
+        ),
+    );
+    success(w.run(&["check", "linear_slot.prvb", "--chapter13"]));
+    w.write(
+        "linear_slot.prvb",
+        format!(
+            "{prefix}
+pub fn lose(x: Ticket) {{
+    let mut s: Slot<Ticket> = Slot::Empty;
+    s.write(x);
+}}"
+        ),
+    );
+    let out = w.run(&["check", "linear_slot.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}

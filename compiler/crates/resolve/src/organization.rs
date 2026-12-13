@@ -155,6 +155,17 @@ impl Loader<'_> {
             }
         };
         let parsed = select((self.parse)(&canonical, &text), &text, self.configuration);
+        // Expand only selected root declarations. Appending keeps the
+        // user's source offsets stable and the parse cache source-only.
+        let extra = crate::partial::companions(&parsed, &text).map_err(invalid)?;
+        let (text, parsed) = if extra.is_empty() {
+            (text, parsed)
+        } else {
+            let mut text = text;
+            text.push_str(&extra);
+            let parsed = select(parse_module(&text), &text, self.configuration);
+            (text, parsed)
+        };
         let embedded_manifest = parsed
             .tree
             .root()

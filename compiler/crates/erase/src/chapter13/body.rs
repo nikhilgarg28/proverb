@@ -1615,7 +1615,9 @@ impl Fx<'_, '_> {
             c::Operand::Copy { p } | c::Operand::Move { p } => p,
             _ => return Err(unsupported("a select of a constant")),
         };
-        let PlaceL::Whole(_, t) = self.place(p)? else {
+        // Shared generic bodies locate the payload with the dictionary's
+        // dynamic layout. The field move below handles both representations.
+        let (PlaceL::Whole(_, t) | PlaceL::Dyn(_, t)) = self.place(p)? else {
             return Err(unsupported("a select of a place that is not whole"));
         };
         let variants = self.cx.enum_variants(&t)?;

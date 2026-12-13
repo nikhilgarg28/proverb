@@ -2194,6 +2194,15 @@ def logic (P : Program) : Logic KTm KTy where
         seqMk E R (apps (c "List.modify") [E, l, i, f])
           (apps (c "List.modify_keeps") [E, L, l, i, f, seqProof E R t])
       | none => .unrepresented "an element of a value that is not an array or a slice"
+    | _, t@(.variant (.enum name variants) v _), .payload w, g =>
+      match variants.toList.lookup v with
+      | some (.record _ fields) =>
+        if v == w then
+          let updated := g (partOf t (.payload w))
+          .variant (.enum name variants) v
+            (.ofList (fields.toList.map fun f => .field updated f.1))
+        else .unrepresented "the payload of another variant"
+      | _ => .unrepresented "the payload of a variant"
     | _, _, _, _ => .unrepresented "a range or a variant with a part replaced"
   len
     | T@(.slice _), t =>

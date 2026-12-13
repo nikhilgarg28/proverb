@@ -5215,6 +5215,28 @@ impl<'a> Body<'a> {
     /// runtime payload and dropping it as its locals end, then a join where
     /// the rest of the block goes on.
     fn drop_enum(&mut self, p: c::Place, e: &c::EnumDecl, sigma: &[(String, c::Ty)]) -> R<()> {
+        // A nonplain union cannot be destroyed by testing a runtime
+        // tag. When it has one empty alternative and no independent
+        // obligations, consume it by an ordinary, proved SelectVal.
+        if e.union && e.plain && e.drop.is_none() {
+            let mut empty = e.variants.iter().filter(|(_, ts)| ts.is_empty());
+            if let Some((v, _)) = empty.next()
+                && empty.next().is_none()
+            {
+                let id = self.next_id;
+                self.next_id += 1;
+                let proof = self.id(&c::TmTree::Hole { id });
+                let h = self.fresh("h");
+                self.push(Frame::SelectVal {
+                    o: c::Operand::Move { p },
+                    v: v.clone(),
+                    proof,
+                    h,
+                    binds: vec![],
+                });
+                return Ok(());
+            }
+        }
         let j = self.fresh("j");
         let h = self.fresh("h");
         let base = self.seg.flow.clone();

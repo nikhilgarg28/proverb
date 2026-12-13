@@ -1259,6 +1259,13 @@ impl Lower<'_, '_> {
                 let (ptr, ty) = self.place(p);
                 self.zero(ptr, self.shared.layouts[ty.0].size);
             }
+            // A nullary union variant has neither a tag nor a live
+            // payload. Evaluate the destination, but do not clear storage.
+            Stmt::Assign(p, proverb_erase::Value::Enum(e, _, fields))
+                if fields.is_empty() && self.shared.p.enums[*e].untagged =>
+            {
+                self.place(p);
+            }
             Stmt::Assign(p, v) => {
                 let value = self.value(v, self.place_type(p))?;
                 let (ptr, _) = self.place(p);

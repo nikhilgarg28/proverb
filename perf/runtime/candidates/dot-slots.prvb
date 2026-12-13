@@ -1,0 +1,29 @@
+// Two products per iteration. Each slot is written before its first read.
+use std::partial::Slot;
+
+pub extern fn bench(n: u32) -> u32 {
+    let mut seed = n;
+    let mut i = 0usize;
+    let mut s0 = 0u32;
+    let mut s1 = 0u32;
+    while i < 1023 {
+        let mut a0: Slot<u32> = Slot::Empty;
+        let mut a1: Slot<u32> = Slot::Empty;
+        let mut b0: Slot<u32> = Slot::Empty;
+        let mut b1: Slot<u32> = Slot::Empty;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        a0.write(seed >> 16);
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        b0.write(seed >> 16);
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        a1.write(seed >> 16);
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        b1.write(seed >> 16);
+        let v0 = a0.take().wrapping_mul(b0.take());
+        let v1 = a1.take().wrapping_mul(b1.take());
+        s0 = s0.wrapping_add(v0);
+        s1 = s1.wrapping_add(v1);
+        i = i + 2;
+    }
+    s0.wrapping_add(s1)
+}

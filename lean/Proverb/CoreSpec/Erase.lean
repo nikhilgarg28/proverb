@@ -2521,8 +2521,8 @@ partial def step : Stmt KTm KTy → LM Unit
     let p ← match o with
       | .copy p | .move p => pure p
       | _ => throwE (unsupported "a select of a constant")
-    let (_, t) ← match ← place P p with
-      | .whole path t => pure (path, t)
+    let t ← match ← place P p with
+      | .whole _ t | .dyn _ t => pure t
       | _ => throwE (unsupported "a select of a place that is not whole")
     let vs ← liftE (enumVariants P t)
     let some (_, us) := vs.find? (·.1 == v)

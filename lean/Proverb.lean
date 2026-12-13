@@ -11,6 +11,7 @@ import Proverb.SharedProjection
 import Proverb.MutablePayload
 import Proverb.AuthSet
 import Proverb.Memory
+import Proverb.Partial
 import Proverb.Fuzz
 import Proverb.MemSound
 

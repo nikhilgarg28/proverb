@@ -3655,11 +3655,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(vs) = k.union(self.st, &t) else {
                     fail!(Rule::CheckSelect, "not a union")
                 };
-                need!(
-                    vs.iter().any(|e| e.0 == *v),
-                    Rule::CheckSelect,
-                    "no variant {v}"
-                );
+                let Some(us) = lookup(&vs, v.as_str()) else {
+                    fail!(Rule::CheckSelect, "no variant {v}")
+                };
                 let a = k.is_variant(self.st, &t, &w, v);
                 let proof = self.term_here(&s, proof, &a)?;
                 need!(
@@ -3667,8 +3665,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
-                let mut s1 = s;
-                s1.known.insert(0, (rp, v.clone()));
+                // The proved tag identifies one possible case. Give this
+                // selection the same logical payload as that case, without
+                // moving it or introducing any permission variables.
+                let h = self.fresh(&s)?;
+                let ys = payload_names(&h, us.len());
+                need!(
+                    ys.iter().all(|y| !s.has_name(y)),
+                    Rule::CheckSelect,
+                    "the payload names of {h} are not fresh"
+                );
+                let facts = arm_facts(k, self.st, &t, &w, &h, v, us);
+                let args = ys.iter().map(|y| var(self.st, y)).collect();
+                let value = k.variant(self.st, &t, v, args);
+                let mut s1 = s.add_logic(facts);
+                s1.known.insert(0, (rp.clone(), v.clone()));
+                s1.payloads.insert(0, (rp, v.clone(), value));
                 Ok(Some((s1, rest)))
             }
             Stmt::Join {

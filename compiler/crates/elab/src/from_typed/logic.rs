@@ -1100,6 +1100,79 @@ impl Types<'_> {
         guard: Option<&t::Expr>,
         s: &mut Scope,
     ) -> R<c::TmTree> {
+        // A tag-only test on a runtime union place can use its snapshot
+        // directly. This is the same proposition that Select requires.
+        // Keep nested, guarded and purely logical patterns on the model.
+        if guard.is_none()
+            && let t::PatKind::Variant {
+                variant, fields, ..
+            } = &pat.kind
+            && fields.iter().all(|p| matches!(p.kind, t::PatKind::Wild))
+            && let t::Ty::Adt { path, .. } = self.d.ty(pat.ty)
+            && self
+                .env
+                .adts
+                .1
+                .iter()
+                .any(|a| a.union && a.name == self.path(*path))
+            && !self.rooted_in_binder(scrutinee, s)
+            && let Ok(shape @ c::ShapeTree::Enum { .. }) =
+                self.snapshot_shape(scrutinee.node, pat.ty, &mut vec![])
+        {
+            let value = match &scrutinee.kind {
+                t::ExprKind::Final(x) => {
+                    self.final_value(scrutinee, *x, s)?;
+                    Ok(c::TmTree::Var {
+                        x: k::final_name(&s.names[x.0 as usize]),
+                    })
+                }
+                t::ExprKind::Model(inner) => self.snapshot(inner, s),
+                _ => return self.matches_model(e, scrutinee, pat, guard, s),
+            };
+            if let Ok(value) = value {
+                let c::ShapeTree::Enum { variants, .. } = &shape else {
+                    unreachable!()
+                };
+                let arms = variants
+                    .iter()
+                    .map(|(name, payload)| {
+                        let c::ShapeTree::Record { fields, .. } = payload else {
+                            unreachable!()
+                        };
+                        let selected = if name == variant {
+                            "Bool.true"
+                        } else {
+                            "Bool.false"
+                        };
+                        fields
+                            .iter()
+                            .rev()
+                            .fold(t_::c(selected, &[]), |arm, (_, field)| {
+                                t_::lam(c::TmTree::ShapeTy { s: field.clone() }, arm)
+                            })
+                    })
+                    .collect();
+                let bool_ty = t_::c("Bool", &[]);
+                let test = c::TmTree::Cases {
+                    s: shape,
+                    t: Box::new(value),
+                    r: Box::new(bool_ty.clone()),
+                    arms,
+                };
+                return Ok(t_::eq(bool_ty, test, t_::c("Bool.true", &[])));
+            }
+        }
+        self.matches_model(e, scrutinee, pat, guard, s)
+    }
+
+    fn matches_model(
+        &self,
+        e: &t::Expr,
+        scrutinee: &t::Expr,
+        pat: &t::Pat,
+        guard: Option<&t::Expr>,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
         let ty = self.model_type(scrutinee.node, scrutinee.ty)?;
         let value = self.term(scrutinee, s)?;
         let prop = self.logical_type(e.node, e.ty)?;
@@ -3197,11 +3270,16 @@ impl Types<'_> {
     /// `final!(x)` in a signature (`fn.final`): the model of what the
     /// `&mut` parameter `x` holds when the borrow ends, `final x`.
     fn final_value(&self, e: &t::Expr, x: t::LocalId, s: &mut Scope) -> R<c::TmTree> {
-        let param = match &self.d.kind {
-            t::DeclKind::Fn(f) => f.params.iter().find(|p| p.local == x),
+        let borrowed = match &self.d.kind {
+            t::DeclKind::Fn(f) if f.ret_mode == t::Mode::Mut && f.result == Some(x) => Some(f.ret),
+            t::DeclKind::Fn(f) => f
+                .params
+                .iter()
+                .find(|p| p.local == x && p.mode == t::Mode::Mut)
+                .map(|p| p.ty),
             _ => None,
         };
-        let Some(param) = param.filter(|p| p.mode == t::Mode::Mut && s.modeled.contains(&x)) else {
+        let Some(ty) = borrowed.filter(|_| s.modeled.contains(&x)) else {
             return unsupported(
                 e.node,
                 "`final!` outside the signature that borrows the place",
@@ -3210,7 +3288,7 @@ impl Types<'_> {
         let at = c::TmTree::Var {
             x: k::final_name(&s.names[x.0 as usize]),
         };
-        self.model_of(e.node, param.ty, at)
+        self.model_of(e.node, ty, at)
     }
 
     /// The snapshot of a run-time place a signature names.

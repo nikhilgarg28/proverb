@@ -3339,6 +3339,33 @@ impl<'p> Kernel<'p> {
                     mk::unrepresented(st, "an element of a value that is not an array or a slice")
                 }
             },
+            // Writes under a proved selection start from the constructor
+            // recorded by the arm. Restore that constructor with its updated
+            // fields, including the final value lent by a mutable accessor.
+            RProj::Payload(w) if matches!(st.tm_view(*t), View::Variant { .. }) => {
+                let View::Variant { s, v, .. } = st.tm_view(*t) else {
+                    unreachable!()
+                };
+                let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+                    return mk::unrepresented(st, "the payload of a variant");
+                };
+                let name = st.name(v).to_string();
+                let parts = mk::parts_named(st, variants);
+                let Some(ps) = lookup(&parts, name.as_str()) else {
+                    return mk::unrepresented(st, "the payload of a variant");
+                };
+                let ShapeView::Record { fields, .. } = st.shape_view(*ps) else {
+                    return mk::unrepresented(st, "the payload of a variant");
+                };
+                if name != *w {
+                    return mk::unrepresented(st, "the payload of another variant");
+                }
+                let values = mk::parts_named(st, fields)
+                    .into_iter()
+                    .map(|(f, _)| mk::field(st, inner, &f))
+                    .collect::<Vec<_>>();
+                mk::variant(st, s, w, &values)
+            }
             _ => mk::unrepresented(st, "a range or a variant with a part replaced"),
         }
     }

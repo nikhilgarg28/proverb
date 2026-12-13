@@ -1,0 +1,45 @@
+// Construction in stages (RFC 0075). A Partible implementation names a
+// representation. Only checked code can construct or extract its payloads.
+pub trait Partible {
+    type Partial: ?Discard;
+}
+
+pub type Partial<T: Partible> = <T as Partible>::Partial;
+
+// The discriminant is logical. A runtime test cannot recover it.
+#[derive(Copy)]
+pub union Slot<T: ?Discard> { Empty, Full(T) }
+
+impl<T: ?Discard> Slot<T> {
+    pub fn write(&mut self, value: T)
+        needs(@(matches!(self, Slot::Empty)))
+        gives(@(matches!(final!(self), Slot::Full(_))), @(final!(self) === Slot::Full(value)))
+    {
+        self = Slot::Full(value);
+    }
+
+    pub fn take(&mut self) -> (v: T)
+        needs(@(matches!(self, Slot::Full(_))))
+        gives(@(matches!(final!(self), Slot::Empty)), @(self === Slot::Full(v)))
+    {
+        let old = self;
+        self = Slot::Empty;
+        old.finish()
+    }
+
+    pub fn finish(self) -> (v: T)
+        needs(@(matches!(self, Slot::Full(_))))
+        gives(@(self === Slot::Full(v)))
+    { match self { Slot::Full(x) => x, Slot::Empty => unreachable(_) } }
+
+    pub fn get(&self) -> (v: &T)
+        needs(@(matches!(self, Slot::Full(_))))
+        gives(@(self === Slot::Full(v)))
+    {
+        match &self { Slot::Full(x) => x, Slot::Empty => unreachable(_) }
+    }
+    pub fn get_mut(&mut self) -> (v: &mut T)
+        needs(@(matches!(self, Slot::Full(_))))
+        gives(@(self === Slot::Full(v)))
+    { match &mut self { Slot::Full(x) => x, Slot::Empty => unreachable(_) } }
+}

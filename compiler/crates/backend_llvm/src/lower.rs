@@ -794,6 +794,13 @@ impl Lower<'_> {
                     }
                 }
             }
+            // A nullary union variant has neither a tag nor a live
+            // payload. Evaluate the destination, but do not clear storage.
+            Stmt::Assign(p, Value::Enum(e, _, fields))
+                if fields.is_empty() && self.p.enums[e].untagged =>
+            {
+                self.place(&p);
+            }
             Stmt::Assign(p, v) => {
                 let v = match self.overwrite.edits.get(&id.0) {
                     Some(None) => return true,

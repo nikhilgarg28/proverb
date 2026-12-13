@@ -1552,9 +1552,16 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.select" "the place is not whole")
     let some vs := D.union T | throw (err "core.check.select" "not a union")
-    need ((vs.map Prod.fst).contains v) (err "core.check.select" s!"no variant {v}")
+    let some Us := vs.lookup v | throw (err "core.check.select" s!"no variant {v}")
     need (O.hasType S.logic pr (K.isVariant T t v)) (err "core.check.select" "the proof does not fix the variant")
-    inRest <| checkStmt sig J { S with known := (rp, v) :: S.known } s
+    let h ← fresh S
+    let ys := payloadNames h Us.length
+    need (ys.all fun y => decide (y ∉ S.names))
+      (err "core.check.select" s!"the payload names of {h} are not fresh")
+    let S2 := S.addLogic (armFacts K T t h v Us)
+    inRest <| checkStmt sig J
+      { S2 with known := (rp, v) :: S2.known
+                payloads := (rp, v, K.variant T v (ys.map K.var)) :: S2.payloads } s
   | .selectVal o v pr h xs s => do
     let (T, t, S1) ← operand K D O S o
     let some vs := D.union T | throw (err "core.check.select" "not a union")
