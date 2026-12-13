@@ -5831,6 +5831,35 @@ fn partial_values_loop_checks_bounds_at_entry_and_after_each_write() {
 }
 
 #[test]
+fn partial_values_copy_arrays_remain_independent_after_a_loop() {
+    let w = Workspace::new();
+    let source = include_str!("../../../../perf/partial/prefix-loop.prvb");
+    let (before, _) = source.split_once("    ys[3].wrapping_mul").unwrap();
+    // The source is Copy. Whichever array is updated, the other must
+    // keep the old value 3. A shared stack slot would give 198.
+    for (start, write) in [
+        (before.to_owned(), "data[3] = Slot::Full(99);"),
+        (before.replace("let ys =", "let mut ys ="), "ys[3] = 99;"),
+    ] {
+        let example = format!("{start}    {write}\n    ys[3].wrapping_add(data[3].finish())\n}}\n");
+        w.write("independent.prvb", example);
+        success(w.run(&[
+            "build",
+            "independent.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            "cranelift",
+            "-o",
+            "independent",
+        ]));
+        let status = Command::new(w.0.join("independent")).status().unwrap();
+        assert_eq!(status.code(), Some(102), "{write}");
+    }
+}
+
+#[test]
 fn partial_values_quantified_push_preserves_the_prefix_and_suffix() {
     let w = Workspace::new();
     let program = include_str!("../../../../perf/partial/quantified.prvb");

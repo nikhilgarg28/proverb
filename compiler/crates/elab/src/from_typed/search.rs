@@ -930,9 +930,10 @@ fn counter_bound(
         if closed(&at) {
             let mut proof = compute(&at)?;
             let a = prop(st, &at);
-            // The terminal comparison and its proof are closed, so no
-            // snapshots or earlier quantified contracts are needed here.
-            if !has_type(k, st, &[], &proof, &a) {
+            // Keep the caller's telescope even for this closed comparison.
+            // An empty scope would evict all previous checked entries just
+            // before the kernel needs them for the transport proof.
+            if !has_type(k, st, l, &proof, &a) {
                 return None;
             }
             for (t, v, h, body) in steps.into_iter().rev() {
