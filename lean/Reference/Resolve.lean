@@ -421,6 +421,10 @@ def genericType (w : World) (fi g p : Nat) (outer : Array String := #[]) : Bool 
       let words := headerSegments f path
       match words with
       | [n] => names.contains n || ((w.headerName fi words).map w.logicalType).getD false
+      -- `Self::Key` or `T::Key`: an associated type, never a trait, so a
+      -- parameter it bounds is a value of it
+      | n :: _ :: _ => n == "Self" || names.contains n ||
+          ((w.headerName fi words).map w.logicalType).getD false
       | _ => ((w.headerName fi words).map w.logicalType).getD false).getD false
 
 def argumentSpaces (w : World) (d : Def) : Array Bool :=

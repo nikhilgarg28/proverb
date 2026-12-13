@@ -86,7 +86,75 @@ fn end_mutable<k: Lifetime, T: ?Discard>(place: &T) needs(alive: Alive<k>) gives
 // Only the permission step End introduces this proposition.
 pub prop Dead(k: Lifetime);
 
-// Remaining declarations: Lent, Scope and the remaining rules of life.rules.
+// A scope, entered and exited only by `using` (`ops.using`, `ops.using.only`).
+// A tuple of two or more scopes is a scope too, by the compiler's own
+// implementation (`gen.scope.tuple`).
+#[attr(Lang { item: "scope" })]
+pub trait Scope {
+    // Names one entry.
+    type Key: Logical;
+    // What the pattern of `using` is bound to.
+    type Inside<k: Self::Key>;
+    // The permission held while inside (`ops.using.deed`).
+    type Deed<k: Self::Key>;
+
+    fn enter(&self) -> (k: Self::Key, x: Self::Inside<{k}>) gives(Self::Deed<{k}>);
+    fn exit<k: Self::Key>(&self) needs(Self::Deed<{k}>);
+}
+
+// A place seen as something to lend shared (`life.lend`): the same place,
+// at the same address, as the value it wraps.
+pub struct Lending<T: ?Discard> { value: T }
+
+// A place seen as something to lend exclusively (`life.lend`).
+pub struct LendingMut<T: ?Discard> { value: T }
+
+// Lending a held place for a fresh lifetime: the rule Lend held.
+impl<T: ?Discard> Scope for Lending<T> {
+    type Key = Lifetime;
+    type Inside<k: Lifetime> = Ref<k, T>;
+    type Deed<k: Lifetime> = Alive(k);
+
+    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive(k)) {
+        begin_shared(&self.value)
+    }
+
+    fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) {
+        end_shared(&self.value) # (alive);
+    }
+}
+
+impl<T: ?Discard> Scope for LendingMut<T> {
+    type Key = Lifetime;
+    type Inside<k: Lifetime> = RefMut<k, T>;
+    type Deed<k: Lifetime> = Alive(k);
+
+    fn enter(&self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive(k)) {
+        begin_mutable(&self.value)
+    }
+
+    fn exit<k: Lifetime>(&self) needs(alive: Alive(k)) {
+        end_mutable(&self.value) # (alive);
+    }
+}
+
+// Every type lends shared, one way (`gen.impl.no-blanket`: a derived trait).
+pub trait Lend { fn lend(&self) -> &Lending<Self>; }
+
+impl<T: ?Discard> Lend for T {
+    trusted "Lend views the held place as a Lending of itself, at the same address"
+    fn lend(&self) -> &Lending<T>;
+}
+
+// Every type lends exclusively, one way (a derived trait).
+pub trait LendMut { fn lend_mut(&mut self) -> &mut LendingMut<Self>; }
+
+impl<T: ?Discard> LendMut for T {
+    trusted "Lend views the held place as a LendingMut of itself, at the same address"
+    fn lend_mut(&mut self) -> &mut LendingMut<T>;
+}
+
+// Remaining declarations: Lent and the remaining rules of life.rules.
 
 // The charter used to track a lifetime.
 // Empty is the identity. A live stake is exclusive. Ended

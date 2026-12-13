@@ -2629,6 +2629,11 @@ pub(crate) fn read_generics(
                             generic.opaque_index = opaque_index_type(reader, d);
                         }
                     }
+                    // `Self::Key` or `T::Key`: an associated type, never a
+                    // trait, so the parameter is a value of it
+                    Some(Def::Member) => {
+                        generic.kind = GenericKind::Logical;
+                    }
                     _ => {
                         let _ = name;
                     }
