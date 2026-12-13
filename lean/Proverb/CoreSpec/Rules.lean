@@ -366,7 +366,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   the result's type may name them (`core.check.call`). -/
   | call {S S2 S3 S3' S4 f args largs binds us fs σ σ1 σ' ws used pu R r} :
       Passes K D S f args largs us fs σ S2 ws used pu →
-      fs.scopeEnter = false → fs.scopeExit = false → fs.ret = .owned R →
+      D.scopeEnter f.callee = false → D.scopeExit f.callee = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
@@ -378,7 +378,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   `&x` for the hold it is pinned to, and only the function the same
   implementation names for `exit`. -/
   | exitCall {S f fs x pin h pv R r} :
-      D.sig f.callee = some fs → fs.scopeExit = true → fs.ret = .owned R →
+      D.sig f.callee = some fs → D.scopeExit f.callee = true → fs.ret = .owned R →
       h ∈ S.holds → h.name = x → h.entered = true → h.pinned = some pin →
       h.exitFn = some f → S.perms.lookup pin = some pv → S.fresh r →
       RValOk S (.call f [.shr (.loc x)] [.perm pin .val] [] []) R (K.var r)
@@ -603,7 +603,7 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
   (∃ R, fs.ret = .owned R ∧ D.erasable R) ∧
   (∀ q ∈ fs.needs, q.perm = true → D.root q.ty → q.mode = .shr) ∧
   (∀ g ∈ fs.gives, ¬ D.root g.2) ∧
-  fs.cAbi = false ∧ fs.scopeEnter = false ∧ fs.scopeExit = false ∧ fs.dropDef = false
+  fs.cAbi = false ∧ fs.dropDef = false
 
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
@@ -1067,7 +1067,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   mention `final` are bound now. -/
   | holdCall {J S S2 S3 x f args largs ys us fs σ σ' ws used pu cs es s} :
       Passes K D S f args largs us fs σ S2 ws used pu →
-      fs.scopeEnter = false → fs.scopeExit = false → fs.ret = .places cs → cs ≠ [] →
+      D.scopeEnter f.callee = false → D.scopeExit f.callee = false → fs.ret = .places cs → cs ≠ [] →
       es.length = cs.length → (x :: es).Nodup → (∀ e ∈ x :: es, S2.fresh e) →
       GivesOk K (S2.addLogic ((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))))
         (σ.bind fs.result (resultTerm K (yieldedLocal K σ cs es).ty (es.map K.var))) ys
@@ -1091,7 +1091,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   before; `v` is the runtime result; the key and the permission are bound as
   for a call, and the permission is pinned to the hold. -/
   | enter {J S S1 v f fs x key pin h l t self P R σ0 σ' s} :
-      D.sig f.callee = some fs → fs.scopeEnter = true →
+      D.sig f.callee = some fs → D.scopeEnter f.callee = true →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →
@@ -1108,7 +1108,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         { S1 with
           holds := S1.holds.map fun h' =>
             if h'.name = x then
-              { h' with entered := true, pinned := some pin, exitFn := D.exitOf f }
+              { h' with entered := true, pinned := some pin, exitFn := D.exitOf f (K.var key) }
             else h' } s →
       Checks J S (.enter v f x key pin s)
 
