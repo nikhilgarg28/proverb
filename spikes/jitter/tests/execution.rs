@@ -116,6 +116,7 @@ fn disk_cache_survives_exit_and_repairs_corruption() {
         let output = Command::new(env!("CARGO_BIN_EXE_jitter"))
             .arg("--cache")
             .arg(dir.path())
+            .args(["--cache-backend", "files"])
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");

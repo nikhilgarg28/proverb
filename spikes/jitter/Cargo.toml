@@ -16,3 +16,4 @@ serde = {version = "=1.0.228", features = ["derive"]}
 serde_json = "1"
 libc = "0.2"
 rustix = { version = "1", features = ["net","process"] }
+heed = { version = "0.22", default-features = false }
