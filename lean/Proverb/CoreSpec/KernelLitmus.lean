@@ -300,6 +300,8 @@ structure TraitCase where
   expect : String
   /-- Logical definitions after the base program's. -/
   definitions : List ProofKernel.Definition := []
+  /-- The trait that is the language item `scope`, if the case names one. -/
+  scopeTrait : Option String := none
   /-- Library declarations bound to prelude inductives. -/
   bound : List (String × BoundDecl) := []
   /-- Logical inductive types after the base program's. -/
@@ -808,6 +810,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
     statics := P.statics ++ t.statics
     definitions := P.definitions ++ t.definitions
     inductives := P.inductives ++ t.inductives, bound := t.bound
+    scopeTrait := t.scopeTrait <|> P.scopeTrait
     enums := P.enums.filter (fun e => !t.enums.any (·.name == e.name)) ++ t.enums
     structs := P.structs.filter (fun d => !t.structs.any (·.name == d.name)) ++ t.structs }
 
@@ -2249,20 +2252,27 @@ def logicalResultCases : List Case := [
 
 /-- A scope returns a tag indexed by the new key with a pin, and a fact
 (RFC 0080 D8): the pin, field `1` of the result, stays held by `&` until
-the exit call moves it. Even a call to the right exit must satisfy its full
-signature. -/
+the exit call moves it. Enter and exit are the functions an implementation
+of the language item `scope` names (`core.check.enter`); even a call to the
+right exit must satisfy its full signature. -/
 def scopeCases : List TraitCase :=
   let pinDecl : StructDecl := { name := "Pin", fields := [("_seal", .tuple [])], plain := true, phantom := true }
   let pinTy : Ty := .named "Pin" [] []
-  let beginSig : Sig := { freshTagSig with
-    params := [("x", .shr, .bool)],
+  let beginOn (recv : Ty) : Sig := { freshTagSig with
+    params := [("x", .shr, recv)],
     ret := .owned (.tuple [.named "Tag" [] [v "k"], pinTy])
-    scopeEnter := some "begin_exit",
     gives := freshTagSig.gives ++ [("b", .ty boolTy)] }
-  let exitSig : Sig := {
-    params := [("x", .shr, .bool), ("p", .val, pinTy)], scopeExit := true,
+  let exitOn (recv : Ty) (pin := pinTy) : Sig := {
+    params := [("x", .shr, recv), ("p", .val, pin)],
     generic := [("k", .ty (c "Nat"))], ret := .owned .bool,
     gives := [("done", .ty boolTy)] }
+  let beginSig := beginOn .bool
+  let exitSig := exitOn .bool
+  let scopeTrait : TraitDecl :=
+    { name := "Scope", interface := .lam (.sort 1) boolTy
+      members := [("enter", beginOn (.param "Self")), ("exit", exitOn (.param "Self"))] }
+  let scopeImpl : Impl :=
+    { ty := .bool, trait := "Scope", witness := star, members := [("enter", "begin"), ("exit", "begin_exit")] }
   let release : S := .release "held" [] (retBool true)
   let pinned : Place KTm KTy := .field (loc "tag") "1"
   let exitOf (g : String) (idx : KTm) (q : Place KTm KTy) : RVal KTm KTy :=
@@ -2271,10 +2281,11 @@ def scopeCases : List TraitCase :=
     .var "out" .bool (.assign (loc "out") (exitOf g idx q) release)
   let endCall := finish "begin_exit" (v "key")
   let case_ (name : String) (rest : S) (expect : String)
-      (endSig := exitSig) (facts := ["fact"]) (pin := pinned) : TraitCase :=
+      (endSig := exitSig) (facts := ["fact"]) (pin := pinned) (scope := some "Scope") : TraitCase :=
     { name, sig := { params := [("x", .val, .bool)], ret := .owned .bool }, structs := [pinDecl],
+      traits := [scopeTrait], impls := [flagImpl, scopeImpl], scopeTrait := scope,
       fns := [("pair_get", pairGetSig), ("begin", beginSig), ("begin_exit", endSig),
-        ("other_exit", exitSig), ("consume", { exitSig with scopeExit := false })],
+        ("other_exit", exitSig), ("consume", exitSig)],
       body := .hold "held" false (loc "x") []
         (.enter "tag" { callee := .fn "begin" } "held" "key" pin facts rest), expect }
   [ case_ "enter binds key before result and exits" endCall "ok",
@@ -2282,8 +2293,9 @@ def scopeCases : List TraitCase :=
     case_ "another exit with the same signature" (finish "other_exit" (v "key")) "core.check.enter.pinned",
     case_ "exit at another index" (finish "begin_exit" (.nat 0)) "core.check.enter.pinned",
     case_ "an ordinary call moves the pinned place" (finish "consume" (v "key")) "core.check.hold",
-    case_ "matching exit with an incompatible parameter" endCall "core.check.call"
-      { exitSig with params := [("x", .shr, .bool), ("p", .val, .bool)] },
+    case_ "an exit whose signature is not the trait's" endCall "core.check.trait"
+      (exitOn .bool .bool),
+    case_ "enter of no implementation of the language item" endCall "core.check.enter" (scope := none),
     case_ "enter omits a binding" endCall "core.check.call" exitSig [],
     case_ "the exit moves another part of the result" (finish "begin_exit" (v "key") (.field (loc "tag") "0"))
       "core.check.enter.pinned",

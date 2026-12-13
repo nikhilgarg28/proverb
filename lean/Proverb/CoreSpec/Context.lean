@@ -526,6 +526,16 @@ structure Decls (Tm LT : Type) where
   /-- A static that is not `static mut`: its type and the term of its
   initializer (`core.check.static`). -/
   statics : String → Option (CTy Tm LT × Tm)
+  /-- The callee is `Scope::enter`: the member of the trait that is the
+  language item `scope`, or the function an implementation of it names for
+  `enter` (`core.check.enter`). -/
+  scopeEnter : Callee Tm LT → Bool := fun _ => false
+  /-- The callee is `Scope::exit`, likewise (`core.check.enter.pinned`). -/
+  scopeExit : Callee Tm LT → Bool := fun _ => false
+  /-- For a target of `Scope::enter` and the key it gave, the target of the
+  `exit` the same implementation names, at that key
+  (`core.check.enter.pinned`). -/
+  exitOf : Target Tm LT → Tm → Option (Target Tm LT)
   /-- The width of `usize` on the target (`core.syntax.types`). -/
   usize : Nat
   /-- A complete type for the C ABI (`core.check.foreign`). -/
