@@ -92,7 +92,7 @@ fn t_closed(t: &TTm) -> bool {
             shape_closed(s) && values.iter().all(t_closed)
         }
         TTm::ShapeTy { s } => shape_closed(s),
-        TTm::Cases { s, t, r, arms } => {
+        TTm::Cases { s, t, r, arms, .. } => {
             shape_closed(s) && t_closed(t) && t_closed(r) && arms.iter().all(t_closed)
         }
         TTm::Model { t, r } => t_closed(t) && t_closed(r),
@@ -148,10 +148,15 @@ fn t_raw(t: &TTm) -> String {
         }
         TTm::IsBool { t, value } => format!("@({} === {value})", t_term(t)),
         TTm::ShapeTy { s } => format!("Snap({})", t_shape(s)),
-        TTm::Cases { t, r, arms, .. } => format!(
-            "cases {} : {} {{{}}}",
+        TTm::Cases { t, r, u, arms, .. } => format!(
+            "cases {} : {}{} {{{}}}",
             t_atom(t),
             t_atom(r),
+            if *u == 1 {
+                String::new()
+            } else {
+                format!(" in Sort {u}")
+            },
             commas(arms.iter().map(t_term))
         ),
         TTm::Model { t, r } => format!("model {} : {}", t_atom(t), t_atom(r)),

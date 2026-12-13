@@ -75,8 +75,8 @@ pub fn key(st: &Store, t: Tm) -> String {
             keys(st, &st.tms_items(values))
         ),
         View::ShapeTy { s } => format!("(shape {})", shape_key(st, s)),
-        View::Cases { s, t, r, arms } => format!(
-            "(cases {} {} {}{})",
+        View::Cases { s, t, r, u, arms } => format!(
+            "(cases {} {} {} {u}{})",
             shape_key(st, s),
             k(t),
             k(r),
@@ -163,12 +163,12 @@ fn abstr(st: &mut Store, t: Tm, p: &dyn Fn(&str) -> bool, holes: &mut Vec<Tm>) -
         View::ShapeTy { s } => View::ShapeTy {
             s: abstr_shape(st, s, p, holes),
         },
-        View::Cases { s, t, r, arms } => {
+        View::Cases { s, t, r, u, arms } => {
             let s = abstr_shape(st, s, p, holes);
             let t = abstr(st, t, p, holes);
             let r = abstr(st, r, p, holes);
             let arms = abstr_all(st, arms, p, holes);
-            View::Cases { s, t, r, arms }
+            View::Cases { s, t, r, u, arms }
         }
         View::Model { t, r } => {
             let t = b(st, t);

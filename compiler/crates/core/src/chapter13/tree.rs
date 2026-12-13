@@ -372,11 +372,13 @@ impl Tm {
                 s: shape,
                 t,
                 r,
+                u,
                 arms,
             } => Tm::Cases {
                 s: shape.subst(s),
                 t: b(t),
                 r: b(r),
+                u: *u,
                 arms: arms.iter().map(|a| a.subst(s)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
@@ -398,7 +400,7 @@ impl Tm {
                 s.any_var(p) || values.iter().any(|v| v.any_var(p))
             }
             Tm::ShapeTy { s } => s.any_var(p),
-            Tm::Cases { s, t, r, arms } => {
+            Tm::Cases { s, t, r, arms, .. } => {
                 s.any_var(p) || t.any_var(p) || r.any_var(p) || arms.iter().any(|a| a.any_var(p))
             }
             Tm::Model { t, r } => t.any_var(p) || r.any_var(p),
@@ -450,10 +452,11 @@ impl Tm {
                 value: *value,
             },
             Tm::ShapeTy { s } => Tm::ShapeTy { s: s.fill(fs) },
-            Tm::Cases { s, t, r, arms } => Tm::Cases {
+            Tm::Cases { s, t, r, u, arms } => Tm::Cases {
                 s: s.fill(fs),
                 t: b(t),
                 r: b(r),
+                u: *u,
                 arms: arms.iter().map(|a| a.fill(fs)).collect(),
             },
             Tm::Model { t, r } => Tm::Model { t: b(t), r: b(r) },
@@ -496,7 +499,7 @@ impl Tm {
                 values.iter().for_each(|v| v.holes_into(out));
             }
             Tm::ShapeTy { s } => s.holes_into(out),
-            Tm::Cases { s, t, r, arms } => {
+            Tm::Cases { s, t, r, arms, .. } => {
                 s.holes_into(out);
                 t.holes_into(out);
                 r.holes_into(out);
