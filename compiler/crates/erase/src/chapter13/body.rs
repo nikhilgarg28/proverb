@@ -128,7 +128,7 @@ impl Fx<'_, '_> {
     /// The instance of a function at type arguments. A primitive operation
     /// has none: its calls are machine operations (`Self::intrinsic`).
     fn callee(&mut self, name: &str, types: Vec<Ty>) -> Result<usize> {
-        if self.cx.fns.get(name).is_some_and(|s| s.intrinsic.is_some()) {
+        if self.cx.sig(name).is_some_and(|s| s.intrinsic.is_some()) {
             return Err(unsupported(
                 "a primitive operation used as a function value",
             ));
@@ -469,11 +469,11 @@ impl Fx<'_, '_> {
                 member_fn(self.cx, r#trait, &args, m, types)?
             }
         };
-        let Some(sig) = self.cx.fns.get(g.as_str()).copied() else {
+        let Some(sig) = self.cx.sig(g.as_str()) else {
             return Ok(None);
         };
         let s = bind(&sig.type_params, &types)?;
-        let sig = close_sig_in(self.cx, sig, &s, &self.scope);
+        let sig = close_sig_in(self.cx, &sig, &s, &self.scope);
         Ok(Some((g, types, sig)))
     }
 
@@ -1777,6 +1777,16 @@ pub(crate) fn member_fn(
     let (recv, rest) = args
         .split_first()
         .ok_or_else(|| unsupported("a member call with no receiver"))?;
+    // `core.check.enter.tuple`: the built-in implementation for tuples
+    if let c::Ty::Tuple { elems } = recv
+        && cx.p.scope_trait.as_deref() == Some(r#trait)
+        && elems.len() >= 2
+        && rest.is_empty()
+    {
+        let mut all = elems.clone();
+        all.extend(types);
+        return Ok((crate::chapter13::tuple_scope_name(elems.len(), m), all));
+    }
     let (i, s) = cx
         .impl_at(recv, r#trait, rest)
         .ok_or_else(|| unsupported("a member call with no implementation"))?;
@@ -1964,12 +1974,10 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         Kind::Instance => {}
     }
     let sig = cx
-        .fns
-        .get(inst.name.as_str())
-        .copied()
+        .sig(inst.name.as_str())
         .ok_or_else(|| unsupported("a call of a function the program does not declare"))?;
     let s = bind(&sig.type_params, &inst.types)?;
-    let closed = close_sig(cx, sig, &s);
+    let closed = close_sig(cx, &sig, &s);
     let mut fx = Fx::new(cx, s);
     let mut params = vec![];
     for (x, (mode, t)) in &closed.params {
@@ -1977,8 +1985,8 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     }
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
-    let body = match cx.bodies.get(inst.name.as_str()) {
-        Some(b) => Some(fx.block(b)?),
+    let body = match cx.body(inst.name.as_str()) {
+        Some(b) => Some(fx.block(&b)?),
         None => None,
     };
     let linkage = if sig.c_abi {
