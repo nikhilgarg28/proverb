@@ -1,0 +1,15 @@
+{
+  "question": "Is a build with a number of proofs other than the arm's parts rejected?",
+  "spec": [
+    "logic.prop.build.parts"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn step(a: Nat, b: Nat) -> Prop { b === a + 1 }\n\nprop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { step(from, middle) && Reachable(middle, to) }\n}\n\nlogic fn one_step() -> @Reachable(0, 1) {\n    Reachable::Via(1) @ (_, Reachable::Same @ _, _)\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Via` has 2 parts, and 3 proofs are given"
+  }
+}

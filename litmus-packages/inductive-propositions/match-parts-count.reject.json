@@ -1,0 +1,18 @@
+{
+  "question": "Is a proof pattern with a number of names other than the arm's parts rejected?",
+  "spec": [
+    "logic.prop.match.parts"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn step(a: Nat, b: Nat) -> Prop { b === a + 1 }\n\nprop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { step(from, middle) && Reachable(middle, to) }\n}\n\nlogic fn first(a: Nat, b: Nat, ab: @Reachable(a, b)) -> @(a <= b) {\n    match ab {\n        Reachable::Same @ eq => _,\n        Reachable::Via(m) @ (s, rest, extra) => _,\n    }\n}\n\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof patterns with parts, `@ (h1, .., hn)`, await the parser (logic.prop.match.parts)"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Via` has 2 parts, and 3 names are given"
+  }
+}

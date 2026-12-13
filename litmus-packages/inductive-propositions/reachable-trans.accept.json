@@ -1,0 +1,15 @@
+{
+  "question": "Is a lemma by recursion on a self-reference part of a matched proof structural?",
+  "spec": [
+    "logic.prop.match.parts",
+    "logic.fn.total.prop"
+  ],
+  "rfc": "0070",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "logic fn step(a: Nat, b: Nat) -> Prop { b === a + 1 }\n\nprop Reachable(from: Nat, to: Nat) {\n    Same => { from === to }\n    Via(middle: Nat) => { step(from, middle) && Reachable(middle, to) }\n}\n\nlogic fn trans(a: Nat, b: Nat, c: Nat, ab: @Reachable(a, b), bc: @Reachable(b, c)) -> @Reachable(a, c) {\n    match ab {\n        Reachable::Same @ eq => { rewrite a => b using eq; bc }\n        Reachable::Via(m) @ (s, rest) => Reachable::Via(m) @ (s, trans(m, b, c, rest, bc)),\n    }\n}\n\nfn main() {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "proof patterns with parts, `@ (h1, .., hn)`, await the parser (logic.prop.match.parts)"
+  }
+}
