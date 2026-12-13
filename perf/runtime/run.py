@@ -105,6 +105,10 @@ def prepare_reference():
         assert ack(3, n) == reference("ackermann", n)
 
 
+def variants(suite, algorithm):
+    return ["idiomatic", "optimized", *suite.get("extra_variants", {}).get(algorithm, [])]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--proverb", type=Path, required=True)
@@ -202,7 +206,7 @@ def main():
         }
     jobs = []
     for algorithm in programs:
-        for variant in ["idiomatic", "optimized"]:
+        for variant in variants(suite, algorithm):
             for config in configs:
                 name = f"{algorithm}-{variant}-{config}"
                 obj, exe = BUILD/(name+".o"), BUILD/name

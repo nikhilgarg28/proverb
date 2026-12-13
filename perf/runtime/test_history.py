@@ -121,6 +121,21 @@ class History(unittest.TestCase):
         self.assertIn('&lt;script&gt;', result)
         self.assertIn('No matching observations', report.render([], 'time'))
 
+    def test_variants_have_three_matching_sources(self):
+        import run
+        suite = json.loads((run.HERE / 'suite.json').read_text())
+        ids = {p['id'] for p in suite['programs']}
+        self.assertLessEqual(set(suite['extra_variants']), ids)
+        for name in ids:
+            variants = run.variants(suite, name)
+            self.assertEqual(len(variants), len(set(variants)))
+            for variant in variants:
+                for ext in ('c', 'rs', 'prvb'):
+                    path = run.HERE / name / f'{variant}.{ext}'
+                    self.assertTrue(path.is_file(), path)
+        self.assertIn('pairs', run.variants(suite, 'matmul'))
+        self.assertIn('odd', run.variants(suite, 'sieve'))
+
     def test_suite_answers_match_independent_oracles(self):
         import run
         run.prepare_reference()
