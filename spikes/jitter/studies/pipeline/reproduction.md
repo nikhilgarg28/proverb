@@ -7,7 +7,7 @@ Run from the directory containing these scripts with ROOT set to the checkout.
 ```sh
 (cd "$ROOT/compiler" && cargo build --release --locked -p proverb-driver)
 out="$ROOT/compiler/target/release"
-python3 proverb_test_probe.py "$out/proverb" > admission.log
+python3 ../../examples/proverb_test_probe.py "$out/proverb" > admission.log
 SIZES=100 REPS=1 python3 measure.py "$out/proverb" > smoke.jsonl
 python3 measure.py "$out/proverb" > runs.jsonl
 python3 invalidation.py "$out/proverb" > changes.jsonl
