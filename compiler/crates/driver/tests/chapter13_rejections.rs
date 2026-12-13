@@ -5,6 +5,47 @@
 use proverb_testkit::litmus;
 use std::process::Command;
 
+/// At these sites a general rejection, or even the right code on a
+/// different statement, is a regression. Use the same marks as testkit.
+fn check_marks(name: &str, text: &str, output: &[u8]) -> Option<String> {
+    if !matches!(
+        name,
+        "core-case-consume/linear-payload-not-dropped.reject.prvb"
+            | "core-semantics/linear-double-move.reject.prvb"
+            | "core-semantics/plain-join-read.reject.prvb"
+            | "fn-accessor/alias-of-local-returned.reject.prvb"
+            | "type-numeric/accessor-dependent-parent.reject.prvb"
+            | "type-numeric/accessor-forward.reject.prvb"
+            | "type-numeric/accessor-replacement.reject.prvb"
+            | "type-numeric/tuple-accessor.reject.prvb"
+            | "types-param/generic-discards-param.reject.prvb"
+            | "types-param/param-used-twice.reject.prvb"
+            | "unfold-term/open-through-callee.reject.prvb"
+            | "values-alias/alias-left-moved-out.reject.prvb"
+            | "values-local/read-before-assigned.reject.prvb"
+    ) {
+        return None;
+    }
+    let output = String::from_utf8_lossy(output);
+    let diagnostics: Vec<serde_json::Value> = output
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let marks = litmus::marks(text);
+    assert!(!marks.is_empty(), "{name} has no diagnostic marks");
+    for (code, line) in marks {
+        if !diagnostics
+            .iter()
+            .any(|d| d["severity"] == "error" && d["code"] == code && d["primary"]["line"] == line)
+        {
+            return Some(format!(
+                "{name} expected {code} on line {line}, got {output}"
+            ));
+        }
+    }
+    None
+}
+
 #[test]
 fn chapter13_rejection_difference_from_legacy() {
     let paths = litmus::rejected();
@@ -30,9 +71,9 @@ fn chapter13_rejection_difference_from_legacy() {
                 .output()
                 .unwrap()
         };
-        let new = run(&["--chapter13"]);
+        let new = run(&["--chapter13", "--json"]);
         if new.status.code() == Some(1) {
-            return None;
+            return check_marks(&name, &text, &new.stdout);
         }
         if new.status.success() {
             // The old mark snapshot already reports shared acceptances.

@@ -15,6 +15,76 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+/// Source diagnostics for failed premises of the checked program. A
+/// different premise of the same rule can still be a compiler error.
+fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
+    use proverb_core::chapter13::error::{Cause, Rule};
+    match e.cause {
+        Some(Cause::UnavailableCopy) => Failure::new(
+            303,
+            "this value is read before it is assigned on every path",
+            "Give it a value on every path that reaches this read.",
+        ),
+        Some(Cause::UnavailableMove) => Failure::new(
+            310,
+            "this value is no longer available on every path",
+            "Use the value before moving it, borrow it instead, or replace it before this use.",
+        ),
+        Some(Cause::AliasIncomplete) => Failure::new(
+            309,
+            "the borrowed place is missing a value when the alias ends",
+            "Replace the moved value before leaving this block, including on early exits.",
+        ),
+        Some(Cause::NoDrop) => Failure::new(
+            311,
+            "this value cannot be discarded",
+            "Consume or return the value on every path.",
+        ),
+        Some(Cause::LocalRoot) => Failure::new(
+            315,
+            "the returned place is local to this function",
+            "Return a place rooted in a borrowed parameter that outlives the call.",
+        ),
+        Some(Cause::DependentField) => Failure::new(
+            313,
+            "another field depends on the field returned for exclusive access",
+            "Return shared access, or update the dependent fields together.",
+        ),
+        Some(Cause::OverlappingResults) => Failure::new(
+            307,
+            "an exclusive result overlaps another returned place",
+            "Return disjoint places or use shared access for both results.",
+        ),
+        Some(Cause::BindingType) => Failure::new(
+            200,
+            "the term does not have the expected logical type",
+            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
+        ),
+        Some(Cause::TraitSignature) => Failure::new(
+            200,
+            "this method's `needs` and `gives` are not the contract its trait declares",
+            "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
+        ),
+        None => match e.rule {
+            Rule::ElabHole => Failure::new(
+                312,
+                "no fact in scope proves what this needs",
+                "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+            ),
+            Rule::CheckHold | Rule::CheckApart => Failure::new(
+                307,
+                e.detail.clone(),
+                "Use the alias, or end its block before accessing an overlapping place.",
+            ),
+            _ => Failure::new(
+                900,
+                format!("the chapter 13 checker rejected this program: {}", e.detail),
+                "Report this compiler bug. Build without --chapter13 meanwhile.",
+            ),
+        },
+    }
+}
+
 pub(crate) fn backend_error(message: String) -> Failure {
     if message.starts_with("invalid runtime IR:") || message.starts_with("compiler bug:") {
         Failure::new(
@@ -286,34 +356,7 @@ pub(crate) fn check_chapter13<'p>(
                 message: e.to_string(),
                 path: e.path.clone(),
             };
-            let failure = if e.rule == proverb_core::chapter13::error::Rule::ElabHole {
-                Failure::new(
-                    312,
-                    "no fact in scope proves what this needs",
-                    "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
-                )
-            } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
-                Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
-            } else if e.rule == proverb_core::chapter13::error::Rule::CheckTrait
-                && e.detail.contains("does not have the signature of")
-            {
-                // Types match by then (`gen.trait.contract`), so what
-                // differs is the contract, which only the checker compares.
-                Failure::new(
-                    200,
-                    "this method's `needs` and `gives` are not the contract its trait declares",
-                    "State the trait's contract, or the same with its logic fns unfolded. A different guarantee belongs in a separate method.",
-                )
-            } else {
-                Failure::new(
-                    900,
-                    format!(
-                        "the chapter 13 checker rejected this program: {}",
-                        e.detail
-                    ),
-                    "Report this compiler bug. Build without --chapter13 meanwhile.",
-                )
-            };
+            let failure = chapter13_failure(&e);
             loaded.report_chapter13(source, &error, failure, options.json)
         })?;
     // the `needs` entries and proof names that no proof, written or found,
