@@ -717,7 +717,7 @@ impl Kernel {
         let Some(&(_, j)) = self.ctor_of.get(&*c) else {
             return Ok(None);
         };
-        let Some(ci) = a.ctors_of(b).get(j).filter(|ci| ci.name == &*c) else {
+        let Some(ci) = a.ctors_of(b).get(j).filter(|ci| ci.name == *c) else {
             return Ok(None);
         };
         // the arguments of the constructor before its fields: the type's
