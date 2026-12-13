@@ -286,7 +286,9 @@ def check_live(binary, n):
 
 
 class Matched:
-    def __init__(self, work, size, depth):
+    def __init__(self, work, size, depth, baseline=None):
+        binaries = baseline.resolve() if baseline else ROOT
+        work.mkdir(exist_ok=True)
         self.work = work
         self.depth = depth
         self.size = size
@@ -299,8 +301,8 @@ class Matched:
         self.errors = work / "frames"
         self.server = sp.Popen(
             [
-                ROOT / "target/release/examples/edit_latency",
-                ROOT / "target/release/jitter",
+                binaries / "target/release/examples/edit_latency",
+                binaries / "target/release/jitter",
                 RUSTC,
             ],
             stdin=sp.PIPE,
@@ -313,6 +315,8 @@ class Matched:
         assert self.response() == b"seeded"
         self.hot = [f"hot/{name}.o" for name in names]
         self.hotcount = len(names)
+        if baseline:
+            return
         # Native AOT only re-emits the one changed leaf. Prebuild all other
         # functions and keep every cold body reachable via runtime dispatch.
         count = size - depth - 2
@@ -446,10 +450,16 @@ def measure(args):
         modes += CARGOS + ["regex-wild", "regex-lld"]
     print("Preparing fixtures", work, flush=True)
     m = Matched(work, args.size, args.depth)
+    previous = None
     rows = []
     try:
+        if args.baseline:
+            previous = Matched(work / "previous", args.size, args.depth, args.baseline)
+            modes += ["previous-lazy", "previous-prefetch"]
 
         def launch(mode, tag, verify=False):
+            if mode.startswith("previous-"):
+                return previous.run(mode.removeprefix("previous-"), tag, verify)
             if mode in MODES:
                 return m.run(mode, tag, verify)
             kind = "synth" if mode in CARGOS else "regex"
@@ -480,6 +490,8 @@ def measure(args):
             )
     finally:
         m.close()
+        if previous:
+            previous.close()
     data = {
         "versions": versions,
         "size": args.size,
@@ -522,6 +534,11 @@ if __name__ == "__main__":
         type=int,
         default=200000,
         help="Use a new base if reusing an existing work directory",
+    )
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        help="Interleave a previous Jitter build from this crate root (both release executables required)",
     )
     parser.add_argument("--only-matched", action="store_true")
     args = parser.parse_args()

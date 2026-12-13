@@ -28,7 +28,13 @@ table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:ta
 <p>Bar length shows the median. The vertical tick marks the 90th percentile. All times are milliseconds. The axis rescales when a selection changes.</p>
 <div class="box"><table id="phases"></table></div>
 <p>Phase medians are measured independently. Prefetch can overlap compilation with image preparation. Summing overlapping times will overstate elapsed time.</p>
-<section>
+<section id="registration" hidden>
+<h2>Where preparation time went</h2>
+<p>Median milliseconds from the host receiving the edit. Snapshot covers rebuilding the host index. Template covers acquisition after the snapshot, including process turnover. The first test starts after the fork and entry link.</p>
+<div class="box"><table id="prep"></table></div>
+<p>The previous build sent every name to the worker and registered all symbols up front. The current build checks referenced names in batches against the same host snapshot. Both still rebuild the entire host index and start a new template per edit.</p>
+</section>
+<section id="cargoSection">
 <h2>Cargo test baselines</h2>
 <p>Fixed workloads with incremental compilation, warm dependencies, separate target directories and no debug information. The first pair uses the 10,000-function Rust crate. The second uses an existing regression test from regex-automata 0.4.13. The selected timing endpoint applies to both pairs.</p>
 <div id="cargo" class="chart"></div>
@@ -39,7 +45,7 @@ table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:ta
 <p>Rust 1.100.1 with LLVM 23.1.5, Wild 0.11.0 and LLD 23.1.5. Jitter uses LLVM 19 ORC for linking. All variants ran serially on the same shared Linux machine with a four-CPU quota. Individual timings vary with host load.</p>
 <details open><summary>Matched path</summary>
 <p>One test calls 16 helpers and the changing leaf. Each trial changes one literal to a unique value, forcing a new object. The 17 unchanged objects on this path are shared between Jitter and AOT. The unedited functions off this path stay indexed in Jitter and are linked as one precompiled object in AOT. A runtime dispatch table keeps them reachable.</p>
-<p>Jitter keeps a running host and a disk-backed cache with a memory front end. Each edit builds a fresh snapshot and ORC template, forks and promotes every linked function. The prefetch mode starts compiling the known changed leaf during preparation. The AOT driver recompiles only the leaf and relinks the full binary. Both invoke the same rustc on identical source shapes and flags.</p></details>
+<p>Jitter keeps a running host and a disk-backed cache with a memory front end. Each edit builds a fresh snapshot and ORC template, forks and promotes every linked function. The prefetch mode starts compiling the known changed leaf during preparation. The AOT driver hardcodes the changed file. It recompiles only the leaf and relinks the full binary. This measures perfect invalidation with no dependency discovery. Both invoke the same rustc on identical source shapes and flags.</p></details>
 <details><summary>Timing boundaries and validity checks</summary><p>In-code Linux monotonic timestamps mark the first test statement, the edited body and completion of the checked work. The last marker precedes process teardown. Results and embedded revision IDs are verified. Cold builds, indexing before the first edit, file watcher debounce and disk fsync are excluded. A new native image is required for every edit. Real crate instrumentation changes the ID emitted by Regex::new while leaving the regression assertion intact.</p></details>
 </section>
 <script id="data" type="application/json">__SAMPLES__</script>
@@ -47,6 +53,14 @@ table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:ta
 const $=id=>document.getElementById(id), data=JSON.parse($('data').textContent), main=data[10000].summary_ms;
 const matched=['lazy','prefetch','aot-wild','aot-lld'], cargo=['cargo-wild','cargo-lld','regex-wild','regex-lld'];
 const names=['Jitter · lazy','Jitter · prefetch','AOT · Wild','AOT · LLD','Synthetic · Wild','Synthetic · LLD','Regex · Wild','Regex · LLD'];
+const previous=!!main['previous-lazy'], hasCargo=!!main['cargo-wild'];
+if(previous) {
+ matched.push('previous-lazy','previous-prefetch');
+ names.splice(4,0,'Prior · lazy','Prior · prefetch');
+}
+names[2]='Known leaf · Wild'; names[3]='Known leaf · LLD';
+$('registration').hidden=!previous;
+$('cargoSection').hidden=!hasCargo;
 const label=m=>names[matched.concat(cargo).indexOf(m)], fmt=n=>n.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
 function chart(id,rows,stats,metric){
  const peak=Math.max(...rows.map(m=>stats[m][metric].p90))*1.04;
@@ -55,12 +69,20 @@ function chart(id,rows,stats,metric){
 }
 function draw(){
  const d=data[$('size').value],metric=$('metric').value,s=d.summary_ms;
- $('caption').textContent=d.trials+' unique edits per configuration. Both paths compile the changed leaf with rustc. All other work is reused where possible.';
- chart('plot',matched,s,metric);chart('cargo',cargo,main,metric);
+ $('caption').textContent=d.trials+' unique edits per configuration. The AOT driver knows which single function to rebuild. Wild and LLD link all the objects into a fresh executable.';
+ chart('plot',matched,s,metric);if(hasCargo)chart('cargo',cargo,main,metric);
+ if(previous) {
+  const median=a=>{a.sort((x,y)=>x-y);return (a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2e6};
+  $('prep').innerHTML='<tr><th>Jitter mode</th><th>Snapshot</th><th>Template</th><th>Test entry</th></tr>'+['lazy','prefetch','previous-lazy','previous-prefetch'].map(m=>{
+    const rows=d.samples.filter(x=>x.mode===m);
+    return '<tr><td>'+label(m)+'</td><td>'+fmt(s[m].snapshot.median)+'</td><td>'+fmt(median(rows.map(x=>x.prepared_ns-x.snapshot_ns)))+'</td><td>'+fmt(s[m].entry.median)+'</td></tr>'
+  }).join('');
+ }
  const keys=['entry','edited','done'];
  $('phases').innerHTML='<tr><th>Median ms</th><th>Test entry</th><th>Edited body</th><th>Body done</th></tr>'+matched.map(m=>'<tr><td>'+label(m)+'</td>'+keys.map(k=>'<td>'+fmt(s[m][k].median)+'</td>').join('')+'</tr>').join('');
 }
-$('story').innerHTML='<strong>10,000 functions.</strong> The test began in '+fmt(main['aot-wild'].entry.median)+' ms with incremental AOT and Wild, '+fmt(main.lazy.entry.median)+' ms with lazy Jitter and '+fmt(main.prefetch.entry.median)+' ms with prefetch. Prefetch changed the time to reach the edited code from '+fmt(main.lazy.edited.median)+' to '+fmt(main.prefetch.edited.median)+' ms.';
+$('story').innerHTML='<strong>10,000 functions.</strong> The test began in '+fmt(main['aot-wild'].entry.median)+' ms with known-leaf AOT and Wild, '+fmt(main.lazy.entry.median)+' ms with lazy Jitter and '+fmt(main.prefetch.entry.median)+' ms with prefetch. Prefetch changed the time to reach the edited code from '+fmt(main.lazy.edited.median)+' to '+fmt(main.prefetch.edited.median)+' ms.';
+if(previous)$('story').innerHTML='<strong>10,000 functions.</strong> Registering symbols on demand reduced median test entry from '+fmt(main['previous-lazy'].entry.median)+' to '+fmt(main.lazy.entry.median)+' ms. The edited function ran at '+fmt(main.lazy.edited.median)+' ms on demand, '+fmt(main.prefetch.edited.median)+' ms with prefetch and '+fmt(main['aot-wild'].edited.median)+' ms with known-leaf AOT and Wild.';
 $('size').onchange=$('metric').onchange=draw; draw();
 $('download').onclick=()=>{const link=document.createElement('a');link.download='jitter-edits.json';link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)};
 </script></html>

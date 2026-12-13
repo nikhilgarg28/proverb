@@ -2,7 +2,7 @@
 //! Only fork here, after exec and outside Tokio and LLVM callbacks.
 use super::wire::{self, Call, Event, Header, Init};
 use crate::{
-    Bytes, Function, Program, Timings,
+    Bytes, Timings,
     orc::{Resolver, Session},
     timing::Trace,
 };
@@ -39,9 +39,17 @@ impl Resolver for Remote {
     fn timings(&self) -> Option<&Timings> {
         self.log.as_ref()
     }
-    fn fetch(&self, f: &Function, trace: Trace) -> Result<Bytes> {
+    fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
         let mut socket = self.socket.lock().unwrap();
-        wire::send(&mut *socket, &Event::Need(f.name().into()))?;
+        wire::send(
+            &mut *socket,
+            &Event::Declared(names.iter().map(|&n| n.into()).collect()),
+        )?;
+        Ok(wire::recv(&mut *socket)?)
+    }
+    fn fetch(&self, name: &str, trace: Trace) -> Result<Bytes> {
+        let mut socket = self.socket.lock().unwrap();
+        wire::send(&mut *socket, &Event::Need(name.into()))?;
         let header: Header = wire::recv(&mut *socket)?;
         if let (Some(t), Some(row)) = (trace, header.stage) {
             t.import(row);
@@ -93,7 +101,6 @@ fn guest(
     socket: UnixStream,
     session: Session,
     remote: Arc<Remote>,
-    program: &Program,
 ) -> Result<()> {
     process::set_parent_process_death_signal(Some(Signal::KILL))?;
     ensure!(process::getppid() == Some(parent), "template stopped");
@@ -104,10 +111,9 @@ fn guest(
     *remote.socket.lock().unwrap() = socket;
     let call: Call = wire::recv(&mut *remote.socket.lock().unwrap())?;
     remote.notify.store(call.promote, Ordering::Relaxed);
-    let entry = program.get(&call.entry)?;
     GUEST.with(|slot| {
         let (session, remote) = slot.get_or_init(|| (session, remote));
-        match session.run(&entry, vec![call.arg]) {
+        match session.run(&call.entry, vec![call.arg]) {
             Ok(execution) => remote.done(Ok(execution.results[0]), execution.materialized),
             Err(err) => remote.done(Err(err), session.take_names()),
         }
@@ -144,23 +150,14 @@ pub unsafe fn worker_main() -> Result<()> {
     let init: Init = wire::recv(&mut socket)?;
     limit(Resource::Core, 0)?;
     limit(Resource::As, init.memory_bytes)?;
-    // Only symbol names travel to the template. Source and cache identities
-    // stay in the host, which resolves every request against its pinned map.
-    let program = Program::new(
-        init.names
-            .into_iter()
-            .map(|n| (n, Bytes::default()))
-            .collect(),
-        [0; 32],
-    )?;
     let remote = Arc::new(Remote {
         socket: Mutex::new(socket),
         log: init.timed.then(Timings::default),
         notify: AtomicBool::new(false),
     });
-    let session = Session::new(&program, remote.clone(), fatal)?;
+    let session = Session::new(remote.clone(), fatal)?;
     for symbol in init.roots {
-        if let Err(e) = session.prelink(&program.get(&symbol)?) {
+        if let Err(e) = session.prelink(&symbol) {
             return remote.done(Err(e), session.take_names());
         }
     }
@@ -187,9 +184,8 @@ pub unsafe fn worker_main() -> Result<()> {
             // fork. Never read object payloads from the descriptor channel.
             let mut stream = UnixStream::from(fd);
             let name: String = wire::recv(&mut stream)?;
-            let f = program.get(&name)?;
             std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
-            let result = session.prelink(&f);
+            let result = session.prelink(&name);
             let reply = remote.done(result.map(|_| 0), session.take_names());
             std::mem::swap(&mut *remote.socket.lock().unwrap(), &mut stream);
             reply?;
@@ -201,7 +197,7 @@ pub unsafe fn worker_main() -> Result<()> {
         match unsafe { libc::fork() } {
             -1 => continue, // Dropping the test socket returns EOF to this caller.
             0 => {
-                let result = guest(parent, fd.into(), session, remote, &program);
+                let result = guest(parent, fd.into(), session, remote);
                 unsafe { libc::_exit(i32::from(result.is_err())) }
             }
             _ => drop(fd),

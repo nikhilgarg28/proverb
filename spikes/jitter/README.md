@@ -1,6 +1,6 @@
 # Jitter
 
-[One-function edit benchmark with rustc, Jitter, Wild and LLD](EDIT-LATENCY.md)
+[Lazy registration benchmark](Jitter-Registration.html) · [Method and prior results with rustc, Cargo, Wild and LLD](EDIT-LATENCY.md)
 
 [See the measured promotion, prelinking and multi-image results](BENCHMARKS.md).
 
@@ -48,7 +48,7 @@ python3 examples/bench.py "$j"
 python3 examples/bench.py "$j" --warm
 ```
 
-Each suite starts one template process. `--prelink NAME` links a selected function once in that template. Its callees remain lazy unless separately selected. `--prelink-all` links every body, so even an unused invalid body can fail preparation. By default, child faults promote every successfully linked function into the parent once. Newly forked cases can then inherit that code. Already running children retain their previous view. Use `--no-promote` with no prelinks for purely lazy linking. The output lists the extra bodies linked privately by each case. In this mode `--runs` repeats the cases against the same image. Cases report return values or execution errors. Assertions belong to the test adapter.
+Each suite starts one template process. Its ORC definition generator asks the host about referenced symbols as they appear. The worker receives no full list of functions. `--prelink NAME` links a selected function once in that template. Its callees remain lazy unless separately selected. `--prelink-all` links every body, so even an unused invalid body can fail preparation. By default, child faults promote every successfully linked function into the parent once. Newly forked cases can then inherit that code. Already running children retain their previous view. Use `--no-promote` with no prelinks for purely lazy linking. The output lists the extra bodies linked privately by each case. In this mode `--runs` repeats the cases against the same image. Cases report return values or execution errors. Assertions belong to the test adapter.
 
 The defaults are one slot for named tests, 30 seconds per admitted case, a 120-second preparation deadline and a 1 GiB virtual address limit per process including LLVM. A crash or timeout fails its own case. The CLI continues the suite and exits unsuccessfully if any case failed. Dropping an active run future cancels that child. The JSON report separates shared prelink costs, per-case queue and elapsed times, and first-use waits. A crash can prevent delivery of the child's final timing records.
 
@@ -97,7 +97,7 @@ j=./target/release/jitter
 
 Both flags are optional and independent. `--timings` prints the slowest requests first on stderr, in microseconds. Each batch shows the sum, nearest-rank p95 and maximum across requests, including failures. The first run of the example compiles four bodies. The second loads all four from the native cache. Repeated calls to `inc` within a session produce just one row. Prefetches are reported separately and may overlap execution.
 
-`--timings-json FILE` writes per-run events in completion order plus a separate prefetch array. Durations are integer nanoseconds. For lazy calls, `total_ns` measures entry into the materialization callback through ORC's Ready notification. It splits into `object_ns` and `orc_ns`. A failed request records the elapsed time to failure and an error. The CLI groups cache reads and writes as `cache` and labels the codegen queue as `sched`. JSON keeps each stage separate.
+`--timings-json FILE` writes per-run events in completion order plus a separate prefetch array. Durations are integer nanoseconds. For lazy calls, `total_ns` measures entry into the materialization callback through ORC's Ready notification. It splits into `object_ns` and `orc_ns`. Initial entry registration precedes this timer. A name lookup triggered by linking a caller contributes to that caller’s ORC time. The end-to-end edit benchmark includes both. A failed request records the elapsed time to failure and an error. The CLI groups cache reads and writes as `cache` and labels the codegen queue as `sched`. JSON keeps each stage separate.
 
 Library users can attach a log to a client. Call `take()` periodically to drain completed records. The log retains every event until drained.
 

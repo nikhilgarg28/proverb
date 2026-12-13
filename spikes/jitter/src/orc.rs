@@ -1,5 +1,5 @@
 //! ORC and guest frames are confined to one application thread.
-use crate::{Bytes, Client, Function, Origin, Program, Timings, timing::Trace};
+use crate::{Bytes, Client, Origin, Program, Timings, timing::Trace};
 use anyhow::{Context, Result, bail, ensure};
 use llvm_sys::{
     core::*,
@@ -45,19 +45,27 @@ pub(crate) trait Resolver: Send + Sync {
         false
     }
     fn linked(&self) {}
-    fn fetch(&self, f: &Function, trace: Trace) -> Result<Bytes>;
+    fn declared(&self, names: &[&str]) -> Result<Vec<bool>>;
+    fn fetch(&self, name: &str, trace: Trace) -> Result<Bytes>;
 }
-impl Resolver for Client {
+struct Local {
+    client: Client,
+    program: Program,
+}
+impl Resolver for Local {
     fn timings(&self) -> Option<&Timings> {
-        self.timings.as_ref()
+        self.client.timings.as_ref()
     }
-    fn fetch(&self, f: &Function, trace: Trace) -> Result<Bytes> {
-        self.blocking_request(f.clone(), trace)
+    fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
+        Ok(names.iter().map(|n| self.program.contains(n)).collect())
+    }
+    fn fetch(&self, name: &str, trace: Trace) -> Result<Bytes> {
+        self.client.blocking_request(self.program.get(name)?, trace)
     }
 }
 struct Request {
     client: Arc<dyn Resolver>,
-    f: Function,
+    name: String,
     log: Shared,
     jit: LLVMOrcLLJITRef,
 }
@@ -114,7 +122,7 @@ impl Request {
         let observer = Box::new(Observer { trace, listener });
         // Attach an asynchronous Ready lookup to the body already being
         // materialized. Waiting here would deadlock the emitting thread.
-        let name = CString::new(self.f.body()).expect("validated name");
+        let name = CString::new(format!("jitter_body_{}", self.name)).expect("validated name");
         unsafe {
             let mut order = LLVMOrcCJITDylibSearchOrderElement {
                 JD: LLVMOrcMaterializationResponsibilityGetTargetDylib(mr),
@@ -144,9 +152,9 @@ extern "C" fn materialize(ctx: *mut c_void, mr: LLVMOrcMaterializationResponsibi
     let trace = request
         .client
         .timings()
-        .map(|t| t.start(&request.f, Origin::Lazy));
+        .map(|t| t.start(&request.name, Origin::Lazy));
     let fetched = catch_unwind(AssertUnwindSafe(|| {
-        request.client.fetch(&request.f, trace.clone())
+        request.client.fetch(&request.name, trace.clone())
     }));
     let data = match fetched {
         Ok(Ok(data)) => data,
@@ -163,7 +171,7 @@ extern "C" fn materialize(ctx: *mut c_void, mr: LLVMOrcMaterializationResponsibi
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .error
-                .get_or_insert_with(|| format!("{}: {msg}", request.f.name()));
+                .get_or_insert_with(|| format!("{}: {msg}", request.name));
             unsafe {
                 LLVMOrcMaterializationResponsibilityFailMaterialization(mr);
                 LLVMOrcDisposeMaterializationResponsibility(mr);
@@ -180,7 +188,7 @@ extern "C" fn materialize(ctx: *mut c_void, mr: LLVMOrcMaterializationResponsibi
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .names
-        .push(request.f.name().to_owned());
+        .push(request.name.clone());
     unsafe {
         let buf = LLVMCreateMemoryBufferWithMemoryRangeCopy(
             data.as_ptr().cast(),
@@ -237,7 +245,6 @@ impl Drop for Session {
 }
 impl Session {
     pub(crate) fn new(
-        program: &Program,
         client: Arc<dyn Resolver>,
         failure: extern "C" fn(u64) -> u64,
     ) -> Result<Self> {
@@ -266,12 +273,97 @@ impl Session {
                 failure as *const () as u64,
                 &mut s.lazy,
             ))?;
-            for f in program.functions() {
-                s.register(&client, f)?;
-            }
+            // The C generator owns a stable allocation. Session can move
+            // (including into the child TLS slot) without invalidating it.
+            let generator = Box::new(Generator {
+                jit,
+                stubs: s.stubs,
+                lazy: s.lazy,
+                log: s.log.clone(),
+                client,
+            });
+            let dg = LLVMOrcCreateCustomCAPIDefinitionGenerator(
+                generate,
+                Box::into_raw(generator).cast(),
+                dispose_generator,
+            );
+            LLVMOrcJITDylibAddGenerator(LLVMOrcLLJITGetMainJITDylib(jit), dg);
             Ok(s)
         }
     }
+}
+
+// Borrowed handles remain valid for every lookup. Disposal only drops the
+// Rust fields and does not access the lazy managers during LLJIT teardown.
+struct Generator {
+    jit: LLVMOrcLLJITRef,
+    stubs: LLVMOrcIndirectStubsManagerRef,
+    lazy: LLVMOrcLazyCallThroughManagerRef,
+    log: Shared,
+    client: Arc<dyn Resolver>,
+}
+extern "C" fn dispose_generator(ctx: *mut c_void) {
+    drop(unsafe { Box::from_raw(ctx.cast::<Generator>()) });
+}
+
+extern "C" fn generate(
+    _: LLVMOrcDefinitionGeneratorRef,
+    ctx: *mut c_void,
+    _: *mut LLVMOrcLookupStateRef,
+    _: LLVMOrcLookupKind,
+    _: LLVMOrcJITDylibRef,
+    _: LLVMOrcJITDylibLookupFlags,
+    symbols: LLVMOrcCLookupSet,
+    count: usize,
+) -> LLVMErrorRef {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let generator = unsafe { &*ctx.cast::<Generator>() };
+        // LLVM owns the lookup set and its names for this callback only.
+        // x86-64 Linux has no platform mangling prefix.
+        let mut names = std::collections::BTreeSet::new();
+        for i in 0..count {
+            let ptr = unsafe { (*symbols.add(i)).Name };
+            let symbol = unsafe { CStr::from_ptr(LLVMOrcSymbolStringPoolEntryStr(ptr)) };
+            let Ok(symbol) = symbol.to_str() else {
+                continue;
+            };
+            if let Some(name) = symbol
+                .strip_prefix("jitter_call_")
+                .or_else(|| symbol.strip_prefix("jitter_body_"))
+                .filter(|n| crate::valid_name(n))
+            {
+                names.insert(name);
+            }
+        }
+        if names.is_empty() {
+            return Ok(());
+        }
+        // Query only the pinned snapshot, once per miss batch. Leave absent
+        // imports undefined so ORC diagnoses them even on untaken branches.
+        let names: Vec<_> = names.into_iter().collect();
+        let declared = generator.client.declared(&names)?;
+        ensure!(
+            declared.len() == names.len(),
+            "invalid declaration response"
+        );
+        for (name, found) in names.into_iter().zip(declared) {
+            if found {
+                generator.register(name)?;
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    }));
+    match result {
+        Ok(Ok(())) => null_mut(),
+        Ok(Err(e)) => {
+            let msg = CString::new(e.to_string()).unwrap_or_default();
+            unsafe { LLVMCreateStringError(msg.as_ptr()) }
+        }
+        Err(_) => unsafe { LLVMCreateStringError(c"symbol resolver panicked".as_ptr()) },
+    }
+}
+
+impl Generator {
     fn intern(&self, name: &str) -> LLVMOrcSymbolStringPoolEntryRef {
         let name = CString::new(name).expect("validated name");
         unsafe { LLVMOrcLLJITMangleAndIntern(self.jit, name.as_ptr()) }
@@ -285,16 +377,16 @@ impl Session {
             check(err)
         }
     }
-    fn register(&self, client: &Arc<dyn Resolver>, f: &Function) -> Result<()> {
+    fn register(&self, name: &str) -> Result<()> {
         unsafe {
             let req = Box::new(Request {
-                client: client.clone(),
-                f: f.clone(),
+                client: self.client.clone(),
+                name: name.to_owned(),
                 log: self.log.clone(),
                 jit: self.jit,
             });
             let mut symbol = LLVMOrcCSymbolFlagsMapPair {
-                Name: self.intern(&f.body()),
+                Name: self.intern(&format!("jitter_body_{name}")),
                 Flags: flags(),
             };
             let mu = LLVMOrcCreateCustomMaterializationUnit(
@@ -309,9 +401,9 @@ impl Session {
             );
             self.define(mu)?;
             let mut pair = LLVMOrcCSymbolAliasMapPair {
-                Name: self.intern(&f.gate()),
+                Name: self.intern(&format!("jitter_call_{name}")),
                 Entry: LLVMOrcCSymbolAliasMapEntry {
-                    Name: self.intern(&f.body()),
+                    Name: self.intern(&format!("jitter_body_{name}")),
                     Flags: flags(),
                 },
             };
@@ -324,6 +416,8 @@ impl Session {
             ))
         }
     }
+}
+impl Session {
     fn lookup(&self, symbol: &str) -> Result<u64> {
         let name = CString::new(symbol)?;
         let mut addr = 0;
@@ -344,16 +438,16 @@ impl Session {
         }
         Ok(())
     }
-    pub(crate) fn prelink(&self, f: &Function) -> Result<()> {
-        self.lookup(&f.body())?;
-        self.lookup(&f.gate())?;
+    pub(crate) fn prelink(&self, name: &str) -> Result<()> {
+        self.lookup(&format!("jitter_body_{name}"))?;
+        self.lookup(&format!("jitter_call_{name}"))?;
         Ok(())
     }
     pub(crate) fn take_names(&self) -> Vec<String> {
         std::mem::take(&mut self.log.lock().unwrap().names)
     }
-    pub(crate) fn run(&self, entry: &Function, inputs: Vec<u64>) -> Result<Execution> {
-        let addr = self.lookup(&entry.gate())?;
+    pub(crate) fn run(&self, entry: &str, inputs: Vec<u64>) -> Result<Execution> {
+        let addr = self.lookup(&format!("jitter_call_{entry}"))?;
         ensure!(addr != 0, "null entry");
         // The API requires a trusted backend/store and the exact unary C ABI.
         let entry = unsafe { std::mem::transmute::<u64, extern "C" fn(u64) -> u64>(addr) };
@@ -383,10 +477,66 @@ impl Client {
         std::thread::Builder::new()
             .name("jitter-app".into())
             .spawn(move || {
-                let result = Session::new(&program, Arc::new(client), failed)
-                    .and_then(|s| s.run(&program.get("main")?, inputs));
+                let result = program.get("main").and_then(|_| {
+                    Session::new(Arc::new(Local { client, program }), failed)?.run("main", inputs)
+                });
                 let _ = tx.send(result);
             })?;
         rx.await.context("application thread stopped")?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Codegen, demo};
+
+    struct RecordingResolver {
+        program: Program,
+        queries: Mutex<Vec<String>>,
+    }
+    impl Resolver for RecordingResolver {
+        fn timings(&self) -> Option<&Timings> {
+            None
+        }
+        fn declared(&self, names: &[&str]) -> Result<Vec<bool>> {
+            self.queries
+                .lock()
+                .unwrap()
+                .extend(names.iter().map(|n| n.to_string()));
+            Ok(names.iter().map(|n| self.program.contains(n)).collect())
+        }
+        fn fetch(&self, name: &str, _: Trace) -> Result<Bytes> {
+            let ir = match name {
+                "main" => r#"[{"IfZero":["zero","inc"]}]"#,
+                "inc" => r#"[{"Add":1}]"#,
+                _ => bail!("unexpected materialization of {name}"),
+            };
+            Ok(demo::Llvm
+                .emit(&self.program.get(name)?, ir.as_bytes())?
+                .into())
+        }
+    }
+
+    #[test]
+    fn only_referenced_names_are_registered_and_only_calls_fetch_bodies() -> Result<()> {
+        let resolver = Arc::new(RecordingResolver {
+            program: demo::program(demo::EXAMPLE)?,
+            queries: Mutex::default(),
+        });
+        let session = Session::new(resolver.clone(), failed)?;
+        assert!(resolver.queries.lock().unwrap().is_empty());
+        session.prelink("main")?;
+        assert_eq!(session.take_names(), ["main"]);
+        // An untaken branch needs a gate for relocation. Unreferenced
+        // declarations in the same program must remain entirely invisible.
+        let mut names = resolver.queries.lock().unwrap().clone();
+        names.sort();
+        assert_eq!(names, ["inc", "main", "zero"]);
+        let run = session.run("main", vec![4, 8])?;
+        assert_eq!(run.results, [5, 9]);
+        assert_eq!(run.materialized, ["inc"]);
+        assert_eq!(resolver.queries.lock().unwrap().len(), 3);
+        Ok(())
     }
 }
