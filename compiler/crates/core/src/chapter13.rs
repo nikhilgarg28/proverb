@@ -951,8 +951,6 @@ pub struct FnSig {
     /// (`core.check.logical-results`). Only a function with no body has any.
     #[serde(default)]
     pub results: usize,
-    pub scope_enter: bool,
-    pub scope_exit: bool,
     pub c_abi: bool,
     pub drop_def: bool,
     /// Marked `#[attr(Erase)]` (RFC 0023): checked by `core.check.erase`,
@@ -1188,6 +1186,11 @@ pub struct TraitDecl {
     /// Its associated types (`core.ty.assoc`).
     #[serde(default)]
     pub assocs: Vec<String>,
+    /// The logical parameters of an associated type that takes them
+    /// (`gen.assoc`: `type Inside<k: Key>`), with their types, written over
+    /// `Self` and the trait's parameters as a member's signature is.
+    #[serde(default)]
+    pub assoc_params: Vec<(String, Vec<(String, Ty)>)>,
     /// `trait I: I' + ..`: its supertraits, which every implementer also
     /// implements and every bound `a: I` brings (`core.check.trait`).
     #[serde(default)]
@@ -1231,6 +1234,10 @@ pub struct Impl {
     /// The associated types it gives.
     #[serde(default)]
     pub assoc_tys: Vec<(String, Ty)>,
+    /// For an associated type with logical parameters, the names its
+    /// definition binds them to (`type Inside<k: Lifetime> = Ref<k, T>`).
+    #[serde(default)]
+    pub assoc_binders: Vec<(String, Vec<String>)>,
     /// The function it names for each runtime member.
     #[serde(default)]
     pub members: Vec<(String, String)>,
@@ -1318,6 +1325,10 @@ pub struct Program {
     /// constructors and recursor may not be named.
     #[serde(default)]
     pub reserved: LayeredVec<String>,
+    /// The trait that is `std`'s language item `scope` (`core.check.enter`),
+    /// if the program has it.
+    #[serde(default)]
+    pub scope_trait: Option<String>,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -1482,6 +1493,8 @@ impl Program {
             statics: self.statics.after(&prelude.statics),
             bound: self.bound.after(&prelude.bound),
             reserved: self.reserved.after(&prelude.reserved),
+            // the `scope` item is declared once, in the prelude or the program
+            scope_trait: self.scope_trait.or_else(|| prelude.scope_trait.clone()),
         }
     }
 }

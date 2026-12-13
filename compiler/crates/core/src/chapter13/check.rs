@@ -2200,7 +2200,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.sig(self.st, &f.callee) else {
                     return Err(no_sig(&f.callee));
                 };
-                if fs.scope_exit {
+                if k.scope_exit(self.st, &f.callee) {
                     // `RValOk.exitCall`
                     let [
                         Arg::Shr {
@@ -2262,7 +2262,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 } else {
                     let (fs, inst, s2, ws, _, _) = self.passes(s, f, args, largs, apart)?;
                     need!(
-                        !fs.scope_enter,
+                        !self.k.scope_enter(self.st, &f.callee),
                         Rule::CheckEnter,
                         "a function implementing Scope::enter is called only by enter"
                     );
@@ -4035,7 +4035,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (fs, inst, s2, ws, used, pu) = self.passes(&s, f, args, largs, apart)?;
                 need!(
-                    !fs.scope_enter && !fs.scope_exit,
+                    !self.k.scope_enter(self.st, &f.callee) && !self.k.scope_exit(self.st, &f.callee),
                     Rule::CheckEnter,
                     "a scope function is not called as an accessor"
                 );
@@ -4109,7 +4109,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     fail!(Rule::CheckEnter, "no such function")
                 };
                 need!(
-                    fs.scope_enter,
+                    k.scope_enter(self.st, &f.callee),
                     Rule::CheckEnter,
                     "the function does not implement Scope::enter"
                 );
@@ -4172,7 +4172,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckEnter,
                     "enter does not give a permission"
                 );
-                let exit = k.exit_of(f);
+                let key_tm = var(self.st, key);
+                let exit = k.exit_of(f, key_tm);
                 for h in &mut s1.holds {
                     if h.name == *x {
                         h.entered = true;
@@ -4505,10 +4506,27 @@ fn impls_ok(k: &Kernel<'_>, st: &mut Store, base: Option<&Program>) -> Chk<()> {
         // receiver, arguments and associated types, under its parameters.
         {
             let under = k.scoped(i.type_params.clone());
+            // an associated type with logical parameters is a function of
+            // them
             let assocs = t
                 .assocs
                 .iter()
-                .map(|n| under.model_image(st, lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never)))
+                .map(|n| {
+                    let u = lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never);
+                    let as_: Vec<Tm> = super::kernel::assoc_index_tys(t, n, &i.ty)
+                        .iter()
+                        .map(|a| under.image(st, a))
+                        .collect();
+                    let bs = lookup(&i.assoc_binders, n.as_str()).cloned().unwrap_or_default();
+                    let sigma: Vec<(String, Tm)> = bs
+                        .iter()
+                        .enumerate()
+                        .map(|(j, b)| (b.clone(), mk::bound(st, (bs.len() - 1 - j) as u32)))
+                        .collect();
+                    let u = u.subst(st, &[], &sigma);
+                    let m = under.model_image(st, &u);
+                    as_.iter().rev().fold(m, |body, d| mk::lam(st, *d, body))
+                })
                 .collect();
             let args = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let me = under.model_image(st, &i.ty);

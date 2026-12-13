@@ -73,8 +73,6 @@ fn fields_left_out_of_json_read_back() {
         gives: vec![],
         results: 0,
         held: vec![],
-        scope_enter: false,
-        scope_exit: false,
         c_abi: false,
         drop_def: false,
         erased: false,
