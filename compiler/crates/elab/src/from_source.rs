@@ -188,10 +188,10 @@ pub fn chapter13_program_after(
     elaborate_client(
         st,
         own_trees(resolved, checked)?,
-        checked.identities.as_deref(),
+        Some(&checked.sigs.identities),
         std_env,
         library,
-        1,
+        1.into(),
         None,
     )
 }
@@ -203,18 +203,18 @@ pub fn chapter13_program_parallel(
     checked: proverb_types::Checked,
     std_env: &Env,
     library: &c::Program,
-    threads: usize,
+    schedule: proverb_work::Schedule<'_>,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let identities = checked.identities.clone();
+    let identities = checked.sigs.identities.clone();
     let own = collect_trees(typed_out::into_trees(resolved, checked))?;
     elaborate_client(
         st,
         own,
-        identities.as_deref(),
+        Some(&identities),
         std_env,
         library,
-        threads,
+        schedule,
         cache,
     )
 }
@@ -225,11 +225,11 @@ fn elaborate_client(
     identities: Option<&proverb_types::identity::Identities>,
     std_env: &Env,
     library: &c::Program,
-    threads: usize,
+    schedule: proverb_work::Schedule<'_>,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let env = std_env.clone().source(&own).with(st, &own);
-    after_with_workers(st, &env, &own, library, threads, identities, cache)
+    after_with_workers(st, &env, &own, library, schedule, identities, cache)
         .map_err(elaboration_stop)
 }
 
@@ -489,16 +489,34 @@ mod tests {
             }
             let env = Env::empty(width).source(&own).with(st, &own);
             let depth = st.lineage().len();
-            let actual =
-                after_with_workers(st, &env, &own, c::prelude(), 3, None, Some(&mut cache))
-                    .unwrap();
+            let ids = &checked.sigs.identities;
+            let last = own.last().unwrap();
+            let key = ids
+                .of(proverb_resolve::FileId(last.file), last.node.0)
+                .unwrap();
+            let requests = proverb_work::Requests::default();
+            let _ticket = requests.request(key, proverb_work::Priority::Blocking);
+            let actual = after_with_workers(
+                st,
+                &env,
+                &own,
+                c::prelude(),
+                proverb_work::Schedule {
+                    threads: 3,
+                    requests: Some(&requests),
+                },
+                Some(ids),
+                Some(&mut cache),
+            )
+            .unwrap();
             assert_eq!(cache.counts(), (own.len() - misses, misses));
             if misses == 0 {
                 assert_eq!(st.lineage().len(), depth);
             }
             // Recompute every declaration in the same term arena so
             // equality covers term IDs as well as statement origins.
-            let clean = after_with_workers(st, &env, &own, c::prelude(), 1, None, None).unwrap();
+            let clean =
+                after_with_workers(st, &env, &own, c::prelude(), 1.into(), None, None).unwrap();
             assert_eq!(actual, clean);
         };
         run(&mut st, [1; 5], false, 64, 5);

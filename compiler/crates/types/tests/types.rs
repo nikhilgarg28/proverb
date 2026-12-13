@@ -595,3 +595,85 @@ fn exporting_on_the_body_worker_matches_the_batch_walk() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
+    use proverb_types::identity::Identities;
+    use proverb_work::{Priority, Requests};
+    use std::sync::Mutex;
+
+    let (std, types) = prefix();
+    let mut source = "fn first() -> u32 { last() }\n".to_owned();
+    for i in 0..100 {
+        source.push_str(&format!("fn unrelated{i}() -> u32 {{ 0u32 }}\n"));
+    }
+    source.push_str("fn last() -> u32 { 42u32 }");
+    let sources = PackageSource::from_example(&source);
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+    let expected = proverb_types::typed_out::emit_all(&resolved, &batch);
+    let ids = Identities::new(&resolved.world);
+    let key = |tree: &proverb_typed::TypedDecl| {
+        ids.of(proverb_resolve::FileId(tree.file), tree.node.0)
+            .unwrap()
+    };
+    let last = key(expected.last().unwrap().1.as_ref().unwrap());
+    for workers in [1, 4] {
+        let requests = Requests::default();
+        let ticket = Mutex::new(None);
+        let observed = Mutex::new(Vec::new());
+        let ready = |id, tree: &proverb_typed::TypedDecl| {
+            assert_eq!(key(tree), id);
+            let path = tree.path_of(tree.path);
+            observed.lock().unwrap().push(path.to_owned());
+            if path == "example::first" {
+                *ticket.lock().unwrap() = Some(requests.request(last, Priority::Blocking));
+            }
+        };
+        let stream = proverb_types::ExportRequests {
+            priorities: &requests,
+            ready: &ready,
+        };
+        let (checked, _) = stream.check(types, &resolved, workers, target, None);
+        let names = observed.into_inner().unwrap();
+        assert_eq!(names.len(), 102);
+        if workers == 1 {
+            assert_eq!(names[0], "example::first");
+            assert_eq!(names[1], "example::last");
+        }
+        assert_eq!(
+            proverb_types::typed_out::into_trees(&resolved, checked),
+            expected
+        );
+    }
+}
+
+#[test]
+fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
+    let (std, types) = prefix();
+    let sources =
+        PackageSource::from_example("fn good() -> u32 { 42u32 } fn unused() -> u32 { true }");
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let target = proverb_target::Target::host();
+    let (reference, _) = proverb_types::check_for_export(types, &resolved, 1, target, None);
+    assert!(reference.errors() > 0);
+    let requests = proverb_work::Requests::default();
+    let names = std::sync::Mutex::new(Vec::new());
+    let stream = proverb_types::ExportRequests {
+        priorities: &requests,
+        ready: &|_, tree| {
+            names
+                .lock()
+                .unwrap()
+                .push(tree.path_of(tree.path).to_owned())
+        },
+    };
+    let (checked, _) = stream.check(types, &resolved, 4, target, None);
+    assert_eq!(names.into_inner().unwrap(), ["example::good"]);
+    assert_eq!(checked.exported_functions(), 0);
+    assert_eq!(checked.errors(), reference.errors());
+    assert_eq!(checked.render(&resolved), reference.render(&resolved));
+}
