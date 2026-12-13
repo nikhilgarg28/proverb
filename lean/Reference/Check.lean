@@ -3308,14 +3308,72 @@ partial def templateStruct (n : Nat) : B Unit := do
   for list in (f.nodes n).filter (f.kind · == "FieldList") do
     for c in f.nodes list do templateItem c .fields
 
+/-- Whether the macro's result is the language's `Impl`, `Impl<S>` or
+`Impl<S: X>` (`macro.value.impl`). -/
+partial def resultIsImpl : B Bool := do
+  let cx ← read
+  let ret := (cx.sig.written.map (·.2)).getD cx.sig.ret
+  match ret with
+  | .adt k _ => return cx.w.lang["macros.impl"]? == some k
+  | _ => return false
+
+/-- Whether an `impl` a template declares is the one its macro's result
+says: of the trait `X` of `Impl<S: X>`, or inherent for `Impl<S>`
+(`macro.value.impl`). -/
+partial def declaredImplementation (n : Nat) (iface : Option Nat) : B Bool := do
+  if !(← resultIsImpl) then return true
+  let cx ← read
+  let tf := cx.w.files[cx.fi]!
+  let written : Option String := do
+    let i ← iface
+    let tok ← (segments tf.src i).1.back?
+    let .item key ← tf.names[tok]? | none
+    return key
+  -- a result whose bound was reported is not checked against
+  let decl := cx.w.files[cx.sig.file]!.src
+  let wrote := match decl.child cx.sig.node "Ret" with
+    | some r => (List.range (decl.elems[r]!.next - r)).any (fun k => decl.kind (r + k) == "WherePred")
+    | none => false
+  if cx.sig.declares.isNone && wrote then return false
+  match (cx.sig.declares.map (·.key)), iface with
+  | none, none => return true
+  | some x, some _ => if written == some x then return true
+  | _, _ => pure ()
+  report "P0284" (iface.getD n)
+  return false
+
+/-- Whether the type an `impl` a derive macro's template declares is for
+is the subject's, `S` of `s: Struct<S>` (`macro.value.impl`). -/
+partial def forSubject (target : Nat) (ty : Ty) : B Bool := do
+  if !(← resultIsImpl) then return true
+  let cx ← read
+  let subject : Option Nat := match cx.sig.written with
+    | some (ps, _) => match (ps[0]? : Option Ty) with
+      | some (.adt _ [.param i]) => some i
+      | _ => none
+    | none => none
+  let some i := subject | return true
+  match ty with
+  | .param j => if i == j then return true
+  | .unknown | .error => return false
+  | _ => pure ()
+  report "P0284" target
+  return false
+
 /-- An `impl` a template declares: each method's signature in the macro's
 scope, then its body (`macro.template.opaque`). -/
 partial def templateImpl (n : Nat) : B Unit := do
   let f ← file
   -- not built yet: P0272, which the compiler reports
-  if f.has n "For" || f.has n "Generics" then return
-  let some target := (f.nodes n).find? (fun c => isTemplateType (f.kind c)) | return
+  if f.has n "Generics" then return
+  let paths := (f.nodes n).filter (fun c => isTemplateType (f.kind c))
+  let (iface, target) ← match f.has n "For", paths.toList with
+    | true, i :: t :: _ => pure (some i, t)
+    | false, t :: _ => pure (none, t)
+    | _, _ => return
+  if !(← declaredImplementation n iface) then return
   let selfTy ← templateType target
+  if !(← forSubject target selfTy) then return
   let some list := f.child n "ItemList" | return
   for c in f.nodes list do
     match f.kind c with
@@ -5729,7 +5787,7 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0256", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "P0279", "P0280", "P0281", "P0282", "P0283", "W0002", "W0003", "W0005"]
+   "P0219", "P0220", "P0221", "P0222", "P0226", "P0231", "P0235", "P0236", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0256", "P0270", "P0271", "P0273", "P0274", "P0275", "P0276", "P0277", "P0278", "P0279", "P0280", "P0281", "P0282", "P0283", "P0284", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -6328,6 +6386,36 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64)
         else if fixed.contains name then
           out := out.modify fi fun r => {r with errors := r.errors.push ("P0201", f.line c)}
         else fixed := fixed.push name
+  -- A type argument with a bound, `S: X`, is written only as the argument
+  -- of a derive macro's result `Impl` (`macro.value.impl`).
+  for fi in [:files.size] do
+    let tf := files[fi]!
+    let f := tf.src
+    let mut allowed : Array Nat := #[]
+    for n in [:f.elems.size] do
+      if f.kind n != "MacroItem" then continue
+      let some i := w.fnOf[keyOf tf n]? | continue
+      if let some (arg, _) := declaredArg w fi n w.fns[i]!.generics then
+        allowed := allowed.push arg
+    -- in a macro's result, a name resolution did not find is reported
+    -- there
+    let mut unresolved : Array Nat := #[]
+    for n in [:f.elems.size] do
+      if f.kind n != "MacroItem" then continue
+      let some r := f.child n "Ret" | continue
+      for c in [r:f.elems[r]!.next] do
+        if f.kind c != "WherePred" then continue
+        let some tp := f.child c "PathType" | continue
+        let some tok := (segments f tp).1.back? | continue
+        let missing := match tf.names[tok]? with
+          | none | some .unresolved => true
+          | _ => false
+        if missing then unresolved := unresolved.push c
+    for n in [:f.elems.size] do
+      if f.kind n != "GenericArgs" then continue
+      for c in f.nodes n do
+        if f.kind c == "WherePred" && !allowed.contains c && !unresolved.contains c then
+          out := out.modify fi fun r => {r with errors := r.errors.push ("P0284", f.line c)}
   -- The arguments of derives (`gen.derive.args`): `Model` takes
   -- `derive(..)`, any other derive nothing.
   for fi in [:files.size] do

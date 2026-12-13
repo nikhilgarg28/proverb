@@ -210,6 +210,10 @@ after the trait's own type arguments. Anywhere else a binding is an error
 (`P0022`). Whether `N` names an associated type of the trait, once, is
 for resolution.
 
+*(change)* A type argument may also be a name with bounds, `S: X`. It is
+written only as the argument of a derive macro's result `Impl<S: X>`
+(`macro.value.impl`); the checker reports it anywhere else.
+
 r[syntax.data]
 Structures, enumerations, unions, permissions and propositions are:
 
@@ -265,6 +269,7 @@ path-type   = `::`? segment (`::` segment)* (`(` list(expr) `)`)?
 segment     = (name | `Self` | `self` | `crate` | `super`) generic-args?
 generic-args = `<` list(generic-arg) `>`
 generic-arg = type | literal | `-` number | block
+            | name `:` bounds                       -- macro.value.impl
 ```
 
 An array type's `;` is followed by its length.

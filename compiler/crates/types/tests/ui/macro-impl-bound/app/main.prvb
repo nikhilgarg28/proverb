@@ -1,0 +1,44 @@
+use std::macros::{Struct, Impl};
+
+pub trait Same { fn same(&self) -> u32; }
+pub trait Other { fn other(&self) -> u32; }
+
+// accept: the trait the templates implement
+macro fn ok<S>(_s: Struct<S>) -> Impl<S: Same> {
+    `impl Same for S { fn same(&self) -> u32 { 1u32 } }`
+}
+
+// reject: a bound is written only in a derive macro's result
+fn elsewhere<T>(_x: Option<T: Same>) {}
+
+// reject: one trait
+macro fn two<S>(_s: Struct<S>) -> Impl<S: Same + Other> {
+    `impl Same for S { fn same(&self) -> u32 { 1u32 } }`
+}
+
+// reject: not a type parameter of the macro
+macro fn named<S>(_s: Struct<S>) -> Impl<u32: Same> {
+    `impl Same for S { fn same(&self) -> u32 { 1u32 } }`
+}
+
+// reject: an inherent implementation, where the result names `Same`
+macro fn inherent<S>(_s: Struct<S>) -> Impl<S: Same> {
+    `impl S { fn f(&self) {} }`
+}
+
+// reject: another trait
+macro fn other<S>(_s: Struct<S>) -> Impl<S: Same> {
+    `impl Other for S { fn other(&self) -> u32 { 1u32 } }`
+}
+
+// reject: `Impl<S>` is inherent
+macro fn plain<S>(_s: Struct<S>) -> Impl<S> {
+    `impl Same for S { fn same(&self) -> u32 { 1u32 } }`
+}
+
+// reject: not for the subject's type
+macro fn wide<S>(_s: Struct<S>) -> Impl<S: Same> {
+    `impl Same for u32 { fn same(&self) -> u32 { 1u32 } }`
+}
+
+fn main() {}

@@ -94,6 +94,10 @@ pub const MACRO_COLLISION: Code = Code(281);
 pub const MACRO_REQUIRE: Code = Code(282);
 /// `macro.require`: a field a derive requires a bound of does not meet it.
 pub const MACRO_REQUIREMENT: Code = Code(283);
+/// `macro.value.impl`: a type argument with a bound, `S: X`, written other
+/// than as the argument of a derive macro's result `Impl`, or a template
+/// that declares other than the implementation the result names.
+pub const MACRO_IMPL: Code = Code(284);
 /// RFC 0051 `mod.spec.restate`: an implementation's copy of an open
 /// function, or a restating `impl` block, differs from the spec
 pub const SPEC_RESTATE: Code = Code(251);
@@ -176,6 +180,7 @@ pub const ALL: &[Code] = &[
     MACRO_COLLISION,
     MACRO_REQUIRE,
     MACRO_REQUIREMENT,
+    MACRO_IMPL,
     SPEC_RESTATE,
     SPEC_FIELDS,
     SPEC_INCOMPLETE,

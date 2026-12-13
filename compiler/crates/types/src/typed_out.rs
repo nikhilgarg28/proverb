@@ -123,10 +123,14 @@ pub fn impl_path(resolved: &Resolved, sigs: &Sigs, id: crate::items::ImplId) -> 
     {
         return item_path(resolved, adt);
     }
-    format!(
-        "{module}::impl#{}",
-        sigs.identities.module_mark(imp.file, imp.node)
-    )
+    // a generated implementation is known by its subject, macro and
+    // template together (`Identities::generated`), since one template
+    // declares one for each subject
+    let mark = match imp.generated.and_then(|g| g.identity) {
+        Some(identity) => identity[..4].iter().map(|b| format!("{b:02x}")).collect(),
+        None => sigs.identities.module_mark(imp.file, imp.node),
+    };
+    format!("{module}::impl#{mark}")
 }
 
 /// The typed tree of a runtime function with a checked body, or of one

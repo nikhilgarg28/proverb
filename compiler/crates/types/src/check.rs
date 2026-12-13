@@ -1061,6 +1061,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         is_macro: false,
         compile_time: false,
         written: None,
+        declares: None,
         permission_step: false,
         owner: Some(id),
         self_ty: Some(imp.self_ty),
@@ -1172,6 +1173,7 @@ pub(crate) fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         is_macro: false,
         compile_time: false,
         written: None,
+        declares: None,
         permission_step: false,
         owner: None,
         self_ty: None,
@@ -4616,6 +4618,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             equalities: Vec::new(),
             some: SomeAt::No,
             spliced: Some(&self.spliced),
+            declares: None,
         }
     }
 

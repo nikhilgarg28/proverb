@@ -1,0 +1,11 @@
+error[P0200]: `same` returns `u8` here, and `u32` in `Same`
+  --> app/main.prvb:12:42
+   |
+ 3 | pub trait Same { fn same(&self) -> u32; }
+   |                     ---- declared here
+...
+12 |     `impl Same for S { fn same(&self) -> u8 { 1u8 } }`
+   |                                          ^^ differs from the trait's declaration
+   |
+   = a member of an implementation has the signature its trait declares, with `Self` and the trait's parameters in place
+

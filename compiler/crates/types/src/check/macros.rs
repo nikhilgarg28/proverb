@@ -955,19 +955,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// method's signature is lowered in the macro's scope, then its body
     /// is checked as a function's (`macro.template.opaque`).
     fn template_impl(&mut self, n: Node<'r>) {
-        if n.child(K::For).is_some() || n.child(K::Generics).is_some() {
+        if n.child(K::Generics).is_some() {
             self.report(Diagnostic::new(
                 codes::MACRO_NOT_BUILT,
-                "an implementation of a trait, or a generic one, in a template is not built yet",
+                "a generic implementation in a template is not built yet",
                 n.span(),
                 "not built yet",
             ));
             return;
         }
-        let Some(target) = n.children().find(|c| is_template_type(c.kind())) else {
-            return;
+        let paths: Vec<Node<'r>> = n
+            .children()
+            .filter(|c| is_template_type(c.kind()))
+            .collect();
+        let (interface, target) = match (n.child(K::For).is_some(), paths.as_slice()) {
+            (true, [i, t, ..]) => (Some(*i), *t),
+            (false, [t, ..]) => (None, *t),
+            _ => return,
         };
+        if !self.declared_implementation(n, interface) {
+            return;
+        }
         let self_ty = self.template_type(target);
+        if !self.for_subject(target, self_ty) {
+            return;
+        }
         let Some(list) = n.child(K::ItemList) else {
             return;
         };
@@ -981,6 +993,87 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     c.span(),
                     "not built yet",
                 )),
+            }
+        }
+    }
+
+    /// Whether an `impl` a template declares is the one its macro's result
+    /// says: of the trait `X` of `Impl<S: X>`, or inherent for `Impl<S>`
+    /// (`macro.value.impl`). Where the result says neither, any is.
+    fn declared_implementation(&mut self, n: Node<'r>, interface: Option<Node<'r>>) -> bool {
+        let lang = |cx: &Self, name: &str| cx.cx.reader.resolved().world.lang_item(name);
+        let impl_item = lang(self, "macros.impl");
+        let result = self.sig.own_ret();
+        let of_impl = matches!(self.kind(result), Kind::Adt(id, _) if Some(id) == impl_item);
+        if !of_impl {
+            return true;
+        }
+        let written = interface
+            .and_then(crate::items::last_segment)
+            .and_then(|last| self.cx.reader.def(self.file, last.index()));
+        let declared = self.sig.declares.as_ref().map(|d| d.interface);
+        // a result whose bound was reported is not checked against
+        if declared.is_none()
+            && self
+                .cx
+                .reader
+                .node(self.sig.file, self.sig.node)
+                .child(K::Ret)
+                .is_some_and(writes_bound)
+        {
+            return false;
+        }
+        let (message, label) = match (declared, written) {
+            (None, None) => return true,
+            (Some(x), Some(Def::Item(w))) if x == w => return true,
+            (None, Some(_)) => (
+                "the macro's result `Impl<S>` is an inherent implementation, and this template implements a trait",
+                "implements a trait",
+            ),
+            (Some(_), None) => (
+                "the macro's result says the trait its templates implement, and this template declares an inherent implementation",
+                "not an implementation of that trait",
+            ),
+            (Some(_), Some(_)) => (
+                "the macro's result says the trait its templates implement, and this template implements another",
+                "another trait",
+            ),
+        };
+        let at = interface.map_or(n.span(), |i| i.span());
+        self.report(
+            Diagnostic::new(codes::MACRO_IMPL, message, at, label)
+                .note("every template of a derive macro declares the implementation its result names, `Impl<S>` or `Impl<S: X>`"),
+        );
+        false
+    }
+
+    /// Whether the type an `impl` a derive macro's template declares is for
+    /// is the subject's, `S` of `s: Struct<S>`: what a use generates is for
+    /// the subject's type (`macro.value.impl`).
+    fn for_subject(&mut self, target: Node<'r>, ty: Ty) -> bool {
+        let impl_item = self.cx.reader.resolved().world.lang_item("macros.impl");
+        let result = self.sig.own_ret();
+        if !matches!(self.kind(result), Kind::Adt(id, _) if Some(id) == impl_item) {
+            return true;
+        }
+        let Some(subject) = crate::declaring::subject_param(self.cx.sigs, self.sig) else {
+            return true;
+        };
+        match self.kind(ty) {
+            Kind::Param(i) if i as usize == subject => true,
+            Kind::Unknown | Kind::Error => false,
+            _ => {
+                let shown = self.show(ty);
+                self.report(
+                    Diagnostic::new(
+                        codes::MACRO_IMPL,
+                        format!("a derive macro's template implements for the subject's type, and this one for `{shown}`"),
+                        target.span(),
+                        "not the subject's type",
+                    )
+                    .note("write the type parameter the subject gives, `S` of `s: Struct<S>`"),
+                );
+                false
             }
         }
     }
@@ -1100,4 +1193,9 @@ fn is_template_type(k: K) -> bool {
 /// fields.
 fn is_fill_body(k: K) -> bool {
     matches!(k, K::Block | K::ItemList | K::FieldList)
+}
+
+/// Whether a type as written has a type argument with a bound, `S: X`.
+fn writes_bound(n: Node<'_>) -> bool {
+    n.kind() == K::WherePred || n.children().any(writes_bound)
 }

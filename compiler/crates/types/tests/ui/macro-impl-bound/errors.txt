@@ -1,0 +1,52 @@
+error[P0284]: a type argument with a bound is written only in a derive macro's result, `Impl<S: X>`
+  --> app/main.prvb:12:28
+   |
+12 | fn elsewhere<T>(_x: Option<T: Same>) {}
+   |                            ^^^^^^^ not a derive macro's result
+   |
+   = elsewhere, write the bound on the type parameter: `<S: X>`
+
+error[P0284]: a derive macro's result implements one trait, `Impl<S: X>`
+  --> app/main.prvb:15:40
+   |
+15 | macro fn two<S>(_s: Struct<S>) -> Impl<S: Same + Other> {
+   |                                        ^^^^^^^^^^^^^^^ one trait is expected here
+
+error[P0284]: `u32` is not a type parameter of this macro
+  --> app/main.prvb:20:42
+   |
+20 | macro fn named<S>(_s: Struct<S>) -> Impl<u32: Same> {
+   |                                          ^^^^^^^^^ a type parameter of the macro is expected here
+
+error[P0284]: the macro's result says the trait its templates implement, and this template declares an inherent implementation
+  --> app/main.prvb:26:6
+   |
+26 |     `impl S { fn f(&self) {} }`
+   |      ^^^^^^^^^^^^^^^^^^^^^^^^^ not an implementation of that trait
+   |
+   = every template of a derive macro declares the implementation its result names, `Impl<S>` or `Impl<S: X>`
+
+error[P0284]: the macro's result says the trait its templates implement, and this template implements another
+  --> app/main.prvb:31:11
+   |
+31 |     `impl Other for S { fn other(&self) -> u32 { 1u32 } }`
+   |           ^^^^^ another trait
+   |
+   = every template of a derive macro declares the implementation its result names, `Impl<S>` or `Impl<S: X>`
+
+error[P0284]: the macro's result `Impl<S>` is an inherent implementation, and this template implements a trait
+  --> app/main.prvb:36:11
+   |
+36 |     `impl Same for S { fn same(&self) -> u32 { 1u32 } }`
+   |           ^^^^ implements a trait
+   |
+   = every template of a derive macro declares the implementation its result names, `Impl<S>` or `Impl<S: X>`
+
+error[P0284]: a derive macro's template implements for the subject's type, and this one for `u32`
+  --> app/main.prvb:41:20
+   |
+41 |     `impl Same for u32 { fn same(&self) -> u32 { 1u32 } }`
+   |                    ^^^ not the subject's type
+   |
+   = write the type parameter the subject gives, `S` of `s: Struct<S>`
+

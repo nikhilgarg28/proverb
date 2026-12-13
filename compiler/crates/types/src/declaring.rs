@@ -422,23 +422,42 @@ pub(crate) fn inject(
                 }
             })
             .collect();
+        // the trait of `Impl<S: X>`, with the subject in place
+        // (`macro.value.impl`)
+        let declares = m.declares.as_ref().map(|d| crate::items::TraitApplication {
+            interface: d.interface,
+            receiver: subject,
+            arguments: d
+                .arguments
+                .iter()
+                .map(|&t| sigs.interner.subst(t, &args))
+                .collect(),
+        });
         for item in template.children().filter(|c| !c.is_token()) {
+            let implements = item.child(K::For).is_some();
             if item.kind() != K::ImplItem
-                || item.child(K::For).is_some()
                 || item.child(K::Generics).is_some()
+                || implements != declares.is_some()
             {
                 diags.push(not_built(
-                    "a template that declares other than an inherent `impl` is not built yet",
+                    "a template that declares other than the implementation its macro's result names is not built yet",
                 ));
                 continue;
             }
+            let interface = declares.as_ref().map(|d| {
+                let written = item
+                    .children()
+                    .find(|c| crate::items::is_type_node(c.kind()))
+                    .map_or_else(String::new, |p| p.text(reader.text(m.file)).to_string());
+                (Def::Item(d.interface), written)
+            });
             let id = crate::items::ImplId(sigs.impls.len() as u32);
             sigs.impls.push(crate::items::ImplSig {
                 file: m.file,
                 node: item.index(),
                 self_ty: subject,
-                interface: None,
-                interface_args: None,
+                interface,
+                interface_args: declares.as_ref().map(|d| d.arguments.clone()),
                 interface_indices: Vec::new(),
                 generics: Vec::new(),
                 bounds: Vec::new(),
@@ -460,7 +479,7 @@ pub(crate) fn inject(
                     &m.generics,
                     Some(subject),
                     Some(id),
-                    None,
+                    declares.clone(),
                     Some(&spliced),
                 );
                 let known = known_by(sigs, f.index());

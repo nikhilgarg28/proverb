@@ -1209,6 +1209,8 @@ partial def genericArgsWith (bindings : Bool) : P Unit := do
     if (← at_ "Ident") && (← nth 1) == "Eq" then
       modify fun s => { s with bindingSeen := true }
       typeBinding bindings
+    else if (← at_ "Ident") && (← nth 1) == "Colon" then
+      boundedArg
     else
       if (← get).bindingSeen then fail BINDING_PLACE (← tok 0).start
       genericArg
@@ -1221,6 +1223,16 @@ partial def typeBinding (allowed : Bool) : P Unit := do
   bumpN 2
   ty
   discard <| close m "TypeBinding"
+
+/-- `S: X`: a type parameter with a bound, the type argument of a derive
+macro's result `Impl<S: X>` (`macro.value.impl`); checked there only.
+It is a `WherePred` node, as `S: X` in a `where` clause. -/
+partial def boundedArg : P Unit := do
+  let m ← openN
+  discard tyNoArrow
+  bump
+  bounds
+  discard <| close m "WherePred"
 
 /-- A generic argument, or a generic parameter's default: a type, a literal
 or a block. -/

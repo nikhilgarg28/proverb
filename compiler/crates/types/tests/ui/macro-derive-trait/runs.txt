@@ -1,0 +1,3 @@
+P same 0
+Q same 0
+R narrow 0

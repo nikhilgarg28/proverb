@@ -43,9 +43,11 @@ error[P0275]: a value of type `u32` cannot be placed where a field is named
    |
    = after `.`, a template places a `Field` of the type
 
-error[P0272]: an implementation of a trait, or a generic one, in a template is not built yet
-  --> app/main.prvb:54:6
+error[P0284]: the macro's result `Impl<S>` is an inherent implementation, and this template implements a trait
+  --> app/main.prvb:54:11
    |
 54 |     `impl Copy for S {}`
-   |      ^^^^^^^^^^^^^^^^^^ not built yet
+   |           ^^^^ implements a trait
+   |
+   = every template of a derive macro declares the implementation its result names, `Impl<S>` or `Impl<S: X>`
 
