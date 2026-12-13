@@ -292,6 +292,12 @@ dropped. Recursive definitions and cyclic dependencies between logical files
 remain unsupported by this source slice; the accepted totality rules are not
 replaced by that limitation.
 
+The Chapter 13 path represents `prove!(p) by compute` explicitly in the
+typed tree. Computation can construct reflexive proofs on open terms,
+conjunctions, and certificates for closed comparisons with a prelude
+decider. The kernel checks the result in the original context. A failed
+computation cannot fall back to a local proof of the same proposition.
+
 Named source logical definitions are opaque from their first admission.
 Each definition and its checked pointwise equation form an opaque dependent
 bundle with projection exports. `unfold!(f(args))` returns its exact instantiated
