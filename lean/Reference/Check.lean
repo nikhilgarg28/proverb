@@ -109,6 +109,8 @@ structure BSt where
   the checks of the witnesses once the body's types are known
   (`gen.any.construct`) -/
   constructions : Array (Nat × Ty × Array Ty) := #[]
+  /-- the `where` bounds the signature's bounds imply (`impliedWhereBounds`) -/
+  implied : Array TraitApplication := #[]
   /-- the hidden types the body took apart, each a new generic parameter
   after the signature's, with what its bound gives it
   (`gen.any.destructure`) -/
@@ -137,10 +139,10 @@ def scope : B TyScope := do
   let sc := (← read).sc
   return { sc with generics := sc.generics ++ (← get).opened }
 
-/-- The bounds the body may use: the signature's, then those of the hidden
-types taken apart. -/
+/-- The bounds the body may use: the signature's, those its bounds imply
+through `where` clauses, then those of the hidden types taken apart. -/
 def bounds : B (Array TraitApplication) := do
-  return (← read).sig.bounds ++ (← get).openedBounds
+  return (← read).sig.bounds ++ (← get).implied ++ (← get).openedBounds
 
 def equalities : B (Array Equality) := do
   return (← read).sig.equalities ++ (← get).openedEqualities
@@ -4670,6 +4672,58 @@ def unusedLocals : B Unit := do
     if maybeLinear || implicitTy w t then continue
     modify fun st => { st with warnings := st.warnings.push (code, f.line d) }
 
+/-- What a trait requires of `Self`: its parameters' bounds, its `where`
+clause and its supertraits, in the scope of `Self` then its parameters. -/
+def traitRequirements (w : World) (key : String) : Array TraitApplication := Id.run do
+  let some (fi, decl) := w.locate key | return #[]
+  let gs := genericsOf w fi decl
+  let selfParam : Generic := {decl := w.files[fi]!.src.elems.size, name := "Self", kind := .type}
+  let selfApp : TraitApplication :=
+    {key, receiver := .param 0, arguments := (Array.range gs.size).map (fun i => .param (i+1))}
+  let sc : TyScope := {file := fi, generics := #[selfParam] ++ gs, selfTy := some (.param 0),
+                       traitContext := some selfApp}
+  let f := w.files[fi]!.src
+  let mut out := declarationBounds w sc decl
+  for b in ((f.child decl "Bounds").map f.nodes).getD #[] do
+    if f.kind b != "Bound" then continue
+    if let some a := boundApplication w sc (.param 0) b then out := out.push a
+  return out
+
+/-- The `where` bounds the signature's bounds imply, through their traits
+and supertraits (`core.check.trait.acyclic`), whose receiver is not the bound's own receiver
+(`PartialOrd`'s `where ModelOf<Self>: PartialOrder` under `T: PartialOrd`):
+assumed in the body as written bounds are (`gen.trait.assoc-bound`). A
+supertrait stays implied by its trait. -/
+partial def impliedWhereBounds : B Unit := do
+  let w := (← read).w
+  let model := w.lang.get? "model"
+  let mut seen := (← read).sig.bounds
+  -- a stack, last pushed first, as in the compiler
+  let mut todo := seen.toList.reverse
+  let mut implied := #[]
+  repeat
+    let b :: rest := todo | break
+    todo := rest
+    -- a reported cycle of supertraits (`trait Tr<T>: Tr<(T, T)>`) is cut off
+    if seen.size > 256 then break
+    let args := #[b.receiver] ++ b.arguments
+    for sup in traitRequirements w b.key do
+      if some sup.key == model then continue
+      -- a supertrait leads on to its own requirements; an implied bound's
+      -- own are the solver's to read from its trait, and following them
+      -- could go on without end (`where Self::Item: Tr`)
+      let supertrait := sup.receiver == .param 0
+      let mut app : TraitApplication :=
+        {key := sup.key, receiver := sup.receiver.subst args, arguments := sup.arguments.map (·.subst args)}
+      if !supertrait then
+        app := {app with receiver := ← resolvedType app.receiver,
+                         arguments := ← app.arguments.mapM resolvedType}
+      if seen.contains app then continue
+      seen := seen.push app
+      if supertrait then todo := app :: todo
+      else implied := implied.push app
+  modify fun st => { st with implied }
+
 /-- The types found in one function's body, or why it was not checked. -/
 def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   let f := w.files[s.file]!.src
@@ -4689,6 +4743,7 @@ def checkFn (w : World) (s : FnSig) : Option (Except String BSt) := do
   if unsupportedShortAssociated w sc s.node then
     return .error "short associated lookup uses an unrepresented receiver, application or visibility context"
   let run : B Unit := do
+    impliedWhereBounds
     for p in s.params do
       let l : Local := { ty := p.ty, mode := p.mode, mutable := p.mutable || p.mode == .mut, origin := .param }
       modify fun st => { st with locals := st.locals.insert p.decl l }
@@ -4956,14 +5011,8 @@ def traitScope (w : World) (key : String) : Option (Nat × Nat × TyScope) := do
 
 /-- What a trait requires of `Self`: its parameters' bounds, its `where`
 clause and its supertraits. -/
-def traitBounds (w : World) (key : String) : Array TraitApplication := Id.run do
-  let some (fi, decl, sc) := traitScope w key | return #[]
-  let f := w.files[fi]!.src
-  let mut out := declarationBounds w sc decl
-  for b in ((f.child decl "Bounds").map f.nodes).getD #[] do
-    if f.kind b != "Bound" then continue
-    if let some a := boundApplication w sc (.param 0) b then out := out.push a
-  return out
+def traitBounds (w : World) (key : String) : Array TraitApplication :=
+  traitRequirements w key
 
 def instanceScope (i : TraitInstance) : TyScope :=
   {file := i.file, generics := i.generics, selfTy := some i.application.receiver, traitContext := some i.application}
