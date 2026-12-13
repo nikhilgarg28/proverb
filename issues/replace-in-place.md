@@ -43,3 +43,7 @@ built; the rule ends in `Writes`; `replace` is listed where permissions
 move (`core.ctx.own`, `core.ghost.homes`); generic elements erase in shared
 bodies; the Rules table lists every revised rule; the drop order is stated
 in `values.element.move`; the order of evaluation is stated.
+
+### 2026-12-13, acceptance
+
+The owner accepted RFC 0067 on 2026-12-13, after its build had landed on main.
