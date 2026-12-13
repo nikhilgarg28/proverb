@@ -54,8 +54,9 @@ The kernels use proved operations for guarded arithmetic and indexing,
 and explicit wrapping methods for arithmetic without a local proof. The
 Python oracle checks the bounds separately. C unsigned arithmetic and Rust
 release arithmetic wrap. Rust O3 with overflow checks is an extra control.
-Compiler versions and exact commands
-are recorded. All targets use baseline x86-64; no LTO, PGO or parallelism.
+Compiler versions and exact commands are recorded. The release comparisons
+use baseline x86-64. Cranelift dev selects host features. There is no LTO,
+PGO or parallel execution within a kernel.
 
 Measurements pin child processes to one allowed CPU, warm each configuration,
 calibrate to at least 150 ms, then execute nine shuffled rounds. Raw samples,

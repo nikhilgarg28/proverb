@@ -1,0 +1,2055 @@
+{
+  "before": "20261213T052242Z-78f4fa2ab0f9",
+  "after": "20261213T053409Z-7f3321d89b28",
+  "cpu": 2,
+  "shuffle_seed": 221,
+  "rounds": 9,
+  "groups": [
+    {
+      "name": "fibonacci-idiomatic-proverb-release",
+      "jobs": [
+        {
+          "config": "before",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "/tmp/baseline-objects/fibonacci-idiomatic-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/fibonacci-idiomatic-proverb-release-before"
+          ],
+          "object_sha256": "e1a4416a5f21db05010f9c9475a76c40033bfcc7c22f5ee13e89f0c60e23fe16",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/fibonacci-idiomatic-proverb-release-before",
+            "8",
+            "35",
+            "9227465",
+            "5702887",
+            "3524578",
+            "2178309"
+          ],
+          "samples": [
+            {
+              "seconds": 0.278833936,
+              "calls": 8,
+              "checksum": 41266478,
+              "round": 1
+            },
+            {
+              "seconds": 0.259762221,
+              "calls": 8,
+              "checksum": 41266478,
+              "round": 2
+            },
+            {
+              "seconds": 0.29577876,
+              "calls": 8,
+              "checksum": 41266478,
+              "round": 3
+            },
+            {
+              "seconds": 0.298856233,
+              "calls": 8,
+              "checksum": 41266478,
+              "round": 4
+            },
+            {
+              "seconds": 0.230502998,
+              "calls": 8,
+              "checksum": 41266478,
+              "round": 5
+            },
+            {
+              "seconds": 0.254031421,
+              "calls": 8,
+              "checksum": 41266478,
+              "round": 6
+            },
+            {
+              "seconds": 0.252726518,
+              "calls": 8,
+              "checksum": 41266478,
+              "round": 7
+            },
+            {
+              "seconds": 0.216729046,
+              "calls": 8,
+              "checksum": 41266478,
+              "round": 8
+            },
+            {
+              "seconds": 0.253044632,
+              "calls": 8,
+              "checksum": 41266478,
+              "round": 9
+            }
+          ],
+          "median_ns": 31753927.624999996
+        },
+        {
+          "config": "after",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/fibonacci-idiomatic-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/fibonacci-idiomatic-proverb-release-after"
+          ],
+          "object_sha256": "5f13125515e6623ec4390fc9364418f0134e36c91e22aa4f3f844d91badfaab0",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/fibonacci-idiomatic-proverb-release-after",
+            "12",
+            "35",
+            "9227465",
+            "5702887",
+            "3524578",
+            "2178309"
+          ],
+          "samples": [
+            {
+              "seconds": 0.189554179,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 1
+            },
+            {
+              "seconds": 0.179870848,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 2
+            },
+            {
+              "seconds": 0.230660863,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 3
+            },
+            {
+              "seconds": 0.207158394,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 4
+            },
+            {
+              "seconds": 0.172857129,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 5
+            },
+            {
+              "seconds": 0.187136408,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 6
+            },
+            {
+              "seconds": 0.206813436,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 7
+            },
+            {
+              "seconds": 0.181065818,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 8
+            },
+            {
+              "seconds": 0.194384312,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 9
+            }
+          ],
+          "median_ns": 15796181.583333334
+        },
+        {
+          "config": "c",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/fibonacci-idiomatic-c.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/fibonacci-idiomatic-proverb-release-c"
+          ],
+          "object_sha256": "efdb519bbd550a80d24a4bb92ae4c86be34506b87b85790723ccec80821d6ae9",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/fibonacci-idiomatic-proverb-release-c",
+            "20",
+            "35",
+            "9227465",
+            "5702887",
+            "3524578",
+            "2178309"
+          ],
+          "samples": [
+            {
+              "seconds": 0.178277686,
+              "calls": 20,
+              "checksum": 103166195,
+              "round": 1
+            },
+            {
+              "seconds": 0.215696464,
+              "calls": 20,
+              "checksum": 103166195,
+              "round": 2
+            },
+            {
+              "seconds": 0.19633075,
+              "calls": 20,
+              "checksum": 103166195,
+              "round": 3
+            },
+            {
+              "seconds": 0.161424844,
+              "calls": 20,
+              "checksum": 103166195,
+              "round": 4
+            },
+            {
+              "seconds": 0.145202481,
+              "calls": 20,
+              "checksum": 103166195,
+              "round": 5
+            },
+            {
+              "seconds": 0.168842515,
+              "calls": 20,
+              "checksum": 103166195,
+              "round": 6
+            },
+            {
+              "seconds": 0.198226713,
+              "calls": 20,
+              "checksum": 103166195,
+              "round": 7
+            },
+            {
+              "seconds": 0.134240757,
+              "calls": 20,
+              "checksum": 103166195,
+              "round": 8
+            },
+            {
+              "seconds": 0.139861778,
+              "calls": 20,
+              "checksum": 103166195,
+              "round": 9
+            }
+          ],
+          "median_ns": 8442125.75
+        },
+        {
+          "config": "rust",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/fibonacci-idiomatic-rust.a",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/fibonacci-idiomatic-proverb-release-rust"
+          ],
+          "object_sha256": "fe822a95773144bd23358e1e86a3f9cc22fab1bbc906aa5771256c68f423ff07",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/fibonacci-idiomatic-proverb-release-rust",
+            "12",
+            "35",
+            "9227465",
+            "5702887",
+            "3524578",
+            "2178309"
+          ],
+          "samples": [
+            {
+              "seconds": 0.237320271,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 1
+            },
+            {
+              "seconds": 0.244789689,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 2
+            },
+            {
+              "seconds": 0.307847052,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 3
+            },
+            {
+              "seconds": 0.198632083,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 4
+            },
+            {
+              "seconds": 0.244651108,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 5
+            },
+            {
+              "seconds": 0.195181569,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 6
+            },
+            {
+              "seconds": 0.228127886,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 7
+            },
+            {
+              "seconds": 0.2183232,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 8
+            },
+            {
+              "seconds": 0.206730697,
+              "calls": 12,
+              "checksum": 61899717,
+              "round": 9
+            }
+          ],
+          "median_ns": 19010657.166666668
+        }
+      ]
+    },
+    {
+      "name": "fibonacci-optimized-proverb-release",
+      "jobs": [
+        {
+          "config": "before",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "/tmp/baseline-objects/fibonacci-optimized-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/fibonacci-optimized-proverb-release-before"
+          ],
+          "object_sha256": "2ec4867ff9bb193e9b7432e31f6d541214570e22efb4465567e7c0c6db67c7d9",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/fibonacci-optimized-proverb-release-before",
+            "14590252",
+            "35",
+            "9227465",
+            "5702887",
+            "3524578",
+            "2178309"
+          ],
+          "samples": [
+            {
+              "seconds": 0.150422755,
+              "calls": 14590252,
+              "checksum": 75261039146557,
+              "round": 1
+            },
+            {
+              "seconds": 0.164786645,
+              "calls": 14590252,
+              "checksum": 75261039146557,
+              "round": 2
+            },
+            {
+              "seconds": 0.186900907,
+              "calls": 14590252,
+              "checksum": 75261039146557,
+              "round": 3
+            },
+            {
+              "seconds": 0.14074921,
+              "calls": 14590252,
+              "checksum": 75261039146557,
+              "round": 4
+            },
+            {
+              "seconds": 0.146265304,
+              "calls": 14590252,
+              "checksum": 75261039146557,
+              "round": 5
+            },
+            {
+              "seconds": 0.161347434,
+              "calls": 14590252,
+              "checksum": 75261039146557,
+              "round": 6
+            },
+            {
+              "seconds": 0.201964786,
+              "calls": 14590252,
+              "checksum": 75261039146557,
+              "round": 7
+            },
+            {
+              "seconds": 0.142666214,
+              "calls": 14590252,
+              "checksum": 75261039146557,
+              "round": 8
+            },
+            {
+              "seconds": 0.158352754,
+              "calls": 14590252,
+              "checksum": 75261039146557,
+              "round": 9
+            }
+          ],
+          "median_ns": 10.853325494309487
+        },
+        {
+          "config": "after",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/fibonacci-optimized-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/fibonacci-optimized-proverb-release-after"
+          ],
+          "object_sha256": "e1c01d5dce5c21087a059df371b4026f8d4fb12a990184d69ac8501a79b681c4",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/fibonacci-optimized-proverb-release-after",
+            "26451264",
+            "35",
+            "9227465",
+            "5702887",
+            "3524578",
+            "2178309"
+          ],
+          "samples": [
+            {
+              "seconds": 0.124805837,
+              "calls": 26451264,
+              "checksum": 136443812991024,
+              "round": 1
+            },
+            {
+              "seconds": 0.163200308,
+              "calls": 26451264,
+              "checksum": 136443812991024,
+              "round": 2
+            },
+            {
+              "seconds": 0.147617773,
+              "calls": 26451264,
+              "checksum": 136443812991024,
+              "round": 3
+            },
+            {
+              "seconds": 0.132020381,
+              "calls": 26451264,
+              "checksum": 136443812991024,
+              "round": 4
+            },
+            {
+              "seconds": 0.159450749,
+              "calls": 26451264,
+              "checksum": 136443812991024,
+              "round": 5
+            },
+            {
+              "seconds": 0.136024524,
+              "calls": 26451264,
+              "checksum": 136443812991024,
+              "round": 6
+            },
+            {
+              "seconds": 0.167704927,
+              "calls": 26451264,
+              "checksum": 136443812991024,
+              "round": 7
+            },
+            {
+              "seconds": 0.124450628,
+              "calls": 26451264,
+              "checksum": 136443812991024,
+              "round": 8
+            },
+            {
+              "seconds": 0.149426632,
+              "calls": 26451264,
+              "checksum": 136443812991024,
+              "round": 9
+            }
+          ],
+          "median_ns": 5.580745517492094
+        },
+        {
+          "config": "c",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/fibonacci-optimized-c.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/fibonacci-optimized-proverb-release-c"
+          ],
+          "object_sha256": "38da586d58ca565817db68b735c9466afaf7bf22d5cbee6834a1e15183c8f80b",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/fibonacci-optimized-proverb-release-c",
+            "14184564",
+            "35",
+            "9227465",
+            "5702887",
+            "3524578",
+            "2178309"
+          ],
+          "samples": [
+            {
+              "seconds": 0.115378563,
+              "calls": 14184564,
+              "checksum": 73168374780699,
+              "round": 1
+            },
+            {
+              "seconds": 0.162011838,
+              "calls": 14184564,
+              "checksum": 73168374780699,
+              "round": 2
+            },
+            {
+              "seconds": 0.190275588,
+              "calls": 14184564,
+              "checksum": 73168374780699,
+              "round": 3
+            },
+            {
+              "seconds": 0.102923471,
+              "calls": 14184564,
+              "checksum": 73168374780699,
+              "round": 4
+            },
+            {
+              "seconds": 0.112027528,
+              "calls": 14184564,
+              "checksum": 73168374780699,
+              "round": 5
+            },
+            {
+              "seconds": 0.192495769,
+              "calls": 14184564,
+              "checksum": 73168374780699,
+              "round": 6
+            },
+            {
+              "seconds": 0.128299835,
+              "calls": 14184564,
+              "checksum": 73168374780699,
+              "round": 7
+            },
+            {
+              "seconds": 0.117032841,
+              "calls": 14184564,
+              "checksum": 73168374780699,
+              "round": 8
+            },
+            {
+              "seconds": 0.142274391,
+              "calls": 14184564,
+              "checksum": 73168374780699,
+              "round": 9
+            }
+          ],
+          "median_ns": 9.045031979833853
+        },
+        {
+          "config": "rust",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/fibonacci-optimized-rust.a",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/fibonacci-optimized-proverb-release-rust"
+          ],
+          "object_sha256": "de7d5a20660f4fc5b72cdaa4246e77487ac0e73dd5241972c65cb8940a4987e7",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/fibonacci-optimized-proverb-release-rust",
+            "28623732",
+            "35",
+            "9227465",
+            "5702887",
+            "3524578",
+            "2178309"
+          ],
+          "samples": [
+            {
+              "seconds": 0.133033009,
+              "calls": 28623732,
+              "checksum": 147650075856987,
+              "round": 1
+            },
+            {
+              "seconds": 0.171168905,
+              "calls": 28623732,
+              "checksum": 147650075856987,
+              "round": 2
+            },
+            {
+              "seconds": 0.238332413,
+              "calls": 28623732,
+              "checksum": 147650075856987,
+              "round": 3
+            },
+            {
+              "seconds": 0.150787669,
+              "calls": 28623732,
+              "checksum": 147650075856987,
+              "round": 4
+            },
+            {
+              "seconds": 0.137745757,
+              "calls": 28623732,
+              "checksum": 147650075856987,
+              "round": 5
+            },
+            {
+              "seconds": 0.145065007,
+              "calls": 28623732,
+              "checksum": 147650075856987,
+              "round": 6
+            },
+            {
+              "seconds": 0.168571898,
+              "calls": 28623732,
+              "checksum": 147650075856987,
+              "round": 7
+            },
+            {
+              "seconds": 0.126672086,
+              "calls": 28623732,
+              "checksum": 147650075856987,
+              "round": 8
+            },
+            {
+              "seconds": 0.163298574,
+              "calls": 28623732,
+              "checksum": 147650075856987,
+              "round": 9
+            }
+          ],
+          "median_ns": 5.267924846417651
+        }
+      ]
+    },
+    {
+      "name": "ackermann-idiomatic-proverb-release",
+      "jobs": [
+        {
+          "config": "before",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "/tmp/baseline-objects/ackermann-idiomatic-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/ackermann-idiomatic-proverb-release-before"
+          ],
+          "object_sha256": "377d38ac8f6525d93148c55574df98667fd3f604ebc7ab24ce87bcae41a97b5b",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/ackermann-idiomatic-proverb-release-before",
+            "36",
+            "9",
+            "4093",
+            "2045",
+            "1021",
+            "509"
+          ],
+          "samples": [
+            {
+              "seconds": 0.23517139,
+              "calls": 36,
+              "checksum": 69012,
+              "round": 1
+            },
+            {
+              "seconds": 0.152680817,
+              "calls": 36,
+              "checksum": 69012,
+              "round": 2
+            },
+            {
+              "seconds": 0.197477537,
+              "calls": 36,
+              "checksum": 69012,
+              "round": 3
+            },
+            {
+              "seconds": 0.145606713,
+              "calls": 36,
+              "checksum": 69012,
+              "round": 4
+            },
+            {
+              "seconds": 0.167192578,
+              "calls": 36,
+              "checksum": 69012,
+              "round": 5
+            },
+            {
+              "seconds": 0.168201601,
+              "calls": 36,
+              "checksum": 69012,
+              "round": 6
+            },
+            {
+              "seconds": 0.161770559,
+              "calls": 36,
+              "checksum": 69012,
+              "round": 7
+            },
+            {
+              "seconds": 0.165065671,
+              "calls": 36,
+              "checksum": 69012,
+              "round": 8
+            },
+            {
+              "seconds": 0.163682326,
+              "calls": 36,
+              "checksum": 69012,
+              "round": 9
+            }
+          ],
+          "median_ns": 4585157.527777778
+        },
+        {
+          "config": "after",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/ackermann-idiomatic-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/ackermann-idiomatic-proverb-release-after"
+          ],
+          "object_sha256": "f8a415e6ef3216f2a825ddbc50171f72a14d67567b13cc847ba04566986c0a92",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/ackermann-idiomatic-proverb-release-after",
+            "48",
+            "9",
+            "4093",
+            "2045",
+            "1021",
+            "509"
+          ],
+          "samples": [
+            {
+              "seconds": 0.2702777,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 1
+            },
+            {
+              "seconds": 0.148310299,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 2
+            },
+            {
+              "seconds": 0.277007086,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 3
+            },
+            {
+              "seconds": 0.250956287,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 4
+            },
+            {
+              "seconds": 0.180083155,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 5
+            },
+            {
+              "seconds": 0.169330532,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 6
+            },
+            {
+              "seconds": 0.200414211,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 7
+            },
+            {
+              "seconds": 0.181045457,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 8
+            },
+            {
+              "seconds": 0.17621533,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 9
+            }
+          ],
+          "median_ns": 3771780.3541666665
+        },
+        {
+          "config": "c",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/ackermann-idiomatic-c.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/ackermann-idiomatic-proverb-release-c"
+          ],
+          "object_sha256": "c4b016918ef7cb6c4ebad284eeeaf7f0b4614e648747d96923f974bf656dd30f",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/ackermann-idiomatic-proverb-release-c",
+            "88",
+            "9",
+            "4093",
+            "2045",
+            "1021",
+            "509"
+          ],
+          "samples": [
+            {
+              "seconds": 0.284185786,
+              "calls": 88,
+              "checksum": 168696,
+              "round": 1
+            },
+            {
+              "seconds": 0.141204858,
+              "calls": 88,
+              "checksum": 168696,
+              "round": 2
+            },
+            {
+              "seconds": 0.196711818,
+              "calls": 88,
+              "checksum": 168696,
+              "round": 3
+            },
+            {
+              "seconds": 0.129747927,
+              "calls": 88,
+              "checksum": 168696,
+              "round": 4
+            },
+            {
+              "seconds": 0.159446288,
+              "calls": 88,
+              "checksum": 168696,
+              "round": 5
+            },
+            {
+              "seconds": 0.178392366,
+              "calls": 88,
+              "checksum": 168696,
+              "round": 6
+            },
+            {
+              "seconds": 0.16158711,
+              "calls": 88,
+              "checksum": 168696,
+              "round": 7
+            },
+            {
+              "seconds": 0.168786057,
+              "calls": 88,
+              "checksum": 168696,
+              "round": 8
+            },
+            {
+              "seconds": 0.13178529,
+              "calls": 88,
+              "checksum": 168696,
+              "round": 9
+            }
+          ],
+          "median_ns": 1836217.1590909092
+        },
+        {
+          "config": "rust",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/ackermann-idiomatic-rust.a",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/ackermann-idiomatic-proverb-release-rust"
+          ],
+          "object_sha256": "07ea93de15563e2cead249562eae7e37fae16ed801d67e2624b154b4338d8aed",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/ackermann-idiomatic-proverb-release-rust",
+            "48",
+            "9",
+            "4093",
+            "2045",
+            "1021",
+            "509"
+          ],
+          "samples": [
+            {
+              "seconds": 0.230512388,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 1
+            },
+            {
+              "seconds": 0.146315228,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 2
+            },
+            {
+              "seconds": 0.215621823,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 3
+            },
+            {
+              "seconds": 0.151252957,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 4
+            },
+            {
+              "seconds": 0.153571924,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 5
+            },
+            {
+              "seconds": 0.164150267,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 6
+            },
+            {
+              "seconds": 0.173794955,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 7
+            },
+            {
+              "seconds": 0.14825707,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 8
+            },
+            {
+              "seconds": 0.157321018,
+              "calls": 48,
+              "checksum": 92016,
+              "round": 9
+            }
+          ],
+          "median_ns": 3277521.2083333335
+        }
+      ]
+    },
+    {
+      "name": "ackermann-optimized-proverb-release",
+      "jobs": [
+        {
+          "config": "before",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "/tmp/baseline-objects/ackermann-optimized-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/ackermann-optimized-proverb-release-before"
+          ],
+          "object_sha256": "d8f92919a82201de8c8f6d9bd8487dfb5d10491ed4c226d39943ea560e24c264",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/ackermann-optimized-proverb-release-before",
+            "93848372",
+            "9",
+            "4093",
+            "2045",
+            "1021",
+            "509"
+          ],
+          "samples": [
+            {
+              "seconds": 0.152089367,
+              "calls": 93848372,
+              "checksum": 179907329124,
+              "round": 1
+            },
+            {
+              "seconds": 0.193292976,
+              "calls": 93848372,
+              "checksum": 179907329124,
+              "round": 2
+            },
+            {
+              "seconds": 0.214967554,
+              "calls": 93848372,
+              "checksum": 179907329124,
+              "round": 3
+            },
+            {
+              "seconds": 0.171880219,
+              "calls": 93848372,
+              "checksum": 179907329124,
+              "round": 4
+            },
+            {
+              "seconds": 0.194746992,
+              "calls": 93848372,
+              "checksum": 179907329124,
+              "round": 5
+            },
+            {
+              "seconds": 0.175947957,
+              "calls": 93848372,
+              "checksum": 179907329124,
+              "round": 6
+            },
+            {
+              "seconds": 0.198345741,
+              "calls": 93848372,
+              "checksum": 179907329124,
+              "round": 7
+            },
+            {
+              "seconds": 0.167015534,
+              "calls": 93848372,
+              "checksum": 179907329124,
+              "round": 8
+            },
+            {
+              "seconds": 0.149254651,
+              "calls": 93848372,
+              "checksum": 179907329124,
+              "round": 9
+            }
+          ],
+          "median_ns": 1.8748109663532575
+        },
+        {
+          "config": "after",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/ackermann-optimized-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/ackermann-optimized-proverb-release-after"
+          ],
+          "object_sha256": "eeed743e212fb504cf4839172404ecde3d7687b43618f6c9f1ace5f4481f4e2b",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/ackermann-optimized-proverb-release-after",
+            "84445456",
+            "9",
+            "4093",
+            "2045",
+            "1021",
+            "509"
+          ],
+          "samples": [
+            {
+              "seconds": 0.134961646,
+              "calls": 84445456,
+              "checksum": 161881939152,
+              "round": 1
+            },
+            {
+              "seconds": 0.160171778,
+              "calls": 84445456,
+              "checksum": 161881939152,
+              "round": 2
+            },
+            {
+              "seconds": 0.212086253,
+              "calls": 84445456,
+              "checksum": 161881939152,
+              "round": 3
+            },
+            {
+              "seconds": 0.147221453,
+              "calls": 84445456,
+              "checksum": 161881939152,
+              "round": 4
+            },
+            {
+              "seconds": 0.175501447,
+              "calls": 84445456,
+              "checksum": 161881939152,
+              "round": 5
+            },
+            {
+              "seconds": 0.160076091,
+              "calls": 84445456,
+              "checksum": 161881939152,
+              "round": 6
+            },
+            {
+              "seconds": 0.192056905,
+              "calls": 84445456,
+              "checksum": 161881939152,
+              "round": 7
+            },
+            {
+              "seconds": 0.158195355,
+              "calls": 84445456,
+              "checksum": 161881939152,
+              "round": 8
+            },
+            {
+              "seconds": 0.130119159,
+              "calls": 84445456,
+              "checksum": 161881939152,
+              "round": 9
+            }
+          ],
+          "median_ns": 1.8956152122619836
+        },
+        {
+          "config": "c",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/ackermann-optimized-c.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/ackermann-optimized-proverb-release-c"
+          ],
+          "object_sha256": "dc151335818f0f0dfd589c82fd5fece7ea161ea11777ba7c01d13d07b983eb40",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/ackermann-optimized-proverb-release-c",
+            "101025916",
+            "9",
+            "4093",
+            "2045",
+            "1021",
+            "509"
+          ],
+          "samples": [
+            {
+              "seconds": 0.160668022,
+              "calls": 101025916,
+              "checksum": 193666680972,
+              "round": 1
+            },
+            {
+              "seconds": 0.234424979,
+              "calls": 101025916,
+              "checksum": 193666680972,
+              "round": 2
+            },
+            {
+              "seconds": 0.232307585,
+              "calls": 101025916,
+              "checksum": 193666680972,
+              "round": 3
+            },
+            {
+              "seconds": 0.15182618,
+              "calls": 101025916,
+              "checksum": 193666680972,
+              "round": 4
+            },
+            {
+              "seconds": 0.165839273,
+              "calls": 101025916,
+              "checksum": 193666680972,
+              "round": 5
+            },
+            {
+              "seconds": 0.200125055,
+              "calls": 101025916,
+              "checksum": 193666680972,
+              "round": 6
+            },
+            {
+              "seconds": 0.240980571,
+              "calls": 101025916,
+              "checksum": 193666680972,
+              "round": 7
+            },
+            {
+              "seconds": 0.176242861,
+              "calls": 101025916,
+              "checksum": 193666680972,
+              "round": 8
+            },
+            {
+              "seconds": 0.192126239,
+              "calls": 101025916,
+              "checksum": 193666680972,
+              "round": 9
+            }
+          ],
+          "median_ns": 1.9017520118303108
+        },
+        {
+          "config": "rust",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/ackermann-optimized-rust.a",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/ackermann-optimized-proverb-release-rust"
+          ],
+          "object_sha256": "63487459800df2c99235eadb3edd14a33c6b82bb5644ac92a727f0a5823bec2b",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/ackermann-optimized-proverb-release-rust",
+            "89978568",
+            "9",
+            "4093",
+            "2045",
+            "1021",
+            "509"
+          ],
+          "samples": [
+            {
+              "seconds": 0.145860842,
+              "calls": 89978568,
+              "checksum": 172488914856,
+              "round": 1
+            },
+            {
+              "seconds": 0.23759487,
+              "calls": 89978568,
+              "checksum": 172488914856,
+              "round": 2
+            },
+            {
+              "seconds": 0.239045259,
+              "calls": 89978568,
+              "checksum": 172488914856,
+              "round": 3
+            },
+            {
+              "seconds": 0.136135439,
+              "calls": 89978568,
+              "checksum": 172488914856,
+              "round": 4
+            },
+            {
+              "seconds": 0.210436791,
+              "calls": 89978568,
+              "checksum": 172488914856,
+              "round": 5
+            },
+            {
+              "seconds": 0.189299189,
+              "calls": 89978568,
+              "checksum": 172488914856,
+              "round": 6
+            },
+            {
+              "seconds": 0.183226005,
+              "calls": 89978568,
+              "checksum": 172488914856,
+              "round": 7
+            },
+            {
+              "seconds": 0.194952903,
+              "calls": 89978568,
+              "checksum": 172488914856,
+              "round": 8
+            },
+            {
+              "seconds": 0.141106501,
+              "calls": 89978568,
+              "checksum": 172488914856,
+              "round": 9
+            }
+          ],
+          "median_ns": 2.103825313156795
+        }
+      ]
+    },
+    {
+      "name": "collatz-idiomatic-proverb-release",
+      "jobs": [
+        {
+          "config": "before",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "/tmp/baseline-objects/collatz-idiomatic-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/collatz-idiomatic-proverb-release-before"
+          ],
+          "object_sha256": "225a0139c72f1e7909484653a7bb389147b51d93ac6195eb78126a8c259ede8f",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/collatz-idiomatic-proverb-release-before",
+            "8",
+            "100000",
+            "10753840",
+            "10753712",
+            "10753486",
+            "10753397"
+          ],
+          "samples": [
+            {
+              "seconds": 0.23315609,
+              "calls": 8,
+              "checksum": 86028870,
+              "round": 1
+            },
+            {
+              "seconds": 0.181297448,
+              "calls": 8,
+              "checksum": 86028870,
+              "round": 2
+            },
+            {
+              "seconds": 0.286875437,
+              "calls": 8,
+              "checksum": 86028870,
+              "round": 3
+            },
+            {
+              "seconds": 0.215303433,
+              "calls": 8,
+              "checksum": 86028870,
+              "round": 4
+            },
+            {
+              "seconds": 0.266408663,
+              "calls": 8,
+              "checksum": 86028870,
+              "round": 5
+            },
+            {
+              "seconds": 0.160188368,
+              "calls": 8,
+              "checksum": 86028870,
+              "round": 6
+            },
+            {
+              "seconds": 0.178125029,
+              "calls": 8,
+              "checksum": 86028870,
+              "round": 7
+            },
+            {
+              "seconds": 0.161742523,
+              "calls": 8,
+              "checksum": 86028870,
+              "round": 8
+            },
+            {
+              "seconds": 0.160178543,
+              "calls": 8,
+              "checksum": 86028870,
+              "round": 9
+            }
+          ],
+          "median_ns": 22662181.0
+        },
+        {
+          "config": "after",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/collatz-idiomatic-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/collatz-idiomatic-proverb-release-after"
+          ],
+          "object_sha256": "1ea3d09fdc78e1f36d6694b5b98100293bd4c83cc284c8b2344ef96661963dbc",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/collatz-idiomatic-proverb-release-after",
+            "16",
+            "100000",
+            "10753840",
+            "10753712",
+            "10753486",
+            "10753397"
+          ],
+          "samples": [
+            {
+              "seconds": 0.346911015,
+              "calls": 16,
+              "checksum": 172057740,
+              "round": 1
+            },
+            {
+              "seconds": 0.388597999,
+              "calls": 16,
+              "checksum": 172057740,
+              "round": 2
+            },
+            {
+              "seconds": 0.20796142,
+              "calls": 16,
+              "checksum": 172057740,
+              "round": 3
+            },
+            {
+              "seconds": 0.270265887,
+              "calls": 16,
+              "checksum": 172057740,
+              "round": 4
+            },
+            {
+              "seconds": 0.224990329,
+              "calls": 16,
+              "checksum": 172057740,
+              "round": 5
+            },
+            {
+              "seconds": 0.284785054,
+              "calls": 16,
+              "checksum": 172057740,
+              "round": 6
+            },
+            {
+              "seconds": 0.306158237,
+              "calls": 16,
+              "checksum": 172057740,
+              "round": 7
+            },
+            {
+              "seconds": 0.205582788,
+              "calls": 16,
+              "checksum": 172057740,
+              "round": 8
+            },
+            {
+              "seconds": 0.211768719,
+              "calls": 16,
+              "checksum": 172057740,
+              "round": 9
+            }
+          ],
+          "median_ns": 16891617.9375
+        },
+        {
+          "config": "c",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/collatz-idiomatic-c.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/collatz-idiomatic-proverb-release-c"
+          ],
+          "object_sha256": "3d8a55efe2860ee7a45bd3c4c04b55e64f9e131d64899fc202ad0dc1ceacb29c",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/collatz-idiomatic-proverb-release-c",
+            "12",
+            "100000",
+            "10753840",
+            "10753712",
+            "10753486",
+            "10753397"
+          ],
+          "samples": [
+            {
+              "seconds": 0.395147437,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 1
+            },
+            {
+              "seconds": 0.222268411,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 2
+            },
+            {
+              "seconds": 0.170545922,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 3
+            },
+            {
+              "seconds": 0.217261755,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 4
+            },
+            {
+              "seconds": 0.182211714,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 5
+            },
+            {
+              "seconds": 0.192169573,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 6
+            },
+            {
+              "seconds": 0.223496214,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 7
+            },
+            {
+              "seconds": 0.208579606,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 8
+            },
+            {
+              "seconds": 0.172672839,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 9
+            }
+          ],
+          "median_ns": 17381633.833333332
+        },
+        {
+          "config": "rust",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/collatz-idiomatic-rust.a",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/collatz-idiomatic-proverb-release-rust"
+          ],
+          "object_sha256": "666eb85c385d776c47aa2446b02de4c00593d77bc49eda1c95961400f7727ad9",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/collatz-idiomatic-proverb-release-rust",
+            "12",
+            "100000",
+            "10753840",
+            "10753712",
+            "10753486",
+            "10753397"
+          ],
+          "samples": [
+            {
+              "seconds": 0.222523571,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 1
+            },
+            {
+              "seconds": 0.183856103,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 2
+            },
+            {
+              "seconds": 0.216929255,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 3
+            },
+            {
+              "seconds": 0.141927624,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 4
+            },
+            {
+              "seconds": 0.154664482,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 5
+            },
+            {
+              "seconds": 0.159440785,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 6
+            },
+            {
+              "seconds": 0.193255114,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 7
+            },
+            {
+              "seconds": 0.187635011,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 8
+            },
+            {
+              "seconds": 0.164475712,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 9
+            }
+          ],
+          "median_ns": 15321341.916666666
+        }
+      ]
+    },
+    {
+      "name": "collatz-optimized-proverb-release",
+      "jobs": [
+        {
+          "config": "before",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "/tmp/baseline-objects/collatz-optimized-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/collatz-optimized-proverb-release-before"
+          ],
+          "object_sha256": "050ea5d76ff8ac6a6ad6c93bac52f59aa3f089520decaf871a8be3af706b9ba6",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/collatz-optimized-proverb-release-before",
+            "12",
+            "100000",
+            "10753840",
+            "10753712",
+            "10753486",
+            "10753397"
+          ],
+          "samples": [
+            {
+              "seconds": 0.190191057,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 1
+            },
+            {
+              "seconds": 0.172059011,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 2
+            },
+            {
+              "seconds": 0.231611944,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 3
+            },
+            {
+              "seconds": 0.157730217,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 4
+            },
+            {
+              "seconds": 0.15841354,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 5
+            },
+            {
+              "seconds": 0.183673061,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 6
+            },
+            {
+              "seconds": 0.200762029,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 7
+            },
+            {
+              "seconds": 0.191456542,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 8
+            },
+            {
+              "seconds": 0.147936112,
+              "calls": 12,
+              "checksum": 129043305,
+              "round": 9
+            }
+          ],
+          "median_ns": 15306088.416666666
+        },
+        {
+          "config": "after",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/collatz-optimized-proverb-release.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/collatz-optimized-proverb-release-after"
+          ],
+          "object_sha256": "feb5e9240d0eb8eb80b4ca75877d60f83ea37317be025df8c305976fd6cc5a55",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/collatz-optimized-proverb-release-after",
+            "248",
+            "100000",
+            "10753840",
+            "10753712",
+            "10753486",
+            "10753397"
+          ],
+          "samples": [
+            {
+              "seconds": 0.158966138,
+              "calls": 248,
+              "checksum": 2666894970,
+              "round": 1
+            },
+            {
+              "seconds": 0.139032638,
+              "calls": 248,
+              "checksum": 2666894970,
+              "round": 2
+            },
+            {
+              "seconds": 0.187419269,
+              "calls": 248,
+              "checksum": 2666894970,
+              "round": 3
+            },
+            {
+              "seconds": 0.185961468,
+              "calls": 248,
+              "checksum": 2666894970,
+              "round": 4
+            },
+            {
+              "seconds": 0.147791888,
+              "calls": 248,
+              "checksum": 2666894970,
+              "round": 5
+            },
+            {
+              "seconds": 0.152414847,
+              "calls": 248,
+              "checksum": 2666894970,
+              "round": 6
+            },
+            {
+              "seconds": 0.163122067,
+              "calls": 248,
+              "checksum": 2666894970,
+              "round": 7
+            },
+            {
+              "seconds": 0.130116746,
+              "calls": 248,
+              "checksum": 2666894970,
+              "round": 8
+            },
+            {
+              "seconds": 0.122800601,
+              "calls": 248,
+              "checksum": 2666894970,
+              "round": 9
+            }
+          ],
+          "median_ns": 614575.9959677419
+        },
+        {
+          "config": "c",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/collatz-optimized-c.o",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/collatz-optimized-proverb-release-c"
+          ],
+          "object_sha256": "ac82069139a5f572dcf35efc78552ff2e584e3a695da92e612ae9f1507b6e2c9",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/collatz-optimized-proverb-release-c",
+            "264",
+            "100000",
+            "10753840",
+            "10753712",
+            "10753486",
+            "10753397"
+          ],
+          "samples": [
+            {
+              "seconds": 0.274622124,
+              "calls": 264,
+              "checksum": 2838952710,
+              "round": 1
+            },
+            {
+              "seconds": 0.169220488,
+              "calls": 264,
+              "checksum": 2838952710,
+              "round": 2
+            },
+            {
+              "seconds": 0.233477303,
+              "calls": 264,
+              "checksum": 2838952710,
+              "round": 3
+            },
+            {
+              "seconds": 0.148601703,
+              "calls": 264,
+              "checksum": 2838952710,
+              "round": 4
+            },
+            {
+              "seconds": 0.168100926,
+              "calls": 264,
+              "checksum": 2838952710,
+              "round": 5
+            },
+            {
+              "seconds": 0.196329053,
+              "calls": 264,
+              "checksum": 2838952710,
+              "round": 6
+            },
+            {
+              "seconds": 0.195836565,
+              "calls": 264,
+              "checksum": 2838952710,
+              "round": 7
+            },
+            {
+              "seconds": 0.161868665,
+              "calls": 264,
+              "checksum": 2838952710,
+              "round": 8
+            },
+            {
+              "seconds": 0.17013884,
+              "calls": 264,
+              "checksum": 2838952710,
+              "round": 9
+            }
+          ],
+          "median_ns": 644465.303030303
+        },
+        {
+          "config": "rust",
+          "link": [
+            "cc",
+            "-O3",
+            "perf/runtime/build/harness.o",
+            "perf/runtime/build/collatz-optimized-rust.a",
+            "-ldl",
+            "-lpthread",
+            "-lm",
+            "-o",
+            "/tmp/collatz-optimized-proverb-release-rust"
+          ],
+          "object_sha256": "b727da6ee885eae39da1aa89334fd51054fcb331c0dbb985571dacb97eb83dcd",
+          "argv": [
+            "taskset",
+            "-c",
+            "2",
+            "/tmp/collatz-optimized-proverb-release-rust",
+            "256",
+            "100000",
+            "10753840",
+            "10753712",
+            "10753486",
+            "10753397"
+          ],
+          "samples": [
+            {
+              "seconds": 0.212842934,
+              "calls": 256,
+              "checksum": 2752923840,
+              "round": 1
+            },
+            {
+              "seconds": 0.138382325,
+              "calls": 256,
+              "checksum": 2752923840,
+              "round": 2
+            },
+            {
+              "seconds": 0.242811983,
+              "calls": 256,
+              "checksum": 2752923840,
+              "round": 3
+            },
+            {
+              "seconds": 0.140328128,
+              "calls": 256,
+              "checksum": 2752923840,
+              "round": 4
+            },
+            {
+              "seconds": 0.17085317,
+              "calls": 256,
+              "checksum": 2752923840,
+              "round": 5
+            },
+            {
+              "seconds": 0.167953716,
+              "calls": 256,
+              "checksum": 2752923840,
+              "round": 6
+            },
+            {
+              "seconds": 0.153690911,
+              "calls": 256,
+              "checksum": 2752923840,
+              "round": 7
+            },
+            {
+              "seconds": 0.132733764,
+              "calls": 256,
+              "checksum": 2752923840,
+              "round": 8
+            },
+            {
+              "seconds": 0.131372075,
+              "calls": 256,
+              "checksum": 2752923840,
+              "round": 9
+            }
+          ],
+          "median_ns": 600355.12109375
+        }
+      ]
+    }
+  ]
+}
