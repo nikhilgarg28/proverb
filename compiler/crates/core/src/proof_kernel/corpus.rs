@@ -1472,6 +1472,41 @@ fn with(inductives: Vec<Inductive>, term: Term, r#type: Term) -> Request {
 fn inductive_requests() -> Vec<(String, Request, bool)> {
     let mut out = vec![];
     let mut add = |name: &str, req: Request, accept: bool| out.push((name.into(), req, accept));
+    // The constructor type and the minor premise used by iota must
+    // refer to the same declaration, even at equal field counts.
+    let duplicate = Inductive {
+        name: "D".into(),
+        params: 0,
+        r#type: s(1),
+        ctors: ["Bool", "True"]
+            .map(|domain| Ctor {
+                name: "D.mk".into(),
+                r#type: pi(c(domain), c("D")),
+            })
+            .to_vec(),
+    };
+    add(
+        "reject duplicate constructors before checking an unrelated proof",
+        with(vec![duplicate.clone()], c("True.intro"), c("True")),
+        false,
+    );
+    add(
+        "constructor lookup and reduction cannot disagree about a field",
+        with(
+            vec![duplicate],
+            apps(
+                cu("D.rec", vec![1]),
+                [
+                    lam(c("D"), c("Bool")),
+                    lam(c("Bool"), b(0)),
+                    lam(c("True"), c("Bool.false")),
+                    a(c("D.mk"), c("True.intro")),
+                ],
+            ),
+            c("Bool"),
+        ),
+        false,
+    );
     let list = list_inductive();
     let l = |a: Term| a_(c("List"), a);
     let nil = |a: Term| a_(c("List.nil"), a);
