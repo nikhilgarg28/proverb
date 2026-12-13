@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "mod owner;\nuse crate::owner::S as Alias;\nimpl Alias { logic fn law(n: Nat) -> @(Alias::p(n)) { rewrite Alias::p(n) => (n === n) using unfold!(Alias::p(n)); _ } }\n",
+    "app/src/lib.prvb": "mod owner;\nuse crate::owner::S as Alias;\nimpl Alias { logic fn law(n: Nat) -> @(Alias::p(n)) { rewrite Alias::p(n) => (n === n) using prove!(Alias::p(n) === unfold!(Alias::p(n))); _ } }\n",
     "app/src/owner.prvb": "pub struct S {}\nimpl S { pub logic fn p(n: Nat) -> Prop { n === n } }\n"
   },
   "error": {
