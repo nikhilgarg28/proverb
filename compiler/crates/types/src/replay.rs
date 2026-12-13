@@ -701,7 +701,7 @@ type EncodedCall = (
     FnId,
     Vec<Ty>,
     Option<Vec<crate::check::CallImpl>>,
-    Vec<(u32, Ty)>,
+    Vec<Ty>,
 );
 
 /// The declarations a stored result names, by identity (RFC 0056). In the
@@ -895,14 +895,7 @@ pub(crate) fn encode_body(
                 call.function,
                 call.arguments.iter().copied().map(&mut ty).collect(),
                 impls,
-                // an entry's node is counted from its callee's declaration
-                call.contract
-                    .iter()
-                    .map(|&(n, t)| {
-                        let at = sigs.fns.unrecorded().get(call.function.0 as usize)?.node;
-                        Some((n.checked_sub(at)?, ty(t)))
-                    })
-                    .collect::<Option<Vec<_>>>()?,
+                call.contract.iter().copied().map(&mut ty).collect(),
             ))
         })
         .collect::<Option<_>>()?;
@@ -1124,13 +1117,7 @@ pub(crate) fn decode_body(
                 BodyCall {
                     function,
                     arguments,
-                    contract: contract
-                        .into_iter()
-                        .map(|(n, t)| {
-                            let at = sigs.fns.unrecorded()[function.0 as usize].node;
-                            Some((n.checked_add(at)?, ty(t)?))
-                        })
-                        .collect::<Option<_>>()?,
+                    contract: contract.into_iter().map(&mut ty).collect::<Option<_>>()?,
                     impls,
                 },
             ))

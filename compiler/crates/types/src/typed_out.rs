@@ -1128,7 +1128,7 @@ impl<'a> Emit<'a> {
         };
         let (mode, ty) = match written.kind() {
             K::ProofType => (t::Mode::Val, self.proof_ty(written)?),
-            _ => self.permission_ty(written, f, entry, None)?,
+            _ => self.permission_ty(written, f, entry)?,
         };
         let (token, name) = match entry.child(K::Ident) {
             Some(name) => (name, name.text(self.text)),
@@ -1137,36 +1137,15 @@ impl<'a> Emit<'a> {
         Ok((self.declare(token, name, ty, false), mode, ty))
     }
 
-    /// The permission of contract entry `entry` of `f`: the type the
-    /// signature gives it, with `f`'s parameters replaced by `args` at a
-    /// call. Reported at `at`.
-    fn permission_ty(
-        &mut self,
-        at: Node<'_>,
-        f: &FnSig,
-        entry: Node<'a>,
-        args: Option<&[t::TyId]>,
-    ) -> R<(t::Mode, t::TyId)> {
+    /// Lower the definition's written indices once in their own scope.
+    fn permission_ty(&mut self, at: Node<'_>, f: &FnSig, entry: Node<'a>) -> R<(t::Mode, t::TyId)> {
         let Some(e) = f.contract_tys.iter().find(|e| e.node == entry.index()) else {
             return unsupported(at, "a permission this stage did not type");
         };
         if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
             return unsupported(at, "a permission this stage did not type");
         }
-        // at a call, its type there, with the projections known there
-        // replaced by their values (`gen.assoc`)
-        let at_call = args.and_then(|_| {
-            let call = self.body.calls.get(&at.index())?;
-            call.contract.iter().find(|(node, _)| *node == e.node)
-        });
-        let ty = match at_call {
-            Some(&(_, ty)) => self.ty(at, ty)?,
-            None => self.ty_in(at, e.ty, args)?,
-        };
-        if args.is_some() {
-            // at a call, an index term is the callee's
-            return Ok((mode(e.mode), ty));
-        }
+        let ty = self.ty(at, e.ty)?;
         let written = entry
             .child(K::RefType)
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())))
@@ -1514,8 +1493,6 @@ impl<'a> Emit<'a> {
     /// (`fn.contract`): a hole for a proposition, a permission at its
     /// exact type.
     fn call_needs(&mut self, n: Node<'a>, sig: &'a FnSig, types: &[t::TyId]) -> R<Vec<t::Entry>> {
-        let file = self.resolved.world.file(sig.file);
-        let callee_decl = file.parsed.tree.node(sig.node);
         let mut out = Vec::new();
         let givens = match self.givens.take() {
             Some((at, slots)) if at == n.index() => slots,
@@ -1524,33 +1501,42 @@ impl<'a> Emit<'a> {
                 Vec::new()
             }
         };
-        for (i, entry) in crate::items::contract_entries(callee_decl, K::Needs).enumerate() {
+        for (i, entry) in sig.needs.iter().enumerate() {
             if let Some(&Some(given)) = givens.get(i) {
-                if entry.child(K::ProofType).is_none() {
+                if !entry.proof {
                     return unsupported(given, "a permission passed with `#`");
                 }
                 out.push(match given.kind() {
                     K::Hole => t::Entry::Hole,
                     _ => t::Entry::Given(Box::new(self.expr(given)?)),
                 });
-                continue;
-            }
-            if entry.child(K::If).is_some() {
+            } else if entry.conditional {
                 return unsupported(n, "a call of a function with a conditional entry");
-            }
-            let Some(written) = entry
-                .children()
-                .find(|c| crate::items::is_type_node(c.kind()))
-            else {
-                return unsupported(n, "a call of a function with an entry with no type");
-            };
-            out.push(match written.kind() {
-                K::ProofType => t::Entry::Hole,
-                _ => {
-                    let (mode, ty) = self.permission_ty(n, sig, entry, Some(types))?;
-                    t::Entry::Perm { ty, mode }
+            } else if entry.proof {
+                out.push(t::Entry::Hole);
+            } else {
+                let Some(slot) = entry.permission else {
+                    return unsupported(n, "a permission this stage did not type");
+                };
+                let e = &sig.contract_tys[slot];
+                if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
+                    return unsupported(n, "a permission this stage did not type");
                 }
-            });
+                // Projected types are resolved in the caller's context.
+                let ty = match self
+                    .body
+                    .calls
+                    .get(&n.index())
+                    .and_then(|c| c.contract.get(slot))
+                {
+                    Some(&ty) => self.ty(n, ty)?,
+                    None => self.ty_in(n, e.ty, Some(types))?,
+                };
+                out.push(t::Entry::Perm {
+                    ty,
+                    mode: mode(e.mode),
+                });
+            }
         }
         Ok(out)
     }
@@ -2716,17 +2702,13 @@ impl<'a> Emit<'a> {
             return unsupported(call, "a call this stage did not resolve");
         };
         let sig = &self.sigs.fns[target.0 as usize];
-        let file = self.resolved.world.file(sig.file);
-        let decl = file.parsed.tree.node(sig.node);
         let slots = if let Some(list) = n.child(K::Args) {
             list.children()
                 .filter(|c| !c.is_token())
                 .map(Some)
                 .collect()
         } else if let Some(list) = n.child(K::NamedPerms) {
-            let labels: Vec<Option<&str>> = crate::items::contract_entries(decl, K::Needs)
-                .map(|e| e.child(K::Ident).map(|l| l.text(&file.text)))
-                .collect();
+            let labels: Vec<_> = sig.needs.iter().map(|e| e.label.as_deref()).collect();
             match crate::items::contract_labels(list, self.text, &labels) {
                 Ok(slots) => slots
                     .into_iter()

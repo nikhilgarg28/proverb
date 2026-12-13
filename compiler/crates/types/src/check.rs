@@ -418,9 +418,9 @@ pub struct BodyCall {
     pub function: FnId,
     pub arguments: Vec<Ty>,
     /// The type of each permission entry of the callee's contract at this
-    /// call, by the entry's node: its type at the call's arguments, with
+    /// call, in signature slot order: its type at the call's arguments, with
     /// the projections known here replaced by their values.
-    pub contract: Vec<(u32, Ty)>,
+    pub contract: Vec<Ty>,
     /// What meets each bound of the callee, in the order of its
     /// `bounds`; `None` when this stage could not find it.
     pub impls: Option<Vec<CallImpl>>,
@@ -926,6 +926,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
         unit_needs: Vec::new(),
         record_needs: Vec::new(),
         record_gives: Vec::new(),
+        needs: Vec::new(),
         contract_tys: Vec::new(),
         ret,
         ret_mode: Mode::Val,
@@ -1001,6 +1002,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         unit_needs: Vec::new(),
         record_needs: Vec::new(),
         record_gives: Vec::new(),
+        needs: Vec::new(),
         contract_tys: Vec::new(),
         ret,
         ret_mode: Mode::Val,
@@ -3252,7 +3254,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.any_witnesses();
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
-        let mut call_contracts: Vec<Vec<(u32, Ty)>> = Vec::with_capacity(calls.len());
+        let mut call_contracts: Vec<Vec<Ty>> = Vec::with_capacity(calls.len());
         for (node, fid, arguments) in &mut calls {
             for t in arguments.iter_mut() {
                 *t = self.final_type(*t);
@@ -3262,7 +3264,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if self.cx.locals {
                 for e in &callee.contract_tys {
                     let t = self.tys.subst(e.ty, arguments);
-                    contract.push((e.node, self.resolved_type(t)));
+                    contract.push(self.resolved_type(t));
                 }
             }
             call_contracts.push(contract);
@@ -7111,10 +7113,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn check_contract_arguments(&mut self, call: Node<'r>, target: FnId, types: &[Ty]) {
         let f = &self.cx.sigs.fns[target.0 as usize];
-        let entries = crate::items::contract_entries(self.cx.reader.node(f.file, f.node), K::Needs);
-        let declaration_text = self.cx.reader.text(f.file);
         let arguments = if let Some(list) = call.child(K::Args) {
-            let expected = entries.count();
+            let expected = f.needs.len();
             let arguments = exprs(list);
             if arguments.len() != expected {
                 let count = if expected == 2 {
@@ -7138,12 +7138,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             arguments.into_iter().map(Some).collect::<Vec<_>>()
         } else if let Some(list) = call.child(K::NamedPerms) {
-            let labels = entries
-                .map(|entry| {
-                    entry
-                        .child(K::Ident)
-                        .map(|name| name.text(declaration_text))
-                })
+            let labels = f
+                .needs
+                .iter()
+                .map(|e| e.label.as_deref())
                 .collect::<Vec<_>>();
             let Ok(slots) = crate::items::contract_labels(list, self.text, &labels) else {
                 // The common contract elaborator reports the invalid label.
@@ -7158,55 +7156,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         // a proof entry takes a proof; which proposition it proves is the
         // kernel's to check (`fn.contract`)
-        for (entry, arg) in
-            crate::items::contract_entries(self.cx.reader.node(f.file, f.node), K::Needs)
-                .zip(&arguments)
-        {
+        for (entry, arg) in f.needs.iter().zip(&arguments) {
             let Some(arg) = *arg else { continue };
-            if entry.child(K::ProofType).is_none() {
+            if !entry.proof {
                 continue;
             }
-            let label = entry
-                .child(K::Ident)
-                .map(|n| n.text(declaration_text))
-                .unwrap_or("proof");
+            let label = entry.label.as_deref().unwrap_or("proof");
             let proof = self.mk(Kind::Proof);
             self.check_parameter_argument(
                 arg,
                 &f.name,
-                (label, Mode::Val, proof, entry.span(), f.file),
+                (label, Mode::Val, proof, entry.span, f.file),
             );
         }
         for need in &f.unit_needs {
             let Some(arg) = arguments[need.position] else {
                 continue;
             };
-            let entry = self.cx.reader.node(f.file, need.node);
-            let label = entry
-                .child(K::Ident)
-                .map(|n| n.text(declaration_text))
-                .unwrap_or("()");
+            let entry = &f.needs[need.position];
+            let label = entry.label.as_deref().unwrap_or("()");
             self.check_parameter_argument(
                 arg,
                 &f.name,
-                (label, need.mode, self.common.unit, entry.span(), f.file),
+                (label, need.mode, self.common.unit, entry.span, f.file),
             );
         }
         for need in &f.record_needs {
             let Some(arg) = arguments[need.position] else {
                 continue;
             };
-            let entry = self.cx.reader.node(f.file, need.node);
-            let label = entry
-                .child(K::Ident)
-                .map(|name| name.text(declaration_text))
-                .unwrap_or("permission");
+            let entry = &f.needs[need.position];
+            let label = entry.label.as_deref().unwrap_or("permission");
             let ty = self.tys.subst(need.ty, types);
-            self.check_parameter_argument(
-                arg,
-                &f.name,
-                (label, need.mode, ty, entry.span(), f.file),
-            );
+            self.check_parameter_argument(arg, &f.name, (label, need.mode, ty, entry.span, f.file));
         }
     }
 
