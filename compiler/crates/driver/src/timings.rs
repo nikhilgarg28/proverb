@@ -54,6 +54,11 @@ impl Timings {
                     "  {name:<26} {reused} reused, {} recomputed",
                     stage["recomputed"]
                 );
+            } else if let Some(resolved) = stage["resolved"].as_u64() {
+                eprintln!(
+                    "  {name:<26} {resolved} of {} resolved, {} bytes packed, {} bytes decoded",
+                    stage["eligible"], stage["packed_bytes"], stage["decoded_bytes"]
+                );
             } else if let Some(work) = stage["work_ms"].as_f64() {
                 eprintln!("  {name:<26} {work:>10.3} ms worker time");
             } else {

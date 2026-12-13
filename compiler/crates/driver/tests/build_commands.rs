@@ -4759,6 +4759,16 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     report(&warm, 37);
     assert_reuse(&warm, "jitter-object", compiled, 0);
     assert_reuse(&warm, "jitter-ir", 0, 0);
+    assert!(text(&warm).contains("0 bytes packed, 0 bytes decoded"));
+    let resolved = text(&warm);
+    let fields: Vec<_> = resolved
+        .lines()
+        .find(|l| l.contains("jitter-unit"))
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    assert_eq!(fields[1].parse::<usize>().unwrap(), compiled);
+    assert!(fields[3].parse::<usize>().unwrap() > compiled, "{resolved}");
     edit("37u32", "fn untaken() -> u32 { 19u32 }");
     let untaken = run();
     report(&untaken, 37);
@@ -4823,4 +4833,35 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     let (_, eager) = run(&["--chapter13", "-j", "1"]);
     assert_eq!(lazy, eager);
     assert_eq!(shared, eager);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_reuses_packed_ir_across_codegen_profiles() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write("src/lib.prvb", "fn leaf() {} #[test] fn probe() {leaf()}");
+    let run = |profile: &str| {
+        let out = w
+            .command(&["test", "--jitter", "--timings", "--profile", profile])
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        out
+    };
+    let cold = run("dev");
+    let (_, compiled) = reuse_counts(&cold, "jitter-ir");
+    assert!(compiled > 0);
+    let switch = run("release");
+    let (hits, packed) = reuse_counts(&switch, "jitter-ir");
+    assert!(hits > 0, "{}", text(&switch));
+    assert_eq!(packed, 0);
+    assert_reuse(&switch, "jitter-object", 0, hits);
+    assert!(text(&switch).contains("0 bytes packed, "));
+    assert!(!text(&switch).contains(" 0 bytes decoded"));
+    let warm = run("release");
+    assert_reuse(&warm, "jitter-object", hits, 0);
+    assert!(text(&warm).contains("0 bytes packed, 0 bytes decoded"));
 }

@@ -187,13 +187,35 @@ pub fn emit_part(
 }
 /// Code bytes are reusable only when the effective ISA and settings agree.
 pub fn object_context(native: &NativeOptions) -> Result<String> {
-    let isa = native_isa(native)?;
-    use std::fmt::Write;
-    let mut identity = format!("{}\n{}\n", isa.triple(), isa.flags());
-    for flag in isa.isa_flags() {
-        writeln!(identity, "{flag}").unwrap();
+    Ok(UnitBackend::new(native)?.identity)
+}
+
+/// Freeze the effective settings once for a revision. Each parallel object
+/// job owns its own module and codegen scratch, sharing only the ISA.
+pub struct UnitBackend {
+    isa: Arc<dyn cranelift_codegen::isa::TargetIsa>,
+    identity: String,
+    retain_ir: bool,
+}
+
+impl UnitBackend {
+    pub fn new(native: &NativeOptions) -> Result<Self> {
+        let isa = native_isa(native)?;
+        use std::fmt::Write;
+        let mut identity = format!("{}\n{}\n", isa.triple(), isa.flags());
+        for flag in isa.isa_flags() {
+            writeln!(identity, "{flag}").unwrap();
+        }
+        Ok(Self {
+            isa,
+            identity,
+            retain_ir: native.retain_ir,
+        })
     }
-    Ok(identity)
+
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
 }
 
 /// Emit a pointer table and its length for a separate native launcher.
@@ -275,33 +297,48 @@ fn emit_impl(
     cache: Option<&dyn FunctionCache>,
     part: Option<ObjectPart<'_>>,
 ) -> Result<Output> {
-    emit_input(Input::Aot(prepared), native, entry, cache, part)
+    emit_input(
+        Input::Aot(prepared),
+        native_isa(native)?,
+        native.retain_ir,
+        entry,
+        cache,
+        part,
+    )
 }
 
-/// A pure, self-contained instance with one exported body. All other
-/// declarations refer to lazy call gates. The report adapter alone has
-/// Jitter's host entry ABI. Internal calls retain Proverb's ordinary ABI.
-pub fn emit_unit(
-    unit: &proverb_codegen::Unit,
-    symbols: &[String],
-    report: bool,
-    native: &NativeOptions,
-) -> Result<Output> {
-    let p = unit.program();
-    if symbols.len() != p.functions.len() {
-        return Err("incomplete unit symbol map".into());
-    }
-    let f = &p.functions[0];
-    if report {
-        let valid = matches!(p.types[f.result.0],Type::Struct(i) if
-            p.structs[i].fields.iter().map(|field| (field.name.as_str(),&p.types[field.ty.0])).eq([("failed",&Type::U32),("code",&Type::U32)]));
-        if !f.params.is_empty() || !valid {
-            return Err("invalid report entry".into());
+impl UnitBackend {
+    /// A pure, self-contained instance with one exported body. All other
+    /// declarations refer to lazy call gates. The report adapter alone has
+    /// Jitter's host entry ABI. Internal calls retain Proverb's ordinary ABI.
+    pub fn emit_unit(
+        &self,
+        unit: &proverb_codegen::Unit,
+        symbols: &[String],
+        report: bool,
+    ) -> Result<Output> {
+        let p = unit.program();
+        if symbols.len() != p.functions.len() {
+            return Err("incomplete unit symbol map".into());
         }
+        let f = &p.functions[0];
+        if report {
+            let valid = matches!(p.types[f.result.0],Type::Struct(i) if
+            p.structs[i].fields.iter().map(|field| (field.name.as_str(),&p.types[field.ty.0])).eq([("failed",&Type::U32),("code",&Type::U32)]));
+            if !f.params.is_empty() || !valid {
+                return Err("invalid report entry".into());
+            }
+        }
+        emit_input(
+            Input::Unit(unit, symbols, report),
+            self.isa.clone(),
+            self.retain_ir,
+            None,
+            None,
+            None,
+        )
     }
-    emit_input(Input::Unit(unit, symbols, report), native, None, None, None)
 }
-
 enum Input<'a> {
     Aot(&'a Prepared<'a>),
     Unit(&'a proverb_codegen::Unit, &'a [String], bool),
@@ -309,7 +346,8 @@ enum Input<'a> {
 
 fn emit_input(
     input: Input<'_>,
-    native: &NativeOptions,
+    isa: Arc<dyn cranelift_codegen::isa::TargetIsa>,
+    retain_ir: bool,
     entry: Option<usize>,
     cache: Option<&dyn FunctionCache>,
     part: Option<ObjectPart<'_>>,
@@ -332,7 +370,6 @@ fn emit_input(
         return Err("core target assumptions do not match the native backend; use C emission with a matching target toolchain".into());
     }
     let layouts = layout::layouts(p)?;
-    let isa = native_isa(native)?;
     let target = isa.triple().to_string();
     let mut module = ObjectModule::new(
         ObjectBuilder::new(isa, "proverb", cranelift_module::default_libcall_names())
@@ -663,7 +700,7 @@ fn emit_input(
             job.decl.abi.sig.clone(),
         );
         lower::function(&mut context.func, &shared, job)?;
-        let text = native.retain_ir.then(|| context.func.display().to_string());
+        let text = retain_ir.then(|| context.func.display().to_string());
         let lower_work_ms = started.elapsed().as_secs_f64() * 1000.0;
         let started = Instant::now();
         let reused = if let Some(cache) = cache {
@@ -719,7 +756,7 @@ fn emit_input(
     let object = module.finish().emit().map_err(|e| e.to_string())?;
     Ok(Output {
         object,
-        ir: native.retain_ir.then_some(texts),
+        ir: retain_ir.then_some(texts),
         target,
         lower_compile_ms,
         lower_work_ms,
