@@ -1,0 +1,9 @@
+//~ question: Do two implementations for the model of one type overlap?
+//~ spec: gen.impl.coherence
+//~ rfc: 0072
+
+struct Wrap<T> { v: T }
+trait Tag { logic fn tag(a: Self) -> Nat; }
+
+impl<T> Tag for ModelOf<Wrap<T>> { logic fn tag(a: Self) -> Nat { 0 } }
+impl<U> Tag for ModelOf<Wrap<U>> { logic fn tag(a: Self) -> Nat { 1 } } //~ error[P0235]: the model of Wrap<U> already has an implementation of Tag
