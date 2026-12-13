@@ -3593,98 +3593,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .impls_of_trait
                 .get(&goal.interface)
                 .map_or(&[][..], Vec::as_slice);
-            let mut heads = Vec::new();
-            for &i in candidates {
-                let Some(imp) = sigs.impls.get(i.0 as usize) else {
-                    continue;
-                };
-                let Some(head) = imp.application() else {
-                    continue;
-                };
-                if imp.generics.is_empty() || self.f.owner == Some(i) {
-                    if head == goal {
-                        heads.push(i);
-                    }
-                    continue;
-                }
-                // a generic implementation whose head is the goal at some
-                // arguments; its own bounds are met in turn by `call_impls`
-                if self.head_instance(&head, imp.generics.len(), &goal) {
-                    heads.push(i);
-                }
-            }
-            let &[i] = heads.as_slice() else {
+            // TODO(agent 2): a trait with a `where` clause (`PartialOrd`'s
+            // `ModelOf<Self>: PartialOrder`) is not yet represented in the
+            // solver, so calls through its generic implementations (the
+            // tuples') find none here; the solver will encode the clause as
+            // a requirement of the trait.
+            let mut heads = candidates.iter().copied().filter(|&i| {
+                sigs.impls.get(i.0 as usize).is_some_and(|imp| {
+                    (imp.generics.is_empty() || self.f.owner == Some(i))
+                        && imp.application().as_ref() == Some(&goal)
+                })
+            });
+            let (Some(i), None) = (heads.next(), heads.next()) else {
                 return None;
             };
             picked.push(crate::queries::Picked::Impl(i));
         }
         Some(picked)
-    }
-
-    /// Whether an implementation's head, with its `n` parameters, is
-    /// `goal` at some arguments: a match of the head's types against the
-    /// goal's, each parameter standing for one type wherever it occurs.
-    fn head_instance(
-        &mut self,
-        head: &TraitApplication,
-        n: usize,
-        goal: &TraitApplication,
-    ) -> bool {
-        if head.interface != goal.interface || head.arguments.len() != goal.arguments.len() {
-            return false;
-        }
-        let fresh = self.fresh_args(n);
-        let mut binds: Vec<Option<Ty>> = vec![None; n];
-        let pairs: Vec<(Ty, Ty)> = std::iter::once((head.receiver, goal.receiver))
-            .chain(
-                head.arguments
-                    .iter()
-                    .copied()
-                    .zip(goal.arguments.iter().copied()),
-            )
-            .collect();
-        pairs.into_iter().all(|(p, t)| {
-            let p = self.tys.subst(p, &fresh);
-            self.instance_of(p, t, &fresh, &mut binds)
-        })
-    }
-
-    /// Whether `t` is `pattern` with each of `params` (fresh variables)
-    /// replaced by one type, recorded in `binds`.
-    fn instance_of(&mut self, pattern: Ty, t: Ty, params: &[Ty], binds: &mut [Option<Ty>]) -> bool {
-        if let Some(k) = params.iter().position(|&v| v == pattern) {
-            return match binds[k] {
-                Some(b) => b == t,
-                None => {
-                    binds[k] = Some(t);
-                    true
-                }
-            };
-        }
-        if pattern == t {
-            return true;
-        }
-        let lists = |s: &mut Self, a: List, b: List, binds: &mut [Option<Ty>]| {
-            let n = s.tys.len(a);
-            n == s.tys.len(b)
-                && (0..n).all(|i| {
-                    let (x, y) = (s.tys.at(a, i), s.tys.at(b, i));
-                    s.instance_of(x, y, params, binds)
-                })
-        };
-        match (self.tys.kind(pattern), self.tys.kind(t)) {
-            (Kind::Tuple(a), Kind::Tuple(b)) => lists(self, a, b, binds),
-            (Kind::Adt(i, a), Kind::Adt(j, b)) => i == j && lists(self, a, b, binds),
-            (Kind::Std(i, a), Kind::Std(j, b)) => i == j && lists(self, a, b, binds),
-            (Kind::Associated(i, m, a), Kind::Associated(j, n, b)) => {
-                i == j && m == n && lists(self, a, b, binds)
-            }
-            (Kind::Slice(a), Kind::Slice(b)) => self.instance_of(a, b, params, binds),
-            (Kind::Array(a, n), Kind::Array(b, m)) => {
-                n == m && self.instance_of(a, b, params, binds)
-            }
-            _ => false,
-        }
     }
 
     /// The requirements the caller assumes: its bounds, and what each
