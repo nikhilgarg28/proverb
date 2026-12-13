@@ -3333,7 +3333,10 @@ fn split_value(
 }
 
 /// The goal from a disjunction in scope, `h : P || Q`, in each case: with
-/// `P`, and with `Q`, and without `h` (`Or.elim`).
+/// `P`, and with `Q`, and without `h` (`Or.elim`). A disjunction one of
+/// whose sides is already in scope is not split: that case adds nothing,
+/// and a disjunction derived again inside a case (forward from the facts
+/// the case keeps) would be split again without end.
 fn or_cases(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -3352,6 +3355,12 @@ fn or_cases(
         };
         let rest: Vec<(String, c::LogicalTy)> =
             l.iter().filter(|(y, _)| y != name).cloned().collect();
+        if [p, q].into_iter().any(|side| {
+            let a = prop(st, side);
+            fact(k, st, &rest, &a).is_some()
+        }) {
+            continue;
+        }
         let case = |st: &mut Store, side: &c::TmTree| -> Option<c::TmTree> {
             let h = format!("{name}.case");
             let mut inner = rest.clone();
