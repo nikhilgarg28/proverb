@@ -20,7 +20,9 @@ through its payload to the wrapper. Each is released in reverse order.
 A subtype of positive numbers gives a counterexample. A zero cannot enter
 the wrapper while preserving its contents. In the other direction, even
 starting from a valid wrapper, an unrestricted mutable loan of the number
-could write zero. The two proofs use equal size and alignment throughout.
+could write zero. The shared projection is sound since a shared loan
+cannot change the number. The proofs use equal size and alignment
+throughout.
 
 The wrapper layout is a hypothesis. This experiment does not inspect a
 target ABI, validate a source declaration, create a reference, or grant

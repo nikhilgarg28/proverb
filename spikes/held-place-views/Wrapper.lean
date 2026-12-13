@@ -56,6 +56,15 @@ theorem cannot_wrap_zero (p : Conversion unsigned nonzero) : ¬ p.full 0 := by
   simp [nonzero, unsigned] at eq
   omega
 
+/-- A shared read can still use the existing projection. The held
+    positive value is kept and never has to be rebuilt from a Nat. -/
+theorem read_positive (x : Place { n : Nat // 0 < n }) (h : x.mode = .shared)
+    (y : Place Nat) (step : Place.Step ⟨x.site, x.mode, x.value.val⟩ y) :
+    y.site = x.site ∧ y.mode = .shared ∧ 0 < y.value ∧
+      unsigned.observe y.value = nonzero.observe x.value := by
+  have final : y.value = x.value.val := step.2.2 h
+  exact ⟨step.1, step.2.1.trans h, final.symm ▸ x.value.property, congrArg _ final⟩
+
 /-- In the reverse direction, a mutable borrower of a Nat may write zero.
     Even a valid initial positive value does not make this safe. -/
 theorem cannot_restore_zero (p : Conversion nonzero unsigned) : False := by
