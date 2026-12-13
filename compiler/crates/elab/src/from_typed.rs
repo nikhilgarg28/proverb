@@ -8621,7 +8621,8 @@ impl<'a> Body<'a> {
             Step::Test(ctors) => {
                 let ty = self.tys.ty(self.st, col.pat.node, col.ty)?;
                 if self.is_union(&ty) {
-                    return self.union_test(rows, &col, &ctors, arms, exits, end, depth, dest, arrivals);
+                    return self
+                        .union_test(rows, &col, &ctors, arms, exits, end, depth, dest, arrivals);
                 }
                 let h = self.fresh("h");
                 let is_bool = ty == c::Ty::Bool;
