@@ -37,7 +37,7 @@ pub use ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOGICAL, IntTy, Kind, List, Std,
 
 use crate::ty::FastMap;
 use items::Reader;
-use proverb_resolve::{FileId, ItemId, Resolved, in_parallel};
+use proverb_resolve::{FileId, ItemId, Resolved};
 use proverb_syntax::{Diagnostic, Source, Span};
 
 /// What type checking found in one file.
@@ -362,22 +362,66 @@ fn run(
     let current = incremental.map(|(_, revisions)| {
         keys::Current::new(resolved, revisions, &sigs, layouts, cx.impl_equalities)
     });
-    let route = |i: usize| {
-        let f = &sigs.fns[i];
+    // These all read the same sealed signatures. Do not start three
+    // separate worker pools or dispatch bodies supplied by the prefix.
+    #[derive(Clone, Copy)]
+    enum Job {
+        Function(usize),
+        Associated(usize, usize),
+        Struct(ItemId),
+    }
+    let mut jobs = Vec::new();
+    for (i, f) in sigs.fns.iter().enumerate() {
+        if !skipped(f.file) {
+            jobs.push(Job::Function(i));
+        }
+    }
+    for (i, bound) in sigs.impls.iter().enumerate() {
+        if !skipped(bound.file) {
+            jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
+        }
+    }
+    let mut struct_items: Vec<ItemId> = sigs
+        .adts
+        .iter()
+        .filter(|(_, s)| !skipped(s.file))
+        .map(|(&id, _)| id)
+        .collect();
+    struct_items.sort_by_key(|id| id.0);
+    jobs.extend(struct_items.into_iter().map(Job::Struct));
+    let route = |index: usize| {
+        let (file, node) = match jobs[index] {
+            Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
+            Job::Associated(i, _) => (sigs.impls[i].file, sigs.impls[i].node),
+            Job::Struct(id) => {
+                return identities
+                    .item_identity(id)
+                    .unwrap_or_else(|| identities.file(sigs.adts[&id].file));
+            }
+        };
         identities
-            .of(f.file, f.node)
-            .unwrap_or_else(|| identities.file(f.file))
+            .of(file, node)
+            .unwrap_or_else(|| identities.file(file))
     };
-    let results = proverb_resolve::shards::map(sigs.fns.len(), threads, route, |i| {
+    let work = |index: usize| {
+        let i = match jobs[index] {
+            Job::Function(i) => i,
+            Job::Associated(i, k) => {
+                return (
+                    check::check_associated(&cx, ImplId(i as u32), k),
+                    None,
+                    None,
+                    None,
+                );
+            }
+            Job::Struct(id) => return (check::check_struct(&cx, id), None, None, None),
+        };
         // the keys of the stored entry this body was reused from or added
         // as, for the stages after it (RFC 0056)
         let mut used: Option<Vec<keys::Key>> = None;
         let mut text: Option<replay::Revision> = None;
         let mut body = || {
             let id = FnId(i as u32);
-            if skipped(sigs.fns[i].file) {
-                return (check::FnResult::default(), None);
-            }
             let Some((cache, revisions)) = incremental else {
                 return (check::check_fn(&cx, id), None);
             };
@@ -481,6 +525,8 @@ fn run(
                     replay::encode_body(&sigs, &resolved.world, &revisions.identities, decl, &body)
                 && let Some(revision) = current.list(&keys)
             {
+                // The current read set need not be the last one written.
+                used = Some(keys.clone());
                 if !lists.contains(&keys) {
                     lists.push(keys);
                     if let Ok(bytes) = postcard::to_allocvec(&lists) {
@@ -495,31 +541,12 @@ fn run(
                 }
                 let at = replay::entry_at(content, revision);
                 cache.write("typed-body", archive, slot, at, wire);
-                used = lists.last().cloned();
             }
             (body, counted.then_some((key, Outcome::Computed)))
         };
         let (result, status) = body();
         (result, status, used, text)
-    });
-    let associated_results = in_parallel(sigs.impls.len(), threads, |i| {
-        if skipped(sigs.impls[i].file) {
-            return (0..sigs.impls[i].associated.len())
-                .map(|_| check::FnResult::default())
-                .collect();
-        }
-        (0..sigs.impls[i].associated.len())
-            .map(|k| check::check_associated(&cx, ImplId(i as u32), k))
-            .collect::<Vec<_>>()
-    });
-    let mut struct_items: Vec<ItemId> = sigs.adts.keys().copied().collect();
-    struct_items.sort_by_key(|id| id.0);
-    let struct_results = in_parallel(struct_items.len(), threads, |i| {
-        if skipped(sigs.adts[&struct_items[i]].file) {
-            return check::FnResult::default();
-        }
-        check::check_struct(&cx, struct_items[i])
-    });
+    };
     let mut files: Vec<FileTypes> = resolved
         .world
         .files
@@ -537,61 +564,66 @@ fn run(
     {
         files[file.0 as usize].diags.push(d);
     }
-    let mut bodies = Vec::with_capacity(results.len());
-    let mut logical = Vec::with_capacity(results.len());
-    let mut callees = Vec::with_capacity(results.len());
+    let count = sigs.fns.len();
+    let mut bodies: Vec<_> = (0..count).map(|_| None).collect();
+    let mut logical: Vec<_> = (0..count).map(|_| None).collect();
+    let mut callees = vec![vec![]; count];
     let mut body_reuse = replay::Reuse::default();
     let mut revisions = if incremental.is_some() {
-        Vec::with_capacity(results.len())
+        vec![None; count]
     } else {
         vec![]
     };
     let mut differs = Vec::new();
-    let mut body_keys = Vec::with_capacity(results.len());
-    let mut contents = Vec::with_capacity(results.len());
-    for (i, (f, (r, status, used, text))) in sigs.fns.iter().zip(results).enumerate() {
-        body_keys.push(used);
-        contents.push(text);
-        match status {
-            Some((_, Outcome::Reused)) => body_reuse.record(true),
-            Some((_, Outcome::Computed)) => body_reuse.record(false),
-            Some((_, Outcome::Differs)) => {
-                body_reuse.record(true);
-                differs.push(FnId(i as u32));
-            }
-            _ => {}
-        }
-        if incremental.is_some() {
-            revisions.push(status.map(|(key, _)| key));
-        }
-        for (file, d) in r.diags {
-            files[file.0 as usize].diags.push(d);
-        }
-        files[f.file.0 as usize].locals.extend(r.locals);
-        bodies.push(r.body);
-        logical.push(r.logical);
-        callees.push(r.callees);
-    }
-    let mut associated = Vec::with_capacity(associated_results.len());
-    for results in associated_results {
-        let mut bodies = Vec::with_capacity(results.len());
-        for r in results {
+    let mut body_keys = vec![None; count];
+    let mut contents = vec![None; count];
+    let mut associated: Vec<Vec<_>> = sigs
+        .impls
+        .iter()
+        .map(|imp| (0..imp.associated.len()).map(|_| None).collect())
+        .collect();
+    let mut structs = FastMap::default();
+    proverb_resolve::shards::ordered(
+        jobs.len(),
+        threads,
+        route,
+        work,
+        |index, (r, status, used, text)| {
             for (file, d) in r.diags {
                 files[file.0 as usize].diags.push(d);
             }
-            bodies.push(r.logical);
-        }
-        associated.push(bodies);
-    }
-    let mut structs = FastMap::default();
-    for (item, r) in struct_items.iter().zip(struct_results) {
-        for (file, d) in r.diags {
-            files[file.0 as usize].diags.push(d);
-        }
-        if let Some(body) = r.logical {
-            structs.insert(*item, body);
-        }
-    }
+            match jobs[index] {
+                Job::Associated(i, k) => associated[i][k] = r.logical,
+                Job::Struct(item) => {
+                    if let Some(body) = r.logical {
+                        structs.insert(item, body);
+                    }
+                }
+                Job::Function(i) => {
+                    body_keys[i] = used;
+                    contents[i] = text;
+                    match status {
+                        Some((_, Outcome::Reused)) => body_reuse.record(true),
+                        Some((_, Outcome::Computed)) => body_reuse.record(false),
+                        Some((_, Outcome::Differs)) => {
+                            body_reuse.record(true);
+                            differs.push(FnId(i as u32));
+                        }
+                        _ => {}
+                    }
+                    if incremental.is_some() {
+                        revisions[i] = status.map(|(key, _)| key);
+                    }
+                    files[sigs.fns[i].file.0 as usize].locals.extend(r.locals);
+                    bodies[i] = r.body;
+                    logical[i] = r.logical;
+                    callees[i] = r.callees;
+                }
+            }
+            Ok::<_, std::convert::Infallible>(())
+        },
+    )
+    .unwrap();
     for (file, d) in unused_trait_imports(resolved, &sigs, &callees) {
         files[file.0 as usize].diags.push(d);
     }
