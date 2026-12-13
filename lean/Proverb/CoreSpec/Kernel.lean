@@ -1430,6 +1430,14 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
       if implementsTy P (.param a) I args then some (.var (modelName (assocName a I N))) else none
     | .assoc .. => none
     | T => modelOfTy P fuel T
+  -- a tuple's is the tuple of its components' models, each a component's
+  -- snapshot type where it has no model of its own; none where no
+  -- component has one, the tuple then being seen by its snapshot type
+  | fuel + 1, .tuple Us => do
+    let ms := Us.map (modelOfTy P fuel)
+    if ms.all Option.isNone then none
+    else some (.shapeTy (positional "()"
+      ((Us.zip ms).map fun (U, m) => .scalar (m.getD (image P U)))))
   -- an array's or a slice's is the list of its elements' models
   -- (`types.logical.model.structural`)
   | fuel + 1, .array T _ | fuel + 1, .slice T => do
