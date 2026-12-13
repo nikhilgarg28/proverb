@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check repeated calls on the quantified builder with a warm compiler."""
+"""Compare quantified builder definitions and call sites with a warm compiler."""
 import argparse
 import hashlib
+import itertools
 import json
 from pathlib import Path
 import statistics
@@ -21,8 +22,15 @@ def builder(length):
     return source
 
 
-def program(length):
+def program(length, mode="calls"):
     source = builder(length)
+    if mode == "methods":
+        return source
+    if mode == "push":
+        start, marker, _ = source.partition("    pub fn complete(")
+        if not marker:
+            raise ValueError("Cannot find the completion method")
+        return start.replace("{Slot, finish}", "Slot") + "}\n"
     if length == 0:
         return source + """
 fn main() -> u32 {
@@ -45,6 +53,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--lengths", type=int, nargs="+", default=[0, 1, 2, 4])
+    parser.add_argument("--modes", choices=("push", "methods", "calls"), nargs="+",
+                        default=["calls"], help="Check new and push, add complete, or add calls")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -57,16 +67,16 @@ def main():
               "flags": FLAGS, "cases": []}
     check(driver, "control.prvb")
     with tempfile.TemporaryDirectory() as folder:
-        for length in args.lengths:
+        for mode, length in itertools.product(args.modes, args.lengths):
             source = Path(folder) / "pushes.prvb"
-            source.write_text(program(length))
+            source.write_text(program(length, mode))
             samples = [check(driver, source) for _ in range(args.runs)]
-            result["cases"].append({"length": length,
+            result["cases"].append({"mode": mode, "length": length,
                                      "source": hashlib.sha256(source.read_bytes()).hexdigest(),
                                      "samples": samples})
             cpu = statistics.median(s["cpu_s"] for s in samples)
             stage = statistics.median(s["stages_ms"]["chapter13-check"] for s in samples)
-            print(f"Capacity {length}, median {cpu:.3f} CPU s, {stage:.1f} ms in Chapter 13",
+            print(f"{mode}, capacity {length}, median {cpu:.3f} CPU s, {stage:.1f} ms in Chapter 13",
                   flush=True)
     with args.output.open("x") as out:
         json.dump(result, out, indent=2)

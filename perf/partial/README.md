@@ -398,3 +398,44 @@ tests running the next measurement took 378.86 and 142.08 ms. After
 they finished, a repeat took 218.70 and 66.98 ms. This check measures
 the interned checker on 750,031 statements. It does not run the source
 proof search or measure the instruction-count gate.
+
+## Separating capacity from the number of calls
+
+The [builder](quantified.prvb) already grows a contiguous prefix. The
+`push` mode checks only construction and one generic push implementation.
+The `methods` mode adds the conversion of the full array. The `calls`
+mode also checks a caller with one written call per element. All three
+use the same source template. Lengths are literals substituted in the
+source, so these measurements say nothing about support for const generics.
+
+Run from the repository root using an optimized compiler.
+
+```sh
+python3 perf/partial/prefix.py /tmp/before/proverb --modes push \
+    --lengths 4 16 1024 --output /tmp/new-push.json
+python3 perf/partial/prefix.py /tmp/before/proverb --modes methods calls \
+    --lengths 4 16 32 --output /tmp/methods-calls.json
+```
+
+The [push](prefix-push.json) and [completion and caller](prefix-stages.json)
+measurements used the release compiler at `1b7fe777`. Each cell reports
+the median elapsed milliseconds in `chapter13-check` of three warm checks
+on a shared Linux VM. Other builds ran on the machine. A dash means that
+combination was not measured.
+
+| Capacity | New and push | With complete | With unrolled caller |
+| ---: | ---: | ---: | ---: |
+| 4 | 325 | 422 | 738 |
+| 16 | 350 | 886 | 4,254 |
+| 32 | — | 2,223 | 16,249 |
+| 1,024 | 346 | — | — |
+
+The quantified push checks one index and preserves the two ranges.
+Completion still expands a function with a tag precondition and a
+payload postcondition for every slot. The caller also proves both ranges
+at every call in a growing context of previous snapshots. In a separate
+16-call CPU profile, 439 of 610 samples included proof search and 456
+included processing logical call arguments. These counts overlap and
+include work done by the kernel. Erasure and backend preparation took
+about 4 ms together in that check. The harness runs `check`, so these
+times exclude native compilation, linking and program execution.
