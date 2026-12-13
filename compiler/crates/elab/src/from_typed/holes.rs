@@ -339,7 +339,7 @@ impl Walk<'_, '_> {
             l.push((x.clone(), search::prop(self.st, prop)));
         }
         let goal = search::prop(self.st, &goal);
-        let mut proof = search::solve(self.k, self.st, &l, &goal)?;
+        let mut proof = search::solve_by_cases(self.k, self.st, &l, &goal)?;
         for (x, prop, value) in facts.into_iter().rev() {
             proof = c::TmTree::LetE {
                 ty: Box::new(prop),

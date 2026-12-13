@@ -1,0 +1,19 @@
+//~ exit 7
+// A goal proved by cases on a run-time value's snapshot (`logic.hole.fact`,
+// `core.syntax.terms`): `replace` hands back the value the caller stated
+// is `Some`, since its other case contradicts that fact.
+use std::mem::{replace};
+
+fn take<T>(o: &mut Option<T>) -> T
+    needs(@(matches!(o, Some(_))))
+{
+    match replace(&mut o, None) {
+        Some(x) => x,
+        None => unreachable(_),
+    }
+}
+
+fn main() -> u32 {
+    let mut o = Some(7u32);
+    take(&mut o)
+}
