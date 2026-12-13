@@ -1,5 +1,5 @@
 //~ question: Is this accepted: union known variant?
-//~ spec: ops.union
+//~ spec: ops.union, core.check.select, core.syntax.terms, core.syntax.decls
 
 use std::mem::{replace};
 
