@@ -134,6 +134,98 @@ theorem opened_image (p : Conversion a b) (y : β) :
 
 end Conversion
 
+/-- A place in a held region. The slot index still distinguishes elements
+    when their addresses coincide. The surrounding hold supplies exclusion
+    and does not grant the loan any additional authority. -/
+structure Site where
+  origin : Nat
+  index : Nat
+  address : Nat
+  deriving DecidableEq
+
+inductive Access where
+  | shared
+  | exclusive
+  deriving DecidableEq
+
+structure Place (α : Type) where
+  site : Site
+  mode : Access
+  value : α
+
+namespace Place
+
+/-- A transition inside an existing hold. A shared loan cannot change the
+    snapshot, and neither mode can replace the root or change access mode. -/
+def Step (x y : Place α) : Prop :=
+  y.site = x.site ∧ y.mode = x.mode ∧ (x.mode = .shared → y.value = x.value)
+
+def element (a : Layout α) (x : Place (Fin n → α)) (i : Fin n) : Place α :=
+  ⟨⟨x.site.origin, x.site.index + i.val, x.site.address + a.size * i.val⟩,
+    x.mode, x.value i⟩
+
+theorem distinct_elements (a : Layout α) (x : Place (Fin n → α))
+    (i j : Fin n) (h : i ≠ j) : (element a x i).site ≠ (element a x j).site := by
+  intro eq
+  have e := congrArg Site.index eq
+  exact h (Fin.ext (Nat.add_left_cancel e))
+
+end Place
+
+namespace Conversion
+
+variable {a : Layout α} {b : Layout β}
+
+/-- The loan uses the existing place. These functions describe logical
+    snapshots at entry and release, including the final mutable payload. -/
+def lend (p : Conversion a b) (x : Place α) (h : p.full x.value) : Place β :=
+  ⟨x.site, x.mode, p.finish x.value h⟩
+
+def restore (p : Conversion a b) (y : Place β) : Place α :=
+  ⟨y.site, y.mode, p.opened y.value⟩
+
+theorem lend_image (p : Conversion a b) (x : Place α) (h : p.full x.value) :
+    b.observe (p.lend x h).value = a.observe x.value :=
+  p.image_eq _ h
+
+theorem restore_lend (p : Conversion a b) (x : Place α) (h : p.full x.value) :
+    p.restore (p.lend x h) = x := by
+  simp [lend, restore, p.opened_fin]
+
+/-- The child place may be released only along a valid step. The parent
+    remains full and observes the child's final holdings and cleanup. -/
+theorem release (p : Conversion a b) (x : Place α) (h : p.full x.value)
+    (y : Place β) (step : (p.lend x h).Step y) :
+    x.Step (p.restore y) ∧ p.full (p.restore y).value ∧
+    a.observe (p.restore y).value = b.observe y.value ∧
+    p.lend (p.restore y) (p.opened_full y.value) = y := by
+  refine ⟨⟨step.1, step.2.1, ?_⟩, p.opened_full _, p.opened_image _, ?_⟩
+  · intro shared
+    change p.opened y.value = _
+    rw [step.2.2 shared]
+    exact p.opened_fin _ _
+  · simp [lend, restore, p.fin_opened]
+
+theorem lend_element (p : Conversion a b) (x : Place (Fin n → α))
+    (h : (p.array n).full x.value) (i : Fin n) :
+    Place.element b ((p.array n).lend x h) i =
+      p.lend (Place.element a x i) (h i) := by
+  simp [Place.element, lend, array, p.size_eq]
+
+theorem restore_element (p : Conversion a b) (y : Place (Fin n → β)) (i : Fin n) :
+    Place.element a ((p.array n).restore y) i =
+      p.restore (Place.element b y i) := by
+  simp [Place.element, restore, array, p.size_eq]
+
+/-- A reverse mutable loan from B to Slot B would allow this step.
+    It has no B to restore, even if B occupies no bytes. -/
+theorem reverse_hole (b : Layout β) (s : Site) (y : β) :
+    Place.Step ⟨s, .exclusive, some y⟩ ⟨s, .exclusive, none⟩ ∧
+    ¬ (slot b).full none := by
+  exact ⟨⟨rfl, rfl, by simp⟩, by simp [slot]⟩
+
+end Conversion
+
 /-- A single heap cell. Shares are expressed in units of a fixed denominator.
     The slot identity is independent of the machine address. -/
 structure Cell (α : Type) where
