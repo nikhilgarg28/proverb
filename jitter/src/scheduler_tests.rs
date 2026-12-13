@@ -294,3 +294,29 @@ async fn demand_joining_prefetch_only_records_its_own_wait() {
     assert!(follower.orc_ns.is_none());
     s.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn an_eager_writer_can_seed_ir_without_a_service() -> Result<()> {
+    let store = Arc::new(Memory::default());
+    let f = one();
+    let ir = demo::compiler().compile(f.clone(), Demand).await?;
+    crate::IrSlot::new("eager/v1", f.name(), f.source(), &f.environment())
+        .publish(store.as_ref(), ir)
+        .await?;
+    let (compiler, queue) = ChannelCompiler::channel("eager/v1".to_string(), 1);
+    drop(queue); // any request to the compiler fails
+    let service = Service::start(
+        Config::default(),
+        store,
+        Arc::new(compiler),
+        Arc::new(demo::Llvm),
+    )?;
+    let client = service.client();
+    let first = client.request(f.clone(), Demand).await?;
+    assert_eq!(first, client.request(f, Demand).await?);
+    let stats = client.stats();
+    assert_eq!(stats.compiles.load(Relaxed), 0);
+    assert_eq!(stats.ir_hits.load(Relaxed), 1);
+    assert_eq!(stats.native_hits.load(Relaxed), 1);
+    service.shutdown().await
+}

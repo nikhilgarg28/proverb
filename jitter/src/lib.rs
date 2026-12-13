@@ -21,7 +21,7 @@ pub use timing::{Origin, Source, Stages, Timing, Timings};
 use tokio::sync::{mpsc, oneshot};
 
 use jitter_store::hash;
-pub use jitter_store::{Bytes, Key};
+pub use jitter_store::{Bytes, IrSlot, Key};
 pub const ABI: &str = "x86_64-unknown-linux-gnu/sysv/u64-u64/v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,17 +64,25 @@ impl Function {
     pub fn gate(&self) -> String {
         format!("jitter_call_{}", self.name)
     }
-    fn keys(&self, compiler: &str, backend: &str) -> (Key, Key) {
-        let ir = hash(&[
-            b"jitter/ir/v1",
-            compiler.as_bytes(),
-            self.name.as_bytes(),
+    pub fn ir_slot(&self, compiler: &str) -> IrSlot {
+        IrSlot::from_digest(
+            compiler,
+            self.name(),
             &self.source_digest,
             &self.environment,
-        ]);
+        )
+    }
+
+    fn keys(&self, compiler: &str, backend: &str) -> (IrSlot, Key) {
+        let ir = self.ir_slot(compiler);
         (
             ir,
-            hash(&[b"jitter/object/v1", &ir, ABI.as_bytes(), backend.as_bytes()]),
+            hash(&[
+                b"jitter/object/v1",
+                &ir.key(),
+                ABI.as_bytes(),
+                backend.as_bytes(),
+            ]),
         )
     }
 }
