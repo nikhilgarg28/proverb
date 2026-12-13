@@ -2207,9 +2207,7 @@ impl Types<'_> {
             // A read of a run-time place of a logical type (a `Nat`
             // parameter) is its content, which is its own snapshot and
             // model (`types.logical.snapshot`): logic moves nothing.
-            K::Use { place, .. } if self.logical_value(e.ty) => {
-                self.snapshot(place, s)
-            }
+            K::Use { place, .. } if self.logical_value(e.ty) => self.snapshot(place, s),
             // A proof left to the search: `prove!(p)`, or `_` where a proof
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {
