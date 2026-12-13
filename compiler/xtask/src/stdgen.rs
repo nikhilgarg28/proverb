@@ -14,7 +14,9 @@
 //! | `{M}` | its model: `Nat` if unsigned, `Int` if signed |
 //!
 //! A line `#signed` or `#unsigned` starts lines for one kind of type only,
-//! and `#end` ends them. A line that starts with `//#` is a note in the
+//! and `#end` ends them. A line `#truncate` stands for the impls of
+//! `Truncate<S>` for the type from every integer type `S`, which differ by
+//! the widths of both. A line that starts with `//#` is a note in the
 //! template and is not copied.
 //!
 //! `std/ops/range.template` makes the one file `std/ops/range.prvb`: its
