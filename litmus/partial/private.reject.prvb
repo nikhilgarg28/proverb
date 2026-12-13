@@ -1,0 +1,12 @@
+//~ question: May another module name a private field of the companion?
+//~ spec: partial.partible
+//~ rfc: 0075
+
+mod owner {
+    use std::partial::Partible;
+    #[derive(Partible)]
+    pub struct Seal { key: u32 }
+}
+fn f(p: &mut std::partial::Partial<owner::Seal>) {
+    let k = &p.key; //~ error[P0204]: the key is private
+}

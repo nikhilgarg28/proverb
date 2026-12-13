@@ -1,0 +1,13 @@
+//~ question: Can the owner commit a newly written element?
+//~ spec: partial.reserve
+//~ rfc: 0077
+
+use std::vec::{Vec, spare_len};
+use std::alloc::AllocId;
+fn f<a: AllocId>(v: Vec<a, u32>) -> Vec<a, u32>
+    needs(@(spare_len(snap!(v)) > 0))
+{
+    let mut r = v.reserve_spare();
+    r.slots()[0].write(42);
+    r.commit(1)
+}

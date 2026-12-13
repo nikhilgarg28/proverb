@@ -1,0 +1,8 @@
+//~ question: May a spare cell receive a value?
+//~ spec: partial.storage
+//~ rfc: 0076
+
+use std::mem::{Ptr, Uninit, PointsTo, init};
+fn f(p: Ptr<u32>) needs(Uninit<u32>(p.addr)) gives(PointsTo<u32>(p.addr, 1)) {
+    init(p, 42);
+}

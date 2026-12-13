@@ -1,0 +1,11 @@
+//~ question: Can a designated companion finish to its product?
+//~ spec: partial.partible
+//~ rfc: 0075
+
+use std::partial::{Partible, finish};
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+fn f(v: Point) -> Point {
+    let p: std::partial::Partial<Point> = std::partial::open<std::partial::Partial<Point>, Point>(v);
+    finish<std::partial::Partial<Point>, Point>(p)
+}
