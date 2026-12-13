@@ -1,7 +1,11 @@
-//! Storage holds either encoded erased bodies or relocatable objects. No pointers.
+//! Private local storage for versioned compiler records and native artifacts.
+mod kv;
+mod lmdb;
 use crate::{Bytes, Key, hash};
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
+pub use kv::{Batch, Kv};
+pub use lmdb::Lmdb;
 use std::{
     collections::{HashMap, VecDeque},
     io::{ErrorKind, Read, Write},
@@ -69,6 +73,15 @@ pub struct Disk {
     hot: Memory,
 }
 const LIMIT: u64 = 64 * 1024 * 1024;
+fn decode_record(key: &Key, record: &[u8]) -> Result<Bytes> {
+    ensure!(
+        (32..=LIMIT + 32).contains(&(record.len() as u64)),
+        "invalid record size"
+    );
+    let (digest, data) = record.split_at(32);
+    ensure!(hash(&[key, data]) == digest, "cache checksum mismatch");
+    Ok(Bytes::from(data))
+}
 impl Disk {
     pub async fn open(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
@@ -98,13 +111,7 @@ impl Store for Disk {
             };
             let mut record = Vec::new();
             f.take(LIMIT + 33).read_to_end(&mut record)?;
-            ensure!(
-                (32..=LIMIT + 32).contains(&(record.len() as u64)),
-                "invalid record size"
-            );
-            let (digest, data) = record.split_at(32);
-            ensure!(hash(&[&key, data]) == digest, "cache checksum mismatch");
-            Ok(Some(Bytes::from(data)))
+            Ok(Some(decode_record(&key, &record)?))
         })
         .await??;
         if let Some(ref data) = value {
@@ -127,5 +134,37 @@ impl Store for Disk {
             Ok(())
         })
         .await?
+    }
+}
+
+/// A bounded read-through cache for immutable compiler inputs and artifacts.
+/// Read mutable revision heads directly from Kv, never through this wrapper.
+pub struct Cached {
+    backing: std::sync::Arc<dyn Store>,
+    hot: Memory,
+}
+impl Cached {
+    pub fn new(backing: std::sync::Arc<dyn Store>) -> Self {
+        Self {
+            backing,
+            hot: Memory::default(),
+        }
+    }
+}
+#[async_trait]
+impl Store for Cached {
+    async fn get(&self, key: Key) -> Result<Option<Bytes>> {
+        if let Some(bytes) = self.hot.get(key).await? {
+            return Ok(Some(bytes));
+        }
+        let value = self.backing.get(key).await?;
+        if let Some(ref bytes) = value {
+            self.hot.put(key, bytes.clone()).await?;
+        }
+        Ok(value)
+    }
+    async fn put(&self, key: Key, data: Bytes) -> Result<()> {
+        self.backing.put(key, data.clone()).await?;
+        self.hot.put(key, data).await
     }
 }

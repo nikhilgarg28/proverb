@@ -3,7 +3,7 @@ mod watch;
 use anyhow::{Context, Result, ensure};
 use jitter::{
     Config, Priority, Service, Timing, Timings, demo,
-    store::{Disk, Memory, Store},
+    store::{Cached, Disk, Lmdb, Memory, Store},
 };
 use std::sync::Arc;
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
@@ -14,11 +14,11 @@ async fn run_cli() -> Result<()> {
     let mut isolated = false;
     let mut watch = false;
     let mut warm_only = false;
-    let mut disk = false;
+    let mut cache = None;
+    let mut backend = None;
     let mut config = Config::default();
     let mut inputs = vec![];
     let mut prefetch = vec![];
-    let mut store: Arc<dyn Store> = Arc::new(Memory::default());
     let mut timings = false;
     let mut json = None;
     let mut runs = 1usize;
@@ -27,6 +27,7 @@ async fn run_cli() -> Result<()> {
             "--help" | "-h" => {
                 println!(
                     "jitter [--program FILE] [--cache TRUSTED_DIR] [--shards N] [--prefetch NAME] [--runs N] [--timings] [--timings-json FILE] [U64 ...]
+  --cache-backend lmdb|files  default lmdb with --cache, use a private local directory
   --warm-only | --watch     compile selected --prefetch symbols or all, without execution
   --jobs N                  isolated tests with N slots (each input calls main)
   --test NAME=U64           add a named isolated test (repeatable)
@@ -65,9 +66,9 @@ async fn run_cli() -> Result<()> {
                     .context("memory overflow")?;
             }
             "--cache" => {
-                disk = true;
-                store = Arc::new(Disk::open(args.next().context("missing cache path")?).await?)
+                cache = Some(args.next().context("missing cache path")?);
             }
+            "--cache-backend" => backend = Some(args.next().context("missing cache backend")?),
             "--shards" => config.shards = args.next().context("missing count")?.parse()?,
             "--prefetch" => prefetch.push(args.next().context("missing name")?),
             "--timings" => timings = true,
@@ -85,7 +86,7 @@ async fn run_cli() -> Result<()> {
     );
     if watch || warm_only {
         ensure!(
-            disk,
+            cache.is_some(),
             "supply --cache DIR to share warmed objects across processes"
         );
         ensure!(
@@ -97,6 +98,16 @@ async fn run_cli() -> Result<()> {
         inputs = vec![20, 21];
     }
     ensure!(runs > 0, "expected at least one run");
+    let store: Arc<dyn Store> = match (cache, backend.as_deref()) {
+        (None, None) => Arc::new(Memory::default()),
+        (None, Some(_)) => anyhow::bail!("--cache-backend requires --cache DIR"),
+        (Some(path), Some("files")) => Arc::new(Disk::open(path).await?),
+        // SAFETY: CLI requires a private trusted local cache managed only by LMDB.
+        (Some(path), None | Some("lmdb")) => {
+            Arc::new(Cached::new(Arc::new(unsafe { Lmdb::open(path).await? })))
+        }
+        _ => anyhow::bail!("expected --cache-backend lmdb or files"),
+    };
     let service = Service::start(
         config,
         store,
