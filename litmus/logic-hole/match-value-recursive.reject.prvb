@@ -1,0 +1,12 @@
+//~ question: Does a hole split a value of a recursive type that a match fact matches on?
+//~ spec: logic.hole.fact
+//~ rfc: 0076
+
+#[derive(Logical)]
+enum Chain { End, Link(Chain) }
+
+logic fn ends(c: Chain, h: @(match c { Chain::End => true, Chain::Link(_) => true })) -> @(c === c) { _ }
+
+logic fn link(c: Chain, n: Nat, h: @(match c { Chain::End => n === 1, Chain::Link(_) => n === 1 })) -> @(n === 1) { _ } //~ error[P0312]: no fact in scope proves
+
+fn main() {}

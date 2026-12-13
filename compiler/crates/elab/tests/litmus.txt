@@ -77,6 +77,8 @@ logic-fn/create-is-not-a-term.reject.prvb: P0230
 logic-hole/constructor-facts.accept.prvb: 3 left out
 logic-hole/hole-does-not-instantiate.reject.prvb: 1 left out
 logic-hole/linear-combination.accept.prvb: P0312
+logic-hole/linear-defined-value.accept.prvb: 1 left out
+logic-hole/linear-defined-value.reject.prvb: core accepts
 logic-hole/linear-implies-fact.reject.prvb: P0312
 logic-hole/linear-multi-hop.accept.prvb: P0312
 logic-hole/linear-nat-sub-split.accept.prvb: P0312 P0312
@@ -86,6 +88,8 @@ logic-hole/linear-nonlinear.reject.prvb: P0312
 logic-hole/linear-omega-shadow.reject.prvb: P0312
 logic-hole/linear-pow-numerals.accept.prvb: 1 left out
 logic-hole/linear-tightening.accept.prvb: P0312
+logic-hole/match-value-cases.accept.prvb: 1 left out
+logic-hole/match-value-recursive.reject.prvb: 2 left out
 logic-hole/or-fact-cases.accept.prvb: P0200 P0312 P0200
 logic-hole-length/index-past-length.reject.prvb: 1 left out
 logic-hole-length/index-within-length.accept.prvb: 1 left out
@@ -104,6 +108,7 @@ mem-alloc/free-with-wrong-allocator.reject.prvb: 1 left out
 mem-containers/container-not-released.reject.prvb: 1 left out
 mem-containers/deinit-nonempty.reject.prvb: 1 left out
 mem-frac/write-with-half.reject.prvb: 1 left out
+mod-method/one-trait-arguments-choose.accept.prvb: core accepts
 mod-prelude/prelude-name-hidden.accept.prvb: 1 left out
 mod-prelude/prelude-names-need-no-import.accept.prvb: 1 left out
 mod-std/interface-for-primitive.accept.prvb: core accepts

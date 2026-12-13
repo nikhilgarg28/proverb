@@ -487,7 +487,34 @@ def genericImplCases : List TraitCase :=
     dictCase "a generic implementation's witness is its parameter's there, not another value"
       (v "T::Flag") no "core.check.join",
     dictCase "a generic implementation's witness that mentions a variable not in its scope"
-      (v "U::Flag") star "core.check.trait" ]
+      (v "U::Flag") star "core.check.trait" ] ++
+  -- A member's contract that reads `Self`'s own interface, at a generic
+  -- implementation: the trait's contract there reads it as that
+  -- implementation's witness, met from the implementation's bounds
+  -- (`core.check.trait`).
+  let tellSig : Sig :=
+    { params := [("x", .shr, .param "Self")], ret := .owned .bool,
+      gives := [("pf", .ty (eq boolTy (v "Self::Tell") (v "Self::Tell")))] }
+  let tellTrait : TraitDecl :=
+    { name := "Tell", interface := .lam (.sort 1) boolTy, members := [("tell", tellSig)] }
+  let wrapTellSig (said : KTm) : Sig :=
+    { typeParams := [{ name := "T", bounds := ["Flag"] }],
+      params := [("x", .shr, wrapOf (.param "T"))], ret := .owned .bool,
+      gives := [("pf", .ty (eq boolTy said said))] }
+  let tellCase (name : String) (said : KTm) (expect : String) : TraitCase :=
+    { name, traits := [tellTrait], structs := [wrapDecl]
+      impls := [flagImpl, wrapImpl,
+        { typeParams := [{ name := "T", bounds := ["Flag"] }], ty := wrapOf (.param "T"),
+          trait := "Tell", witness := v "T::Flag", members := [("tell", "wrap_tell")] }]
+      fns := [("pair_get", pairGetSig), ("wrap_get", wrapGetSig),
+        ("wrap_tell", wrapTellSig said)]
+      bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true),
+        ("wrap_tell", .ret (.const (.bool true)) [.term (refl boolTy said)])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  [ tellCase "a generic implementation's contract that reads its own witness where the trait reads Self's"
+      (v "T::Flag") "ok",
+    tellCase "a generic implementation's contract that reads another value where the trait reads Self's"
+      no "core.check.trait" ]
 
 /-- A binder's snapshot type that names a binder outside it
 (`core.ty.shape`): `(fun (T : Type) (a : (T,)) => a.0) Nat (5,)` is `5`,
