@@ -17,6 +17,7 @@ pub mod names;
 pub mod organization;
 pub mod package;
 mod resolve;
+pub mod shards;
 mod specs;
 
 pub use package::{
