@@ -926,27 +926,35 @@ impl P<'_> {
         let named = self.tok(0).start;
         self.expr_bp(3);
         if self.at(Eq) {
-            // The old statement `using s = scope;`: suggest the block with
-            // the same scope and name (`ops.using.as`).
+            // The old statement `using s = scope;`: the `=` is the error,
+            // reported before the scope is read, so that an error in the
+            // scope comes second; where the scope reads cleanly, suggest
+            // the block with the same scope and name (`ops.using.as`).
             let name = Span::new(named, self.prev_end());
             let eq = self.tok(0).span();
-            self.bump();
-            let scope = self.tok(0).start;
-            self.expr();
-            let scope = Span::new(scope, self.prev_end());
-            self.report(|p| {
+            let reported = self.diags.len();
+            self.report(|_| {
                 Diagnostic::new(
                     codes::EXPECTED,
                     "a `using` names what it enters with `as`, after the scope",
                     eq,
                     "not `=`",
                 )
-                .help(format!(
-                    "write `using {} as {} {{ .. }}`",
-                    p.text_at(scope),
-                    p.text_at(name)
-                ))
             });
+            self.bump();
+            let saved = self.save();
+            let scope = self.tok(0).start;
+            self.expr();
+            let scope = Span::new(scope, self.prev_end());
+            if self.diags.len() > reported && !self.errors_since(&saved) {
+                let help = format!(
+                    "write `using {} as {} {{ .. }}`",
+                    self.text_at(scope),
+                    self.text_at(name)
+                );
+                let d = self.diags.remove(reported);
+                self.diags.insert(reported, d.help(help));
+            }
         } else if self.eat(As) {
             self.pat();
         }
