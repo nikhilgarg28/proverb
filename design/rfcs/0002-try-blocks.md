@@ -1,6 +1,6 @@
 # RFC 0002: Try blocks and a lawful Try interface
 
-- **Status:** proposed
+- **Status:** proposed (refreshed 2026-12-13 against the current language)
 - **Issue:** issues/try-blocks.md
 - **Supersedes:** none
 
@@ -20,7 +20,9 @@ without introducing `defer`, rollback, exceptions or automatic disposal of
 linear values. That decision remains open.
 
 This is a design PR. No parser, library implementation, compiler stage or
-Lean semantics is implemented here. The virtual package fixtures are paper
+Lean semantics is implemented here. The 2026-12-13 refresh brings the
+syntax up to date (`trait`, `snap!`, `#[derive(!Discard)]`); the build
+follows acceptance, Lean model first. The virtual package fixtures are paper
 examples; source with proposed grammar is explicitly marked `unparsed`.
 Their semantic verdicts and proofs have not run. The small xtask extension
 validates that marker and reports the limitation; it does not parse `try`.
@@ -51,7 +53,8 @@ the function.
 Local exits also make explicit cleanup useful:
 
 ```proverb
-struct Ticket: !Discard { id: u32 }
+#[derive(!Discard)]
+struct Ticket { id: u32 }
 fn consume(t: Ticket) { let Ticket { id } = t; }
 fn work(t: Ticket, input: Option<u32>) -> Option<u32> {
     let result: Option<u32> = try { input? };
@@ -129,21 +132,21 @@ pub enum TryView<S: Logical, R: Logical>: Logical {
     Break(R),
 }
 
-pub interface Try {
+pub trait Try {
     type Output: ?Discard;
     type Residual: ?Discard;
 
     logic fn view(s: Snap<Self>) -> TryView<Snap<Output>, Snap<Residual>>;
 
     fn branch(self) -> (b: Branch<Output, Residual>)
-        gives(@(match snap(b) {
-            Branch::Continue(x) => view(snap(self)) === TryView::Continue(x),
-            Branch::Break(r) => view(snap(self)) === TryView::Break(r),
+        gives(@(match snap!(b) {
+            Branch::Continue(x) => view(snap!(self)) === TryView::Continue(x),
+            Branch::Break(r) => view(snap!(self)) === TryView::Break(r),
         }));
     fn from_output(x: Output) -> (r: Self)
-        gives(@(view(snap(r)) === TryView::Continue(snap(x))));
+        gives(@(view(snap!(r)) === TryView::Continue(snap!(x))));
     fn from_residual(x: Residual) -> (r: Self)
-        gives(@(view(snap(r)) === TryView::Break(snap(x))));
+        gives(@(view(snap!(r)) === TryView::Break(snap!(x))));
 }
 ```
 
