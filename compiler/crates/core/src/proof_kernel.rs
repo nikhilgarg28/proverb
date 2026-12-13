@@ -482,7 +482,7 @@ impl Kernel {
             if t != name && self.reserved.contains(t) {
                 return Err(format!("unknown logical constant {name}"));
             }
-            let arity = usize::from(name.ends_with(".rec") && !self.inductives.contains_key(name));
+            let arity = usize::from(self.recursor_of(name).is_some());
             if levels != arity {
                 return Err(format!("wrong universe arity for {name}"));
             }

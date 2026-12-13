@@ -80,6 +80,16 @@ def primitives : List String := [
 private def declName (n : String) : Name := (n.splitOn ".").foldl Name.str `ProverbChecked
 private def level (n : Nat) : Level := (List.range n).foldl (fun l _ => .succ l) .zero
 
+/-- `T.rec`, or `T.rec_k` of a nested occurrence's auxiliary type: the
+names that take the motive's universe. -/
+private def recursorName (n : String) : Bool :=
+  match (n.splitOn ".").getLast? with
+  | some "rec" => true
+  | some last => match last.dropPrefix? "rec_" with
+    | some k => !k.isEmpty && k.toString.all Char.isDigit
+    | none => false
+  | none => false
+
 private partial def expression (known : List String) : Term → Except String Expr
   | .sort u => return .sort (level u)
   | .bound i => return .bvar i
@@ -87,7 +97,7 @@ private partial def expression (known : List String) : Term → Except String Ex
     let name ← if primitives.contains n then pure (String.toName n)
       else if known.contains n then pure (declName n)
       else throw s!"unknown logical constant {n}"
-    if known.contains n && !us.isEmpty && !n.endsWith ".rec" then
+    if known.contains n && !us.isEmpty && !recursorName n then
       throw s!"ordinary definition {n} has no universe parameters"
     return .const name (us.map level)
   | .app f a => return .app (← expression known f) (← expression known a)
@@ -125,8 +135,17 @@ private def admittedInductives (initial : Environment) (inductives : List Induct
       pure { name := declName c.name, type := ← expression known' c.type : Constructor }
     let decl := Declaration.inductDecl [] i.params [{ name := declName i.name, type := ty, ctors }] false
     env ← kernelError (env.addDeclCore 0 0 decl none)
-    taken := taken ++ names ++ [i.name ++ ".rec"]
-    known := known ++ (if reserved.contains i.name then [i.name] else names ++ [i.name ++ ".rec"])
+    -- a nested occurrence is an auxiliary type of the block, whose
+    -- recursor Lean's kernel names `T.rec_k`
+    let auxRecs := (List.range 64).filterMap fun k =>
+      let n := s!"{i.name}.rec_{k + 1}"
+      if (env.constants.find?' (declName n)).isSome then some n else none
+    for n in auxRecs do
+      if taken.contains n || primitives.contains n then
+        throw s!"duplicate logical definition {n}"
+    let recs := (i.name ++ ".rec") :: auxRecs
+    taken := taken ++ names ++ recs
+    known := known ++ (if reserved.contains i.name then [i.name] else names ++ recs)
   return (env, known, taken)
 
 private def admitted (initial : Environment) (inductives : List Inductive) (definitions : List Definition)
