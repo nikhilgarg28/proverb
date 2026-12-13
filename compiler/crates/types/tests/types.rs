@@ -612,3 +612,42 @@ fn a_standard_some_result_is_found_beside_the_checked_library() {
         "no hidden type was found for the library's function"
     );
 }
+
+/// The declarations derives generate are known by identities of their
+/// own (`macro.fn.tier`, RFC 0056): two subjects' methods read from one
+/// template are told apart, and an edit elsewhere in the file keeps them.
+#[test]
+fn generated_methods_have_their_own_identities() {
+    let case = here().join("tests/ui/macro-derive-generated");
+    let runs = fs::read_to_string(case.join("runs.txt")).unwrap();
+    let text = fs::read_to_string(case.join("app/main.prvb")).unwrap();
+    let identities = |text: &str| {
+        let resolved = resolve(PackageSource::from_example(text));
+        let checked = proverb_types::check_with_runs(
+            &resolved,
+            1,
+            false,
+            proverb_target::Target::host(),
+            false,
+            |checked| proverb_types::recorded_runs(&resolved, checked, &runs),
+        );
+        let mut found: Vec<_> = checked
+            .sigs
+            .fns
+            .iter()
+            .filter_map(|f| Some((f.name.clone(), f.generated?.identity)))
+            .collect();
+        found.sort();
+        found
+    };
+    let before = identities(&text);
+    // P, Q and R each derive `base`; P and Q derive `extra`
+    assert_eq!(before.len(), 5, "{before:?}");
+    assert!(before.iter().all(|(_, identity)| identity.is_some()));
+    let mut distinct: Vec<_> = before.iter().map(|(_, identity)| *identity).collect();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 5, "{before:?}");
+    // a declaration added before every other keeps them
+    let edited = text.replacen("use std::macros", "fn added() {}\nuse std::macros", 1);
+    assert_eq!(identities(&edited), before);
+}

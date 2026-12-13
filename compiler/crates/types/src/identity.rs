@@ -204,6 +204,25 @@ impl Identities {
         self.files.get(file.0 as usize)?.get(&node).copied()
     }
 
+    /// The identity of a declaration a derive generated (RFC 0016,
+    /// `macro.fn.tier`): by its subject's identity, its macro's, and the
+    /// identity of the template's declaration it was read from, all by
+    /// path, so an edit elsewhere keeps it. A subject derives a macro once
+    /// (`macro.use.attribute`), so its macro tells its uses apart.
+    pub fn generated(
+        &self,
+        subject: ItemId,
+        r#macro: (FileId, u32),
+        declaration: (FileId, u32),
+    ) -> Option<Identity> {
+        let mut hash = Hasher::new();
+        hash.update(b"derive");
+        hash.update(&self.item_identity(subject)?);
+        hash.update(&self.of(r#macro.0, r#macro.1)?);
+        hash.update(&self.of(declaration.0, declaration.1)?);
+        Some(*hash.finalize().as_bytes())
+    }
+
     /// The file with this identity now.
     pub fn file_of(&self, identity: &Identity) -> Option<FileId> {
         self.file_at.get(identity).copied()

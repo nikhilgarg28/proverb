@@ -264,6 +264,13 @@ pub(crate) fn inject(
             r#macro: u.r#macro,
             subject: u.subject,
             template: run.template,
+            identity: None,
+        };
+        let known_by = |sigs: &Sigs, node: u32| crate::items::Generated {
+            identity: sigs
+                .identities
+                .generated(u.subject, (m.file, m.node), (m.file, node)),
+            ..generated
         };
         // the macro's type parameters: the subject for the one its first
         // parameter takes (`s: Struct<S>`)
@@ -300,7 +307,7 @@ pub(crate) fn inject(
                 equalities: Vec::new(),
                 methods: Vec::new(),
                 associated: Vec::new(),
-                generated: Some(generated),
+                generated: Some(known_by(sigs, item.index())),
             });
             let Some(list) = item.child(K::ItemList) else {
                 continue;
@@ -317,6 +324,7 @@ pub(crate) fn inject(
                     Some(id),
                     None,
                 );
+                let known = known_by(sigs, f.index());
                 let interner = &mut sigs.interner;
                 let g = &mut sigs.fns[fid.0 as usize];
                 for p in &mut g.params {
@@ -325,7 +333,7 @@ pub(crate) fn inject(
                 g.ret = interner.subst(g.ret, &args);
                 g.written_receiver = g.written_receiver.map(|t| interner.subst(t, &args));
                 g.generics.clear();
-                g.generated = Some(generated);
+                g.generated = Some(known);
                 g.visibility_file = u.file;
                 sigs.impls[id.0 as usize].methods.push(fid);
             }

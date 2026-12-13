@@ -328,6 +328,10 @@ pub struct Generated {
     pub r#macro: FnId,
     pub subject: ItemId,
     pub template: u32,
+    /// what it is known by (`Identities::generated`); none where a
+    /// declaration it is read from has none, and then nothing that reads
+    /// it is stored
+    pub identity: Option<crate::identity::Identity>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

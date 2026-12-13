@@ -44,6 +44,9 @@ pub struct Current<'a> {
     impl_equalities: bool,
     /// each function by where it is declared
     functions: OnceLock<crate::ty::FastMap<(FileId, u32), FnId>>,
+    /// each declaration a derive generated, by identity: where it was read
+    /// from, and the function it is
+    generated: OnceLock<Generated>,
     files: Vec<OnceLock<Revision>>,
     imports: Vec<OnceLock<Revision>>,
     impls_of: Vec<OnceLock<Revision>>,
@@ -51,6 +54,10 @@ pub struct Current<'a> {
     derived: [OnceLock<Revision>; 5],
     whole: OnceLock<Revision>,
 }
+
+/// The declarations derives generated, by identity: where each was read
+/// from, and the function it is.
+type Generated = crate::ty::FastMap<Identity, ((FileId, u32), Option<FnId>)>;
 
 fn hash(value: &impl Serialize) -> Revision {
     let bytes = postcard::to_allocvec(value).expect("revision data is serializable");
@@ -74,6 +81,7 @@ impl<'a> Current<'a> {
             sigs,
             impl_equalities,
             functions: OnceLock::new(),
+            generated: OnceLock::new(),
             files: (0..resolved.world.files.len())
                 .map(|_| OnceLock::new())
                 .collect(),
@@ -95,7 +103,9 @@ impl<'a> Current<'a> {
     /// The function a key names, if it names one now.
     pub fn function(&self, key: &Key) -> Option<FnId> {
         let Key::Fn(identity) = key else { return None };
-        let (file, node) = self.identities().locate(identity)?;
+        let Some((file, node)) = self.identities().locate(identity) else {
+            return self.generated().get(identity)?.1;
+        };
         self.functions
             .get_or_init(|| {
                 self.sigs
@@ -103,11 +113,61 @@ impl<'a> Current<'a> {
                     .unrecorded()
                     .iter()
                     .enumerate()
+                    .filter(|(_, f)| f.generated.is_none())
                     .map(|(i, f)| ((f.file, f.node), FnId(i as u32)))
                     .collect()
             })
             .get(&(file, node))
             .copied()
+    }
+
+    /// The declarations derives generated (`macro.fn.tier`), by identity.
+    fn generated(&self) -> &Generated {
+        self.generated.get_or_init(|| {
+            let fns = self
+                .sigs
+                .fns
+                .unrecorded()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| {
+                    let identity = f.generated?.identity?;
+                    Some((identity, ((f.file, f.node), Some(FnId(i as u32)))))
+                });
+            let impls = self.sigs.impls.unrecorded().iter().filter_map(|d| {
+                let identity = d.generated?.identity?;
+                Some((identity, ((d.file, d.node), None)))
+            });
+            fns.chain(impls).collect()
+        })
+    }
+
+    /// What a function is known by: a generated one by its own identity,
+    /// since the template it is read from may generate others.
+    fn function_identity(&self, f: &crate::items::FnSig) -> Option<Identity> {
+        match f.generated {
+            Some(g) => g.identity,
+            None => self.identities().of(f.file, f.node),
+        }
+    }
+
+    /// What an implementation is known by, as [`Self::function_identity`].
+    fn impl_identity(&self, d: &crate::items::ImplSig) -> Option<Identity> {
+        match d.generated {
+            Some(g) => g.identity,
+            None => self.identities().of(d.file, d.node),
+        }
+    }
+
+    /// The revision of a declaration a derive generated: that of the
+    /// declaration holding its template, and the template's own text,
+    /// which tells apart the templates a run may yield.
+    fn generated_revision(&self, (file, node): (FileId, u32)) -> Option<Revision> {
+        let decl = self.resolved.world.file(file).parsed.tree.node(node);
+        Some(hash(&(
+            self.declaration(file, node)?,
+            self.revisions.content(self.resolved, file, decl),
+        )))
     }
 
     /// The item a key names, if it names one now.
@@ -137,12 +197,12 @@ impl<'a> Current<'a> {
             Dep::Whole => Key::Whole,
             Dep::Fn(id) => {
                 let f = self.sigs.fns.unrecorded().get(id.0 as usize)?;
-                Key::Fn(identities.of(f.file, f.node)?)
+                Key::Fn(self.function_identity(f)?)
             }
             Dep::Item(id) => Key::Item(item(id)?),
             Dep::Impl(id) => {
                 let d = self.sigs.impls.unrecorded().get(id.0 as usize)?;
-                Key::Impl(identities.of(d.file, d.node)?)
+                Key::Impl(self.impl_identity(d)?)
             }
             Dep::ImplsOf(id) => Key::ImplsOf(item(id)?),
             Dep::ImplsOfTrait(id) => Key::ImplsOfTrait(item(id)?),
@@ -242,8 +302,10 @@ impl<'a> Current<'a> {
         match key {
             Key::Whole => Some(*self.whole.get_or_init(|| self.whole())),
             Key::Fn(identity) | Key::Item(identity) | Key::Impl(identity) => {
-                let (file, node) = identities.locate(identity)?;
-                self.declaration(file, node)
+                match identities.locate(identity) {
+                    Some((file, node)) => self.declaration(file, node),
+                    None => self.generated_revision(self.generated().get(identity)?.0),
+                }
             }
             Key::ImplsOf(identity) => {
                 let id = identities.item_of(identity)?;
@@ -297,16 +359,16 @@ impl<'a> Current<'a> {
     /// A set of implementations, each by identity with its header, in
     /// identity order; an empty set is a revision too.
     fn implementations(&self, impls: Option<&Vec<ImplId>>) -> Revision {
-        let identities = self.identities();
         let mut all: Vec<(Option<Identity>, Option<Revision>)> = impls
             .into_iter()
             .flatten()
             .map(|id| {
                 let d = &self.sigs.impls.unrecorded()[id.0 as usize];
-                (
-                    identities.of(d.file, d.node),
-                    self.declaration(d.file, d.node),
-                )
+                let revision = match d.generated {
+                    Some(_) => self.generated_revision((d.file, d.node)),
+                    None => self.declaration(d.file, d.node),
+                };
+                (self.impl_identity(d), revision)
             })
             .collect();
         all.sort_unstable();
