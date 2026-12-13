@@ -99,6 +99,18 @@ current store, program, target, specialization policy and worker count.
 A successful `Revision` exposes checked Core and an immutable linked program.
 Clone the latter's `Arc` to keep a running image pinned across edits.
 
+For elaborated source with proof holes, use
+`LiveSession::with_search(search, library)` and call `update_and_fill`
+with each revision's unfilled program. Use deterministic search such as
+`proverb_elab::from_typed::FactSearch`. The session fixes the search and
+library for its lifetime. Start another session to change either. Each
+update validates the library prefix. Cached solutions belong to a specific
+declaration, its unfilled body and the store holding the terms. They are
+applied to the current body slots only after all checks succeed. On a
+check error the caller's program is unchanged. An erasure error leaves
+the checked solutions in the program. A strict session cannot see these
+cached results.
+
 Core still checks global constraints and compares declarations. A no-op
 retains the linked program. After a body edit we recompute forced
 specialization, reuse unchanged local instances with matching inputs and

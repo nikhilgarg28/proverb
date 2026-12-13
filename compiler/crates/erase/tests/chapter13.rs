@@ -314,3 +314,90 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         erase_with(reordered.checked(), target, AlwaysShare, 1).unwrap()
     );
 }
+
+/// Both declarations use hole 0 with different answers. Move their slots,
+/// then remove the obligation from one of them and compare to clean checks.
+#[test]
+fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize};
+    use proverb_target::Target;
+    use std::sync::Arc;
+
+    struct NoFacts;
+    impl c::check::Search for NoFacts {
+        fn solve(
+            &self,
+            _: &c::kernel::Kernel<'_>,
+            _: &mut Store,
+            _: &[(String, c::LogicalTy)],
+            _: &c::LogicalTy,
+        ) -> Option<c::Tm> {
+            panic!("a current value needs no proof search")
+        }
+    }
+    let mut st = c::new_store();
+    let text = include_str!(
+        "../../../../litmus-chapter13/holes-a-current-value-is-the-local-s-content.accept.json"
+    );
+    let mut source: Fixture = c::terms::with_store(&mut st, || serde_json::from_str(text).unwrap());
+    let other: Fixture = c::terms::with_store(&mut st, || {
+        serde_json::from_str(
+            &text
+                .replace("Bool.true", "Bool.false")
+                .replace(r#""value":true"#, r#""value":false"#),
+        )
+        .unwrap()
+    });
+    let p = &mut source.program;
+    let sig = p.fns.iter().find(|(n, _)| n == "main").unwrap().1.clone();
+    p.fns.push(("other".into(), sig));
+    p.bodies
+        .push(("other".into(), other.program.bodies[0].1.clone()));
+    let mut base = c::prelude().clone();
+    base.freeze();
+    let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+    let mut st = Store::over_sealed(Arc::new(st));
+    let mut session = LiveSession::with_search(NoFacts, Some(&library));
+    let mut previous = None;
+    let mut revision = p.clone().after(&base);
+    let offset = base.bodies.len();
+    for (i, expected_reuse) in [0, 2, 1, 2].into_iter().enumerate() {
+        let mut control = revision.clone();
+        let fresh =
+            Checked13::filling_after(&mut st, &mut control, &NoFacts, Some(&library)).unwrap();
+        let target = Target::LITTLE_64;
+        let reference =
+            proverb_erase::chapter13::erase_with(&fresh, target, AlwaysSpecialize, 1).unwrap();
+        let mut input = revision.clone();
+        let live = session
+            .update_and_fill(&mut st, &mut input, target, AlwaysSpecialize, 2)
+            .unwrap();
+        assert_eq!(live.retained_checks, expected_reuse);
+        assert_eq!(live.checked().program(), &control);
+        assert_eq!(**live.ir(), reference);
+        if expected_reuse == 2 {
+            assert!(Arc::ptr_eq(previous.as_ref().unwrap(), live.ir()));
+        }
+        previous = Some(live.ir().clone());
+        match i {
+            0 => revision.bodies.make_mut().swap(offset, offset + 1),
+            1 => {
+                // Replace the hole with its checked term in the input.
+                revision.bodies.make_mut()[offset] = control.bodies[offset].clone();
+                let mut bad = revision.clone();
+                bad.bodies.make_mut()[offset + 1].1 = c::Stmt::Ret {
+                    o: c::Operand::Const { c: c::Const::Unit },
+                    gives: vec![],
+                };
+                let original = bad.clone();
+                assert!(
+                    session
+                        .update_and_fill(&mut st, &mut bad, target, AlwaysSpecialize, 2)
+                        .is_err()
+                );
+                assert_eq!(bad, original);
+            }
+            _ => {}
+        }
+    }
+}
