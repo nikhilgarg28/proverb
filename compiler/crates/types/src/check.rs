@@ -9065,18 +9065,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> bool {
         let base = op.strip_suffix('=').unwrap_or(op);
         let shift = matches!(base, "<<" | ">>");
-        let exp = if shift {
-            Exp {
-                ty: self.mk(Kind::Int(IntTy::U32)),
-                why: self.why(span, Reason::Said("a shift amount is a `u32`")),
+        if shift {
+            // An unconstrained literal defaults to u32. A typed count
+            // retains its full width, including usize (ops.int.bits).
+            let count = self.check(r, None);
+            let count = self.resolved_type(count);
+            if !matches!(self.kind(count), Kind::Int(i) if !i.signed()) {
+                let exp = Exp {
+                    ty: self.mk(Kind::Int(IntTy::U32)),
+                    why: self.why(span, Reason::Said("a shift amount must be unsigned")),
+                };
+                self.expect(r, count, Some(&exp));
             }
         } else {
-            Exp {
+            let exp = Exp {
                 ty: lt,
                 why: self.why(left.0, Reason::Said(left.1)),
-            }
-        };
-        self.check(r, Some(&exp));
+            };
+            self.check(r, Some(&exp));
+        }
         let (defined, what) = match base {
             "+" | "-" | "*" if matches!(self.kind(lt), Kind::Nat | Kind::LogicInt) => (true, ""),
             "+" | "-" | "*" | "/" | "%" if matches!(self.kind(lt), Kind::Nat | Kind::LogicInt) => (
@@ -9093,7 +9100,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ),
             _ => (
                 self.numeric(lt, true),
-                "`<<` and `>>` shift an integer by a `u32`",
+                "`<<` and `>>` shift an integer by an unsigned count",
             ),
         };
         if !defined {
