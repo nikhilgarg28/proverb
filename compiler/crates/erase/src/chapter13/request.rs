@@ -55,7 +55,7 @@ impl<'p> Erasure<'p> {
 
     pub fn root(&self, name: &str) -> Option<Request<'_, 'p>> {
         let sig = self.cx.fns.get(name)?;
-        if sig.intrinsic.is_some() || !sig.type_params.is_empty() {
+        if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
             return None;
         }
         Some(Request {

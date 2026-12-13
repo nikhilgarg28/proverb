@@ -25,29 +25,68 @@ pub fn ordered<T: Send, E>(
     work: impl Fn(usize) -> T + Sync,
     mut publish: impl FnMut(usize, T) -> Result<(), E>,
 ) -> Result<(), E> {
-    let n = workers(threads).min(count);
+    discover(
+        0..count,
+        threads,
+        |i| owner(&key(*i)),
+        work,
+        |i, r, _| publish(i, r),
+    )
+}
+
+/// Only the ordered publisher can assign new indices. A reference can
+/// name an index immediately, including a recursive edge to earlier work.
+pub struct Pending<J> {
+    total: usize,
+    added: VecDeque<J>,
+}
+impl<J> Pending<J> {
+    pub fn push(&mut self, job: J) -> usize {
+        let index = self.total;
+        self.total += 1;
+        self.added.push_back(job);
+        index
+    }
+}
+
+/// Drain roots then newly discovered jobs in first-reference order.
+/// New work can start before the last job at the previous depth finishes.
+pub fn discover<J: Send, T: Send, E>(
+    mut roots: impl ExactSizeIterator<Item = J>,
+    threads: usize,
+    route: impl Fn(&J) -> u8,
+    work: impl Fn(J) -> T + Sync,
+    mut publish: impl FnMut(usize, T, &mut Pending<J>) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut pending = Pending {
+        total: roots.len(),
+        added: VecDeque::new(),
+    };
+    let n = workers(threads).min(pending.total);
     if n < 2 {
-        for i in 0..count {
-            publish(i, work(i))?;
+        let mut i = 0;
+        while let Some(job) = roots.next().or_else(|| pending.added.pop_front()) {
+            publish(i, work(job), &mut pending)?;
+            i += 1;
         }
         return Ok(());
     }
-    let window = (4 * n).min(count);
+    let window = 4 * n;
     let mut ready = (0..window).map(|_| None).collect::<Vec<_>>();
-    let mut lanes = vec![VecDeque::new(); n];
+    let mut lanes = (0..n).map(|_| VecDeque::new()).collect::<Vec<_>>();
     std::thread::scope(|scope| {
         let (finished, done) = mpsc::channel();
         let queues: Vec<_> = (0..n)
             .map(|home| {
-                let (send, jobs) = mpsc::channel::<usize>();
+                let (send, jobs) = mpsc::channel::<(usize, J)>();
                 let finished = finished.clone();
                 let work = &work;
                 scope.spawn(move || {
-                    for index in jobs {
+                    for (index, job) in jobs {
                         // Forward panics so the reducer can never wait forever for
                         // a worker that exited without reporting its claim.
                         let result =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(index)));
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(job)));
                         if finished.send((home, index, result)).is_err() {
                             break;
                         }
@@ -59,9 +98,10 @@ pub fn ordered<T: Send, E>(
         drop(finished);
         let mut idle: Vec<_> = (0..n).rev().collect();
         let (mut next, mut start) = (0, 0);
-        while start < count {
-            while next < count && next - start < window {
-                lanes[usize::from(owner(&key(next))) % n].push_back(next);
+        while start < pending.total {
+            while next < pending.total && next - start < window {
+                let job = roots.next().or_else(|| pending.added.pop_front()).unwrap();
+                lanes[usize::from(route(&job)) % n].push_back((next, job));
                 next += 1;
             }
             // Offer local work first, then let idle lanes steal the
@@ -75,15 +115,15 @@ pub fn ordered<T: Send, E>(
                 }
             });
             while let Some(&worker) = idle.last() {
-                let Some((index, from)) = lanes
+                let Some((_, from)) = lanes
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, q)| q.front().map(|&j| (j, i)))
+                    .filter_map(|(i, q)| q.front().map(|(j, _)| (*j, i)))
                     .min()
                 else {
                     break;
                 };
-                lanes[from].pop_front();
+                let index = lanes[from].pop_front().unwrap();
                 idle.pop();
                 queues[worker].send(index).unwrap();
             }
@@ -92,7 +132,7 @@ pub fn ordered<T: Send, E>(
             ready[index % window] = Some(result);
             while let Some(result) = ready[start % window].take() {
                 match result {
-                    Ok(value) => publish(start, value)?,
+                    Ok(value) => publish(start, value, &mut pending)?,
                     Err(payload) => std::panic::resume_unwind(payload),
                 }
                 start += 1;
@@ -167,4 +207,38 @@ mod tests {
         assert_eq!(result, Err(1));
         assert!(count.load(Ordering::Relaxed) <= 9);
     }
+}
+
+#[test]
+fn discovered_jobs_can_run_while_a_sibling_is_still_in_flight() {
+    let (tx, rx) = mpsc::channel();
+    let rx = std::sync::Mutex::new(rx);
+    let mut order = vec![];
+    discover(
+        0..2,
+        2,
+        |i| *i as u8,
+        |i| {
+            if i == 1 {
+                rx.lock()
+                    .unwrap()
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+            }
+            if i == 2 {
+                tx.send(()).unwrap();
+            }
+            i
+        },
+        |i, value, pending| {
+            assert_eq!(i, value);
+            order.push(i);
+            if i == 0 {
+                assert_eq!(pending.push(2), 2);
+            }
+            Ok::<_, ()>(())
+        },
+    )
+    .unwrap();
+    assert_eq!(order, [0, 1, 2]);
 }

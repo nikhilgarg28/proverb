@@ -1047,6 +1047,7 @@ dependencies = [
  "proverb-target",
  "proverb-typed",
  "proverb-types",
+ "proverb-work",
  "rmp-serde",
  "serde",
  "serde_json",
@@ -1060,6 +1061,7 @@ dependencies = [
  "proverb-core",
  "proverb-store",
  "proverb-target",
+ "proverb-work",
  "serde",
  "serde_json",
 ]
@@ -1164,9 +1166,14 @@ dependencies = [
  "proverb-syntax",
  "proverb-target",
  "proverb-typed",
+ "proverb-work",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "proverb-work"
+version = "0.0.0"
 
 [[package]]
 name = "quote"

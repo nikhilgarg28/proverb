@@ -26,7 +26,7 @@
 //! Generic functions are specialized: every function with no type
 //! parameters is a root, and each call, function address or trait member
 //! call at closed type arguments asks for an instance. Instances are
-//! lowered one per work item, in rounds, and linked in the order they were
+//! lowered concurrently as discovered and linked in the order they were
 //! first asked for, so the output does not depend on the thread count.
 
 mod body;

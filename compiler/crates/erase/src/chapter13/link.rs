@@ -1,12 +1,7 @@
-//! The instances of a program, lowered in rounds and linked into one IR
-//! program.
-//!
-//! Round 0 lowers the roots, the functions with no type parameters, in
-//! declaration order. Each later round lowers the instances the previous
-//! round asked for and no earlier round had, in the order they were first
-//! asked for. Lowering is a pure function of the program and one instance,
-//! so a round runs its items on any number of threads; asking and linking
-//! run on one, in that fixed order.
+//! Lower runtime instances against a sealed revision. The publisher
+//! assigns dense IDs in discovery order and immediately queues new
+//! callees and table entries. No worker waits on another instance.
+//! This preserves the breadth-first IDs of the serial collector.
 
 use proverb_core::chapter13::{self as c, Ty};
 use proverb_core::intern::FxMap;
@@ -18,7 +13,7 @@ use super::{
     runtime_members, trait_decl, unsupported,
 };
 use crate::ir::*;
-use crate::{IntegerValue, Result, map_items};
+use crate::{IntegerValue, Result};
 
 pub(super) fn lower_one(cx: &Cx<'_>, policy: Specialization, inst: &Instance) -> Result<Lowered> {
     let shared = !inst.types.is_empty()
@@ -56,24 +51,30 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
             kind: Kind::Instance,
         });
     }
-    let mut lowered: Vec<(Lowered, Vec<usize>, Vec<usize>)> = vec![];
+    let mut types = Types::new(cx);
+    // Preserve diagnostic precedence. Discovery failures precede any
+    // relocation failure, even as we overlap the two.
+    let mut link_error = None;
     // The member tables: (trait, runtime type), the type, the thunk of each
     // runtime member.
     let mut tables: Vec<((Table, RTy), Ty, Vec<usize>)> = vec![];
-    let mut next = 0;
-    while next < instances.len() {
-        let end = instances.len();
-        let round = map_items(end - next, threads, |i| {
-            lower_one(cx, policy, &instances[next + i])
-        });
-        for l in round {
+    proverb_work::discover(
+        instances.into_iter(),
+        threads,
+        |inst| {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            inst.key.hash(&mut hash);
+            hash.finish() as u8
+        },
+        |inst| lower_one(cx, policy, &inst),
+        |_, l, instances| {
             let l = l?;
             let mut map = vec![];
             for inst in &l.callees {
-                let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
-                    instances.push(inst.clone());
-                    instances.len() - 1
-                });
+                let id = *ids
+                    .entry(inst.key.clone())
+                    .or_insert_with(|| instances.push(inst.clone()));
                 map.push(id);
             }
             let mut table_map = vec![];
@@ -87,10 +88,9 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                             Table::Members(b) => b,
                             Table::Record => {
                                 let inst = record_drop(cx, t, &key.1);
-                                let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
-                                    instances.push(inst);
-                                    instances.len() - 1
-                                });
+                                let id = *ids
+                                    .entry(inst.key.clone())
+                                    .or_insert_with(|| instances.push(inst));
                                 tables.push((key, t.clone(), vec![id]));
                                 table_map.push(tables.len() - 1);
                                 continue;
@@ -115,20 +115,18 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                                     member: m,
                                 },
                             };
-                            let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
-                                instances.push(inst);
-                                instances.len() - 1
-                            });
+                            let id = *ids
+                                .entry(inst.key.clone())
+                                .or_insert_with(|| instances.push(inst));
                             entries.push(id);
                         }
                         // The drop entry of each associated type's record.
                         for a in &trait_decl(cx, r#trait)?.assocs {
                             let at = assoc_at(cx, bound, t, a);
                             let inst = record_drop(cx, &at, &cx.rty(&at)?);
-                            let id = *ids.entry(inst.key.clone()).or_insert_with(|| {
-                                instances.push(inst);
-                                instances.len() - 1
-                            });
+                            let id = *ids
+                                .entry(inst.key.clone())
+                                .or_insert_with(|| instances.push(inst));
                             entries.push(id);
                         }
                         tables.push((key, t.clone(), entries));
@@ -137,14 +135,17 @@ pub(crate) fn link(cx: &Cx<'_>, policy: Specialization, threads: usize) -> Resul
                 };
                 table_map.push(k);
             }
-            lowered.push((l, map, table_map));
-        }
-        next = end;
-    }
-    let mut types = Types::new(cx);
-    for (l, callees, table_map) in lowered {
-        let f = types.function(l, &callees, &table_map)?;
-        types.program.functions.push(f);
+            if link_error.is_none() {
+                match types.function(l, &map, &table_map) {
+                    Ok(f) => types.program.functions.push(f),
+                    Err(e) => link_error = Some(e),
+                }
+            }
+            Ok(())
+        },
+    )?;
+    if let Some(e) = link_error {
+        return Err(e);
     }
     for s in &cx.statics {
         let ty = types.runtime(&s.storage)?;
