@@ -302,3 +302,32 @@ skips both packing and decoding. The `jitter-unit` counters distinguish
 eligible functions from the subset requested, and show the bytes packed
 and decoded. These counters exclude the earlier whole-target checks.
 The driver makes no persistent acceptance decisions from this store.
+
+### Repeated test requests
+
+Run `proverb test --session --timings` to keep a Chapter 13 compiler in
+memory. Add `--jitter` for lazy execution. The package, filters, target and
+profile come from the command line. Send one line containing `run` on
+standard input after saving an edit. Wait for a JSON line with
+`"event":"revision-complete"` before editing again. Its one-based revision
+number counts requests in this process. The `success` field covers all
+targets and tests. A failed check or test leaves the process ready for the
+next request. Closing standard input exits with the last request's status.
+
+Each request reads the manifests and sources again. Separate sessions
+check production and test feature unions before filtering. The driver
+keeps the term store, checked solutions, lowered instances and verified
+interface per target. Dropping a target releases its session. At 64 store
+layers the driver starts a fresh target session to bound the cost of
+searching past revisions. The revision is checked in full on that request.
+The test image is new per request. Jitter shares a bounded in-memory
+artifact cache across requests by default. Set `PROVERB_KV_DIR` to
+retain artifacts across processes as well.
+
+With `--timings`, the completion event includes the ordered stage records.
+Look for `checked-body` (client bodies), `erased-instance` (including
+library instances) and `verified-interface` (one per target). A body hit
+still involves comparison and applying retained solutions. A changed
+body still incurs global validation, relinking and interface checks.
+An interface hit requires the identical immutable linked program and
+the same mapping from generated report functions to exported names.

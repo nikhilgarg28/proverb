@@ -349,16 +349,33 @@ pub(crate) fn check_chapter13<'p>(
                 options.threads,
             )
         })
-        .map_err(|e| {
-            let error = proverb_erase::Error {
-                kind: proverb_erase::ErrorKind::Rejected,
-                function: (!e.decl.is_empty()).then(|| e.decl.clone()),
-                message: e.to_string(),
-                path: e.path.clone(),
-            };
-            let failure = chapter13_failure(&e);
-            loaded.report_chapter13(source, &error, failure, options.json)
-        })?;
+        .map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
+    chapter13_warnings(source, loaded, options, &checked)?;
+    Ok(checked)
+}
+
+pub(crate) fn chapter13_rejection(
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    options: &Options,
+    e: &proverb_core::chapter13::error::CoreError,
+) -> Failure {
+    let error = proverb_erase::Error {
+        kind: proverb_erase::ErrorKind::Rejected,
+        function: (!e.decl.is_empty()).then(|| e.decl.clone()),
+        message: e.to_string(),
+        path: e.path.clone(),
+    };
+    let failure = chapter13_failure(e);
+    loaded.report_chapter13(source, &error, failure, options.json)
+}
+
+pub(crate) fn chapter13_warnings(
+    source: &Chapter13Source,
+    loaded: &Metadata,
+    options: &Options,
+    checked: &proverb_erase::chapter13::Checked13<'_>,
+) -> Result<()> {
     // the `needs` entries and proof names that no proof, written or found,
     // uses (RFC 0050 U2): the filled program shows every proof
     let warnings = proverb_elab::from_typed::unused_entries(
@@ -377,7 +394,7 @@ pub(crate) fn check_chapter13<'p>(
         eprintln!("{}", crate::denied_warnings(warnings.len()));
         return Err(Failure::reported());
     }
-    Ok(checked)
+    Ok(())
 }
 
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then

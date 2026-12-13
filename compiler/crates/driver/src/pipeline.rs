@@ -445,6 +445,20 @@ pub fn load(
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
 ) -> Result<Loaded> {
+    load_in(options, timings, protected, package, &mut None)
+}
+
+/// Retain the target's store across elaborations. Transfer it with the
+/// resulting program only after the complete frontend succeeds. If a
+/// later target fails while this one is pending, the empty slot forces
+/// a fresh store (and invalidates the old session through its lineage).
+pub fn load_in(
+    options: &Options,
+    timings: &mut Timings,
+    protected: &mut Vec<PathBuf>,
+    package: Option<PackageInput<'_>>,
+    terms: &mut Option<proverb_store::terms::Store>,
+) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
         let text = timings
@@ -813,23 +827,25 @@ pub fn load(
         } else {
             Some(timings.measure("std-load", || crate::sysroot::load(width))?)
         };
-        let mut st = library
-            .as_ref()
-            .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store());
+        let st = terms.get_or_insert_with(|| {
+            library
+                .as_ref()
+                .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store())
+        });
         let (program, origins) = timings
             .measure("chapter13-frontend", || match &library {
                 Some(library) => proverb_elab::from_source::chapter13_program_parallel(
-                    &mut st,
+                    st,
                     &resolved,
                     checked,
                     &library.env,
                     &library.program,
                     options.threads,
                 ),
-                None => proverb_elab::from_source::chapter13_program(
-                    &mut st, &resolved, &checked, width,
-                )
-                .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins)),
+                None => {
+                    proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width)
+                        .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins))
+                }
             })
             .map_err(|stop| {
                 if let Some((source_error, node)) = &stop.diagnostic
@@ -908,7 +924,7 @@ pub fn load(
             frontend_key.map(|key| blake3::derive_key("proverb chapter13 runner v1", &key));
         return Ok(Loaded {
             core: Core::Chapter13(Box::new(Chapter13 {
-                store: st,
+                store: terms.take().unwrap(),
                 program,
                 source: Chapter13Source {
                     library_kernel: library.and_then(|l| l.kernel.clone()),

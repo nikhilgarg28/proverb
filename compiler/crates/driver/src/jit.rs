@@ -113,6 +113,34 @@ impl jitter::Codegen for Compiler {
     }
 }
 
+/// Keep artifact bytes and the host runtime across requests, without
+/// retaining a guest image or a compiler revision.
+#[derive(Default)]
+pub struct Resources {
+    memory: Arc<Memory>,
+    runtime: OnceLock<std::io::Result<Arc<Runtime>>>,
+}
+
+impl Resources {
+    fn get(&self) -> Result<(Arc<Runtime>, Arc<dyn Store>)> {
+        if let Some(db) = crate::kv::database() {
+            return Ok((db.runtime.clone(), db.store.clone()));
+        }
+        let runtime = self
+            .runtime
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .map(Arc::new)
+            })
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok((runtime.clone(), self.memory.clone()))
+    }
+}
+
 pub struct Runner {
     entries: BTreeMap<String, String>,
     image: Arc<Image>,
@@ -132,6 +160,7 @@ fn symbol(name: &str) -> String {
 
 impl Runner {
     pub fn prepare(
+        resources: &Resources,
         verified: &VerifiedProgram,
         input: &Prepared<'_>,
         bridges: &BTreeSet<&str>,
@@ -194,18 +223,7 @@ impl Runner {
             environment: crate::cache::compiler().context("reading compiler identity")?,
         });
         let program = View(compiler.clone());
-        let (runtime, store): (Arc<Runtime>, Arc<dyn Store>) = match crate::kv::database() {
-            Some(db) => (db.runtime.clone(), db.store.clone()),
-            None => (
-                Arc::new(
-                    tokio::runtime::Builder::new_multi_thread()
-                        .worker_threads(2)
-                        .enable_all()
-                        .build()?,
-                ),
-                Arc::new(Memory::default()),
-            ),
-        };
+        let (runtime, store) = resources.get()?;
         let (service, image) = runtime.block_on(async {
             let service = Service::start(
                 jitter::Config::default(),
