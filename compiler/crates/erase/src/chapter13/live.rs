@@ -66,14 +66,9 @@ impl LiveSession {
     ) -> Result<Revision<'p>> {
         let (checked, retained) =
             Checked13::in_session(st, program, &mut self.checker, threads).map_err(rejected)?;
-        self.link.update(
-            checked,
-            retained,
-            self.checker.changed_bodies(),
-            target,
-            policy,
-            threads,
-        )
+        self.link
+            .prepare(checked, retained, self.checker.changed_bodies())
+            .erase(target, policy, threads)
     }
 
     /// For source revisions. Bind search and library once, keeping their
@@ -99,38 +94,77 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         policy: Specialization,
         threads: usize,
     ) -> Result<Revision<'p>> {
-        let retained = self
-            .checker
-            .check_and_fill(st, program, threads)
-            .map_err(rejected)?;
-        self.link.update(
+        self.check_and_fill(st, program, threads)
+            .map_err(rejected)?
+            .erase(target, policy, threads)
+    }
+
+    /// Preserve the checker's exact diagnostic. Clients can inspect the
+    /// checked signatures and enforce warning policy before requesting IR.
+    pub fn check_and_fill<'s, 'p>(
+        &'s mut self,
+        st: &'p mut Store,
+        program: &'p mut c::Program,
+        threads: usize,
+    ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
+        let retained = self.checker.check_and_fill(st, program, threads)?;
+        Ok(self.link.prepare(
             Checked13 { st, program },
             retained,
             self.checker.changed_bodies(),
-            target,
-            policy,
-            threads,
-        )
+        ))
     }
 }
 
+/// An admitted revision waiting for the caller's remaining validation.
+/// The borrow ties the body delta to exactly one previous IR snapshot.
+pub struct PendingRevision<'s, 'p> {
+    checked: Checked13<'p>,
+    pub retained_checks: usize,
+    edits: Option<&'s std::collections::HashSet<String>>,
+    last: Option<Snapshot>,
+    publish: &'s mut Option<Snapshot>,
+}
+
 impl LinkSession {
-    fn update<'p>(
-        &mut self,
+    fn prepare<'s, 'p>(
+        &'s mut self,
         checked: Checked13<'p>,
         retained_checks: usize,
-        edits: Option<&std::collections::HashSet<String>>,
+        edits: Option<&'s std::collections::HashSet<String>>,
+    ) -> PendingRevision<'s, 'p> {
+        // Checking has advanced. Even dropping the request before erasure
+        // must prevent applying the next delta to an older IR snapshot.
+        PendingRevision {
+            checked,
+            retained_checks,
+            edits,
+            last: self.last.take(),
+            publish: &mut self.last,
+        }
+    }
+}
+
+impl<'p> PendingRevision<'_, 'p> {
+    pub fn checked(&self) -> &Checked13<'p> {
+        &self.checked
+    }
+
+    pub fn erase(
+        self,
         target: Target,
         policy: Specialization,
         threads: usize,
     ) -> Result<Revision<'p>> {
-        // Rejection leaves the old pair intact. Once checking advances,
-        // take the old snapshot: even a failed erasure must never let the
-        // next check's delta apply to IR from two revisions ago.
-        let last = self
-            .last
-            .take()
-            .filter(|old| old.target == target && old.policy == policy && edits.is_some());
+        let Self {
+            checked,
+            retained_checks,
+            edits,
+            last,
+            publish,
+        } = self;
+        let last =
+            last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
         if let Some(old) = last.as_ref()
             && edits.is_some_and(|names| names.is_empty())
         {
@@ -141,7 +175,7 @@ impl LinkSession {
                 retained_instances: old.entries.len(),
                 lowered_instances: 0,
             };
-            self.last = last;
+            *publish = last;
             return Ok(revision);
         }
 
@@ -178,7 +212,7 @@ impl LinkSession {
         )?;
         let ir = Arc::new(ir);
         let lowered_instances = entries.len() - retained_instances;
-        self.last = Some(Snapshot {
+        *publish = Some(Snapshot {
             target,
             policy,
             forced: plan.cx.forced,

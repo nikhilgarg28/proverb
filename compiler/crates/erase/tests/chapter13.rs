@@ -400,4 +400,24 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
             _ => {}
         }
     }
+
+    // A diagnostic policy can stop a request between admission and
+    // lowering. The following no-op is relative to the abandoned program,
+    // so its IR cannot come from the revision before that edit.
+    revision.bodies[offset + 1].1 = other.program.bodies[0].1.clone();
+    let mut dropped = revision.clone();
+    let admission = session.check_and_fill(&mut st, &mut dropped, 2).unwrap();
+    assert_eq!(admission.retained_checks, 1);
+    drop(admission);
+    let target = Target::LITTLE_64;
+    let live = session
+        .update_and_fill(&mut st, &mut revision, target, AlwaysSpecialize, 1)
+        .unwrap();
+    assert_eq!(live.retained_checks, 2);
+    assert_eq!(live.retained_instances, 0);
+    assert_ne!(live.ir(), previous.as_ref().unwrap());
+    assert_eq!(
+        **live.ir(),
+        proverb_erase::chapter13::erase_with(live.checked(), target, AlwaysSpecialize, 1).unwrap()
+    );
 }
