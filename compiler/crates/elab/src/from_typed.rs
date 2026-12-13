@@ -501,6 +501,22 @@ impl Env {
                         .iter()
                         .map(|(m, f)| (m.clone(), d.path_of(*f).to_string()))
                         .collect();
+                    // a generic implementation's parameters and bounds,
+                    // which its witness is open over (`core.check.trait`)
+                    if !i.type_params.is_empty() {
+                        let generics = i
+                            .type_params
+                            .iter()
+                            .map(|q| {
+                                let bounds = q.bounds.iter().map(|b| {
+                                    let fixed = b.bindings.iter().map(|(n, _)| n.clone());
+                                    (d.path_of(b.r#trait).to_string(), fixed.collect())
+                                });
+                                (q.name.clone(), bounds.collect())
+                            })
+                            .collect();
+                        env.logic_generics.insert(path.clone(), generics);
+                    }
                     env.impl_members.insert(path, members);
                 }
                 t::DeclKind::Perm(_) => {

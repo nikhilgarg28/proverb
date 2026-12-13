@@ -1336,19 +1336,31 @@ impl Types<'_> {
             return unsupported(node, "this logical member");
         };
         match callee.impls.first() {
-            Some(t::ImplRef::Impl { path, args, .. }) => {
-                if !args.is_empty() {
-                    return unsupported(node, "a logical member of a generic implementation");
-                }
+            Some(t::ImplRef::Impl {
+                path, args, impls, ..
+            }) => {
                 let f = self
                     .env
                     .impl_members
                     .get(self.d.path_of(*path))
                     .and_then(|ms| ms.get(&m.name));
-                match f {
-                    Some(f) => Ok((t_::c(f, &[]), self.env.logic_types.get(f).cloned())),
-                    None => unsupported(node, "an implementation without this logical member"),
+                let Some(f) = f else {
+                    return unsupported(node, "an implementation without this logical member");
+                };
+                if args.is_empty() {
+                    return Ok((t_::c(f, &[]), self.env.logic_types.get(f).cloned()));
                 }
+                // a generic implementation's member at the implementation's
+                // type arguments and what meets its bounds
+                // (`core.check.trait`)
+                let callee = t::Callee {
+                    item: *path,
+                    types: args.clone(),
+                    logical: vec![],
+                    impls: impls.clone(),
+                };
+                let at = self.generic_args(node, f, &callee, interface)?;
+                Ok((t_::apps(t_::c(f, &[]), at), None))
             }
             Some(t::ImplRef::Bound(by, ty)) => {
                 let (args, dict) = self.bound_witness(node, by, *ty, interface)?;
@@ -1667,12 +1679,10 @@ impl Types<'_> {
         i: &t::ImplDecl,
         tr: &t::TraitRef,
     ) -> R<(c::TmTree, Vec<c::TmTree>)> {
-        if !i.type_params.is_empty() {
-            return unsupported(
-                node,
-                "a generic implementation of a trait with logical members",
-            );
-        }
+        // A generic implementation's witness is open over its parameters'
+        // models, associated types and bounds' witnesses, which selecting
+        // it at types instantiates (`core.check.trait`).
+        let own = self.env.logic_generics.get(self.d.path_of(self.d.path));
         let mut args = vec![self.image(node, i.self_ty)?];
         for a in &tr.args {
             args.push(self.image(node, *a)?);
@@ -1720,13 +1730,83 @@ impl Types<'_> {
             let Some((_, f)) = i.members.iter().find(|(n, _)| n == m) else {
                 return unsupported(node, "an implementation without a logical member");
             };
-            fields.push(t_::c(self.d.path_of(*f), &[]));
+            let f = self.d.path_of(*f);
+            let vars = match own {
+                Some(_) => self.own_generic_vars(f),
+                None => vec![],
+            };
+            fields.push(t_::apps(
+                t_::c(f, &[]),
+                vars.into_iter().map(|x| c::TmTree::Var { x }),
+            ));
         }
         let w = t_::apps(
             t_::c(&format!("{}.mk", iface.name), &[]),
             args.into_iter().chain(fields),
         );
         Ok((w, assocs))
+    }
+
+    /// The variables a generic declaration's binders are, in its own
+    /// scope as Core gives them (`generic_binders`, `Kernel.scopeContext`):
+    /// each type parameter's model, then for each bound whose trait has
+    /// logical members the associated types it does not fix and its
+    /// witness.
+    fn own_generic_vars(&self, path: &str) -> Vec<String> {
+        let mut out = vec![];
+        let Some(generics) = self.env.logic_generics.get(path) else {
+            return out;
+        };
+        for (a, _) in generics {
+            out.push(k::model_name(a));
+        }
+        for (a, bounds) in generics {
+            for (tr, fixed) in bounds {
+                let Some(iface) = self.env.interfaces.get(tr) else {
+                    continue;
+                };
+                for n in iface.assocs.iter().filter(|n| !fixed.contains(n)) {
+                    out.push(k::model_name(&k::assoc_name(a, tr, n)));
+                }
+                out.push(k::dict_name(a, &self.core_name(tr)));
+            }
+        }
+        out
+    }
+
+    /// The witness of the generic implementation `path` selected at the
+    /// type arguments `args`, its bounds met by `impls`, and its
+    /// associated types there (`core.check.trait`): its open witness
+    /// with its parameters' variables replaced as a call of a generic
+    /// logic fn passes them.
+    pub(super) fn witness_selected(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        args: &[t::TyId],
+        impls: &[t::ImplRef],
+        interface: Option<&str>,
+    ) -> R<(c::TmTree, Vec<c::TmTree>)> {
+        let Some((w, assocs)) = self.env.witnesses.get(path) else {
+            return unsupported(node, "an implementation whose logical members do not lower");
+        };
+        if args.is_empty() {
+            return Ok((w.clone(), assocs.clone()));
+        }
+        let callee = t::Callee {
+            item: self.d.path,
+            types: args.to_vec(),
+            logical: vec![],
+            impls: impls.to_vec(),
+        };
+        let vals = self.generic_args(node, path, &callee, interface)?;
+        let vars = self.own_generic_vars(path);
+        if vars.len() != vals.len() {
+            return unsupported(node, "a generic implementation at these arguments");
+        }
+        let inst: Vec<(String, c::TmTree)> = vars.into_iter().zip(vals).collect();
+        let sub = |u: &c::TmTree| super::holes::subst_under(u, &inst);
+        Ok((sub(w), assocs.iter().map(sub).collect()))
     }
 
     /// What meets a trait's `where` bound `w` at an implementation
@@ -1739,9 +1819,15 @@ impl Types<'_> {
         w: &super::Where,
     ) -> R<(Option<c::TmTree>, Vec<c::TmTree>)> {
         match r {
-            t::ImplRef::Impl { path, args, .. } if args.is_empty() => {
-                match self.env.witnesses.get(self.d.path_of(*path)) {
-                    Some((wit, assocs)) => Ok((Some(wit.clone()), assocs.clone())),
+            t::ImplRef::Impl {
+                path, args, impls, ..
+            } => {
+                let path = self.d.path_of(*path);
+                match self.env.witnesses.get(path) {
+                    Some(_) => {
+                        let (wit, assocs) = self.witness_selected(node, path, args, impls, None)?;
+                        Ok((Some(wit), assocs))
+                    }
                     None if !w.field && w.assocs.is_empty() => Ok((None, vec![])),
                     None => {
                         unsupported(node, "an implementation whose logical members do not lower")
@@ -2843,7 +2929,7 @@ impl Types<'_> {
         // A logical member at a known implementation unfolds the logic fn
         // that implements it.
         let path = match (self.env.members.get(path), callee.impls.first()) {
-            (Some(m), Some(t::ImplRef::Impl { path: i, args, .. })) if args.is_empty() => self
+            (Some(m), Some(t::ImplRef::Impl { path: i, .. })) => self
                 .env
                 .impl_members
                 .get(self.d.path_of(*i))
@@ -3431,24 +3517,23 @@ impl Types<'_> {
                         .collect::<Vec<_>>()
                 };
                 match r {
-                    t::ImplRef::Impl { path, args, .. } if args.is_empty() => {
-                        let Some((w, assocs)) = self.env.witnesses.get(self.d.path_of(*path))
-                        else {
-                            return unsupported(
-                                node,
-                                "an implementation whose logical members do not lower",
-                            );
-                        };
-                        out.extend(free(assocs.clone()));
-                        out.push(w.clone());
+                    t::ImplRef::Impl {
+                        path, args, impls, ..
+                    } => {
+                        let (w, assocs) = self.witness_selected(
+                            node,
+                            self.d.path_of(*path),
+                            args,
+                            impls,
+                            interface,
+                        )?;
+                        out.extend(free(assocs));
+                        out.push(w);
                     }
                     t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
                         let (mut args, dict) = self.bound_witness(node, by, *ty, interface)?;
                         out.extend(free(args.split_off(1 + by.args.len())));
                         out.push(dict);
-                    }
-                    t::ImplRef::Impl { .. } => {
-                        return unsupported(node, "a logical member of a generic implementation");
                     }
                     t::ImplRef::Bound(..) => {
                         return unsupported(node, "a bound met through a supertrait in logic");
