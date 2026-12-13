@@ -16,7 +16,7 @@ use super::ty::{RTy, Subst, bind};
 use super::{Cx, Instance, Kind, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
-pub(crate) use shared::{byte_ptr, thunk_abi};
+pub(crate) use shared::{byte_ptr, forced_specialize, thunk_abi};
 
 pub(crate) struct Lowered {
     pub(crate) function: Function,
