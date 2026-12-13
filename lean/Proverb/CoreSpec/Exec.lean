@@ -1532,8 +1532,21 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let .whole t := c | throw (err "core.check.select" "the place is not whole")
     let some vs := D.union T | throw (err "core.check.select" "not a union")
     need ((vs.map Prod.fst).contains v) (err "core.check.select" s!"no variant {v}")
-    need (O.hasType S.logic pr (K.isVariant t v)) (err "core.check.select" "the proof does not fix the variant")
+    need (O.hasType S.logic pr (K.isVariant T t v)) (err "core.check.select" "the proof does not fix the variant")
     inRest <| checkStmt sig J { S with known := (rp, v) :: S.known } s
+  | .selectVal o v pr h xs s => do
+    let (T, t, S1) ← operand K D O S o
+    let some vs := D.union T | throw (err "core.check.select" "not a union")
+    let some Us := vs.lookup v | throw (err "core.check.select" s!"no variant {v}")
+    need (O.hasType S.logic pr (K.isVariant T t v)) (err "core.check.select" "the proof does not fix the variant")
+    need (decide (h ∉ S.names)) (err "core.check.select" s!"the name {h} is not fresh")
+    let payload := Us.filter fun U => !U.isLogical
+    need (xs.length == payload.length && decide xs.Nodup && !xs.contains h &&
+        xs.all fun x => decide (x ∉ S1.names))
+      (err "core.check.select" "the names select binds are not fresh, or differ in number from the payload")
+    need ((payloadNames h Us.length).all fun y => decide (y ∉ S.names) && !xs.contains y)
+      (err "core.check.select" s!"the payload names of {h} are not fresh")
+    inRest <| checkStmt sig J (armState K S S1 T t h v (some xs) Us) s
   | .join j listed params body rest => do
     let outer ← takeJumps j
     let params ← paramsHere O S listed params
@@ -1745,6 +1758,7 @@ partial def erasedBody : Stmt Tm LT → Chk Unit
   | .take _ p s | .put p _ s | .unpack p s | .destruct p s | .pack p _ s | .select p _ _ s
   | .hold _ _ p _ s => do noStatic p.noStatic; erasedBody s
   | .case o _ arms => do noStatic o.noStatic; for a in arms do erasedBody a.2.2
+  | .selectVal o _ _ _ _ s => do noStatic o.noStatic; erasedBody s
   | .casePlace _ p _ arms => do noStatic p.noStatic; for a in arms do erasedBody a.2
   | .join _ _ _ b s => do erasedBody b; erasedBody s
   | .jump _ as => noStatic (as.all (·.noStatic))

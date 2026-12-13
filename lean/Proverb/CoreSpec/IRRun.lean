@@ -395,7 +395,8 @@ partial def value (P : IProgram) (fr : Frame) (dest : IType) : IValue → M Imag
     let some offs := ly.variants[v]? | stuck "no such variant"
     let parts ← os.mapM fun o => return (← operand P fr o).1
     -- The tag is a `u32` at offset 0 (`CoreSpec.Layout`): a shared generic
-    -- body reads and writes it as one.
+    -- body reads and writes it as one. A union stores none.
+    if P.untagged.contains n then return assemble ly.size (parts.zip offs)
     pure (assemble ly.size ((scalar (.int v) 4, 0) :: parts.zip offs))
   | .address p => do let (l, _) ← placeOf P fr p; pure (scalar (.ptr l.block l.off) (ptrBytes P))
   | .array os => do

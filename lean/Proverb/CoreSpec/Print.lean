@@ -277,6 +277,9 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"
   | .select p v t s => line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ ";") s
+  | .selectVal o v t h xs s =>
+    line ("select " ++ operand o ++ " as " ++ v ++ "(" ++ commas xs ++ ") using " ++
+      term t ++ " as " ++ h ++ ";") s
   | .join j ls ps body s =>
       indent d ++ "join " ++ j ++ listed ls ++ params ps ++ " = {\n" ++ stmt (d + 1) body
         ++ indent d ++ "} in\n" ++ stmt d s

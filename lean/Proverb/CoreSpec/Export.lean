@@ -187,7 +187,30 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, StructDecl, EnumDecl, TraitDecl, Impl, PermRecord, StaticDecl
+deriving instance ToJson, FromJson for KTy, StructDecl, TraitDecl, Impl, PermRecord, StaticDecl
+
+/-- An enum; `union` is written only when it holds, so a plain enum's JSON
+is the same as before unions. -/
+instance : ToJson EnumDecl where
+  toJson d := Json.mkObj ([("name", toJson d.name), ("typeParams", toJson d.typeParams),
+    ("variants", toJson d.variants), ("plain", toJson d.plain), ("copy", toJson d.copy),
+    ("drop", toJson d.drop), ("model", toJson d.model)] ++
+    (if d.union then [("union", toJson true)] else []))
+
+instance : FromJson EnumDecl where
+  fromJson? j := do
+    let opt {α} [FromJson α] (k : String) (d : α) : Except String α :=
+      match j.getObjVal? k with
+      | .ok v => fromJson? v
+      | .error _ => pure d
+    return { name := ← j.getObjValAs? String "name"
+             typeParams := ← opt "typeParams" []
+             variants := ← j.getObjValAs? (List (String × List Ty)) "variants"
+             plain := ← opt "plain" false
+             copy := ← opt "copy" false
+             drop := ← opt "drop" none
+             model := ← opt "model" none
+             union := ← opt "union" false }
 deriving instance ToJson, FromJson for BoundDecl
 
 /-- A program without the kernel's environment. -/

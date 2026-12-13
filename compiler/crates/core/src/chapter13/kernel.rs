@@ -3328,7 +3328,7 @@ impl<'p> Kernel<'p> {
     /// `@(t === V(y..))` (`Logic.variantEq`).
     pub fn variant_eq(&self, st: &mut Store, ty: &Ty, t: &Tm, v: &str, ys: Vec<Tm>) -> LogicalTy {
         if let Ty::Bool = ty {
-            return self.is_variant(st, t, v);
+            return self.is_variant(st, ty, t, v);
         }
         match self.enum_shape_of(st, ty) {
             Some(s) => {
@@ -3373,9 +3373,44 @@ impl<'p> Kernel<'p> {
         seq_mk(st, e, r, xs, h)
     }
 
-    pub fn is_variant(&self, st: &mut Store, t: &Tm, v: &str) -> LogicalTy {
+    /// `@(t === V(..))`, for a value of the type given: for an enum or
+    /// union, `cases` of `t` into `Bool`, `true` at `V` and `false`
+    /// elsewhere, is `true` (`core.check.select`, `Logic.isVariant`).
+    pub fn is_variant(&self, st: &mut Store, ty: &Ty, t: &Tm, v: &str) -> LogicalTy {
+        if let Ty::Bool = ty {
+            return LogicalTy::Ty {
+                r#type: mk::is_bool(st, *t, v == "true"),
+            };
+        }
+        let Some(s) = self.enum_shape_of(st, ty) else {
+            return LogicalTy::None;
+        };
+        let ShapeView::Enum { variants, .. } = st.shape_view(s) else {
+            return LogicalTy::None;
+        };
+        let arms: Vec<Tm> = mk::parts_named(st, variants)
+            .into_iter()
+            .map(|(w, p)| {
+                let comps: Vec<_> = match st.shape_view(p) {
+                    ShapeView::Record { fields, .. } => {
+                        st.parts_items(fields).into_iter().map(|e| e.1).collect()
+                    }
+                    _ => vec![],
+                };
+                let value = if w == v { "Bool.true" } else { "Bool.false" };
+                let mut body = c(st, value, &[]);
+                for q in comps.into_iter().rev() {
+                    let d = mk::shape_ty(st, q);
+                    body = mk::lam(st, d, body);
+                }
+                body
+            })
+            .collect();
+        let bool_ = c(st, "Bool", &[]);
+        let scrut = mk::cases(st, s, *t, bool_, &arms);
+        let tt = c(st, "Bool.true", &[]);
         LogicalTy::Ty {
-            r#type: mk::is_bool(st, *t, v == "true"),
+            r#type: eq(st, bool_, scrut, tt),
         }
     }
 
@@ -3572,6 +3607,16 @@ impl<'p> Kernel<'p> {
                             || d.fields.iter().all(|f| discard(&f.1.subst_types(&s))))
                 } else if let Some(d) = self.program.enums.iter().find(|d| d.name == name) {
                     let s = sigma(&d.type_params);
+                    if d.union {
+                        // a union is dropped only where its variant is known
+                        // (`values.drop.union`): implicitly, only when plain
+                        let payloads: Vec<Ty> = d
+                            .variants
+                            .iter()
+                            .flat_map(|v| v.1.iter().map(|u| u.subst_types(&s)))
+                            .collect();
+                        return d.plain && payloads.iter().all(|u| self.plain(st, u));
+                    }
                     d.drop.is_some()
                         || d.variants
                             .iter()
@@ -3624,15 +3669,30 @@ impl<'p> Kernel<'p> {
         match t {
             Ty::Bool => Some(vec![("true".into(), vec![]), ("false".into(), vec![])]),
             Ty::Named { name, args, .. } => {
-                let e = self.program.enums.iter().find(|d| &d.name == name)?;
+                let e = self
+                    .program
+                    .enums
+                    .iter()
+                    .find(|d| &d.name == name && !d.union)?;
                 self.variants_at(st, &|st, t| self.image(st, t), e, args)
             }
             _ => None,
         }
     }
 
-    pub fn union(&self, _t: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
-        None
+    /// The variants of a union type (`types.union`), which has no `case`.
+    pub fn union(&self, st: &mut Store, t: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
+        match t {
+            Ty::Named { name, args, .. } => {
+                let e = self
+                    .program
+                    .enums
+                    .iter()
+                    .find(|d| &d.name == name && d.union)?;
+                self.variants_at(st, &|st, t| self.image(st, t), e, args)
+            }
+            _ => None,
+        }
     }
 
     pub fn statics(&self, st: &mut Store, x: &str) -> Option<(Ty, Tm)> {

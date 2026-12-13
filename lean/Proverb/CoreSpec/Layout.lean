@@ -79,6 +79,10 @@ partial def layout (P : IProgram) : IType → Except String Layout
     let payloads ← vs.mapM fun (_, ts) => tuple P ts
     let unionSize := payloads.foldl (fun k v => max k v.size) 0
     let unionAlign := payloads.foldl (fun k v => max k v.align) 1
+    -- A union stores no tag (`types.union`): its payloads start at 0.
+    if P.untagged.contains n then
+      return { size := ← alignUp unionSize unionAlign, align := unionAlign,
+               variants := payloads.map (·.fields) }
     if unionSize == 0 then
       pure { size := 4, align := 4, variants := payloads.map (·.fields) }
     else

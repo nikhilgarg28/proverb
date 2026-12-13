@@ -582,6 +582,8 @@ inductive ErasedBody : Stmt Tm LT → Prop
   | casePlace {e p h arms} : p.noStatic = true → (∀ a ∈ arms, ErasedBody a.2) →
       ErasedBody (.casePlace e p h arms)
   | select {p v t s} : p.noStatic = true → ErasedBody s → ErasedBody (.select p v t s)
+  | selectVal {o v t h xs s} : o.noStatic = true → ErasedBody s →
+      ErasedBody (.selectVal o v t h xs s)
   | join {j l ps b s} : ErasedBody b → ErasedBody s → ErasedBody (.join j l ps b s)
   | jump {j as} : (∀ a ∈ as, a.noStatic = true) → ErasedBody (.jump j as)
   | ret {o gs} : o.noStatic = true → (∀ a ∈ gs, a.noStatic = true) → ErasedBody (.ret o gs)
@@ -603,7 +605,8 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s =>
+  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
   | .assign _ _ s => s.callees
@@ -622,8 +625,8 @@ declarations answer for as for its own type parameters (`Decls`,
 `core.any.open`). -/
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
-  | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
+  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => b.openedScope ++ s.openedScope
@@ -946,9 +949,20 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `core.check.select`: there is no `case` on a union. -/
   | select {J S p rp T t vs v pr s} :
       PlaceOk K D S p rp T (.whole t) → D.union T = some vs → v ∈ vs.map Prod.fst →
-      K.hasType S.logic pr (K.isVariant t v) →
+      K.hasType S.logic pr (K.isVariant T t v) →
       Checks J { S with known := (rp, v) :: S.known } s →
       Checks J S (.select p v pr s)
+  /-- `core.check.select`, by value: the union is moved whole, as by a
+  `case` arm with a binder list, and its runtime payload is the new locals;
+  `h` names the payload as in that arm. -/
+  | selectVal {J S S1 o T t vs v Us pr h xs s} :
+      OperandOk K D S o T t S1 → D.union T = some vs → vs.lookup v = some Us →
+      K.hasType S.logic pr (K.isVariant T t v) → S.fresh h →
+      xs.length = (Us.filter fun U => !U.isLogical).length → xs.Nodup → h ∉ xs →
+      (∀ x ∈ xs, S1.fresh x) →
+      (∀ y ∈ payloadNames h Us.length, S.fresh y ∧ y ∉ xs) →
+      Checks J (armState K S S1 T t h v (some xs) Us) s →
+      Checks J S (.selectVal o v pr h xs s)
   /-- `core.check.join`. -/
   | join {J S j listed params body rest U Mv Sh Sb} :
       Enters K D S listed params U Mv Sh Sb →
