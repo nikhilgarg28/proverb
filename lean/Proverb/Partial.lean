@@ -317,6 +317,77 @@ theorem cell_roundtrip (p : Conversion a b) (x : Cell α) (ex : Exclusive den x)
   simp_all [Cell.move, finishCell, openCell, p.opened_fin]
   exact hx.symm
 
+/-- A range has one origin, first logical index, address and fraction.
+    Fin n rules out a snapshot of the wrong length. The outer option
+    records whether the heap cell itself holds a value. -/
+structure StorageRange (α : Type) (n : Nat) where
+  base : Site
+  units : Nat
+  state : Fin n → Option α
+
+namespace StorageRange
+variable {n : Nat}
+
+def cell (r : StorageRange α n) (a : Layout α) (i : Fin n) : Cell α :=
+  ⟨r.base.origin, r.base.index + i.val, r.base.address + a.size * i.val, r.units, r.state i⟩
+
+def Owned (r : StorageRange α n) (den : Nat) : Prop := r.units = den ∧ 0 < den
+
+def Holds (r : StorageRange α n) (xs : Fin n → α) : Prop := ∀ i, r.state i = some (xs i)
+
+theorem exclusive_cell (r : StorageRange α n) (ex : r.Owned den) (a : Layout α) (i : Fin n) :
+    Exclusive den (r.cell a i) := ex
+
+theorem no_outstanding_share (r : StorageRange α n) (ex : r.Owned den)
+    (a : Layout α) (i : Fin n) (other : Cell α) :
+    ¬ Compatible den (r.cell a i) other := no_other_share (r.exclusive_cell ex a i)
+
+theorem distinct_indices (r : StorageRange α n) (a : Layout α) (i j : Fin n) (h : i ≠ j) :
+    ¬ Compatible den (r.cell a i) (r.cell a j) := by
+  intro shares
+  exact h (Fin.ext (Nat.add_left_cancel shares.2.1))
+
+/-- A full cell holding an empty slot cannot be initialized again. -/
+theorem occupied_empty (r : StorageRange (Option α) n) (i : Fin n)
+    (h : r.state i = some none) (a : Layout α) : (r.cell a.slot i).state ≠ none := by
+  simp [cell, h]
+
+def finishRange (p : Conversion a b) (r : StorageRange α n) (_ : r.Owned den)
+    (xs : Fin n → α) (_ : r.Holds xs) (full : ∀ i, p.full (xs i)) : StorageRange β n :=
+  ⟨r.base, r.units, fun i => some (p.finish (xs i) (full i))⟩
+
+def openRange (p : Conversion a b) (r : StorageRange β n) (_ : r.Owned den)
+    (ys : Fin n → β) (_ : r.Holds ys) : StorageRange α n :=
+  ⟨r.base, r.units, fun i => some (p.opened (ys i))⟩
+
+theorem finish_at (p : Conversion a b) (r : StorageRange α n) (ex : r.Owned den)
+    (xs : Fin n → α) (h : r.Holds xs) (full : ∀ i, p.full (xs i)) (i : Fin n) :
+    (finishRange p r ex xs h full).cell b i =
+      finishCell p (r.cell a i) (r.exclusive_cell ex a i) (xs i) (h i) (full i) := by
+  simp [finishRange, cell, finishCell, Cell.move, p.size_eq]
+
+theorem open_at (p : Conversion a b) (r : StorageRange β n) (ex : r.Owned den)
+    (ys : Fin n → β) (h : r.Holds ys) (i : Fin n) :
+    (openRange p r ex ys h).cell a i =
+      openCell p (r.cell b i) (r.exclusive_cell ex b i) (ys i) (h i) := by
+  simp [openRange, cell, openCell, Cell.move, p.size_eq]
+
+theorem open_finish (p : Conversion a b) (r : StorageRange α n) (ex : r.Owned den)
+    (xs : Fin n → α) (h : r.Holds xs) (full : ∀ i, p.full (xs i)) :
+    openRange p (finishRange p r ex xs h full) ex
+      (fun i => p.finish (xs i) (full i)) (fun _ => rfl) = r := by
+  have state : (fun i => some (xs i)) = r.state := funext fun i => (h i).symm
+  simp [openRange, finishRange, p.opened_fin, state]
+
+theorem finish_open (p : Conversion a b) (r : StorageRange β n) (ex : r.Owned den)
+    (ys : Fin n → β) (h : r.Holds ys) :
+    finishRange p (openRange p r ex ys h) ex
+      (fun i => p.opened (ys i)) (fun _ => rfl) (fun i => p.opened_full (ys i)) = r := by
+  have state : (fun i => some (ys i)) = r.state := funext fun i => (h i).symm
+  simp [openRange, finishRange, p.fin_opened, state]
+
+end StorageRange
+
 theorem split_join (xs : List (Cell α)) (n : Nat) : xs.take n ++ xs.drop n = xs :=
   List.take_append_drop n xs
 
@@ -350,6 +421,57 @@ theorem commit_spec (r : Reserve α) (xs : List α) (h : Ready r xs) :
 example : ¬ Ready ⟨0, 0, [], [some 1, none, some 2]⟩ [1] := by unfold Ready; decide
 example : ¬ Ready ⟨0, 0, [], [none, some 2]⟩ [1,2] := by unfold Ready; decide
 example : Ready (α := Nat) ⟨0, 0, [], []⟩ [] := by unfold Ready; decide
+
+namespace Reserve
+
+/-- The caller supplies the original allocation and its full fraction.
+    A loan covers the spare suffix only, even if the byte stride is zero. -/
+def slots (r : Reserve α) (a : Layout α) (den : Nat) : StorageRange α r.spare.length :=
+  ⟨⟨r.block, r.live.length, r.address + a.size * r.live.length⟩, den, r.spare.get⟩
+
+theorem slots_owned (r : Reserve α) (a : Layout α) (positive : 0 < den) :
+    (r.slots a den).Owned den := ⟨rfl, positive⟩
+
+theorem slots_at (r : Reserve α) (a : Layout α) (i : Fin r.spare.length) (den : Nat) :
+    (r.slots a den).cell a i =
+      ⟨r.block, r.live.length + i.val, r.address + a.size * (r.live.length + i.val),
+        den, r.spare.get i⟩ := by
+  simp [slots, StorageRange.cell, Nat.mul_add, Nat.add_assoc]
+
+/-- Only the slot states may change during this loan. Its type fixes
+    the capacity. Release retains even a full slot after a hole. -/
+def release (r : Reserve α) (updated : Fin r.spare.length → Option α) : Reserve α :=
+  {r with spare := List.ofFn updated}
+
+theorem release_spec (r : Reserve α) (updated : Fin r.spare.length → Option α) :
+    let after := r.release updated
+    after.block = r.block ∧ after.address = r.address ∧ after.live = r.live ∧
+    after.spare.length = r.spare.length ∧
+    ∀ i : Fin r.spare.length, after.spare[i.val]? = some (updated i) := by
+  refine ⟨rfl, rfl, rfl, by simp [release], ?_⟩
+  intro i
+  simp [release, i.isLt]
+
+theorem release_unchanged (r : Reserve α) (a : Layout α) (den : Nat) :
+    r.release (r.slots a den).state = r := by
+  have eq : List.ofFn r.spare.get = r.spare := List.ofFn_getElem
+  simp [release, slots, eq]
+
+/-- Commit only advances the boundary. Every cell, including its
+    holdings and eventual cleanup, stays in the same order. -/
+theorem commit_image (r : Reserve α) (xs : List α) (h : Ready r xs) (a : Layout α) :
+    let v := commit r xs h
+    images ((v.live.map some ++ v.spare).map a.slot.observe) =
+      images ((r.live.map some ++ r.spare).map a.slot.observe) := by
+  exact congrArg (fun states => images (List.map a.slot.observe states))
+    (commit_spec r xs h).2.2.2.2.2
+
+example : ¬ Ready ((Reserve.mk 7 0 [4] [none, none]).release
+    (fun i => if i.val = 1 then some 3 else none)) [] := by
+  unfold Ready
+  decide
+
+end Reserve
 
 /-- A builder's only runtime metadata is its length. The values below are
     the logical witness for the full prefix, including zero-sized elements. -/
