@@ -957,8 +957,25 @@ pub struct Unsupported {
 pub struct SourceError {
     pub file: u32,
     pub code: u16,
-    pub message: &'static str,
+    pub message: SourceMessage,
     pub help: String,
+}
+
+/// Attach source text at reporting time. The proof procedure only sees a
+/// typed proposition and its node, including during incremental builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceMessage {
+    Plain(&'static str),
+    CannotCompute,
+}
+
+impl SourceMessage {
+    pub fn render(self, source: &str) -> String {
+        match self {
+            Self::Plain(text) => text.to_owned(),
+            Self::CannotCompute => format!("cannot prove {source} by compute"),
+        }
+    }
 }
 
 impl From<Unproved> for SourceError {
@@ -966,7 +983,7 @@ impl From<Unproved> for SourceError {
         Self {
             file: value.file,
             code: 312,
-            message: Unproved::MESSAGE,
+            message: SourceMessage::Plain(Unproved::MESSAGE),
             help: value.help(),
         }
     }
@@ -1000,7 +1017,7 @@ impl Unproved {
 impl fmt::Display for Unsupported {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.diagnostic {
-            Some(d) => f.write_str(d.message),
+            Some(d) => f.write_str(&d.message.render("this proposition")),
             None if self.internal => write!(f, "{}", self.construct),
             None => write!(f, "{} is not supported yet", self.construct),
         }
@@ -5053,7 +5070,7 @@ impl<'a> Body<'a> {
                 diagnostic: Some(SourceError {
                     file: self.tys.d.file,
                     code: crate::codes::UNCONSUMED_LINEAR.0,
-                    message: "a linear value would be discarded here",
+                    message: SourceMessage::Plain("a linear value would be discarded here"),
                     help: "Move the value into a consuming call or explicitly take it apart before leaving this scope.".into(),
                 }),
                 internal: false,
@@ -6182,7 +6199,7 @@ impl<'a> Body<'a> {
                                     diagnostic: Some(SourceError {
                                         file: self.tys.d.file,
                                         code: 302,
-                                        message: "an immutable local may already have been assigned",
+                                        message: SourceMessage::Plain("an immutable local may already have been assigned"),
                                         help: "Assign it once on each path, or declare it with `let mut`.".into(),
                                     }),
                                     internal: false,

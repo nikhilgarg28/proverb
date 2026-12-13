@@ -885,7 +885,9 @@ pub fn load_in(
                     let span = file.tree.node(node.0).span();
                     let d = Diagnostic::new(
                         Code(source_error.code),
-                        source_error.message,
+                        source_error
+                            .message
+                            .render(file.tree.node(node.0).text(&file.text)),
                         span,
                         "here",
                     )
