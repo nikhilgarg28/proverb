@@ -187,8 +187,8 @@ writes to do when the call returns, and what the call used. -/
 inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (LArg Tm LT) →
     List Tm → FnSig Tm LT → Inst Tm LT → State Tm LT → List (RPlace Tm × Tm) →
     List (RPlace Tm × Mode) → List (String × Mode) → Prop
-  | intro {S S1 S2 f args largs us fs σ0 σ1 σ2 ws lws used lused pu} :
-      D.sig f.callee = some fs →
+  | intro {S S1 S2 f args largs us fs0 fs σ0 σ1 σ2 ws lws used lused pu} :
+      D.sig f.callee = some fs0 → fs = D.settle fs0 f.types →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
