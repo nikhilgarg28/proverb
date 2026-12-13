@@ -1,4 +1,4 @@
-trees: 510
+trees: 511
 23: a type this stage does not check yet
 5: a call this stage did not resolve to a function
 4: a declaration with a logical or const parameter
@@ -9,7 +9,6 @@ trees: 510
 2: an `extern fn` pointer type
 1: a permission this stage did not type
 1: a proposition with its ways to prove it
-1: a union
 1: a value whose model is not computed yet
 1: an index of a value that is not a place
 1: this expression (ClosureExpr)
