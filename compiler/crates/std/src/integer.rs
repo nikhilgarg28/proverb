@@ -98,7 +98,9 @@ pub fn integer_for_target(
             "#signed" => keep = signed,
             "#unsigned" => keep = !signed,
             "#end" => keep = true,
-            "#truncate" if keep => out.push_str(&truncate_impls(name, width, signed, pointer_width)),
+            "#truncate" if keep => {
+                out.push_str(&truncate_impls(name, width, signed, pointer_width))
+            }
             t if t.starts_with("//#") => {}
             _ if keep => {
                 let line = line
