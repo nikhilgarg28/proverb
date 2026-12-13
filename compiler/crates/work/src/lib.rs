@@ -62,13 +62,17 @@ pub fn discover<J: Send, T: Send, E>(
         total: roots.len(),
         added: VecDeque::new(),
     };
-    let n = workers(threads).min(pending.total);
-    if n < 2 {
-        let mut i = 0;
-        while let Some(job) = roots.next().or_else(|| pending.added.pop_front()) {
-            publish(i, work(job), &mut pending)?;
-            i += 1;
-        }
+    // A single entry can discover a wide fan-out. Run a serial prefix
+    // until there is parallel work, without starting threads for a chain.
+    let limit = workers(threads);
+    let mut start = 0;
+    while start < pending.total && (limit == 1 || pending.total - start == 1) {
+        let job = roots.next().or_else(|| pending.added.pop_front()).unwrap();
+        publish(start, work(job), &mut pending)?;
+        start += 1;
+    }
+    let n = limit.min(pending.total - start);
+    if n == 0 {
         return Ok(());
     }
     let window = 4 * n;
@@ -97,7 +101,7 @@ pub fn discover<J: Send, T: Send, E>(
             .collect();
         drop(finished);
         let mut idle: Vec<_> = (0..n).rev().collect();
-        let (mut next, mut start) = (0, 0);
+        let mut next = start;
         while start < pending.total {
             while next < pending.total && next - start < window {
                 let job = roots.next().or_else(|| pending.added.pop_front()).unwrap();
@@ -207,38 +211,43 @@ mod tests {
         assert_eq!(result, Err(1));
         assert!(count.load(Ordering::Relaxed) <= 9);
     }
-}
 
-#[test]
-fn discovered_jobs_can_run_while_a_sibling_is_still_in_flight() {
-    let (tx, rx) = mpsc::channel();
-    let rx = std::sync::Mutex::new(rx);
-    let mut order = vec![];
-    discover(
-        0..2,
-        2,
-        |i| *i as u8,
-        |i| {
-            if i == 1 {
-                rx.lock()
-                    .unwrap()
-                    .recv_timeout(std::time::Duration::from_secs(5))
-                    .unwrap();
-            }
-            if i == 2 {
-                tx.send(()).unwrap();
-            }
-            i
-        },
-        |i, value, pending| {
-            assert_eq!(i, value);
-            order.push(i);
-            if i == 0 {
-                assert_eq!(pending.push(2), 2);
-            }
-            Ok::<_, ()>(())
-        },
-    )
-    .unwrap();
-    assert_eq!(order, [0, 1, 2]);
+    #[test]
+    fn discovered_jobs_can_run_while_a_sibling_is_still_in_flight() {
+        for roots in 1..=2 {
+            let (tx, rx) = mpsc::channel();
+            let rx = std::sync::Mutex::new(rx);
+            let mut order = vec![];
+            discover(
+                0..roots,
+                2,
+                |i| *i as u8,
+                |i| {
+                    if i == 1 {
+                        rx.lock()
+                            .unwrap()
+                            .recv_timeout(std::time::Duration::from_secs(5))
+                            .unwrap();
+                    }
+                    if i == 2 {
+                        tx.send(()).unwrap();
+                    }
+                    i
+                },
+                |i, value, pending| {
+                    assert_eq!(i, value);
+                    order.push(i);
+                    if i == 0 {
+                        if roots == 1 {
+                            assert_eq!(pending.push(1), 1);
+                        }
+                        assert_eq!(pending.push(2), 2);
+                    }
+                    Ok::<_, ()>(())
+                },
+            )
+            .unwrap();
+            assert_eq!(order, [0, 1, 2]);
+        }
+    }
 }
