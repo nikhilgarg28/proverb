@@ -300,6 +300,8 @@ structure IProgram where
   statics : List (String × IType × List IOperand)
   structs : List (String × List (String × IType))
   enums : List (String × List (String × List IType))
+  /-- The enums that store no tag: the unions (`types.union`), by name. -/
+  untagged : List String := []
   functions : List IFunction
 
 /-! ## One function -/
@@ -395,7 +397,7 @@ mutual
 with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .endE _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
   | .enter _ _ _ _ _ s | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
@@ -416,7 +418,7 @@ mutual
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => f :: bodyTargets s
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .take _ _ s | .put _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .endE _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s | .anyHold _ _ _ _ _ s => bodyTargets s
   | .case _ _ arms => armsTargets arms
@@ -880,6 +882,8 @@ partial def forcedSpecialize : List String :=
 structure Reg where
   structs : List (String × List (String × IType)) := []
   enums : List (String × List (String × List IType)) := []
+  /-- The unions among `enums`. -/
+  untagged : List String := []
   /-- The width of the target's `usize`. -/
   word : Nat := 64
 
@@ -941,6 +945,8 @@ partial def itype : RTy → RM (Option IType)
     else
       if !((← get).enums.any (·.1 == name)) then
         modify fun r => { r with enums := r.enums ++ [(name, [])] }
+        if P.enums.any (fun d => d.name == n && d.union) then
+          modify fun r => { r with untagged := r.untagged ++ [name] }
         let vs ← liftM (enumVariants P ty)
         let mut variants := []
         for (v, payload) in vs do
@@ -1099,6 +1105,10 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
         for p in payloads do
           unionSize ← maxE unionSize p.size
           unionAlign ← maxE unionAlign p.align
+        if P.enums.any (fun d => d.name == n && d.union) then
+          -- A union stores no tag (`types.union`): its payloads start at 0.
+          let size ← alignUp unionSize unionAlign
+          return { size, align := unionAlign, variants := payloads.map (·.fields) }
         let start ← alignUp (← wordC 4) unionAlign
         let align ← maxE (← wordC 4) unionAlign
         let stop ← addE start unionSize
@@ -2500,6 +2510,23 @@ partial def step : Stmt KTm KTy → LM Unit
         setNames saved
         out := out ++ [(vi, locals, body)]
       emit (.case scrutinee out)
+  -- `select o as V(x..)` by value: a union stores no tag, so each runtime
+  -- component of its `V` payload moves into its local.
+  | .selectVal o v _ _ xs rest => do
+    let p ← match o with
+      | .copy p | .move p => pure p
+      | _ => throwE (unsupported "a select of a constant")
+    let (_, t) ← match ← place P p with
+      | .whole path t => pure (path, t)
+      | _ => throwE (unsupported "a select of a place that is not whole")
+    let vs ← liftE (enumVariants P t)
+    let some (_, us) := vs.find? (·.1 == v)
+      | throwE (unsupported "a variant its union does not declare")
+    let runtime := (us.zipIdx).filter fun (u, _) => !u.isLogical
+    for (x, (u, i)) in xs.zip runtime do
+      let _ ← liftM (bindLocal P x u)
+      assign P (.loc x) (.use (.move (.field (.payload p v) (toString i))))
+    next rest
   | .casePlace _ p _ arms => do
     let (path, t) ← match ← place P p with
       | .whole path t => pure (path, t)
@@ -3199,6 +3226,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
     statics := statics ++ [(name, ty, init)]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, statics, structs := byName reg.structs, enums := byName reg.enums
+         untagged := reg.untagged.toArray.qsort (· < ·) |>.toList
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
 /-! ## The canonical JSON form -/
@@ -3299,6 +3327,7 @@ def IProgram.json (p : IProgram) : Json :=
       arr [toJson n, arr (fs.map fun (f, t) => arr [toJson f, t.json])])),
     ("enums", arr (p.enums.map fun (n, vs) =>
       arr [toJson n, arr (vs.map fun (v, ts) => arr [toJson v, arr (ts.map IType.json)])])),
+    ("untagged", arr (p.untagged.map toJson)),
     ("functions", arr (p.functions.map fun f => Json.mkObj [
       ("name", toJson f.name), ("cAbi", toJson f.cAbi),
       ("params", arr (f.params.map fun (l, m) => arr [toJson l, toJson m.name])),

@@ -173,6 +173,10 @@ pub fn erased_body(k: &Kernel<'_>, st: &mut Store, s: &Stmt) -> Chk<()> {
             no_static(operand_ok(o))?;
             arms.iter().try_for_each(|a| erased_body(k, st, &a.1.1))
         }
+        Stmt::SelectVal { o, rest, .. } => {
+            no_static(operand_ok(o))?;
+            erased_body(k, st, rest)
+        }
         Stmt::CasePlace { p, arms, .. } => {
             no_static(place_ok(p))?;
             arms.iter().try_for_each(|a| erased_body(k, st, &a.1))
@@ -216,6 +220,7 @@ fn callees<'s>(s: &'s Stmt, out: &mut Vec<&'s Callee>) {
         | Stmt::Destruct { rest, .. }
         | Stmt::Pack { rest, .. }
         | Stmt::Select { rest, .. }
+        | Stmt::SelectVal { rest, .. }
         | Stmt::EndE { rest, .. }
         | Stmt::Clear { rest, .. }
         | Stmt::Hold { rest, .. }
