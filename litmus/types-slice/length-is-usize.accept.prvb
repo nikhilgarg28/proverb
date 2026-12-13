@@ -1,0 +1,9 @@
+//~ question: Is a slice's length a `usize` value, so that `len - 1` under `len > 0` needs no further proof?
+//~ spec: types.slice, core.check.len
+//~ rfc: 0074
+
+fn last(xs: &[u8]) -> u8
+    needs(@(xs.len() > 0))
+{
+    xs[xs.len() - 1]
+}

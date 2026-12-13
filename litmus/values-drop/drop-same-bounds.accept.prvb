@@ -1,0 +1,13 @@
+//~ question: Is a `Drop` implementation accepted at the type's own parameters with exactly the bounds the type declares?
+//~ spec: core.check.drop-def
+//~ rfc: 0074
+
+struct Wrap<T: Copy> { x: T }
+
+impl<T: Copy> Drop for Wrap<T> {
+    fn drop(&mut self) { }
+}
+
+fn main() {
+    let _w = Wrap { x: 1u8 };
+}
