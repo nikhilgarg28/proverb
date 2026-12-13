@@ -1090,19 +1090,22 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `core.check.enter`: `x` is bound by a hold of mode `&` not entered
   before; `v` is the runtime result; the key and the permission are bound as
   for a call, and the permission is pinned to the hold. -/
-  | enter {J S S1 v f fs x key pin h l t self P R σ0 σ' s} :
+  | enter {J S S0 S1 v f fs x key pin h l t self P R σ0 σ1 σ' s} :
       D.sig f.callee = some fs → D.scopeEnter f.callee = true →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
       ClosedArgs K S fs f →
       h ∈ S.holds → h.name = x → h.entered = false →
       S.lookup x = some l → l.access = .lent false → l.content = .whole t →
       fs.params = [(self, .shr, P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
-      fs.needs = [] → fs.ret = .owned R → S.fresh v →
+      fs.needs = [] → fs.ret = .owned R →
+      -- the logical results first (the key), which the result's type may name
+      GivesOk K S (σ0.bind self t) ([key, pin].take fs.results) (fs.gives.take fs.results) S0 σ1 →
+      S0.fresh v →
       GivesOk K
-        { S with
-          locals := S.locals ++ [(v, { ty := K.substTy σ0 R, content := .whole (K.var v) })]
-          logic := S.logic ++ [(v, K.snap (K.substTy σ0 R))] }
-        ((σ0.bind self t).bind fs.result (K.var v)) [key, pin] fs.gives S1 σ' →
+        { S0 with
+          locals := S0.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
+          logic := S0.logic ++ [(v, K.snap (K.substTy σ1 R))] }
+        (σ1.bind fs.result (K.var v)) ([key, pin].drop fs.results) (fs.gives.drop fs.results) S1 σ' →
       S1.perms.lookup pin ≠ none →
       Checks J
         { S1 with

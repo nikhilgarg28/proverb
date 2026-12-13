@@ -1737,12 +1737,15 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (O.convTy S.logic [] l.ty (K.substTy σ0 P)) (err "core.check.enter" "the held place has another type")
     need fs.needs.isEmpty (err "core.check.enter" "enter has a needs block")
     let .owned R := fs.ret | throw (err "core.check.enter" "enter yields places")
-    need (decide (v ∉ S.names)) (err "core.check.enter" s!"the name {v} is not fresh")
+    -- the logical results first (the key), which the result's type may
+    -- name (`core.check.call`)
+    let (S0, σ1) ← gives K S (σ0.bind self t) ([key, pin].take fs.results) (fs.gives.take fs.results)
+    need (decide (v ∉ S0.names)) (err "core.check.enter" s!"the name {v} is not fresh")
     let (S1, _) ← gives K
-      { S with
-        locals := S.locals ++ [(v, { ty := K.substTy σ0 R, content := .whole (K.var v) })]
-        logic := S.logic ++ [(v, K.snap (K.substTy σ0 R))] }
-      ((σ0.bind self t).bind fs.result (K.var v)) [key, pin] fs.gives
+      { S0 with
+        locals := S0.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
+        logic := S0.logic ++ [(v, K.snap (K.substTy σ1 R))] }
+      (σ1.bind fs.result (K.var v)) ([key, pin].drop fs.results) (fs.gives.drop fs.results)
     need (S1.perms.lookup pin).isSome (err "core.check.enter" "enter does not give a permission")
     inRest <| checkStmt sig J
       { S1 with
