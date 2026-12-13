@@ -2004,12 +2004,10 @@ impl<'a> Emit<'a> {
     /// The value of a constant a pattern names (`ops.pat.const`).
     fn constant(&mut self, at: Node<'a>, id: ItemId) -> R<t::Lit> {
         let reader = crate::items::Reader::new(self.resolved);
-        Ok(match crate::check::const_value(&reader, id) {
-            Some(ConstValue::Int(v)) => t::Lit::Int(v.to_string()),
-            Some(ConstValue::Char(c)) => t::Lit::Char(c as u32),
-            Some(ConstValue::Bool(b)) => t::Lit::Bool(b),
-            None => return unsupported(at, "a constant whose value is not a literal"),
-        })
+        match crate::check::const_value(&reader, id) {
+            Some(value) => Ok(literal(value)),
+            None => unsupported(at, "a constant whose value is not a literal"),
+        }
     }
 
     /// An end of a range pattern: a literal or a constant.
@@ -2261,7 +2259,11 @@ impl<'a> Emit<'a> {
     /// Whether the expression names a place.
     fn place_expr(&self, n: Node<'_>) -> bool {
         match n.kind() {
-            K::PathExpr => matches!(self.def_of_path(n), Some(Def::Local(_))),
+            K::PathExpr => {
+                matches!(self.def_of_path(n), Some(Def::Local(_)))
+                    || matches!(self.variant_def(n), Some(Def::Item(id))
+                    if self.resolved.world.item(id).kind == ItemKind::Static)
+            }
             K::FieldExpr | K::IndexExpr => n
                 .children()
                 .find(|c| !c.is_token())
@@ -2391,6 +2393,14 @@ impl<'a> Emit<'a> {
                     t::ExprKind::FnItem(self.any_callee(n)?.1)
                 }
                 _ => match self.variant_def(n) {
+                    Some(Def::Item(id))
+                        if self.resolved.world.item(id).kind == ItemKind::Static =>
+                    {
+                        t::ExprKind::Static(self.path(item_path(self.resolved, id)))
+                    }
+                    Some(Def::Item(id)) if self.resolved.world.item(id).kind == ItemKind::Const => {
+                        t::ExprKind::Lit(self.constant(n, id)?)
+                    }
                     Some(Def::Variant(id, v)) => {
                         let variant = &self.sigs.adts[&id].variants[v as usize];
                         if !variant.payload.is_empty() {
@@ -3866,7 +3876,7 @@ impl<'a> Emit<'a> {
         }
         match n.kind() {
             K::Lit => true,
-            K::PathExpr => matches!(self.def_of_path(n), Some(Def::Local(_))),
+            K::PathExpr => self.place_expr(n),
             K::ParenExpr | K::FieldExpr => inner(n).first().is_some_and(|b| self.pure(*b)),
             K::IndexExpr => {
                 let parts = inner(n);
@@ -4870,6 +4880,43 @@ pub fn emit_std_named(
     emit_where(resolved, checked, |file| resolved.world.beside_std(file))
 }
 
+fn literal(value: ConstValue) -> t::Lit {
+    match value {
+        ConstValue::Int(v) => t::Lit::Int(v.to_string()),
+        ConstValue::Char(c) => t::Lit::Char(c as u32),
+        ConstValue::Bool(b) => t::Lit::Bool(b),
+    }
+}
+
+fn emit_static(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDecl> {
+    let item = resolved.world.item(id);
+    let reader = crate::items::Reader::new(resolved);
+    let decl = reader.node(item.file, item.node);
+    let Some(value) = crate::check::literal_initializer(&reader, id) else {
+        return unsupported(decl, "this static initializer");
+    };
+    let empty = Body::default();
+    let mut e = Emit::new(resolved, sigs, &empty, &[], item.file);
+    let path = e.path(item_path(resolved, id));
+    let ty = e.ty(decl, sigs.values[&id])?;
+    let at = decl
+        .children()
+        .skip_while(|n| n.kind() != K::Eq)
+        .find(|n| !n.is_token())
+        .unwrap_or(decl);
+    let init = e.node_expr(at, ty, t::ExprKind::Lit(literal(value)));
+    Ok(e.finish(
+        path,
+        item.file,
+        item.node,
+        t::DeclKind::Static {
+            ty,
+            mutable: false,
+            init,
+        },
+    ))
+}
+
 fn non_functions(
     resolved: &Resolved,
     checked: &crate::Checked,
@@ -4889,6 +4936,20 @@ fn non_functions(
                 emit_adt(resolved, sigs, checked.structs.get(&id), id),
             ));
         }
+    }
+    let mut statics: Vec<_> = sigs
+        .values
+        .keys()
+        .copied()
+        .filter(|&id| world.item(id).kind == ItemKind::Static && wanted(world.item(id).file))
+        .collect();
+    statics.sort_by_key(|id| id.0);
+    for id in statics {
+        out.push((
+            world.item(id).file.0,
+            format!("static {}", item_path(resolved, id)),
+            emit_static(resolved, sigs, id),
+        ));
     }
     let mut traits: Vec<ItemId> = sigs.traits.keys().copied().collect();
     traits.sort_by_key(|id| id.0);

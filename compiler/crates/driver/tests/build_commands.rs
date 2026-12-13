@@ -4504,7 +4504,9 @@ fn chapter13_checks_unused_initializers() {
             "#[derive(!Discard)] struct Ticket {} static T: Ticket = Ticket {};",
             "P0227",
         ),
-        ("static PENDING: u32 = 3u32;", "P0300"),
+        ("static PENDING: u32 = 4u32 / 0u32;", "P0300"),
+        ("static mut CELL: u32 = 3u32;", "P0300"),
+        ("static X: u32 = 3u32; const Y: u32 = X;", "P0300"),
     ] {
         w.write("main.prvb", format!("{src}\nfn main() {{}}"));
         let out = w.run(&args);
@@ -4516,7 +4518,7 @@ fn chapter13_checks_unused_initializers() {
     }
     w.write(
         "main.prvb",
-        "const X: u32 = 42u32; const Y: u32 = X; fn main() {}",
+        "const X: u32 = 42u32; const Y: u32 = X; static PENDING: u32 = 3u32; fn main() {}",
     );
     success(w.run(&args));
 }
@@ -4841,6 +4843,63 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
     report(&restored, 37);
     assert_reuse(&restored, "jitter-object", compiled, 0);
     assert_reuse(&restored, "jitter-ir", 0, 0);
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_invalidates_only_the_reader_of_changed_immutable_data() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    let edit = |value: u32, extra: &str| {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "{extra}
+                const VALUE: u32 = {value}u32;
+                static ANSWER: u32 = VALUE;
+                fn read() -> u32 {{ ANSWER }}
+                fn caller() -> u32 {{ read() }}
+                #[test] fn probe() -> Result<(),u32> {{ Err(caller()) }}"
+            ),
+        );
+    };
+    let run = |mode: &str, code| {
+        let out = w
+            .command(&[
+                "test",
+                mode,
+                "--release",
+                "--timings",
+                "--",
+                "--format",
+                "json",
+            ])
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains(&format!("\"code\":{code}")),
+            "{}",
+            text(&out)
+        );
+        assert!(!text(&out).contains("jitter-fallback"));
+        out
+    };
+    edit(37, "");
+    let cold = run("--jitter", 37);
+    let (hits, count) = reuse_counts(&cold, "jitter-object");
+    assert_eq!(hits, 0);
+    assert!(count >= 3);
+    let extra = "static UNRELATED: u32 = 9u32;";
+    edit(37, extra);
+    assert_reuse(&run("--jitter", 37), "jitter-object", count, 0);
+    edit(42, extra);
+    assert_reuse(&run("--jitter", 42), "jitter-object", count - 1, 1);
+    run("--chapter13", 42);
+    edit(37, "");
+    assert_reuse(&run("--jitter", 37), "jitter-object", count, 0);
 }
 
 #[cfg(feature = "jitter")]

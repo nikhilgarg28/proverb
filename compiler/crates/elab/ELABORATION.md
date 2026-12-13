@@ -70,6 +70,11 @@ declarations then elaborate against the current environment. The reducer
 publishes both kinds of results in declaration order. Linking, proof
 filling and admission still follow.
 
+An immutable scalar static elaborates to one Core declaration. The
+initializer and a literal in a runtime body share the same conversion.
+Core checks the initializer against the declared type and verifies the
+mode of each access to the static place.
+
 ## What is covered
 
 | Surface | Core |
