@@ -2428,8 +2428,8 @@ impl<'p> Kernel<'p> {
 
     /// The model type of a runtime type (`types.logical.model.structural`),
     /// where it is represented: an integer's is `Nat` or `Int`, any other
-    /// scalar and a logical type are their own, a struct or enum's is the
-    /// inductive type its declaration names as its model at its type
+    /// scalar and a logical type are their own, a permission's is `()`, a
+    /// struct or enum's is the inductive type its declaration names as its model at its type
     /// arguments' models. A type parameter, and an associated type of one,
     /// stands for itself: a run-time parameter's model is not yet a
     /// variable of its own.
@@ -2445,6 +2445,10 @@ impl<'p> Kernel<'p> {
             Ty::Logical {
                 ty: LogicalTy::Ty { r#type },
             } => Some(*r#type),
+            // a permission carries no value: its model is `()`
+            Ty::Logical {
+                ty: LogicalTy::Perm { .. } | LogicalTy::Root { .. },
+            } => Some(unit_ty(st)),
             Ty::Param { name } => Some(mk::var(st, &model_name(name))),
             Ty::Named { name, args, .. } if fuel > 0 => {
                 let m = self
