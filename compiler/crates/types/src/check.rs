@@ -6166,6 +6166,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     return self.mk(Kind::Float(width));
                 }
                 if let Some(t) = std_name(base).and_then(|(name, _, _)| IntTy::from_name(name)) {
+                    let own = self
+                        .cx
+                        .sigs
+                        .primitive_methods
+                        .get(&Kind::Int(t))
+                        .is_some_and(|m| m.contains_key(name.as_str()));
+                    if !own && let Some(fid) = self.model_member(&name) {
+                        let receiver = self.mk(Kind::Int(t));
+                        return self.call_trait_member(n, last, fid, &args, &[receiver]);
+                    }
                     return match self.find_primitive_method(Kind::Int(t), t.name(), &name, last) {
                         Method::Fn(fid, owner) => {
                             self.call_selected(n, fid, owner, last, &args, None)
@@ -6238,7 +6248,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.unchecked_args(&args);
                             return self.error_ty();
                         }
-                        Method::Unknown => {}
+                        Method::Unknown => {
+                            // a member of `Model`, which every type meets
+                            // (`types.logical.model`)
+                            if let Some(fid) = self.model_member(&name) {
+                                let receiver = match owner_type {
+                                    Some(t) => t,
+                                    None => {
+                                        let n_args = self.cx.sigs.adts[&id].generics.len();
+                                        let fresh = self.fresh_args(n_args);
+                                        let l = self.tys.mk_list(&fresh);
+                                        self.mk(Kind::Adt(id, l))
+                                    }
+                                };
+                                return self.call_trait_member(n, last, fid, &args, &[receiver]);
+                            }
+                        }
                     }
                 }
                 self.unchecked_args(&args)
@@ -6528,6 +6553,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             ));
         }
         self.call_signature(n, fid, name, args, None, Some(actual))
+    }
+
+    /// The member `name` of `Model`, the trait every type meets
+    /// (`types.logical.model`): `T::model(s)` reads `T`'s model.
+    fn model_member(&self, name: &str) -> Option<FnId> {
+        let sigs = self.cx.sigs;
+        sigs.traits
+            .get(&sigs.model_trait?)?
+            .methods
+            .iter()
+            .copied()
+            .find(|f| sigs.fns[f.0 as usize].name == name)
     }
 
     fn call_value(&mut self, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
@@ -7153,6 +7190,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         match found.as_slice() {
+            [] if associated && self.model_member(name).is_some() => Method::Unknown,
+            // a logical type's size and its equations (`types.logical.size`),
+            // which this stage does not declare yet
+            [] if associated
+                && sigs.adts.get(&adt).is_some_and(|a| a.logical)
+                && (matches!(name, "size" | "size_by") || name.starts_with("size_eq_")) =>
+            {
+                Method::Unknown
+            }
             [] => {
                 // Recover the missing-import diagnostic even for an incomplete
                 // implementation whose public methods were unavailable to index.
@@ -8032,7 +8078,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.check(idx, Some(&exp));
                 e
             }
-            _ => {
+            base_kind => {
                 self.absorb(bty);
                 // a range index is a form of the index operation, not a
                 // `Range` value (`ops.range`)
@@ -8045,7 +8091,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     let t = self.check(e, None);
                     self.absorb(t);
                 }
-                self.unknown()
+                // an error in the base makes the element an error
+                if matches!(base_kind, Kind::Error) {
+                    self.error_ty()
+                } else {
+                    self.unknown()
+                }
             }
         }
     }
