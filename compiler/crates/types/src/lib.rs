@@ -277,6 +277,8 @@ pub fn check_with_prefix(
 #[derive(Clone, Copy)]
 pub struct ExportRequests<'a> {
     pub priorities: &'a proverb_work::Requests,
+    /// Register interests after identities are known, before body dispatch.
+    pub indexed: Option<&'a (dyn Fn(&identity::Identities) + Sync)>,
     pub ready: &'a (dyn Fn(identity::Identity, &proverb_typed::TypedDecl) + Sync),
 }
 
@@ -427,6 +429,9 @@ fn run(
         }
         None => identity::Identities::new(&resolved.world),
     });
+    if let Some(indexed) = stream.and_then(|s| s.indexed) {
+        indexed(&identities);
+    }
     let table = cache.map(|_| replay::Revisions::new(resolved, target, identities.clone()));
     let incremental = cache.zip(table.as_ref());
     let (mut sigs, signatures, signatures_differ) = items::collect_with_cache(

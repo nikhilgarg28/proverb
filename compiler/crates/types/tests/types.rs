@@ -638,6 +638,7 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
             }
         };
         let stream = proverb_types::ExportRequests {
+            indexed: None,
             priorities: &requests,
             ready: &ready,
         };
@@ -668,6 +669,7 @@ fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
     let requests = proverb_work::Requests::default();
     let names = std::sync::Mutex::new(Vec::new());
     let stream = proverb_types::ExportRequests {
+        indexed: None,
         priorities: &requests,
         ready: &|_, tree| {
             names

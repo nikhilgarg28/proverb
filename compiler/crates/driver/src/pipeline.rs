@@ -78,6 +78,7 @@ pub struct Chapter13 {
     pub source: Chapter13Source,
 }
 pub struct Chapter13Source {
+    pub requests: Option<proverb_work::Requests>,
     /// The library's logical declarations, admitted once.
     pub library_kernel: Option<std::sync::Arc<proverb_core::chapter13::kernel::LibraryKernel>>,
     /// Where each function's statements come from in the source.
@@ -463,7 +464,7 @@ pub fn load_in(
     timings: &mut Timings,
     protected: &mut Vec<PathBuf>,
     package: Option<PackageInput<'_>>,
-    session: Option<&mut FrontendSession>,
+    session: Option<(&crate::testing::HarnessOptions, &mut FrontendSession)>,
 ) -> Result<Loaded> {
     if options.core {
         let path = &options.paths[0];
@@ -672,18 +673,39 @@ pub fn load_in(
     if resolved.errors() > 0 {
         return Err(Failure::reported());
     }
+    let roots = session.as_ref().map_or_else(Vec::new, |(flags, _)| {
+        flags.launch_roots(&report_wrappers, &resolved.world)
+    });
+    let requests = (!roots.is_empty() && prefix.is_some()).then(proverb_work::Requests::default);
+    let export = |prefix: &proverb_types::TypesPrefix, cache| {
+        let Some(requests) = &requests else {
+            return proverb_types::check_for_export(
+                prefix,
+                &resolved,
+                options.threads,
+                options.target,
+                cache,
+            );
+        };
+        proverb_types::ExportRequests {
+            priorities: requests,
+            indexed: Some(&|ids| {
+                for &(file, node) in &roots {
+                    if let Some(key) = ids.of(file, node) {
+                        requests.add(key, proverb_work::Priority::Launch);
+                    }
+                }
+            }),
+            ready: &|_, _| {},
+        }
+        .check(prefix, &resolved, options.threads, options.target, cache)
+    };
     let checked = if let Some(cache) = cache.as_ref().filter(|_| frontend_key.is_some()) {
         let (checked, reuse) = timings.measure("typecheck", || {
             if options.chapter13
                 && let Some(prefix) = &prefix
             {
-                return proverb_types::check_for_export(
-                    &prefix.types,
-                    &resolved,
-                    options.threads,
-                    options.target,
-                    Some((cache, options.verify_incremental)),
-                );
+                return export(&prefix.types, Some((cache, options.verify_incremental)));
             }
             proverb_types::check_with_cache(
                 &resolved,
@@ -733,16 +755,7 @@ pub fn load_in(
         timings.measure("typecheck", || match &prefix {
             // the library's bodies are checked too: the stages after this
             // lower some of them from source
-            Some(prefix) if options.chapter13 => {
-                proverb_types::check_for_export(
-                    &prefix.types,
-                    &resolved,
-                    options.threads,
-                    options.target,
-                    None,
-                )
-                .0
-            }
+            Some(prefix) if options.chapter13 => export(&prefix.types, None).0,
             Some(prefix) => proverb_types::check_with_prefix(
                 &prefix.types,
                 &resolved,
@@ -835,7 +848,7 @@ pub fn load_in(
         };
         let mut fresh = None;
         let (terms, mut replay) = match session {
-            Some(s) => (&mut s.terms, Some(&mut s.elaboration)),
+            Some((_, s)) => (&mut s.terms, Some(&mut s.elaboration)),
             None => (&mut fresh, None),
         };
         let st = terms.get_or_insert_with(|| {
@@ -851,7 +864,10 @@ pub fn load_in(
                     checked,
                     &library.env,
                     &library.program,
-                    options.threads.into(),
+                    proverb_work::Schedule {
+                        threads: options.threads,
+                        requests: requests.as_ref(),
+                    },
                     replay.as_deref_mut(),
                 ),
                 None => {
@@ -943,6 +959,7 @@ pub fn load_in(
                 store: terms.take().unwrap(),
                 program,
                 source: Chapter13Source {
+                    requests,
                     library_kernel: library.and_then(|l| l.kernel.clone()),
                     origins,
                     main,

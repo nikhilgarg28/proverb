@@ -37,9 +37,12 @@ parallel, and so are the files whose signatures are read.
 
 With a checked standard library, `check_for_export` exports each client
 function on the worker that checked or replayed it. `ExportRequests::check`
-also lets a consumer receive the provisional typed tree there. A consumer
-can request a declaration by its RFC 0056 identity and pass the same
-`proverb_work::Requests` to elaboration for this revision. A request raises
+also lets a consumer receive the provisional typed tree there. The
+`indexed` callback sees the revision's declaration identities before
+dispatch. A consumer can request a declaration by its RFC 0056 identity
+and pass the same `proverb_work::Requests` to elaboration and Core
+checking. The elaborator carries source identities in `FnOrigins` for
+the mapping required by `BodySchedule`. A request raises
 the priority of an existing job. Dropping the last ticket at that priority
 withdraws the hint. Jobs already dispatched run to completion.
 
