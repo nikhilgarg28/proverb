@@ -592,6 +592,37 @@ mod tests {
     }
 
     #[test]
+    fn a_static_keeps_its_place_and_the_initializer_is_checked() {
+        for (text, valid) in [
+            ("fn get() -> u32 { ANSWER }", true),
+            ("fn get() -> u32 { VALUE }", true),
+            (
+                "fn read(x: &u32) -> u32 { x } fn get() -> u32 { read(&ANSWER) }",
+                true,
+            ),
+            ("fn write() { ANSWER = 0u32; }", false),
+        ] {
+            let text = format!("const VALUE: u32 = 42u32; static ANSWER: u32 = VALUE; {text}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            if checked.errors() > 0 {
+                assert!(!valid, "{text}");
+                continue;
+            }
+            assert!(typed_out::declaration_errors(&resolved, &checked).is_empty());
+            let own = own_trees(&resolved, &checked).unwrap();
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own).unwrap();
+            assert_eq!(p.statics.len(), 1);
+            let mut p = p.after(c::prelude());
+            let result = crate::from_typed::fill_holes(st, &mut p);
+            assert_eq!(result.is_ok(), valid, "{text}: {result:?}");
+        }
+    }
+
+    #[test]
     fn retained_declarations_match_clean_elaboration_in_source_order() {
         use crate::from_typed::ElaborationCache;
         let mut cache = ElaborationCache::default();

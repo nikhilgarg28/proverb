@@ -295,6 +295,16 @@ A body-only omission retains signature comparison; an explicitly unsupported
 signature has its own reported skip flag. Agreement is regression evidence,
 not proof of source-to-core preservation.
 
+## Constants and immutable statics
+
+Chapter 13 checks initializers even for unused declarations. An integer,
+boolean or character literal can initialize an immutable scalar static,
+including via a chain of literal constants. Constants become typed literals
+at their uses. A static gets its own typed declaration. A read or borrow
+keeps the canonical path of the place. Initializer evaluation cannot
+follow an alias into static storage. Computed initializers, aggregates
+and mutable storage are outside this export path.
+
 ## Defined extern traits
 
 `foreign` checks the conservative rule from `trust.abi`: every defined
