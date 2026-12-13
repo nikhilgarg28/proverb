@@ -206,12 +206,15 @@ as well as the timed checksum.
 
 | Release backend | Direct | Two pushes and finish |
 |---|---:|---:|
-| LLVM | 2.00 ns | 1.92 ns |
-| Cranelift | 4.90 ns | 45.33 ns |
+| LLVM | 1.51 ns | 1.46 ns |
+| Cranelift | 4.57 ns | 34.13 ns |
 
-[Raw samples and hashes](records/filling.json) were collected on the
-shared VM with compiler checks in progress. The medians include the
-harness and adapter. For LLVM the two x86-64 text sections are identical,
+[Samples with an optimized driver](records/filling-release.json) were
+collected on the shared VM with a package benchmark in progress. The
+medians include the harness and adapter. An [earlier run](records/filling.json)
+with a development driver gave 2.00 / 1.92 ns on LLVM and 4.90 / 45.33 ns
+on Cranelift. All four text hashes were unchanged between runs.
+For LLVM the two x86-64 text sections are identical,
 12 bytes each. The body uses two `lea` instructions to compute five
 times the first input, then twice that plus the second input. There is
 no branch, initialization store, or call in the body. The small timing
@@ -225,12 +228,10 @@ depends on inlining the small helpers and simplifying the resulting
 aggregate accesses. The LLVM result is specific to this example.
 
 Run from the repository root on Linux with GNU binutils, choosing an
-available CPU. The driver for these runtime samples was a development
-build with unoptimized elaboration. Both code generators used the
-release profile.
+available CPU. Both code generators used the release profile.
 
 ```sh
-python3 perf/runtime/compare_filling.py compiler/target/debug/proverb \
+python3 perf/runtime/compare_filling.py compiler/target/release/proverb \
     --cpu 2 --output /tmp/filling.json
 objdump -d perf/runtime/build/filling/push-llvm.o
 objdump -d perf/runtime/build/filling/push-cranelift
