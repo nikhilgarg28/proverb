@@ -376,7 +376,64 @@ fn build_chapter13(
             .map_err(unsupported)?;
         (&ordinary, None)
     };
-    emit(ir, entry, loaded, options, timings, toolchain)
+    let artifact = emit(ir, entry, loaded, options, timings, toolchain)?;
+    if let Some(path) = &options.trust_report {
+        // Write only after the selected artifact passed backend validation.
+        // The filled program and its store are the pair used by Checked13.
+        timings.measure("write-trust-report", || {
+            let entry = source.main.as_deref().filter(|_| options.needs_entry());
+            let report = proverb_core::chapter13::terms::with_store(&mut st, || {
+                chapter13_report(&joined, options, entry)
+            });
+            save_report(&report, path)
+        })?;
+    }
+    Ok(artifact)
+}
+
+/// Report the full checked environment, including library declarations.
+/// A bodyless signature is an assumption even if its source attribution
+/// is incomplete. Keep these visible separately from prelude rules.
+fn chapter13_report(
+    program: &proverb_core::chapter13::Program,
+    options: &Options,
+    entry: Option<&str>,
+) -> serde_json::Value {
+    use serde_json::json;
+    let defined: std::collections::HashSet<_> = program
+        .bodies
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let mut assumptions = Vec::new();
+    for (name, sig) in &program.trusted {
+        assumptions.push(json!({"name": name, "kind": "trusted", "signature": sig}));
+    }
+    let mut grants = Vec::new();
+    for (name, sig) in &program.fns {
+        if Some(name.as_str()) == entry {
+            grants.extend(sig.needs.iter().map(|n| json!(n.ty)));
+        }
+        if !defined.contains(name.as_str()) {
+            let kind = if sig.intrinsic.is_some() {
+                "intrinsic"
+            } else if sig.c_abi {
+                "foreign"
+            } else {
+                "bodyless"
+            };
+            assumptions.push(json!({"name": name, "kind": kind, "signature": sig}));
+        }
+    }
+    json!({
+        "version": 1,
+        "pipeline": "chapter13",
+        "target": options.target,
+        "scope": "all-declarations",
+        "entry": entry,
+        "grants": grants,
+        "assumptions": assumptions,
+    })
 }
 
 /// The backend half of a build: an IR program, and its entry for an
