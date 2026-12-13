@@ -100,6 +100,19 @@ pub struct Metadata {
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
 }
+pub(crate) fn report_source_error(
+    file: &SourceFile,
+    error: &proverb_elab::from_typed::SourceError,
+    node: u32,
+    json: bool,
+) -> Failure {
+    let at = file.tree.node(node);
+    let message = error.message.render(at.text(&file.text));
+    let d = Diagnostic::new(Code(error.code), message, at.span(), "here").help(error.help.clone());
+    diagnostic(file, &d, json);
+    Failure::reported()
+}
+
 impl Metadata {
     /// Report a Chapter 13 failure at a statement or, for a declaration
     /// error, at the function itself. Fall back to the input file when
@@ -882,18 +895,7 @@ pub fn load_in(
                         text: f.text.clone(),
                         tree: f.parsed.tree.clone(),
                     };
-                    let span = file.tree.node(node.0).span();
-                    let d = Diagnostic::new(
-                        Code(source_error.code),
-                        source_error
-                            .message
-                            .render(file.tree.node(node.0).text(&file.text)),
-                        span,
-                        "here",
-                    )
-                    .help(source_error.help.clone());
-                    diagnostic(file, &d, options.json);
-                    return Failure::reported();
+                    return report_source_error(file, source_error, node.0, options.json);
                 }
                 if stop.internal {
                     return Failure::new(

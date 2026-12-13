@@ -2867,15 +2867,18 @@ fn decider(goal: &c::TmTree) -> Option<(&'static str, &c::TmTree, &c::TmTree)> {
     }
 }
 
+/// During elaboration, parameters can still be de Bruijn indices.
+/// Ordinary search sees them only after opening those binders.
+pub(super) fn closed_computation(goal: &c::TmTree) -> bool {
+    !loose_bound(goal, 0) && closed(goal)
+}
+
 /// `logic.prove.procedure`: an explicit computation uses no local facts,
 /// rewrites or search. Two reads at the same site can still be reflexive
 /// despite their distinct current-value slots. Core checks the resulting
 /// certificate after filling the slots, including the decider's answer.
 pub(super) fn by_compute(goal: &c::TmTree) -> Option<c::TmTree> {
-    // During elaboration, parameters can still be de Bruijn indices.
-    // The ordinary search sees them only after opening those binders.
-    if !loose_bound(goal, 0)
-        && closed(goal)
+    if closed_computation(goal)
         && let Some(t) = compute(goal)
     {
         return Some(t);
