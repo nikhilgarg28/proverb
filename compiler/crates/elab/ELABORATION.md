@@ -84,7 +84,7 @@ functions are declared with their bodies still to be written
 | Integer `!x`, signed `-x`; eager `bool` `&`, `\|`, `^` | XOR with all bits set, checked subtraction from zero; boolean primitives evaluate both operands |
 | `a > b`, `a <= b`, `a >= b` | `lt` with the operands swapped, or `lt` or `eq` and a negation |
 | `!c`, `a && b`, `a \|\| b` | A `case` on the operand; the right operand of `&&` and `\|\|` only in the branch that needs it |
-| `if`, with or without a value | `case` on the condition, each branch a block; the value assigned to a temporary in each branch that reaches its end |
+| `if`, with or without a value | `case` on the condition, each branch a block; the value assigned to a temporary in each branch that reaches its end. If only one branch continues, the rest of the block stays under its case proof. A write still gives the place a new version |
 | `match e { V(x, ..) => .. }` on an enum | `case` by value on the scrutinee, one arm per variant in the enum's order; `_` stands for each variant no arm names |
 | `loop`, `while c` | `loop L { .. }` ending in `continue L`; `while` tests `c` at the top and breaks |
 | `break`, `continue`, `return` | `release` for every alias of the scopes left, `end` for every local of them, then `break L`, `continue L`, or `return` |
