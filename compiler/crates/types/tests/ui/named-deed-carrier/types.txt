@@ -432,6 +432,21 @@ std/option/option.prvb:
   61:37 r: Ordering
   66:18 a: T, held by `&`
   66:71 b: T, held by `&`
+std/partial/partial.prvb:
+  16:23 self: Slot<T>, held by `&mut`
+  16:29 value: T
+  23:22 self: Slot<T>, held by `&mut`
+  23:32 v: T
+  27:13 old: Slot<T>
+  32:19 self: Slot<T>
+  32:29 v: T
+  35:31 x: T
+  37:17 self: Slot<T>, held by `&`
+  37:27 v: T
+  41:34 x: T, held by `&`
+  44:25 self: Slot<T>, held by `&mut`
+  44:35 v: T
+  48:36 x: T, held by `&mut`
 std/perm/perm.prvb:
   11:19 a: (), held by `&`
   11:29 b: (), held by `&`
