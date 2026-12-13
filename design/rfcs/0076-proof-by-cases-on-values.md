@@ -82,7 +82,7 @@ time, so `x as i64` is `x`. A signed value with no defining operation,
 
 | Rule | Examples |
 |---|---|
-| `logic.hole.fact` | `litmus/logic-hole/match-value-cases.accept.prvb`, `litmus/logic-hole/match-value-recursive.reject.prvb` |
+| `logic.hole.fact` | `litmus/logic-hole/match-value-cases.accept.prvb`, `litmus/logic-hole/match-value-case-fails.reject.prvb` |
 | `core.syntax.terms` | `litmus/ops-union/union-known-variant.accept.prvb` |
 | `logic.hole.linear.facts` | `litmus/logic-hole/linear-defined-value.accept.prvb`, `litmus/logic-hole/linear-defined-value.reject.prvb` |
 
