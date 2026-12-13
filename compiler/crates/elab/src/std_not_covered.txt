@@ -34,7 +34,7 @@ trait std::ops::ShrAssign	uses: it uses `std::ops::ShrAssign::shr_assign_ok`, wh
 trait std::ops::Index	uses: it uses `std::ops::Index::in_bounds`, which is not covered
 trait std::ops::IndexMut	uses: it uses `std::ops::Index`, which is not covered
 trait std::perm::Fungible	uses: it uses `std::perm::Fungible::same`, which is not covered
-trait std::perm::Charter	uses: it uses `std::perm::Charter::join`, which is not covered
+trait std::perm::Charter	uses: it uses `std::perm::Charter::assoc`, which is not covered
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::Ref	typed trees: a declaration with a logical or const parameter
 impl std::lifetime::RefMut	typed trees: a declaration with a logical or const parameter
@@ -441,7 +441,6 @@ fn std::logical::Model::model	typed trees: a type this stage does not check yet
 fn std::logical::bit_not	elaboration: a logic fn without a body is not supported yet
 fn std::logical::bit	elaboration: a logic fn without a body is not supported yet
 fn std::logical::count_finite	elaboration: a recursive call that is not structural is not supported yet
-fn std::logical::widen	elaboration: a generic logic fn is not supported yet
 fn std::logical::impl#0::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#1::widen	elaboration: this logical form is not supported yet
 fn std::logical::impl#2::widen	elaboration: this logical form is not supported yet
@@ -504,7 +503,7 @@ fn std::ops::IndexMut::index_mut	typed trees: an accessor
 fn std::ops::unreachable	typed trees: a proposition named by its declaration
 fn std::ops::impl#0::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#0::fail	typed trees: a declaration with a logical or const parameter
-fn std::ops::impl#1::weaken	typed trees: a logic function
+fn std::ops::impl#1::weaken	typed trees: a declaration with a logical or const parameter
 fn std::ops::impl#1::fail	typed trees: a declaration with a logical or const parameter
 fn std::option::Option::is_some	typed trees: a value whose model is not computed yet
 fn std::option::Option::is_none	typed trees: a value whose model is not computed yet
@@ -514,10 +513,10 @@ fn std::option::impl#1::eq	typed trees: a value whose model is not computed yet
 fn std::option::impl#3::partial_cmp	uses: it uses `std::cmp::PartialOrd`, which is not covered
 fn std::option::impl#4::cmp	uses: it uses `std::cmp::Ord`, which is not covered
 fn std::perm::Fungible::same	typed trees: this logical expression (SnapExpr)
-fn std::perm::Charter::join	elaboration: a generic logic fn is not supported yet
-fn std::perm::Charter::valid	elaboration: a generic logic fn is not supported yet
-fn std::perm::Charter::empty	elaboration: a generic logic fn is not supported yet
-fn std::perm::Charter::comm	elaboration: a generic logic fn is not supported yet
+fn std::perm::Charter::join	uses: it uses `std::perm::Charter`, which is not covered
+fn std::perm::Charter::valid	uses: it uses `std::perm::Charter`, which is not covered
+fn std::perm::Charter::empty	uses: it uses `std::perm::Charter`, which is not covered
+fn std::perm::Charter::comm	uses: it uses `std::perm::Charter`, which is not covered
 fn std::perm::Charter::assoc	typed trees: a call of a logic function
 fn std::perm::Charter::unit	typed trees: a call of a logic function
 fn std::perm::Charter::valid_part	typed trees: a call of a logic function

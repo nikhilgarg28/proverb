@@ -1,3 +1,0 @@
-struct Secret {}
-impl Secret { logic fn value(n: Nat) -> Nat { n } }
-logic fn not_an_impl(n: Nat) -> @(Secret::value(n) === n) { rewrite Secret::value(n) => (n) using unfold!(Secret::value(n)); _ }
