@@ -2208,11 +2208,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         fail!(Rule::CheckAccessor, "an accessor is called only by hold")
                     };
                     let s3 = self.writes_all(s2, &ws)?;
+                    // the logical results first, which the result's type may
+                    // name (`core.check.call`)
+                    let n = fs.results.min(fs.gives.len());
+                    let bn = n.min(binds.len());
+                    let (s3, inst) = self.gives(s3, inst, &binds[..bn], &fs.gives[..n])?;
                     let res = self.fresh(&s3)?;
                     let r = k.subst_ty(self.st, &inst, r);
                     let s3 = s3.add_logic([(res.clone(), self.result_ty(&fs, &inst, &r))]);
                     let v = var(self.st, &res);
-                    let (s4, _) = self.gives(s3, inst.bind(&fs.result, v), binds, &fs.gives)?;
+                    let (s4, _) =
+                        self.gives(s3, inst.bind(&fs.result, v), &binds[bn..], &fs.gives[n..])?;
                     // the names bound to results declared `Closed`
                     let closed = binds
                         .iter()
@@ -5695,6 +5701,19 @@ fn check_program_bodies(
             if i.proved() {
                 prim_bound_ok(&k, st, i, sig).map_err(|e| e.in_decl(name))?;
             }
+        }
+    }
+    // `core.check.call`: only a trusted function, which has no
+    // body, gives logical results ahead of its result
+    for (name, sig) in &p.fns {
+        if sig.results != 0
+            && (lookup(&p.bodies, name.as_str()).is_some() || sig.results > sig.gives.len())
+        {
+            return Err(CoreError::new(
+                Rule::CheckCall,
+                "a function with a body gives logical results ahead of its result",
+            )
+            .in_decl(name));
         }
     }
     for d in &p.statics {

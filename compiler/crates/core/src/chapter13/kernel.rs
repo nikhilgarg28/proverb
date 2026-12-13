@@ -3649,6 +3649,7 @@ fn erased_sig(
         },
         result: "result".into(),
         gives,
+        results: 0,
         scope_enter: false,
         scope_exit: false,
         c_abi: false,

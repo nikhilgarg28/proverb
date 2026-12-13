@@ -2838,6 +2838,13 @@ def Program.check (P : Program) : Chk Unit := do
           unless accepted (convertible P L q.ty (.ty B)) do
             throw { decl := name, rule := "core.check.prim",
                     detail := "the proof parameter does not have the operation's obligation" }
+  -- `core.check.call`: only a trusted function, which has no
+  -- body, gives logical results ahead of its result
+  for (name, sig) in P.fns do
+    if sig.results != 0 then
+      if (P.bodies.lookup name).isSome || sig.results > sig.gives.length then
+        throw { decl := name, rule := "core.check.call",
+                detail := "a function with a body gives logical results ahead of its result" }
   for d in P.statics do
     let T ← (constTy d.init : Chk Ty)
     unless normTy P T == normTy P d.ty do

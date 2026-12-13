@@ -332,6 +332,7 @@ pub fn drop_sig() -> c::FnSig {
         },
         result: "result".into(),
         gives: vec![],
+        results: 0,
         scope_enter: false,
         scope_exit: false,
         c_abi: false,
@@ -1007,9 +1008,11 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
     }
     if let t::DeclKind::Fn(f) = &d.kind
         && !f.logical_results.is_empty()
+        && (!f.attrs.trusted || f.body.is_some())
     {
-        // Core's signatures have no logical results beside `gives` yet.
-        return unsupported(d.node, "a function with logical results");
+        // only a trusted function, which has no body, has logical results
+        // (`core.check.call`)
+        return unsupported(d.node, "logical results on a function with a body");
     }
     match &d.kind {
         // a trusted std rule bound to the prelude's by language item: its
@@ -2409,6 +2412,7 @@ fn intrinsic_sig(
         ret: c::FnResult::Owned { ty: ret.clone() },
         result: "result".into(),
         gives: vec![],
+        results: 0,
         scope_enter: false,
         scope_exit: false,
         c_abi: false,
@@ -2909,6 +2913,7 @@ impl Types<'_> {
                 },
                 result: "result".into(),
                 gives,
+                results: 0,
                 scope_enter: false,
                 scope_exit: false,
                 c_abi: false,
@@ -3027,7 +3032,18 @@ impl Types<'_> {
                 after: None,
             });
         }
+        // the logical results come first: the result's type and the later
+        // entries name them (`core.check.call`)
         let mut gives = vec![];
+        for &x in &f.logical_results {
+            let l = &f.locals[x.0 as usize];
+            gives.push((
+                names[x.0 as usize].clone(),
+                c::LogicalTy::Ty {
+                    r#type: c::tree::id(st, &self.logical_type(l.node, l.ty)?),
+                },
+            ));
+        }
         for g in &f.gives {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             s.parts = f
@@ -3066,6 +3082,7 @@ impl Types<'_> {
             },
             result,
             gives,
+            results: f.logical_results.len(),
             scope_enter: false,
             scope_exit: false,
             c_abi: f.attrs.c_abi,
@@ -3235,6 +3252,7 @@ fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
         .map(|g| g.0)
         .chain(proof_params(d, f).0.iter().map(|p| p.local))
         .chain(f.needs.iter().map(|q| q.local))
+        .chain(f.logical_results.iter().copied())
         .chain(f.gives.iter().map(|g| g.local))
         .collect()
 }
