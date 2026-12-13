@@ -490,6 +490,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_unused_proof_binder_still_requires_evidence_at_an_opening() {
+        for code in [
+            "fn bad(x: u32) needs(@(unfold!(pred(x)) <= x)) {}",
+            "fn bad() { prove!(unfold!(pred(0)) === 0); }",
+        ] {
+            let source = format!("logic fn pred(n: Nat) -> Nat needs(@(1 <= n)) {{ n }} {code}");
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&source));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            let own = own_trees(&resolved, &checked).unwrap();
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            match elaborate_program_with_origins(st, &env, &own) {
+                Err(e) => assert_eq!(e.diagnostic.unwrap().code, 312),
+                Ok((p, _)) => {
+                    let mut p = p.after(c::prelude());
+                    let err = crate::from_typed::fill_holes(st, &mut p).unwrap_err();
+                    assert_eq!(err.rule, c::error::Rule::ElabHole);
+                }
+            }
+        }
+    }
+
     /// A library's view extended with a program's declarations is the view
     /// of both together.
     #[test]

@@ -56,6 +56,7 @@ pub(super) struct Scope<'s> {
     /// In a logic fn's body: the fn, for structural recursion
     /// (`logic.fn.total.nested`).
     this: Option<This>,
+    recursive: bool,
     /// The induction hypotheses in scope: for a field bound by a `match` on
     /// parameter `p`, the binder (its position in `binders`) whose type is
     /// the fn at that field, and whether the hypothesis takes the other
@@ -77,6 +78,9 @@ pub(super) struct Scope<'s> {
     /// taken by the next term lowered, so it reaches only that one.
     goal: Option<c::TmTree>,
     pub(super) openings: Vec<super::opening::Opening>,
+    /// In a statement only, implicit needs of logical calls outside
+    /// binders. These must be checked even if unfolding removes the call.
+    pub(super) prerequisites: Option<Vec<(u32, c::TmTree)>>,
     /// The proofs a `rewrite` has bound again (`logic.rewrite.compare`):
     /// the local, the depth of `binders` it is bound at, and its rewritten
     /// proposition over the binders before it; the newest of a local is
@@ -192,12 +196,14 @@ impl<'s> Scope<'s> {
             binders: vec![],
             refined: vec![],
             this: None,
+            recursive: false,
             ih: vec![],
             next_id: None,
             holes: None,
             interface: None,
             goal: None,
             openings: vec![],
+            prerequisites: None,
             rewritten: vec![],
         }
     }
@@ -2674,6 +2680,24 @@ impl Types<'_> {
             let Some(id) = s.next_id else {
                 return unsupported(node, "a proof left to find here");
             };
+            if !callee.is_empty()
+                && s.binders.is_empty()
+                && let Some(needs) = &mut s.prerequisites
+            {
+                let slot = if let Some((slot, _)) = needs
+                    .iter()
+                    .find(|(_, prior)| super::opening::same_site(prior, &goal))
+                {
+                    *slot
+                } else {
+                    s.next_id = Some(id + 1);
+                    needs.push((id, goal));
+                    id
+                };
+                return Ok(c::TmTree::Var {
+                    x: format!("$need{slot}"),
+                });
+            }
             s.next_id = Some(id + 1);
             return Ok(super::holes::written(goal, id));
         };
@@ -3141,7 +3165,7 @@ impl Types<'_> {
     /// for transporting proofs here, separately from the expanded term
     /// that can cross a declaration boundary (`logic.unfold.open`).
     pub(super) fn unfold(&self, call: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
-        let t::ExprKind::Call { callee, args, .. } = &call.kind else {
+        let t::ExprKind::Call { callee, needs, .. } = &call.kind else {
             return unsupported(call.node, "`unfold!` of something other than a call");
         };
         let path = self.d.path_of(callee.item);
@@ -3156,14 +3180,16 @@ impl Types<'_> {
                 .map_or(path, |f| f.as_str()),
             _ => path,
         };
-        let Some(super::LogicDef {
-            value,
-            holes,
-            fuel,
-            elided,
-            opaque,
-            ..
-        }) = self.env.logic_fns.get(path)
+        let Some(
+            def @ super::LogicDef {
+                value,
+                holes,
+                fuel,
+                elided,
+                opaque,
+                ..
+            },
+        ) = self.env.logic_fns.get(path)
         else {
             return unsupported(
                 call.node,
@@ -3194,7 +3220,6 @@ impl Types<'_> {
                 "`unfold!` of a logic fn whose body has proofs to find",
             );
         }
-        let _ = args;
         let lhs = self.term(call, s)?;
         // The call's own spine, its generic arguments included.
         let mut spine = vec![];
@@ -3205,14 +3230,37 @@ impl Types<'_> {
         }
         spine.reverse();
         if *opaque {
-            let proof = t_::apps(
-                t_::c(
-                    &proverb_core::proof_kernel::unfold::equation_name(path),
-                    &[],
-                ),
-                spine.clone(),
+            let equation = t_::c(
+                &proverb_core::proof_kernel::unfold::equation_name(path),
+                &[],
             );
-            let body = super::opening::one_layer(self.env, head, value, spine);
+            let mut body = super::opening::one_layer(self.env, head, value, spine.clone());
+            if !needs.is_empty() && (s.prerequisites.is_none() || !s.binders.is_empty()) {
+                // Beta reduction can drop an unused proof parameter. Keep
+                // the original application in a checked let so its needs
+                // remain due under exactly the same binders.
+                let Some(ty) = self.call_result(path, &lhs) else {
+                    return unsupported(call.node, "the type of an opened call with needs");
+                };
+                body = c::TmTree::LetE {
+                    ty: Box::new(ty),
+                    value: Box::new(lhs.clone()),
+                    body: Box::new(super::holes::shift(&body, 1)),
+                };
+            }
+            let proof = if def.recursive {
+                let Some(result) = self.call_result(path, &lhs) else {
+                    return unsupported(call.node, "the type of this recursive opening");
+                };
+                let Some(proof) =
+                    super::opening::recursive_equation(def, equation, head, spine, result, &body)
+                else {
+                    return unsupported(call.node, "this recursive opening");
+                };
+                proof
+            } else {
+                t_::apps(equation, spine)
+            };
             s.openings.push(super::opening::Opening {
                 call: lhs,
                 body: body.clone(),
@@ -3558,6 +3606,7 @@ impl Types<'_> {
                     "a recursive call of a generic logic fn at other type arguments",
                 );
             }
+            s.recursive = true;
             return self.recursive_call(e, args, needs, s);
         }
         let generic = self.generic_args(e.node, path, callee, s.interface.as_deref())?;
@@ -4473,6 +4522,7 @@ impl Types<'_> {
             .fold(ret.clone(), |r, d| pi(d.clone(), r));
         let mut holes = vec![];
         let mut fuel = None;
+        let mut recursive = false;
         let value = match (&f.body, &f.attrs.lang) {
             _ if !with_body => t_::c("True", &[]),
             (None, Some(item)) => match logic_lang_item(item) {
@@ -4528,6 +4578,7 @@ impl Types<'_> {
                 {
                     body = t_::int_of_nat(body);
                 }
+                recursive = scope.recursive;
                 holes = scope.holes.take().unwrap_or_default();
                 if let Some(measure) = measure {
                     let shape = super::fuel::Fuel {
@@ -4576,6 +4627,14 @@ impl Types<'_> {
                     .source_logic
                     .contains_key(self.d.path_of(self.d.path)),
             arity: binders.len() + domains.len(),
+            recursive,
+            level: if matches!(self.d.ty(f.ret), t::Ty::Proof(_)) {
+                0
+            } else if f.type_params.is_empty() {
+                1
+            } else {
+                2
+            },
         })
     }
 
