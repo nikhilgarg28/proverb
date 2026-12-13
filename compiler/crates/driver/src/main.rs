@@ -3,6 +3,8 @@ mod build_options;
 mod cache;
 mod dependency_trust;
 mod feature_report;
+#[cfg(feature = "kv")]
+mod kv;
 mod manifest;
 mod package_graph;
 mod pipeline;

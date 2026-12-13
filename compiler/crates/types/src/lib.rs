@@ -230,6 +230,27 @@ pub fn check_with_prefix(
     run(resolved, threads, locals, target, None, true, Some(prefix)).0
 }
 
+/// As in check_beside_prefix, the checked library supplies its own bodies.
+/// Retain and validate incremental inputs only for the consuming package.
+pub fn check_cached_beside_prefix(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+    cache: &dyn replay::SourceCache,
+    verify: bool,
+) -> (Checked, SourceReuse) {
+    run(
+        resolved,
+        threads,
+        true,
+        target,
+        Some((cache, verify)),
+        false,
+        Some(prefix),
+    )
+}
+
 /// Reuse clean declaration shards and body checks. Diagnostics are always
 /// computed for dirty items using their current source locations. With a
 /// `prefix`, the program was resolved after it, and the library's
