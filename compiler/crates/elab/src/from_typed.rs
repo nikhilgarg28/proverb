@@ -6249,9 +6249,12 @@ impl<'a> Body<'a> {
         let kept_inits: Vec<c::LArg> = kept
             .iter()
             .map(|h| c::LArg::Term {
-                t: c::tree::id(self.st, &c::TmTree::Var {
-                    x: names[h.0 as usize].clone(),
-                }),
+                t: c::tree::id(
+                    self.st,
+                    &c::TmTree::Var {
+                        x: names[h.0 as usize].clone(),
+                    },
+                ),
             })
             .collect();
         self.names = names;
