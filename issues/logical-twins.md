@@ -1,8 +1,9 @@
 # Logical twins of native types
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** acceptance of RFC 0065; the repository check of the std build branch
+- **Status:** closed
+- **Closed by:** the owner, 2026-12-13, accepting RFC 0065
+- **Blocks:** nothing
 - **Rules:** `core.check.bound`, `core.check.reserved`, `types.logical.snapshot`, `types.logical.model.structural`, `logic.hole`, `logic.hole.length`, `logic.index.list`
 
 ## Scope
@@ -68,3 +69,7 @@ A fresh review found 2 high and 6 medium problems. Fixes:
 The owner chose (in agent 4's thread) that a slice's snapshot carries the
 proof that its length is below `2^W`, so `len(&p)` fits `usize`. Chapter 2
 and the RFC now say so.
+
+### 2026-12-13, acceptance
+
+The owner accepted RFC 0065 on 2026-12-13, after its build had landed on main.

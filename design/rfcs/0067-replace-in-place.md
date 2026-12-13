@@ -1,6 +1,6 @@
 # RFC 0067: Core writes a place that holds a value
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/replace-in-place.md
 - **Supersedes:** none
 

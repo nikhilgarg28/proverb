@@ -1,6 +1,6 @@
 # RFC 0065: Logical twins of native types
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/logical-twins.md
 - **Supersedes:** none
 

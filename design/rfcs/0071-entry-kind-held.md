@@ -1,6 +1,6 @@
 # RFC 0071: An entry's kind follows its type once known
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/entry-kind-held.md
 - **Supersedes:** none
 
