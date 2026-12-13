@@ -9,6 +9,43 @@ model's own checker on the same programs in its own syntax.
 import Proverb
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 
+/-- A partial instantiation that still names a type parameter agrees
+with applying both substitutions at once, for every final subject,
+including a permission. Both stages use the model's substitution. -/
+theorem instantiateNeed_parameter (name a b : String) (mode : Mode) (m : KTm)
+    (σ τ : List (String × KTm)) (f g : Ty → Ty) (h : f (.param a) = .param b) :
+    let n : NeedsParam KTy := { name, mode, ty := .held m, perm := true }
+    let step := instantiateNeed f (KTy.subst σ) n (some (.param a))
+    instantiateNeed g (KTy.subst τ) step.1 step.2 =
+      instantiateNeed (g ∘ f) (KTy.subst τ ∘ KTy.subst σ) n (some (.param a)) := by
+  simp only [instantiateNeed, Function.comp_apply, h]
+  rfl
+
+/-- An unresolved associated type keeps its model, subject and mode.
+The caller supplies the normalized type after any further substitution. -/
+theorem instantiateNeed_associated (name I N : String) (args : List Ty) (is : List KTm)
+    (mode : Mode) (m : KTm) :
+    let n : NeedsParam KTy := { name, mode, ty := .held m, perm := true }
+    let T : Ty := .assoc I N args is
+    instantiateNeed id id n (some T) = (n, some T) := by
+  rfl
+
+example (m : KTm) (mode : Mode) :
+    instantiateNeed id id { name := "x", mode, ty := .held m, perm := true }
+      (some (.logical (.root .abort))) =
+        ({ name := "x", mode, ty := .root .abort, perm := true }, none) := by
+  rfl
+
+example (m : KTm) (mode : Mode) :
+    instantiateNeed id id { name := "x", mode, ty := .held m, perm := true }
+      (some (.tuple [])) = ({ name := "x", mode, ty := .ty m }, none) := by
+  rfl
+
+example (A B : KTy) (lt : KTy → KTy) :
+    instantiateNeed id lt { name := "x", mode := .mut, ty := A, perm := true, after := some B } none =
+      ({ name := "x", mode := .mut, ty := lt A, perm := true, after := some (lt B) }, none) := by
+  rfl
+
 def main : IO UInt32 := do
   Lean.initSearchPath (← Lean.findSysroot)
   let env ← Lean.importModules #[{ module := `Init }] {}

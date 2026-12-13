@@ -2431,14 +2431,20 @@ def isRoot (_ : Program) : KTy → Bool
   | .root _ => true
   | _ => false
 
-/-- A type with no type parameter and no associated type left: what an
-entry over it is is known (`core.entry.held`). -/
-partial def tyKnown : Ty → Bool
+mutual
+/-- A runtime type determines its entry once it has no type parameter or
+associated type left (`core.entry.held`). -/
+def tyKnown : Ty → Bool
   | .param _ | .assoc .. => false
   | .ptr T | .slice T | .array T _ => tyKnown T
-  | .tuple Ts | .named _ Ts _ => Ts.all tyKnown
-  | .fnPtr _ Ts R | .externFn Ts R => (R :: Ts).all tyKnown
+  | .tuple Ts | .named _ Ts _ => typesKnown Ts
+  | .fnPtr _ Ts R | .externFn Ts R => tyKnown R && typesKnown Ts
   | _ => true
+
+def typesKnown : List Ty → Bool
+  | [] => true
+  | T :: Ts => tyKnown T && typesKnown Ts
+end
 
 /-- `core.entry.held`: a `needs` entry over the runtime type `T`, of type
 `held m` with `m` the model type of `T`, once `T` is replaced: a
@@ -2452,6 +2458,23 @@ def heldEntry (T : Ty) (n : NeedsParam KTy) : NeedsParam KTy × Option Ty :=
     else ({ n with perm := true }, some T)
   | T, _ => (n, some T)
 
+/-- Instantiate one premise and its optional runtime subject together.
+Calls defer logical substitution until their indices are available.
+Trait members substitute the logical type and its post-state now. -/
+def instantiateNeed (ty : Ty → Ty) (lt : KTy → KTy) (n : NeedsParam KTy)
+    (subject : Option Ty) : NeedsParam KTy × Option Ty :=
+  let n := { n with ty := lt n.ty, after := n.after.map lt }
+  match subject with
+  | some T => heldEntry (ty T) n
+  | none => (n, none)
+
+/-- The parallel lists are the serialized representation. Only a premise
+that remains opaque carries its runtime subject into the new signature. -/
+private def instantiateNeeds (sig : FnSig KTm KTy) (ty : Ty → Ty) (lt : KTy → KTy) :
+    FnSig KTm KTy :=
+  let needs := sig.needs.map fun n => instantiateNeed ty lt n (sig.held.lookup n.name)
+  { sig with needs := needs.map (·.1), held := needs.filterMap fun (n, T) => T.map (n.name, ·) }
+
 /-- `sig` at a call's type arguments `types`, with each entry over a type
 not yet known settled where that type now is (`core.entry.held`); the call's
 substitution replaces the rest. -/
@@ -2459,13 +2482,7 @@ def settleSig (P : Program) (sig : FnSig KTm KTy) (types : List Ty) : FnSig KTm 
   let types := (sig.typeParams.map (·.name)).zip types
   let σ := typeModelTerms P (image P) types sig.typeParams
   let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
-  let needs := sig.needs.map fun n =>
-    match sig.held.lookup n.name with
-    | some T =>
-      let (n, T) := heldEntry (ty T) n
-      (n, T.map (n.name, ·))
-    | none => (n, none)
-  { sig with needs := needs.map (·.1), held := needs.filterMap (·.2) }
+  instantiateNeeds sig ty id
 
 /-- A signature with type parameters replaced by types, and the logical
 variables of those parameters (their snapshot types and dictionaries) by
@@ -2476,18 +2493,9 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
   let σ := typeModelTerms P (image P) types params ++ indices
   let ty (T : Ty) : Ty := normTy P (T.subst types (KTm.subst σ) (KTy.subst σ))
   let lt (A : KTy) : KTy := A.subst σ
-  let needs := sig.needs.map fun n =>
-    let n := { n with ty := lt n.ty, after := n.after.map lt }
-    match sig.held.lookup n.name with
-    | some T =>
-      let (n, T) := heldEntry (ty T) n
-      (n, T.map (n.name, ·))
-    | none => (n, none)
-  { sig with
+  { instantiateNeeds sig ty lt with
     generic := sig.generic.map fun e => (e.1, lt e.2)
     params := sig.params.map fun q => (q.1, q.2.1, ty q.2.2)
-    needs := needs.map (·.1)
-    held := needs.filterMap (·.2)
     ret := match sig.ret with
       | .owned T => .owned (ty T)
       | .places cs => .places (cs.map fun c => (c.1, ty c.2))

@@ -2096,9 +2096,6 @@ impl<'p> Kernel<'p> {
         self.impls().norm_ty(st, t)
     }
 
-    /// A signature with type parameters replaced by types, their logical
-    /// variables by terms, and the variables `indices` names by its terms
-    /// (`Kernel.substSig`).
     /// `sig` at a call's type arguments `types`, with each entry over a
     /// type not yet known settled where that type now is
     /// (`core.entry.held`); the call's substitution replaces the rest.
@@ -2120,24 +2117,21 @@ impl<'p> Kernel<'p> {
             true,
         );
         let mut out = sig.clone();
-        out.held = vec![];
-        out.needs = sig
-            .needs
-            .iter()
-            .map(|n| match lookup(&sig.held, n.name.as_str()) {
-                Some(t) => {
-                    let u = t.subst(st, &types, &s);
-                    let u = self.norm_ty(st, &u);
-                    let (n, still) = held_entry(u, n.clone());
-                    out.held.extend(still.map(|t| (n.name.clone(), t)));
-                    n
-                }
-                None => n.clone(),
-            })
-            .collect();
+        instantiate_needs(
+            st,
+            &mut out,
+            |st, t| {
+                let u = t.subst(st, &types, &s);
+                self.norm_ty(st, &u)
+            },
+            None,
+        );
         out
     }
 
+    /// A signature with type parameters replaced by types, their logical
+    /// variables by terms, and the variables `indices` names by its terms
+    /// (`Kernel.substSig`).
     pub fn subst_sig(
         &self,
         st: &mut Store,
@@ -2163,27 +2157,7 @@ impl<'p> Kernel<'p> {
             .iter()
             .map(|(x, (m, t))| (x.clone(), (*m, ty(st, t))))
             .collect();
-        out.held = vec![];
-        out.needs = sig
-            .needs
-            .iter()
-            .map(|n| {
-                let n = super::NeedsParam {
-                    ty: n.ty.subst(st, &s),
-                    after: n.after.as_ref().map(|a| a.subst(st, &s)),
-                    ..n.clone()
-                };
-                match lookup(&sig.held, n.name.as_str()) {
-                    Some(t) => {
-                        let t = ty(st, t);
-                        let (n, still) = held_entry(t, n);
-                        out.held.extend(still.map(|t| (n.name.clone(), t)));
-                        n
-                    }
-                    None => n,
-                }
-            })
-            .collect();
+        instantiate_needs(st, &mut out, ty, Some(&s));
         out.ret = match &sig.ret {
             super::FnResult::Owned { ty: t } => super::FnResult::Owned { ty: ty(st, t) },
             super::FnResult::Places { components } => super::FnResult::Places {
@@ -4817,28 +4791,49 @@ fn ty_known(t: &Ty) -> bool {
     }
 }
 
+/// Instantiate each need together with its optional runtime subject.
+/// Direct calls defer logical substitution until their indices are known.
+/// Member signatures substitute both the input and the mutable post-state.
+fn instantiate_needs(
+    st: &mut Store,
+    sig: &mut super::FnSig,
+    ty: impl Fn(&mut Store, &Ty) -> Ty,
+    logical: Option<&[(String, Tm)]>,
+) {
+    let held = std::mem::take(&mut sig.held);
+    for n in &mut sig.needs {
+        if let Some(s) = logical {
+            n.ty = n.ty.subst(st, s);
+            n.after = n.after.as_ref().map(|a| a.subst(st, s));
+        }
+        if let Some(t) = lookup(&held, n.name.as_str())
+            && let Some(subject) = held_entry(ty(st, t), n)
+        {
+            sig.held.push((n.name.clone(), subject));
+        }
+    }
+}
+
 /// `core.entry.held`: a `needs` entry over the runtime type `t`, of type
 /// `held m` with `m` the model type of `t`, once `t` is replaced: a
 /// permission where `t` is a permission type, a logical value of the model
 /// type where `t` is known, and still opaque, with its type, otherwise.
-fn held_entry(t: Ty, n: super::NeedsParam) -> (super::NeedsParam, Option<Ty>) {
+fn held_entry(t: Ty, n: &mut NeedsParam) -> Option<Ty> {
     match (t, &n.ty) {
         (Ty::Logical { ty }, _) => {
-            let perm = matches!(ty, LogicalTy::Perm { .. } | LogicalTy::Root { .. });
-            (super::NeedsParam { ty, perm, ..n }, None)
+            n.perm = matches!(ty, LogicalTy::Perm { .. } | LogicalTy::Root { .. });
+            n.ty = ty;
+            None
         }
         (t, LogicalTy::Held { model }) if ty_known(&t) => {
-            let ty = LogicalTy::Ty { r#type: *model };
-            (
-                super::NeedsParam {
-                    ty,
-                    perm: false,
-                    ..n
-                },
-                None,
-            )
+            n.ty = LogicalTy::Ty { r#type: *model };
+            n.perm = false;
+            None
         }
-        (t, LogicalTy::Held { .. }) => (super::NeedsParam { perm: true, ..n }, Some(t)),
-        (t, _) => (n, Some(t)),
+        (t, LogicalTy::Held { .. }) => {
+            n.perm = true;
+            Some(t)
+        }
+        (t, _) => Some(t),
     }
 }
