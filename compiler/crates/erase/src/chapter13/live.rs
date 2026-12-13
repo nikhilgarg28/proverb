@@ -1,4 +1,4 @@
-//! Live reuse for fully filled Core. Never deserialize a check verdict or
+//! Live reuse for checked and freshly elaborated Core. Never deserialize a check verdict or
 //! treat an instance key alone as proof that lowering inputs are unchanged.
 use super::{
     Checked13, Erasure, Instance, RuntimeType, Specialization, body::Lowered, c, link, rejected,
@@ -12,8 +12,13 @@ use std::sync::Arc;
 /// A sequence of checks against the same live store. Consumers can pin
 /// an earlier revision's IR while later edits are being checked.
 #[derive(Default)]
-pub struct LiveSession {
-    checker: c::check::Session,
+pub struct LiveSession<C = c::check::Session> {
+    checker: C,
+    link: LinkSession,
+}
+
+#[derive(Default)]
+struct LinkSession {
     last: Option<Snapshot>,
 }
 
@@ -59,12 +64,69 @@ impl LiveSession {
         policy: Specialization,
         threads: usize,
     ) -> Result<Revision<'p>> {
+        let (checked, retained) =
+            Checked13::in_session(st, program, &mut self.checker, threads).map_err(rejected)?;
+        self.link.update(
+            checked,
+            retained,
+            self.checker.changed_bodies(),
+            target,
+            policy,
+            threads,
+        )
+    }
+
+    /// For source revisions. Bind search and library once, keeping their
+    /// results separate from a strict session that requires explicit Core.
+    pub fn with_search<S: c::check::Search>(
+        search: S,
+        library: Option<&c::kernel::LibraryKernel>,
+    ) -> LiveSession<c::check::FillingSession<'_, S>> {
+        LiveSession {
+            checker: c::check::FillingSession::new(search, library),
+            link: LinkSession::default(),
+        }
+    }
+}
+
+impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
+    /// Check and fill the new revision before reusing or producing IR.
+    pub fn update_and_fill<'p>(
+        &mut self,
+        st: &'p mut Store,
+        program: &'p mut c::Program,
+        target: Target,
+        policy: Specialization,
+        threads: usize,
+    ) -> Result<Revision<'p>> {
+        let retained = self
+            .checker
+            .check_and_fill(st, program, threads)
+            .map_err(rejected)?;
+        self.link.update(
+            Checked13 { st, program },
+            retained,
+            self.checker.changed_bodies(),
+            target,
+            policy,
+            threads,
+        )
+    }
+}
+
+impl LinkSession {
+    fn update<'p>(
+        &mut self,
+        checked: Checked13<'p>,
+        retained_checks: usize,
+        edits: Option<&std::collections::HashSet<String>>,
+        target: Target,
+        policy: Specialization,
+        threads: usize,
+    ) -> Result<Revision<'p>> {
         // Rejection leaves the old pair intact. Once checking advances,
         // take the old snapshot: even a failed erasure must never let the
         // next check's delta apply to IR from two revisions ago.
-        let (checked, retained_checks) =
-            Checked13::in_session(st, program, &mut self.checker, threads).map_err(rejected)?;
-        let edits = self.checker.changed_bodies();
         let last = self
             .last
             .take()
