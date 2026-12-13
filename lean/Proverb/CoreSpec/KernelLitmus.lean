@@ -489,6 +489,21 @@ def genericImplCases : List TraitCase :=
     dictCase "a generic implementation's witness that mentions a variable not in its scope"
       (v "U::Flag") star "core.check.trait" ]
 
+/-- A binder's snapshot type that names a binder outside it
+(`core.ty.shape`): `(fun (T : Type) (a : (T,)) => a.0) Nat (5,)` is `5`,
+the field's type read where the binder of `a` stands. -/
+def shapeLiftCases : List TraitCase :=
+  let one (A : KTm) : Shape := positional "()" [.scalar A]
+  let first : KTm := .lam (.sort 1) (.lam (.shapeTy (one (.bound 0))) (.field (.bound 0) "0"))
+  let at5 : KTm := apps first [c "Nat", .record (one (c "Nat")) (.cons (.nat 5) .nil)]
+  let case_ (name : String) (claim : KTm) (expect : String) : TraitCase :=
+    { name, fns := [("pair_get", pairGetSig)], bodies := [("pair_get", pairGetBody)]
+      sig := { ret := .owned .bool, gives := [("h", .ty (eq (c "Nat") at5 claim))] }
+      body := .ret (.const (.bool true)) [.term (apps (c "Eq.refl" [1]) [c "Nat", claim])], expect }
+  [ case_ "a binder's snapshot type naming an outer binder, read under the binder" (.nat 5) "ok",
+    case_ "a binder's snapshot type naming an outer binder gives that field, not another" (.nat 6)
+      "core.check.join" ]
+
 /-- `struct Owned<; a: Nat> { b: bool }`: an index outside type identity. -/
 def ownedDecl : StructDecl :=
   { name := "Owned", indices := ["a"], fields := [("b", .bool)], plain := true }
@@ -939,7 +954,7 @@ def traitCases : List TraitCase := [
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ genericImplCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
+    expect := "fn.erase" }] ++ genericImplCases ++ shapeLiftCases ++ superCases ++ bindingCases ++ defaultCases ++ indexCases ++ heldCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -2426,6 +2441,62 @@ def replaceCases : List TraitCase :=
    { name := "a variant fact about an element is used before a write at another index term"
      enums := [plainOpt], sig := twoIndexSig, body := caseThenReplace true, expect := "ok" }]
 
+/-! ## Unions (`types.union`, `core.check.select`) -/
+
+/-- `union Slot<T> { Empty, Full(T) }`, at `t`. -/
+def slotDecl (plain : Bool) : EnumDecl :=
+  { name := "Slot", typeParams := [{ name := "T" }], variants := [("Empty", []), ("Full", [.param "T"])],
+    plain, union := true }
+def slot (t : Ty) : Ty := .named "Slot" [t] []
+
+/-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
+`cases` into `Bool` is `true` (`isVariant`). -/
+def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
+  let shape : Shape := .enum "Slot" (.ofList
+    [("Empty", positional "Slot::Empty" []), ("Full", positional "Slot::Full" [.scalar A])])
+  let arm (w : String) (fields : List KTm) : KTm :=
+    fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
+  .ty (eq (c "Bool") (.cases shape s (c "Bool") (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
+    (c "Bool.true"))
+
+def unionCases : List TraitCase :=
+  let readSig (want : String) : Sig :=
+    { params := [("s", .val, slot .bool)], needs := [{ name := "h", ty := slotIs boolTy (v "s") want }]
+      ret := .owned .bool }
+  let read : S := .var "r" .bool (.assign (loc "r")
+    (.use (.copy (.field (.payload (loc "s") "Full") "0"))) (.ret (.copy (loc "r")) []))
+  let takeSig : Sig :=
+    { typeParams := [{ name := "T" }], params := [("s", .val, slot (.param "T"))]
+      needs := [{ name := "h", ty := slotIs (.var "T") (v "s") "Full" }], ret := .owned (.param "T") }
+  let case_ (name : String) (decl : EnumDecl) (sig : Sig) (body : S) (expect : String) : TraitCase :=
+    { name, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], sig, body, expect }
+  [ case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
+      (.select (loc "s") "Full" (v "h") read) "ok",
+    case_ "a union's payload read with no variant fixed" (slotDecl true) (readSig "Full") read
+      "core.check.select",
+    case_ "a union's variant fixed by a proof of another variant" (slotDecl true) (readSig "Empty")
+      (.select (loc "s") "Full" (v "h") read) "core.check.select",
+    case_ "a case on a union" (slotDecl true) (readSig "Full")
+      (.case (.move (loc "s")) "g" [("Empty", none, retBool true), ("Full", some ["x"], retBool true)])
+      "core.check.case",
+    case_ "a union's payload moved out by a select by value" (slotDecl true) takeSig
+      (.selectVal (.move (loc "s")) "Full" (v "h") "g" ["x"] (.ret (.move (loc "x")) [])) "ok",
+    case_ "a union selected by value with a name for no payload" (slotDecl true) takeSig
+      (.selectVal (.move (loc "s")) "Full" (v "h") "g" ["x", "y"] (.ret (.move (loc "x")) []))
+      "core.check.select",
+    case_ "a union selected by value, then read" (slotDecl true) takeSig
+      (.selectVal (.move (loc "s")) "Full" (v "h") "g" ["x"]
+        (.ret (.move (.field (.payload (loc "s") "Full") "0")) [])) "core.check.case",
+    case_ "a union selected by value with a proof of another variant" (slotDecl true)
+      { takeSig with needs := [{ name := "h", ty := slotIs (.var "T") (v "s") "Empty" }] }
+      (.selectVal (.move (loc "s")) "Full" (v "h") "g" ["x"] (.ret (.move (loc "x")) []))
+      "core.check.select",
+    case_ "a union with a payload that is not plain dropped" (slotDecl true)
+      { takeSig with ret := .owned (.tuple []) }
+      (.select (loc "s") "Full" (v "h") (.var "u" (.tuple [])
+        (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
+          (.ret (.const .unit) [])))) "core.ctx.drop" ]
+
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `DeedLitmus.withWitnesses`
 and `Deeds.withDeeds`. -/
@@ -2445,7 +2516,8 @@ def programs (base : Program) : List (String × Program) :=
   listCases.map (fun t => (s!"array contents, {t.name}", traitProgram P t)) ++
   boundCases.map (fun t => (s!"bound declarations, {t.name}", traitProgram P t)) ++
   seqCases.map (fun t => (s!"sequence contents, {t.name}", traitProgram P t)) ++
-  replaceCases.map fun t => (s!"replace, {t.name}", traitProgram P t)
+  replaceCases.map (fun t => (s!"replace, {t.name}", traitProgram P t)) ++
+  unionCases.map fun t => (s!"unions, {t.name}", traitProgram P t)
 
 /-- Each fill case as a program of its own, its function `main`. -/
 def fillPrograms (base : Program) : List (String × Program) :=

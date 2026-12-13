@@ -210,6 +210,7 @@ impl<'p> LoweringInput<'p> {
                 name: d.name.clone(),
                 linkage: d.linkage.clone(),
                 variants,
+                untagged: false,
             });
         }
         c.program.target = source.target;
