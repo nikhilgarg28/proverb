@@ -1729,11 +1729,31 @@ impl<'a> Emit<'a> {
             None => None,
         };
         // a proof local takes its type, with its proposition, from its
-        // initializer
-        let proof = init
-            .as_ref()
-            .filter(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_)))
-            .map(|e| e.ty);
+        // written type `@(P)` (a kept binding's template, `logic.kept`),
+        // else from its initializer; `_` there proves the written `P`
+        let written = s
+            .children()
+            .skip_while(|c| c.index() != pattern.index())
+            .skip(1)
+            .take_while(|c| c.kind() != K::Eq)
+            .find(|c| c.kind() == K::ProofType);
+        let mut init = init;
+        let proof = match written {
+            Some(pt) if init.as_ref().is_none_or(|e| {
+                matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_))
+            }) =>
+            {
+                let ty = self.proof_ty(pt)?;
+                if let Some(e) = init.as_mut().filter(|e| e.kind == t::ExprKind::Hole) {
+                    e.ty = ty;
+                }
+                Some(ty)
+            }
+            _ => init
+                .as_ref()
+                .filter(|e| matches!(self.tys[e.ty.0 as usize], t::Ty::Proof(_)))
+                .map(|e| e.ty),
+        };
         let pat = match proof {
             Some(ty) => self.proof_pattern(pattern, ty)?,
             None => self.pattern(pattern)?,
