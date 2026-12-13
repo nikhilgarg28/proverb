@@ -2077,6 +2077,45 @@ impl<'p> Kernel<'p> {
     /// A signature with type parameters replaced by types, their logical
     /// variables by terms, and the variables `indices` names by its terms
     /// (`Kernel.substSig`).
+    /// `sig` at a call's type arguments `types`, with each entry over a
+    /// type not yet known settled where that type now is
+    /// (`core.entry.held`); the call's substitution replaces the rest.
+    pub fn settle_sig(&self, st: &mut Store, sig: &super::FnSig, types: &[Ty]) -> super::FnSig {
+        if sig.held.is_empty() {
+            return sig.clone();
+        }
+        let types: Vec<(String, Ty)> = sig
+            .type_params
+            .iter()
+            .map(|p| p.name.clone())
+            .zip(types.iter().cloned())
+            .collect();
+        let s = self.type_terms(
+            st,
+            &|st, t| self.image(st, t),
+            &types,
+            &sig.type_params,
+            true,
+        );
+        let mut out = sig.clone();
+        out.held = vec![];
+        out.needs = sig
+            .needs
+            .iter()
+            .map(|n| match lookup(&sig.held, n.name.as_str()) {
+                Some(t) => {
+                    let u = t.subst(st, &types, &s);
+                    let u = self.norm_ty(st, &u);
+                    let (n, still) = held_entry(u, n.clone());
+                    out.held.extend(still.map(|t| (n.name.clone(), t)));
+                    n
+                }
+                None => n.clone(),
+            })
+            .collect();
+        out
+    }
+
     pub fn subst_sig(
         &self,
         st: &mut Store,
