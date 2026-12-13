@@ -357,8 +357,8 @@ impl Emit<'_> {
         let s = &self.f.statements[id.0];
         match s {
             Stmt::Block(ss) => {
-                for s in ss {
-                    self.stmt(*s);
+                for s in proverb_codegen::emitted_block(self.p, self.f, ss) {
+                    self.stmt(s);
                 }
             }
             Stmt::Assign(p, v) => {

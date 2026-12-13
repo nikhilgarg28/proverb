@@ -8,6 +8,32 @@ use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 pub use verify::verify;
 
+/// Statements to emit, in order. For a repeat of a just-constructed
+/// nullary union alternative there are no live bytes to copy. Restrict
+/// this to adjacent assignments of whole locals in the very same block.
+/// In particular never infer emptiness across a call, branch or aliased
+/// write. The first assignment is still lowered in its usual place.
+pub fn emitted_block<'a>(
+    p: &'a Program,
+    f: &'a Function,
+    ids: &'a [StmtId],
+) -> impl Iterator<Item = StmtId> + 'a {
+    ids.iter().enumerate().filter_map(move |(i, &id)| {
+        if i != 0
+            && let Stmt::Assign(dst, Value::ArrayRepeat(Operand::Read(src))) = &f.statements[id.0]
+            && dst.as_local().is_some()
+            && src.as_local().is_some()
+            && let Stmt::Assign(tmp, Value::Enum(e, _, fields)) = &f.statements[ids[i - 1].0]
+            && tmp == src
+            && fields.is_empty()
+            && p.enums[*e].untagged
+        {
+            return None;
+        }
+        Some(id)
+    })
+}
+
 #[derive(Clone, Debug)]
 pub enum Binding {
     AllocU32,
@@ -290,4 +316,57 @@ fn validate_binding(p: &Program, f: &Function, binding: &Binding) -> Result<()> 
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeat_can_skip_only_an_immediately_known_empty_union() {
+        let mut p = Program::default();
+        p.enums.push(Enum {
+            name: "Cell".into(),
+            linkage: Linkage::Internal,
+            untagged: true,
+            variants: vec![
+                Variant {
+                    name: "None".into(),
+                    fields: vec![],
+                },
+                Variant {
+                    name: "Some".into(),
+                    fields: vec![TypeId(0)],
+                },
+            ],
+        });
+        let place = |n| Place::local(LocalId(n));
+        let mut f = Function {
+            name: "repeat".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: TypeId(0),
+            locals: vec![],
+            body: None,
+            statements: vec![
+                Stmt::Assign(place(0), Value::Enum(0, 0, vec![])),
+                Stmt::Assign(place(1), Value::ArrayRepeat(Operand::Read(place(0)))),
+                Stmt::Assign(place(0), Value::Enum(0, 1, vec![Operand::U32(1)])),
+                Stmt::Assign(place(1), Value::ArrayRepeat(Operand::Read(place(2)))),
+            ],
+        };
+        let pair = [StmtId(0), StmtId(1)];
+        assert_eq!(
+            emitted_block(&p, &f, &pair).collect::<Vec<_>>(),
+            [StmtId(0)]
+        );
+        let changed = [StmtId(0), StmtId(2), StmtId(1)];
+        assert_eq!(emitted_block(&p, &f, &changed).count(), 3);
+        assert_eq!(emitted_block(&p, &f, &[StmtId(0), StmtId(3)]).count(), 2);
+        p.enums[0].untagged = false;
+        assert_eq!(emitted_block(&p, &f, &pair).count(), 2);
+        p.enums[0].untagged = true;
+        f.statements[0] = Stmt::Assign(place(0), Value::Enum(0, 1, vec![Operand::U32(2)]));
+        assert_eq!(emitted_block(&p, &f, &pair).count(), 2);
+    }
 }

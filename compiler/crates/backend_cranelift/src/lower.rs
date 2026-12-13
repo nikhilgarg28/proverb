@@ -1238,7 +1238,7 @@ impl Lower<'_, '_> {
                 self.b.call_memcpy(self.shared.target, dst, src, n);
             }
             Stmt::Block(ss) => {
-                for &s in ss {
+                for s in proverb_codegen::emitted_block(self.shared.p, self.f, ss) {
                     if !self.stmt(s)? {
                         return Ok(false);
                     }
