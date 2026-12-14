@@ -32,6 +32,9 @@ struct Snapshot {
     policy: Specialization,
     forced: std::collections::HashSet<String>,
     entries: FxMap<Key, Arc<Entry>>,
+    // A Core static may be erased, and witness data follows the runtime
+    // statics. Retain only the source and linked slots for scalar values.
+    scalars: Vec<(usize, usize)>,
     ir: Arc<Program>,
 }
 
@@ -161,11 +164,24 @@ impl<'p> PendingRevision<'_, 'p> {
             last,
             publish,
         } = self;
-        let last =
+        let mut last =
             last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
-        if let Some(old) = last.as_ref()
-            && edits.is_some_and(|c| !c.initializers && c.bodies.is_empty())
+        if let (Some(old), Some(delta)) = (last.as_mut(), edits)
+            && delta.bodies.is_empty()
         {
+            // The checker established unchanged types, positions, body
+            // solutions and string lengths. No call, layout, table or
+            // specialization decision depends on a scalar value. Use the
+            // same constant conversion as data::source. make_mut preserves
+            // pinned revisions and invalidates weak publication handles.
+            if delta.initializers {
+                let ir = Arc::make_mut(&mut old.ir);
+                for &(src, dst) in &old.scalars {
+                    let decl = &checked.program.statics[src];
+                    debug_assert_eq!(ir.statics[dst].name, decl.name);
+                    ir.statics[dst].init[0] = super::body::constant(&decl.init)?;
+                }
+            }
             let revision = Revision {
                 checked,
                 ir: old.ir.clone(),
@@ -210,7 +226,16 @@ impl<'p> PendingRevision<'_, 'p> {
         )?;
         let ir = Arc::new(ir);
         let lowered_instances = entries.len() - retained_instances;
+        let scalars = checked
+            .program
+            .statics
+            .iter()
+            .enumerate()
+            .filter(|(_, decl)| !matches!(decl.init, c::Const::Str { .. }))
+            .filter_map(|(src, decl)| Some((src, *cx.static_ids.get(decl.name.as_str())?)))
+            .collect();
         *publish = Some(Snapshot {
+            scalars,
             target,
             policy,
             forced: plan.cx.forced,

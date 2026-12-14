@@ -121,8 +121,11 @@ An initializer edit to an immutable scalar with the same name, type and
 position causes a fresh check of its readers. Bodies that invoked proof
 search are rechecked too, since a search can inspect the whole program.
 Unchanged bodies with identical filled terms can retain their lowering.
-The linker always rebuilds the data, even if no body used it. A change
-to string storage can affect the length in a function and therefore
+If only scalar data changed, refresh the linked scalar slots directly,
+including any unused declarations. The existing function arena can stay
+in place when there is no other owner. Pinned readers keep their old
+revision, and the new data still requires interface verification.
+A change to string storage can affect the length in a function and therefore
 still invalidates the environment.
 
 A rejected check leaves the last successful pair intact. If erasure fails

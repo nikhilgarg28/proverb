@@ -423,7 +423,7 @@ fn live_fills_are_local_to_a_declaration_and_its_unfilled_body() {
 }
 
 #[test]
-fn live_static_edits_recheck_readers_and_relink_without_relowering() {
+fn live_static_edits_recheck_readers_and_refresh_linked_data() {
     use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize, erase_with};
     use proverb_target::Target;
     use std::sync::Arc;
@@ -492,13 +492,21 @@ fn live_static_edits_recheck_readers_and_relink_without_relowering() {
         unreachable!()
     };
     gives.clear();
-    session
+    let before = session
         .update(&mut st, &p, target, AlwaysSpecialize, 1)
         .unwrap();
+    // No other reader owns this revision. Refresh the data without
+    // rebuilding the arena, but break weak publication cache references.
+    let previous = Arc::downgrade(before.ir());
+    let functions = before.ir().functions.as_ptr();
+    drop(before);
+    set(&mut p, extra, "10");
     set(&mut p, limit, "7");
     let changed = session
         .update(&mut st, &p, target, AlwaysSpecialize, 3)
         .unwrap();
+    assert!(previous.upgrade().is_none());
+    assert_eq!(functions, changed.ir().functions.as_ptr());
     assert_eq!(changed.retained_checks, checks - 1);
     assert_eq!(changed.lowered_instances, 0);
     assert_eq!(
