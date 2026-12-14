@@ -636,7 +636,7 @@ mod tests {
                 let (p, _) = result.expect("explicit opening");
                 crate::from_typed::fill_holes(st, &mut p.after(c::prelude())).unwrap();
             } else {
-                let error = result.err().expect("implicit reduction");
+                let error = result.expect_err("implicit reduction");
                 assert_eq!(error.diagnostic.expect("proof diagnostic").code, 312);
             }
         }

@@ -685,12 +685,16 @@ impl<'a> Emit<'a> {
         // `prove!(P) by e`: `e` is the proof, at `P`; nothing is searched
         // (`logic.prove`), and Core checks that `e` proves `P`.
         if let Some(proof) = proof {
-            let mut proof = proof?;
+            let proof = proof?;
             if proof.role != t::Role::Proof {
                 return unsupported(n, "a proof after `by` that is not a proof");
             }
-            proof.ty = ty;
-            return Ok(proof);
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty,
+                role: t::Role::Proof,
+                kind: t::ExprKind::ByProof(Box::new(proof)),
+            });
         }
         let kind = match n.kind() {
             K::ProveExpr if let Some(proc) = procedure => {

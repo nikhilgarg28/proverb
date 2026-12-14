@@ -6851,3 +6851,34 @@ fn chapter13_entry_may_discard_only_checked_logical_guarantees() {
         text(&wrong)
     );
 }
+
+#[test]
+fn logical_reads_observe_exclusive_reborrows() {
+    let w = Workspace::new();
+    let check = |body: &str| {
+        w.write("main.prvb",format!("fn change(mut n: u32) {{ let old = snap!(n); let outer = &mut n; let inner = &mut outer; inner = 42u32; {body} }}"));
+        w.run(&["check", "--loose", "main.prvb"])
+    };
+    success(check("prove!(old === old); prove!(inner === 42);"));
+    for held in ["outer", "n"] {
+        let out = check(&format!("prove!({held} === {held});"));
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(text(&out).contains("P0307"), "{}", text(&out));
+    }
+}
+
+#[test]
+fn nested_explicit_proofs_must_establish_the_outer_proposition() {
+    let w = Workspace::new();
+    let check = |proof: &str| {
+        w.write(
+            "main.prvb",
+            format!("fn f(n: u32) {{ prove!(n === n) by {proof}; }}"),
+        );
+        w.run(&["check", "--loose", "main.prvb"])
+    };
+    success(check("prove!(n === n)"));
+    let wrong = check("prove!(0 === 0)");
+    assert_eq!(wrong.status.code(), Some(1), "{}", text(&wrong));
+    assert!(text(&wrong).contains("P0200"), "{}", text(&wrong));
+}
