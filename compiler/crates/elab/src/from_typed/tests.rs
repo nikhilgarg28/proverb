@@ -2883,6 +2883,7 @@ fn get_elem(bound: u64) -> t::TypedDecl {
             base,
             index,
             via: None,
+            proof: None,
         },
     );
     let tail = b.e(
@@ -2990,6 +2991,7 @@ fn an_unsupported_form_is_reported_at_its_node() {
             base,
             index,
             via: None,
+            proof: None,
         },
     );
     let node = elem.node;
