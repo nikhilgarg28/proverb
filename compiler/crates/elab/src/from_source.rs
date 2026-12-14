@@ -754,7 +754,52 @@ fn relay(x: Ptr<u32>, y: Ptr<u32>) needs(first: &Seat<u32>(x.addr), second: &Sea
                 "relay(r: &mut Seat(1))",
             )
             .replace("inspect();", "inspect(&mut r);");
+        let fraction = r#"
+use std::perm::Fungible;
+use std::mem::Frac;
+#[derive(!Discard)]
+perm Share(f: Frac) { fixed: @(true) }
+impl<f: Frac> Fungible for Share(f) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn inspect<f: Frac>() needs(&Share(f)) {}
+fn relay() needs(&Share(1)) { inspect<1>(); }
+"#;
         for (program, expected) in [
+            (
+                source
+                    .replace(
+                        "inspect() needs(s: &Seat(1))",
+                        "inspect<r: Nat>() needs(s: &Seat(r))",
+                    )
+                    .replace("inspect();", "inspect<1>();"),
+                true,
+            ),
+            (
+                source
+                    .replace(
+                        "inspect() needs(s: &Seat(1))",
+                        "inspect<r: Nat>() needs(s: &Seat(r))",
+                    )
+                    .replace("inspect();", "inspect<2>();"),
+                false,
+            ),
+            (fraction.to_owned(), true),
+            (fraction.replace("inspect<1>", "inspect"), false),
+            (
+                fraction
+                    .replace("&Share(1)", "&Share(Frac::half())")
+                    .replace("inspect<1>", "inspect<{Frac::half()}>"),
+                true,
+            ),
+            (fraction.replace("&Share(1)", "&Share(Frac::half())"), false),
+            (
+                fraction.replace(
+                    "relay() needs(&Share(1)) { inspect<1>",
+                    "relay<q: Frac>() needs(&Share(q)) { inspect<q>",
+                ),
+                true,
+            ),
             (
                 exclusive.replace(
                     "relay(r: &mut Seat(1))",
@@ -796,11 +841,24 @@ fn relay(x: Ptr<u32>, y: Ptr<u32>) needs(first: &Seat<u32>(x.addr), second: &Sea
                 proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
             let checked = proverb_types::check_with_locals(&resolved, 1);
             assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let mut own = own_trees(&resolved, &checked).expect("typed trees");
             let st = &mut c::new_store();
-            let env = std_env(st, &resolved, &checked, 64)
-                .expect("std")
-                .with(st, &own);
+            let std = std_trees(&resolved, &checked).expect("std");
+            let env = Env::of(st, 64, &std).with(st, &own);
+            if program.contains("perm Share") {
+                // Frac and its checked constructors are ordinary standard
+                // declarations and do not belong to the Core prelude.
+                own.splice(
+                    ..0,
+                    std.into_iter().filter(|d| {
+                        let path = d.path_of(d.path);
+                        path.starts_with("std::mem::")
+                            && (path.ends_with("::Frac")
+                                || path.ends_with("::whole_share")
+                                || path.ends_with("::half"))
+                    }),
+                );
+            }
             let lowered = elaborate_program_with_origins(st, &env, &own);
             if !expected {
                 let Err(error) = lowered else {

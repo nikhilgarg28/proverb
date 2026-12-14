@@ -10486,3 +10486,41 @@ fn relay(x: Ptr<u32>, y: Ptr<u32>)
         );
     }
 }
+
+#[test]
+fn partial_values_storage_fixes_the_share_before_search() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("fraction.prvb", s);
+        w.run(&["check", "fraction.prvb", "--chapter13"])
+    };
+    let source = r#"use std::perm::Fungible;
+use std::mem::Frac;
+#[derive(!Discard)]
+pub perm Share(f: Frac) { fixed: @(true) }
+impl<f: Frac> Fungible for Share(f) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+fn inspect<f: Frac>() needs(&Share(f)) {}
+fn relay() needs(&Share(1)) { inspect<1>(); }
+fn half() needs(&Share(Frac::half())) { inspect<{Frac::half()}>(); }
+fn forward<q: Frac>() needs(&Share(q)) { inspect<q>(); }
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    for (bad, expected) in [
+        (
+            source.replace("inspect<1>", "inspect"),
+            "write the generic argument f",
+        ),
+        (source.replace("&Share(1)", "&Share(Frac::half())"), "P0224"),
+        (source.replace("inspect<1>", "inspect<2>"), "P0200"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains(expected) && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}

@@ -243,7 +243,7 @@ impl<'a> Emit<'a> {
     }
 
     /// `{e}`: the term `e`; a bare name `p`: the term `p`.
-    fn index_term(&mut self, block: Node<'a>) -> R<t::Expr> {
+    pub(super) fn index_term(&mut self, block: Node<'a>) -> R<t::Expr> {
         if block.kind() == K::PathType {
             return self.read(block);
         }

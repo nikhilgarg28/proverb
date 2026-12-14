@@ -602,6 +602,28 @@ struct Common {
     never: Ty,
 }
 
+/// Generic arguments written at this call, excluding the receiver's
+/// own arguments. Shared with typed emission so the two agree.
+pub(crate) fn call_generics(n: Node<'_>) -> Option<Node<'_>> {
+    if n.kind() == K::MethodCall {
+        n.child(K::GenericArgs)
+    } else {
+        n.children().find(|n| is_expr(n.kind())).and_then(|callee| {
+            if callee.kind() == K::QualifiedExpr {
+                callee.child(K::GenericArgs)
+            } else {
+                last_args(callee)
+            }
+        })
+    }
+}
+
+pub(crate) fn own_generics(declaration: Node<'_>) -> usize {
+    declaration.child(K::Generics).map_or(0, |g| {
+        g.children().filter(|p| p.child(K::Ident).is_some()).count()
+    })
+}
+
 fn is_expr(k: K) -> bool {
     !k.is_token()
         && !matches!(
@@ -6004,17 +6026,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn call_types(&mut self, n: Node<'r>, f: &FnSig) -> Vec<Ty> {
-        let written = if n.kind() == K::MethodCall {
-            n.child(K::GenericArgs)
-        } else {
-            n.children().find(|n| is_expr(n.kind())).and_then(|callee| {
-                if callee.kind() == K::QualifiedExpr {
-                    callee.child(K::GenericArgs)
-                } else {
-                    last_args(callee)
-                }
-            })
-        };
+        let written = call_generics(n);
         self.generic_arguments(n, f, written)
     }
 
@@ -6027,9 +6039,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return arguments;
         };
         let declaration = self.cx.reader.node(f.file, f.node);
-        let own = declaration.child(K::Generics).map_or(0, |g| {
-            g.children().filter(|p| p.child(K::Ident).is_some()).count()
-        });
+        let own = own_generics(declaration);
         let offset = f.generics.len() - own;
         let given: Vec<_> = written.children().filter(|g| !g.is_token()).collect();
         // the parameters a call leaves out take their defaults
@@ -6048,6 +6058,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         for (i, given) in given.into_iter().take(own).enumerate() {
             if let Some(expected) = f.generics[offset + i].opaque_index {
+                if !f.record_needs.is_empty()
+                    && self.cx.reader.std().is_std_item(expected, "mem", "Frac")
+                    && matches!(given.kind(), K::Lit | K::Block)
+                {
+                    let empty = self.tys.mk_list(&[]);
+                    let ty = self.mk(Kind::Adt(expected, empty));
+                    self.logical(|s| s.check(given, Some(&Exp { ty, why: None })));
+                    // Keep this occurrence distinct during inference. Core
+                    // receives the checked term, never the syntax identity.
+                    arguments[offset + i] = self.mk(Kind::LocalIndex(given.index(), expected));
+                    continue;
+                }
                 let binding = index_binding(&self.cx.reader, self.file, given);
                 // Preserve the local value's declaration for type inference.
                 // Elaboration must supply the checked value at the call.
@@ -6062,6 +6084,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.type_lowerer()
                         .index_argument_with_binding(given, expected, binding)
                 };
+            } else if f.generics[offset + i].kind == GenericKind::Logical
+                && !f.record_needs.is_empty()
+                && let Some(&Some(ty)) = f.logical_tys.get(offset + i)
+            {
+                // A written share belongs to the call, before any implicit
+                // search for the permission (`fn.contract.determined`).
+                let exp = Exp {
+                    ty: self.tys.subst(ty, &arguments),
+                    why: None,
+                };
+                self.logical(|s| s.check(given, Some(&exp)));
             } else if f.generics[offset + i].kind == GenericKind::Length {
                 arguments[offset + i] = self.type_lowerer().length_argument(given);
             } else if f.generics[offset + i].kind == GenericKind::Type {
@@ -6094,9 +6127,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// take theirs if the body's inference leaves them unfixed.
     fn call_defaults(&mut self, n: Node<'r>, f: &FnSig, arguments: &mut [Ty], written: usize) {
         let declaration = self.cx.reader.node(f.file, f.node);
-        let own = declaration.child(K::Generics).map_or(0, |g| {
-            g.children().filter(|p| p.child(K::Ident).is_some()).count()
-        });
+        let own = own_generics(declaration);
         for i in f.generics.len() - own + written..f.generics.len() {
             let p = &f.generics[i];
             if p.kind != GenericKind::Type || p.opaque_index.is_some() || self.determined(f, i) {

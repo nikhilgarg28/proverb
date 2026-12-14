@@ -1272,3 +1272,18 @@ address or payload match and P0312 on an invalid law. These examples
 check borrowing a permission. They perform no memory access.
 All 19 driver and replay tests in this selection passed. The selected
 whole-input regression also passed again. Workspace Clippy passed.
+
+### Fixing the share before lookup
+
+The caller can pass a logical literal, a checked fraction expression in
+braces, or a parameter from its own signature. A permission in scope
+cannot fill an omitted explicit index. With only a whole share in scope,
+`inspect()` still requires the caller to write `inspect<1>()`. With
+only a half share, `inspect<1>()` fails with P0224. The CLI also rejects
+`inspect<2>()` with P0200. The test uses the standard library's actual
+`Frac` constructors and checks the resulting Core calls.
+
+The model passed all 537 behavior cases, 122 deed comparisons and 640
+JSON round trips including the four new receipt equalities. The recorded
+type and typed-tree suites and workspace Clippy passed. The CLI check
+of the share cases passed, including the missing-index diagnostic.

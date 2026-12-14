@@ -7882,6 +7882,25 @@ impl<'a> Body<'a> {
         }
         let path = self.tys.path(callee.item);
         let Some((generics, props)) = self.tys.env.fn_proofs.get(&path) else {
+            if let Some(req) = self.tys.env.record_requests.get(&path)
+                && let Some((name, _)) = req
+                    .generics
+                    .iter()
+                    .zip(&callee.logical)
+                    .find(|(_, e)| matches!(e.kind, t::ExprKind::Hole))
+            {
+                return Err(Unsupported {
+                    node,
+                    construct: "a missing logical argument in a permission contract",
+                    diagnostic: Some(SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                        message: "this call must fix the index before looking up a permission",
+                        help: format!("write the generic argument {name} at the call"),
+                    }),
+                    internal: false,
+                });
+            }
             return unsupported(node, "a generic logical argument left to infer");
         };
         let mut solved: Vec<(String, Option<c::TmTree>)> = vec![];

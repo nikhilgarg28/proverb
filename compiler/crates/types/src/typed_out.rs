@@ -1579,6 +1579,28 @@ impl<'a> Emit<'a> {
             if g.kind != GenericKind::Logical {
                 continue;
             }
+            if !sig.record_needs.is_empty()
+                && let Some(written) = crate::check::call_generics(self.node(n.index()))
+            {
+                let decl = self
+                    .resolved
+                    .world
+                    .file(sig.file)
+                    .parsed
+                    .tree
+                    .node(sig.node);
+                let offset = sig.generics.len() - crate::check::own_generics(decl);
+                if let Some(position) = i.checked_sub(offset)
+                    && let Some(arg) = written.children().filter(|c| !c.is_token()).nth(position)
+                    && self.body.exprs.contains_key(&arg.index())
+                {
+                    logical.push(match arg.kind() {
+                        K::PathType | K::Block => self.index_term(arg)?,
+                        _ => self.term(arg)?,
+                    });
+                    continue;
+                }
+            }
             // an opaque index: the parameter in scope the call's types fix
             // it to, else a hole at its type
             if let Some(opaque) = g.opaque_index {

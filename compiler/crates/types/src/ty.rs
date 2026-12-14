@@ -213,7 +213,7 @@ pub enum Kind {
     /// A type that could not be found; an error has been reported. It
     /// agrees with every type, so that one mistake is reported once.
     Error,
-    /// A local immutable logical binder used by an erased permission step call.
+    /// A local immutable logical binder or a checked share expression at a call.
     LocalIndex(u32, ItemId),
     /// The logical natural numbers (`types.logical`).
     Nat,

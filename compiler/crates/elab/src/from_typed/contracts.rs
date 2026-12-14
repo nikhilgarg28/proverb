@@ -11,7 +11,7 @@ use super::{
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Requests {
     types: Vec<String>,
-    generics: Vec<String>,
+    pub(super) generics: Vec<String>,
     params: Vec<String>,
     indices: Vec<(usize, Vec<c::TmTree>)>,
 }
