@@ -4,7 +4,7 @@ use crate::build::{Scratch, backend_error, cranelift_objects};
 use crate::build_options::{Backend, Mode, Options};
 use crate::manifest::Resolution;
 use crate::package_graph::PackageGraph;
-use crate::pipeline::{self, Core, Failure, Metadata, PackageInput, Result};
+use crate::pipeline::{self, Chapter13, Failure, Metadata, PackageInput, Result};
 use crate::timings::Timings;
 use proverb_resolve::Resolved;
 use proverb_syntax::{Kind, Node, Span, parse_module};
@@ -866,17 +866,12 @@ fn load(
 }
 
 fn check(
-    core: &mut Core,
+    input: &mut Chapter13,
     loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     live: Option<&mut session::Session<'_>>,
 ) -> Result<proverb_codegen::VerifiedProgram> {
-    let Core::Chapter13(input) = core else {
-        return Err(backend_error(
-            "expected source input for a test target".into(),
-        ));
-    };
     // Diagnose invalid declarations before the generated call can
     // fail (e.g. trying to forward the same root twice). The bridge
     // is still checked normally before we publish any entry.

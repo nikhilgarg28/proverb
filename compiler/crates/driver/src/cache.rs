@@ -2,8 +2,6 @@
 use crate::build::Scratch;
 use crate::build_options::Options;
 use crate::manifest::{Resolution, Selected};
-use crate::timings::Timings;
-use proverb_core::check_memo::CheckMemo;
 use proverb_resolve::CrateEdges;
 use proverb_syntax::{Parsed, parse_module};
 use serde::{Serialize, de::DeserializeOwned};
@@ -24,12 +22,6 @@ pub struct TargetCache {
     #[cfg(feature = "kv")]
     configuration_context: Digest,
     directory: PathBuf,
-    /// What every configuration of the same packages and target shares:
-    /// the per-item stages, whose keys already cover each item's selected
-    /// text, so a configuration that selects the same item reuses it
-    /// (`issues/configuration-in-every-key.md`).
-    shared: PathBuf,
-    shared_context: Digest,
     /// What every build with this compiler and target shares: the stages
     /// keyed by identity and recorded dependencies (RFC 0056), whatever
     /// the packages, their layout or the configuration.
@@ -156,32 +148,10 @@ impl TargetCache {
             #[cfg(feature = "kv")]
             configuration_context: context,
             directory: at(context),
-            shared: at(shared_context),
-            shared_context,
             items: at(items),
             source: Mutex::default(),
             usage: Mutex::default(),
         })
-    }
-
-    pub fn checked<'a>(
-        &self,
-        program: &'a proverb_core::Program,
-        threads: usize,
-        timings: &mut Timings,
-    ) -> Result<proverb_erase::Checked<'a>, proverb_erase::Error> {
-        let mut memo = CheckMemo::new(
-            self.shared_context,
-            self.read_shared("core.json").unwrap_or_default(),
-        );
-        let result = timings.measure("core-check+erase-prepare", || {
-            proverb_erase::Checked::with_memo(program, threads, &mut memo)
-        });
-        timings.reuse("core-check", memo.reused, memo.checked);
-        if result.is_ok() && memo.checked != 0 {
-            self.write_shared("core.json", &memo.receipts());
-        }
-        result
     }
 
     pub fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
@@ -191,17 +161,6 @@ impl TargetCache {
     pub fn write(&self, name: &str, value: &impl Serialize) {
         if let Ok(bytes) = serde_json::to_vec(value) {
             write(&self.directory.join(name), &bytes);
-        }
-    }
-
-    /// A whole-program memo of per-item receipts, shared by configurations.
-    fn read_shared<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
-        serde_json::from_slice(&read(&self.shared.join(name))?).ok()
-    }
-
-    fn write_shared(&self, name: &str, value: &impl Serialize) {
-        if let Ok(bytes) = serde_json::to_vec(value) {
-            write(&self.shared.join(name), &bytes);
         }
     }
 

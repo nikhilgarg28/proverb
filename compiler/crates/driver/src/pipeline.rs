@@ -67,16 +67,9 @@ pub struct Location {
     pub name: String,
     pub file: usize,
     pub span: Span,
-    declaration: u32,
-}
-/// The Core a loaded package compiles from.
-pub enum Core {
-    /// The old Core, from the old elaboration.
-    Legacy(Box<proverb_core::Program>),
-    /// A source program checked through Chapter 13.
-    Chapter13(Box<Chapter13>),
 }
 pub struct Chapter13 {
+    pub target: proverb_target::Target,
     /// The program's private layer over the sealed library.
     pub store: proverb_store::terms::Store,
     /// The program after the toolchain's checked standard library (and
@@ -84,6 +77,7 @@ pub struct Chapter13 {
     pub program: proverb_core::chapter13::Program,
     pub source: Chapter13Source,
 }
+#[derive(Default)]
 pub struct Chapter13Source {
     /// Trusted declarations in the checked prefix have no body origins
     /// in this program. Keep their locations only for an inventory.
@@ -99,7 +93,7 @@ pub struct Chapter13Source {
     pub main: Option<String>,
 }
 pub struct Loaded {
-    pub core: Core,
+    pub core: Chapter13,
     pub metadata: Metadata,
 }
 /// Source locations, test registration and artifact context remain
@@ -159,32 +153,6 @@ impl Metadata {
         let d = Diagnostic::new(Code(failure.code), message, at.span(), "here").help(failure.help);
         diagnostic(file, &d, json);
         Failure::reported()
-    }
-
-    pub fn report_index_obligation(&self, error: &str, json: bool) -> Option<Failure> {
-        let name = proverb_elab::index_obligation_function(error)?;
-        self.report_obligation(name, json, proverb_elab::index_obligation)
-    }
-
-    pub fn report_missing_scalar(&self, error: &str, json: bool) -> Option<Failure> {
-        let name = proverb_elab::unproved_character_function(error)?;
-        self.report_obligation(name, json, proverb_elab::character_proof_diagnostic)
-    }
-
-    fn report_obligation(
-        &self,
-        name: &str,
-        json: bool,
-        locate: fn(proverb_syntax::Node<'_>, &str) -> Option<proverb_syntax::Diagnostic>,
-    ) -> Option<Failure> {
-        let location = self
-            .locations
-            .iter()
-            .find(|location| location.name == name)?;
-        let file = &self.files[location.file];
-        let declaration = file.tree.node(location.declaration);
-        diagnostic(file, &locate(declaration, &file.text)?, json);
-        Some(Failure::reported())
     }
 }
 
@@ -634,24 +602,9 @@ pub fn load_in(
         let text = timings
             .measure("read-input", || std::fs::read_to_string(path))
             .map_err(|e| Failure::io(path, e))?;
-        let program = timings.measure("parse-core", || -> Result<_> {
-            let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
-                Failure::new(
-                    900,
-                    format!("invalid core JSON: {e}"),
-                    "Supply a core program or exported fixture.",
-                )
-            })?;
-            serde_json::from_value(value.get("program").unwrap_or(&value).clone()).map_err(|e| {
-                Failure::new(
-                    900,
-                    format!("invalid core JSON: {e}"),
-                    "Supply a core program or exported fixture.",
-                )
-            })
-        })?;
+        let core = timings.measure("parse-core", || crate::core_io::read(&text))?;
         return Ok(Loaded {
-            core: Core::Legacy(Box::new(program)),
+            core,
             metadata: Metadata {
                 files: vec![],
                 locations: vec![],
@@ -1100,12 +1053,12 @@ pub fn load_in(
                 name: origin.name.clone(),
                 file,
                 span: decl.child(proverb_syntax::Kind::Ident)?.span(),
-                declaration,
             })
         })
         .collect();
     Ok(Loaded {
-        core: Core::Chapter13(Box::new(Chapter13 {
+        core: Chapter13 {
+            target: options.target,
             store: terms.take().unwrap(),
             program,
             source: Chapter13Source {
@@ -1117,7 +1070,7 @@ pub fn load_in(
                 origins,
                 main,
             },
-        })),
+        },
         metadata: Metadata {
             files: source_files(resolved),
             locations,
@@ -1247,20 +1200,6 @@ fn selected_source_key(
 }
 
 impl Metadata {
-    pub fn checked<'a>(
-        &self,
-        program: &'a proverb_core::Program,
-        threads: usize,
-        timings: &mut Timings,
-    ) -> std::result::Result<proverb_erase::Checked<'a>, proverb_erase::Error> {
-        if let Some(cache) = &self.cache {
-            cache.checked(program, threads, timings)
-        } else {
-            timings.measure("core-check+erase-prepare", || {
-                proverb_erase::Checked::new(program)
-            })
-        }
-    }
     pub fn render(&self, failure: &Failure, options: &Options) {
         if failure.reported {
             return;

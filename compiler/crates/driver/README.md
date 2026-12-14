@@ -30,6 +30,22 @@ signature. `--types` prints local types. `typecheck` retains the earlier
 name/type-only command. The developer commands `parse`, `resolve`, `elab`,
 `erase`, `emit-c`, `emit-header` and `explain` remain available.
 
+### Portable Chapter 13 Core
+
+`elab --core main.prvb > program.json` checks the source, fills its proofs
+and exports the client declarations. The envelope records the target,
+entry, foreign names and layout publications. When it names an installed
+library revision, the reader loads that exact prefix for the recorded
+target. Re-export from source after a compiler or library change.
+An explicit source library is included in the program itself.
+
+`check --core program.json`, `erase`, `emit-c` and `emit-header` verify
+the supplied evidence without running proof search. They also accept a
+Chapter 13 program relative to the prelude or a Lean fixture. Fixture fills
+are applied to the supplied declarations. The expected verdict and error
+play no role in admission. For example, changing a rejection fixture's
+`accept` field cannot make it pass.
+
 ## Artifacts and profiles
 
 `build` defaults to `--emit exe`. Other artifacts (`obj`, `c`, `header`,
@@ -73,8 +89,8 @@ replaces the output on its filesystem; a failed compile/link leaves the old
 artifact intact and retains intermediates at a printed directory. Concurrent
 builds use distinct temporary directories. `--json` writes one diagnostic
 object per line to stdout; progress and timings use stderr. Source bounds proof
-failures are reported as P0312. Other core rejections of elaborated source
-are reported as compiler bugs with saved core when possible.
+failures are reported as P0312. Unexpected Core rejections of elaborated source
+are reported as compiler bugs.
 P0902 explains entry admission; P0903 explains file/tool failures.
 
 `--timings` prints stage wall times. `--timings-json <path>` saves schema 1
@@ -86,10 +102,9 @@ erasure, backend preparation, C text/native code generation, native object
 assembly, artifact writes, C compilation and linking as applicable. Native
 C compilation is explicitly zero. LLVM reports `codegen-llvm`, `llvm-verify`,
 `llvm-optimize` and `llvm-object`; release uses O3 without LTO or fast math. Samples do not overlap; total also includes
-setup, diagnostics and small gaps. Source programs with arithmetic scope
-metadata additionally report `source-proof-scopes`: core admission with source
-fact visibility enforced before erasure or specialization. Backend admission
-still rechecks the transformed program. Timing-report serialization and program
+setup, diagnostics and small gaps. The `chapter13-check` stage checks
+proofs before erasure or specialization. Backend admission checks the
+resulting runtime IR. Timing-report serialization and program
 execution are excluded. `--threads N` selects workers, with 0 meaning all
 available cores. C compiler and linker processes use their default workers.
 For reproducible synthetic measurements with tool versions and repeated

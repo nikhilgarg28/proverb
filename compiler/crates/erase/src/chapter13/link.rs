@@ -337,6 +337,18 @@ impl<'a, 'p> Types<'a, 'p> {
             ));
         }
         for (name, export) in &foreign.structs {
+            // Publication chooses the external name, never the layout.
+            // Core files may supply this map independently of the source.
+            if !self
+                .cx
+                .structs
+                .get(name.as_str())
+                .is_some_and(|s| s.c_abi && s.type_params.is_empty() && s.indices.is_empty())
+            {
+                return Err(unsupported(
+                    "an exported layout without an extern struct declaration",
+                ));
+            }
             let id = self.runtime(&RTy::Named {
                 name: name.clone(),
                 args: vec![],
