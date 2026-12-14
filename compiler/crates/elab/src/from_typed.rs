@@ -3689,8 +3689,20 @@ impl Types<'_> {
                 perm,
             });
         }
-        if !f.needs.is_empty() || !f.gives.is_empty() {
-            return unsupported(node, "a permission step with its own `needs` or `gives`");
+        // Contract entries follow ordinary parameters in both the
+        // signature and the call's logical arguments.
+        for q in &f.needs {
+            let mut s = logic::Scope::new(&logical, &modeled, names);
+            let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            if !perm {
+                return unsupported(node, "a proof requirement on a permission step");
+            }
+            needs.push(Need {
+                name: names[q.local.0 as usize].clone(),
+                mode: mode(q.mode),
+                ty,
+                perm,
+            });
         }
         let parts: Vec<t::LocalId> = match f.result {
             Some(l) => vec![l],
@@ -3709,6 +3721,15 @@ impl Types<'_> {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             let ty = self.entry_type(node, f.ret, &mut s)?.0;
             gives.push(("result".into(), ty));
+        }
+        for g in &f.gives {
+            let mut s = logic::Scope::new(&in_scope, &modeled, names);
+            let (ty, perm) = self.entry_type(node, g.ty, &mut s)?;
+            if !perm {
+                return unsupported(node, "a proof output on a permission step");
+            }
+            gives.push((names[g.local.0 as usize].clone(), ty));
+            in_scope.push(g.local);
         }
         // a generic the signature never names is no parameter of the rule:
         // nothing at a call could give it
@@ -4587,6 +4608,137 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
         })
 }
 
+impl Types<'_> {
+    fn permission_inputs(&self, f: &t::FnDecl, sig: &c::FnSig) -> Vec<PermissionInput> {
+        f.needs
+            .iter()
+            .zip(&sig.needs[sig.needs.len() - f.needs.len()..])
+            .filter(|(q, _)| !matches!(self.d.ty(q.ty), t::Ty::Proof(_)))
+            .map(|(q, n)| PermissionInput {
+                name: n.name.clone(),
+                owned: (n.perm && q.mode == t::Mode::Val).then(|| n.ty.clone()),
+                local: q.local,
+                ty: q.ty,
+                mode: q.mode,
+                unnamed: f.locals[q.local.0 as usize].name == "_",
+            })
+            .collect()
+    }
+
+    /// Two types of the declaration are the same: one type, or a struct,
+    /// enum or permission of one path whose arguments are the same and
+    /// whose index terms are written alike (`Alive(k)` twice).
+    fn same_ty(&self, a: t::TyId, b: t::TyId) -> bool {
+        if a == b {
+            return true;
+        }
+        let d = self.d;
+        match (d.ty(a), d.ty(b)) {
+            (
+                t::Ty::Adt {
+                    path: p,
+                    args: xs,
+                    indices: is,
+                },
+                t::Ty::Adt {
+                    path: q,
+                    args: ys,
+                    indices: js,
+                },
+            ) => {
+                d.path_of(*p) == d.path_of(*q)
+                    && xs.len() == ys.len()
+                    && is.len() == js.len()
+                    && xs.iter().zip(ys).all(|(x, y)| self.same_ty(*x, *y))
+                    && is.iter().zip(js).all(|(i, j)| {
+                        let (e, f) = (d.term(*i), d.term(*j));
+                        e.kind == f.kind && self.same_ty(e.ty, f.ty)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn missing_root(&self, node: t::NodeId, root: c::RootPerm, mode: t::Mode) -> Unsupported {
+        let name = match root {
+            c::RootPerm::Abort => "Abort",
+            c::RootPerm::Heap => "Heap",
+            c::RootPerm::Globals => "Globals",
+        };
+        let borrow = match mode {
+            t::Mode::Val => "",
+            t::Mode::Shr => "&",
+            t::Mode::Mut => "&mut ",
+        };
+        Unsupported {
+            node,
+            construct: "a missing root permission",
+            internal: false,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::MissingRoot(name),
+                help: format!(
+                    "Ask the caller for `{borrow}{name}` in this function's `needs` block."
+                ),
+            }),
+        }
+    }
+
+    /// Among exact matches, prefer the newest unnamed permission,
+    /// then the newest named one (fn.contract.find.choice). Earlier
+    /// arguments can share a borrow but reserve every exclusive use.
+    fn permission_input(
+        &self,
+        perms: &mut Vec<PermissionInput>,
+        node: t::NodeId,
+        ty: t::TyId,
+        requested: t::Mode,
+        used: &[c::LArg],
+    ) -> R<String> {
+        let found = perms
+            .iter()
+            .filter(|p| {
+                let allowed = match requested {
+                    t::Mode::Shr => true,
+                    t::Mode::Mut => p.mode != t::Mode::Shr,
+                    t::Mode::Val => p.mode == t::Mode::Val,
+                };
+                allowed
+                    && self.same_ty(p.ty, ty)
+                    && !used.iter().any(|a| {
+                        matches!(a,
+                            c::LArg::Perm { k, mode } if k == &p.name
+                                && !(requested == t::Mode::Shr && *mode == c::Mode::Shr)
+                        )
+                    })
+            })
+            .max_by_key(|p| p.unnamed);
+        if let Some(p) = found {
+            let local = p.local;
+            let name = p.name.clone();
+            if requested == t::Mode::Val {
+                perms.retain(|q| q.local != local);
+            }
+            return Ok(name);
+        }
+        if let Some(root) = self.root_of(ty) {
+            return Err(self.missing_root(node, root, requested));
+        }
+        Err(Unsupported {
+            node,
+            construct: "a missing permission",
+            internal: false,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::Plain("no available permission matches the required type and passing mode"),
+                help: "Check the permission's indices and borrowing mode, or add the required permission to `needs`.".into(),
+            }),
+        })
+    }
+}
+
 /// What elaboration knows of the locals at a point: those in scope, in
 /// declaration order, those whole there, and those open
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
@@ -4776,8 +4928,11 @@ struct ScopeExit {
     pin: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct PermissionInput {
+    /// The source local survives a join under a fresh Core binder.
+    name: String,
+    owned: Option<c::LogicalTy>,
     local: t::LocalId,
     ty: t::TyId,
     mode: t::Mode,
@@ -4835,9 +4990,8 @@ struct Body<'a> {
     /// Each element place an alias was bound to, by its sequence's place
     /// and its frozen index: what logic reads the alias as.
     elements: Vec<(c::Place, c::Operand, Element)>,
-    /// The number of propositions the function gives: each return proves
-    /// them, by holes the checker fills.
-    gives: usize,
+    /// Contract outputs in declaration order, including owned permissions.
+    gives: &'a [t::Give],
     /// The entries written for the function's `gives` at the return being
     /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
     /// in place of its hole.
@@ -4923,11 +5077,12 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         .map(|a| a.deeds.clone())
         .unwrap_or_default();
     deeds.retain(|local, d| arrivals.iter().all(|a| a.deeds.get(local) == Some(d)));
-    let mut perms = arrivals
+    // Callers check permission agreement before joining. Intersecting
+    // here would silently forget a permission moved on just one path.
+    let perms = arrivals
         .first()
         .map(|a| a.perms.clone())
         .unwrap_or_default();
-    perms.retain(|p| arrivals.iter().skip(1).all(|a| a.perms.contains(p)));
     Flow {
         perms,
         deeds,
@@ -5087,11 +5242,14 @@ impl<'a> Body<'a> {
     fn loop_args(&mut self, i: usize) -> Vec<c::LArg> {
         let mut xs = self.loops[i].carry.clone();
         xs.extend(self.kept_names(i));
-        xs.into_iter()
+        let mut args: Vec<_> = xs
+            .into_iter()
             .map(|x| c::LArg::Term {
                 t: self.id(&c::TmTree::Var { x }),
             })
-            .collect()
+            .collect();
+        args.extend(Self::permission_args(&self.seg.flow));
+        args
     }
 
     /// The current names of the kept bindings loop `i` carries.
@@ -5129,12 +5287,6 @@ impl<'a> Body<'a> {
         let scope = sig.type_params.clone();
         let drop_def = sig.drop_def;
         let result_gives = result_gives(st, sig);
-        if f.gives
-            .iter()
-            .any(|g| !matches!(tys.d.ty(g.ty), t::Ty::Proof(_)))
-        {
-            return unsupported(at, "a function that gives a permission");
-        }
         // The signature already removed proof parameters and lowered each
         // runtime type. Start the body from those exact modes and types.
         let mut params = Vec::with_capacity(sig.params.len());
@@ -5152,17 +5304,7 @@ impl<'a> Body<'a> {
             None
         };
         let flow = Flow {
-            perms: f
-                .needs
-                .iter()
-                .filter(|q| !matches!(tys.d.ty(q.ty), t::Ty::Proof(_)))
-                .map(|q| PermissionInput {
-                    local: q.local,
-                    ty: q.ty,
-                    mode: q.mode,
-                    unnamed: f.locals[q.local.0 as usize].name == "_",
-                })
-                .collect(),
+            perms: tys.permission_inputs(f, sig),
             deeds: Default::default(),
             once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
@@ -5191,7 +5333,7 @@ impl<'a> Body<'a> {
             aliases: BTreeMap::new(),
             alias_temps: BTreeSet::new(),
             elements: vec![],
-            gives: f.gives.len(),
+            gives: &f.gives,
             result_gives,
             result_temp: None,
             giving: None,
@@ -5352,14 +5494,14 @@ impl<'a> Body<'a> {
         };
         // the proofs written are read before the drops
         let given = match self.giving.take() {
-            Some(entries) => Some(self.entries(self.at, &entries)?),
+            Some(entries) => Some(self.return_entries(entries)?),
             None => None,
         };
         self.release_aliases(0);
         self.drop_all()?;
         let gives = match given {
             Some(gives) => gives,
-            None => self.give_holes(),
+            None => self.return_entries(vec![])?,
         };
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
         Ok(())
@@ -5380,7 +5522,7 @@ impl<'a> Body<'a> {
             return unsupported(self.at, "an accessor yielding a place it owns");
         }
         self.drop_all()?;
-        let gives = self.give_holes();
+        let gives = self.return_entries(vec![])?;
         self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
     }
@@ -6263,7 +6405,7 @@ impl<'a> Body<'a> {
             self.end_with(case, children);
             return Ok(());
         }
-        let (flow, listed) = self.merge(&base.scope, &arrivals, &written);
+        let (mut flow, listed) = self.merge(&base.scope, &arrivals, &written)?;
         let rest = (
             case,
             vec![Origin {
@@ -6272,6 +6414,11 @@ impl<'a> Body<'a> {
             }],
         );
         let params = self.join_proofs.remove(&j).unwrap_or_default();
+        let params = self
+            .permission_params(&mut flow)
+            .into_iter()
+            .chain(params)
+            .collect();
         self.push(Frame::Join {
             j,
             listed,
@@ -6433,6 +6580,58 @@ impl<'a> Body<'a> {
         paths(self)
     }
 
+    /// Core keeps loans at a join but transfers each owned permission
+    /// through an explicit parameter. Use declaration order on both ends.
+    fn permission_args(flow: &Flow) -> impl Iterator<Item = c::LArg> + '_ {
+        flow.perms
+            .iter()
+            .filter(|p| p.owned.is_some())
+            .map(|p| c::LArg::Perm {
+                k: p.name.clone(),
+                mode: c::Mode::Val,
+            })
+    }
+
+    fn permission_params(&mut self, flow: &mut Flow) -> Vec<(String, c::LogicalTy)> {
+        flow.perms
+            .iter_mut()
+            .filter_map(|p| {
+                let ty = p.owned.as_ref()?;
+                p.name = self.fresh("perm");
+                Some((p.name.clone(), ty.clone()))
+            })
+            .collect()
+    }
+
+    /// Only paths that reach this point participate. A loop head also
+    /// has its entry path, so a backedge must preserve its permissions.
+    fn check_permissions(&self, arrivals: &[Flow], backedge: bool) -> R<()> {
+        if arrivals.windows(2).any(|pair| {
+            pair[0]
+                .perms
+                .iter()
+                .map(|p| p.local)
+                .ne(pair[1].perms.iter().map(|p| p.local))
+        }) {
+            return Err(Unsupported {
+                node: self.at,
+                construct: "a permission available on only one path",
+                internal: false,
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::PERMISSION_ON_ONE_PATH.0,
+                    message: SourceMessage::Plain(if backedge {
+                        "the next iteration must start with the same permissions"
+                    } else {
+                        "a permission is available on only one path"
+                    }),
+                    help: "Keep the same permissions on every path that continues.".into(),
+                }),
+            });
+        }
+        Ok(())
+    }
+
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
     /// (`values.open.join`); with the whole ones written on the way, each
@@ -6442,14 +6641,15 @@ impl<'a> Body<'a> {
         base: &[String],
         arrivals: &[Flow],
         written: &BTreeSet<String>,
-    ) -> (Flow, Vec<(String, String)>) {
+    ) -> R<(Flow, Vec<(String, String)>)> {
+        self.check_permissions(arrivals, false)?;
         let flow = agree(base, arrivals);
         let listed = base
             .iter()
             .filter(|x| flow.whole.contains(*x) && written.contains(*x))
             .map(|x| (x.clone(), self.fresh("v")))
             .collect();
-        (flow, listed)
+        Ok((flow, listed))
     }
 
     // -- statements ---------------------------------------------------------
@@ -6532,6 +6732,8 @@ impl<'a> Body<'a> {
         self.seg.flow.whole.insert(v);
         self.seg.flow.perms.push(PermissionInput {
             local: pin,
+            name: pin_name.clone(),
+            owned: None,
             ty: self.locals[pin.0 as usize].ty,
             mode: t::Mode::Shr,
             unnamed: true,
@@ -7102,10 +7304,12 @@ impl<'a> Body<'a> {
                     .iter()
                     .filter(|p| self.tys.root_of(p.ty) == Some(c::RootPerm::Abort))
                     .max_by_key(|p| p.unnamed);
-                let Some(PermissionInput { local: x, .. }) = held else {
-                    return Err(self.missing_root(e.node, c::RootPerm::Abort, t::Mode::Shr));
+                let Some(PermissionInput { name, .. }) = held else {
+                    return Err(self
+                        .tys
+                        .missing_root(e.node, c::RootPerm::Abort, t::Mode::Shr));
                 };
-                let k = self.names[x.0 as usize].clone();
+                let k = name.clone();
                 if !self.ended() {
                     self.end_with(c::Stmt::Abort { k }, vec![]);
                 }
@@ -7362,6 +7566,7 @@ impl<'a> Body<'a> {
         self.end_to(self.loops[i].depth)?;
         self.loops[i].breaks.push(self.seg.flow.clone());
         let l = self.loops[i].l.clone();
+        args.extend(Self::permission_args(&self.seg.flow));
         self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
     }
@@ -7614,7 +7819,12 @@ impl<'a> Body<'a> {
                 w1.union(&w2).cloned().collect(),
             )
         };
-        let (flow, listed) = self.merge(&base.scope, &arrivals, &written);
+        let (mut flow, listed) = self.merge(&base.scope, &arrivals, &written)?;
+        let params = self
+            .permission_params(&mut flow)
+            .into_iter()
+            .chain(params)
+            .collect();
         self.push(Frame::Join {
             j,
             listed,
@@ -7862,8 +8072,9 @@ impl<'a> Body<'a> {
         }
         let l = self.fresh("l");
         let base = self.seg.flow.clone();
-        let fresh = self.fresh;
         let mut head = base.clone();
+        let head_permissions = self.permission_params(&mut head);
+        let fresh = self.fresh;
         // the proofs of the kept bindings on entry: the body is run again
         // with a parameter for each kept binding it is found to assign
         let names = self.names.clone();
@@ -7906,6 +8117,7 @@ impl<'a> Body<'a> {
             r?;
             let mut seen = vec![head.clone()];
             seen.extend(cx.conts.iter().cloned());
+            self.check_permissions(&seen, true)?;
             let next = agree(&base.scope, &seen);
             let more: Vec<t::LocalId> = cx
                 .kept_written
@@ -7955,11 +8167,11 @@ impl<'a> Body<'a> {
                 _ => (x.clone(), self.fresh("v")),
             })
             .collect();
-        let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written);
+        let (mut flow, exit_listed) = self.merge(&base.scope, &cx.breaks, &written)?;
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
-        let exit_params = gives_params
+        let mut exit_params: Vec<_> = gives_params
             .into_iter()
             .chain(kept_exit)
             .chain(never.iter().map(|z| {
@@ -7999,6 +8211,9 @@ impl<'a> Body<'a> {
         };
         params.extend(kept_params);
         inits.extend(kept_inits);
+        params.extend(head_permissions);
+        inits.extend(Self::permission_args(&base));
+        exit_params.extend(self.permission_params(&mut flow));
         self.push(Frame::Loop {
             l,
             listed,
@@ -8201,7 +8416,7 @@ impl<'a> Body<'a> {
     /// A jump to `j`, with a hole for each proof it carries.
     fn jump(&mut self, j: String) -> c::Stmt {
         let n = self.join_proofs.get(&j).map_or(0, Vec::len);
-        let args = (0..n)
+        let mut args: Vec<_> = (0..n)
             .map(|_| {
                 let id = self.next_id;
                 self.next_id += 1;
@@ -8210,6 +8425,7 @@ impl<'a> Body<'a> {
                 }
             })
             .collect();
+        args.splice(..0, Self::permission_args(&self.seg.flow));
         c::Stmt::Jump { j, args }
     }
 
@@ -8728,119 +8944,6 @@ impl<'a> Body<'a> {
         })
     }
 
-    /// Two types of the declaration are the same: one type, or a struct,
-    /// enum or permission of one path whose arguments are the same and
-    /// whose index terms are written alike (`Alive(k)` twice).
-    fn same_ty(&self, a: t::TyId, b: t::TyId) -> bool {
-        if a == b {
-            return true;
-        }
-        let d = self.tys.d;
-        match (d.ty(a), d.ty(b)) {
-            (
-                t::Ty::Adt {
-                    path: p,
-                    args: xs,
-                    indices: is,
-                },
-                t::Ty::Adt {
-                    path: q,
-                    args: ys,
-                    indices: js,
-                },
-            ) => {
-                d.path_of(*p) == d.path_of(*q)
-                    && xs.len() == ys.len()
-                    && is.len() == js.len()
-                    && xs.iter().zip(ys).all(|(x, y)| self.same_ty(*x, *y))
-                    && is.iter().zip(js).all(|(i, j)| {
-                        let (e, f) = (d.term(*i), d.term(*j));
-                        e.kind == f.kind && self.same_ty(e.ty, f.ty)
-                    })
-            }
-            _ => false,
-        }
-    }
-
-    fn missing_root(&self, node: t::NodeId, root: c::RootPerm, mode: t::Mode) -> Unsupported {
-        let name = match root {
-            c::RootPerm::Abort => "Abort",
-            c::RootPerm::Heap => "Heap",
-            c::RootPerm::Globals => "Globals",
-        };
-        let borrow = match mode {
-            t::Mode::Val => "",
-            t::Mode::Shr => "&",
-            t::Mode::Mut => "&mut ",
-        };
-        Unsupported {
-            node,
-            construct: "a missing root permission",
-            internal: false,
-            diagnostic: Some(SourceError {
-                file: self.tys.d.file,
-                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::MissingRoot(name),
-                help: format!(
-                    "Ask the caller for `{borrow}{name}` in this function's `needs` block."
-                ),
-            }),
-        }
-    }
-
-    /// Among exact matches, prefer the newest unnamed permission,
-    /// then the newest named one (fn.contract.find.choice). Earlier
-    /// arguments can share a borrow but reserve every exclusive use.
-    fn permission_input(
-        &mut self,
-        node: t::NodeId,
-        ty: t::TyId,
-        requested: t::Mode,
-        used: &[c::LArg],
-    ) -> R<t::LocalId> {
-        let found = self
-            .seg
-            .flow
-            .perms
-            .iter()
-            .filter(|p| {
-                let allowed = match requested {
-                    t::Mode::Shr => true,
-                    t::Mode::Mut => p.mode != t::Mode::Shr,
-                    t::Mode::Val => p.mode == t::Mode::Val,
-                };
-                allowed
-                    && self.same_ty(p.ty, ty)
-                    && !used.iter().any(|a| {
-                        matches!(a,
-                            c::LArg::Perm { k, mode } if k == &self.names[p.local.0 as usize]
-                                && !(requested == t::Mode::Shr && *mode == c::Mode::Shr)
-                        )
-                    })
-            })
-            .max_by_key(|p| p.unnamed);
-        if let Some(&p) = found {
-            if requested == t::Mode::Val {
-                self.seg.flow.perms.retain(|q| q.local != p.local);
-            }
-            return Ok(p.local);
-        }
-        if let Some(root) = self.tys.root_of(ty) {
-            return Err(self.missing_root(node, root, requested));
-        }
-        Err(Unsupported {
-            node,
-            construct: "a missing permission",
-            internal: false,
-            diagnostic: Some(SourceError {
-                file: self.tys.d.file,
-                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::Plain("no available permission matches this call"),
-                help: "Check the permission's indices and borrowing mode, or add the required permission to `needs`.".into(),
-            }),
-        })
-    }
-
     /// The logical arguments of a call, one per entry of the callee's
     /// `needs`: a written proof is its term; a permission is the caller's
     /// own entry of that exact type (`fn.contract.find`).
@@ -8876,14 +8979,14 @@ impl<'a> Body<'a> {
                     ty,
                     mode: t::Mode::Shr,
                 } if !self.tys.perm_ty(*ty) && !self.tys.held_ty(*ty) => {
-                    let x = self.permission_input(node, *ty, t::Mode::Shr, &out)?;
+                    let x = self.tys.permission_input(&mut self.seg.flow.perms, node, *ty, t::Mode::Shr, &out)?;
                     c::LArg::Term {
-                        t: c::tree::id(self.st, &c::TmTree::Var { x: self.names[x.0 as usize].clone() }),
+                        t: c::tree::id(self.st, &c::TmTree::Var { x }),
                     }
                 }
                 t::Entry::Perm { ty, mode: m } => {
-                    let x = self.permission_input(node, *ty, *m, &out)?;
-                    c::LArg::Perm { k: self.names[x.0 as usize].clone(), mode: mode(*m) }
+                    let x = self.tys.permission_input(&mut self.seg.flow.perms, node, *ty, *m, &out)?;
+                    c::LArg::Perm { k: x, mode: mode(*m) }
                 }
             });
         }
@@ -8983,18 +9086,20 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    /// The proofs of a return: a hole for each proposition the function
-    /// gives (`fn.contract.discharge`).
-    fn give_holes(&mut self) -> Vec<c::LArg> {
-        (0..self.gives)
-            .map(|_| {
-                let id = self.next_id;
-                self.next_id += 1;
-                c::LArg::Term {
-                    t: c::tree::id(self.st, &c::TmTree::Hole { id }),
-                }
-            })
-            .collect()
+    /// Only propositions may be left to proof search. A permission in
+    /// `gives` consumes an owned binding even when the return omits `#`.
+    fn return_entries(&mut self, mut entries: Vec<t::Entry>) -> R<Vec<c::LArg>> {
+        entries.resize_with(self.gives.len(), || t::Entry::Hole);
+        for (entry, give) in entries.iter_mut().zip(self.gives) {
+            if matches!(entry, t::Entry::Hole) && !matches!(self.tys.d.ty(give.ty), t::Ty::Proof(_))
+            {
+                *entry = t::Entry::Perm {
+                    ty: give.ty,
+                    mode: t::Mode::Val,
+                };
+            }
+        }
+        self.entries(self.at, &entries)
     }
 
     /// A logical term of the body, its current values numbered on.
@@ -9704,12 +9809,13 @@ impl<'a> Body<'a> {
                     .filter(|(a, _)| a == j)
                     .map(|(_, f)| f.clone())
                     .collect();
-                let (flow, listed) = fx.merge(&inner.scope, &entries, &written);
+                let (mut flow, listed) = fx.merge(&inner.scope, &entries, &written)?;
                 let at = fx.at;
+                let mut params = fx.permission_params(&mut flow);
                 let child = Seg::new(flow);
                 let parent = mem::replace(&mut fx.seg, child);
                 fx.at = arms[i].node;
-                let params = fx.named_params(arms[i].name, arms[i].node)?;
+                params.extend(fx.named_params(arms[i].name, arms[i].node)?);
                 let r = fx.arm_code(
                     &arms[i].code,
                     inner_depth,
@@ -9761,8 +9867,13 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(rest);
             return Ok(());
         }
-        let (flow, listed) = self.merge(&base.scope, &ends, &written);
+        let (mut flow, listed) = self.merge(&base.scope, &ends, &written)?;
         let params = self.join_proofs.remove(&end).unwrap_or_default();
+        let params = self
+            .permission_params(&mut flow)
+            .into_iter()
+            .chain(params)
+            .collect();
         self.push(Frame::Join {
             j: end,
             listed,
@@ -9842,7 +9953,8 @@ impl<'a> Body<'a> {
             let rest = if entries.is_empty() {
                 chain
             } else {
-                let (flow, listed) = fx.merge(&base.scope, &entries, &written);
+                let (mut flow, listed) = fx.merge(&base.scope, &entries, &written)?;
+                let params = fx.permission_params(&mut flow);
                 let child = Seg::new(flow);
                 let parent = mem::replace(&mut fx.seg, child);
                 let r = (|| {
@@ -9861,7 +9973,7 @@ impl<'a> Body<'a> {
                     c::Stmt::Join {
                         j: je.clone(),
                         listed,
-                        params: vec![],
+                        params,
                         body: Box::new(body.0),
                         rest: Box::new(chain.0),
                     },
@@ -9883,8 +9995,13 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(rest);
             return Ok(());
         }
-        let (flow, listed) = self.merge(&base.scope, &ends, &written);
+        let (mut flow, listed) = self.merge(&base.scope, &ends, &written)?;
         let params = self.join_proofs.remove(&end).unwrap_or_default();
+        let params = self
+            .permission_params(&mut flow)
+            .into_iter()
+            .chain(params)
+            .collect();
         self.push(Frame::Join {
             j: end,
             listed,
@@ -10055,11 +10172,12 @@ impl<'a> Body<'a> {
                     self.seg.tail = Some(tree);
                     return Ok(());
                 }
-                let (flow, listed) = self.merge(&scope, &entries, &written);
+                let (mut flow, listed) = self.merge(&scope, &entries, &written)?;
+                let params = self.permission_params(&mut flow);
                 self.push(Frame::Join {
                     j: jc,
                     listed,
-                    params: vec![],
+                    params,
                     rest: tree,
                 });
                 self.seg.flow = flow;
@@ -10082,7 +10200,7 @@ impl<'a> Body<'a> {
                 self.end_with(
                     c::Stmt::Jump {
                         j: els.clone(),
-                        args: vec![],
+                        args: Self::permission_args(&self.seg.flow).collect(),
                     },
                     vec![],
                 );
@@ -10245,10 +10363,15 @@ impl<'a> Body<'a> {
             self.seg.tail = Some(tree);
             return Ok(());
         }
-        let (flow, listed) = self.merge(&scope, &entries, &written);
+        let (mut flow, listed) = self.merge(&scope, &entries, &written)?;
         // `h: let p = e else {..};`: each path where `p` matched passes
         // the proof that it did (`ops.match.named.let`)
         let params = self.named_params(name.map(|h| (h, true)), pat.node)?;
+        let params = self
+            .permission_params(&mut flow)
+            .into_iter()
+            .chain(params)
+            .collect();
         self.push(Frame::Join {
             j: jk,
             listed,
@@ -10852,6 +10975,7 @@ impl<'a> Body<'a> {
                         };
                         fx.end_to(depth)?;
                         arrivals.push((j.clone(), fx.seg.flow.clone()));
+                        let args = Self::permission_args(&fx.seg.flow).chain(args).collect();
                         fx.end_with(c::Stmt::Jump { j: j.clone(), args }, vec![]);
                     }
                 }

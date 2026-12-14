@@ -387,3 +387,87 @@ fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
     rejected(source, "P0201");
     accepted(&source.replace("{ keep() }", "{ keep<k>() }"));
 }
+
+#[test]
+fn an_owned_permission_taken_on_every_path_is_no_longer_a_candidate() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        fn take<k: Lifetime>() needs(Alive(k)) {}
+        fn both<k: Lifetime>(choose: bool) needs(first: Alive(k), last: Alive(k)) {
+            if choose { take<k>(); } else { take<k>(); }
+            take<k>();
+        }
+    "#;
+    accepted(source);
+    let missing = source.replace("first: Alive(k), ", "");
+    let report = proverb_testkit::litmus::report(&missing);
+    assert_eq!(
+        report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        ["P0224"]
+    );
+}
+
+#[test]
+fn returning_a_permission_requires_ownership_on_each_exit() {
+    for definition in [
+        "fn relay<k: Lifetime>(b: bool) -> u32 needs(own: Alive(k)) gives(Alive(k)) { if b { return 1; } 2 }",
+        "logic fn relay<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {}",
+    ] {
+        let source = format!("use std::lifetime::{{Alive, Lifetime}};\n{definition}");
+        accepted(&source);
+        for invalid in [
+            source.replace("own: Alive", "own: &Alive"),
+            source.replace("gives(Alive(k))", "gives(Alive(k), Alive(k))"),
+        ] {
+            let report = proverb_testkit::litmus::report(&invalid);
+            assert_eq!(
+                report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+                ["P0224"],
+                "{invalid}"
+            );
+        }
+    }
+}
+
+#[test]
+fn permissions_must_agree_only_on_paths_that_continue() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        fn take<k: Lifetime>() needs(Alive(k)) {}
+        fn branch<k: Lifetime>(b: bool) needs(Alive(k)) {
+            if b { take<k>(); return; }
+            take<k>();
+        }
+    "#;
+    accepted(source);
+    for body in [
+        "if b { take<k>(); }",
+        "while b { take<k>(); continue; }",
+        "loop { if b { break; } take<k>(); break; }",
+    ] {
+        let variant = source.replace("if b { take<k>(); return; }", body);
+        let report = proverb_testkit::litmus::report(&variant);
+        assert_eq!(
+            report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+            ["P0322"],
+            "{variant}"
+        );
+    }
+}
+
+#[test]
+fn live_permissions_are_passed_through_nested_control_flow() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        fn read<k: Lifetime>() needs(&Alive(k)) {}
+        fn preserve<k: Lifetime>(b: bool) needs(Alive(k)) gives(Alive(k)) {
+            while b {
+                if b { read<k>(); } else { read<k>(); }
+                if b { continue; }
+                break;
+            }
+            match b { true => read<k>(), false => read<k>() }
+        }
+    "#;
+    accepted(source);
+}
