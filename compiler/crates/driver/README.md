@@ -342,15 +342,17 @@ artifact cache across requests by default. Set `PROVERB_KV_DIR` to
 retain artifacts across processes as well.
 
 For a differential check use `test --session --verify-incremental`.
-Starting from the same unfilled Chapter 13 program and library, each
-request also runs serial admission without the live judgment cache,
-then checks proof solutions or the exact rejection. After successful
-admission it independently erases and links the program, republishes
-test bridges and verifies the interface. A discrepancy reports P0906,
-drops the session's target state and stops that request before launch.
-The three extra timings are `verify-admission`, `verify-erasure` and
-`verify-publication`. This checks reuse after elaboration. The two paths
-share the term interner and neither runs the guest twice.
+For each target that reaches live elaboration, a serial check starts
+from the same resolved package and library. It rebuilds typed trees
+without worker exports or cached bodies and compares the unfilled
+Chapter 13 program and source origins or the exact elaboration error.
+It then checks proof solutions or the exact rejection without the live
+judgment cache. After successful admission it independently erases and
+links the program, republishes test bridges and verifies the interface.
+A discrepancy reports P0906, drops the session's target state and stops
+that request before launch. The extra timings are `verify-elaboration`,
+`verify-admission`, `verify-erasure` and `verify-publication`. The two
+paths share the term interner. The guest runs only once.
 
 With `--timings`, the completion event includes the ordered stage records.
 Look for `elaborated-decl` (client declarations), `checked-body` (client

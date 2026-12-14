@@ -19,6 +19,13 @@ impl Failure {
             reported: false,
         }
     }
+    pub fn mismatch(stage: &str) -> Self {
+        Self::new(
+            906,
+            format!("the incremental {stage} differs from a fresh check"),
+            "This is a compiler bug. Please report the program and the sequence of edits.",
+        )
+    }
     pub fn io(path: &Path, error: impl std::fmt::Display) -> Self {
         let mut f = Self::new(
             903,
@@ -880,52 +887,80 @@ pub fn load_in(
                 .as_ref()
                 .map_or_else(proverb_core::chapter13::new_store, |l| l.new_store())
         });
-        let (program, origins) = timings
-            .measure("chapter13-frontend", || match &library {
-                Some(library) => proverb_elab::from_source::chapter13_program_parallel(
+        let elaborated = timings.measure("chapter13-frontend", || match &library {
+            Some(library) => proverb_elab::from_source::chapter13_program_parallel(
+                st,
+                &resolved,
+                checked,
+                &library.env,
+                &library.program,
+                proverb_work::Schedule {
+                    threads: options.threads,
+                    requests: requests.as_ref(),
+                },
+                replay.as_deref_mut(),
+            ),
+            None => proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width)
+                .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins)),
+        });
+        // Rebuild typed trees serially from the resolved package, bypassing
+        // both worker exports and the live declaration cache. Intern into the
+        // same store so terms, source origins and stops compare exactly.
+        if options.verify_incremental
+            && replay.is_some()
+            && let (Some(prefix), Some(library)) = (&prefix, &library)
+        {
+            timings.measure("verify-elaboration", || {
+                let fresh = proverb_types::check_with_prefix(
+                    &prefix.types,
+                    &resolved,
+                    1,
+                    true,
+                    options.target,
+                );
+                if fresh.errors() != 0 {
+                    return Err(Failure::mismatch("type check"));
+                }
+                let reference = proverb_elab::from_source::chapter13_program_after(
                     st,
                     &resolved,
-                    checked,
+                    &fresh,
                     &library.env,
                     &library.program,
-                    proverb_work::Schedule {
-                        threads: options.threads,
-                        requests: requests.as_ref(),
-                    },
-                    replay.as_deref_mut(),
-                ),
-                None => {
-                    proverb_elab::from_source::chapter13_program(st, &resolved, &checked, width)
-                        .map(|(p, origins)| (p.after(proverb_core::chapter13::prelude()), origins))
+                );
+                if elaborated != reference {
+                    return Err(Failure::mismatch("elaboration"));
                 }
-            })
-            .map_err(|stop| {
-                if let Some((source_error, node)) = &stop.diagnostic
-                    && let Some(f) = resolved.world.files.get(source_error.file as usize)
-                {
-                    let file = &SourceFile {
-                        path: f.path.clone(),
-                        text: f.text.clone(),
-                        tree: f.parsed.tree.clone(),
-                    };
-                    return report_source_error(file, source_error, node.0, options.json);
-                }
-                if stop.internal {
-                    return Failure::new(
-                        907,
-                        format!("the compiler broke one of its own rules: {}", stop.why),
-                        "This is a compiler bug; please report it with the program.",
-                    );
-                }
-                Failure::new(
-                    900,
-                    format!(
-                        "the chapter 13 path cannot compile this program yet: {}",
-                        stop.why
-                    ),
-                    "Build without --chapter13.",
-                )
+                Ok(())
             })?;
+        }
+        let (program, origins) = elaborated.map_err(|stop| {
+            if let Some((source_error, node)) = &stop.diagnostic
+                && let Some(f) = resolved.world.files.get(source_error.file as usize)
+            {
+                let file = &SourceFile {
+                    path: f.path.clone(),
+                    text: f.text.clone(),
+                    tree: f.parsed.tree.clone(),
+                };
+                return report_source_error(file, source_error, node.0, options.json);
+            }
+            if stop.internal {
+                return Failure::new(
+                    907,
+                    format!("the compiler broke one of its own rules: {}", stop.why),
+                    "This is a compiler bug; please report it with the program.",
+                );
+            }
+            Failure::new(
+                900,
+                format!(
+                    "the chapter 13 path cannot compile this program yet: {}",
+                    stop.why
+                ),
+                "Build without --chapter13.",
+            )
+        })?;
         if let (Some(cache), Some(_)) = (replay, &library) {
             let (hits, misses) = cache.counts();
             timings.reuse("elaborated-decl", hits, misses);
