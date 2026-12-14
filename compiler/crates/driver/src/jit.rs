@@ -70,7 +70,7 @@ impl jitter::Revision for View {
 #[async_trait::async_trait]
 impl jitter::Compiler for Compiler {
     fn identity(&self) -> &str {
-        "proverb/packed-unit/v1"
+        "proverb/packed-unit/v2"
     }
     async fn compile(&self, f: Function, _: Priority) -> Result<Bytes> {
         let item = &self.items[f.name()];
@@ -100,14 +100,8 @@ impl jitter::Codegen for Compiler {
             .context(jitter::InvalidIr)?;
         self.decoded
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
-        let symbols: Vec<_> = unit
-            .program()
-            .functions
-            .iter()
-            .map(|f| symbol(&f.name))
-            .collect();
         self.backend
-            .emit_unit(&unit, &symbols, item.report)
+            .emit_unit(&unit, item.report)
             .map(|output| output.object)
             .map_err(anyhow::Error::msg)
     }
@@ -149,15 +143,6 @@ pub struct Runner {
     runtime: Arc<Runtime>,
 }
 
-fn symbol(name: &str) -> String {
-    blake3::Hash::from(blake3::derive_key(
-        "proverb instance path v1",
-        name.as_bytes(),
-    ))
-    .to_hex()
-    .to_string()
-}
-
 impl Runner {
     pub fn prepare(
         resources: &Resources,
@@ -182,7 +167,7 @@ impl Runner {
         };
         for request in requests {
             let f = request.function();
-            let name = symbol(&f.name);
+            let name = request.symbol();
             let report = match &f.linkage {
                 Linkage::Export(entry) if bridges.contains(entry.as_str()) => {
                     entries.insert(entry.clone(), name.clone());

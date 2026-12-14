@@ -311,16 +311,9 @@ impl UnitBackend {
     /// A pure, self-contained instance with one exported body. All other
     /// declarations refer to lazy call gates. The report adapter alone has
     /// Jitter's host entry ABI. Internal calls retain Proverb's ordinary ABI.
-    pub fn emit_unit(
-        &self,
-        unit: &proverb_codegen::Unit,
-        symbols: &[String],
-        report: bool,
-    ) -> Result<Output> {
+    pub fn emit_unit(&self, unit: &proverb_codegen::Unit, report: bool) -> Result<Output> {
         let p = unit.program();
-        if symbols.len() != p.functions.len() {
-            return Err("incomplete unit symbol map".into());
-        }
+        let symbols = unit.symbols();
         let f = &p.functions[0];
         if report {
             let valid = matches!(p.types[f.result.0],Type::Struct(i) if
@@ -330,7 +323,7 @@ impl UnitBackend {
             }
         }
         emit_input(
-            Input::Unit(unit, symbols, report),
+            Input::Unit(unit, &symbols, report),
             self.isa.clone(),
             self.retain_ir,
             None,

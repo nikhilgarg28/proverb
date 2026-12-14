@@ -108,8 +108,26 @@ pub struct Program {
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
     pub functions: Vec<Function>,
+    /// Only generated functions need a key beyond their qualified name.
+    /// Localizing a unit remaps these indices along with its imports.
+    #[serde(default)]
+    pub generated_symbols: std::collections::BTreeMap<usize, [u8; 32]>,
 }
+
+pub(crate) fn source_symbol(name: &str) -> [u8; 32] {
+    blake3::derive_key("proverb instance path v1", name.as_bytes())
+}
+
 impl Program {
+    /// Callable identity only. Object validity also depends on the body,
+    /// imported signatures, target, layout and code generation options.
+    pub fn function_symbol(&self, id: usize) -> [u8; 32] {
+        self.generated_symbols
+            .get(&id)
+            .copied()
+            .unwrap_or_else(|| source_symbol(&self.functions[id].name))
+    }
+
     /// The width in bits of the target's pointers and of `usize`.
     pub fn pointer_bits(&self) -> u32 {
         self.target.map_or(64, |t| t.pointer_width.bits())
