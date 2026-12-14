@@ -69,6 +69,12 @@ the mapping required by `BodySchedule`. A request raises
 the priority of an existing job. Dropping the last ticket at that priority
 withdraws the hint. Jobs already dispatched run to completion.
 
+A nested function or implementation can share its written name with
+another declaration. Its exported path includes the full 32-byte identity
+as hexadecimal. This path is used for linking and cache keys. A module
+declaration keeps its path across moves between files when its head is
+unique in the module.
+
 Callbacks can enqueue more work. Waiting for that work inside a callback
 could block the only worker. The ordered collector still checks the whole
 target and reports errors in source order. The provisional tree carries

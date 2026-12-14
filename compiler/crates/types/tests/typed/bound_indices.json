@@ -66,10 +66,10 @@
 {
   "path": 0,
   "paths": [
-    "bound_indices::impl#bde8c088",
+    "bound_indices::impl#bde8c088fe6dadd21f65cc21c9861866d2d1da75af5fd1b75078f17a6d2555a1",
     "bound_indices::Sure",
     "bound_indices::Proved",
-    "bound_indices::impl#bde8c088::weaken"
+    "bound_indices::impl#bde8c088fe6dadd21f65cc21c9861866d2d1da75af5fd1b75078f17a6d2555a1::weaken"
   ],
   "file": 33,
   "node": 106,
@@ -308,7 +308,7 @@
 {
   "path": 0,
   "paths": [
-    "bound_indices::impl#bde8c088::weaken"
+    "bound_indices::impl#bde8c088fe6dadd21f65cc21c9861866d2d1da75af5fd1b75078f17a6d2555a1::weaken"
   ],
   "file": 33,
   "node": 138,
