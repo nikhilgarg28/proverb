@@ -123,7 +123,15 @@ ops-int/shift-on-bool.reject.prvb:5 P0206: reported
 ops-precedence/subtraction-groups-left.reject.prvb:5 P0312: reported
 ops-split/divide-without-fact.reject.prvb:5 P0312: reported
 ops-split/index-without-fact.reject.prvb:5 P0312: reported
-ops-try/try-past-linear.reject.prvb:8 P0311: wrong: reports P0100
+ops-try/block-not-a-carrier.reject.prvb:5 P0225: reported
+ops-try/different-error.reject.prvb:5 P0200: reported
+ops-try/double-wrap.reject.prvb:5 P0200: reported
+ops-try/inner-linear-leak.reject.prvb:15 P0311: not yet: this logical witness receiver
+ops-try/missing-carrier.reject.prvb:5 P0287: reported
+ops-try/option-into-result.reject.prvb:5 P0200: reported
+ops-try/plain-operand.reject.prvb:5 P0225: reported
+ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
+ops-try/try-past-linear.reject.prvb:13 P0311: not yet: this logical witness receiver
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
 ops-using/deed-hidden-in-struct.reject.prvb:10 P0316: not yet: a field of a type the core cannot hold yet
 ops-using/deed-to-helper.reject.prvb:10 P0316: not yet: a value of a type other than `u32`, `bool`, `()` and the program's structs and enums

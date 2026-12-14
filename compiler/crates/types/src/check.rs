@@ -5691,23 +5691,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The call of `Try`'s member `name` at `carrier` that `key` makes,
     /// kept for elaboration (`ops.try`, `ops.try.block`).
-    fn try_call(&mut self, key: Node<'r>, name: &str, carrier: Ty) {
+    /// What the call returns, resolved when the body is done.
+    fn try_call(&mut self, key: Node<'r>, name: &str, carrier: Ty) -> Option<Ty> {
         if !self.cx.locals {
-            return;
+            return None;
         }
-        let Some(id) = self.cx.reader.resolved().world.lang_item("try") else {
-            return;
-        };
-        let Some(tr) = self.cx.sigs.traits.get(&id) else {
-            return;
-        };
-        if let Some(&fid) = tr
+        let id = self.cx.reader.resolved().world.lang_item("try")?;
+        let tr = self.cx.sigs.traits.get(&id)?;
+        let &fid = tr
             .methods
             .iter()
-            .find(|f| self.cx.sigs.fns[f.0 as usize].name == name)
-        {
-            self.calls.push((key.index(), fid, vec![carrier]));
-        }
+            .find(|f| self.cx.sigs.fns[f.0 as usize].name == name)?;
+        self.calls.push((key.index(), fid, vec![carrier]));
+        let ret = self.cx.sigs.fns[fid.0 as usize].ret;
+        Some(self.tys.subst(ret, &[carrier]))
     }
 
     /// `e?`: the operand's output; its residual goes to the innermost try
@@ -5742,7 +5739,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return self.error_ty();
         };
-        self.try_call(n, "branch", t);
+        // what `branch` returns, `Branch<Output, Residual>`, kept by the
+        // `?` for elaboration
+        if let (Some(branch), Some(q)) = (self.try_call(n, "branch", t), n.child(K::Question)) {
+            self.exprs.push((q.index(), branch));
+        }
         let (dest, inner) = match self.try_targets.last() {
             Some(&d) => (d, true),
             None => (self.sig.ret, false),
@@ -5766,6 +5767,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 Ok(Some((_, dest_res))) => {
                     if self.unify(res, dest_res) {
+                        // kept by the `?`, the TryExpr keeping `branch`
                         if let Some(q) = n.child(K::Question) {
                             self.try_call(q, "from_residual", dest);
                         }

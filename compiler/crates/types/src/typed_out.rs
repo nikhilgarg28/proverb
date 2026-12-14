@@ -393,6 +393,9 @@ struct Emit<'a> {
     /// the `gives` of each loop around, innermost first, for its `break`s'
     /// entries by name (`ops.loop.gives`)
     loop_gives_nodes: Vec<Option<Node<'a>>>,
+    /// The labels of the try blocks around, innermost last: where a `?`
+    /// that fails goes (`ops.try.control`).
+    try_labels: Vec<String>,
     /// the tail `v # (p)` of the `else` block being emitted, with the
     /// loop's `gives`, and the entries it passes once emitted
     exit_tail: Option<(u32, Option<Node<'a>>)>,
@@ -509,6 +512,7 @@ impl<'a> Emit<'a> {
             givens: None,
             loop_binds: None,
             loop_gives_nodes: Vec::new(),
+            try_labels: Vec::new(),
             exit_tail: None,
             yields: HashSet::default(),
             exit_entries: Vec::new(),
@@ -2652,6 +2656,8 @@ impl<'a> Emit<'a> {
             }
             K::ForExpr => self.for_expr(n)?,
             K::UsingExpr => self.using_expr(n)?,
+            K::TryExpr => self.try_expr(n)?,
+            K::TryBlockExpr => self.try_block(n)?,
             K::LoopExpr => {
                 let gives = self.loop_gives(n)?;
                 let body = n.child(K::Block).unwrap();
@@ -3045,6 +3051,151 @@ impl<'a> Emit<'a> {
     /// `for pat in head { .. }` (`ops.for.iter`, `ops.for.place`): the
     /// iterator, the loop's own local or the place of `&mut it`, stepped by
     /// `let Some(pat) = Iterator::next(&mut it)` before each pass.
+    /// A call of one of `Try`'s members, kept by the typer at `key`, of
+    /// `args`, returning `ty`.
+    fn try_member_call(&mut self, key: Node<'a>, ty: t::TyId, args: Vec<t::Expr>) -> R<t::Expr> {
+        let (sig, callee) = self.callee(key)?;
+        let needs = self.call_needs(key, sig, &callee.types)?;
+        Ok(self.node_expr(
+            key,
+            ty,
+            t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+                gives: Vec::new(),
+            },
+        ))
+    }
+
+    /// `e?` (`ops.try`): `match Try::branch(e) { Continue(v) => v,
+    /// Break(r) => exit }`, the exit a `break` to the innermost try block
+    /// or else a `return`, of the destination's `Try::from_residual(r)`
+    /// (`ops.try.control`).
+    fn try_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let (Some(operand), Some(q)) = (crate::check::first_expr(n), n.child(K::Question)) else {
+            return unsupported(n, "a `?` with no operand");
+        };
+        let operand = self.value(operand)?;
+        let branch_ty = self.expr_ty(q)?;
+        let t::Ty::Adt { args, .. } = self.tys[branch_ty.0 as usize].clone() else {
+            return unsupported(n, "a `?` whose carrier this stage did not find");
+        };
+        let [out, residual] = args[..] else {
+            return unsupported(n, "a `?` whose carrier this stage did not find");
+        };
+        let branch = self.try_member_call(n, branch_ty, vec![operand])?;
+        let v = self.declare(q, "v", out, false);
+        let r = self.declare(q, "r", residual, false);
+        let bind = |local, ty| t::Pat {
+            node: t::NodeId(q.index()),
+            ty,
+            kind: t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            },
+        };
+        // whether each payload is `Copy`, by the typer's own types
+        let copy = |s: &Self, ty: Option<Ty>| ty.is_some_and(|ty| s.is_copy(ty));
+        let out_copy = copy(self, self.body.exprs.get(&n.index()).copied());
+        let res_copy = match self.body.exprs.get(&q.index()).map(|&b| self.view.kind(b)) {
+            Some(Kind::Adt(_, l)) => copy(self, self.view.list(l).get(1).copied()),
+            _ => false,
+        };
+        let read = |s: &mut Self, local, ty, copy: bool| {
+            let place = s.node_expr(q, ty, t::ExprKind::Local(local));
+            s.node_expr(
+                q,
+                ty,
+                t::ExprKind::Use {
+                    mode: if copy {
+                        t::UseMode::Copy
+                    } else {
+                        t::UseMode::Move
+                    },
+                    place: Box::new(place),
+                },
+            )
+        };
+        let failure = read(self, r, residual, res_copy);
+        let dest = match &self.body.calls.get(&q.index()) {
+            Some(_) => {
+                let (_, callee) = self.callee(q)?;
+                callee.types[0]
+            }
+            None => return unsupported(n, "a `?` whose destination this stage did not find"),
+        };
+        let rebuilt = self.try_member_call(q, dest, vec![failure])?;
+        let exit = match self.try_labels.last() {
+            Some(label) => t::ExprKind::Break {
+                label: Some(label.clone()),
+                value: Some(Box::new(rebuilt)),
+                entries: vec![],
+            },
+            None => t::ExprKind::Return(Some(Box::new(rebuilt))),
+        };
+        let never = self.intern(t::Ty::Never);
+        let exit = self.node_expr(q, never, exit);
+        let value = read(self, v, out, out_copy);
+        Ok(t::ExprKind::Match {
+            scrutinee: Box::new(branch),
+            arms: vec![
+                t::Arm {
+                    pat: t::Pat {
+                        node: t::NodeId(q.index()),
+                        ty: branch_ty,
+                        kind: t::PatKind::Variant {
+                            variant: "Continue".into(),
+                            fields: vec![bind(v, out)],
+                        },
+                    },
+                    guard: None,
+                    body: value,
+                    name: None,
+                },
+                t::Arm {
+                    pat: t::Pat {
+                        node: t::NodeId(q.index()),
+                        ty: branch_ty,
+                        kind: t::PatKind::Variant {
+                            variant: "Break".into(),
+                            fields: vec![bind(r, residual)],
+                        },
+                    },
+                    guard: None,
+                    body: exit,
+                    name: None,
+                },
+            ],
+        })
+    }
+
+    /// `try { body }` (`ops.try.block`): its body, its tail wrapped by the
+    /// carrier's `Try::from_output`, `()` where it has none.
+    fn try_block(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let Some(body) = n.child(K::Block) else {
+            return unsupported(n, "a try block with no body");
+        };
+        let label = format!("try {}", n.index());
+        self.try_labels.push(label.clone());
+        let body = self.block(body);
+        self.try_labels.pop();
+        let mut body = body?;
+        let carrier = self.expr_ty(n)?;
+        let tail = match body.tail.take() {
+            Some(t) => *t,
+            None => {
+                let unit = self.intern(t::Ty::Tuple(vec![]));
+                self.node_expr(n, unit, t::ExprKind::Lit(t::Lit::Unit))
+            }
+        };
+        let wrapped = self.try_member_call(n, carrier, vec![tail])?;
+        body.tail = Some(Box::new(wrapped));
+        body.ty = carrier;
+        Ok(t::ExprKind::TryBlock { label, body })
+    }
+
     fn for_expr(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let Some(pat_node) = n.children().find(|c| is_pattern(c.kind())) else {
             return unsupported(n, "a `for` loop with no pattern");

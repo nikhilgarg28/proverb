@@ -805,6 +805,15 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<Box<ForWithin>>,
     },
+    /// `try { body }` (`ops.try.block`): the body runs once; its tail is
+    /// already the carrier's `Try::from_output` of the written tail, and
+    /// each `?` that fails inside leaves to it as a `break` with `label`,
+    /// which no source label can be. An unlabeled `break` or `continue`
+    /// in the body is of the loop around the block, not of it.
+    TryBlock {
+        label: String,
+        body: Block,
+    },
     /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several,
     /// each a place entered as a scope (`std::lifetime::Scope`, the
     /// language item `scope`); a tuple of them is entered part by part,

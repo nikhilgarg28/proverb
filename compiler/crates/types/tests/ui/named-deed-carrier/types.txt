@@ -418,30 +418,39 @@ std/ops/range.prvb:
   467:12 h: @(..)
   468:17 i: isize
 std/option/option.prvb:
-  11:21 self: Option<T>, held by `&`
-  11:31 r: bool
-  15:21 self: Option<T>, held by `&`
-  15:31 r: bool
-  20:19 self: Option<T>
-  20:29 x: T
-  24:27 x: T
-  28:17 self: Option<T>, held by `&`
-  28:27 r: T
-  32:28 x: T, held by `&`
-  37:12 self: Option<T>, held by `&`
-  37:18 other: Option<T>, held by `&`
-  37:36 r: bool
-  42:18 a: T, held by `&`
-  42:59 b: T, held by `&`
-  51:21 self: Option<T>, held by `&`
-  51:27 other: Option<T>, held by `&`
-  55:18 a: T, held by `&`
-  55:77 b: T, held by `&`
-  61:13 self: Option<T>, held by `&`
-  61:19 other: Option<T>, held by `&`
-  61:37 r: Ordering
-  66:18 a: T, held by `&`
-  66:71 b: T, held by `&`
+  13:21 self: Option<T>, held by `&`
+  13:31 r: bool
+  17:21 self: Option<T>, held by `&`
+  17:31 r: bool
+  22:19 self: Option<T>
+  22:29 x: T
+  26:27 x: T
+  30:17 self: Option<T>, held by `&`
+  30:27 r: T
+  34:28 x: T, held by `&`
+  39:12 self: Option<T>, held by `&`
+  39:18 other: Option<T>, held by `&`
+  39:36 r: bool
+  44:18 a: T, held by `&`
+  44:59 b: T, held by `&`
+  53:21 self: Option<T>, held by `&`
+  53:27 other: Option<T>, held by `&`
+  57:18 a: T, held by `&`
+  57:77 b: T, held by `&`
+  63:13 self: Option<T>, held by `&`
+  63:19 other: Option<T>, held by `&`
+  63:37 r: Ordering
+  68:18 a: T, held by `&`
+  68:71 b: T, held by `&`
+  80:19 s: <Option<T> as Model>::M
+  81:24 x: <T as Model>::M
+  83:15 self: Option<T>
+  83:25 b: Branch<T, NoneResidual>
+  86:27 x: T
+  88:20 x: T
+  88:30 r: Option<T>
+  91:22 x: NoneResidual
+  91:43 r: Option<T>
 std/perm/perm.prvb:
   11:19 a: (), held by `&`
   11:29 b: (), held by `&`
@@ -2510,36 +2519,47 @@ std/prim/usize.prvb:
   491:46 b: Nat
   494:31 a: Nat
 std/result/result.prvb:
-  12:19 self: Result<T, E>, held by `&`
-  12:29 r: bool
-  16:20 self: Result<T, E>, held by `&`
-  16:30 r: bool
-  21:19 self: Result<T, E>
-  21:29 x: T
-  25:25 x: T
-  30:21 self: Result<T, E>
-  30:31 x: T
-  34:25 x: T
-  39:12 self: Result<T, E>, held by `&`
-  39:18 other: Result<T, E>, held by `&`
-  39:36 r: bool
-  43:16 a: T, held by `&`
-  43:40 b: T, held by `&`
-  44:17 a: E, held by `&`
-  44:58 b: E, held by `&`
-  53:21 self: Result<T, E>, held by `&`
-  53:27 other: Result<T, E>, held by `&`
-  56:16 a: T, held by `&`
-  56:40 b: T, held by `&`
-  57:17 a: E, held by `&`
-  57:76 b: E, held by `&`
-  63:13 self: Result<T, E>, held by `&`
-  63:19 other: Result<T, E>, held by `&`
-  63:37 r: Ordering
-  67:16 a: T, held by `&`
-  67:40 b: T, held by `&`
-  68:17 a: E, held by `&`
-  68:70 b: E, held by `&`
+  13:19 self: Result<T, E>, held by `&`
+  13:29 r: bool
+  17:20 self: Result<T, E>, held by `&`
+  17:30 r: bool
+  22:19 self: Result<T, E>
+  22:29 x: T
+  26:25 x: T
+  31:21 self: Result<T, E>
+  31:31 x: T
+  35:25 x: T
+  40:12 self: Result<T, E>, held by `&`
+  40:18 other: Result<T, E>, held by `&`
+  40:36 r: bool
+  44:16 a: T, held by `&`
+  44:40 b: T, held by `&`
+  45:17 a: E, held by `&`
+  45:58 b: E, held by `&`
+  54:21 self: Result<T, E>, held by `&`
+  54:27 other: Result<T, E>, held by `&`
+  57:16 a: T, held by `&`
+  57:40 b: T, held by `&`
+  58:17 a: E, held by `&`
+  58:76 b: E, held by `&`
+  64:13 self: Result<T, E>, held by `&`
+  64:19 other: Result<T, E>, held by `&`
+  64:37 r: Ordering
+  68:16 a: T, held by `&`
+  68:40 b: T, held by `&`
+  69:17 a: E, held by `&`
+  69:70 b: E, held by `&`
+  83:19 s: <Result<T, E> as Model>::M
+  85:16 x: <T as Model>::M
+  86:17 e: <E as Model>::M
+  89:15 self: Result<T, E>
+  89:25 b: Branch<T, ResultResidual<E>>
+  93:16 x: T
+  94:17 e: E
+  97:20 x: T
+  97:30 r: Result<T, E>
+  100:22 x: ResultResidual<E>
+  100:48 r: Result<T, E>
 std/test/test.prvb:
   21:15 self: ()
   25:26 self: TestFailure
