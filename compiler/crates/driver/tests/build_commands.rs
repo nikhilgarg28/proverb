@@ -5470,6 +5470,12 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         }
         if jitter {
             let native = counts("jitter-object");
+            let plans = counts("jitter-plan");
+            assert_eq!(plans.len(), 1);
+            match i {
+                1 | 4 => assert!(plans[0].0 > 0 && plans[0].1 == 0, "{i} {plans:?}"),
+                _ => assert!(plans[0].0 == 0 && plans[0].1 > 0, "{i} {plans:?}"),
+            }
             match i {
                 0 => {
                     assert_eq!(native.len(), 1);

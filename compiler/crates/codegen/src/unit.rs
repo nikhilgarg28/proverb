@@ -7,7 +7,7 @@ use proverb_erase::*;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub struct Unit(Program);
 impl Unit {
@@ -27,6 +27,39 @@ pub struct UnitPlan {
     digest: OnceLock<[u8; 32]>,
 }
 
+// A function index is meaningful only inside one immutable verified
+// arena. Allocate a slot only on demand. Plans retain the arena, never
+// the table itself, so dropping the last request and revision releases it.
+type Slot = Arc<OnceLock<Option<UnitPlan>>>;
+
+#[derive(Default)]
+pub(super) struct Plans(Mutex<HashMap<usize, Slot>>);
+
+struct Resolution {
+    slot: Slot,
+    reused: bool,
+}
+
+impl Plans {
+    fn resolve(&self, request: &UnitRequest) -> Resolution {
+        // Only register the slot under the lock. Unrelated requests can
+        // localize in parallel and a concurrent duplicate shares one result.
+        let slot = self
+            .0
+            .lock()
+            .expect("plan table")
+            .entry(request.root)
+            .or_default()
+            .clone();
+        let mut reused = true;
+        slot.get_or_init(|| {
+            reused = false;
+            UnitPlan::localize(request)
+        });
+        Resolution { slot, reused }
+    }
+}
+
 /// A small handle to one eligible function. Eligibility is decided for
 /// the complete selected closure before creating an image. Only a request
 /// for this function creates its local signature table and relocations.
@@ -36,13 +69,14 @@ pub struct UnitRequest {
     // Integer literals and function addresses can require types absent
     // from all locals and signatures, e.g. an immediate indirect call.
     literal_types: Box<[Type]>,
-    local: OnceLock<Option<Box<UnitPlan>>>,
+    plans: Arc<Plans>,
+    local: OnceLock<Resolution>,
 }
 
 impl UnitRequest {
     pub fn selected(verified: &VerifiedProgram, input: &Prepared<'_>) -> Option<Vec<Self>> {
         let p = input.program();
-        if !std::ptr::eq(p, verified.0.as_ref()) {
+        if !std::ptr::eq(p, verified.program.as_ref()) {
             return None;
         }
         let mut layouts = vec![None; p.types.len()];
@@ -72,7 +106,8 @@ impl UnitRequest {
             }
             let literal_types = eligible_body(root, p, &mut layouts)?;
             requests.push(Self {
-                source: verified.0.clone(),
+                source: verified.program.clone(),
+                plans: verified.plans.clone(),
                 root,
                 literal_types,
                 local: OnceLock::new(),
@@ -87,12 +122,21 @@ impl UnitRequest {
 
     pub fn plan(&self) -> Option<&UnitPlan> {
         self.local
-            .get_or_init(|| UnitPlan::localize(self).map(Box::new))
-            .as_deref()
+            .get_or_init(|| self.plans.resolve(self))
+            .slot
+            .get()?
+            .as_ref()
     }
 
     pub fn is_materialized(&self) -> bool {
-        self.local.get().is_some_and(Option::is_some)
+        self.local
+            .get()
+            .is_some_and(|r| r.slot.get().is_some_and(Option::is_some))
+    }
+
+    /// True only if this request actually used a previously built plan.
+    pub fn reused_plan(&self) -> bool {
+        self.local.get().is_some_and(|r| r.reused) && self.is_materialized()
     }
 }
 
@@ -628,6 +672,46 @@ mod tests {
         let mut selected = UnitRequest::selected(&program, &prepared).unwrap();
         assert_eq!(selected.len(), 2);
         (selected.pop().unwrap(), selected.pop().unwrap())
+    }
+
+    #[test]
+    fn concurrent_selections_share_only_demanded_plans_within_one_revision() {
+        let (request, _) = plans(false, 42);
+        let program = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
+        let options = Options::default();
+        let select = |verified: &VerifiedProgram| {
+            let input =
+                Prepared::for_roots(verified.interface(), &options, &[request.root]).unwrap();
+            let mut requests = UnitRequest::selected(verified, &input).unwrap();
+            assert!(!requests[0].is_materialized());
+            requests.pop().unwrap()
+        };
+        let left = select(&program);
+        let right = select(&program.clone());
+        assert!(program.plans.0.lock().unwrap().is_empty());
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                barrier.wait();
+                left.plan().unwrap()
+            });
+            barrier.wait();
+            let b = right.plan().unwrap();
+            assert!(std::ptr::eq(worker.join().unwrap(), b));
+        });
+        assert_ne!(left.reused_plan(), right.reused_plan());
+        assert_eq!(program.plans.0.lock().unwrap().len(), 1);
+        let warm = select(&program);
+        assert!(!warm.is_materialized());
+        assert!(std::ptr::eq(left.plan().unwrap(), warm.plan().unwrap()));
+        assert!(warm.reused_plan());
+        let fresh = VerifiedProgram::new((*request.source).clone(), 1).unwrap();
+        let other = select(&fresh);
+        assert!(!std::ptr::eq(left.plan().unwrap(), other.plan().unwrap()));
+        assert!(!other.reused_plan());
+        let arena = Arc::downgrade(&program.program);
+        drop((program, left, right, warm));
+        assert!(arena.upgrade().is_none());
     }
 
     #[test]
