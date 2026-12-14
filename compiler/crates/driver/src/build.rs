@@ -55,6 +55,54 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "an exclusive result overlaps another returned place",
             "Return disjoint places or use shared access for both results.",
         ),
+        Some(Cause::ArithmeticProof {
+            op,
+            width,
+            signed,
+            size,
+        }) => {
+            use proverb_core::chapter13::ArithOp::*;
+            let bits = if size {
+                "usize::BITS".to_owned()
+            } else {
+                width.to_string()
+            };
+            let bound = if signed {
+                format!("pow2({bits} - 1)")
+            } else {
+                format!("pow2({bits})")
+            };
+            let requirement = match op {
+                Div | Rem if signed => format!("b != 0 && !(a == -{bound} && b == -1)"),
+                Div | Rem => "b != 0".into(),
+                Sub if !signed => "b <= a".into(),
+                Add | Sub | Mul | Shl => {
+                    let expr = match op {
+                        Add => "a + b",
+                        Sub => "a - b",
+                        Mul => "a * b",
+                        _ => "a * pow2(b)",
+                    };
+                    if signed {
+                        format!("-{bound} <= {expr} && {expr} < {bound}")
+                    } else {
+                        format!("{expr} < {bound}")
+                    }
+                }
+                Shr | And | Or | Xor => {
+                    return Failure::new(
+                        900,
+                        e.detail.clone(),
+                        "This operation should have no proof argument.",
+                    );
+                }
+            };
+            Failure::new(
+                312,
+                format!("this term does not prove `{requirement}`"),
+                "Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.",
+            )
+        }
         Some(Cause::BindingType) => Failure::new(
             200,
             "the term does not have the expected logical type",
