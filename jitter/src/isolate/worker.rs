@@ -23,6 +23,7 @@ use std::{
 
 struct Remote {
     socket: Mutex<UnixStream>,
+    gates: std::sync::OnceLock<crate::orc::Gates>,
     log: Option<Timings>,
     notify: AtomicBool,
 }
@@ -30,9 +31,14 @@ impl Resolver for Remote {
     fn data(&self, name: &str) -> Result<Option<crate::orc::Allocation>> {
         let mut socket = self.socket.lock().unwrap();
         wire::send(&mut *socket, &Event::Data(name.into()))?;
-        let (size, align) = wire::recv(&mut *socket)?;
+        let (size, align, functions): (usize, usize, Vec<(u32, String)>) =
+            wire::recv(&mut *socket)?;
         let mut allocation = crate::orc::Allocation::new(size, align)?;
         socket.read_exact(allocation.contents())?;
+        allocation.relocate(
+            &functions,
+            self.gates.get().context("image gates unavailable")?,
+        )?;
         Ok(Some(allocation))
     }
     fn observe_links(&self) -> bool {
@@ -178,6 +184,7 @@ pub unsafe fn worker_main() -> Result<()> {
     limit(Resource::As, init.memory_bytes)?;
     let remote = Arc::new(Remote {
         socket: Mutex::new(socket),
+        gates: Default::default(),
         log: init.timed.then(Timings::default),
         notify: AtomicBool::new(false),
     });
@@ -234,14 +241,12 @@ fn receive(remote: &Remote) -> Result<Option<(u8, std::os::fd::OwnedFd)>> {
 }
 
 fn image(mut session: Session, remote: Arc<Remote>, roots: Vec<String>) -> Result<()> {
-    let (zeroed, initialized): (Vec<crate::Zeroed>, Vec<crate::orc::Region>) =
+    let (zeroed, names): (Vec<crate::Zeroed>, Vec<String>) =
         wire::recv(&mut *remote.socket.lock().unwrap())?;
-    // Keep the control socket unlocked during ORC lookups.
-    let loaded = session.define_data(&zeroed, &initialized, |bytes| {
-        remote.socket.lock().unwrap().read_exact(bytes)
-    });
-    if let Err(error) = loaded {
-        return remote.done(Err(error), session.take_names());
+    // Never reenter ORC from the data generator to look up a gate.
+    match session.prepare_data(&zeroed, names) {
+        Ok(gates) => ensure!(remote.gates.set(gates).is_ok(), "duplicate image setup"),
+        Err(error) => return remote.done(Err(error), session.take_names()),
     }
     for symbol in roots {
         if let Err(e) = session.prelink(&symbol) {

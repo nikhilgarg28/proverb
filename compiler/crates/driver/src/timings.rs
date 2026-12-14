@@ -56,12 +56,14 @@ impl Timings {
                 );
             } else if let Some(resolved) = stage["resolved"].as_u64() {
                 eprintln!(
-                    "  {name:<26} {resolved} of {} resolved, {} bytes packed, {} bytes decoded, {} of {} plain initializers ready, {} function relocations",
+                    "  {name:<26} {resolved} of {} resolved, {} bytes packed, {} bytes decoded, {} of {} plain initializers ready, {} of {} tables ready, {} function relocations",
                     stage["eligible"],
                     stage["packed_bytes"],
                     stage["decoded_bytes"],
                     stage["plain_ready"],
                     stage["plain_selected"],
+                    stage["tables_ready"],
+                    stage["tables_selected"],
                     stage["function_relocations"]
                 );
             } else if let Some(work) = stage["work_ms"].as_f64() {

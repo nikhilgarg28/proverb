@@ -46,15 +46,17 @@ The optional `demo` feature provides the example compiler.
    through `Revision::zeroed` and initialized bytes through
    `Revision::initialized`. The host validates all declarations before launch.
    Use `Initializer::new` for ready bytes and `Initializer::deferred` for
-   plain data whose producer can retain the validated revision. Concurrent
+   data whose producer can retain the validated revision. Concurrent
    readers share the first result, including a failure. A payload with a
    different length from its declaration fails before transmission.
-   On the first link that imports plain bytes, ORC requests them from the
+   On the first link that imports initialized bytes, ORC requests them from the
    pinned revision and publishes one aligned address in that process.
    A promoted object makes the parent load any missing data independently.
    Later children inherit the parent's allocations by copy on write.
-   The parent receives tables with function relocations before prelinking.
-   These relocations are
+   The parent binds each distinct table target to a lazy gate before
+   prelinking. This keeps recursive lookups out of the ORC generator.
+   Table bytes and relocation lists travel only on first import.
+   Relocations are
    ordered, disjoint byte offsets and revision-local function names.
    The driver checks those names together before starting a worker.
    The image writes lazy gate addresses, so linking a table never

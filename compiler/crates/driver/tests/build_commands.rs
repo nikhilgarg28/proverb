@@ -5638,20 +5638,19 @@ fn chapter13_jitter_shares_generic_tables_across_native_readers() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
-    w.write(
-        "src/lib.prvb",
-        r#"
+    let src = r#"
         trait Tag { fn tag(self) -> u32; }
         impl Tag for usize { fn tag(self) -> u32 { 10u32 } }
         impl Tag for u64 { fn tag(self) -> u32 { 42u32 } }
         fn via<T: Tag>(x: T) -> u32 { x.tag() }
         fn first() -> u32 { via(0usize) }
         fn second() -> u32 { via(1usize) }
+        fn third() -> u32 { via(0u64) }
         #[test] fn probe() -> Result<(), u32> {
-            if first() == 10u32 && second() == 10u32 { Err(via(0u64)) } else { Err(1u32) }
+            if first() == 10u32 && second() == 10u32 { Err(third()) } else { Err(1u32) }
         }
-    "#,
-    );
+    "#;
+    w.write("src/lib.prvb", src);
     let (cold, lazy) = failing_reports(&w, &["--jitter"]);
     assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
     let log = text(&cold);
@@ -5666,7 +5665,19 @@ fn chapter13_jitter_shares_generic_tables_across_native_readers() {
         })
         .unwrap_or_default();
     assert!(relocations >= 2, "{log}");
+    // Other selected tables (for instance from std) need not be imported.
+    let tables = |log: &str| -> (usize, usize) {
+        let (prefix, _) = log
+            .split_once(" tables ready")
+            .unwrap_or_else(|| panic!("{log}"));
+        let (_, counts) = prefix.rsplit_once(", ").unwrap();
+        let (ready, selected) = counts.split_once(" of ").unwrap();
+        (ready.parse().unwrap(), selected.parse().unwrap())
+    };
+    let (ready, selected) = tables(&log);
+    assert!(ready >= 2 && ready <= selected, "{log}");
     let (warm, cached) = failing_reports(&w, &["--jitter"]);
+    assert_eq!(tables(&text(&warm)), (ready, selected));
     assert_eq!(cached, lazy);
     let (hits, emitted) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
@@ -5674,6 +5685,19 @@ fn chapter13_jitter_shares_generic_tables_across_native_readers() {
     assert_reuse(&warm, "jitter-object", emitted, 0);
     let (_, eager) = failing_reports(&w, &["--chapter13"]);
     assert_eq!(lazy, eager);
+
+    // The unentered reader remains eligible. Its private tables must not
+    // cross the wire. The sharing policy determines how many it needs.
+    w.write(
+        "src/lib.prvb",
+        src.replace("second() == 10u32", "second() == 11u32"),
+    );
+    let (out, skipped) = failing_reports(&w, &["--jitter"]);
+    let (loaded, eligible) = tables(&text(&out));
+    assert_eq!(eligible, selected, "{}", text(&out));
+    assert!(loaded > 0 && loaded < ready, "{}", text(&out));
+    assert!(skipped.iter().any(|row| row["code"] == 1), "{skipped:?}");
+    assert_eq!(skipped, failing_reports(&w, &["--chapter13"]).1);
 }
 
 #[cfg(feature = "jitter")]
