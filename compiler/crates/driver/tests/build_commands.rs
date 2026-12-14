@@ -4888,6 +4888,48 @@ fn chapter13_jitter_reuses_callers_and_checks_before_guest_execution() {
 
 #[cfg(feature = "jitter")]
 #[test]
+fn chapter13_jitter_preserves_integer_widths_across_calls_and_data() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        static LIMIT: u64 = 18446744073709551615u64;
+        fn below(x: i8, y: i8) -> bool { x < y }
+        fn wide(x: u64) -> bool { x == LIMIT && (x & 255u64) == 255u64 }
+        fn hidden() -> bool { 2u16 < 3u16 }
+        #[test] fn probe() -> Result<(), u32> {
+            if below(-1i8, 0i8) && wide(18446744073709551615u64) && hidden() {
+                Err(42u32)
+            } else { Err(11u32) }
+        }"#,
+    );
+    let run = |flag: &str| {
+        let out = w
+            .command(&["test", flag, "--release", "--timings", "--json"])
+            .env("PROVERB_KV_DIR", w.0.join("db"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("\"code\":42"),
+            "{}",
+            text(&out)
+        );
+        assert!(!text(&out).contains("jitter-fallback"), "{}", text(&out));
+        out
+    };
+    let cold = run("--jitter");
+    let (hits, total) = reuse_counts(&cold, "jitter-object");
+    assert_eq!(hits, 0);
+    assert!(total >= 4);
+    assert_reuse(&run("--jitter"), "jitter-object", total, 0);
+    run("--chapter13");
+}
+
+#[cfg(feature = "jitter")]
+#[test]
 fn chapter13_jitter_invalidates_only_the_reader_of_changed_immutable_data() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
