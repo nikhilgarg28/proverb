@@ -140,9 +140,14 @@ impl Metadata {
         // The statement's own node where the origins map it, else the
         // function's declaration.
         let node = path.and_then(|p| f.origins.node_at(p)).unwrap_or(f.decl);
-        let span = file.tree.node(node.0).span();
-        let d =
-            Diagnostic::new(Code(failure.code), failure.message, span, "here").help(failure.help);
+        let at = file.tree.node(node.0);
+        let message = match (failure.code, at.kind()) {
+            (312, proverb_syntax::Kind::CallExpr | proverb_syntax::Kind::MethodCall) => {
+                "cannot prove the condition required by this call".to_string()
+            }
+            _ => failure.message,
+        };
+        let d = Diagnostic::new(Code(failure.code), message, at.span(), "here").help(failure.help);
         diagnostic(file, &d, json);
         Failure::reported()
     }
