@@ -1165,6 +1165,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     k.has_type(self.st, &s.logic, &proof, &want),
                     Rule::CheckElement,
+                    Cause::IndexProof,
                     "the index is not shown in bounds"
                 );
                 let part = k.elem(self.st, &t, &w, &i, proof);
@@ -1206,6 +1207,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     k.has_type(self.st, &s.logic, &proof, &want),
                     Rule::CheckElement,
+                    Cause::RangeProof,
                     "the range is not shown in bounds"
                 );
                 let part = k.range(self.st, &t, &w, &lo, &hi, fits);
