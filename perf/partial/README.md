@@ -1007,3 +1007,40 @@ a warm standard library and concurrent tests. The standard library pays
 for checking the generic loop when it is built. The earlier function
 pointer example checks a different loop in the caller. These numbers
 do not isolate the cost of proof search or measure cold builds.
+
+## Shared bodies and live array copies
+
+Run `python3 perf/partial/placement.py /path/to/proverb` on x86-64 Linux
+with GNU binutils and a C compiler. It builds eight objects and executes
+800 calls. Each entry must return the wrapping sum of two inputs, including
+cases where the inputs differ. Collapsing two live arrays into one would
+return the new element twice.
+
+[The generic case](shared.prvb) uses both a scalar and a two-element
+array. Development builds share bodies. The script follows each export
+through its caller and two distinct adapters to the same body, checking
+the direct helper, combined conversion and two separate helpers. This is
+a sharing and execution check. Development builds still pay for dispatch.
+
+[The copy case](separate.prvb) changes the original after passing it by
+value and reads both versions. The release comparison uses the same
+instruction and relocation checks as [the isolated probes](forward.py).
+It requires exact matches except for the three known Cranelift differences
+below, where it reports the result and still rejects extra calls.
+
+| Release case | LLVM bytes | Cranelift body bytes |
+| --- | ---: | ---: |
+| Two instantiations, direct, combined or split | 9 | 60 |
+| Live copy, direct or combined | 9 | 92 |
+| Live copy, split around the write | 9 | 102 |
+| Live copy, open and observe one slot | 9 | 96 |
+| Live copy, finish and update a slot | 9 | 108 |
+
+LLVM emits the same addition for all cases. Cranelift adds an identical
+32-byte export adapter. The combined case matches the direct copy byte
+for byte. In the split case an extra eight-byte load and store move the
+preserved row between stack locations and the frame grows from 64 to 80
+bytes. The last two cases include creating or observing individual slots.
+Their frames are 80 and 96 bytes respectively. No conversion call survives
+in the release implementations. These sizes measure generated code, not
+elapsed execution time.

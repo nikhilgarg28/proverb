@@ -1,0 +1,37 @@
+// Use each generic body with both a scalar and a two-element array.
+use std::partial::{Slot, open, finish};
+
+fn do_open<T: ?Discard>(x: T) -> (s: Slot<T>)
+    gives(@(matches!(s, Slot::Full(_))))
+{ open<Slot<T>, T>(x) }
+
+fn do_finish<T: ?Discard>(s: Slot<T>) -> T
+    needs(@(matches!(s, Slot::Full(_))))
+{ finish<Slot<T>, T>(s) }
+
+fn do_round<T: ?Discard>(x: T) -> T {
+    let s = open<Slot<T>, T>(x);
+    finish<Slot<T>, T>(s)
+}
+
+fn direct<T: ?Discard>(x: T) -> T { x }
+
+pub extern fn both(x: u32, y: u32) -> u32 {
+    let a = do_round(x);
+    let b = do_round([y; 2]);
+    a.wrapping_add(b[0])
+}
+
+pub extern fn split_round(x: u32, y: u32) -> u32 {
+    let s = do_open(x);
+    let a = do_finish(s);
+    let t = do_open([y; 2]);
+    let b = do_finish(t);
+    a.wrapping_add(b[0])
+}
+
+pub extern fn control(x: u32, y: u32) -> u32 {
+    let a = direct(x);
+    let b = direct([y; 2]);
+    a.wrapping_add(b[0])
+}

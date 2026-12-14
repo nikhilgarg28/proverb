@@ -15,7 +15,7 @@ def output(*cmd):
     return subprocess.check_output(cmd, text=True)
 
 
-def inspect(obj):
+def read_bodies(obj):
     # Use the ELF symbol sizes to exclude alignment between functions.
     symbols = {}
     for line in output("nm", "-S", obj).splitlines():
@@ -38,6 +38,12 @@ def inspect(obj):
         if not size or len(data) != size:
             raise ValueError(f"missing instructions for {name}")
         return data, fixes
+
+    return body
+
+
+def implementations(obj):
+    body = read_bodies(obj)
 
     def implementation(name):
         data, fixes = body(name)
@@ -62,6 +68,11 @@ def inspect(obj):
                     return (data, core), more
         raise ValueError(f"unexpected relocation or surviving call in {name}")
 
+    return implementation
+
+
+def inspect(obj):
+    implementation = implementations(obj)
     for name in (
         "leaf", "record", "array", "open_only", "finish_only",
         "prefix", "arithmetic_prefix", "generic", "vacant", "wider",

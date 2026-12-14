@@ -51,8 +51,11 @@ conversion. The caller cannot supply a representation witness.
   LLVM and Cranelift. Retain separate storage on later mutation.
 - [x] Compare opening and finishing a generic record array separately
   and together with direct controls on both native release backends.
-- [ ] Verify shared generic bodies and callers that
+- [x] Verify shared generic bodies and callers that
   cannot share a stack slot.
+- [ ] Remove redundant Cranelift stack traffic when an original array
+  stays live across separate open and finish calls. Keep independent
+  copies when the original is changed.
 
 ### Ownership and loans
 
@@ -616,3 +619,12 @@ caught the Lean reference treating a symbolic array conversion as a
 scalar call. It now checks the array length, slot declaration and
 payload in both directions. All 888 source cases agree at both pointer
 widths and all 448 erasure cases agree under all three policies.
+
+### 2026-12-13, shared bodies and live copies
+
+[The placement checks](../perf/partial/README.md#shared-bodies-and-live-array-copies)
+verify two instantiations of each shared body in dev and compare their
+specializations against direct release controls. All 800 runtime calls
+pass. LLVM matches throughout. Cranelift matches for the combined round
+trip but emits extra stack traffic in the split and one-way cases.
+All 46 isolated release comparisons still match.
