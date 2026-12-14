@@ -6181,6 +6181,7 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         let p = self.place(place)?;
         let ty = self.ty(place)?;
+        let key_local = key;
         let key = self.names[key.0 as usize].clone();
         let v = self.names[reference.0 as usize].clone();
         let pin_name = self.names[pin.0 as usize].clone();
@@ -6229,7 +6230,12 @@ impl<'a> Body<'a> {
                 pin: pin_name,
             },
         );
+        // The fresh index is a logical binder. Inferred call indices
+        // (including Ref::get) use the same scope as written arguments.
+        let outer = self.contract.len();
+        self.contract.push(key_local);
         let result = self.block(body, dest);
+        self.contract.truncate(outer);
         self.exits.remove(&x);
         self.perms.pop();
         result?;
