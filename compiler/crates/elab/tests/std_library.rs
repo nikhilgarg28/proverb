@@ -4,7 +4,7 @@
 //! its own bodies the proofs, that checking the whole program gives.
 
 use proverb_core::chapter13 as c;
-use proverb_elab::from_source::{chapter13_program, chapter13_program_after, std_env, std_library};
+use proverb_elab::from_source::{chapter13_program, chapter13_program_after, std_library};
 use proverb_elab::from_typed::FactSearch;
 use proverb_resolve::{PackageSource, resolve};
 use proverb_types::check_with_locals;
@@ -39,9 +39,8 @@ fn a_program_checked_against_the_library_is_checked_as_a_whole() {
     let checked = check_with_locals(&resolved, 1);
     // one store: the bodies of both programs compare by their ids
     let st = &mut c::new_store();
-    let library = std_library(st, &resolved, &checked, 64).expect("the covered library checks");
+    let (library, view) = std_library(st, &resolved, &checked).expect("the covered library checks");
     let kernel = c::kernel::LibraryKernel::admit(st, &library).unwrap();
-    let view = std_env(st, &resolved, &checked, 64).expect("the covered library elaborates");
     let in_library: BTreeSet<&str> = library.fns.iter().map(|(n, _)| n.as_str()).collect();
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../testkit/tests/source-runs/");
     for name in PROGRAMS {
