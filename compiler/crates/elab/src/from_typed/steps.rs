@@ -223,6 +223,9 @@ impl StepBody<'_, '_> {
                     els: None,
                     name: None,
                 } => self.let_(pat, init)?,
+                t::Stmt::Expr(e) if self.tys.is_step_call(e) => {
+                    self.call(e, vec![])?;
+                }
                 _ => return unsupported(self.node(), "this statement in a permission step"),
             }
         }
@@ -238,10 +241,13 @@ impl StepBody<'_, '_> {
             let k = self.tys.permission_input(
                 &mut self.perms,
                 self.tys.d.node,
-                output.ty,
-                t::Mode::Val,
-                Some(&self.sig.gives[gives.len()].1),
-                &gives,
+                super::PermissionRequest {
+                    ty: output.ty,
+                    requested: t::Mode::Val,
+                    exact: Some(&self.sig.gives[gives.len()].1),
+                    explicit: None,
+                },
+                gives.iter(),
             )?;
             gives.push(c::LArg::Perm {
                 k,
@@ -256,6 +262,7 @@ impl StepBody<'_, '_> {
 
     fn bindings(pat: &t::Pat) -> R<Vec<t::LocalId>> {
         let binds: Vec<t::LocalId> = match &pat.kind {
+            t::PatKind::Wild => vec![],
             t::PatKind::Bind {
                 local, sub: None, ..
             } => vec![*local],
@@ -419,9 +426,9 @@ impl Call<'_, '_> {
         let Some(step) = self.tys.env.steps.get(path) else {
             return unsupported(node, "a call of a permission step not known here");
         };
-        if !needs.is_empty() {
-            return unsupported(node, "a step call with its own `needs` entries");
-        }
+        let ordinary = binds.len();
+        let mut binds = binds;
+        binds.extend(callee.permissions.iter().map(|(_, g)| Some(g.local)));
         if args.len() != step.params.len() || binds.len() != step.sig.gives.len() {
             return unsupported(node, "a step call of another arity");
         }
@@ -503,11 +510,33 @@ impl Call<'_, '_> {
             indices.push(c::tree::id(self.st, &v));
             subst.push((x, v));
         }
-        let largs = largs
-            .into_iter()
-            .map(|a| a.ok_or(()))
-            .collect::<Result<Vec<_>, ()>>()
-            .or_else(|()| unsupported(node, "a step call missing an argument"))?;
+        let Some(first) = largs.len().checked_sub(needs.len()) else {
+            return unsupported(node, "a step call with too many contract entries");
+        };
+        for (i, entry) in super::ordered_entries(needs) {
+            let t::Entry::Perm { ty, mode, explicit } = entry else {
+                return unsupported(node, "a proof requirement at a step call");
+            };
+            let exact = subst_logical(self.st, &step.sig.needs[first + i].ty, &subst);
+            let k = self.tys.permission_input(
+                self.perms,
+                node,
+                super::PermissionRequest {
+                    ty: *ty,
+                    requested: *mode,
+                    exact: Some(&exact),
+                    explicit: *explicit,
+                },
+                largs.iter().flatten(),
+            )?;
+            largs[first + i] = Some(c::LArg::Perm {
+                k,
+                mode: super::mode(*mode),
+            });
+        }
+        let Some(largs) = largs.into_iter().collect::<Option<Vec<_>>>() else {
+            return unsupported(node, "a step call missing an argument");
+        };
         // what it gives, by the names bound
         let mut given = vec![];
         let mut bound = vec![];
@@ -524,12 +553,10 @@ impl Call<'_, '_> {
             let perm = matches!(ty, c::LogicalTy::Perm { .. });
             match (b, perm) {
                 (Some(l), true) => {
-                    self.perms.push(PermissionInput::owned(
-                        *l,
-                        name.clone(),
-                        self.locals[l.0 as usize].ty,
-                        ty,
-                    ));
+                    let local = &self.locals[l.0 as usize];
+                    let mut held = PermissionInput::owned(*l, name.clone(), local.ty, ty);
+                    held.unnamed = local.name == "_";
+                    self.perms.push(held);
                 }
                 (Some(l), false) => self.logical.push(*l),
                 (None, _) => {}
@@ -558,6 +585,7 @@ impl Call<'_, '_> {
             binds: bound,
             apart: vec![],
         };
+        given.truncate(ordinary);
         Ok((call, given))
     }
 }

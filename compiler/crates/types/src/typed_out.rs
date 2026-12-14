@@ -1579,10 +1579,27 @@ impl<'a> Emit<'a> {
             .iter()
             .map(|c| self.impl_ref(n, c))
             .collect::<R<Vec<_>>>()?;
+        let mut permissions = Vec::new();
+        for (slot, g) in sig.permission_outputs() {
+            let ty = match call.contract.get(slot) {
+                Some(&ty) => self.ty(n, ty)?,
+                None => self.ty_in(n, g.ty, Some(&types))?,
+            };
+            let local = if let Some((_, token)) =
+                call.output_names.iter().find(|(i, _)| *i == g.position)
+            {
+                let name = self.node(*token);
+                self.declare(name, name.text(self.text), ty, false)
+            } else {
+                self.declare(n, "_", ty, false)
+            };
+            permissions.push((g.position, t::Give { local, ty }));
+        }
         Ok((
             sig,
             t::Callee {
                 item,
+                permissions,
                 types,
                 logical,
                 impls,
@@ -1603,14 +1620,15 @@ impl<'a> Emit<'a> {
             }
         };
         for (i, entry) in sig.needs.iter().enumerate() {
-            if let Some(&Some(given)) = givens.get(i) {
-                if !entry.proof {
-                    return unsupported(given, "a permission passed with `#`");
-                }
-                out.push(match given.kind() {
-                    K::Hole => t::Entry::Hole,
-                    _ => t::Entry::Given(Box::new(self.expr(given)?)),
-                });
+            let written = givens
+                .get(i)
+                .copied()
+                .flatten()
+                .filter(|a| a.kind() != K::Hole);
+            if let Some(given) = written
+                && entry.proof
+            {
+                out.push(t::Entry::Given(Box::new(self.expr(given)?)));
             } else if entry.conditional {
                 return unsupported(n, "a call of a function with a conditional entry");
             } else if entry.proof {
@@ -1650,13 +1668,31 @@ impl<'a> Emit<'a> {
                     Some(&ty) => self.ty(n, ty)?,
                     None => self.ty_in(n, e.ty, Some(types))?,
                 };
+                let explicit = written.map(|arg| self.permission_local(arg)).transpose()?;
                 out.push(t::Entry::Perm {
                     ty,
+                    explicit,
                     mode: mode(e.mode),
                 });
             }
         }
         Ok(out)
+    }
+
+    fn permission_local(&self, arg: Node<'a>) -> R<t::LocalId> {
+        let mut place = arg;
+        while matches!(place.kind(), K::RefExpr | K::ParenExpr) {
+            let Some(inner) = place.children().find(|c| !c.is_token()) else {
+                return unsupported(arg, "a permission argument without a place");
+            };
+            place = inner;
+        }
+        if let Some(Def::Local(local)) = self.def_of_path(place)
+            && let Some(&id) = self.local_index.get(&local.decl)
+        {
+            return Ok(id);
+        }
+        unsupported(arg, "a permission argument other than a local")
     }
 
     /// An argument passed in mode `m`: by value, a move or a copy; by `&`
