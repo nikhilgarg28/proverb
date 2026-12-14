@@ -230,6 +230,10 @@ pub(super) fn deliver(
     let mut streamed = 0;
     let mut ready = Vec::with_capacity(if previous.is_some() { decls.len() } else { 0 });
     let mut missing = Vec::new();
+    // Validation already resolves every key on a warm pass. Record just
+    // the missing jobs, using their dense dispatch positions. A request
+    // for a retained declaration then misses without scanning the queue.
+    let mut positions = FxMap::default();
     if let Some(old) = &mut previous {
         let mut slots = staged
             .as_mut()
@@ -238,7 +242,8 @@ pub(super) fn deliver(
         for (i, d) in decls.iter().enumerate() {
             // The key only locates a candidate. Equality includes all
             // types, paths, evidence, syntax node IDs and file identity.
-            let hit = old.items.remove(&key(i)).and_then(|mut entry| {
+            let identity = key(i);
+            let hit = old.items.remove(&identity).and_then(|mut entry| {
                 // A prepared result belongs to this exact source occurrence.
                 let prepared = slots
                     .as_mut()
@@ -257,6 +262,9 @@ pub(super) fn deliver(
                 Some((entry, output))
             });
             if hit.is_none() {
+                if schedule.requests.is_some() {
+                    positions.insert(identity, missing.len());
+                }
                 missing.push(i);
             }
             ready.push(hit);
@@ -308,9 +316,12 @@ pub(super) fn deliver(
     if count != 0 {
         let shared = Arc::new(std::mem::take(st));
         *st = Store::over_sealed(shared.clone());
-        schedule.ordered(
+        // Cold passes and duplicate keys retain the general picker.
+        let locate = |identity: &[u8; 32]| positions.get(identity).copied();
+        schedule.ordered_indexed(
             count,
             |j| key(index(j)),
+            (positions.len() == count).then_some(&locate),
             |j| {
                 let mut own = Store::over_sealed(shared.clone());
                 let reads = Definitions::default();
