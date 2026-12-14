@@ -169,8 +169,9 @@ reporting failures in instances no longer required. A new image always
 requires interface verification.
 
 An initializer edit to an immutable scalar with the same name, type and
-position causes a fresh check of its readers. Bodies that invoked proof
-search are rechecked too, since a search can inspect the whole program.
+position causes a fresh check of its readers. Proof search has the
+admitted logic and records any initializer it consults through
+`SearchContext::static_decl`. A proof unrelated to the edit stays reusable.
 Unchanged bodies with identical filled terms can retain their lowering.
 If only scalar data changed, refresh the linked scalar slots directly,
 including any unused declarations. The existing function arena can stay
