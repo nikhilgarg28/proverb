@@ -1546,10 +1546,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     #[allow(clippy::type_complexity)]
     fn largs(
         &mut self,
-        erased: bool,
+        fs: &FnSig,
         mut s: State,
         largs: &[LArg],
-        qs: &[NeedsParam],
         mut inst: Inst,
     ) -> Chk<(State, Inst, Writes, Uses, Vec<(String, Mode)>)> {
         let k = self.k;
@@ -1557,7 +1556,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let mut used = vec![];
         let mut pu = vec![];
         let mut largs = largs.iter();
-        let mut qs = qs.iter();
+        let mut qs = fs.needs.iter();
         loop {
             let (a, q) = match (largs.next(), qs.next()) {
                 (None, None) => return Ok((s, inst, ws, used, pu)),
@@ -1577,11 +1576,33 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     );
                     let want = k.subst(self.st, &inst, &q.ty);
                     let t = self.term_here(&s, t, &want)?;
-                    need!(
-                        k.has_type(self.st, &s.logic, &t, &want),
-                        Rule::CheckCall,
-                        "the term for {name} does not check"
-                    );
+                    if !k.has_type(self.st, &s.logic, &t, &want) {
+                        let err = CoreError::new(
+                            Rule::CheckCall,
+                            format!("the term for {name} does not check"),
+                        );
+                        if let Some(super::Intrinsic::Arith {
+                            op,
+                            mode: super::OpMode::Proved,
+                        }) = fs.intrinsic
+                            && let FnResult::Owned {
+                                ty:
+                                    Ty::Int {
+                                        width,
+                                        signed,
+                                        size,
+                                    },
+                            } = fs.ret
+                        {
+                            return Err(err.because(Cause::ArithmeticProof {
+                                op,
+                                width,
+                                signed,
+                                size,
+                            }));
+                        }
+                        return Err(err);
+                    }
                     inst = inst.bind(name, t);
                 }
                 LArg::Perm {
@@ -1644,7 +1665,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the permission {p} has another type"
                     );
                     need!(
-                        !erased || !s.pinned(p),
+                        !fs.erased || !s.pinned(p),
                         Rule::CheckEnterPinned,
                         "the pinned permission {p} is an argument of an erased call"
                     );
@@ -1682,7 +1703,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "the permission {p} has another type"
                     );
                     need!(
-                        !erased || !s.pinned(p),
+                        !fs.erased || !s.pinned(p),
                         Rule::CheckEnterPinned,
                         "the pinned permission {p} is an argument of an erased call"
                     );
@@ -1840,7 +1861,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             "no drop exists for the type"
         );
         let (s1, inst1, mut ws, mut used) = self.args(s.clone(), args, &fs.params, inst0)?;
-        let (s2, inst2, lws, lused, pu) = self.largs(fs.erased, s1, largs, &fs.needs, inst1)?;
+        let (s2, inst2, lws, lused, pu) = self.largs(&fs, s1, largs, inst1)?;
         used.extend(lused);
         self.apart_all(s, &used, us)?;
         need!(

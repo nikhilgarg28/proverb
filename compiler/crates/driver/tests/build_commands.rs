@@ -4655,6 +4655,30 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
 }
 
 #[test]
+fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
+    let w = Workspace::new();
+    for (ty, op, expected) in [
+        ("u32", "+", "a + b < pow2(32)"),
+        ("usize", "*", "a * b < pow2(usize::BITS)"),
+        ("i16", "/", "b != 0 && !(a == -pow2(16 - 1) && b == -1)"),
+        ("u8", "-", "b <= a"),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("fn f(a: {ty}, b: {ty}, h: @(a < 10)) -> {ty} {{ a {op} b by h }}"),
+        );
+        let out = w.run(&["check", "--chapter13", "--loose", "main.prvb"]);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && msg.contains(&format!("does not prove `{expected}`")),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
 fn chapter13_linear_uses_the_library_power_at_a_numeral() {
     let w = Workspace::new();
     let check = |bits| {
