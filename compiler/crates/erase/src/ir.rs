@@ -84,6 +84,19 @@ pub struct Function {
     pub body: Option<StmtId>,
     pub statements: Vec<Stmt>,
 }
+impl Function {
+    /// The type of a function address in this program's type table.
+    /// Parameter slots need not be consecutive or start at zero.
+    pub fn pointer_type(&self) -> Type {
+        Type::FnPtr(
+            self.params
+                .iter()
+                .map(|a| (a.mode, self.locals[a.local.0].ty))
+                .collect(),
+            self.result,
+        )
+    }
+}
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
