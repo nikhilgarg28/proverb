@@ -326,6 +326,9 @@ change in this PR.
 | `ops.try.standard` | `litmus-packages/try-blocks/option-into-result.reject.json`, `litmus-packages/try-blocks/success-fact.accept.json` |
 | `ops.try.cleanup` | `litmus-packages/try-blocks/inner-using-cleanup.accept.json`, `litmus-packages/try-blocks/outer-using-remains.reject.json` |
 | `ops.try.join` | `litmus-packages/try-blocks/outer-linear.accept.json`, `litmus-packages/try-blocks/outer-state-mismatch.reject.json` |
+| `syntax.lex.names` | `litmus-packages/try-blocks/reserved-keyword.reject.json` |
+| `syntax.expr` | `litmus-packages/try-blocks/success-wrap.accept.json` |
+| `syntax.stmt` | `litmus-packages/try-blocks/success-wrap.accept.json` |
 | `elab.table` | `litmus-packages/try-blocks/inner-linear-leak.reject.json`, `litmus-packages/try-blocks/outer-linear.accept.json` |
 
 All rows have acceptance/rejection boundaries. Pending syntax and expected
