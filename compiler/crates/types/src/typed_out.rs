@@ -2355,6 +2355,9 @@ impl<'a> Emit<'a> {
     /// Whether the expression names a place.
     fn place_expr(&self, n: Node<'_>) -> bool {
         match n.kind() {
+            K::Lit => n
+                .child(K::Str)
+                .is_some_and(|tok| crate::check::text_literal(tok.text(self.text))),
             K::PathExpr => {
                 matches!(self.def_of_path(n), Some(Def::Local(_)))
                     || matches!(self.variant_def(n), Some(Def::Item(id))

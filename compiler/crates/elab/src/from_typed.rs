@@ -9017,9 +9017,11 @@ impl<'a> Body<'a> {
             {
                 (self.place(scrutinee)?, true)
             }
-            K::Local(_) | K::Field { .. } | K::Deref { .. } | K::Static(_) => {
-                (self.place(scrutinee)?, false)
-            }
+            K::Local(_)
+            | K::Field { .. }
+            | K::Deref { .. }
+            | K::Static(_)
+            | K::Lit(t::Lit::Str(_)) => (self.place(scrutinee)?, false),
             // A slice borrow is a place. Hold evaluates both endpoints
             // when it creates the slice, before either local can change.
             K::IndexRange { .. } => (self.place(scrutinee)?, false),

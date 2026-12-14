@@ -1665,6 +1665,9 @@ def shapeOfTy (P : Program) : Nat → Ty → Option Shape
   -- RFC 0031: a slice's contents are a list of its elements' snapshots with
   -- the proof that its length fits `usize`, an array's that list with the
   -- proof of its length
+  -- Text has the same byte snapshot as a shared [u8]. Its type
+  -- stays distinct so this cannot confer mutable slice operations.
+  | _ + 1, .str => some (.scalar (sliceTy P.usize (intTy 8 false)))
   | fuel + 1, .slice T => do
     let s ← shapeOfTy P fuel T
     some (.scalar (sliceTy P.usize (Shape.asType (some s))))
@@ -1722,6 +1725,7 @@ def modelOfTy (P : Program) : Nat → Ty → Option KTm
       ((Us.zip ms).map fun (U, m) => .scalar (m.getD (Shape.asType (shapeOfTy P fuel U))))))
   -- an array's or a slice's is the list of its elements' models
   -- (`types.logical.model.structural`)
+  | _ + 1, .str => some (listTy (c "Nat"))
   | fuel + 1, .array T _ | fuel + 1, .slice T => do
     let M ← (modelOfTy P fuel T) <|> ((shapeOfTy P fuel T).map fun s => Shape.asType (some s))
     some (listTy M)
@@ -1754,6 +1758,9 @@ def modelFnF (P : Program) : Nat → Ty → KTm
   | .param a => .var (modelFnName a)
   | .assoc I N (.param a :: _) _ => .var (modelFnName (assocName a I N))
   | .array U n => seq U (arrayList (image P U) (lenTm n) (.bound 0))
+  | .str =>
+    let E := intTy 8 false
+    seq (.int 8 false false) (seqList E (sliceRange P.usize E) (.bound 0))
   | .slice U => seq U (seqList (image P U) (sliceRange P.usize (image P U)) (.bound 0))
   | T'@(.named n ts _) =>
     match k, P.structs.find? (·.name == n) with
@@ -2117,6 +2124,9 @@ def seqParts (P : Program) : Ty → Option (KTm × KTm × KTm × Option KTm)
   | .array U n =>
     let E := image P U
     some (E, arrayRange E (lenTm n), .lam (c "Nat") (eq (c "Nat") (.bound 0) (lenTm n)), some (lenTm n))
+  | .str =>
+    let E := intTy 8 false
+    some (E, sliceRange P.usize E, c (fitsName P.usize false), none)
   | .slice U =>
     let E := image P U
     some (E, sliceRange P.usize E, c (fitsName P.usize false), none)
@@ -2184,7 +2194,12 @@ def logic (P : Program) : Logic KTm KTy where
     | .bool b => c (if b then "Bool.true" else "Bool.false")
     | .char n => .nat n
     | .unit => c "PUnit.unit" [1]
-    | .str _ => .unrepresented "a string"
+    | .str s =>
+      let E := intTy 8 false
+      let bytes := s.toUTF8.data.toList
+      let xs := bytes.foldr (fun b r => apps (c "List.Cons") [E, intConst b.toNat 8 false, r])
+        (.app (c "List.Nil") E)
+      seqMk E (sliceRange P.usize E) xs (embed (numeralLe bytes.length P.usizeMax))
   fnAddr _ := .unrepresented "a function pointer"
   part := partOf
   withPart
@@ -2199,7 +2214,7 @@ def logic (P : Program) : Logic KTm KTy where
       | none => .unrepresented "an element of a value that is not an array or a slice"
     | _, _, _, _ => .unrepresented "a range or a variant with a part replaced"
   len
-    | T@(.slice _), t =>
+    | T@(.slice _), t | T@(.str), t =>
       match seqParts P T with
       | some (E, R, _, _) =>
         let (domain, range) := intParts P.usize false

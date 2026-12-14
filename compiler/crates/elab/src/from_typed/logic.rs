@@ -2673,16 +2673,19 @@ impl Types<'_> {
                 };
                 match self.d.ty(place.ty) {
                     t::Ty::Array { len, .. } => Ok(len_tm(len)),
-                    t::Ty::Slice(elem) => {
-                        let elem = *elem;
+                    ty @ (t::Ty::Slice(_) | t::Ty::Str) => {
                         let at = self.snapshot(place, s)?;
-                        let e_ty = self.snapshot_type(e.node, elem)?;
+                        let e_ty = if let t::Ty::Slice(elem) = ty {
+                            self.snapshot_type(e.node, *elem)?
+                        } else {
+                            t_::int_ty(8, false)
+                        };
                         Ok(t_::list_len(
                             e_ty.clone(),
                             t_::slice_list(self.env.pointer_width, e_ty, at),
                         ))
                     }
-                    _ => unsupported(e.node, "the length of text in logic"),
+                    _ => unsupported(e.node, "the length of a non-sequence in logic"),
                 }
             }
             // A field of a logical local or binder read in logic is that
@@ -2959,6 +2962,7 @@ impl Types<'_> {
             t::Ty::Array { elem, len } => {
                 Ok(t_::array_ty(self.snapshot_type(node, *elem)?, len_tm(len)))
             }
+            t::Ty::Str => Ok(t_::slice_ty(self.env.pointer_width, t_::int_ty(8, false))),
             t::Ty::Slice(elem) => Ok(t_::slice_ty(
                 self.env.pointer_width,
                 self.snapshot_type(node, *elem)?,
@@ -3286,6 +3290,15 @@ impl Types<'_> {
             }
             // the list of the elements' models, each mapped where an
             // element is not its own model (`Kernel.modelFn`)
+            t::Ty::Str => {
+                let e = t_::int_ty(8, false);
+                let xs = t_::slice_list(self.env.pointer_width, e.clone(), at);
+                let model = c::TmTree::Lam {
+                    domain: Box::new(e.clone()),
+                    body: Box::new(t_::int_model_of(8, false, c::TmTree::Bound { i: 0 })),
+                };
+                t_::list_map(e, t_::c("Nat", &[]), model, xs)
+            }
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
                 let e = self.snapshot_type(node, *elem)?;
                 let list = match self.d.ty(ty) {
@@ -5374,6 +5387,7 @@ impl Types<'_> {
             // as Core models it (`Kernel::model_of_ty`)
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             // the list of the elements' models (`Kernel::model_of_ty`)
+            t::Ty::Str => Ok(t_::list_ty(t_::c("Nat", &[]))),
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
                 Ok(t_::list_ty(self.model_type(node, *elem)?))
             }

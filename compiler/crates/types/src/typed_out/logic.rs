@@ -1035,18 +1035,15 @@ impl<'a> Emit<'a> {
             // array and slice contents: std's `List` of the elements'
             // models (`types.logical.model.structural`)
             Kind::Array(e, _) | Kind::Slice(e) => {
-                let Some(list) = self.resolved.world.lang_item("list") else {
-                    return unsupported(at, "a value whose model is not computed yet");
-                };
                 let elem = match self.model_ty(at, e)? {
                     Some(m) => m,
                     None => self.ty(at, e)?,
                 };
-                t::Ty::Adt {
-                    path: self.path(super::item_path(self.resolved, list)),
-                    args: vec![elem],
-                    indices: Vec::new(),
-                }
+                self.list_model(at, elem)?
+            }
+            Kind::Str => {
+                let byte = self.intern(t::Ty::Nat);
+                self.list_model(at, byte)?
             }
             // a tuple's model is the tuple of its components' models, and
             // `()` is its own (`types.logical.model.structural`)
@@ -1076,6 +1073,17 @@ impl<'a> Emit<'a> {
             _ => return unsupported(at, "a value whose model is not computed yet"),
         };
         Ok(Some(self.intern(m)))
+    }
+
+    fn list_model(&mut self, at: Node<'a>, elem: t::TyId) -> R<t::Ty> {
+        let Some(list) = self.resolved.world.lang_item("list") else {
+            return unsupported(at, "a value whose model is not computed yet");
+        };
+        Ok(t::Ty::Adt {
+            path: self.path(super::item_path(self.resolved, list)),
+            args: vec![elem],
+            indices: Vec::new(),
+        })
     }
 
     /// Whether `n`, a field, is of a place, which is read as run-time code.

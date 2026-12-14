@@ -2476,7 +2476,15 @@ def seqCases : List TraitCase :=
       (.call { callee := .fn "put" } [.mut (.elem (loc "a") (ixc i) (embed (numeralLe (i + 1) 3)))] [] ["h"] []) rest)
   let case (name : String) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, sig, body, expect }
-  [case "a slice's len is its list's length" (lenSig (listLen E8 sList))
+  let textLength (want : Nat) (expect : String) : TraitCase :=
+    { name := s!"UTF8 text length claimed to be {want}"
+      statics := [{ name := "%text", ty := .str, init := .str "é🙂" }]
+      sig := { ret := .owned usz
+               gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat want)))] }
+      body := lenBody (.stat "%text") (refl (c "Nat") (.nat want))
+      expect }
+  [textLength 6 "ok", textLength 2 "core.check.join",
+   case "a slice's len is its list's length" (lenSig (listLen E8 sList))
      (lenBody (loc "s") (refl (c "Nat") (listLen E8 sList))) "ok",
    case "a slice's len said to be zero" (lenSig (.nat 0))
      (lenBody (loc "s") (refl (c "Nat") (.nat 0))) "core.check.join",
