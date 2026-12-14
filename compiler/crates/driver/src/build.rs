@@ -116,7 +116,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             _ => Failure::new(
                 900,
                 format!("the chapter 13 checker rejected this program: {}", e.detail),
-                "Report this compiler bug. Build without --chapter13 meanwhile.",
+                "Please report this compiler bug with the program.",
             ),
         },
     }
@@ -466,7 +466,7 @@ fn build_chapter13(
                 "the chapter 13 path cannot compile this program yet: {}",
                 e.message
             ),
-            "Build without --chapter13.",
+            "Please report this unsupported construct with a small example.",
         );
         loaded.report_chapter13(
             source,

@@ -218,25 +218,23 @@ proverb test --no-fail-fast -- --test-threads 2 --timeout 10s
 The runner invokes a checked `std::test::Termination` conversion on each test
 result. Unit, custom reports, and `Result<T, E>` with the designated conversions
 are supported. The current `TestFailure` carries a numeric error code.
-Tests currently need an empty caller interface. Owned text diagnostics,
+Tests may require entry roots by value. Owned text diagnostics,
 test assertion helpers, remaining bang forms, remote candidate selection,
 Git and lock protocols, and host tasks remain implementation work. Unsupported
 manifest behavior is diagnosed. Build progress is reviewed in PR #72.
 
 Manifest commands keep local artifacts in `target/proverb-cache` at the
-workspace or standalone package root. They reuse successful file parses,
-the frontend result when selected declaration text agrees, test registration
-when selected headers agree, and checks of unchanged core bodies when their
-checking inputs match. Production and test contexts have separate keys.
+workspace or standalone package root. Test invocations reuse successful
+parses, typed bodies and test registration when their inputs agree.
+Production and test contexts select separate declaration sets. A fresh
+test process checks both sets before consulting the runner cache. A live
+session can also reuse elaboration and proof results across requests.
 
 On Linux x86-64, development tests compile the target with Cranelift and link
 a small C launcher. A changed body can reuse other functions' native code.
 A filter change can reuse the same native object. The linker and fresh test
 children still run. Use `proverb test --timings` to see phase times and reuse
-counts. Source signature, type and elaboration work still rerun when active
-declarations change. Core replay tracks the function signatures each check
-looked up, including when taking a function's address. It compares layouts,
-logical definitions and other non-function declarations as a shared environment.
+counts.
 
 `abort!()` is available in source builds. It has type `!` and lowers to process
 termination in each backend. The compiler also supports `cfg!(...)` in selected
@@ -244,7 +242,7 @@ manifest source and the existing logical `unfold!(...)` form.
 
 ## Chapter 13 test execution
 
-`proverb test --chapter13` elaborates the generated report wrappers in their
+`proverb test` elaborates the generated report wrappers in their
 own modules. The compiler checks production and test feature unions before
 applying filters. It checks each report's two fields and retains the verified
 runtime interface for root selection. A selected static brings its stored
@@ -276,7 +274,7 @@ From a Proverb package, run these commands with the resulting driver on PATH.
 
 ```sh
 export PROVERB_KV_DIR="$HOME/.cache/proverb/local"
-proverb test --chapter13 --verify-incremental --timings
+proverb test --verify-incremental --timings
 proverb test --jitter --timings
 proverb test --jitter --release --timings
 ```

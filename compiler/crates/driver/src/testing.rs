@@ -62,7 +62,6 @@ fn wrappers_of<'a>(
 // and core passes. No source identifier can refer to a generated wrapper.
 pub fn add_report_wrappers(
     input: &mut proverb_resolve::organization::OrganizedCrate,
-    chapter13: bool,
 ) -> Result<ReportWrappers> {
     let prefix = "proverb_test_bridge_";
     let mut used = std::collections::HashSet::new();
@@ -89,7 +88,6 @@ pub fn add_report_wrappers(
                 || !has_attr(item, text, "test")
                 || item.child(Kind::Block).is_none()
                 || item.child(Kind::Extern).is_some()
-                || (!chapter13 && item.child(Kind::Needs).is_some())
                 || item.child(Kind::Gives).is_some()
             {
                 continue;
@@ -446,7 +444,6 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
 \
   --manifest-path PATH          select a manifest
 \
-  --chapter13                   check and execute through Chapter 13
   --json                        emit compiler diagnostics and test events as JSON
   --session                     repeat Chapter 13 tests on each run line from stdin (JSON events)
   --release                     use the release profile
@@ -482,7 +479,6 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             "--no-run" => flags.no_run = true,
             "--session" => {
                 flags.session = true;
-                build.push("--chapter13".into());
             }
             "--release" => build.extend(["--profile".into(), "release".into()]),
             "--no-fail-fast" => flags.no_fail_fast = true,
@@ -492,7 +488,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
             #[cfg(feature = "jitter")]
             "--jitter" => {
                 flags.jitter = true;
-                build.extend(["--chapter13".into(), "--backend".into(), "cranelift".into()]);
+                build.extend(["--backend".into(), "cranelift".into()]);
             }
             "--verify-incremental"
             | "--json"
@@ -563,6 +559,7 @@ fn arguments(args: &[String]) -> std::result::Result<(Options, HarnessOptions), 
         }
     }
     let mut options = Options::parse(Mode::Check, &build)?;
+    options.chapter13 = true;
     if flags.session || options.json {
         flags.json = true;
         options.json = true;
@@ -790,11 +787,6 @@ fn run(
     Ok(results)
 }
 
-enum CheckedTarget<'p> {
-    Legacy(Box<proverb_erase::Checked<'p>>),
-    Chapter13(proverb_codegen::VerifiedProgram),
-}
-
 // Resolve exactly once per stage in test order. The index stays proportional
 // to the test count, even with a large library and a single test.
 fn bridge_indices<'a>(tests: &[Test], names: impl Iterator<Item = &'a str>) -> Result<Vec<usize>> {
@@ -879,21 +871,25 @@ fn load(
     }
 }
 
-fn check<'p>(
-    core: &'p mut Core,
+fn check(
+    core: &mut Core,
     loaded: &Metadata,
     options: &Options,
     timings: &mut Timings,
     live: Option<&mut session::Session<'_>>,
-) -> Result<CheckedTarget<'p>> {
-    if let Core::Chapter13(input) = core {
-        // Diagnose invalid declarations before the generated call can
-        // fail (e.g. trying to forward the same root twice). The bridge
-        // is still checked normally before we publish any entry.
-        let fns = &input.program.fns;
-        let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
-        for (test, i) in loaded.tests.iter().zip(&indices) {
-            proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
+) -> Result<proverb_codegen::VerifiedProgram> {
+    let Core::Chapter13(input) = core else {
+        return Err(backend_error(
+            "expected source input for a test target".into(),
+        ));
+    };
+    // Diagnose invalid declarations before the generated call can
+    // fail (e.g. trying to forward the same root twice). The bridge
+    // is still checked normally before we publish any entry.
+    let fns = &input.program.fns;
+    let indices = bridge_indices(&loaded.tests, fns.iter().map(|(name, _)| name.as_str()))?;
+    for (test, i) in loaded.tests.iter().zip(&indices) {
+        proverb_codegen::validate_entry_roots(&fns[*i].1, &format!("test `{}`", test.name))
                 .map_err(|message| {
                     Failure::new(
                         904,
@@ -901,79 +897,53 @@ fn check<'p>(
                         "List each required root once by value in `needs`. Construct other resources in the test.",
                     )
                 })?;
-        }
-        let bridges: Vec<_> = indices.into_iter().map(|i| (i, fns[i].clone())).collect();
-        let validate = |program: &proverb_core::chapter13::Program| {
-            for (i, signature) in bridges {
-                if program.fns.get(i) != Some(&signature) {
-                    return Err(backend_error(
-                        "test bridge signature changed during proof filling".into(),
-                    ));
-                }
-            }
-            Ok(())
-        };
-        if let Some(session) = live {
-            return session
-                .target(options)
-                .check(input, loaded, options, timings, validate)
-                .map(CheckedTarget::Chapter13);
-        }
-        let checked = crate::build::check_chapter13(
-            &input.source,
-            loaded,
-            options,
-            timings,
-            &mut input.store,
-            &mut input.program,
-        )?;
-        validate(checked.program())?;
-        let mut ir = timings
-            .measure("test-erase", || {
-                proverb_erase::chapter13::erase_with(
-                    &checked,
-                    options.target,
-                    options.specialization(),
-                    options.threads,
-                )
-            })
-            .map_err(|e| backend_error(e.to_string()))?;
-        publish_reports(&mut ir, &loaded.tests)?;
-        let ir = timings
-            .measure("test-verify-interface", || {
-                proverb_codegen::VerifiedProgram::new(ir, options.threads)
-            })
-            .map_err(backend_error)?;
-        return Ok(CheckedTarget::Chapter13(ir));
     }
-    let Core::Legacy(program) = core else {
-        unreachable!()
+    let bridges: Vec<_> = indices.into_iter().map(|i| (i, fns[i].clone())).collect();
+    let validate = |program: &proverb_core::chapter13::Program| {
+        for (i, signature) in bridges {
+            if program.fns.get(i) != Some(&signature) {
+                return Err(backend_error(
+                    "test bridge signature changed during proof filling".into(),
+                ));
+            }
+        }
+        Ok(())
     };
-    loaded
-        .checked(program, options.threads, timings)
-        .map(Box::new)
-        .map(CheckedTarget::Legacy)
-        .map_err(|e| {
-            loaded
-                .report_index_obligation(&e.message, options.json)
-                .or_else(|| loaded.report_missing_scalar(&e.message, options.json))
-                .unwrap_or_else(|| {
-                    if e.kind == proverb_erase::ErrorKind::Rejected {
-                        Failure::new(
-                            900,
-                            e.to_string(),
-                            "The checked-core boundary rejected this program.",
-                        )
-                    } else {
-                        backend_error(e.to_string())
-                    }
-                })
+    if let Some(session) = live {
+        return session
+            .target(options)
+            .check(input, loaded, options, timings, validate);
+    }
+    let checked = crate::build::check_chapter13(
+        &input.source,
+        loaded,
+        options,
+        timings,
+        &mut input.store,
+        &mut input.program,
+    )?;
+    validate(checked.program())?;
+    let mut ir = timings
+        .measure("test-erase", || {
+            proverb_erase::chapter13::erase_with(
+                &checked,
+                options.target,
+                options.specialization(),
+                options.threads,
+            )
         })
+        .map_err(|e| backend_error(e.to_string()))?;
+    publish_reports(&mut ir, &loaded.tests)?;
+    timings
+        .measure("test-verify-interface", || {
+            proverb_codegen::VerifiedProgram::new(ir, options.threads)
+        })
+        .map_err(backend_error)
 }
 
 fn run_target(
     loaded: &Metadata,
-    checked: &CheckedTarget<'_>,
+    checked: &proverb_codegen::VerifiedProgram,
     (tests, ignored): (&[usize], usize),
     directory: &Path,
     options: &Options,
@@ -1169,7 +1139,7 @@ enum Runner {
 
 fn build(
     loaded: &Metadata,
-    checked: &CheckedTarget<'_>,
+    checked: &proverb_codegen::VerifiedProgram,
     tests: &[usize],
     options: &Options,
     _flags: &HarnessOptions,
@@ -1197,18 +1167,7 @@ fn build(
     if let Some(cached) = artifacts.reuse_runner(source_key, tests, scratch, timings)? {
         return Ok(Runner::Aot(cached));
     }
-    let legacy;
-    let interface = match checked {
-        CheckedTarget::Chapter13(ir) => ir.interface(),
-        CheckedTarget::Legacy(checked) => {
-            legacy = timings
-                .measure("test-erase", || {
-                    proverb_erase::erase(checked, options.threads)
-                })
-                .map_err(|e| backend_error(e.to_string()))?;
-            proverb_codegen::Interface::new(&legacy, options.threads).map_err(backend_error)?
-        }
-    };
+    let interface = checked.interface();
     let ir = interface.program();
     let mut bindings = proverb_codegen::Options::model_memory();
     bindings.threads = options.threads;
@@ -1241,11 +1200,7 @@ fn build(
         })
         .map_err(|e| backend_error(e.to_string()))?;
     #[cfg(feature = "jitter")]
-    if _flags.jitter
-        && !_flags.no_run
-        && options.backend == Backend::Cranelift
-        && let CheckedTarget::Chapter13(verified) = checked
-    {
+    if _flags.jitter && !_flags.no_run && options.backend == Backend::Cranelift {
         let jobs = _flags
             .jobs
             .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
@@ -1254,7 +1209,7 @@ fn build(
             .measure("jitter-prepare", || {
                 crate::jit::Runner::prepare(
                     &_flags.resources,
-                    verified,
+                    checked,
                     &prepared,
                     &wanted,
                     &native,

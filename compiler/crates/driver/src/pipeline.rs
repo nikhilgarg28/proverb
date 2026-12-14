@@ -341,8 +341,7 @@ fn read_manifest_sources(
             .map_err(|e| Failure::io(&dir.join(&selected.root), e))?;
         trusted.push(crate::dependency_trust::Declaration::first(&crate_input));
         if index == 0 && options.test_build {
-            report_wrappers =
-                crate::testing::add_report_wrappers(&mut crate_input, options.chapter13)?;
+            report_wrappers = crate::testing::add_report_wrappers(&mut crate_input)?;
         }
         if index != 0 {
             // Aliases govern user lookup. The index keeps same-named local
@@ -963,7 +962,7 @@ pub fn load_in(
                     "the chapter 13 path cannot compile this program yet: {}",
                     stop.why
                 ),
-                "Build without --chapter13.",
+                "Please report this unsupported construct with a small example.",
             )
         })?;
         if let (Some(cache), Some(_)) = (replay, &library) {
