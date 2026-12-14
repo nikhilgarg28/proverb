@@ -80,7 +80,7 @@ impl jitter::Revision for View {
 #[async_trait::async_trait]
 impl jitter::Compiler for Compiler {
     fn identity(&self) -> &str {
-        "proverb/packed-unit/v2"
+        "proverb/packed-unit/v3"
     }
     async fn compile(&self, f: Function, _: Priority) -> Result<Bytes> {
         let item = &self.items[f.name()];
