@@ -494,3 +494,48 @@ fn unpublished_source_names_fail_in_separate_c_callers() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(name));
     }
 }
+
+#[test]
+fn public_headers_and_trusted_bindings_keep_wide_layouts_private() {
+    let mut ir = compile(
+        r#"
+fn wide() -> u128 { 18446744073709551616u128 }
+pub extern fn answer() -> u32 { if wide() == 18446744073709551616u128 { 42 } else { 0 } }
+"#,
+        1,
+    );
+    let header = proverb_backend_c::header(&ir).unwrap();
+    assert!(header.contains("uint32_t answer(void)"));
+    for private in ["pv_i128", "pv_u128", "PROVERB_FORCE_PORTABLE_INT128"] {
+        assert!(!header.contains(private), "{header}");
+    }
+    let c = proverb_backend_c::emit(&ir, &proverb_backend_c::Options::default()).unwrap();
+    let c = format!(
+        r#"
+#undef __SIZEOF_INT128__
+{c}
+#ifdef PV_HAS_NATIVE_INT128
+#error "private selection macro escaped"
+#endif
+int main(void) {{ puts(answer() == 42 ? "correct" : "incorrect"); return 0; }}
+"#
+    );
+    assert_eq!(proverb_testkit::run_c(&c, true, true).unwrap(), "correct");
+    let wide = ir
+        .functions
+        .iter_mut()
+        .find(|f| f.name == "example::wide")
+        .unwrap();
+    wide.body = None;
+    wide.statements.clear();
+    let mut options = proverb_backend_c::Options::default();
+    options.bindings.insert(
+        "example::wide".into(),
+        proverb_backend_c::Binding::External("host_wide".into()),
+    );
+    let err = proverb_backend_c::emit(&ir, &options).unwrap_err();
+    assert!(
+        err.contains("private 128-bit integer representation"),
+        "{err}"
+    );
+}
