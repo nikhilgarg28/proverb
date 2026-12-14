@@ -143,6 +143,10 @@ impl Metadata {
         let node = path.and_then(|p| f.origins.node_at(p)).unwrap_or(f.decl);
         let at = file.tree.node(node.0);
         let message = match (failure.code, at.kind()) {
+            (312, proverb_syntax::Kind::ProveExpr) => at
+                .child(proverb_syntax::Kind::ParenExpr)
+                .map(|goal| format!("cannot prove `{}`", goal.text(&file.text)))
+                .unwrap_or(failure.message),
             (312, proverb_syntax::Kind::CallExpr | proverb_syntax::Kind::MethodCall) => {
                 "cannot prove the condition required by this call".to_string()
             }
@@ -388,9 +392,11 @@ fn source_entry(
             decl.child(k).and_then(|c| {
                 if c.child(K::Elided).is_some() {
                     Some((c.span(), "executable main contracts cannot contain `..`"))
-                } else if !options.chapter13
-                    && k == K::Needs
-                    && c.children().any(|n| n.kind() == K::ContractItem)
+                } else if k == K::Needs
+                    && c.children().any(|n| {
+                        n.kind() == K::ContractItem
+                            && (!options.chapter13 || n.child(K::ProofType).is_some())
+                    })
                 {
                     // EntrySource13 checks the resolved root identities, modes
                     // and uniqueness. The legacy launcher supplies no roots.
