@@ -14,6 +14,23 @@ pub type Partial<T: Partible> = <T as Partible>::Partial;
 #[derive(Copy)]
 pub union Slot<T: ?Discard> { Empty, Full(T) }
 
+// Concrete evidence for generic callers. Each primitive implementation
+// uses the checked one-slot case.
+impl Partible for i8 { type Partial = Slot<i8>; }
+impl Partible for i16 { type Partial = Slot<i16>; }
+impl Partible for i32 { type Partial = Slot<i32>; }
+impl Partible for i64 { type Partial = Slot<i64>; }
+impl Partible for i128 { type Partial = Slot<i128>; }
+impl Partible for isize { type Partial = Slot<isize>; }
+impl Partible for u8 { type Partial = Slot<u8>; }
+impl Partible for u16 { type Partial = Slot<u16>; }
+impl Partible for u32 { type Partial = Slot<u32>; }
+impl Partible for u64 { type Partial = Slot<u64>; }
+impl Partible for u128 { type Partial = Slot<u128>; }
+impl Partible for usize { type Partial = Slot<usize>; }
+impl Partible for bool { type Partial = Slot<bool>; }
+impl Partible for char { type Partial = Slot<char>; }
+
 impl<T: ?Discard> Slot<T> {
     pub fn write(&mut self, value: T)
         needs(@(matches!(self, Slot::Empty)))

@@ -6856,6 +6856,64 @@ fn main() -> u32 { let answer = through(Opaque { x: 27u32 }); answer.x }
 }
 
 #[test]
+fn partial_values_primitive_evidence_for_generic_calls() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Slot, Partial, Partible, open, finish};
+pub fn round<T: Partible<Partial = Slot<T>>>(v: T) -> T {
+    let p: Partial<T> = open<Partial<T>, T>(v);
+    finish<Partial<T>, T>(p)
+}
+pub fn pass<T: Partible>(v: Partial<T>) -> Partial<T> { v }
+fn main() -> u32 {
+    let _x = pass<u32>(Slot::Full(92u32));
+    let _b = round(true);
+    let _c = round('a');
+    let _n = round(10usize);
+    let _i8 = round(1i8);
+    let _i16 = round(1i16);
+    let _i32 = round(1i32);
+    let _i64 = round(1i64);
+    let _i128 = round(1i128);
+    let _isize = round(1isize);
+    let _u8 = round(1u8);
+    let _u16 = round(1u16);
+    let _u64 = round(1u64);
+    let _u128 = round(1u128);
+    round(12u32)
+}
+"#;
+    w.write("primitive.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "primitive.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "primitive",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("primitive")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    w.write(
+        "primitive.prvb",
+        program.replace("Partial = Slot<T>", "Partial = Slot<bool>"),
+    );
+    let out = w.run(&["check", "primitive.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0225"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn partial_values_resolve_associated_equalities_after_call_substitution() {
     let w = Workspace::new();
     let leaf = r#"use std::partial::{Partible, Partial, Slot, open, finish};

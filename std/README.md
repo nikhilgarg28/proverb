@@ -155,6 +155,10 @@ the final value of the borrow. An empty slot can end even if its payload
 type is linear. A full linear slot still owes its payload.
 
 `Partial<T>` names the associated representation of `Partible`.
+The integer types, `bool` and `char` implement `Partible` with one slot.
+For example, a call with `u32` meets both `T: Partible` and the more
+specific `T: Partible<Partial = Slot<T>>` bound.
+
 The compiler expands the following derive into a companion product and
 ordinary checked methods. The companion preserves each field's visibility.
 

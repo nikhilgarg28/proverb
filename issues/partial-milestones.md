@@ -39,6 +39,10 @@ conversion. The caller cannot supply a representation witness.
 - [x] Check associated equalities after substituting the call arguments.
   Require the selected implementation's bounds for both opaque leaves
   and designated generic products.
+- [x] Provide checked Partible implementations for integers, bool
+  and char. Reject an incorrect associated equality.
+- [ ] Check primitive floating-point implementations once Chapter 13
+  can validate their trait witnesses.
 - [ ] Exercise the relation through generic calls with only a Partible
   bound and no fixed associated equality.
 - [x] Compare release objects against direct scalar, record and array
@@ -628,3 +632,13 @@ specializations against direct release controls. All 800 runtime calls
 pass. LLVM matches throughout. Cranelift matches for the combined round
 trip but emits extra stack traffic in the split and one-way cases.
 All 46 isolated release comparisons still match.
+
+### 2026-12-13, primitive Partible evidence
+
+Standard implementations now provide the one-slot representation at a
+generic call for all twelve integer types, bool and char. Passing a slot
+through an abstract bound and converting at a fixed associated equality
+are separate tests. The combined release program returned 12 on LLVM,
+Cranelift and C. The four focused driver tests passed. The same witness
+check fails on f32 and f64 even with an unrelated local trait and a
+single associated type. No floating-point implementation is included.
