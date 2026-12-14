@@ -5224,7 +5224,7 @@ fn chapter13_jitter_demands_only_the_linked_readers_data() {
         let (out, rows) = failing_reports(&w, &["--jitter"]);
         assert!(rows.iter().any(|r| r["code"] == 42), "{rows:?}");
         let log = text(&out);
-        assert!(log.contains("1 of 2 initializers ready"), "{log}");
+        assert!(log.contains("1 of 2 plain initializers ready"), "{log}");
     }
 }
 

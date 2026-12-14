@@ -314,11 +314,18 @@ impl Runner {
                 reused += usize::from(item.request.reused_plan());
             }
             timings.reuse("jitter-plan", reused, demanded - reused);
+            let (mut plain, mut ready, mut relocations) = (0usize, 0usize, 0usize);
+            for item in self.compiler.data.values() {
+                if item.functions.is_empty() {
+                    plain += 1;
+                    ready += usize::from(item.is_materialized());
+                } else {
+                    relocations += item.functions.len();
+                }
+            }
             timings.stages.push(serde_json::json!({
                 "stage":"jitter-unit","ms":0.0,"eligible":self.compiler.items.len(),
-                "data_selected": self.compiler.data.len(),
-                "data_ready": self.compiler.data.values().filter(|d| d.is_materialized()).count(),
-                "function_relocations":self.compiler.data.values().map(|d| d.functions.len()).sum::<usize>(),
+                "plain_selected":plain, "plain_ready":ready, "function_relocations":relocations,
                 "resolved":demanded,"packed_bytes":count(&self.compiler.packed),
                 "decoded_bytes":count(&self.compiler.decoded)
             }));
