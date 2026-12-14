@@ -713,3 +713,49 @@ fn unbound_declarations_do_not_hide_bad_binding_signatures() {
         Err(PreparationError::Invalid(message)) if message.contains("supplied")
     ));
 }
+
+#[test]
+fn published_bodies_depend_on_their_code_and_the_types_of_imports() {
+    use proverb_codegen::VerifiedProgram;
+    let mut p = program();
+    let mut callee = p.functions[0].clone();
+    callee.name = "callee".into();
+    callee.params.push(Param {
+        mode: Mode::Value,
+        local: LocalId(0),
+    });
+    p.functions.push(callee);
+    p.statics.push(Static {
+        name: "input".into(),
+        ty: TypeId(0),
+        init: vec![Operand::U32(11)],
+    });
+    p.functions[0].statements[0] = Stmt::Assign(
+        Place::local(LocalId(0)),
+        Value::Call(1, vec![Arg::Value(Operand::Read(Place::static_(0)))]),
+    );
+    let old = VerifiedProgram::new(p.clone(), 1).unwrap();
+    let publish = |p: Program| VerifiedProgram::publish(p.into(), Some(&old), 3);
+    let reject = |p: Program| {
+        let expected = VerifiedProgram::new(p.clone(), 1).err().unwrap();
+        assert_eq!(publish(p).err().unwrap(), expected);
+    };
+    let mut edited = p.clone();
+    edited.functions[1].statements[0] = Stmt::Return(Operand::U32(17));
+    assert_eq!(publish(edited.clone()).unwrap().1, 1);
+    edited.functions[1].statements[0] = Stmt::Return(Operand::Bool(true));
+    reject(edited);
+
+    let mut changed = p.clone();
+    changed.functions[1].locals[0].ty = TypeId(1);
+    reject(changed);
+    let mut changed = p.clone();
+    changed.functions[1].params[0].local = LocalId(100);
+    reject(changed);
+    p.statics[0].init[0] = Operand::U32(12);
+    assert_eq!(publish(p.clone()).unwrap().1, 2);
+    p.statics[0].init[0] = Operand::Bool(false);
+    reject(p.clone());
+    p.statics[0].ty = TypeId(1);
+    reject(p);
+}

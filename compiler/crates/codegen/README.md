@@ -156,6 +156,16 @@ arena per object job, leaving unrelated records untouched.
 
 A live consumer can pass the previous `VerifiedProgram` to
 `VerifiedProgram::for_revision`. The interface check carries over only for
-the exact immutable program retained by the erasure session. A new link
-requires a complete interface check, even when the edit only renamed a
-proof. Each launch still checks its own requested bindings and entry ABI.
+the exact immutable program retained by the erasure session. After test
+bridges change linkage, use `VerifiedProgram::publish` on the resulting
+program. Both paths check a new arena's types, declarations, initializers
+and foreign interface and start with fresh unit plans.
+
+For individual body checks, compare the target and ordered runtime
+types, aggregates, static types and function signatures. Signatures
+include the modes and types of the actual parameter locals. Compare
+these only after validating all local indices. When these inputs match,
+an identical function in the same slot keeps its check. Check the
+remaining functions in parallel and report errors in program order.
+This still scans the IR. The driver reports retained function checks as
+`verified-ir-body`. Each launch checks its own bindings and entry ABI.

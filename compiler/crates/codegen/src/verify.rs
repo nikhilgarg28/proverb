@@ -5,13 +5,53 @@ use std::collections::{HashMap, HashSet};
 /// not re-prove ownership, initialization, contracts or pointer validity: only
 /// checked core may be erased. An error here is a compiler invariant failure.
 pub fn verify(p: &Program, threads: usize) -> Result<()> {
-    verify_program(p, threads, false).map_err(|e| format!("invalid runtime IR: {e}"))
-}
-pub(super) fn verify_unit(unit: &Unit, threads: usize) -> Result<()> {
-    verify_program(unit.program(), threads, true).map_err(|e| format!("invalid native unit: {e}"))
+    verify_after(p, None, threads).map(|_| ())
 }
 
-fn verify_program(p: &Program, threads: usize, imports: bool) -> Result<()> {
+pub(super) fn verify_after(
+    p: &Program,
+    previous: Option<&VerifiedProgram>,
+    threads: usize,
+) -> Result<usize> {
+    verify_program(p, threads, false, previous).map_err(|e| format!("invalid runtime IR: {e}"))
+}
+pub(super) fn verify_unit(unit: &Unit, threads: usize) -> Result<()> {
+    verify_program(unit.program(), threads, true, None)
+        .map(|_| ())
+        .map_err(|e| format!("invalid native unit: {e}"))
+}
+
+fn parameters(f: &Function) -> impl Iterator<Item = (Mode, TypeId)> + '_ {
+    f.params.iter().map(|a| (a.mode, f.locals[a.local.0].ty))
+}
+
+// Body verification reads types and projections, static types and callable
+// signatures by dense index. Initializers and foreign publication have
+// their own checks. Both arenas must have validated parameter slots first.
+fn same_body_inputs(old: &Program, p: &Program) -> bool {
+    old.target == p.target
+        && old.types == p.types
+        && old.structs == p.structs
+        && old.enums == p.enums
+        && old
+            .statics
+            .iter()
+            .map(|s| s.ty)
+            .eq(p.statics.iter().map(|s| s.ty))
+        && old.functions.len() == p.functions.len()
+        && old
+            .functions
+            .iter()
+            .zip(&p.functions)
+            .all(|(a, b)| a.result == b.result && parameters(a).eq(parameters(b)))
+}
+
+fn verify_program(
+    p: &Program,
+    threads: usize,
+    imports: bool,
+    previous: Option<&VerifiedProgram>,
+) -> Result<usize> {
     if p.generated_symbols
         .last_key_value()
         .is_some_and(|(&id, _)| id >= p.functions.len())
@@ -210,7 +250,21 @@ fn verify_program(p: &Program, threads: usize, imports: bool) -> Result<()> {
             constants.expect(constants.operand(o)?, t)?;
         }
     }
-    for result in map_items(p.functions.len(), threads, |id| {
+    // Keep the original diagnostic order. The cold path needs no index list.
+    let dirty = previous
+        .map(|v| &*v.program)
+        .filter(|old| same_body_inputs(old, p))
+        .map(|old| {
+            old.functions
+                .iter()
+                .zip(&p.functions)
+                .enumerate()
+                .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                .collect::<Vec<_>>()
+        });
+    let jobs = dirty.as_ref().map_or(p.functions.len(), Vec::len);
+    for result in map_items(jobs, threads, |job| {
+        let id = dirty.as_ref().map_or(job, |d| d[job]);
         let f = &p.functions[id];
         Verify {
             p,
@@ -222,7 +276,7 @@ fn verify_program(p: &Program, threads: usize, imports: bool) -> Result<()> {
     }) {
         result?;
     }
-    Ok(())
+    Ok(p.functions.len() - jobs)
 }
 struct Verify<'a> {
     p: &'a Program,
@@ -570,10 +624,7 @@ impl Verify<'_> {
                     .functions
                     .get(*id)
                     .ok_or_else(|| format!("unknown function {id}"))?;
-                self.arguments(
-                    args,
-                    f.params.iter().map(|a| (a.mode, f.locals[a.local.0].ty)),
-                )?;
+                self.arguments(args, parameters(f))?;
                 Ok(f.result)
             }
             Value::Struct(id, fields) => {
