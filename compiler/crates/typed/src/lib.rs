@@ -830,6 +830,15 @@ pub enum ExprKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<Box<ForWithin>>,
     },
+    /// Compiler-selected shared lending. The key and its capability
+    /// are distinct locals even when the key has no source name.
+    Lend {
+        place: Box<Expr>,
+        key: LocalId,
+        pin: LocalId,
+        reference: LocalId,
+        body: Block,
+    },
     /// `using<K> (h, ..) as P { body }` (RFC 0030): one head or several.
     Using {
         key: Option<Pat>,

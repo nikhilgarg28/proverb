@@ -2053,7 +2053,7 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
     let result = fx.type_id(result_rt);
     let body = match cx.bodies.get(inst.name.as_str()) {
         Some(b) => Some(fx.block(b)?),
-        None => None,
+        None => fx.shared_lifetime(&inst.name, &closed, &params, result)?,
     };
     let linkage = if sig.c_abi {
         crate::Linkage::C
@@ -2061,6 +2061,97 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance, shared: bool) -> Result<Lowere
         crate::Linkage::Internal
     };
     Ok(fx.finish(instance_name(inst), linkage, params, result, body))
+}
+
+// Runtime implementations of the three trusted, bodyless declarations
+// in std/lifetime. Selection uses the declaration, never the caller's
+// syntax. Only the pointer survives erasure of Ref's captured model.
+impl Fx<'_, '_> {
+    fn shared_lifetime(
+        &mut self,
+        name: &str,
+        sig: &c::FnSig,
+        params: &[Param],
+        result: TypeId,
+    ) -> Result<Option<StmtId>> {
+        const BEGIN: &str = "std::lifetime::begin_shared";
+        const END: &str = "std::lifetime::end_shared";
+        const READ: &str = "std::lifetime::read";
+        if !matches!(name, BEGIN | END | READ) {
+            return Ok(None);
+        }
+        let invalid = || unsupported("invalid shared lifetime binding");
+        let ([(_, (mode, input))], FnResult::Owned { ty: output }, [param], [t]) = (
+            sig.params.as_slice(),
+            &sig.ret,
+            params,
+            sig.type_params.as_slice(),
+        ) else {
+            return Err(invalid());
+        };
+        if sig.c_abi || sig.erased || sig.intrinsic.is_some() {
+            return Err(invalid());
+        }
+        let alive = |ty: &c::LogicalTy| matches!(ty, c::LogicalTy::Perm { name, indices } if name == "std::lifetime::Alive" && indices.len() == 1);
+        let borrows = |expected| matches!(&sig.needs[..], [n] if n.perm && n.mode == expected && alive(&n.ty));
+        let (reference, pointee) = match name {
+            END if sig.scope_exit
+                && *mode == CMode::Shr
+                && borrows(CMode::Val)
+                && matches!(output, Ty::Tuple {elems} if elems.is_empty()) =>
+            {
+                return Ok(Some(self.emit(Stmt::Return(Operand::Unit))));
+            }
+            BEGIN
+                if sig.scope_enter.as_deref() == Some(END)
+                    && *mode == CMode::Shr
+                    && sig.needs.is_empty()
+                    && sig.results == 1
+                    && matches!(&sig.gives[..], [_, (_, a), _] if alive(a)) =>
+            {
+                (output, input)
+            }
+            READ if t.copy && *mode == CMode::Val && borrows(CMode::Shr) => (input, output),
+            _ => return Err(invalid()),
+        };
+        if !matches!(reference, Ty::Named {name, args, ..} if name == "std::lifetime::Ref" && args.as_slice() == std::slice::from_ref(pointee))
+        {
+            return Err(invalid());
+        }
+        let pointer = RTy::Ptr(Box::new(self.rty(pointee)?));
+        let mut fields = vec![];
+        for (_, ty) in self.cx.struct_fields(reference)? {
+            let field = self.rty(&ty)?;
+            if field.is_runtime() {
+                fields.push(field);
+            }
+        }
+        if fields.as_slice() != std::slice::from_ref(&pointer) {
+            return Err(invalid());
+        }
+        let start = self.stmts.len();
+        let arg = Place::local(param.local);
+        let ptr = Place::local(self.temp(pointer));
+        let value = if name == BEGIN {
+            self.emit(Stmt::Assign(ptr.clone(), Value::Address(arg)));
+            let reference = Place::local(self.temp(self.rty(output)?));
+            self.emit(Stmt::Assign(
+                reference.clone(),
+                Value::Struct(result.0, vec![Operand::Read(ptr)]),
+            ));
+            Operand::Read(reference)
+        } else {
+            self.emit(Stmt::Assign(
+                ptr.clone(),
+                Value::Use(Operand::Read(arg.field(0))),
+            ));
+            Operand::Read(ptr.deref())
+        };
+        self.emit(Stmt::Return(value));
+        Ok(Some(self.emit(Stmt::Block(
+            (start..self.stmts.len()).map(StmtId).collect(),
+        ))))
+    }
 }
 
 /// The drop glue of a concrete type: `fn(x: &mut T)`, its body
