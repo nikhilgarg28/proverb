@@ -141,7 +141,8 @@ impl<'e, 'p> Request<'e, 'p> {
             &plan.cx,
             link::Roots::One(&self.instance),
             schedule.into(),
-            |inst| link::lower_one(&plan.cx, plan.policy, &inst).map(|l| (l, ())),
+            |inst| link::lower_one(&plan.cx, plan.policy, &inst).map(body::Lowered::into_parts),
+            |slots| slots,
             |_, _| {},
         )
     }
@@ -162,18 +163,18 @@ impl<'e, 'p> LocalBody<'e, 'p> {
         &self.body.function
     }
     pub fn types(&self) -> &[super::RuntimeType] {
-        &self.body.types
+        &self.body.slots.types
     }
     pub fn callees(&self) -> impl ExactSizeIterator<Item = Request<'e, 'p>> + '_ {
-        self.body.callees.iter().map(|inst| Request {
+        self.body.slots.callees.iter().map(|inst| Request {
             plan: self.plan,
             instance: inst.clone(),
         })
     }
     pub fn data(&self) -> impl ExactSizeIterator<Item = DataRef<'_>> {
-        self.body.data.iter().map(|data| match data {
+        self.body.slots.data.iter().map(|data| match data {
             body::Data::Static(name) => DataRef::Static(name),
-            body::Data::Table(k) => match &self.body.tables[*k] {
+            body::Data::Table(k) => match &self.body.slots.tables[*k] {
                 (Table::Members(b), t) => DataRef::Members(b, t),
                 (Table::Record, t) => DataRef::Record(t),
             },
