@@ -263,9 +263,36 @@ pub struct Checker<'k, 'p, 'x> {
 #[derive(Default)]
 struct StaticReads {
     names: Vec<String>,
-    // A search extension receives the entire kernel. There is no guarantee
-    // it limits its observations to the places read in this body.
-    searched: bool,
+}
+
+impl StaticReads {
+    fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
+        // Even a lookup which misses is covered by the declaration
+        // environment: changing the set of names invalidates all bodies.
+        let decl = k
+            .program
+            .statics
+            .iter()
+            .find(|d| d.name == name && !d.mutable)?;
+        if !self.names.iter().any(|n| n == name) {
+            self.names.push(name.to_owned());
+        }
+        Some(decl)
+    }
+}
+
+/// The logic and recorded data available at a proof hole. Changes to the
+/// admitted logic already invalidate the enclosing declaration environment.
+/// Initializers can change independently, so record each lookup by name.
+pub struct SearchContext<'a, 'p> {
+    pub kernel: &'a Kernel<'p>,
+    reads: &'a mut StaticReads,
+}
+
+impl<'p> SearchContext<'_, 'p> {
+    pub fn static_decl(&mut self, name: &str) -> Option<&'p super::StaticDecl> {
+        self.reads.lookup(self.kernel, name)
+    }
 }
 
 type Dependencies = crate::intern::FxMap<String, StaticReads>;
@@ -283,7 +310,7 @@ struct BodyResult {
 pub trait Search: Sync {
     fn solve(
         &self,
-        k: &Kernel<'_>,
+        context: SearchContext<'_, '_>,
         st: &mut Store,
         l: &[(String, LogicalTy)],
         a: &LogicalTy,
@@ -293,7 +320,7 @@ pub trait Search: Sync {
     /// a term of type `a` is wanted (`elab.hole`).
     fn complete(
         &self,
-        _k: &Kernel<'_>,
+        _context: SearchContext<'_, '_>,
         _st: &mut Store,
         _l: &[(String, LogicalTy)],
         _t: &Tm,
@@ -387,6 +414,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     fn term_here(&mut self, s: &State, t: &Tm, a: &LogicalTy) -> Chk<Tm> {
         let vs = self.nows_here(s, t.holes(self.st))?;
         let t = t.fill(self.st, &vs);
+        let context = SearchContext {
+            kernel: self.k,
+            reads: &mut self.reads,
+        };
         let View::Hole { id } = self.st.tm_view(t) else {
             let open: Vec<u32> = t.holes(self.st).into_iter().map(|(i, _)| i).collect();
             if open.is_empty() {
@@ -402,10 +433,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             if known.len() == open.len() {
                 return Ok(t.fill(self.st, &known));
             }
-            self.reads.searched = true;
             let found = self
                 .search
-                .and_then(|f| f.complete(self.k, self.st, &s.logic, &t, a));
+                .and_then(|f| f.complete(context, self.st, &s.logic, &t, a));
             let Some(fs) = found else {
                 fail!(
                     Rule::ElabHole,
@@ -420,10 +450,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         if let Some((_, p)) = self.fills.iter().find(|(i, _)| *i == id) {
             return Ok(*p);
         }
-        self.reads.searched = true;
         let found = self
             .search
-            .and_then(|f| f.solve(self.k, self.st, &s.logic, a));
+            .and_then(|f| f.solve(context, self.st, &s.logic, a));
         let Some(p) = found else {
             fail!(
                 Rule::ElabHole,
@@ -1062,13 +1091,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 )),
                 None => fail!(Rule::Ctx, "no local {x}"),
             },
-            Place::Stat { x } => match k.statics(self.st, x) {
-                Some((t, v)) => {
-                    if !self.reads.names.contains(x) {
-                        self.reads.names.push(x.clone());
-                    }
-                    Ok((RPlace::root(Root::Stat(x.clone())), t, Content::Whole(v)))
-                }
+            Place::Stat { x } => match self.reads.lookup(k, x) {
+                Some(d) => Ok((
+                    RPlace::root(Root::Stat(x.clone())),
+                    d.ty.clone(),
+                    Content::Whole(k.const_(self.st, &d.init)),
+                )),
                 None => fail!(Rule::CheckStatic, "no static {x}"),
             },
             Place::Field { p, f } => {
@@ -6717,9 +6745,10 @@ fn check_program_bodies(
                 if matches!(job.slot, Slot::Erased(_)) || old.bodies.get(job.name) == Some(job.body)
                 {
                     if !data.is_empty()
-                        && old.reads.get(job.name).is_some_and(|r| {
-                            r.searched || r.names.iter().any(|n| data.contains(n.as_str()))
-                        })
+                        && old
+                            .reads
+                            .get(job.name)
+                            .is_some_and(|r| r.names.iter().any(|n| data.contains(n.as_str())))
                     {
                         invalidated.push(job.name);
                         continue;
@@ -6817,7 +6846,7 @@ fn check_local(
     mut dependencies: Option<&mut Dependencies>,
 ) -> Chk<Answers> {
     let mut record = |name: &str, reads: StaticReads| {
-        if (reads.searched || !reads.names.is_empty())
+        if !reads.names.is_empty()
             && let Some(map) = &mut dependencies
         {
             map.insert(name.to_owned(), reads);

@@ -399,7 +399,7 @@ struct NoFacts;
 impl c::check::Search for NoFacts {
     fn solve(
         &self,
-        _: &c::kernel::Kernel<'_>,
+        _: c::check::SearchContext<'_, '_>,
         _: &mut Store,
         _: &[(String, c::LogicalTy)],
         _: &c::LogicalTy,

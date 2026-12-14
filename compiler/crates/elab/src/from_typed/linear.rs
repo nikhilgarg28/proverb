@@ -1059,7 +1059,7 @@ fn projected(k: &c::kernel::Kernel<'_>, t: &c::TmTree) -> Option<c::TmTree> {
         return (inner == "PSigma.mk" && inner_args.len() == 4).then(|| inner_args[2].clone());
     }
     let name = head.strip_suffix(".rec")?;
-    let ind = k.program.inductives.iter().find(|i| i.name == name)?;
+    let ind = k.inductives().find(|i| i.name == name)?;
     let j = ind.ctors.iter().position(|c| c.name == inner)?;
     let params = ind.params as usize;
     if args.len() != params + 1 + ind.ctors.len() + 1 || inner_args.len() < params {
