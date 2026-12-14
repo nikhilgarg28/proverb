@@ -85,6 +85,7 @@ pub struct Chapter13 {
     pub source: Chapter13Source,
 }
 pub struct Chapter13Source {
+    pub unbound_import: Option<(usize, Span)>,
     pub foreign: proverb_erase::chapter13::Foreign,
     pub requests: Option<proverb_work::Requests>,
     /// The library's logical declarations, admitted once.
@@ -206,7 +207,34 @@ pub(crate) fn report_source(
         eprintln!("{}", proverb_syntax::render_text(&source, d));
     }
 }
-/// The root package's `main` function, with its item.
+/// Checking an imported signature and its callers does not require a
+/// runtime binding. Keep the declaration site for consumers of executable
+/// code. Unused imports still count towards dependency trust.
+fn referenced_import(resolved: &proverb_resolve::Resolved) -> Option<(usize, Span)> {
+    if resolved
+        .files
+        .iter()
+        .all(|f| f.trusted_c_imports.is_empty())
+    {
+        return None;
+    }
+    resolved
+        .files
+        .iter()
+        .flat_map(|file| &file.uses)
+        .find_map(|use_| {
+            let proverb_resolve::Def::Item(id) = use_.def else {
+                return None;
+            };
+            let item = resolved.world.item(id);
+            let file = item.file.0 as usize;
+            resolved.files[file]
+                .trusted_c_imports
+                .contains(&item.node)
+                .then_some((file, item.name_span))
+        })
+}
+
 /// Keep publication outside Core. Type checking already establishes the
 /// permitted C value shapes. Diagnose backend limitations at the declaring
 /// source, including unused layouts and transparent aliases.
@@ -218,33 +246,6 @@ fn foreign_interface(
     use proverb_core::chapter13::Ty;
     use proverb_resolve::{ItemId, ItemKind, Vis};
     use proverb_types::{IntTy, Kind, typed_out::item_path};
-    // Trust authorizes the dependency edge. It cannot give an imported
-    // declaration a runtime implementation. Keep unused imports available
-    // to the trust inventory, but reject references before checking or
-    // publishing any artifacts, including in a warm process.
-    if resolved
-        .files
-        .iter()
-        .any(|file| !file.trusted_c_imports.is_empty())
-    {
-        for use_ in resolved.files.iter().flat_map(|file| &file.uses) {
-            let proverb_resolve::Def::Item(id) = use_.def else {
-                continue;
-            };
-            let item = resolved.world.item(id);
-            let file = item.file.0 as usize;
-            if resolved.files[file].trusted_c_imports.contains(&item.node) {
-                let d = Diagnostic::new(
-                    proverb_elab::codes::NOT_YET,
-                    "the compiler cannot translate a trusted C import without a validated runtime binding yet",
-                    item.name_span,
-                    "trusted declaration",
-                );
-                report_source(resolved, file, &d, json);
-                return Err(Failure::reported());
-            }
-        }
-    }
     let mut out = proverb_erase::chapter13::Foreign::default();
     let kind = |ty| sigs.interner.global_kind(ty);
     for (n, item) in resolved.world.items.iter().enumerate() {
@@ -341,6 +342,7 @@ fn foreign_interface(
     Ok(out)
 }
 
+/// The root package's `main` function, with its item.
 fn root_main<'r>(
     resolved: &'r proverb_resolve::Resolved,
     checked: &proverb_types::Checked,
@@ -1011,6 +1013,7 @@ pub fn load_in(
         vec![]
     };
     if options.chapter13 {
+        let unbound_import = referenced_import(&resolved);
         let foreign = foreign_interface(&resolved, &checked.sigs, options.json)?;
         let main = root_main(&resolved, &checked)
             .map(|(id, _)| proverb_types::typed_out::fn_path(&resolved, &checked.sigs, id));
@@ -1158,6 +1161,7 @@ pub fn load_in(
                 store: terms.take().unwrap(),
                 program,
                 source: Chapter13Source {
+                    unbound_import,
                     foreign,
                     requests,
                     library_kernel: library.and_then(|l| l.kernel.clone()),

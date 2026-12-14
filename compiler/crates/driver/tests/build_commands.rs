@@ -4276,7 +4276,10 @@ use "time.h" { trusted "matches the documented clock interface" fn clock() -> i6
 pub fn value() -> u32 { if clock() == 0i64 { 0u32 } else { 42u32 } }
 "#,
     );
-    let unsupported = w.run(&["check", "--chapter13", "app", "--bin", "app"]);
+    // The signature is sufficient to check the call. Producing a
+    // program requires an implementation, even after a warm check.
+    success(w.run(&["check", "--chapter13", "app", "--bin", "app"]));
+    let unsupported = w.run(&["build", "--chapter13", "app", "--bin", "app"]);
     assert!(
         !unsupported.status.success()
             && text(&unsupported)

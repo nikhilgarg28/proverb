@@ -387,7 +387,7 @@ pub(crate) fn check_chapter13<'p>(
             )
         })
         .map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
-    chapter13_warnings(source, loaded, options, &checked)?;
+    finish_chapter13_check(source, loaded, options, &checked)?;
     Ok(checked)
 }
 
@@ -413,7 +413,7 @@ pub(crate) fn chapter13_rejection(
     )
 }
 
-pub(crate) fn chapter13_warnings(
+pub(crate) fn finish_chapter13_check(
     source: &Chapter13Source,
     loaded: &Metadata,
     options: &Options,
@@ -435,6 +435,18 @@ pub(crate) fn chapter13_warnings(
     }
     if options.deny_warnings && !warnings.is_empty() {
         eprintln!("{}", crate::denied_warnings(warnings.len()));
+        return Err(Failure::reported());
+    }
+    if (options.mode != Mode::Check || options.test_build)
+        && let Some((file, span)) = source.unbound_import
+    {
+        let d = proverb_syntax::Diagnostic::new(
+            proverb_elab::codes::NOT_YET,
+            "the compiler cannot translate a trusted C import without a validated runtime binding yet",
+            span,
+            "trusted declaration",
+        );
+        pipeline::diagnostic(&loaded.files[file], &d, options.json);
         return Err(Failure::reported());
     }
     Ok(())
