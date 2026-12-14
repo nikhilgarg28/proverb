@@ -32,8 +32,9 @@ The optional `demo` feature provides the example compiler.
    including imported ABIs, in that input or environment.
 2. Implement [Compiler and Codegen](src/lib.rs). Give each a versioned
    identity. Supply relocatable objects defining `jitter_body_NAME` and
-   importing `jitter_call_NAME`. For backend-generated memory operations,
-   the image also binds the SysV functions `memcpy`, `memmove` and `memset`.
+   importing `jitter_call_NAME`. The image also binds the SysV functions
+   `memcpy`, `memmove` and `memset` and the compiler runtime's 128-bit
+   division helpers `__udivti3`, `__divti3`, `__umodti3` and `__modti3`.
    Objects refer to these by name. The image resolves the addresses locally
    without requesting IR or looking up arbitrary process symbols.
    An isolated guest can call the non-returning SysV function
