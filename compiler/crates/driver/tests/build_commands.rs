@@ -6232,6 +6232,16 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         // Both independent sessions keep their admitted logic across it.
         let admission = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("admitted-logic"), [admission; 2], "revision {i}");
+        let bodies = counts("verified-ir-body");
+        assert_eq!(bodies.len(), 2);
+        for (hits, work) in bodies {
+            match i {
+                0 => assert!(hits == 0 && work > 0),
+                1 | 4 => assert!(hits > 0 && work == 0),
+                2 | 5 => assert!(hits > 0 && work == 1),
+                _ => {}
+            }
+        }
         for name in [
             "checked-body",
             "erased-instance",

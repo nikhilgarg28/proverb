@@ -245,7 +245,7 @@ impl Target<'_> {
             revision.ir().functions.len() - revision.linked_instances,
             revision.linked_instances,
         );
-        let (verified, hit) = timings.measure("test-verify-interface", || {
+        let (verified, hit, retained) = timings.measure("test-verify-interface", || {
             publish(
                 &mut self.published,
                 &revision,
@@ -253,6 +253,11 @@ impl Target<'_> {
                 options.threads,
             )
         })?;
+        timings.reuse(
+            "verified-ir-body",
+            retained,
+            revision.ir().functions.len() - retained,
+        );
         timings.reuse("verified-interface", usize::from(hit), usize::from(!hit));
         if let Some(Ok(mut fresh)) = reference {
             timings.measure("verify-publication", || {
@@ -274,7 +279,7 @@ fn publish(
     revision: &Revision<'_>,
     tests: &[Test],
     threads: usize,
-) -> Result<(VerifiedProgram, bool)> {
+) -> Result<(VerifiedProgram, bool, usize)> {
     // Publication changes linkage. Reuse only if both the immutable
     // linked input and the entire mapping of declared reports match.
     let source = Arc::downgrade(revision.ir());
@@ -286,15 +291,18 @@ fn publish(
             .map(|(p, b)| (p, b))
             .eq(tests.iter().map(|t| (&t.path, &t.bridge)))
     {
-        return Ok((old.verified.clone(), true));
+        return Ok((old.verified.clone(), true, revision.ir().functions.len()));
     }
-    let verified = if tests.is_empty() {
-        VerifiedProgram::for_revision(revision, None, threads).map_err(backend_error)?
+    let candidate = if tests.is_empty() {
+        revision.ir().clone()
     } else {
         let mut ir = (**revision.ir()).clone();
         publish_reports(&mut ir, tests)?;
-        VerifiedProgram::new(ir, threads).map_err(backend_error)?
+        Arc::new(ir)
     };
+    let (verified, retained) =
+        VerifiedProgram::publish(candidate, previous.as_ref().map(|p| &p.verified), threads)
+            .map_err(backend_error)?;
     *previous = Some(Published {
         source,
         bridges: tests
@@ -303,5 +311,5 @@ fn publish(
             .collect(),
         verified: verified.clone(),
     });
-    Ok((verified, false))
+    Ok((verified, false, retained))
 }
