@@ -952,21 +952,25 @@ fn selected_target_reaches_source_checks_and_emitted_artifacts() {
         success(w.run(&[stage, "wide.prvb", "--pointer-width", "64"]));
     }
     w.write("fixed.prvb", "fn size(x: usize) -> usize { x }");
-    success(w.run(&[
-        "build",
-        "fixed.prvb",
-        "--emit",
-        "c",
-        "--pointer-width",
-        "32",
-        "--endian",
-        "big",
-        "-o",
-        "fixed.c",
-    ]));
-    let c = fs::read_to_string(w.0.join("fixed.c")).unwrap();
-    assert!(c.contains("CHAR_BIT == 32"));
-    assert!(c.contains("__ORDER_BIG_ENDIAN__"));
+    for extra in [&[][..], &["--chapter13"][..]] {
+        let mut args = vec![
+            "build",
+            "fixed.prvb",
+            "--emit",
+            "c",
+            "--pointer-width",
+            "32",
+            "--endian",
+            "big",
+            "-o",
+            "fixed.c",
+        ];
+        args.extend_from_slice(extra);
+        success(w.run(&args));
+        let c = fs::read_to_string(w.0.join("fixed.c")).unwrap();
+        assert!(c.contains("CHAR_BIT == 32"));
+        assert!(c.contains("__ORDER_BIG_ENDIAN__"));
+    }
     let retarget = w.run(&["check", "missing.json", "--core", "--pointer-width", "32"]);
     assert!(!retarget.status.success());
     assert!(text(&retarget).contains("already carries target assumptions"));
@@ -2075,8 +2079,11 @@ fn known_values() {}
 #[cfg(all(windows, not(target_family = "windows")))] fn wrong_windows() { missing(); }
 "#,
     );
-    let output = w.run(&["check", "--pointer-width", "32", "--endian", "big"]);
-    assert!(output.status.success(), "{}", text(&output));
+    for extra in [&[][..], &["--chapter13"][..]] {
+        let mut args = vec!["check", "--pointer-width", "32", "--endian", "big"];
+        args.extend_from_slice(extra);
+        success(w.run(&args));
+    }
 }
 
 #[test]
@@ -4737,7 +4744,7 @@ fn chapter13_wrong_arithmetic_proof_reports_the_obligation() {
 #[test]
 fn chapter13_pointer_width_proofs_are_target_independent() {
     let w = Workspace::new();
-    for bits in proverb_sysroot::WIDTHS {
+    for bits in [32, 64] {
         let width = bits.to_string();
         let width = width.as_str();
         let check = |ty: &str, bits: &str| {

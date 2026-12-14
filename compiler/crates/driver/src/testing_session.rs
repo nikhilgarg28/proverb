@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Weak};
 
 pub(super) fn serve(options: &Options, flags: &HarnessOptions) -> ExitCode {
-    let library = match crate::sysroot::load(options.target.pointer_width.bits()) {
+    let library = match crate::sysroot::load(options.target) {
         Ok(lib) => lib,
         Err(err) => {
             pipeline::render_failure(&err, options);
