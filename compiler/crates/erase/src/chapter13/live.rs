@@ -43,11 +43,17 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn refresh_scalars(&mut self, program: &c::Program) -> Result<()> {
+    fn refresh_scalars(&mut self, program: &c::Program, changed: &[usize]) -> Result<()> {
         // Checking established unchanged positions, types and string lengths.
         // make_mut preserves pinned revisions and invalidates weak handles.
-        let ir = Arc::make_mut(&mut self.ir);
-        for &(src, dst) in &self.scalars {
+        for &src in changed {
+            // Source positions are sorted at link time. An erased
+            // declaration has no slot and need not detach a pinned IR.
+            let Ok(i) = self.scalars.binary_search_by_key(&src, |&(s, _)| s) else {
+                continue;
+            };
+            let dst = self.scalars[i].1;
+            let ir = Arc::make_mut(&mut self.ir);
             let decl = &program.statics[src];
             debug_assert_eq!(ir.statics[dst].name, decl.name);
             ir.statics[dst].init[0] = super::body::constant(&decl.init)?;
@@ -115,9 +121,7 @@ impl Snapshot {
         if !stable {
             return Ok(None);
         }
-        if edits.initializers {
-            self.refresh_scalars(cx.p)?;
-        }
+        self.refresh_scalars(cx.p, &edits.initializers)?;
         Ok(Some((lowered, linked)))
     }
 }
@@ -256,9 +260,7 @@ impl<'p> PendingRevision<'_, 'p> {
         if let (Some(old), Some(delta)) = (last.as_mut(), edits)
             && delta.bodies.is_empty()
         {
-            if delta.initializers {
-                old.refresh_scalars(checked.program)?;
-            }
+            old.refresh_scalars(checked.program, &delta.initializers)?;
             let revision = Revision {
                 checked,
                 ir: old.ir.clone(),
