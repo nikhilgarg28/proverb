@@ -146,42 +146,33 @@ impl Body<'_> {
             .map(|p| p.local)
             .collect::<Vec<_>>();
         let mut scope = logic::Scope::new(&self.contract, &modeled, &self.names);
-        let mut named = None;
         let params = f
             .params
             .iter()
             .filter(|p| self.tys.record_ty(p.ty))
             .map(|p| (p.local, p.ty));
-        for (x, ty) in params.chain(self.perms.iter().copied()).rev() {
-            let name = &self.names[x.0 as usize];
-            if reserved.iter().any(|arg| matches!(arg, c::LArg::Perm { k, mode: c::Mode::Val | c::Mode::Mut } if k == name)) {
-                continue;
-            }
+        let candidates = params.chain(self.perms.iter().copied()).map(|(x, ty)| {
+            (
+                f.locals[x.0 as usize].name == "_",
+                self.names[x.0 as usize].as_str(),
+                ty,
+            )
+        });
+        let selected = select_record(c::Mode::Shr, candidates, reserved.iter(), |ty| {
             let t::Ty::Adt {
                 path: other,
                 args: xs,
                 ..
             } = d.ty(ty)
             else {
-                continue;
+                return Ok(false);
             };
-            if d.path_of(*other) != d.path_of(*path)
-                || args.len() != xs.len()
-                || !args.iter().zip(xs).all(|(a, b)| self.same_ty(*a, *b))
-                || self.tys.record_indices(node, ty, &mut scope)? != indices
-            {
-                continue;
-            }
-            let arg = c::LArg::Perm {
-                k: name.clone(),
-                mode: c::Mode::Shr,
-            };
-            if f.locals[x.0 as usize].name == "_" {
-                return Ok(arg);
-            }
-            named.get_or_insert(arg);
-        }
-        named.ok_or_else(|| Unsupported {
+            Ok(d.path_of(*other) == d.path_of(*path)
+                && args.len() == xs.len()
+                && args.iter().zip(xs).all(|(a, b)| self.same_ty(*a, *b))
+                && self.tys.record_indices(node, ty, &mut scope)? == indices)
+        })?;
+        selected.ok_or_else(|| Unsupported {
             node,
             construct: "a missing indexed permission",
             diagnostic: Some(SourceError {
@@ -196,4 +187,32 @@ impl Body<'_> {
             internal: false,
         })
     }
+}
+
+/// Prefer the most recent unnamed candidate to any named one. Reserve
+/// non-shared places before searching, including later explicit arguments.
+/// Runtime contracts and erased steps use the same choice order.
+pub(super) fn select_record<'a, 'b, T>(
+    mode: c::Mode,
+    candidates: impl DoubleEndedIterator<Item = (bool, &'a str, T)>,
+    reserved: impl Iterator<Item = &'b c::LArg> + Clone,
+    mut exact: impl FnMut(T) -> R<bool>,
+) -> R<Option<c::LArg>> {
+    let mut named = None;
+    for (unnamed, name, ty) in candidates.rev() {
+        if reserved.clone().any(|arg| matches!(arg, c::LArg::Perm { k, mode: taken } if k == name && (mode != c::Mode::Shr || *taken != c::Mode::Shr)))
+            || !exact(ty)?
+        {
+            continue;
+        }
+        let arg = c::LArg::Perm {
+            k: name.to_string(),
+            mode,
+        };
+        if unnamed {
+            return Ok(Some(arg));
+        }
+        named.get_or_insert(arg);
+    }
+    Ok(named)
 }

@@ -53,6 +53,8 @@ pub struct PermStep {
     /// Core's name for it: the bound rule's (`Deed::update`), or its path.
     pub callee: String,
     pub sig: c::FnSig,
+    /// Number of results before the implicit contract outputs.
+    pub results: usize,
     /// For each of `sig.generic`, where a call finds it.
     pub from: Vec<Gen>,
     /// For each parameter, in order.
@@ -106,6 +108,9 @@ struct StepBody<'t, 'a> {
     logical: Vec<t::LocalId>,
     /// The deeds held, each with its Core name and type.
     deeds: BTreeMap<t::LocalId, (String, c::LogicalTy)>,
+    /// Contract outputs have a Core name but no source local.
+    returned: Vec<(String, c::LogicalTy)>,
+    results: usize,
     frames: Vec<(t::NodeId, Frame)>,
     fresh: u32,
     /// The logical values the body names by `let`, each its Core name
@@ -273,6 +278,12 @@ impl Types<'_> {
                 Slot::Need(_) => logical.push(p.local),
             }
         }
+        let explicit = sig.needs.len() - f.needs.len();
+        for (q, n) in f.needs.iter().zip(&sig.needs[explicit..]) {
+            if n.perm {
+                deeds.insert(q.local, (n.name.clone(), n.ty.clone()));
+            }
+        }
         let mut body = StepBody {
             tys: self,
             st,
@@ -280,6 +291,8 @@ impl Types<'_> {
             names: names.to_vec(),
             logical,
             deeds,
+            returned: vec![],
+            results: step.results,
             frames: vec![],
             fresh: 0,
             lets: vec![],
@@ -367,21 +380,91 @@ impl StepBody<'_, '_> {
                     els: None,
                     name: None,
                 } => self.let_(pat, init)?,
+                t::Stmt::Expr(e) if self.is_step_call(e) => {
+                    self.call(e, vec![])?;
+                }
                 _ => return unsupported(self.node(), "this statement in a permission step"),
             }
         }
         match &b.tail {
             Some(e) => self.give(e),
-            None if self.sig.gives.is_empty() => Ok(self.ret(vec![])),
+            None if self.results == 0 => self.ret(b.node, vec![]),
             None => unsupported(b.node, "a permission step that gives nothing back"),
         }
     }
 
-    fn ret(&self, gives: Vec<c::LArg>) -> c::Stmt {
-        c::Stmt::Ret {
+    /// Look up an available permission. The autoselected owned entry
+    /// leaves scope immediately, before looking for another argument.
+    fn take_entry<'a>(
+        &mut self,
+        node: t::NodeId,
+        wanted: &c::LogicalTy,
+        mode: c::Mode,
+        reserved: impl Iterator<Item = &'a c::LArg> + Clone,
+    ) -> R<c::LArg> {
+        let t::DeclKind::Fn(f) = &self.tys.d.kind else {
+            return unsupported(node, "a step call outside a function");
+        };
+        let held = self
+            .deeds
+            .iter()
+            .filter(|(_, (name, _))| {
+                let have = self
+                    .sig
+                    .needs
+                    .iter()
+                    .find(|n| &n.name == name)
+                    .map_or(c::Mode::Val, |n| n.mode);
+                match mode {
+                    c::Mode::Val => have == c::Mode::Val,
+                    c::Mode::Mut => have != c::Mode::Shr,
+                    c::Mode::Shr => true,
+                }
+            })
+            .map(|(&local, (name, ty))| {
+                (f.locals[local.0 as usize].name == "_", name.as_str(), ty)
+            });
+        let outputs = self
+            .returned
+            .iter()
+            .map(|(name, ty)| (true, name.as_str(), ty));
+        let Some(arg) =
+            super::contracts::select_record(mode, held.chain(outputs), reserved, |ty| {
+                Ok(ty == wanted)
+            })?
+        else {
+            return Err(super::Unsupported {
+                node,
+                construct: "a missing indexed permission in a step",
+                diagnostic: Some(super::SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                    message: "no available permission matches this step's indices and mode",
+                    help: "Supply a permission at the required indices. Returning or transferring it requires ownership.".into(),
+                }),
+                internal: false,
+            });
+        };
+        if let c::LArg::Perm {
+            k,
+            mode: c::Mode::Val,
+        } = &arg
+        {
+            self.deeds.retain(|_, (name, _)| name != k);
+            self.returned.retain(|(name, _)| name != k);
+        }
+        Ok(arg)
+    }
+
+    fn ret(&mut self, node: t::NodeId, mut gives: Vec<c::LArg>) -> R<c::Stmt> {
+        let sig = self.sig;
+        for (_, ty) in &sig.gives[self.results..] {
+            gives.push(self.take_entry(node, ty, c::Mode::Val, gives.iter())?);
+        }
+        Ok(c::Stmt::Ret {
             o: c::Operand::Const { c: c::Const::Unit },
             gives,
-        }
+        })
     }
 
     /// The local `e` reads, through a move or a borrow.
@@ -627,7 +710,7 @@ impl StepBody<'_, '_> {
     /// The step's result: what `e` gives, each part as the step's `gives`.
     fn give(&mut self, e: &t::Expr) -> R<c::Stmt> {
         let gives = if self.is_step_call(e) {
-            let parts = self.sig.gives.len();
+            let parts = self.results;
             self.call(e, vec![None; parts])?
         } else {
             let parts: Vec<&t::Expr> = match &e.kind {
@@ -670,10 +753,10 @@ impl StepBody<'_, '_> {
             }
             out
         };
-        if gives.len() != self.sig.gives.len() {
+        if gives.len() != self.results {
             return unsupported(e.node, "a permission step's result of another shape");
         }
-        Ok(self.ret(gives))
+        self.ret(e.node, gives)
     }
 
     /// A call of a step, its `gives` bound to `binds` where given: the
@@ -693,10 +776,7 @@ impl StepBody<'_, '_> {
         let Some(step) = self.tys.env.steps.get(path) else {
             return unsupported(node, "a call of a permission step not known here");
         };
-        if !needs.is_empty() {
-            return unsupported(node, "a step call with its own `needs` entries");
-        }
-        if args.len() != step.params.len() || binds.len() != step.sig.gives.len() {
+        if args.len() != step.params.len() || binds.len() != step.results {
             return unsupported(node, "a step call of another arity");
         }
         // the generic arguments the call states
@@ -776,6 +856,28 @@ impl StepBody<'_, '_> {
             indices.push(c::tree::id(self.st, &v));
             subst.push((x, v));
         }
+        // Substitution happens only after all explicit arguments have
+        // been reserved and every generic has been determined. An omitted
+        // permission must never be used to solve a missing index.
+        let Some(explicit) = largs.len().checked_sub(needs.len()) else {
+            return unsupported(node, "more contract arguments than step entries");
+        };
+        for (i, entry) in needs.iter().enumerate() {
+            let at = explicit + i;
+            let q = &step.sig.needs[at];
+            if !matches!(entry, t::Entry::Perm { mode, ty } if self.tys.record_ty(*ty) && super::mode(*mode) == q.mode)
+                || !q.perm
+                || largs[at].is_some()
+            {
+                return unsupported(node, "this permission step argument");
+            }
+            let wanted = subst_logical(self.st, &q.ty, &subst);
+            let arg = self.take_entry(node, &wanted, q.mode, largs.iter().flatten())?;
+            if let c::LArg::Perm { k, .. } = &arg {
+                subst.push((q.name.clone(), c::TmTree::Var { x: k.clone() }));
+            }
+            largs[at] = Some(arg);
+        }
         let largs = largs
             .into_iter()
             .map(|a| a.ok_or(()))
@@ -784,7 +886,8 @@ impl StepBody<'_, '_> {
         // what it gives, by the names bound
         let mut given = vec![];
         let mut bound = vec![];
-        for ((g, ty), b) in step.sig.gives.iter().zip(&binds) {
+        for (i, (g, ty)) in step.sig.gives.iter().enumerate() {
+            let b = binds.get(i).unwrap_or(&None);
             let name = match b {
                 Some(l) => self.names[l.0 as usize].clone(),
                 None => self.fresh("given"),
@@ -792,6 +895,11 @@ impl StepBody<'_, '_> {
             subst.push((g.clone(), c::TmTree::Var { x: name.clone() }));
             let ty = subst_logical(self.st, ty, &subst);
             let perm = matches!(ty, c::LogicalTy::Perm { .. });
+            if i >= step.results {
+                self.returned.push((name.clone(), ty));
+                bound.push(name);
+                continue;
+            }
             match (b, perm) {
                 (Some(l), true) => {
                     self.deeds.insert(*l, (name.clone(), ty));

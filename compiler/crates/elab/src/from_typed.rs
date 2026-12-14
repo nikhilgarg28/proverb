@@ -3232,6 +3232,9 @@ impl Types<'_> {
     /// `gives`, and it returns nothing. Omit unused inferred generics
     /// while keeping the arguments supplied directly by the caller.
     fn step_sig(&self, st: &mut Store, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
+        // The environment collects step signatures before the agreement
+        // laws are known. Enforce the law when admitting each declaration.
+        self.check_record_contract(f)?;
         Ok(self.step(st, f, names, String::new())?.sig)
     }
 
@@ -3357,8 +3360,20 @@ impl Types<'_> {
                 perm,
             });
         }
-        if !f.needs.is_empty() || !f.gives.is_empty() {
-            return unsupported(node, "a permission step with its own `needs` or `gives`");
+        // Explicit permission arguments occupy their ordinary slots
+        // before the contract, just as for runtime calls.
+        for q in &f.needs {
+            if !self.record_ty(q.ty) || q.after.is_some() {
+                return unsupported(node, "this kind of entry in a permission step");
+            }
+            let mut s = logic::Scope::new(&logical, &modeled, names);
+            let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
+            needs.push(Need {
+                name: names[q.local.0 as usize].clone(),
+                mode: mode(q.mode),
+                ty,
+                perm,
+            });
         }
         let parts: Vec<t::LocalId> = match f.result {
             Some(l) => vec![l],
@@ -3377,6 +3392,18 @@ impl Types<'_> {
             let mut s = logic::Scope::new(&logical, &modeled, names);
             let ty = self.entry_type(node, f.ret, &mut s)?.0;
             gives.push(("result".into(), ty));
+        }
+        // Core receives all erased results in one list. Keep the
+        // boundary so a caller binds only the written result pattern.
+        let results = gives.len();
+        for q in &f.gives {
+            if !self.record_ty(q.ty) {
+                return unsupported(node, "this kind of output in a permission step");
+            }
+            let mut scope = logic::Scope::new(&in_scope, &modeled, names);
+            let ty = self.entry_type(node, q.ty, &mut scope)?.0;
+            gives.push((names[q.local.0 as usize].clone(), ty));
+            in_scope.push(q.local);
         }
         // A call can only infer a generic mentioned in the signature.
         let named = |x: &str| {
@@ -3433,6 +3460,7 @@ impl Types<'_> {
             })
             .collect();
         Ok(steps::PermStep {
+            results,
             callee,
             from,
             params,

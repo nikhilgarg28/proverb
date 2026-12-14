@@ -1287,3 +1287,20 @@ The model passed all 537 behavior cases, 122 deed comparisons and 640
 JSON round trips including the four new receipt equalities. The recorded
 type and typed-tree suites and workspace Clippy passed. The CLI check
 of the share cases passed, including the missing-index diagnostic.
+
+### Erased transfers
+
+A checked step can borrow, consume and return an indexed record in its
+contract. A step that transfers a permission twice in succession must
+receive it back from the first call. A shared permission cannot be
+returned as owned. The same entry cannot be consumed twice or used
+for a conflicting borrow. Core checks the step body and each call as
+ordinary erased code.
+
+The three source tests for shared runtime calls, shared steps and owned
+steps passed together. They cover two transfers, mutable reborrowing,
+wrong indices, duplicate outputs and conflicting arguments. Clippy
+passed. The preceding runtime lookup and share revision passed all 20
+selected driver and replay tests and the recorded elaboration suite.
+Proof outputs in a step's contract and explicit permission lists are
+separate from this selection.

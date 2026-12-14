@@ -875,6 +875,128 @@ fn relay() needs(&Share(1)) { inspect<1>(); }
     }
 
     #[test]
+    fn erased_record_contract_borrows_only_the_fixed_row() {
+        let source = r#"
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+logic fn inspect(index: Nat, kept: Seat(0)) -> Seat(0)
+    needs(s: &Seat(index))
+{ kept }
+logic fn relay(row: Nat, pass: Seat(0)) -> Seat(0)
+    needs(other: &Seat(1), here: &Seat(row))
+{ inspect(row, pass) }
+"#;
+        for (program, expected) in [
+            (source.to_owned(), true),
+            (source.replace("here: &Seat(row)", "here: &Seat(2)"), false),
+            (
+                source.replace(
+                    "needs(other: &Seat(1), here: &Seat(row))",
+                    "needs(&Seat(row))",
+                ),
+                true,
+            ),
+            (
+                source
+                    .replace("needs(other: &Seat(1), here: &Seat(row))", "")
+                    .replace("inspect(row, pass)", "inspect(0, pass)"),
+                false,
+            ),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::of(st, 64, &own);
+            let lowered = elaborate_program_with_origins(st, &env, &own);
+            if !expected {
+                let Err(error) = lowered else {
+                    panic!("wrong permission accepted")
+                };
+                assert_eq!(error.diagnostic.expect("missing permission").code, 224);
+                continue;
+            }
+            let (p, _) = lowered.expect("erased contract");
+            let mut p = p.after(c::prelude());
+            crate::from_typed::fill_holes(st, &mut p).expect("agreement");
+            c::check::check_program(st, &p).expect("a reborrow with no transfer");
+        }
+    }
+
+    #[test]
+    fn owned_record_contract_conserves_the_only_ticket() {
+        let source = r#"
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+logic fn transfer(index: Nat) needs(Seat(index)) gives(Seat(index)) {}
+logic fn relay(row: Nat) needs(pass: Seat(row)) gives(Seat(row)) {
+    transfer(row);
+    transfer(row);
+}
+"#;
+        for (program, expected) in [
+            (source.to_owned(), true),
+            (source.replace("transfer(row);", "transfer(9);"), false),
+            (
+                source.replace("needs(pass: Seat(row))", "needs(pass: &Seat(row))"),
+                false,
+            ),
+            (
+                source.replace("gives(Seat(row))", "gives(Seat(row), Seat(row))"),
+                false,
+            ),
+            (
+                source.replace("gives(Seat(index))", "gives(Seat(0))"),
+                false,
+            ),
+            (
+                source.replace(
+                    "needs(Seat(index)) gives(Seat(index))",
+                    "needs(&mut Seat(index))",
+                ),
+                true,
+            ),
+            (
+                source.replace(
+                    "needs(Seat(index)) gives(Seat(index))",
+                    "needs(&Seat(index), Seat(index)) gives(Seat(index))",
+                ),
+                false,
+            ),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::of(st, 64, &own);
+            let lowered = elaborate_program_with_origins(st, &env, &own);
+            if !expected {
+                let Err(error) = lowered else {
+                    panic!("invalid transfer accepted: {program}")
+                };
+                assert_eq!(error.diagnostic.expect("missing permission").code, 224);
+                continue;
+            }
+            let (p, _) = lowered.expect("erased transfer");
+            let mut p = p.after(c::prelude());
+            crate::from_typed::fill_holes(st, &mut p).expect("agreement");
+            c::check::check_program(st, &p).expect("the same ticket is returned");
+        }
+    }
+
+    #[test]
     fn permission_state_has_an_indexed_record_snapshot() {
         let text = r#"
 #[derive(!Discard)]
