@@ -198,6 +198,8 @@ impl Target<'_> {
         if self.library.kernel.is_some() {
             bodies -= self.library.program.bodies.len() + self.library.program.erased_fns.len();
         }
+        let reused = usize::from(admitted.admission_reused);
+        timings.reuse("admitted-logic", reused, 1 - reused);
         timings.reuse(
             "checked-body",
             admitted.retained_checks,

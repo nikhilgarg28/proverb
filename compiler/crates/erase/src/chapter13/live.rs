@@ -160,7 +160,12 @@ impl LiveSession {
         let (checked, retained) =
             Checked13::in_session(st, program, &mut self.checker, threads).map_err(rejected)?;
         self.link
-            .prepare(checked, retained, self.checker.changes())
+            .prepare(
+                checked,
+                retained,
+                self.checker.admission_reused(),
+                self.checker.changes(),
+            )
             .erase(target, policy, threads)
     }
 
@@ -201,9 +206,12 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         schedule: impl Into<c::check::BodySchedule<'a>>,
     ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
         let retained = self.checker.check_and_fill(st, program, schedule)?;
-        Ok(self
-            .link
-            .prepare(Checked13 { st, program }, retained, self.checker.changes()))
+        Ok(self.link.prepare(
+            Checked13 { st, program },
+            retained,
+            self.checker.admission_reused(),
+            self.checker.changes(),
+        ))
     }
 }
 
@@ -212,6 +220,7 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
 pub struct PendingRevision<'s, 'p> {
     checked: Checked13<'p>,
     pub retained_checks: usize,
+    pub admission_reused: bool,
     edits: Option<&'s c::check::Changes>,
     last: Option<Snapshot>,
     publish: &'s mut Option<Snapshot>,
@@ -222,6 +231,7 @@ impl LinkSession {
         &'s mut self,
         checked: Checked13<'p>,
         retained_checks: usize,
+        admission_reused: bool,
         edits: Option<&'s c::check::Changes>,
     ) -> PendingRevision<'s, 'p> {
         // Checking has advanced. Even dropping the request before erasure
@@ -229,6 +239,7 @@ impl LinkSession {
         PendingRevision {
             checked,
             retained_checks,
+            admission_reused,
             edits,
             last: self.last.take(),
             publish: &mut self.last,
@@ -254,6 +265,7 @@ impl<'p> PendingRevision<'_, 'p> {
             edits,
             last,
             publish,
+            ..
         } = self;
         let mut last =
             last.filter(|old| old.target == target && old.policy == policy && edits.is_some());
