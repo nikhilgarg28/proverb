@@ -4616,7 +4616,7 @@ impl Types<'_> {
             .filter(|(q, _)| !matches!(self.d.ty(q.ty), t::Ty::Proof(_)))
             .map(|(q, n)| PermissionInput {
                 name: n.name.clone(),
-                owned: (n.perm && q.mode == t::Mode::Val).then(|| n.ty.clone()),
+                core: n.perm.then(|| n.ty.clone()),
                 local: q.local,
                 ty: q.ty,
                 mode: q.mode,
@@ -4694,6 +4694,7 @@ impl Types<'_> {
         node: t::NodeId,
         ty: t::TyId,
         requested: t::Mode,
+        exact: Option<&c::LogicalTy>,
         used: &[c::LArg],
     ) -> R<String> {
         let found = perms
@@ -4705,7 +4706,10 @@ impl Types<'_> {
                     t::Mode::Val => p.mode == t::Mode::Val,
                 };
                 allowed
-                    && self.same_ty(p.ty, ty)
+                    && match (&p.core, exact) {
+                        (Some(have), Some(want)) => have == want,
+                        _ => self.same_ty(p.ty, ty),
+                    }
                     && !used.iter().any(|a| {
                         matches!(a,
                             c::LArg::Perm { k, mode } if k == &p.name
@@ -4746,8 +4750,6 @@ impl Types<'_> {
 struct Flow {
     /// Implicit lookup can only use permissions available along this path.
     perms: Vec<PermissionInput>,
-    /// A permission introduced by a step retains its instantiated indices.
-    deeds: steps::Deeds,
     /// Immutable bindings declared without a value. True means assigned
     /// on at least one incoming path, even if moved out since then.
     once: BTreeMap<String, bool>,
@@ -4932,11 +4934,31 @@ struct ScopeExit {
 struct PermissionInput {
     /// The source local survives a join under a fresh Core binder.
     name: String,
-    owned: Option<c::LogicalTy>,
+    core: Option<c::LogicalTy>,
     local: t::LocalId,
     ty: t::TyId,
     mode: t::Mode,
     unnamed: bool,
+}
+
+impl PermissionInput {
+    fn owned(local: t::LocalId, name: String, ty: t::TyId, core: c::LogicalTy) -> Self {
+        Self {
+            local,
+            name,
+            ty,
+            core: Some(core),
+            mode: t::Mode::Val,
+            unnamed: false,
+        }
+    }
+
+    fn take(perms: &mut Vec<Self>, local: t::LocalId) -> Option<Self> {
+        let i = perms
+            .iter()
+            .position(|p| p.local == local && p.mode == t::Mode::Val)?;
+        Some(perms.remove(i))
+    }
 }
 
 struct Body<'a> {
@@ -5070,13 +5092,6 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
             }
         }
     }
-    // A deed can be named after a join only when every path supplies
-    // the same binding. Core still checks the complete permission context.
-    let mut deeds = arrivals
-        .first()
-        .map(|a| a.deeds.clone())
-        .unwrap_or_default();
-    deeds.retain(|local, d| arrivals.iter().all(|a| a.deeds.get(local) == Some(d)));
     // Callers check permission agreement before joining. Intersecting
     // here would silently forget a permission moved on just one path.
     let perms = arrivals
@@ -5085,7 +5100,6 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         .unwrap_or_default();
     Flow {
         perms,
-        deeds,
         once,
         scope: scope.to_vec(),
         whole,
@@ -5305,7 +5319,6 @@ impl<'a> Body<'a> {
         };
         let flow = Flow {
             perms: tys.permission_inputs(f, sig),
-            deeds: Default::default(),
             once: BTreeMap::new(),
             whole: params.iter().cloned().collect(),
             scope: params,
@@ -6567,6 +6580,10 @@ impl<'a> Body<'a> {
             .map(|l| (l.conts.len(), l.breaks.len()))
             .collect();
         let (out, arrivals) = paths(self)?;
+        // Check before inserting drops. A branch that moved a permission
+        // into a linear record would otherwise be diagnosed as discarding
+        // the record during cleanup, hiding the ownership disagreement.
+        self.check_permissions(&arrivals, false)?;
         let doomed = self.doomed_at(scope, &arrivals);
         if doomed.is_empty() {
             return Ok((out, arrivals));
@@ -6585,7 +6602,7 @@ impl<'a> Body<'a> {
     fn permission_args(flow: &Flow) -> impl Iterator<Item = c::LArg> + '_ {
         flow.perms
             .iter()
-            .filter(|p| p.owned.is_some())
+            .filter(|p| p.mode == t::Mode::Val && p.core.is_some())
             .map(|p| c::LArg::Perm {
                 k: p.name.clone(),
                 mode: c::Mode::Val,
@@ -6596,7 +6613,10 @@ impl<'a> Body<'a> {
         flow.perms
             .iter_mut()
             .filter_map(|p| {
-                let ty = p.owned.as_ref()?;
+                if p.mode != t::Mode::Val {
+                    return None;
+                }
+                let ty = p.core.as_ref()?;
                 p.name = self.fresh("perm");
                 Some((p.name.clone(), ty.clone()))
             })
@@ -6733,7 +6753,7 @@ impl<'a> Body<'a> {
         self.seg.flow.perms.push(PermissionInput {
             local: pin,
             name: pin_name.clone(),
-            owned: None,
+            core: None,
             ty: self.locals[pin.0 as usize].ty,
             mode: t::Mode::Shr,
             unnamed: true,
@@ -8979,13 +8999,15 @@ impl<'a> Body<'a> {
                     ty,
                     mode: t::Mode::Shr,
                 } if !self.tys.perm_ty(*ty) && !self.tys.held_ty(*ty) => {
-                    let x = self.tys.permission_input(&mut self.seg.flow.perms, node, *ty, t::Mode::Shr, &out)?;
+                    let x = self.tys.permission_input(&mut self.seg.flow.perms, node, *ty, t::Mode::Shr, None, &out)?;
                     c::LArg::Term {
                         t: c::tree::id(self.st, &c::TmTree::Var { x }),
                     }
                 }
                 t::Entry::Perm { ty, mode: m } => {
-                    let x = self.tys.permission_input(&mut self.seg.flow.perms, node, *ty, *m, &out)?;
+                    let mut scope = logic::Scope::new(&self.contract, &[], &self.names);
+                    let exact = self.tys.entry_type(node, *ty, &mut scope)?.0.core(self.st);
+                    let x = self.tys.permission_input(&mut self.seg.flow.perms, node, *ty, *m, Some(&exact), &out)?;
                     c::LArg::Perm { k: x, mode: mode(*m) }
                 }
             });

@@ -471,3 +471,21 @@ fn live_permissions_are_passed_through_nested_control_flow() {
     "#;
     accepted(source);
 }
+
+#[test]
+fn a_permission_moved_through_a_step_keeps_its_index() {
+    let source = r#"
+        use std::lifetime::{Alive, Lifetime};
+        logic fn relay<k: Lifetime>(own: Alive(k)) -> Alive(k) { own }
+        fn example<k: Lifetime, j: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {
+            let carried = relay(own);
+        }
+    "#;
+    accepted(source);
+    let wrong = source.replace("gives(Alive(k))", "gives(Alive(j))");
+    let report = proverb_testkit::litmus::report(&wrong);
+    assert_eq!(
+        report.all().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        ["P0224"]
+    );
+}
