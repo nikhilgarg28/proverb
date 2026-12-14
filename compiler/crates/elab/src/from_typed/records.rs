@@ -28,7 +28,12 @@ impl Body<'_> {
         let Some(local) = steps::read_local(e) else {
             return unsupported(e.node, "a permission initializer other than a local");
         };
-        let Some((k, ty)) = self.seg.flow.deeds.remove(&local) else {
+        let Some(PermissionInput {
+            name: k,
+            core: Some(ty),
+            ..
+        }) = PermissionInput::take(&mut self.seg.flow.perms, local)
+        else {
             return unsupported(e.node, "a permission not held at this point");
         };
         self.push(Frame::Put { p, k });
@@ -38,7 +43,12 @@ impl Body<'_> {
     fn take_local(&mut self, p: c::Place, local: t::LocalId, ty: c::LogicalTy) {
         let k = self.local(local);
         self.push(Frame::Take { p, k: k.clone() });
-        self.seg.flow.deeds.insert(local, (k, ty));
+        self.seg.flow.perms.push(PermissionInput::owned(
+            local,
+            k,
+            self.locals[local.0 as usize].ty,
+            ty,
+        ));
     }
 
     pub(super) fn bind_permission(&mut self, pat: &t::Pat, e: &t::Expr) -> R<()> {
@@ -52,11 +62,16 @@ impl Body<'_> {
         };
         if matches!(self.tys.d.ty(pat.ty), t::Ty::Adt { indices, .. } if indices.is_empty()) {
             // A move with no annotation is just a change of source name.
-            let Some(held) = steps::read_local(e).and_then(|l| self.seg.flow.deeds.remove(&l))
+            let Some(held) = steps::read_local(e)
+                .and_then(|l| PermissionInput::take(&mut self.seg.flow.perms, l))
             else {
                 return unsupported(e.node, "a permission not held at this point");
             };
-            self.seg.flow.deeds.insert(local, held);
+            self.seg.flow.perms.push(PermissionInput {
+                local,
+                unnamed: false,
+                ..held
+            });
             return Ok(());
         }
         let mut scope = logic::Scope::new(&self.contract, &[], &self.names);

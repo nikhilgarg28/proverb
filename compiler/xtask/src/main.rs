@@ -259,12 +259,6 @@ fn valid_code(code: &str) -> bool {
         && code[1..].chars().all(|c| c.is_ascii_digit())
 }
 
-/// These pages still exercise the old compiler until the same diagnostics
-/// are available from Chapter 13. Never retry a failing example elsewhere.
-fn legacy_diagnostic(number: u16) -> bool {
-    matches!(number, 224 | 322)
-}
-
 fn check(root: &Path) -> bool {
     let mut r = Report {
         errors: Vec::new(),
@@ -564,31 +558,10 @@ fn check(root: &Path) -> bool {
                 };
                 codes_of(&select(proverb_syntax::parse(code), code, &configuration).diags)
             };
-            let all = if legacy_diagnostic(number) {
-                let resolved =
-                    proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(code));
-                let checked = proverb_types::check_with_locals(&resolved, 1);
-                let mut all: Vec<_> = resolved
-                    .files
-                    .iter()
-                    .flat_map(|f| &f.diags)
-                    .chain(checked.files.iter().flat_map(|f| &f.diags))
-                    .filter(|d| !d.code.is_warning())
-                    .cloned()
-                    .collect();
-                if all.is_empty() {
-                    let elaborated = proverb_elab::elaborate(&resolved, &checked, 0);
-                    all.extend(elaborated.diags.iter().map(|(_, d)| d.clone()));
-                    if all.is_empty()
-                        && let Some((_, d)) = proverb_elab::check_core(&resolved, &elaborated)
-                    {
-                        all.push(d);
-                    }
-                }
-                codes_of(&all)
-            } else {
+            let all = {
                 use proverb_testkit::litmus;
-                let mut errors: Vec<_> = if number >= 300 || matches!(number, 227 | 230 | 237) {
+                let mut errors: Vec<_> = if number >= 300 || matches!(number, 224 | 227 | 230 | 237)
+                {
                     litmus::report(code).all().map(|e| e.code.clone()).collect()
                 } else {
                     litmus::front_end(code)
