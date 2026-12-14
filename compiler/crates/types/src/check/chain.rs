@@ -63,7 +63,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             lt = if wrong {
                 self.check(r, None)
             } else if self.logic {
-                self.logic_compare(left, lt, r)
+                self.logic_compare(left, lt, r, &link.op, link.span)
             } else if matches!(link.op.as_str(), "===" | "!==") {
                 self.report(
                     Diagnostic::new(
@@ -90,7 +90,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 rt
             };
             left = r.span();
-            wrong |= self.diags.len() > before;
+            wrong |= self.errors_since(before);
         }
         if self.logic {
             self.mk(super::Kind::Prop)
