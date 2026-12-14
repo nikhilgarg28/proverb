@@ -277,7 +277,7 @@ pub fn emit_impl(
             );
         }
     };
-    let self_ty = e.ty(decl, imp.self_ty)?;
+    let self_ty = e.impl_self_ty(decl, imp)?;
     let mut assoc_tys = Vec::new();
     let mut assoc_values = Vec::new();
     for (k, a) in imp.associated.iter().enumerate() {
@@ -894,6 +894,52 @@ impl<'a> Emit<'a> {
         id
     }
 
+    /// Keep the logical arguments of an indexed permission when a
+    /// method writes Self. The header is shared with its member
+    /// functions, so use resolved bindings rather than body expressions.
+    fn impl_self_ty(&mut self, at: Node<'a>, imp: &crate::items::ImplSig) -> R<t::TyId> {
+        let id = self.ty(at, imp.self_ty)?;
+        let Kind::Adt(item, _) = self.view.kind(imp.self_ty) else {
+            return Ok(id);
+        };
+        if !self.sigs.has_permission_indices(item) {
+            return Ok(id);
+        }
+        let decl = self.node(imp.node);
+        let target = decl
+            .children()
+            .filter(|x| crate::items::is_type_node(x.kind()))
+            .nth(usize::from(imp.interface.is_some()));
+        let Some(arguments) = target.and_then(|n| n.child(K::ValueArgs)) else {
+            return Ok(id);
+        };
+        let t::Ty::Adt { path, args, .. } = self.tys[id.0 as usize].clone() else {
+            return unsupported(at, "a permission implementation without a record type");
+        };
+        let mut indices = Vec::new();
+        for arg in arguments.children().filter(|n| !n.is_token()) {
+            let Some(Def::Local(l)) = self.def_of_path(arg).filter(|_| arg.kind() == K::PathExpr)
+            else {
+                return unsupported(arg, "a computed permission index in an implementation");
+            };
+            let Some(&local) = self.local_index.get(&l.decl) else {
+                return unsupported(arg, "an unbound permission index in an implementation");
+            };
+            indices.push(t::TermId(self.terms.len() as u32));
+            self.terms.push(t::Expr {
+                node: t::NodeId(arg.index()),
+                ty: self.locals[local.0 as usize].ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(local),
+            });
+        }
+        Ok(self.intern(t::Ty::Adt {
+            path,
+            args,
+            indices,
+        }))
+    }
+
     fn fn_decl(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<t::FnDecl> {
         if !f.record_needs.is_empty() || !f.record_gives.is_empty() {
             return unsupported(decl, "a deed record in `needs` or `gives`");
@@ -949,6 +995,18 @@ impl<'a> Emit<'a> {
                 .children()
                 .find(|c| crate::items::is_type_node(c.kind()))
             {
+                Some(written)
+                    if let Some(owner) = f.owner
+                        && written
+                            .child(K::PathType)
+                            .unwrap_or(written)
+                            .text(self.text)
+                            == "Self"
+                        && let Kind::Adt(item, _) = self.view.kind(p.ty)
+                        && self.sigs.has_permission_indices(item) =>
+                {
+                    self.impl_self_ty(written, &self.sigs.impls[owner.0 as usize])?
+                }
                 Some(written) => self.written_ty(written, p.ty)?,
                 None => self.ty(token, p.ty)?,
             };

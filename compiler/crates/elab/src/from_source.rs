@@ -549,6 +549,124 @@ logic fn transfer(p: Ptr<()>, _q: Ptr<()>, _a: Addr, s: Right<()>(p.addr)) -> Ri
     }
 
     #[test]
+    fn borrowed_permission_snapshot_equality_preserves_the_operand() {
+        let source = r#"
+#[derive(!Discard)]
+perm Seat(row: Nat) { held: Nat }
+logic fn same<row: Nat>(a: &Seat(row), b: &Seat(row), h: @(snap!(a) === snap!(a)))
+    -> @(snap!(a) === snap!(b)) { h }
+"#;
+        let generic = source
+            .replace("Seat(row: Nat)", "Seat<T: ?Discard>(row: Nat)")
+            .replace("held: Nat", "held: Snap<T>, count: Nat")
+            .replace("same<row", "same<T: ?Discard, row")
+            .replace("Seat(row)", "Seat<T>(row)");
+        let valid = |s: &str| s.replace("h: @(snap!(a) === snap!(a)", "h: @(snap!(a) === snap!(b)");
+        for (program, expected) in [
+            (source.to_owned(), false),
+            (valid(source), true),
+            (valid(source).replace("{ h }", "{ _ }"), true),
+            (valid(&generic), true),
+            (generic, false),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::of(st, 64, &own);
+            let (p, _) = elaborate_program_with_origins(st, &env, &own)
+                .expect("snapshot equality elaborates");
+            let mut p = p.after(c::prelude());
+            let result = crate::from_typed::fill_holes(st, &mut p);
+            if expected {
+                result.expect("explicit evidence");
+                c::check::check_program(st, &p).expect("Core checks the proof");
+            } else {
+                assert_eq!(result.unwrap_err().rule, c::error::Rule::CheckJoin);
+            }
+        }
+    }
+
+    #[test]
+    fn agreement_impl_checks_the_borrowed_values() {
+        let source = r#"
+use std::perm::Fungible;
+#[derive(!Discard)]
+perm Seat(row: Nat) { held: Nat }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+"#;
+        let proof_only = source.replace("held: Nat", "fixed: @(true)");
+        let generic = source
+            .replace("Seat(row: Nat)", "Seat<T: ?Discard>(row: Nat)")
+            .replace("Seat(row)", "Seat<T>(row)")
+            .replace("impl<row", "impl<T: ?Discard, row")
+            .replace("held: Nat", "state: Snap<T>");
+        let nested = source
+            .replace(
+                "perm Seat",
+                "perm State(id: Nat) { value: Nat }\n#[derive(!Discard)]\nperm Seat",
+            )
+            .replace("held: Nat", "inner: State(row)");
+        for (program, expected) in [
+            (source.to_owned(), "unproved"),
+            (proof_only.clone(), "checked"),
+            (generic, "unproved"),
+            (nested, "unproved"),
+            (proof_only.replace("snap!(b)", "snap!(a)"), "wrong law"),
+            (
+                proof_only.replace("snap!(a) === snap!(b)", "true"),
+                "wrong law",
+            ),
+            (proof_only.replace("&Self", "&Seat(0)"), "wrong law"),
+        ] {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&program));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(
+                checked.errors(),
+                0,
+                "{program}\n{}",
+                checked.render(&resolved)
+            );
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::of(st, 64, &own);
+            let lowered = elaborate_program_with_origins(st, &env, &own);
+            if expected == "wrong law" {
+                let Err(error) = lowered else {
+                    panic!("wrong law accepted: {program}")
+                };
+                let diagnostic = error.diagnostic.expect("a mismatch in the law");
+                assert_eq!(diagnostic.code, 312);
+                assert!(diagnostic.help.contains("snap!(a) === snap!(b)"));
+                continue;
+            }
+            let (p, _) = lowered.expect("permission step");
+            assert!(
+                p.fns
+                    .iter()
+                    .any(|(name, sig)| name.ends_with("::same") && sig.erased)
+            );
+            let mut p = p.after(c::prelude());
+            let result = crate::from_typed::fill_holes(st, &mut p);
+            if expected == "checked" {
+                result.expect("there is no observable state");
+                c::check::check_program(st, &p).expect("Core verifies the proof");
+            } else {
+                assert_eq!(
+                    result.unwrap_err().rule,
+                    c::error::Rule::ElabHole,
+                    "{program}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn permission_state_has_an_indexed_record_snapshot() {
         let text = r#"
 #[derive(!Discard)]

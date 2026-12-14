@@ -2636,7 +2636,31 @@ def cellReceipt (name which expect : String) : TraitCase :=
       ret := .owned .bool, gives := [("out", receipt which)] }
   { name, expect, impls := [], sig, body := retTrue [k "owned"], records := [store] }
 
+/-- A proof-only receipt has no observable state beyond its indices.
+Reading even that snapshot checks the binding before constructing
+the unique empty value. A stateful receipt keeps its actual fields. -/
+def receiptEquality (name : String) (stateful : Bool) (rhs expect : String) : TraitCase :=
+  let r : PermRecord :=
+    { name := "Receipt", linear := true
+      indices := [("id", boolTy)]
+      values := if stateful then [("value", boolTy)] else []
+      fields := [("evidence", .ty (eq boolTy (v "id") (v "id")))] }
+  let shape := r.shape [v "id"]
+  let state := KTm.shapeTy shape
+  let read := fun x => if stateful then v x else KTm.letE state (v x) (.record shape .nil)
+  let sig : Sig :=
+    { generic := [("id", .ty boolTy)]
+      needs := [{name := "a", mode := .shr, ty := r.type [v "id"], perm := true},
+                {name := "b", mode := .shr, ty := r.type [v "id"], perm := true}]
+      ret := .owned .bool, gives := [("same", .ty (eq state (read "a") (read rhs)))] }
+  let body := retTrue [.term (apps (c "Eq.refl" [1]) [state, read "a"])]
+  {name, expect, impls := [], sig, body, records := [r]}
+
 def wrappedCases : List TraitCase := [
+  receiptEquality "agreement of proof-only receipts" false "b" "ok",
+  receiptEquality "agreement still checks a missing receipt" false "gone" "core.check.join",
+  receiptEquality "agreement of a snapshot with itself" true "a" "ok",
+  receiptEquality "agreement needs evidence for different snapshots" true "b" "core.check.join",
   certifiedPayload "a wrapper keeps the exact full payload" false "ok",
   certifiedPayload "a wrapper rejects a different full payload" true "core.check.call",
   cellReceipt "a wrapper keeps the logical cell" "p" "ok",

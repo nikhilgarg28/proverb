@@ -84,6 +84,9 @@ pub struct Env {
     /// The same state and authority fields the kernel uses to
     /// generate checked constructors and destructors.
     pub records: LayeredMap<String, c::PermRecord>,
+    /// The public snapshot type with free index names. Logical terms
+    /// are elaborated before they have a term store.
+    record_snapshots: LayeredMap<String, c::TmTree>,
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
     pub enums: LayeredMap<String, Vec<(String, usize)>>,
@@ -215,6 +218,7 @@ impl Env {
         self.perms.freeze();
         self.record_indices.freeze();
         self.records.freeze();
+        self.record_snapshots.freeze();
         self.enums.freeze();
         self.drop_fns.freeze();
         self.logical_adts.freeze();
@@ -449,6 +453,7 @@ impl Env {
             perms: LayeredSet::new(),
             record_indices: LayeredMap::new(),
             records: LayeredMap::new(),
+            record_snapshots: LayeredMap::new(),
             enums: LayeredMap::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
@@ -763,26 +768,6 @@ impl Env {
             }
             env.witnesses.extend(found);
         }
-        // What a call of each permission step passes.
-        for d in decls {
-            let t::DeclKind::Fn(f) = &d.kind else {
-                continue;
-            };
-            if !f.attrs.erased {
-                continue;
-            }
-            let path = d.path_of(d.path).to_string();
-            let callee = f
-                .attrs
-                .lang
-                .as_deref()
-                .and_then(bound_name)
-                .unwrap_or_else(|| path.clone());
-            let names = local_names(f);
-            if let Ok(step) = (Types { env: &env, d }).step(st, f, &names, callee) {
-                env.steps.insert(path, step);
-            }
-        }
         // What a call infers a run-time fn's generic logical arguments from.
         let mut fn_proofs = BTreeMap::new();
         for d in decls {
@@ -914,7 +899,47 @@ impl Env {
             if matches!(&d.kind, t::DeclKind::Perm(p) if !p.fields.is_empty())
                 && let Ok(Elaborated::Record(record)) = elaborate(st, &env, d)
             {
+                // Match PermRecord.shape. Only the value fields
+                // participate in snapshot equality, in declaration order.
+                let fields = record
+                    .values
+                    .iter()
+                    .map(|(field, ty)| {
+                        (
+                            field.clone(),
+                            c::ShapeTree::Scalar {
+                                r#type: Box::new(c::tree::tree(st, *ty)),
+                            },
+                        )
+                    })
+                    .collect();
+                let s = c::ShapeTree::Record {
+                    name: record.name.clone(),
+                    fields,
+                };
+                env.record_snapshots
+                    .insert(record.name.clone(), c::TmTree::ShapeTy { s });
                 env.records.insert(record.name.clone(), record);
+            }
+        }
+        // What a call of each permission step passes.
+        for d in decls {
+            let t::DeclKind::Fn(f) = &d.kind else {
+                continue;
+            };
+            if !f.attrs.erased {
+                continue;
+            }
+            let path = d.path_of(d.path).to_string();
+            let callee = f
+                .attrs
+                .lang
+                .as_deref()
+                .and_then(bound_name)
+                .unwrap_or_else(|| path.clone());
+            let names = local_names(f);
+            if let Ok(step) = (Types { env: &env, d }).step(st, f, &names, callee) {
+                env.steps.insert(path, step);
             }
         }
         // Count the same lowered propositions as core.check.accessor.
@@ -1572,6 +1597,10 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             let Some(tr) = &i.r#trait else {
                 return Ok(Elaborated::Nothing);
             };
+            if d.path_of(tr.r#trait) == "std::perm::Fungible" && tys.record_ty(i.self_ty) {
+                tys.record_law(st, i)?;
+                return Ok(Elaborated::Nothing);
+            }
             if i.indices.iter().any(|x| !x.opaque) {
                 return unsupported(d.node, "an implementation with a logical parameter");
             }

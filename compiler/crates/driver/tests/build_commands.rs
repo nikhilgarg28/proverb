@@ -10410,3 +10410,34 @@ logic fn own(x: Right(1)) -> Right(1) { x }
         "P0200",
     );
 }
+
+#[test]
+fn partial_values_storage_agreement_requires_the_actual_borrowed_pair() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("agreement.prvb", s);
+        w.run(&["check", "agreement.prvb", "--chapter13"])
+    };
+    let source = r#"use std::perm::Fungible;
+#[derive(!Discard)]
+pub perm Seat(row: Nat) { fixed: @(true) }
+impl<row: Nat> Fungible for Seat(row) {
+    logic fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+"#;
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    for bad in [
+        source.replace("snap!(b)", "snap!(a)"),
+        source.replace("snap!(a) === snap!(b)", "true"),
+        source.replace("&Self", "&Seat(0)"),
+        source.replace("fixed: @(true)", "stored: Nat"),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0312") && !msg.contains("P09"),
+            "{bad}\n{msg}"
+        );
+    }
+}

@@ -116,6 +116,85 @@ struct StepBody<'t, 'a> {
 }
 
 impl Types<'_> {
+    /// A permission's Fungible law is a checked erased step. The trait
+    /// header alone is no evidence. Check the exact result on the two
+    /// borrowed snapshots. Core checks the step's body independently.
+    pub(super) fn record_law(&self, st: &mut Store, imp: &t::ImplDecl) -> R<()> {
+        let node = self.d.node;
+        let [(method, item)] = &imp.members[..] else {
+            return unsupported(node, "a permission agreement implementation without same");
+        };
+        let Some(step) = self.env.steps.get(self.d.path_of(*item)) else {
+            return unsupported(node, "an agreement law without a permission step");
+        };
+        let sig = &step.sig;
+        let ([a, b], [(_, c::LogicalTy::Ty { r#type: goal })]) = (&sig.needs[..], &sig.gives[..])
+        else {
+            return unsupported(
+                node,
+                "a permission agreement law without exactly two inputs and one proof",
+            );
+        };
+        let c::LogicalTy::Perm { name, indices } = &a.ty else {
+            return unsupported(node, "a permission agreement law without a record");
+        };
+        let locals: Vec<_> = (0..imp.locals.len())
+            .map(|i| t::LocalId(i as u32))
+            .collect();
+        let names: Vec<_> = imp.locals.iter().map(|l| l.name.clone()).collect();
+        let mut scope = logic::Scope::new(&locals, &[], &names);
+        let (target, _) = self.entry_type(node, imp.self_ty, &mut scope)?;
+        let mismatch = || {
+            super::Unsupported {
+            node,
+            construct: "the wrong Fungible law",
+            diagnostic: Some(super::SourceError {
+                file: self.d.file,
+                code: crate::codes::PROOF_NOT_FOUND.0,
+                message: "this implementation does not establish permission agreement",
+                help: "Use two shared borrows of Self at the declared indices and prove `snap!(a) === snap!(b)`.".into(),
+            }),
+            internal: false,
+        }
+        };
+        if method != "same"
+            || !a.perm
+            || !b.perm
+            || a.mode != c::Mode::Shr
+            || b.mode != c::Mode::Shr
+            || a.ty != b.ty
+            || a.ty != target.core(st)
+            || !matches!(&step.params[..], [Slot::Need(0), Slot::Need(1)])
+        {
+            return Err(mismatch());
+        }
+        let Some(record) = self.env.records.get(name) else {
+            return unsupported(node, "a permission agreement law on an unknown record");
+        };
+        let args = record
+            .indices
+            .iter()
+            .zip(indices)
+            .map(|((x, _), t)| (x.clone(), c::tree::tree(st, *t)))
+            .collect::<Vec<_>>();
+        let snapshot = self
+            .env
+            .record_snapshots
+            .get(name)
+            .expect("the record has a snapshot");
+        let shape = holes::subst_under(snapshot, &args);
+        let expected = logic::record_equality(
+            record,
+            shape,
+            c::TmTree::Var { x: a.name.clone() },
+            c::TmTree::Var { x: b.name.clone() },
+        );
+        if c::tree::tree(st, *goal) != expected {
+            return Err(mismatch());
+        }
+        Ok(())
+    }
+
     /// The body of the permission step `f`, whose Core signature is `sig`.
     pub(super) fn step_body(
         &self,
@@ -515,7 +594,17 @@ impl StepBody<'_, '_> {
                             mode: c::Mode::Val,
                         },
                         None => {
-                            let t = self.term(p)?;
+                            // An explicit proof hole in a step result gets
+                            // its goal from the checked return signature.
+                            let t = if matches!(p.kind, t::ExprKind::Hole)
+                                && matches!(self.tys.d.ty(p.ty), t::Ty::Proof(_))
+                            {
+                                let id = self.next_id;
+                                self.next_id += 1;
+                                c::TmTree::Hole { id }
+                            } else {
+                                self.term(p)?
+                            };
                             c::LArg::Term {
                                 t: c::tree::id(self.st, &t),
                             }

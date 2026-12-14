@@ -201,8 +201,10 @@ conversion. The caller cannot supply a representation witness.
   A standalone address is insufficient evidence of the cell identity.
 - [x] Interpret whole and half shares exactly. Tie the ledger to one
   asset across allocation origins and distinguish share changes.
-- [ ] Check a record snapshot equality at the declared indices. Verify
-  agreement before using records implicitly in contracts.
+- [x] Check a record snapshot equality at the declared indices and verify
+  the agreement law on the two actual borrowed values.
+- [ ] Require checked agreement before selecting an implicit record in
+  a contract. Match the indices after substituting the call arguments.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1230,3 +1232,22 @@ namesake, and P0224 for changing a permission index. With the new
 compiler the first width agreed on all 891 programs. The other
 width and full model run were pending. These checks establish how
 shares are represented. Memory access still needs the heap deed.
+
+### Checking the two borrowed records
+
+A `Fungible::same` implementation must prove equality of the snapshots
+of its two borrowed arguments at the declared indices. A proof of
+`a = a`, a weaker conclusion, or a proof at a different index cannot
+establish that law. A receipt consisting only of proofs and primitive
+deeds is determined by its indices. The elaborator still checks the
+operands of both snapshots. A record with a value or a nested record
+needs evidence of agreement on its state.
+
+The 20 Chapter 13 tests passed on 849 fixtures, including four new
+model cases. The driver and replay selection passed all 18 tests,
+including the whole-value boundary, and the public agreement example
+accepted one law and rejected four invalid ones with P0312. The
+earlier pointer and share changes also passed the reference type
+comparison on 891 programs at each pointer width. The preceding
+model run passed 533, 122 and 636 checks and the three erasure modes
+agreed on 472 programs each.

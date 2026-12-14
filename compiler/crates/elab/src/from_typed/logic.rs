@@ -245,6 +245,42 @@ fn names_const(t: &c::TmTree, name: &str) -> bool {
     }
 }
 
+/// A record holding only proofs and deeds has no state beyond its
+/// indices (types.logical.snapshot.perm). Its nominal type marker
+/// cannot be observed. Use the unique constructor, still checking
+/// that the operand is live and of that type. An inner permission
+/// record can have state of its own and is never treated as a deed.
+pub(super) fn record_equality(
+    record: &c::PermRecord,
+    ty: c::TmTree,
+    a: c::TmTree,
+    b: c::TmTree,
+) -> c::TmTree {
+    let observe = |value| {
+        if let c::TmTree::ShapeTy { s } = &ty
+            && record.values.is_empty()
+            && record.fields.iter().all(|(_, t)| match t {
+                c::LogicalTy::Ty { .. } => true,
+                c::LogicalTy::Perm { name, .. } => name == "Deed",
+                _ => false,
+            })
+        {
+            c::TmTree::LetE {
+                ty: Box::new(ty.clone()),
+                value: Box::new(value),
+                body: Box::new(c::TmTree::Record {
+                    s: s.clone(),
+                    values: vec![],
+                }),
+            }
+        } else {
+            value
+        }
+    };
+    let (a, b) = (observe(a), observe(b));
+    t_::eq(ty, a, b)
+}
+
 /// The type of the values of a shape (`Shape.asType`): a scalar's type,
 /// or the shape's own type.
 fn shape_type(s: c::ShapeTree) -> c::TmTree {
@@ -2989,6 +3025,7 @@ impl Types<'_> {
             // whose model is absent or forgets information.
             t::Ty::Param(a)
                 if matches!(&self.d.kind, t::DeclKind::Fn(f) if f.attrs.erased)
+                    || matches!(&self.d.kind, t::DeclKind::Impl(i) if self.record_ty(i.self_ty))
                     || matches!(&self.d.kind, t::DeclKind::LogicFn(f) if
                     self.env.pointer_snapshots.get(self.d.path_of(self.d.path))
                     .is_some_and(|indices| indices.iter().any(|&i| f.type_params[i].name == *a))) =>
@@ -4919,6 +4956,35 @@ impl Types<'_> {
         }
     }
 
+    /// The type of a captured permission snapshot. Local reads do not
+    /// carry index terms, so instantiate the declaration at the binding.
+    /// A comparison transfers no authority (types.logical.snapshot.perm).
+    fn record_snapshot_type(&self, a: &t::Expr, s: &mut Scope) -> R<(&c::PermRecord, c::TmTree)> {
+        let t::ExprKind::Snap(place) = &a.kind else {
+            return unsupported(a.node, "a bare permission as a logical operand");
+        };
+        let (t::ExprKind::Local(x), t::DeclKind::Fn(f)) = (&place.kind, &self.d.kind) else {
+            return unsupported(a.node, "a nonlocal permission snapshot");
+        };
+        let ty = f.locals[x.0 as usize].ty;
+        let (Entry::Perm { name, indices }, true) = self.entry_type(a.node, ty, s)? else {
+            return unsupported(a.node, "a non-record permission snapshot");
+        };
+        let (Some(r), Some(shape)) = (
+            self.env.records.get(&name),
+            self.env.record_snapshots.get(&name),
+        ) else {
+            return unsupported(a.node, "a permission without a record declaration");
+        };
+        let args = r
+            .indices
+            .iter()
+            .map(|(x, _)| x.clone())
+            .zip(indices)
+            .collect::<Vec<_>>();
+        Ok((r, super::holes::subst_under(shape, &args)))
+    }
+
     fn logic_op(
         &self,
         e: &t::Expr,
@@ -4928,6 +4994,20 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         use t::LogicOp as O;
         let node = e.node;
+        if matches!(op, O::Eq | O::StrictEq | O::Ne | O::StrictNe)
+            && let [a, b] = args
+            && self.record_ty(a.ty)
+            && self.record_ty(b.ty)
+        {
+            // Core checks both terms at the first operand's shape.
+            let (record, ty) = self.record_snapshot_type(a, s)?;
+            let p = record_equality(record, ty, self.term(a, s)?, self.term(b, s)?);
+            return Ok(if matches!(op, O::Ne | O::StrictNe) {
+                t_::not_prop(p)
+            } else {
+                p
+            });
+        }
         let sorts = args
             .iter()
             .map(|a| self.sort(a.node, a.ty))
