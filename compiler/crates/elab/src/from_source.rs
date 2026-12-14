@@ -8,16 +8,12 @@ use proverb_resolve::Resolved;
 use proverb_store::terms::Store;
 use proverb_types::typed_out;
 
-use crate::from_typed::{
-    Env, FnOrigins, after_with_workers, elaborate, elaborate_program_with_origins,
-};
+use crate::from_typed::{Env, FnOrigins, after_with_workers, elaborate_program_with_origins};
 
 /// Where a program stops before it is one chapter 13 program, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stop {
-    /// `"typed trees"` or `"elaboration"`; in the standard library's
-    /// check also `"the chapter 13 checker"`, or `"uses"`: it uses one
-    /// that stops.
+    /// `"typed trees"` or `"elaboration"`.
     pub stage: &'static str,
     pub why: String,
     /// A source error at a particular node.
@@ -30,14 +26,8 @@ pub struct Stop {
 /// local types), for a target whose pointers are `pointer_width` bits, with
 /// where each function's statements come from in the source.
 ///
-/// Every declaration of the package must have a typed tree and elaborate.
-/// The standard library is checked as a package of its own, once, by
-/// [`std_declarations`]: each of its declarations has a tree, elaborates
-/// and passes the chapter 13 checker, or is listed by
-/// [`std_coverage`](crate::std_coverage) with why. A build leaves the
-/// listed ones out; a listed declaration's users are listed too. The
-/// program's terms are in `st`, a store over the prelude's
-/// ([`c::new_store`]).
+/// All declarations, including the standard library, must elaborate.
+/// The program's terms are in `st`, a store over the prelude's ([`c::new_store`]).
 pub fn chapter13_program(
     st: &mut Store,
     resolved: &Resolved,
@@ -45,33 +35,10 @@ pub fn chapter13_program(
     pointer_width: u32,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
     let mut decls = own_trees(resolved, checked)?;
-    // The list is the standard library's check, made once by its test
-    // (`std_declarations`); a build takes it as given and elaborates the
-    // standard library only as part of the program.
     let source = Env::empty(pointer_width).source(&decls);
-    for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
-        if crate::std_coverage::listed(&path).is_some() {
-            continue;
-        }
-        match tree {
-            Ok(d) => decls.push(d),
-            Err(why) => {
-                return Err(Stop {
-                    stage: "typed trees",
-                    why: format!("the standard library's `{path}`: {}", why.what),
-                    diagnostic: None,
-                    internal: false,
-                });
-            }
-        }
-    }
+    decls.extend(std_trees(resolved, checked)?);
     let env = source.with(st, &decls);
-    elaborate_program_with_origins(st, &env, &decls).map_err(|e| Stop {
-        stage: "elaboration",
-        why: e.to_string(),
-        diagnostic: e.diagnostic.map(|d| (d, e.node)),
-        internal: e.internal,
-    })
+    elaborate_program_with_origins(st, &env, &decls).map_err(elaboration_stop)
 }
 
 /// The typed trees of a program's own declarations.
@@ -103,17 +70,13 @@ fn collect_trees(trees: Vec<typed_out::Export>) -> Result<Vec<proverb_typed::Typ
     Ok(own)
 }
 
-/// The typed trees of the standard library's covered declarations
-/// (`std_not_covered.txt` lists those left out).
+/// Use the same complete set of declarations in source and stored builds.
 fn std_trees(
     resolved: &Resolved,
     checked: &proverb_types::Checked,
 ) -> Result<Vec<proverb_typed::TypedDecl>, Stop> {
     let mut std = vec![];
     for (_, path, tree) in typed_out::emit_std_named(resolved, checked) {
-        if crate::std_coverage::listed(&path).is_some() {
-            continue;
-        }
         std.push(tree.map_err(|why| Stop {
             stage: "typed trees",
             why: format!("the standard library's `{path}`: {}", why.what),
@@ -137,11 +100,10 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
 /// it. Clients extend the latter with their own declarations ([`Env::with`]).
 /// Both share the terms in `st` and the target of the typed declarations.
 ///
-/// The standard library's covered declarations form one checked program,
+/// The standard library's declarations form one checked program,
 /// after the prelude, every proof the checker found written in: what the
 /// compiler is built with, so that no build checks it again
-/// (`core.syntax.decls`). An error is a rejection that no one declaration
-/// owns, as for [`std_declarations`].
+/// (`core.syntax.decls`).
 pub fn std_library(
     st: &mut Store,
     resolved: &Resolved,
@@ -216,237 +178,6 @@ fn elaborate_client(
     let env = std_env.clone().source(&own).with(st, &own);
     after_with_workers(st, &env, &own, library, schedule, identities, cache)
         .map_err(elaboration_stop)
-}
-
-/// Each declaration of the standard library by its kind and canonical
-/// path (see [`typed_out::emit_std_named`]), with
-/// its typed tree when it has one, elaborates in the environment of the
-/// others that do and passes the chapter 13 checker with them, or the
-/// stage it stops at and why. An error is a rejection of the covered
-/// standard library that no one declaration owns.
-pub fn std_declarations(
-    resolved: &Resolved,
-    checked: &proverb_types::Checked,
-    pointer_width: u32,
-) -> Result<Vec<(String, Covered)>, String> {
-    let named = typed_out::emit_std_named(resolved, checked);
-    let supers = supertrait_impls(&named);
-    let trees: Vec<_> = named
-        .iter()
-        .filter_map(|(_, _, t)| t.as_ref().ok())
-        .cloned()
-        .collect();
-    let st = &mut c::new_store();
-    let env = Env::of(st, pointer_width, &trees);
-    let mut items = vec![];
-    let mut out: Vec<_> = named
-        .into_iter()
-        .map(|(_, path, tree)| {
-            let outcome = match tree {
-                Err(why) => Err(("typed trees", why.what)),
-                Ok(d) => match elaborate(st, &env, &d) {
-                    Ok(e) => {
-                        items.push(e);
-                        Ok(d)
-                    }
-                    Err(e) => Err(("elaboration", e.to_string())),
-                },
-            };
-            (path, outcome)
-        })
-        .collect();
-    // A logic fn whose proofs the search does not find is not covered.
-    for (name, why) in crate::from_typed::unfilled(st, &env, items) {
-        if let Some((_, o)) = out.iter_mut().find(|(k, _)| *k == format!("fn {name}")) {
-            *o = Err(("elaboration", why));
-        }
-    }
-    uses_only_covered(&mut out, &supers);
-    core_checks_covered(&mut out, &supers, pointer_width)?;
-    Ok(out)
-}
-
-/// The covered declarations reach the chapter 13 checker as one program
-/// with the prelude, filled by elaboration's search as a build fills it.
-/// A declaration the checker rejects stops, with `"the chapter 13
-/// checker"` as its stage, and so does every one that uses it; the rest
-/// are checked again until the checker takes them all. A pass reports
-/// every rejected body (`check_program_each`), so this runs about twice.
-/// A rejection no declaration owns is the error.
-fn core_checks_covered(
-    decls: &mut [(String, Covered)],
-    supers: &std::collections::BTreeMap<String, Vec<String>>,
-    pointer_width: u32,
-) -> Result<(), String> {
-    loop {
-        let trees: Vec<_> = decls
-            .iter()
-            .filter_map(|(_, o)| o.as_ref().ok())
-            .cloned()
-            .collect();
-        let st = &mut c::new_store();
-        let env = Env::of(st, pointer_width, &trees);
-        let (program, origins) = elaborate_program_with_origins(st, &env, &trees)
-            .map_err(|e| format!("the covered declarations do not elaborate together: {e}"))?;
-        let joined = program.after(c::prelude());
-        // Every rejected body in one pass; a rejection outside a body ends
-        // the pass at that declaration.
-        let rejected =
-            match c::check::check_program_each(st, &joined, Some(&crate::from_typed::FactSearch)) {
-                Ok((_, failed)) if failed.is_empty() => return Ok(()),
-                Ok((_, failed)) => failed,
-                Err(e) => vec![e],
-            };
-        for e in rejected {
-            let by_origin = origins.iter().find(|o| o.name == e.decl).and_then(|o| {
-                decls.iter().position(|(_, d)| {
-                    d.as_ref()
-                        .is_ok_and(|d| d.file == o.file && d.node == o.decl)
-                })
-            });
-            let by_path = || {
-                decls.iter().position(|(k, d)| {
-                    d.is_ok()
-                        && ["fn ", "type ", "trait ", "prop ", "perm "]
-                            .iter()
-                            .any(|p| k.strip_prefix(p) == Some(e.decl.as_str()))
-                })
-            };
-            let Some(i) = by_origin.or_else(by_path) else {
-                return Err(format!("the chapter 13 checker rejects them: {e}"));
-            };
-            decls[i].1 = Err(("the chapter 13 checker", e.detail.clone()));
-        }
-        uses_only_covered(decls, supers);
-    }
-}
-
-/// For each implementation, by its key, the implementations of its trait's
-/// supertraits for the same type that the standard library declares, by
-/// theirs: Core checks an implementation only with them
-/// (`core.check.trait`). Types are told apart by their head: the
-/// declaration a struct or enum type names, or the type itself.
-fn supertrait_impls<E>(
-    named: &[(u32, String, Result<proverb_typed::TypedDecl, E>)],
-) -> std::collections::BTreeMap<String, Vec<String>> {
-    use proverb_typed as t;
-    let mut traits: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-    let mut impls: Vec<(String, String, String)> = vec![];
-    for (_, key, tree) in named {
-        let Ok(d) = tree else { continue };
-        match &d.kind {
-            t::DeclKind::Trait(tr) => {
-                traits.insert(
-                    d.path_of(d.path).to_string(),
-                    tr.supertraits
-                        .iter()
-                        .map(|s| d.path_of(s.r#trait).to_string())
-                        .collect(),
-                );
-            }
-            t::DeclKind::Impl(i) => {
-                let Some(tr) = &i.r#trait else { continue };
-                let head = match d.ty(i.self_ty) {
-                    t::Ty::Adt { path, .. } => d.path_of(*path).to_string(),
-                    other => format!("{other:?}"),
-                };
-                impls.push((key.clone(), d.path_of(tr.r#trait).to_string(), head));
-            }
-            _ => {}
-        }
-    }
-    impls
-        .iter()
-        .map(|(key, tr, head)| {
-            let needed = traits.get(tr).map_or(&[][..], |v| &v[..]);
-            let by = impls
-                .iter()
-                .filter(|(_, s, h)| h == head && needed.contains(s))
-                .map(|(k, _, _)| k.clone())
-                .collect();
-            (key.clone(), by)
-        })
-        .collect()
-}
-
-/// A declaration's typed tree, or why it is not covered.
-pub type Covered = Result<proverb_typed::TypedDecl, (&'static str, String)>;
-
-/// The standard library reaches the core as one program, so a declaration
-/// is covered only when everything it uses is: an implementation whose
-/// member stops, or a function that calls one that stops, stops too, with
-/// the first such use as why. Uses are the paths a typed tree names.
-/// Functions, types and traits are what a use can name; an inherent
-/// implementation is not a declaration of the core, and shares its type's
-/// path.
-fn uses_only_covered(
-    decls: &mut [(String, Covered)],
-    supers: &std::collections::BTreeMap<String, Vec<String>>,
-) {
-    // What a key's declaration is named by where it is used: a trait
-    // implementation (`impl#n`) by the calls its members answer; an
-    // inherent one is keyed by its type, which other uses name, so not
-    // that.
-    let target = |key: &str| {
-        ["fn ", "type ", "trait ", "prop ", "perm "]
-            .iter()
-            .find_map(|k| key.strip_prefix(k))
-            .or_else(|| {
-                key.strip_prefix("impl ").filter(|p| {
-                    p.rsplit("::")
-                        .next()
-                        .is_some_and(|l| l.starts_with("impl#"))
-                })
-            })
-            .map(str::to_string)
-    };
-    let mut stopped: std::collections::BTreeSet<String> = decls
-        .iter()
-        .filter(|(_, o)| o.is_err())
-        .filter_map(|(k, _)| target(k))
-        .collect();
-    let mut stopped_impls: std::collections::BTreeSet<String> = decls
-        .iter()
-        .filter(|(k, o)| o.is_err() && k.starts_with("impl "))
-        .map(|(k, _)| k.clone())
-        .collect();
-    loop {
-        let mut changed = false;
-        for (key, outcome) in decls.iter_mut() {
-            let Ok(d) = outcome else { continue };
-            let own = d.paths.get(d.path.0 as usize).cloned();
-            let used = d
-                .paths
-                .iter()
-                // `ModelOf<T>` names the built-in `Model` trait, whose
-                // projection elaboration reads itself (`core.check.trait`)
-                .filter(|p| p.as_str() != crate::from_typed::MODEL)
-                .find(|p| Some(*p) != own.as_ref() && stopped.contains(*p))
-                .cloned();
-            let needed = supers
-                .get(key.as_str())
-                .and_then(|by| by.iter().find(|k| stopped_impls.contains(*k)));
-            let why = match (used, needed) {
-                (Some(used), _) => format!("it uses `{used}`, which is not covered"),
-                (None, Some(k)) => format!(
-                    "it needs `{}`, its type's implementation of a supertrait, which is not covered",
-                    k.trim_start_matches("impl ")
-                ),
-                (None, None) => continue,
-            };
-            *outcome = Err(("uses", why));
-            if let Some(t) = target(key) {
-                stopped.insert(t);
-            }
-            if key.starts_with("impl ") {
-                stopped_impls.insert(key.clone());
-            }
-            changed = true;
-        }
-        if !changed {
-            break;
-        }
-    }
 }
 
 #[cfg(test)]

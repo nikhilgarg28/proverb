@@ -6223,7 +6223,7 @@ pub fn check_parallel<'a>(
     library: Option<&super::kernel::LibraryKernel>,
     schedule: impl Into<BodySchedule<'a>>,
 ) -> Chk<super::Fills> {
-    let fills = check_program_bodies(st, p, search, None, library, schedule.into(), None)?;
+    let fills = check_program_bodies(st, p, search, library, schedule.into(), None)?;
     Ok(named(p, fills))
 }
 
@@ -6262,7 +6262,7 @@ pub fn check_and_fill(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<()> {
-    let fills = check_program_bodies(st, p, Some(search), None, library, threads.into(), None)?;
+    let fills = check_program_bodies(st, p, Some(search), library, threads.into(), None)?;
     apply_fills(st, p, fills);
     Ok(())
 }
@@ -6278,19 +6278,6 @@ fn apply_fills(st: &mut Store, p: &mut Program, fills: Answers) {
         };
         body.fill(st, &terms);
     }
-}
-
-/// `check_program_with`, going on past a function body the checker
-/// rejects: the fills of the bodies it takes, and each rejection, by
-/// function. A rejection outside a body still ends the check.
-pub fn check_program_each(
-    st: &mut Store,
-    p: &Program,
-    search: Option<&dyn Search>,
-) -> Chk<(super::Fills, Vec<CoreError>)> {
-    let mut failed = vec![];
-    let fills = check_program_bodies(st, p, search, Some(&mut failed), None, 1.into(), None)?;
-    Ok((named(p, fills), failed))
 }
 
 /// Each opaque premise has one declared type. No other premise may
@@ -6550,7 +6537,6 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             st,
             p,
             Some(&self.search),
-            None,
             self.library,
             schedule.into(),
             Some(&mut self.session),
@@ -6590,7 +6576,7 @@ impl Session {
         p: &Program,
         schedule: impl Into<BodySchedule<'a>>,
     ) -> Chk<usize> {
-        check_program_bodies(st, p, None, None, None, schedule.into(), Some(self))?;
+        check_program_bodies(st, p, None, None, schedule.into(), Some(self))?;
         Ok(self.reused)
     }
 }
@@ -6838,7 +6824,6 @@ fn check_program_bodies(
     st: &mut Store,
     p: &Program,
     search: Option<&dyn Search>,
-    failed: Option<&mut Vec<CoreError>>,
     library: Option<&super::kernel::LibraryKernel>,
     plan: BodySchedule<'_>,
     session: Option<&mut Session>,
@@ -6914,7 +6899,6 @@ fn check_program_bodies(
     }
     if let Some(session) = session {
         // A partial, diagnostic-only pass must never publish judgments.
-        assert!(failed.is_none());
         let prefix = base.map_or(0, |b| b.bodies.len());
         let previous = session
             .previous
@@ -6950,7 +6934,7 @@ fn check_program_bodies(
                 }
             }
         }
-        let mut fills = check_local(st, k, bodies, search, None, plan, Some(&mut reads))?;
+        let mut fills = check_local(st, k, bodies, search, plan, Some(&mut reads))?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
@@ -7044,7 +7028,7 @@ fn check_program_bodies(
         fills.append(&mut replay);
         return Ok(fills);
     }
-    check_local(st, k, bodies, search, failed, plan, None)
+    check_local(st, k, bodies, search, plan, None)
 }
 
 // Only the outer scheduled check owns the signature log. A search may
@@ -7068,7 +7052,6 @@ fn check_local(
     mut k: Kernel<'_>,
     bodies: Vec<Body<'_>>,
     search: Option<&dyn Search>,
-    mut failed: Option<&mut Vec<CoreError>>,
     plan: BodySchedule<'_>,
     mut dependencies: Option<&mut Dependencies>,
 ) -> Chk<Answers> {
@@ -7081,14 +7064,6 @@ fn check_local(
         }
     };
     let mut out = vec![];
-    // A rejected body ends the check, or is recorded and the check goes on.
-    let mut reject = |e: CoreError| match failed.as_deref_mut() {
-        Some(v) => {
-            v.push(e);
-            Ok(())
-        }
-        None => Err(e),
-    };
     let schedule = plan.schedule;
     let reorder = schedule.requests.is_some() || proverb_work::workers(schedule.threads) > 1;
     if reorder && bodies.iter().filter(|b| !b.checked).nth(1).is_some() {
@@ -7166,7 +7141,7 @@ fn check_local(
                         out.push((job.slot, fills));
                     }
                     Ok((reads, None)) => record(job.name, reads),
-                    Err(e) => reject(e.in_decl(job.name))?,
+                    Err(e) => return Err(e.in_decl(job.name)),
                 }
                 Ok::<_, CoreError>(())
             },
@@ -7196,7 +7171,7 @@ fn check_local(
                     out.push((slot, fills));
                 }
             }
-            Err(e) => reject(e.in_decl(name))?,
+            Err(e) => return Err(e.in_decl(name)),
         }
     }
     Ok(out)
