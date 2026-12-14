@@ -1321,11 +1321,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Operand::Move { p } => {
                 let (rp, t, c) = self.place(s, p)?;
                 let Content::Whole(w) = c else {
-                    fail!(
-                        Rule::CheckMove,
-                        Cause::UnavailableMove,
-                        "the place is not whole"
-                    )
+                    let cause = if c.partly_moved() {
+                        Cause::PartlyMoved
+                    } else {
+                        Cause::UnavailableMove
+                    };
+                    return Err(
+                        CoreError::new(Rule::CheckMove, "the place is not whole").because(cause)
+                    );
                 };
                 need!(!k.copy(self.st, &t), Rule::CheckMove, "the type is Copy");
                 need!(
@@ -2228,6 +2231,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 .iter()
                 .all(|x| (self.mergeable(base, x) || moved.contains(x)) && !is_listed(x)),
             Rule::CheckJoin,
+            Cause::InconsistentMove,
             "a local that merges as unavailable is not plain and unborrowed, nor moved-out on every path"
         );
         let mut logic = base.logic.clone();
@@ -3085,7 +3089,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 terms: perm_finals(s),
                 params: vec![],
             },
-        )?;
+        )
+        .map_err(|e| e.because(Cause::IncompleteReturn))?;
         let mut terms = inst0.terms;
         terms.extend(inst.terms);
         let s2 = self.jump_args(

@@ -232,6 +232,9 @@ pub struct FieldIndex {
 pub enum Cause {
     UnavailableCopy,
     UnavailableMove,
+    PartlyMoved,
+    InconsistentMove,
+    IncompleteReturn,
     AliasIncomplete,
     NoDrop,
     LocalRoot,
