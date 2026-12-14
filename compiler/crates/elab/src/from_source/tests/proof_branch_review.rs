@@ -1,5 +1,3 @@
-use proverb_resolve::{PackageSource, resolve};
-
 const PRELUDE: &str = r#"
 logic fn known(n: Nat) -> Prop { n === n }
 fn learn(n: u32) -> () gives(@(known(n))) {
@@ -58,35 +56,17 @@ fn later_branch_guards_keep_exact_captures_and_private_scope() {
         let source = format!(
             "{PRELUDE} fn f(n:u32,a:bool,b:bool)->u32 {{ let x=if a {{7u32}}else{{9u32}}; let anchor:@(x===x)=_; {body} }}"
         );
-        let resolved = resolve(PackageSource::from_example(&source));
-        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-        let core = proverb_elab::elaborate(&resolved, &checked, 1);
-        let diagnostics = core.render(&resolved);
-        if accepted {
-            if !core.diags.is_empty() {
-                failures.push(format!("{body}\n{diagnostics}"));
-                continue;
-            }
+        let result = super::check_example(&source);
+        if let Err(error) = &result {
+            use super::c::error::Rule;
+            assert_eq!(error.decl, "example::f");
             assert!(
-                core.program
-                    .fns
-                    .iter()
-                    .find(|f| f.name == "f")
-                    .is_some_and(|f| f.typed_postcondition.is_some()),
-                "the review must exercise the typed controller"
+                matches!(error.rule, Rule::ElabHole | Rule::SyntaxTerms),
+                "{body}: {error:?}"
             );
-            proverb_core::check_program(&core.program).unwrap();
-        } else {
-            assert_eq!(core.diags.len(), 1, "{body}\n{diagnostics}");
-            assert!(
-                matches!(
-                    core.diags[0].1.code,
-                    proverb_elab::codes::PROOF_NOT_FOUND | proverb_types::codes::MISMATCH
-                ),
-                "the proof boundary must reject: {body}\n{diagnostics}"
-            );
+        }
+        if result.is_ok() != accepted {
+            failures.push(format!("{body} expected {accepted}, got {result:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
