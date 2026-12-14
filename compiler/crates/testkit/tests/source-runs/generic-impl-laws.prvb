@@ -1,3 +1,4 @@
+//~ exit 42
 // A generic implementation of a trait with logical members
 // (`core.check.trait`): its witness is open over its parameter's bound and
 // is instantiated where the implementation is selected, here at `u32` and
