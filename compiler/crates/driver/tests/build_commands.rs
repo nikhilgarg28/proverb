@@ -4753,6 +4753,47 @@ fn chapter13_preserves_the_proved_operand_across_comparison_links() {
 }
 
 #[test]
+fn chapter13_checks_the_implementation_of_a_derived_relation() {
+    let w = Workspace::new();
+    let source = "use std::logical::{PartialEquiv, ModelOf};
+        #[derive(Logical, Copy, PartialEquiv)]
+        struct Pair { x: Nat, y: Nat }
+        logic fn pairs(a:Pair,b:Pair)->Prop { a == b }
+        logic fn witness(a:Pair,b:Pair,h:@(a == b))->@(Pair::equiv(a,b)) { h }
+        #[derive(Model(derive(PartialEquiv)))]
+        struct Tagged { tag: u32 }
+        logic fn tags(a:ModelOf<Tagged>,b:ModelOf<Tagged>)->Prop {a == b}";
+    w.write("main.prvb", source);
+    let args = ["check", "--chapter13", "--loose", "main.prvb"];
+    success(w.run(&args));
+    w.write(
+        "main.prvb",
+        source.replace("@(Pair::equiv(a,b))", "@(a === b)"),
+    );
+    let wrong = w.run(&args);
+    assert!(
+        !wrong.status.success() && text(&wrong).contains("P0312"),
+        "{}",
+        text(&wrong)
+    );
+
+    // A generated comparison cannot satisfy a neighboring derive request.
+    w.write(
+        "main.prvb",
+        "use std::logical::PartialEquiv;
+        trait Untouched {}
+        #[derive(Logical, Copy, PartialEquiv, Untouched)]
+        struct Pair { x: Nat, y: Nat }",
+    );
+    let missing = w.run(&args);
+    assert!(
+        !missing.status.success() && text(&missing).contains("deriving `Untouched`"),
+        "{}",
+        text(&missing)
+    );
+}
+
+#[test]
 fn chapter13_model_comparisons_keep_selected_evidence() {
     let w = Workspace::new();
     w.write(

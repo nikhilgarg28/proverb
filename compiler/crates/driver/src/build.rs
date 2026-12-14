@@ -410,7 +410,7 @@ pub(crate) fn chapter13_rejection(
 ) -> Failure {
     if e.rule == proverb_core::chapter13::error::Rule::SyntaxDecls
         && let Some(f) = source.origins.iter().find(|f| f.name == e.decl)
-        && let Some((error, node)) = f.failed_computation()
+        && let Some((error, node)) = f.rejected_proof()
         && let Some(file) = loaded.files.get(error.file as usize)
     {
         return pipeline::report_source_error(file, &error, node.0, options.json);
