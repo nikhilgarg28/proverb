@@ -75,7 +75,7 @@ plan cannot retain the table. A fresh verified program has its own
 table even if its function numbers or bytes match an earlier program.
 Every new selection checks its own closure, bindings and entry ABI.
 
-A packed unit retains integer widths through 64 bits, including types
+A packed unit retains integer widths through 128 bits, including types
 used only by literals. For example, a comparison of two `i16` constants
 can return a Boolean without any `i16` local, argument or result.
 Bit counts, character conversion, overflow flags and primitive arithmetic
