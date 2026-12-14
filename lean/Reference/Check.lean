@@ -2704,6 +2704,11 @@ partial def tryExpr (n : Nat) (exp : Option Ty) : B Ty := do
   let some (out, res) := parts | do
     report "P0225" operand
     return .error
+  -- what `branch` returns, `Branch<Output, Residual>`, kept by the `?`
+  let w := (← read).w
+  if let (some q, some key) := (f.child n "Question", w.lang.get? "try") then
+    if let some i := ((w.traitMembers[key]?).getD #[]).find? (fun i => w.fns[i]!.name == "branch") then
+      if let .adt k _ := w.fns[i]!.ret then record q (.adt k [out, res])
   let dest ← match (← get).tryTargets with
     | d :: _ => pure d
     | [] => pure (← read).sig.ret
