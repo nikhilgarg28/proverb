@@ -79,7 +79,12 @@ A packed unit retains integer widths through 64 bits, including types
 used only by literals. For example, a comparison of two `i16` constants
 can return a Boolean without any `i16` local, argument or result.
 
-A unit can read or borrow immutable scalar data and records. The closure
+A fixed-size array qualifies when its element qualifies and the shared
+native layout can represent its full size. The packed type records its
+length and the local ID of its element. Array literals and repetitions use
+the same operand and relocation checks as other constructors.
+
+A unit can read or borrow immutable scalar data, arrays and records. The closure
 checks each selected initializer once. A header includes only the data
 its own function references, in first-use order,
 with local type IDs. The initializer participates in the reader's key.
