@@ -133,6 +133,18 @@ impl<'a> Emit<'a> {
         {
             return self.written_ty(inner, ty);
         }
+        // An unknown length in the checker's compact array type is
+        // not itself a binder. Recover only a resolved const parameter.
+        if syntax.kind() == K::ArrayType
+            && let Kind::Array(elem, None) = self.view.kind(ty)
+            && let Some(length) = syntax.child(K::PathExpr)
+            && let Some(id) = self.const_local(length)
+            && let Some(written) = syntax.children().find(|c| c.kind().is_type_node())
+        {
+            let len = t::LenKey::Param(self.locals[id.0 as usize].name.clone());
+            let elem = self.written_ty(written, elem)?;
+            return Ok(self.intern(t::Ty::Array { elem, len }));
+        }
         // a tuple's parts, each as written
         if syntax.kind() == K::TupleType
             && let Kind::Tuple(l) = self.view.kind(ty)
@@ -915,9 +927,27 @@ impl<'a> Emit<'a> {
         })
     }
 
+    fn const_local(&self, n: Node<'_>) -> Option<t::LocalId> {
+        let Def::Local(l) = self.def_of_path(n)? else {
+            return None;
+        };
+        self.generics
+            .iter()
+            .find(|g| g.decl == l.decl && g.kind == crate::items::GenericKind::Const)?;
+        self.local_index.get(&l.decl).copied()
+    }
+
     /// A name or field read in logical code: a logical value as it is, a
     /// runtime one as its model (`logic.capture`).
     fn read(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if let Some(id) = self.const_local(n) {
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty: self.locals[id.0 as usize].ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(id),
+            });
+        }
         let Some(&checked) = self.body.exprs.get(&n.index()) else {
             return unsupported(n, "an expression this stage did not type");
         };

@@ -732,13 +732,28 @@ offsets are computed on entry by the backends' layout rule
 section
 variable (P : Kernel.Program)
 
-/-- Whether a type mentions a type parameter. -/
-partial def mentionsParam : Kernel.Ty → Bool
-  | .param _ => true
-  | .ptr t | .array t _ | .slice t => mentionsParam t
-  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any mentionsParam
-  | .fnPtr _ ps r | .externFn ps r => ps.any mentionsParam || mentionsParam r
+/-- Search the components of a runtime type, ignoring logical indices. -/
+partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
+  test t || match t with
+  | .ptr u | .array u _ | .slice u => anyComponent test u
+  | .tuple ts | .named _ ts _ | .assoc _ _ ts _ => ts.any (anyComponent test)
+  | .fnPtr _ ps r | .externFn ps r => ps.any (anyComponent test) || anyComponent test r
   | _ => false
+
+/-- Whether a type mentions a type parameter. -/
+def mentionsParam : Kernel.Ty → Bool :=
+  anyComponent fun | .param _ => true | _ => false
+
+/-- A bound length in the ABI requires a concrete instance, unlike an
+ordinary logical index. -/
+def hasOpenLength (sig : FnSig KTm KTy) : Bool :=
+  let depends := anyComponent fun
+    | .array _ (.param name) => sig.generic.any fun (x, _) => x == name
+    | _ => false
+  !sig.generic.isEmpty && (sig.params.any (fun (_, _, t) => depends t) ||
+    match sig.ret with
+    | .owned t => depends t
+    | .places cs => cs.any fun (_, t) => depends t)
 
 /-- A key for a type, up to its indices (which do not change a layout). -/
 partial def tyKey : Kernel.Ty → String
@@ -3224,7 +3239,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize)
     (word : Nat := 64) : Except EraseError IProgram := do
   let mut queue : Array Instance := #[]
   for (name, sig) in P.fns do
-    if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty then continue
+    if sig.erased || sig.intrinsic.isSome || !sig.typeParams.isEmpty || hasOpenLength sig then continue
     if queue.any (·.key == name) then throw (EraseError.of (unsupported "two functions of one name"))
     queue := queue.push { name, types := [], key := name }
   let forced := forcedSpecialize P

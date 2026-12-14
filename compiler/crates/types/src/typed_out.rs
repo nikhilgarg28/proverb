@@ -829,6 +829,13 @@ impl<'a> Emit<'a> {
             // `match` that proves one thing in every arm: the proposition
             // is the one expected where it stands, which elaboration knows
             Some(&ty) if self.view.kind(ty) == Kind::Proof => Ok(self.proof_from_callee(n)),
+            Some(&ty)
+                if matches!(self.view.kind(ty), Kind::Array(_, None))
+                    && let Some(Def::Local(l)) = self.def_of_path(n)
+                    && let Some(&id) = self.local_index.get(&l.decl) =>
+            {
+                Ok(self.locals[id.0 as usize].ty)
+            }
             Some(&ty) => self.ty(n, ty),
             None => unsupported(n, "an expression this stage did not type"),
         }
@@ -876,6 +883,30 @@ impl<'a> Emit<'a> {
         // their types, which the signature's types and terms name
         let mut generic = Vec::new();
         for (g, lt) in f.generics.iter().zip(&f.logical_tys) {
+            // A length is universally quantified in the contract. Keep
+            // its binder separate from type parameters and runtime locals.
+            if g.kind == GenericKind::Const {
+                let declared = decl.child(K::Generics).and_then(|params| {
+                    params.children().find(|p| {
+                        p.kind() == K::ConstParam
+                            && p.child(K::Ident).is_some_and(|id| id.index() == g.decl)
+                    })
+                });
+                let name = declared
+                    .and_then(|p| p.child(K::PathType))
+                    .and_then(crate::items::last_segment);
+                if f.logic
+                    || g.default.is_some()
+                    || !matches!(name.and_then(|n| self.def_at(n)),
+                        Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "usize")
+                {
+                    return unsupported(decl, "this const parameter");
+                }
+                let ty = self.intern(t::Ty::Nat);
+                let local = self.declare(tree.node(g.decl), &g.name, ty, false);
+                generic.push((local, None));
+                continue;
+            }
             if g.kind != GenericKind::Logical {
                 continue;
             }
@@ -1233,7 +1264,9 @@ impl<'a> Emit<'a> {
             // a logical parameter is not a type parameter: a function's
             // are locals, an opaque index (`k: Lifetime`) is an index of
             // any declaration (`types.logical.opaque`)
-            if g.kind == GenericKind::Logical && (logical_ok || g.opaque_index.is_some()) {
+            if (g.kind == GenericKind::Logical && (logical_ok || g.opaque_index.is_some()))
+                || (g.kind == GenericKind::Const && self.local_index.contains_key(&g.decl))
+            {
                 position.push(None);
                 continue;
             }
