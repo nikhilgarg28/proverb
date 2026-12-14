@@ -60,10 +60,41 @@ impl<'p> Interface<'p> {
     }
 }
 
+/// Publication can assign external names without changing any code or
+/// runtime type. Keeping this operation closed preserves linker evidence.
+#[derive(Default)]
+pub struct Exports {
+    pub functions: Vec<(usize, String)>,
+    pub structs: Vec<(usize, String)>,
+}
+
+impl Exports {
+    pub fn apply(self, program: &mut Program) -> Result<()> {
+        for (slot, name) in self.functions {
+            program
+                .functions
+                .get_mut(slot)
+                .ok_or("unknown exported function")?
+                .linkage = Linkage::Export(name);
+        }
+        for (slot, name) in self.structs {
+            program
+                .structs
+                .get_mut(slot)
+                .ok_or("unknown exported struct")?
+                .linkage = Linkage::Export(name);
+        }
+        Ok(())
+    }
+}
+
 /// An immutable runtime program whose interface has passed validation.
 /// A test target owns this between discovery and selection of its roots.
 #[derive(Clone)]
 pub struct VerifiedProgram {
+    // Before any linkage overrides. Never derived from a caller-supplied
+    // change list or from the contents of the artifact store.
+    source: std::sync::Weak<Program>,
     program: std::sync::Arc<Program>,
     plans: std::sync::Arc<unit::Plans>,
 }
@@ -79,13 +110,37 @@ impl VerifiedProgram {
         previous: Option<&Self>,
         threads: usize,
     ) -> Result<(Self, usize)> {
+        Self::validate(program, previous, None, threads)
+    }
+
+    pub fn publish_revision(
+        revision: &proverb_erase::chapter13::Revision<'_>,
+        exports: Exports,
+        previous: Option<&Self>,
+        threads: usize,
+    ) -> Result<(Self, usize)> {
+        let mut program = revision.ir().clone();
+        if !exports.functions.is_empty() || !exports.structs.is_empty() {
+            exports.apply(std::sync::Arc::make_mut(&mut program))?;
+        }
+        Self::validate(program, previous, Some(revision), threads)
+    }
+
+    fn validate(
+        program: std::sync::Arc<Program>,
+        previous: Option<&Self>,
+        revision: Option<&proverb_erase::chapter13::Revision<'_>>,
+        threads: usize,
+    ) -> Result<(Self, usize)> {
         if let Some(old) = previous.filter(|p| std::sync::Arc::ptr_eq(&program, &p.program)) {
             return Ok((old.clone(), program.functions.len()));
         }
-        let retained = verify::verify_after(&program, previous, threads)?;
+        let source = std::sync::Arc::downgrade(revision.map_or(&program, |r| r.ir()));
+        let retained = verify::verify_after(&program, previous, revision, threads)?;
         foreign::validate_interface(&program)?;
         Ok((
             Self {
+                source,
                 program,
                 plans: Default::default(),
             },
@@ -98,7 +153,8 @@ impl VerifiedProgram {
         previous: Option<&Self>,
         threads: usize,
     ) -> Result<Self> {
-        Self::publish(revision.ir().clone(), previous, threads).map(|(verified, _)| verified)
+        Self::publish_revision(revision, Exports::default(), previous, threads)
+            .map(|(verified, _)| verified)
     }
 
     pub fn interface(&self) -> Interface<'_> {
