@@ -1,7 +1,7 @@
 //! Retain raw per-declaration products. Linking trait members, admitting
 //! definitions, solving signature holes and checking bodies all happen
 //! after this point, including on a hit.
-use super::{Elaborated, Env, R, c, elaborate, t};
+use super::{Elaborated, Env, R, c, elaborate_with_reads, t};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::{Layer, Store};
 use proverb_types::identity::Identities;
@@ -150,22 +150,56 @@ struct Snapshot {
     items: FxMap<[u8; 32], Box<Entry>>,
 }
 
+type Names = std::collections::BTreeSet<String>;
+pub(super) type Definitions = std::cell::RefCell<Names>;
+
 struct Entry {
     slot: usize,
     input: t::TypedDecl,
     output: Elaborated,
+    definitions: Names,
 }
 
 impl Snapshot {
-    fn matches(&self, st: &Store, env: &Env) -> bool {
-        // Numeric term IDs may repeat in a sibling layer. Check lineage
-        // before comparing anything containing a term, including Env.
-        st.lineage()
+    fn validate(mut self, st: &Store, env: &Env) -> Option<Self> {
+        // Numeric term IDs may repeat in a sibling layer.
+        if !st
+            .lineage()
             .iter()
             .map(|l| l.serial)
             .take(self.lineage.len())
             .eq(self.lineage.iter().map(|l| l.serial))
-            && self.env == *env
+        {
+            return None;
+        }
+        if self.env == *env {
+            return Some(self);
+        }
+
+        // Compare the complete environment after separating the two
+        // per-definition inputs. New fields automatically participate
+        // in this comparison. The old snapshot is consumed on failure.
+        let defs = std::mem::replace(&mut self.env.logic_fns, env.logic_fns.clone());
+        let source = std::mem::replace(&mut self.env.source_logic, env.source_logic.clone());
+        if self.env != *env {
+            return None;
+        }
+        // Ordinary calls to built-in logical items can inline an elided
+        // prelude constant. Keep that projection in the global guard.
+        if !defs
+            .iter()
+            .filter(|(_, d)| d.elided)
+            .eq(env.logic_fns.iter().filter(|(_, d)| d.elided))
+        {
+            return None;
+        }
+        self.items.retain(|_, entry| {
+            entry.definitions.iter().all(|name| {
+                defs.get(name) == env.logic_fns.get(name)
+                    && source.get(name) == env.source_logic.get(name)
+            })
+        });
+        Some(self)
     }
 }
 
@@ -192,7 +226,7 @@ pub(super) fn deliver(
     let mut previous = cache
         .as_deref_mut()
         .and_then(|cache| cache.previous.take())
-        .filter(|old| old.matches(st, env));
+        .and_then(|old| old.validate(st, env));
     let mut streamed = 0;
     let mut ready = Vec::with_capacity(if previous.is_some() { decls.len() } else { 0 });
     let mut missing = Vec::new();
@@ -240,8 +274,9 @@ pub(super) fn deliver(
         next.reserve(decls.len());
     }
     let mut cursor = 0;
-    let mut advance = |fresh: Option<Elaborated>, end: usize| -> R<()> {
-        if let Some(item) = fresh {
+    let tracking = cache.is_some();
+    let mut advance = |fresh: Option<(Elaborated, Names)>, end: usize| -> R<()> {
+        if let Some((item, definitions)) = fresh {
             if cache.is_some() {
                 next.insert(
                     key(cursor),
@@ -249,6 +284,7 @@ pub(super) fn deliver(
                         slot: cursor,
                         input: decls[cursor].clone(),
                         output: item.clone(),
+                        definitions,
                     }),
                 );
             }
@@ -277,10 +313,12 @@ pub(super) fn deliver(
             |j| key(index(j)),
             |j| {
                 let mut own = Store::over_sealed(shared.clone());
-                elaborate(&mut own, env, &decls[index(j)]).map(|item| (own, item))
+                let reads = Definitions::default();
+                elaborate_with_reads(&mut own, env, &decls[index(j)], tracking.then_some(&reads))
+                    .map(|item| (own, item, reads.into_inner()))
             },
             |j, result| {
-                let (own, mut item) = result?;
+                let (own, mut item, definitions) = result?;
                 item.ids(&mut c::ids::Moved::new(&own, st));
                 drop(own);
                 let end = if j + 1 < count {
@@ -288,7 +326,7 @@ pub(super) fn deliver(
                 } else {
                     decls.len()
                 };
-                advance(Some(item), end)
+                advance(Some((item, definitions)), end)
             },
         )?;
     }
@@ -308,6 +346,7 @@ pub(super) fn deliver(
 
 #[cfg(test)]
 mod tests {
+    use super::super::elaborate;
     use super::*;
     use crate::from_source::chapter13_program_parallel;
     use proverb_resolve::{PackageSource, StdPrefix, parse_all, resolve_beside};

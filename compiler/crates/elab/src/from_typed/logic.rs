@@ -3206,7 +3206,7 @@ impl Types<'_> {
                 opaque,
                 ..
             },
-        ) = self.env.logic_fns.get(path)
+        ) = self.definition(path)
         else {
             return unsupported(
                 call.node,
@@ -5020,7 +5020,7 @@ impl super::Env {
         let mut owners = vec![];
         let mut omitted = vec![];
         for d in decls {
-            let tys = Types { env: self, d };
+            let tys = Types::new(self, d);
             let Some(ctors) = tys.model_ctors() else {
                 continue;
             };
@@ -5059,7 +5059,7 @@ impl super::Env {
             let Some(a) = self.models.get(path) else {
                 continue;
             };
-            let tys = Types { env: self, d };
+            let tys = Types::new(self, d);
             match tys.inductive_from(&a.name, &a.params, a.ctors.clone()) {
                 Ok(i) => inductives.push(i),
                 Err(_) => omitted.push(path),
