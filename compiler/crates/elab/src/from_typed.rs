@@ -37,6 +37,7 @@ pub(crate) use live::Replay;
 pub use live::{ElaborationCache, Exported};
 mod logic;
 mod opening;
+mod order;
 mod ranges;
 mod search;
 mod steps;
@@ -2064,29 +2065,22 @@ fn constants(t: &proverb_core::proof_kernel::Term) -> BTreeSet<&str> {
     out
 }
 
-/// Definitions each after those it names (the kernel admits them in
-/// order); among those free to go, in the order given. Recursive ones
-/// are refused before this, so the order exists.
-/// Inductive types, each after the others its constructors name.
+/// An inductive may name itself in its constructors.
 fn inductives_in_order(
-    mut rest: Vec<proverb_core::proof_kernel::Inductive>,
+    items: Vec<proverb_core::proof_kernel::Inductive>,
 ) -> Vec<proverb_core::proof_kernel::Inductive> {
-    let mut done = Vec::new();
-    while !rest.is_empty() {
-        let names: BTreeSet<String> = rest.iter().map(|i| i.name.clone()).collect();
-        let ready = rest
-            .iter()
-            .position(|i| {
-                i.ctors.iter().all(|c| {
-                    constants(&c.r#type)
-                        .iter()
-                        .all(|n| *n == i.name || !names.contains(*n))
-                })
-            })
-            .unwrap_or(0);
-        done.push(rest.remove(ready));
-    }
-    done
+    order::ordered(
+        items,
+        |i| &i.name,
+        |i| {
+            let mut used = BTreeSet::new();
+            for ctor in &i.ctors {
+                used.extend(constants(&ctor.r#type));
+            }
+            used.remove(i.name.as_str());
+            used
+        },
+    )
 }
 
 /// The logic fns whose bodies leave proofs to the search, as definitions
@@ -2616,23 +2610,19 @@ fn done_name(p: &c::Program, n: &str) -> bool {
     p.definitions.iter().any(|d| d.name == n)
 }
 
+/// A definition can use only definitions already admitted by the kernel.
 fn in_dependency_order(
-    mut rest: Vec<proverb_core::proof_kernel::Definition>,
+    items: Vec<proverb_core::proof_kernel::Definition>,
 ) -> Vec<proverb_core::proof_kernel::Definition> {
-    let mut done: Vec<proverb_core::proof_kernel::Definition> = Vec::new();
-    while !rest.is_empty() {
-        let names: BTreeSet<String> = rest.iter().map(|d| d.name.clone()).collect();
-        let ready = rest
-            .iter()
-            .position(|d| {
-                let mut used = constants(&d.r#type);
-                used.extend(constants(&d.value));
-                used.iter().all(|n| !names.contains(*n))
-            })
-            .unwrap_or(0);
-        done.push(rest.remove(ready));
-    }
-    done
+    order::ordered(
+        items,
+        |d| &d.name,
+        |d| {
+            let mut used = constants(&d.r#type);
+            used.extend(constants(&d.value));
+            used
+        },
+    )
 }
 
 /// The primitive operation for `op` on operands of types `ins` with a
