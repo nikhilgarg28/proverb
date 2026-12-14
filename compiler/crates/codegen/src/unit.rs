@@ -94,20 +94,7 @@ fn scalar(t: &Type) -> bool {
     )
 }
 
-/// Only values copied by the body need the small-copy bound. A static
-/// table read through a field can be wider. Its fields still have to be
-/// representable and the very same layout must pass the bound on any
-/// later use of the whole table as a value.
 fn eligible_type(
-    t: TypeId,
-    p: &Program,
-    layouts: &mut [Option<native_layout::Layout>],
-) -> Option<()> {
-    qualify_layout(t, p, layouts)?;
-    (layouts[t.0].as_ref()?.size <= native_layout::MAX_INLINE_BYTES).then_some(())
-}
-
-fn qualify_layout(
     t: TypeId,
     p: &Program,
     layouts: &mut [Option<native_layout::Layout>],
@@ -155,14 +142,10 @@ fn eligible_body(
     let mut operand = |o: &Operand| match o {
         Operand::Read(Place {
             root: Root::Static(id),
-            path,
+            ..
         }) => {
             let data = &p.statics[*id];
-            if matches!(path.as_slice(), [Proj::Field(_)]) {
-                qualify_layout(data.ty, p, layouts)?;
-            } else {
-                eligible_type(data.ty, p, layouts)?;
-            }
+            eligible_type(data.ty, p, layouts)?;
             data.init
                 .iter()
                 .all(|o| match o {
@@ -884,13 +867,14 @@ mod tests {
     }
 
     #[test]
-    fn projecting_a_table_does_not_qualify_a_later_whole_copy() {
+    fn a_projected_method_table_can_also_be_copied_as_a_whole() {
         let caller = indirect(false, 3);
         let p = &caller.source;
         let table = p.statics[0].ty;
         let mut layouts = vec![None; p.types.len()];
-        qualify_layout(table, p, &mut layouts).unwrap();
-        assert!(eligible_type(table, p, &mut layouts).is_none());
+        eligible_type(table, p, &mut layouts).unwrap();
+        assert_eq!(layouts[table.0].as_ref().unwrap().size, 24);
+        eligible_type(table, p, &mut layouts).unwrap();
     }
 
     #[test]
@@ -931,10 +915,6 @@ mod tests {
             let opts = Options::default();
             let input = Prepared::for_roots(program.interface(), &opts, &[leaf.root]).unwrap();
             let selected = UnitRequest::selected(&program, &input);
-            if extra {
-                assert!(selected.is_none());
-                continue;
-            }
             let selected = selected.unwrap();
             let plan = selected[0].plan().unwrap();
             let unit = plan.unpack(&plan.pack().unwrap()).unwrap();

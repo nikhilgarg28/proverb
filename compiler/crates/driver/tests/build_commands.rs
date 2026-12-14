@@ -5029,11 +5029,15 @@ fn check_jitter_leaf_edit(source: impl Fn(u32) -> String) {
 }
 
 #[cfg(feature = "jitter")]
-fn failing_reports(w: &Workspace, opts: &[&str]) -> (String, Vec<Value>) {
+fn failing_reports(w: &Workspace, opts: &[&str]) -> (Output, Vec<Value>) {
     let mut args = vec!["test", "--timings"];
     args.extend_from_slice(opts);
     args.extend(["--", "--format", "json", "--test-threads", "2"]);
-    let out = w.run(&args);
+    let out = w
+        .command(&args)
+        .env("PROVERB_KV_DIR", w.0.join("db"))
+        .output()
+        .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let rows: Vec<Value> = String::from_utf8(out.stdout.clone())
         .unwrap()
@@ -5044,7 +5048,7 @@ fn failing_reports(w: &Workspace, opts: &[&str]) -> (String, Vec<Value>) {
             event
         })
         .collect();
-    (text(&out), rows)
+    (out, rows)
 }
 
 #[cfg(feature = "jitter")]
@@ -5104,8 +5108,9 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
         fn read_large(x: Large) -> u32 {
             if x.x == x.y { 44u32 } else { 99u32 }
         }
-        fn wide(f: fn(Large) -> u32) -> u32 { f(Large { x: 2u64, y: 2u64, z: 0u64 }) }
-        #[test] fn oversize() -> Result<(), u32> { Err(wide(read_large)) }
+        fn make_large(x: u64) -> Large { Large { x: x, y: 2u64, z: 0u64 } }
+        fn wide(g: fn(u64) -> Large, f: fn(Large) -> u32) -> u32 { f(g(2u64)) }
+        #[test] fn oversize() -> Result<(), u32> { Err(wide(make_large, read_large)) }
         "#,
     );
     for (filter, expected) in [
@@ -5114,18 +5119,25 @@ fn chapter13_jitter_qualifies_only_the_selected_callback_signatures() {
         ("oversize", &[44][..]),
     ] {
         let run = |mode| failing_reports(&w, &[mode, "--release", "-j", "2", filter]);
-        let (log, reports) = run("--jitter");
+        let (cold, reports) = run("--jitter");
+        let log = text(&cold);
         let codes: Vec<_> = reports
             .iter()
             .filter_map(|event| event["code"].as_u64())
             .collect();
         assert_eq!(codes, expected, "{reports:?}");
-        assert_eq!(log.contains("jitter-object"), filter != "oversize", "{log}");
-        assert_eq!(
-            log.contains("jitter-fallback"),
-            filter == "oversize",
-            "{log}"
-        );
+        assert!(log.contains("jitter-object"), "{log}");
+        assert!(!log.contains("jitter-fallback"), "{log}");
+        if filter == "oversize" {
+            let (warm, cached) = run("--jitter");
+            assert_eq!(cached, reports);
+            // Earlier filters can already have populated common helpers.
+            assert!(reuse_counts(&cold, "jitter-object").1 > 0);
+            let (hits, compiled) = reuse_counts(&warm, "jitter-object");
+            assert!(hits > 0);
+            assert_eq!(compiled, 0);
+            assert_reuse(&warm, "jitter-ir", 0, 0);
+        }
         assert_eq!(reports, run("--chapter13").1);
     }
 }
@@ -5144,7 +5156,8 @@ fn chapter13_jitter_and_aot_agree_on_selected_reports_and_fallback() {
     "#,
     );
     let run = |opts: &[&str]| {
-        let (log, rows) = failing_reports(&w, opts);
+        let (out, rows) = failing_reports(&w, opts);
+        let log = text(&out);
         assert!(rows.iter().any(|r| r["code"] == 37), "{log}");
         (log, rows)
     };
