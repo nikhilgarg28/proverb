@@ -29,7 +29,7 @@ fn tool(command: &mut Command) -> Result<f64> {
     Ok(ms(start))
 }
 fn sample(
-    p: &crate::bench::Workload,
+    p: &crate::core_input::PreludeProgram,
     dir: &Path,
     cc: &std::ffi::OsStr,
     backend: &str,

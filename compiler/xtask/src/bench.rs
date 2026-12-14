@@ -9,6 +9,7 @@
 //! `case`. Every measurement is taken in a process of its own, so that the
 //! peak memory reported belongs to that measurement alone.
 
+use crate::core_input::PreludeProgram;
 use proverb_core::chapter13::{self as c, Program};
 use proverb_erase::chapter13::{Checked13, erase};
 use proverb_store::terms::Store;
@@ -106,42 +107,7 @@ fn source_program(functions: usize, spec: &Spec) -> String {
     src
 }
 
-pub(super) struct Workload {
-    base: std::sync::Arc<Store>,
-    pub program: Program,
-}
-
-impl Workload {
-    pub fn store(&self) -> Store {
-        Store::over_sealed(self.base.clone())
-    }
-
-    fn parse(text: &str) -> Result<Self, String> {
-        let mut st = c::new_store();
-        let mut de = serde_json::Deserializer::from_str(text);
-        de.disable_recursion_limit();
-        let own = c::terms::with_store(&mut st, || {
-            <Program as serde::Deserialize>::deserialize(&mut de)
-        })
-        .map_err(|e| e.to_string())?;
-        de.end().map_err(|e| e.to_string())?;
-        Ok(Self {
-            base: st.into(),
-            program: own.after(c::prelude()),
-        })
-    }
-
-    fn json(self) -> String {
-        let mut st = self.store();
-        let own = self
-            .program
-            .declarations_after(c::prelude())
-            .expect("generated program extends the prelude");
-        c::terms::with_store(&mut st, || serde_json::to_string(&own)).expect("a program serializes")
-    }
-}
-
-fn generate(spec: &Spec) -> Workload {
+fn generate(spec: &Spec) -> PreludeProgram {
     let templates = spec.fns.min(UNITS.len());
     let text = source_program(templates, spec);
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(&text));
@@ -168,13 +134,10 @@ fn generate(spec: &Spec) -> Workload {
         p.fns.push((name(i), sig.clone()));
         p.bodies.push((name(i), body.clone()));
     }
-    Workload {
-        base: st.into(),
-        program: p,
-    }
+    PreludeProgram::new(st, p)
 }
 
-pub(super) fn backend_program(functions: usize, units: usize) -> Workload {
+pub(super) fn backend_program(functions: usize, units: usize) -> PreludeProgram {
     generate(&Spec {
         name: "backend",
         fns: functions,
@@ -183,7 +146,7 @@ pub(super) fn backend_program(functions: usize, units: usize) -> Workload {
     })
 }
 
-fn statements(p: &Workload) -> usize {
+fn statements(p: &PreludeProgram) -> usize {
     p.program
         .bodies
         .iter()
@@ -219,7 +182,7 @@ fn peak_rss_kb() -> u64 {
 /// The call that is measured. It has a name of its own so that an
 /// instruction count can be taken of it alone.
 #[inline(never)]
-fn measured(prog: &Workload, threads: usize) -> Result<(), String> {
+fn measured(prog: &PreludeProgram, threads: usize) -> Result<(), String> {
     Checked13::verifying_parallel(&mut prog.store(), &prog.program, None, threads)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -263,7 +226,7 @@ pub fn one(args: &[String]) -> bool {
         return false;
     };
     let t0 = Instant::now();
-    let prog = match Workload::parse(&text) {
+    let prog = match PreludeProgram::parse(&text) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {file}: {e}");
@@ -298,7 +261,7 @@ pub fn one(args: &[String]) -> bool {
 /// allocation, but excluding JSON serialization and a C compiler invocation.
 fn one_runtime(text: &str, which: &str, threads: usize, runs: usize) -> bool {
     let start = Instant::now();
-    let p = Workload::parse(text).expect("generated core is JSON");
+    let p = PreludeProgram::parse(text).expect("generated core is JSON");
     let mut st = p.store();
     let parse_ms = start.elapsed().as_secs_f64() * 1000.0;
     let start = Instant::now();
@@ -1262,7 +1225,7 @@ mod tests {
             };
             let p = generate(&spec);
             let count = statements(&p);
-            let p = Workload::parse(&p.json()).unwrap();
+            let p = PreludeProgram::parse(&p.json()).unwrap();
             assert_eq!(count, statements(&p));
             let mut st = p.store();
             let checked = Checked13::verifying_parallel(&mut st, &p.program, None, 2).unwrap();
