@@ -179,9 +179,13 @@ requires interface verification.
 An initializer edit to an immutable scalar with the same name, type and
 position causes a fresh check of its readers. Proof search has the
 admitted logic and records any initializer it consults through
-`SearchContext::static_decl`. A proof unrelated to the edit stays reusable.
+`SearchContext::static_decl`. Workers share an immutable name index.
+The checker records positions only within the matched declaration
+environment. A rename, insertion or reorder discards those positions.
+A proof unrelated to a scalar value edit stays reusable.
 Unchanged bodies with identical filled terms can retain their lowering.
-If only scalar data changed, refresh the linked scalar slots directly,
+If only scalar data changed, look up the changed source positions in the
+sorted relocation list and refresh only their linked slots,
 including any unused declarations. The existing function arena can stay
 in place when there is no other owner. Pinned readers keep their old
 revision, and the new data still requires interface verification.

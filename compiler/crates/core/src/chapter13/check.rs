@@ -262,20 +262,19 @@ pub struct Checker<'k, 'p, 'x> {
 
 #[derive(Default)]
 struct StaticReads {
-    names: Vec<String>,
+    // Positions stay local to a checked environment. Reordering or
+    // renaming any static invalidates the entire snapshot.
+    positions: Vec<usize>,
 }
 
 impl StaticReads {
     fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
         // Even a lookup which misses is covered by the declaration
         // environment: changing the set of names invalidates all bodies.
-        let decl = k
-            .program
-            .statics
-            .iter()
-            .find(|d| d.name == name && !d.mutable)?;
-        if !self.names.iter().any(|n| n == name) {
-            self.names.push(name.to_owned());
+        let index = k.immutable_position(name)?;
+        let decl = &k.program.statics[index];
+        if !self.positions.contains(&index) {
+            self.positions.push(index);
         }
         Some(decl)
     }
@@ -6410,20 +6409,22 @@ pub struct Session {
 #[derive(Default)]
 pub struct Changes {
     pub bodies: std::collections::HashSet<String>,
-    pub initializers: bool,
+    /// Changed scalar positions, in source order. Valid only for the
+    /// paired snapshots whose static identities and types matched.
+    pub initializers: Vec<usize>,
     /// Declaration checks were retained after admission and comparison
     /// of the visible environment and the presence of ordinary definitions.
     pub declarations_reused: bool,
 }
 
-struct EnvironmentChanges<'p> {
-    statics: std::collections::HashSet<&'p str>,
+struct EnvironmentChanges {
+    initializers: Vec<usize>,
     definitions: bool,
 }
 
-impl EnvironmentChanges<'_> {
+impl EnvironmentChanges {
     fn unchanged(&self) -> bool {
-        self.statics.is_empty() && !self.definitions
+        self.initializers.is_empty() && !self.definitions
     }
 }
 
@@ -6521,11 +6522,7 @@ impl Snapshot {
             solutions: Default::default(),
         }
     }
-    fn environment_changes<'p>(
-        &self,
-        st: &Store,
-        p: &'p Program,
-    ) -> Option<EnvironmentChanges<'p>> {
+    fn environment_changes(&self, st: &Store, p: &Program) -> Option<EnvironmentChanges> {
         // Store layers only grow. Equal numeric IDs in sibling layers
         // cannot stand for one another.
         let lineage = st.lineage();
@@ -6564,8 +6561,14 @@ impl Snapshot {
         {
             return None;
         }
-        let mut changed = std::collections::HashSet::new();
-        for (old, new) in self.environment.statics.iter().zip(p.statics.iter()) {
+        let mut initializers = Vec::new();
+        for (index, (old, new)) in self
+            .environment
+            .statics
+            .iter()
+            .zip(p.statics.iter())
+            .enumerate()
+        {
             if old == new {
                 continue;
             }
@@ -6581,12 +6584,12 @@ impl Snapshot {
             if old.name != new.name || old.ty != new.ty || !scalar(old) || !scalar(new) {
                 return None;
             }
-            changed.insert(new.name.as_str());
+            initializers.push(index);
         }
         // Logical equations affect admission, conversion and search. The
         // eraser sees only structural types, indices and the filled program.
         Some(EnvironmentChanges {
-            statics: changed,
+            initializers,
             definitions: !self
                 .environment
                 .definitions
@@ -6787,9 +6790,11 @@ fn check_program_bodies(
                 if matches!(job.slot, Slot::Erased(_)) || old.bodies.get(job.name) == Some(job.body)
                 {
                     if delta.definitions
-                        || (!delta.statics.is_empty()
+                        || (!delta.initializers.is_empty()
                             && old.reads.get(job.name).is_some_and(|r| {
-                                r.names.iter().any(|n| delta.statics.contains(n.as_str()))
+                                r.positions
+                                    .iter()
+                                    .any(|i| delta.initializers.binary_search(i).is_ok())
                             }))
                     {
                         invalidated.push(job.name);
@@ -6815,7 +6820,7 @@ fn check_program_bodies(
             if delta.definitions {
                 old.environment.definitions = p.definitions.clone();
             }
-            if !delta.statics.is_empty() {
+            if !delta.initializers.is_empty() {
                 old.environment.statics = p.statics.clone();
             }
             if !invalidated.is_empty() {
@@ -6862,7 +6867,7 @@ fn check_program_bodies(
             }
             session.changed = Some(Changes {
                 bodies: edits,
-                initializers: !delta.statics.is_empty(),
+                initializers: delta.initializers,
                 declarations_reused,
             });
         } else {
@@ -6893,7 +6898,7 @@ fn check_local(
     mut dependencies: Option<&mut Dependencies>,
 ) -> Chk<Answers> {
     let mut record = |name: &str, reads: StaticReads| {
-        if !reads.names.is_empty()
+        if !reads.positions.is_empty()
             && let Some(map) = &mut dependencies
         {
             map.insert(name.to_owned(), reads);
