@@ -42,6 +42,7 @@ pub struct Unsupported {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceProblem {
     PermissionStepAsTerm,
+    UndeterminedLifetime,
 }
 
 impl Unsupported {
@@ -1621,6 +1622,23 @@ impl<'a> Emit<'a> {
                 let e = &sig.contract_tys[slot];
                 if matches!(self.view.kind(e.ty), Kind::Unknown | Kind::Error) {
                     return unsupported(n, "a permission this stage did not type");
+                }
+                // A call must determine the key from its arguments.
+                // Neither its result nor the permissions available to the
+                // caller may choose which lifetime to borrow.
+                if let Kind::Std(Std::Alive, keys) = self.view.kind(e.ty)
+                    && let Kind::Param(index) = self.view.kind(self.view.list(keys)[0])
+                    && !self
+                        .body
+                        .call_input_indices
+                        .get(&n.index())
+                        .is_some_and(|fixed| fixed.contains(&(index as usize)))
+                {
+                    return Err(Unsupported {
+                        node: n.index(),
+                        what: "an undetermined lifetime for a permission".into(),
+                        problem: Some(SourceProblem::UndeterminedLifetime),
+                    });
                 }
                 // Projected types are resolved in the caller's context.
                 let ty = match self
