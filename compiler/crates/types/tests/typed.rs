@@ -145,3 +145,34 @@ fn std_coverage_is_as_recorded() {
         assert_eq!(fs::read_to_string(&recorded).unwrap_or_default(), out);
     }
 }
+
+#[test]
+fn naming_a_function_reads_only_its_declaration() {
+    use proverb_types::{
+        FnId,
+        record::{self, Dep},
+    };
+    let file = here().join("tests/typed/bound_member.prvb");
+    let resolved = resolve(vec![PackageSource::read(&file).unwrap()]);
+    let checked = check_beside_checked_std(&resolved, 2, true, proverb_target::Target::host());
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let sigs = &checked.sigs;
+    let mut seen = false;
+    for (i, f) in sigs.fns.iter().enumerate() {
+        let id = FnId(i as u32);
+        let (path, reads) = record::scoped(|| typed_out::fn_path(&resolved, sigs, id));
+        assert!(!reads.contains(&Dep::Whole), "{path}: {reads:?}");
+        if path == "bound_member::call" {
+            seen = true;
+            let item = sigs.fn_of_item.iter().find(|(_, g)| **g == id).unwrap().0;
+            assert_eq!(reads, [Dep::Fn(id), Dep::Item(*item)]);
+        }
+        if f.owner.is_some() {
+            assert!(
+                !reads.iter().any(|d| matches!(d, Dep::Item(_))),
+                "{path}: {reads:?}"
+            );
+        }
+    }
+    assert!(seen);
+}
