@@ -12,7 +12,7 @@
 //! read here. A move of a deed into another name is a rename: the old
 //! name leaves the map, so a second use of it is refused.
 
-use std::collections::BTreeMap;
+use super::PermissionInput;
 
 use proverb_core::chapter13 as c;
 use proverb_store::terms::Store;
@@ -100,9 +100,8 @@ struct StepBody<'t, 'a> {
     /// The locals a term may name: the step's logical values and the
     /// logical values its calls give.
     logical: Vec<t::LocalId>,
-    /// The deeds held, each with its Core name and type.
-    deeds: Deeds,
-    perms: Vec<super::PermissionInput>,
+    locals: &'t [t::LocalDecl],
+    perms: Vec<PermissionInput>,
     outputs: &'t [t::Give],
     frames: Vec<Frame>,
     fresh: u32,
@@ -129,25 +128,29 @@ impl Types<'_> {
     ) -> R<c::Stmt> {
         let step = self.step(st, f, names, String::new())?;
         let mut logical = super::contract_locals(self.d, f);
-        let mut deeds = BTreeMap::new();
+        let mut perms = vec![];
         for (p, slot) in f.params.iter().zip(&step.params) {
             match slot {
                 Slot::Generic(_) => logical.push(p.local),
                 Slot::Need(i) if sig.needs[*i].perm => {
                     let n = &sig.needs[*i];
-                    deeds.insert(p.local, (n.name.clone(), n.ty.clone()));
+                    perms.push(PermissionInput {
+                        mode: p.mode,
+                        ..PermissionInput::owned(p.local, n.name.clone(), p.ty, n.ty.clone())
+                    });
                 }
                 Slot::Need(_) => logical.push(p.local),
             }
         }
+        perms.extend(self.permission_inputs(f, sig));
         let mut body = StepBody {
             tys: self,
             st,
             sig,
             names: names.to_vec(),
             logical,
-            deeds,
-            perms: self.permission_inputs(f, sig),
+            perms,
+            locals: &f.locals,
             outputs: &f.gives,
             frames: vec![],
             fresh: 0,
@@ -237,6 +240,7 @@ impl StepBody<'_, '_> {
                 self.tys.d.node,
                 output.ty,
                 t::Mode::Val,
+                Some(&self.sig.gives[gives.len()].1),
                 &gives,
             )?;
             gives.push(c::LArg::Perm {
@@ -278,9 +282,13 @@ impl StepBody<'_, '_> {
         }
         // a deed moved into another name
         if let ([to], Some(from)) = (binds.as_slice(), read_local(init))
-            && let Some(d) = self.deeds.remove(&from)
+            && let Some(d) = PermissionInput::take(&mut self.perms, from)
         {
-            self.deeds.insert(*to, d);
+            self.perms.push(PermissionInput {
+                local: *to,
+                unnamed: false,
+                ..d
+            });
             return Ok(());
         }
         // a proof named: a `let` of Core, its proof found by the search
@@ -313,7 +321,7 @@ impl StepBody<'_, '_> {
         // a logical value named: the term it stands for, wherever the
         // body names it
         if let [to] = binds.as_slice()
-            && read_local(init).is_none_or(|l| !self.deeds.contains_key(&l))
+            && read_local(init).is_none_or(|l| !self.perms.iter().any(|p| p.local == l))
         {
             let t = self.term(init)?;
             self.logical.push(*to);
@@ -335,18 +343,20 @@ impl StepBody<'_, '_> {
             };
             let mut out = vec![];
             for p in parts {
-                out.push(match read_local(p).and_then(|l| self.deeds.remove(&l)) {
-                    Some((k, _)) => c::LArg::Perm {
-                        k,
-                        mode: c::Mode::Val,
-                    },
-                    None => {
-                        let t = self.term(p)?;
-                        c::LArg::Term {
-                            t: c::tree::id(self.st, &t),
+                out.push(
+                    match read_local(p).and_then(|l| PermissionInput::take(&mut self.perms, l)) {
+                        Some(PermissionInput { name: k, .. }) => c::LArg::Perm {
+                            k,
+                            mode: c::Mode::Val,
+                        },
+                        None => {
+                            let t = self.term(p)?;
+                            c::LArg::Term {
+                                t: c::tree::id(self.st, &t),
+                            }
                         }
-                    }
-                });
+                    },
+                );
             }
             out
         };
@@ -365,7 +375,8 @@ impl StepBody<'_, '_> {
             st: self.st,
             names: &self.names,
             logical: &mut self.logical,
-            deeds: &mut self.deeds,
+            perms: &mut self.perms,
+            locals: self.locals,
             lets: &self.lets,
             fresh: &mut self.fresh,
         }
@@ -383,12 +394,11 @@ struct Call<'t, 'a> {
     st: &'t mut Store,
     names: &'t [String],
     logical: &'t mut Vec<t::LocalId>,
-    deeds: &'t mut Deeds,
+    perms: &'t mut Vec<PermissionInput>,
+    locals: &'t [t::LocalDecl],
     lets: &'t [(String, c::TmTree)],
     fresh: &'t mut u32,
 }
-
-pub(super) type Deeds = BTreeMap<t::LocalId, (String, c::LogicalTy)>;
 
 impl Call<'_, '_> {
     fn term(&self, e: &t::Expr) -> R<c::TmTree> {
@@ -451,11 +461,16 @@ impl Call<'_, '_> {
                             return unsupported(a.node, "a deed passed that is not a local");
                         };
                         let held = if need.mode == c::Mode::Val {
-                            self.deeds.remove(&l)
+                            PermissionInput::take(self.perms, l)
                         } else {
-                            self.deeds.get(&l).cloned()
+                            self.perms.iter().find(|p| p.local == l).cloned()
                         };
-                        let Some((k, ty)) = held else {
+                        let Some(PermissionInput {
+                            name: k,
+                            core: Some(ty),
+                            ..
+                        }) = held
+                        else {
                             return unsupported(a.node, "a deed the step does not hold");
                         };
                         if let (
@@ -509,7 +524,12 @@ impl Call<'_, '_> {
             let perm = matches!(ty, c::LogicalTy::Perm { .. });
             match (b, perm) {
                 (Some(l), true) => {
-                    self.deeds.insert(*l, (name.clone(), ty));
+                    self.perms.push(PermissionInput::owned(
+                        *l,
+                        name.clone(),
+                        self.locals[l.0 as usize].ty,
+                        ty,
+                    ));
                 }
                 (Some(l), false) => self.logical.push(*l),
                 (None, _) => {}
@@ -553,7 +573,8 @@ impl super::Body<'_> {
             st: self.st,
             names: &self.names,
             logical: &mut self.contract,
-            deeds: &mut self.seg.flow.deeds,
+            perms: &mut self.seg.flow.perms,
+            locals: self.locals,
             lets: &[],
             fresh: &mut self.fresh,
         }

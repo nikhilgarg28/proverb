@@ -364,3 +364,25 @@ combined revision before retiring those implementations.
   `fn-contract/perm-ambiguous.reject.prvb` as an ambiguity test. The
   source still omits an index and must not silently pass. Preserve that
   decided input here and leave the editorial migration to design work.
+- 5a1b894e and 3d9147a6 determine lifetime arguments before lookup
+  and pass owned permissions as explicit Core arguments through joins,
+  loop heads and exits. Lending survives a join without a new binder.
+  The original path forgot owned entries at joins even when both
+  incoming paths held the same one. Check disagreement before inserting
+  drops so an attempted cleanup cannot hide the ownership diagnostic.
+- The old test `erased_steps_move_and_return_owned_alive_permissions`
+  also expects P0320 for leaving an unused owned `Alive`. P0320 is
+  retired. [Chapter 8](../spec/08-permissions.md) makes permissions
+  move-only unless declared `!Discard`. [The declaration](../std/lifetime/lifetime.prvb)
+  lacks that attribute, although the rationale of RFC 0052 describes
+  it as linear. Follow the declaration and require ownership for moves
+  and promised outputs. If every lifetime must be explicitly ended,
+  change the library declaration and review its consumers together.
+  Do not add a special rule for the name in the compiler.
+- A single ordered list now tracks permissions from contracts, records
+  and erased steps. All 25 targeted generic tests and five mark checks
+  passed before moving the path disagreement check ahead of cleanup.
+  With that diagnostic ordering, `xtask check` passed all diagnostic
+  pages without the old elaborator (790 rules, 498 examples, 195 issues,
+  zero errors, two existing coverage warnings). This removes the
+  diagnostic runner's fallback, not the other legacy test consumers.
