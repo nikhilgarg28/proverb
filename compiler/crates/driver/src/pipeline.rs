@@ -879,7 +879,7 @@ pub fn load_in(
         let library = if options.standard.is_some() {
             None
         } else {
-            Some(timings.measure("std-load", || crate::sysroot::load(width))?)
+            Some(timings.measure("std-load", || crate::sysroot::load(options.target))?)
         };
         let mut fresh = None;
         let (terms, mut replay) = match session {
