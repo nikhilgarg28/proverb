@@ -728,6 +728,101 @@ fn check() {
     }
 
     #[test]
+    fn logical_defaults_use_only_earlier_fields_and_honor_overrides() {
+        check_example(r#"
+trait Family {
+    type Out: Logical;
+    logic fn lift(a: Nat) -> Out;
+    logic fn same(a: Out) -> @(a === a) { _ }
+    logic fn law(n: Nat) -> @(Self::lift(n) === Self::lift(n)) { Self::same(Self::lift(n)) }
+}
+impl Family for u32 {
+    type Out = bool;
+    logic fn lift(a: Nat) -> bool { true }
+}
+impl Family for u64 {
+    type Out = Nat;
+    logic fn lift(a: Nat) -> Nat { a }
+    logic fn same(a: Nat) -> @(a === a) { _ }
+}
+logic fn law(n: Nat) -> @(n === n) { <u64 as Family>::same(n) }
+logic fn test(n: Nat) -> @(<u32 as Family>::lift(n) === <u32 as Family>::lift(n)) { <u32 as Family>::law(n) }
+"#).unwrap();
+    }
+
+    #[test]
+    fn logical_defaults_are_checked_even_when_every_impl_overrides() {
+        let src = r#"
+trait Family {
+    logic fn law(n: Nat) -> @(n === 0) { _ }
+}
+"#;
+        let rejected = |text: &str| {
+            let resolved =
+                proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+            let checked = proverb_types::check_with_locals(&resolved, 1);
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+            assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+            let own = own_trees(&resolved, &checked).expect("typed trees");
+            let st = &mut c::new_store();
+            let env = Env::empty(64).source(&own).with(st, &own);
+            let error = elaborate_program_with_origins(st, &env, &own).unwrap_err();
+            assert_eq!(error.diagnostic.unwrap().code, 312);
+        };
+        rejected(src);
+        let overridden = r#"
+trait Family {
+    logic fn pred(n: Nat) -> Prop;
+    logic fn law(n: Nat) -> @(Self::pred(n)) { _ }
+}
+impl Family for u32 {
+    logic fn pred(n: Nat) -> Prop { n === n }
+    logic fn law(n: Nat) -> @(Self::pred(n)) {
+        rewrite Self::pred(n) => (n === n) using prove!(Self::pred(n) === unfold!(Self::pred(n)));
+        _
+    }
+}
+"#;
+        check_example(&overridden.replace("Self::pred(n)) { _ }", "Self::pred(n));")).unwrap();
+        rejected(overridden);
+    }
+
+    #[test]
+    fn logical_defaults_in_generic_witnesses() {
+        check_example(include_str!(
+            "../tests/generic-implementation-defaults.prvb"
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn receiver_snapshot_is_distinct_from_the_model_in_a_default_law() {
+        check_example(
+            r#"
+trait View {
+    type Out: Logical;
+    logic fn image(s: Snap<Self>) -> Out;
+    logic fn stable(s: Snap<Self>) -> @(Self::image(s) === Self::image(s)) { _ }
+}
+impl View for u8 {
+    type Out = Snap<Self>;
+    logic fn image(s: Snap<Self>) -> Out { s }
+}
+fn inspect(x: u8) {
+    prove(<u8 as View>::image(snap!(x)) === <u8 as View>::image(snap!(x)))
+        by <u8 as View>::stable(snap!(x));
+}
+"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn receiver_snapshot_on_aggregates() {
+        check_example(include_str!("../tests/aggregate-snapshot-witness.prvb")).unwrap();
+    }
+
+    #[test]
     fn logical_associated_outputs_follow_the_selected_witness() {
         check_example(
             r#"
