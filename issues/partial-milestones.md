@@ -133,7 +133,7 @@ conversion. The caller cannot supply a representation witness.
 - [x] Preserve a logical model before consuming the source and
   specialize a quantified payload equation through a take. Check
   independent saved models, stale writes, and out-of-bounds indices.
-- [ ] Prove a map's input-output relation for a step with its own
+- [x] Prove a map's input-output relation for a step with its own
   contract and expose the checked library operation.
 
 ### Storage, vectors and measurements
@@ -564,3 +564,21 @@ missing field, including a nested path. See [the release comparison](../perf/par
 
 The map with a stated step contract still needs a proof that writing
 the step's result maintains the output relation at every index.
+
+### 2026-12-13, a consuming map with a step contract
+
+The library now checks `std::partial::map` for any `MapStep<T, U>`
+and const length. Each iteration takes one owned input, calls the step,
+and writes its result. The proof keeps occupancy facts separate from
+payload equations. It relates the untouched source suffix and the
+completed destination prefix to one input snapshot. The final source
+is empty and the output is full.
+
+The proof search transports a read across equal indices with explicit
+evidence for the target bound. It can also specialize the quantified
+result for a generic caller. Changing the source, forgetting the step
+equation or changing the caller's index without proof fails with P0312.
+[The release probe](../perf/partial/README.md#checking-a-consuming-step)
+covers linear tickets, zero length, an invalid step and a false claim
+about a result. It returned 12 on LLVM, Cranelift and C. Cranelift
+still calls the take and the step inside the loop.

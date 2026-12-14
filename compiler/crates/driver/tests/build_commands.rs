@@ -6426,6 +6426,60 @@ pub fn extract<T: ?Discard, const N: usize>(values: &[T; N], a: &mut [Slot<T>; N
 }
 
 #[test]
+fn partial_values_map_preserves_the_step_at_each_index() {
+    let w = Workspace::new();
+    let caller = r#"use std::partial::{MapStep, map};
+
+pub fn checked_map<T: ?Discard, U: ?Discard, S: MapStep<T, U>, const N: usize>(
+    values: [T; N], step: &S, i: usize, k: usize
+) -> (out: [U; N])
+    needs(@(i < N), @(k < N))
+    gives(@(out[i] === S::result(values[i])))
+{ map<T, U, S, N>(values, &step) }
+"#;
+    w.write("client.prvb", caller);
+    success(w.run(&["check", "client.prvb", "--chapter13"]));
+    w.write("client.prvb", caller.replace("values[i]", "values[k]"));
+    let out = w.run(&["check", "client.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_map_requires_the_right_input_and_step() {
+    let w = Workspace::new();
+    let store = r#"use std::partial::{Slot, MapStep};
+
+pub fn install<T: ?Discard, U: ?Discard, S: MapStep<T, U>, const N: usize>(
+    values: &[T; N], other: &[T; N], a: &mut [Slot<U>; N], i: usize, y: U, _s: &S
+)
+    needs(@(i < N),
+          @(y === S::result(values[i])),
+          @(matches!(a[i], Slot::Empty)),
+          @(forall |j: Nat| j < i && j < N ==> a[j] === Slot::Full(S::result(values[j]))))
+    gives(@(forall |j: Nat| j < i + 1 && j < N ==> final!(a)[j] === Slot::Full(S::result(values[j]))))
+{ a[i].write(y); }
+"#;
+    w.write("store.prvb", store);
+    success(w.run(&["check", "store.prvb", "--chapter13"]));
+    for bad in [
+        store.replace("result(values[i])", "result(other[i])"),
+        store.replace("          @(y === S::result(values[i])),\n", ""),
+    ] {
+        w.write("store.prvb", bad);
+        let out = w.run(&["check", "store.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn partial_values_const_slot_arrays_preserve_exact_elements() {
     let w = Workspace::new();
     let symbolic = r#"use std::partial::{Slot, open, finish};

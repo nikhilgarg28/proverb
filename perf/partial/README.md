@@ -974,3 +974,36 @@ saving its model. Each output slot can be related to the corresponding
 original value. A second example mutates an element and checks the
 previous value against the saved model. Referring to the new element,
 another array or an out-of-range index fails.
+
+### Checking a consuming step
+
+[checked-map.prvb](checked-map.prvb) uses the library's
+`std::partial::map` with a `MapStep` implementation. It proves both
+returned values in the caller and also invokes the empty case.
+
+```sh
+python3 perf/partial/consuming_map.py "$PROVERB" --contract
+```
+
+The three release executables returned 12. The script also checks
+that a different logical result fails the trait contract check with
+P0200, and that a wrong implementation and a wrong index at the
+caller each fail proof checking with P0312.
+
+On x86-64, LLVM folded the entire example to a constant return.
+Cranelift retained a loop with two calls per element for the take
+and the step. There was no call to finish the output array. The input
+is constant, so this check establishes neither throughput nor a
+speedup over a hand-written loop.
+
+| Release backend | Chapter 13 check | Total build |
+| --- | ---: | ---: |
+| LLVM | 106 ms | 1.48 s |
+| Cranelift | 104 ms | 1.55 s |
+| C | 390 ms | 1.65 s |
+
+These are single wall-clock observations with a development compiler,
+a warm standard library and concurrent tests. The standard library pays
+for checking the generic loop when it is built. The earlier function
+pointer example checks a different loop in the caller. These numbers
+do not isolate the cost of proof search or measure cold builds.

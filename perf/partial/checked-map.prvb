@@ -1,0 +1,28 @@
+use std::logical::ModelOf;
+use std::partial::{MapStep, map};
+
+#[derive(!Discard)]
+pub struct Ticket { pub x: u32 }
+
+pub struct Extract {}
+impl MapStep<Ticket, u32> for Extract {
+    logic fn result(t: ModelOf<Ticket>) -> ModelOf<u32> { t.x }
+
+    fn run(&self, x: Ticket) -> (y: u32)
+        gives(@(y === x.x))
+    {
+        let value = x.x;
+        let Ticket { x: _ } = x;
+        value
+    }
+}
+
+fn main() -> u32 {
+    let step = Extract {};
+    let _empty = map<Ticket, u32, Extract, 0>([], &step);
+    let pair = [Ticket { x: 1 }, Ticket { x: 2 }];
+    let r = map<Ticket, u32, Extract, 2>(pair, &step);
+    let _first: @(r[0] === 1u32) = _;
+    let _second: @(r[1] === 2u32) = _;
+    r[0].wrapping_mul(10).wrapping_add(r[1])
+}

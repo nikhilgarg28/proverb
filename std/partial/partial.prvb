@@ -1,3 +1,5 @@
+use std::logical::ModelOf;
+
 // Construction in stages (RFC 0075). A Partible implementation names a
 // representation. Only checked code can construct or extract its payloads.
 #[attr(Lang { item: "partible" })]
@@ -120,4 +122,55 @@ impl<T: ?Discard, const N: usize> Filling<T, N> {
         needs(@(self.len === N))
         gives(@(forall |j: Nat| j < N ==> self.data[j] === Slot::Full(values[j])))
     { finish<[Slot<T>; N], [T; N]>(self.data) }
+}
+
+// A checked step relates its result to the model of the owned input.
+pub trait MapStep<T: ?Discard, U: ?Discard> {
+    logic fn result(value: ModelOf<T>) -> ModelOf<U>;
+    fn run(&self, x: T) -> (y: U)
+        gives(@(y === Self::result(x)));
+}
+
+// State the pointwise model equation separately from the exact
+// representation equality that the conversion itself supplies.
+fn finish_mapped<U: ?Discard, const N: usize>(b: [Slot<U>; N]) -> (out: [U; N])
+    needs(@(forall |j: Nat| j < N ==> matches!(b[j], Slot::Full(_))))
+    gives(@(forall |j: Nat| j < N ==> b[j] === Slot::Full(out[j])))
+{ finish<[Slot<U>; N], [U; N]>(b) }
+
+// Consume the input once, in index order. The two content invariants
+// refer to the same logical input, even after its storage has moved.
+pub fn map<T: ?Discard, U: ?Discard, S: MapStep<T, U>, const N: usize>(
+    values: [T; N], step: &S
+) -> (out: [U; N])
+    gives(@(forall |j: Nat| j < N ==> out[j] === S::result(values[j])))
+{
+    let before = model!(values);
+    let mut slots = open<[Slot<T>; N], [T; N]>(values);
+    let mut output: [Slot<U>; N] = [Slot::Empty; N];
+    let mut i: usize = 0;
+    let mut limit: @(i <= N) = _;
+    let mut filled: @(forall |j: Nat| j < i && j < N ==> matches!(output[j], Slot::Full(_))) = _;
+    let mut free: @(forall |j: Nat| i <= j && j < N ==> matches!(output[j], Slot::Empty)) = _;
+    let mut empty: @(forall |j: Nat| j < i && j < N ==> matches!(slots[j], Slot::Empty)) = _;
+    let mut full: @(forall |j: Nat| i <= j && j < N ==> matches!(slots[j], Slot::Full(_))) = _;
+    let mut remaining: @(forall |j: Nat| i <= j && j < N ==> slots[j] === Slot::Full(before[j])) = _;
+    let mut done: @(forall |j: Nat| j < i && j < N ==> output[j] === Slot::Full(S::result(before[j]))) = _;
+    while i < N gives(@(i === N)) {
+        let v = slots[i].take();
+        let _same: @(v === before[i]) = _;
+        let y = step.run(v);
+        let _expected: @(y === S::result(before[i])) = _;
+        output[i].write(y);
+        i = i + 1;
+        limit = _;
+        filled = _;
+        free = _;
+        empty = _;
+        full = _;
+        remaining = _;
+        done = _;
+    }
+    let _cleared: @(forall |j: Nat| j < N ==> matches!(slots[j], Slot::Empty)) = _;
+    finish_mapped<U, N>(output)
 }

@@ -16,7 +16,9 @@ struct Read<'a> {
 
 impl<'a> Read<'a> {
     fn of(model: &'a T) -> Option<Self> {
-        let T::Model { t, .. } = model else {
+        // Concrete models use a Model node. A type parameter's model
+        // applies its dictionary projection to the same checked read.
+        let (T::Model { t, .. } | T::App { a: t, .. }) = model else {
             return None;
         };
         let ("List.get", [], args) = spine(t)? else {
@@ -44,9 +46,10 @@ impl<'a> Read<'a> {
 
     // Transport "read i = v" along i = j. Quantify over the proof
     // argument so that the motive is well-typed even at a fresh index.
-    fn at(&self, ty: &T, value: &T, fact: &T, target: &Read<'_>, indices: &T) -> T {
+    fn at(&self, statement: &T, fact: &T, target: &Read<'_>, indices: &T) -> Option<T> {
+        let context = abstract_term(statement, self.model, 0)?;
         let mut read = self.model.clone();
-        let T::Model { t, .. } = &mut read else {
+        let (T::Model { t, .. } | T::App { a: t, .. }) = &mut read else {
             unreachable!()
         };
         **t = apps(
@@ -55,13 +58,13 @@ impl<'a> Read<'a> {
         );
         let motive = T::Pi {
             domain: Box::new(self.bound(bound(1))),
-            body: Box::new(eq(ty.clone(), read, value.clone())),
+            body: Box::new(instantiate(&context, &read)),
         };
         let base = T::Lam {
             domain: Box::new(self.bound(self.index.clone())),
             body: Box::new(fact.clone()),
         };
-        apps(
+        Some(apps(
             forward(
                 &konst("Nat"),
                 self.index,
@@ -71,7 +74,7 @@ impl<'a> Read<'a> {
                 base,
             ),
             [target.proof.clone()],
-        )
+        ))
     }
 }
 
@@ -89,7 +92,7 @@ fn observes_read(st: &Store, id: c::Tm) -> bool {
     if mk::as_const(st, head) != Some("Eq") || args.len() != 3 {
         return false;
     }
-    let View::Model { t, .. } = st.tm_view(args[1]) else {
+    let (View::Model { t, .. } | View::App { a: t, .. }) = st.tm_view(args[1]) else {
         return false;
     };
     mk::as_const(st, mk::spine(st, t).0) == Some("List.get")
@@ -123,12 +126,12 @@ fn bounded(st: &Store, id: c::Tm, index: &T) -> Option<(T, T)> {
 // For a returned array the observation is quantified over the output
 // index. For an accessor returning a single payload it is already ground.
 fn output_index(t: &T) -> Option<&T> {
-    let get = match t {
-        T::Model { t, .. } => t.as_ref(),
-        _ => match spine(t)? {
-            ("PSigma.fst", [1, 0], args) if args.len() == 3 => args[2],
-            _ => t,
-        },
+    if let Some(read) = Read::of(t) {
+        return Some(read.index);
+    }
+    let get = match spine(t)? {
+        ("PSigma.fst", [1, 0], args) if args.len() == 3 => args[2],
+        _ => t,
     };
     let ("List.get", [], args) = spine(get)? else {
         return None;
@@ -191,6 +194,7 @@ pub(super) fn preserved(
     goal: &T,
 ) -> Option<T> {
     let [ty, latest, want] = sides(goal)?;
+    Read::of(latest)?;
     let mut current = latest.clone();
     let mut evidence = None;
     for (x, a) in l.iter().rev() {
@@ -223,6 +227,68 @@ pub(super) fn preserved(
         }
         current = to.clone();
         evidence = Some(chain);
+    }
+    None
+}
+
+/// A step's postcondition often names the input at a cursor. A
+/// quantified postcondition names the same input at a fresh index.
+/// Rewrite only the observed model, proving that both indices agree.
+pub(super) fn at_equal_index(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &T,
+) -> Option<T> {
+    let [_, _, rhs @ T::App { a, .. }] = sides(goal)? else {
+        return None;
+    };
+    // The result may be observed directly or inside a constructor
+    // whose postcondition names the just-written value.
+    let (want, target) = if let Some(read) = Read::of(a) {
+        (rhs, read)
+    } else {
+        let T::App { a: input, .. } = a.as_ref() else {
+            return None;
+        };
+        (a.as_ref(), Read::of(input)?)
+    };
+    for (x, a) in l.iter().rev() {
+        let Some(id) = prop_id(a) else { continue };
+        let (head, args) = mk::spine(st, id);
+        if mk::as_const(st, head) != Some("Eq") || args.len() != 3 {
+            continue;
+        }
+        let statement = c::tree::tree(st, id);
+        let Some([ty, value, prior_result @ T::App { a, .. }]) = sides(&statement) else {
+            continue;
+        };
+        let Some(prior) = Read::of(a) else { continue };
+        if target.list != prior.list || target.index == prior.index {
+            continue;
+        }
+        let projected = instantiate(&abstract_term(prior_result, prior.model, 0)?, target.model);
+        if !same(k, st, l, &projected, want) {
+            continue;
+        }
+        let base = instantiate(&abstract_term(goal, want, 0)?, value);
+        let Some(proof) = fact_t(k, st, l, &base).or_else(|| reflexivity(k, st, l, &base)) else {
+            continue;
+        };
+        let indices = eq(konst("Nat"), prior.index.clone(), target.index.clone());
+        if let Some(p) =
+            fact_t(k, st, l, &indices).or_else(|| linear::prove(k, st, l, &indices).ok())
+        {
+            let at = prior.at(&statement, &c::tree::var(x), &target, &p)?;
+            return Some(forward(
+                ty,
+                value,
+                want,
+                &at,
+                abstract_term(goal, want, 1)?,
+                proof,
+            ));
+        }
     }
     None
 }
@@ -299,7 +365,7 @@ pub(super) fn payload(
                 else {
                     continue;
                 };
-                prior.at(ty, old, &fact, &read, &h)
+                prior.at(&earlier, &fact, &read, &h)?
             };
             let proof = forward(
                 ty,

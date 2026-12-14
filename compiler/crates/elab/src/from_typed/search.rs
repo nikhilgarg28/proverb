@@ -1095,6 +1095,9 @@ fn bounded_payload(
     let ("Eq", [1], args) = spine(goal)? else {
         return None;
     };
+    if let Some(p) = indexed::preserved(k, st, l, goal) {
+        return Some(p);
+    }
     let [_, T::Model { t, .. }, _] = args.as_slice() else {
         return None;
     };
@@ -1104,9 +1107,6 @@ fn bounded_payload(
     let [_, _, index, _] = args.as_slice() else {
         return None;
     };
-    if let Some(p) = indexed::preserved(k, st, l, goal) {
-        return Some(p);
-    }
     for (x, ty) in l.iter().rev() {
         let Some(id) = prop_id(ty).filter(|t| matches!(st.tm_view(*t), View::Pi { .. })) else {
             continue;
@@ -2160,6 +2160,9 @@ pub(super) fn derive(
         .or_else(|| not_both(k, st, l, goal))
         .or_else(|| unfolded(k, st, l, goal))
         .or_else(|| modus_ponens(k, st, l, goal))
+        // Reindex the read before ordinary rewriting. A blanket
+        // substitution could change an index in its bounds evidence.
+        .or_else(|| indexed::at_equal_index(k, st, l, goal))
         .or_else(|| rewrite(k, st, l, goal))
         .or_else(|| nat_difference(k, st, l, goal))
         .or_else(|| congruence(k, st, l, goal))

@@ -329,3 +329,17 @@ just written. Completion consumes the builder and requires `b.len === N`.
 Its contract relates each output element to the corresponding slot at
 completion. The [linear example](../perf/partial/generic-filling.prvb)
 also shows how to consume the result when elements cannot be discarded.
+
+For an owned array, [`std::partial::map`](partial/partial.prvb)
+consumes the input in index order. Implement `MapStep<T, U>` with a
+logical function `result` on models and a checked method `run` taking
+ownership of a single `T`. The caller gets a `[U; N]` with
+`out[j] === S::result(values[j])` at every in-bounds index. Neither
+element type needs to be copyable or discardable. The step can read
+its receiver. Its logical result depends only on the input model.
+
+[The example](../perf/partial/checked-map.prvb) consumes two linear
+tickets and proves both returned values. Inside the implementation,
+`model!(values)` saves a logical snapshot before the move. The
+unprocessed suffix of the source and the completed prefix of the
+output both refer to that snapshot.
