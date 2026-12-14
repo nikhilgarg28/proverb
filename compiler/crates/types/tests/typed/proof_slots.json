@@ -200,11 +200,13 @@
                 }
               ],
               "proof": {
-                "node": 77,
-                "ty": 3,
-                "role": "proof",
-                "kind": {
-                  "local": 2
+                "term": {
+                  "node": 77,
+                  "ty": 3,
+                  "role": "proof",
+                  "kind": {
+                    "local": 2
+                  }
                 }
               }
             }
