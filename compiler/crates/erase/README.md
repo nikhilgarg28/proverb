@@ -138,7 +138,10 @@ Core rebuilds the namespace and checks kernel admission and the erased
 call graph on each revision. A successful live check can retain the other
 declaration checks when store ancestry, generated and written declarations,
 static initializers and the set of functions with bodies all match.
-Changing logical equations requires fresh declaration and client body checks.
+Admission checks a changed opaque value even when its type and opacity
+are unchanged. Clients can then retain their judgments. An explicit
+opening exports a separate equation. A changed equation, transparent
+body, statement or opacity flag requires fresh declaration and body checks.
 Erasure does not consult these equations. After a successful check it can
 keep the linked program if the runtime environment, bodies and all newly
 filled terms match. A rejected edit publishes neither checks nor IR.

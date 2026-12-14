@@ -412,6 +412,19 @@ impl<T: Clone> LayeredVec<T> {
         }
     }
 
+    /// Compare under an equivalence relation. As with exact equality,
+    /// an immutable prefix shared by both revisions compares to itself.
+    pub(crate) fn same_by(&self, other: &Self, same: impl Fn(&T, &T) -> bool) -> bool {
+        if self.len() != other.len() {
+            return false;
+        }
+        if Arc::ptr_eq(&self.base, &other.base) {
+            self.own.iter().zip(&other.own).all(|(a, b)| same(a, b))
+        } else {
+            self.iter().zip(other.iter()).all(|(a, b)| same(a, b))
+        }
+    }
+
     /// Compare the complete prefix. Frozen library tables normally share
     /// their allocation, even after appending program declarations.
     pub(crate) fn starts_with(&self, first: &Self) -> bool
