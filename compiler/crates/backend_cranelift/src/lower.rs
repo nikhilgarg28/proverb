@@ -567,13 +567,7 @@ impl Lower<'_, '_> {
             }
             Operand::Function(id) => {
                 let f = &self.shared.p.functions[id];
-                let ty = self.type_id(Type::FnPtr(
-                    f.params
-                        .iter()
-                        .map(|a| (a.mode, f.locals[a.local.0].ty))
-                        .collect(),
-                    f.result,
-                ));
+                let ty = self.type_id(f.pointer_type());
                 let r = self.reference(self.shared.functions[id].as_ref().unwrap());
                 Value {
                     ty,

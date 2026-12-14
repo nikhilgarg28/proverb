@@ -119,6 +119,33 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
             }
         }
     }
+    // Static method tables and calls both refer to parameter slots.
+    // Check every signature before either can look up a function address.
+    for f in &p.functions {
+        valid_ty(f.result)?;
+        for l in &f.locals {
+            valid_ty(l.ty)?;
+        }
+        let mut params = HashSet::new();
+        for a in &f.params {
+            if a.local.0 >= f.locals.len() {
+                return Err(format!("{}: parameter has unknown local", f.name));
+            }
+            if !params.insert(a.local) {
+                return Err(format!("{}: duplicate parameter local", f.name));
+            }
+        }
+        if f.body.is_none()
+            && f.statements
+                .iter()
+                .any(|s| !matches!(s, Stmt::Block(ss) if ss.is_empty()))
+        {
+            return Err(format!(
+                "{}: declaration has statements without a body",
+                f.name
+            ));
+        }
+    }
     // Static initializers are closed constants in the represented fragment.
     let empty = Function {
         name: String::new(),
@@ -158,32 +185,6 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
         }
         for (o, t) in s.init.iter().zip(parts) {
             constants.expect(constants.operand(o)?, t)?;
-        }
-    }
-    // Validate every declaration first: calls can refer forward to any function.
-    for f in &p.functions {
-        valid_ty(f.result)?;
-        for l in &f.locals {
-            valid_ty(l.ty)?;
-        }
-        let mut params = HashSet::new();
-        for a in &f.params {
-            if a.local.0 >= f.locals.len() {
-                return Err(format!("{}: parameter has unknown local", f.name));
-            }
-            if !params.insert(a.local) {
-                return Err(format!("{}: duplicate parameter local", f.name));
-            }
-        }
-        if f.body.is_none()
-            && f.statements
-                .iter()
-                .any(|s| !matches!(s, Stmt::Block(ss) if ss.is_empty()))
-        {
-            return Err(format!(
-                "{}: declaration has statements without a body",
-                f.name
-            ));
         }
     }
     for result in map_items(p.functions.len(), threads, |id| {
@@ -304,13 +305,7 @@ impl Verify<'_> {
                     .functions
                     .get(id)
                     .ok_or_else(|| format!("unknown function {id}"))?;
-                self.ty(Type::FnPtr(
-                    f.params
-                        .iter()
-                        .map(|a| (a.mode, f.locals[a.local.0].ty))
-                        .collect(),
-                    f.result,
-                ))
+                self.ty(f.pointer_type())
             }
             Operand::Read(ref p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
