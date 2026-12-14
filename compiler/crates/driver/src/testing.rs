@@ -1025,10 +1025,13 @@ fn run_target(
                         let outcome = match &runner {
                             #[cfg(feature = "jitter")]
                             Runner::Jitter(image) => {
-                                let result = image
-                                    .run(&test_names[id].bridge)
-                                    .map(|code| code.map(TestFailure::Code))
-                                    .map_err(|e| backend_error(format!("Jitter test: {e:#}")));
+                                let result = match image.run(&test_names[id].bridge) {
+                                    Ok(code) => Ok(code.map(TestFailure::Code)),
+                                    Err(e) if e.is::<jitter::isolate::TestTimeout>() => {
+                                        Ok(Some(TestFailure::Process("timeout".into())))
+                                    }
+                                    Err(e) => Err(backend_error(format!("Jitter test: {e:#}"))),
+                                };
                                 timings.execution += start.elapsed();
                                 result
                             }

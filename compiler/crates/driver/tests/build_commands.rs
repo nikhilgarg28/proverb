@@ -5043,9 +5043,15 @@ fn check_jitter_leaf_edit(source: impl Fn(u32) -> String) {
 
 #[cfg(feature = "jitter")]
 fn failing_reports(w: &Workspace, opts: &[&str]) -> (Output, Vec<Value>) {
+    failing_reports_with(w, opts, &["--test-threads", "2"])
+}
+
+#[cfg(feature = "jitter")]
+fn failing_reports_with(w: &Workspace, opts: &[&str], harness: &[&str]) -> (Output, Vec<Value>) {
     let mut args = vec!["test", "--timings"];
     args.extend_from_slice(opts);
-    args.extend(["--", "--format", "json", "--test-threads", "2"]);
+    args.extend(["--", "--format", "json"]);
+    args.extend_from_slice(harness);
     let out = w
         .command(&args)
         .env("PROVERB_KV_DIR", w.0.join("db"))
@@ -5062,6 +5068,33 @@ fn failing_reports(w: &Workspace, opts: &[&str]) -> (Output, Vec<Value>) {
         })
         .collect();
     (out, rows)
+}
+
+#[cfg(feature = "jitter")]
+#[test]
+fn chapter13_jitter_and_aot_report_timeout_and_run_the_next_test() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
+    w.write(
+        "src/lib.prvb",
+        "#[test] fn hangs() { while true {} }\n#[test] fn later() {}",
+    );
+    let run = |mode| {
+        failing_reports_with(
+            &w,
+            &[mode, "--release", "-j", "2"],
+            &["--timeout", "1s", "--test-threads", "1"],
+        )
+    };
+    let (out, lazy) = run("--jitter");
+    assert!(text(&out).contains("jitter-object"), "{}", text(&out));
+    assert_eq!(lazy[0]["name"], "hangs");
+    assert_eq!(lazy[0]["status"], "failed");
+    assert_eq!(lazy[0]["diagnostic"], "timeout");
+    assert_eq!(lazy[1]["name"], "later");
+    assert_eq!(lazy[1]["status"], "ok");
+    assert_eq!(lazy, run("--chapter13").1);
 }
 
 #[cfg(feature = "jitter")]
