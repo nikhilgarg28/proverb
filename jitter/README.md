@@ -32,7 +32,11 @@ The optional `demo` feature provides the example compiler.
    including imported ABIs, in that input or environment.
 2. Implement [Compiler and Codegen](src/lib.rs). Give each a versioned
    identity. Supply relocatable objects defining `jitter_body_NAME` and
-   importing `jitter_call_NAME`. Host entries take and return a single
+   importing `jitter_call_NAME`. For backend-generated memory operations,
+   the image also binds the SysV functions `memcpy`, `memmove` and `memset`.
+   Objects refer to these by name. The image resolves the addresses locally
+   without requesting IR or looking up arbitrary process symbols.
+   Host entries take and return a single
    unsigned 64-bit value. The embedding compiler owns signature agreement
    for internal calls and must validate the revision before execution.
 3. Start a [Service](src/engine.rs) in a Tokio runtime. Pass its client

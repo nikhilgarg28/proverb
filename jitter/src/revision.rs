@@ -72,8 +72,11 @@ impl Snapshot {
             .symbols()
             .filter(|s| s.is_global() && s.is_undefined())
         {
-            let name = s
-                .name()?
+            let import = s.name()?;
+            if crate::orc::is_memory_helper(import) {
+                continue;
+            }
+            let name = import
                 .strip_prefix("jitter_call_")
                 .filter(|n| valid_name(n))
                 .context("invalid object import")?;
