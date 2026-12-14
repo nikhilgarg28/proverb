@@ -332,45 +332,17 @@ pub fn seq_mk(st: &mut Store, e: Tm, r: Tm, l: Tm, h: Tm) -> Tm {
     apps(st, f, [lt, r, l, h])
 }
 
-/// Restore the range one element at a time. The recursor's result
-/// takes the current offset and the parent snapshot. Each step carries
-/// the parent's length proof through an ordinary element write.
+/// Restore the interval in the parent, retaining its original length
+/// independently of the borrowed contents (Kernel.splice).
 fn splice(st: &mut Store, parts: (Tm, Tm, Tm, Option<Tm>), t: Tm, lo: Tm, hi: Tm, xs: Tm) -> Tm {
     let (e, r, pred, _) = parts;
-    let sub = c(st, "Nat.sub", &[]);
-    let width = apps(st, sub, [hi, lo]);
-    let take = c(st, "List.take", &[]);
-    let updates = apps(st, take, [e, width, xs]);
-    let ty = seq_ty(st, e, r);
-    let index = c(st, "Nat", &[]);
-    let endo = mk::pi(st, ty, ty);
-    let fun = mk::pi(st, index, endo);
-    let list = list_ty(st, e);
-    let motive = mk::lam(st, list, fun);
-    let parent = mk::bound(st, 0);
-    let identity = mk::lam(st, ty, parent);
-    let base = mk::lam(st, index, identity);
-    // Under x, tail, ih, index and parent. Inside the update
-    // function the old element binds one more variable.
-    let i = mk::bound(st, 1);
-    let l = seq_list(st, e, r, parent);
-    let x = mk::bound(st, 5);
-    let f = mk::lam(st, e, x);
-    let modify = c(st, "List.modify", &[]);
-    let ys = apps(st, modify, [e, l, i, f]);
-    let old = seq_proof(st, e, r, parent);
-    let keeps = c(st, "List.modify_keeps", &[]);
-    let proof = apps(st, keeps, [e, pred, l, i, f, old]);
-    let new = seq_mk(st, e, r, ys, proof);
-    let ih = mk::bound(st, 2);
-    let succ = c(st, "Nat.succ", &[]);
-    let next = app(st, succ, i);
-    let mut step = apps(st, ih, [next, new]);
-    for domain in [ty, index, fun, list, e] {
-        step = mk::lam(st, domain, step);
-    }
-    let rec = c(st, "List.rec", &[1]);
-    apps(st, rec, [e, motive, base, step, updates, lo, t])
+    let l = seq_list(st, e, r, t);
+    let replace = c(st, "List.splice", &[]);
+    let ys = apps(st, replace, [e, l, lo, hi, xs]);
+    let old = seq_proof(st, e, r, t);
+    let keeps = c(st, "List.splice_keeps", &[]);
+    let proof = apps(st, keeps, [e, pred, l, lo, hi, xs, old]);
+    seq_mk(st, e, r, ys, proof)
 }
 
 /// The snapshot type of an array of `n` elements of snapshot type `E`: its

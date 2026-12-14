@@ -69,6 +69,45 @@ impl Forward {
         }
     }
 
+    /// Substitute a borrowed argument for the root of a verified accessor
+    /// that only returns a field address. Limit this to fixed projections:
+    /// no callee locals, dereferences or dynamic index computations can
+    /// escape. A separately cached partition cannot see the callee body.
+    pub fn borrowed_place(&self, f: &Function, args: &[Arg]) -> Option<Place> {
+        if self.functions.is_empty() || !f.linkage.is_internal() {
+            return None;
+        }
+        let [param] = f.params.as_slice() else {
+            return None;
+        };
+        let input = match (param.mode, args) {
+            (Mode::Shared, [Arg::Shared(p)]) | (Mode::Mutable, [Arg::Mutable(p)]) => p,
+            _ => return None,
+        };
+        let Stmt::Block(body) = &f.statements[f.body?.0] else {
+            return None;
+        };
+        let [bind, ret] = body.as_slice() else {
+            return None;
+        };
+        let Stmt::Assign(tmp, Value::Address(place)) = &f.statements[bind.0] else {
+            return None;
+        };
+        if tmp.as_local()? == param.local
+            || !matches!(&f.statements[ret.0], Stmt::Return(Operand::Read(p)) if p == tmp)
+            || place.root != Root::Local(param.local)
+            || !place
+                .path
+                .iter()
+                .all(|p| matches!(p, Proj::Field(_) | Proj::Payload { .. }))
+        {
+            return None;
+        }
+        let mut projected = input.clone();
+        projected.path.extend_from_slice(&place.path);
+        Some(projected)
+    }
+
     /// In a straight-line body two immutable values related by a proven
     /// identity may share storage. Never merge a local with an observable
     /// address or a write through a projection, even after its last read.
@@ -425,6 +464,45 @@ mod tests {
 
     fn plan(p: &Program) -> Forward {
         Forward::analyze(p, &crate::native_layout::layouts(p).unwrap())
+    }
+
+    #[test]
+    fn borrowed_projection_preserves_the_argument_path_and_requires_the_whole_body() {
+        let mut a = Place::local(LocalId(4));
+        a.path.push(Proj::Element(Index::Local(LocalId(3))));
+        let mut field = Place::local(LocalId(0));
+        let projection = Proj::Payload {
+            variant: 1,
+            field: 0,
+        };
+        field.path.push(projection);
+        let mut f = unary(0, 1, Value::Address(field));
+        let enabled = Forward {
+            functions: vec![Some(false)],
+            ..Default::default()
+        };
+        let mut expected = a.clone();
+        expected.path.push(projection);
+        let shared = [Arg::Shared(a.clone())];
+        let exclusive = [Arg::Mutable(a)];
+        assert_eq!(enabled.borrowed_place(&f, &shared), None);
+        f.params[0].mode = Mode::Shared;
+        assert_eq!(enabled.borrowed_place(&f, &shared), Some(expected.clone()));
+        assert_eq!(Forward::default().borrowed_place(&f, &shared), None);
+        assert_eq!(enabled.borrowed_place(&f, &exclusive), None);
+        f.params[0].mode = Mode::Mutable;
+        assert_eq!(enabled.borrowed_place(&f, &exclusive), Some(expected));
+        f.statements.push(Stmt::Abort);
+        f.statements[2] = Stmt::Block(vec![StmtId(3), StmtId(0), StmtId(1)]);
+        assert_eq!(enabled.borrowed_place(&f, &exclusive), None);
+        f.statements[2] = Stmt::Block(vec![StmtId(0), StmtId(1)]);
+        f.statements[1] = Stmt::Return(read(0));
+        assert_eq!(enabled.borrowed_place(&f, &exclusive), None);
+        f.statements[1] = Stmt::Return(read(1));
+        if let Stmt::Assign(_, Value::Address(place)) = &mut f.statements[0] {
+            place.path.push(Proj::Deref);
+        }
+        assert_eq!(enabled.borrowed_place(&f, &exclusive), None);
     }
 
     #[test]

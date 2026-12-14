@@ -1315,6 +1315,17 @@ impl Lower<'_, '_> {
                 Value { ty, value }
             }
             proverb_erase::Value::Call(id, args) => {
+                if let Some(place) = self
+                    .shared
+                    .forward
+                    .borrowed_place(&self.shared.p.functions[*id], args)
+                {
+                    let (value, _) = self.place(&place);
+                    return Ok(Value {
+                        ty: expected,
+                        value,
+                    });
+                }
                 if let [Arg::Mutable(dst), Arg::Value(src)] = args.as_slice()
                     && payload_write(
                         self.shared.p,

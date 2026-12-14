@@ -45,3 +45,14 @@ pub extern fn slice_read_direct(x: u32, y: u32) -> u32 {
     let b = &s[1..3];
     b[0].wrapping_add(b[1])
 }
+
+pub extern fn slice_write(x: u32, y: u32) -> u32 {
+    let mut s = [Slot::Full(x), Slot::Full(4u32), Slot::Full(6u32)];
+    { let a = &mut get_mut<[Slot<u32>], [u32]>(&mut s[1..3]); a[0] = y; }
+    s[0].get().wrapping_add(s[1].get())
+}
+pub extern fn slice_write_direct(x: u32, y: u32) -> u32 {
+    let mut s = [x, 4u32, 6u32];
+    { let a = &mut s[1..3]; a[0] = y; }
+    s[0].wrapping_add(s[1])
+}

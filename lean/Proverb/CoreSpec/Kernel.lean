@@ -2278,24 +2278,12 @@ def partOf : KTm → RProj KTm → KTm
 /-- `usize`'s largest value. -/
 def Program.usizeMax (P : Program) : Nat := 2 ^ P.usize - 1
 
-/-- Restore the contents of a borrowed range without changing the
-parent's extent. Walk the new elements in order, updating the list at
-successive indices. Each step reuses the ordinary element-write lemma
-for the parent's size proof. Clip at hi so no fact about an adjacent
-range depends on the contents of the new snapshot. -/
+/-- Restore the borrowed range at its original offset. The proof
+that the parent keeps its extent holds for any replacement list. -/
 def splice (E R L t lo hi xs : KTm) : KTm :=
-  let updates := apps (c "List.take") [E, apps (c "Nat.sub") [hi,lo], xs]
-  let T := seqTy E R
-  let F := KTm.pi (c "Nat") (.pi T T)
-  let base := KTm.lam (c "Nat") (.lam T (.bound 0))
-  -- Under x, tail, ih, index, parent.
-  let l := seqList E R (.bound 0)
-  let f := KTm.lam E (.bound 5)
-  let ys := apps (c "List.modify") [E,l,.bound 1,f]
-  let h := apps (c "List.modify_keeps") [E,L,l,.bound 1,f,seqProof E R (.bound 0)]
-  let next := apps (.bound 2) [.app (c "Nat.succ") (.bound 1),seqMk E R ys h]
-  let step := KTm.lam E (.lam (listTy E) (.lam F (.lam (c "Nat") (.lam T next))))
-  apps (c "List.rec" [1]) [E,.lam (listTy E) F,base,step,updates,lo,t]
+  let l := seqList E R t
+  seqMk E R (apps (c "List.splice") [E,l,lo,hi,xs])
+    (apps (c "List.splice_keeps") [E,L,l,lo,hi,xs,seqProof E R t])
 
 def logic (P : Program) : Logic KTm KTy where
   var := .var

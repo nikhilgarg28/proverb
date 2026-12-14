@@ -96,8 +96,12 @@ conversion. The caller cannot supply a representation witness.
 - [x] Extend same-mode loans to slices. Prove the final length, all full
   tags and the exact updated payload for a dynamic index on a slice
   parameter. Support reads of concrete subranges with a nonzero start.
-- [ ] Recover element facts in the parent after a mutable subrange loan.
-  Check both the updated element and its untouched neighbors.
+- [x] Recover parent reads and takes after a mutable subrange loan.
+  Check the exact updated slot and untouched slots on both sides.
+- [ ] Prove the exact value of an untouched element inside the borrowed
+  interval. Retain the distinction between slot snapshots and models.
+- [x] Forward a private field accessor through its borrowed argument
+  on Cranelift. Keep effects and independent compilation boundaries.
 - [ ] Eliminate extra Cranelift stack traffic on projected reads and
   writes through full aggregate loans.
 
@@ -732,3 +736,35 @@ The placement sweep passed all 2,200 calls. The shared subrange read
 matches its direct control on LLVM. Cranelift adds 51 bytes with no
 additional call. Reads through the parent of a mutable slot subrange
 still need a proof relating its indices to the final slice.
+
+### 2026-12-14, parent reads after a slice update
+
+A mutable subrange updates the parent's list at the original offset.
+The Lean prelude proves length preservation, both outside reads and
+the inside read at the translated index. The inside proof requires
+a bound on the final slice. Returning a short list cannot give the
+checker an arbitrary value. The compiler specializes these proofs
+and the kernel checks the terms.
+
+The four focused driver tests passed. The parent returned the changed
+slot and both neighbors on all three release backends. A stale value,
+either neighbor claimed to be the new value and an attempted read
+of a preexisting empty neighbor all failed with P0312. A separate
+test checked a parent read after a function updated the slice parameter.
+All 19 Chapter 13 tests passed with the 812-case corpus. The five
+executable loan and range cases agreed with Lean, including three
+shared generic bodies. The preceding slice implementation passed all
+90 Partial driver tests and both 888-case type comparisons.
+
+The [release probe](../perf/partial/README.md#borrowing-full-storage)
+checks both subrange paths. All 2,400 calls passed. A private fixed
+field projection is now emitted directly for a shared or exclusive
+borrow with no other work in the callee body. This removed two calls
+on Cranelift. The write still costs 117 additional instruction bytes.
+
+With a warm library, three alternating checks on the development
+compiler had median process CPU times of 646 and 678 ms before and
+after for an ordinary range write, and 2,264 and 2,014 ms for the
+quantified slice parameter. The samples varied too much to infer
+a speedup. The new four-element check with three exact parent equations
+and three reads took 34.0 seconds of CPU. That proof cost remains open.

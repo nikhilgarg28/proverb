@@ -1059,9 +1059,8 @@ elapsed execution time.
 ## Borrowing full storage
 
 [The loan cases](borrowed.prvb) add a shared record read, a record
-update, an array update and a read of a nonzero-offset subrange to
-`placement.py`. Each has a whole-value
-control with the same borrow scope and arithmetic. The updates read the
+update, an array update and two nonzero-offset subrange cases to
+`placement.py`. Each has a whole-value control with the same borrow scope and arithmetic. The updates read the
 original storage after releasing the loan. An implementation that writes
 only to a temporary gets the wrong answer.
 
@@ -1074,6 +1073,7 @@ on Cranelift have an additional identical 32-byte entry adapter.
 | Change a pair field | 9 / 9 | 137 / 117 |
 | Change an array element | 9 / 9 | 123 / 89 |
 | Read two elements of a slice | 9 / 9 | 187 / 136 |
+| Write a slice, then read the parent | 9 / 9 | 276 / 159 |
 
 The script compares the two LLVM bodies byte for byte. On Cranelift it
 rejects any surviving call or growth beyond the recorded difference.
@@ -1082,3 +1082,12 @@ stack slots. It also saves an extra copy of the pair. Its stack frame
 occupies 80 bytes against 48 for the control. These are whole functions,
 including initialization and result placement. The byte counts do not
 measure elapsed time.
+
+The subrange write reads the updated slot and its untouched left
+neighbor through the original array. Before forwarding the borrowed
+projection, Cranelift emitted a 302-byte body with two calls to a
+24-byte accessor. That accessor stored its argument on the stack
+and returned the same address. The new body has no calls. It still
+contains extra copies of the slots and their addresses. The optimization
+only applies when the entire private accessor returns a fixed field
+address and the caller and callee are compiled together.

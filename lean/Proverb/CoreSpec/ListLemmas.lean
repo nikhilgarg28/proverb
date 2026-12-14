@@ -183,12 +183,118 @@ theorem get_other (T : Type) (l : PList T) (i : Nat) (f : T → T) (j : Nat)
     get (modify l i f) j h = get l j old :=
   (get_modify T l i f j h old).trans (at_other T i j f _ apart)
 
+/-- Replace a borrowed interval in the parent's snapshot. Map over the
+parent, so its length is independent of the replacement list. Keep the
+old element if the replacement is short, and never use a replacement
+element beyond the end of the interval. -/
+noncomputable def mapIndex {T : Type} (l : PList T) (f : Nat → T → T) : PList T :=
+  PList.rec (motive := fun _ => (Nat → T → T) → PList T) (fun _ => PList.Nil)
+    (fun x _ ih g => PList.Cons (g 0 x) (ih (fun i => g (Nat.succ i)))) l f
+
+theorem length_mapIndex {T : Type} (l : PList T) (f : Nat → T → T) :
+    length (mapIndex l f) = length l := by
+  induction l generalizing f with
+  | Nil => rfl
+  | Cons x r ih => exact congrArg (fun n => Nat.add n 1) (ih (fun i => f (Nat.succ i)))
+
+theorem get_mapIndex {T : Type} (l : PList T) (f : Nat → T → T) (j : Nat)
+    (h : j < length (mapIndex l f)) (old : j < length l) :
+    get (mapIndex l f) j h = f j (get l j old) := by
+  induction l generalizing f j with
+  | Nil => exact False.elim (not_succ_le_zero' j old)
+  | Cons x r ih =>
+    cases j with
+    | zero => rfl
+    | succ j =>
+      let g := fun i => f (Nat.succ i)
+      exact ih g j (le_of_succ_le_succ' _ (length (mapIndex r g)) h)
+        (le_of_succ_le_succ' _ (length r) old)
+
+noncomputable def getOr {T : Type} (l : PList T) (j : Nat) (x : T) : T :=
+  PList.rec (motive := fun _ => Nat → T) (fun _ => x)
+    (fun y _ ih i => Nat.rec (motive := fun _ => T) y (fun k _ => ih k) i) l j
+
+theorem getOr_eq {T : Type} (l : PList T) (j : Nat) (x : T) (h : j < length l) :
+    getOr l j x = get l j h := by
+  induction l generalizing j with
+  | Nil => exact False.elim (not_succ_le_zero' j h)
+  | Cons y r ih =>
+    cases j with
+    | zero => rfl
+    | succ j => exact ih j (le_of_succ_le_succ' _ (length r) h)
+
+noncomputable def inRange {T : Type} (lo hi : Nat) (xs : PList T) (j : Nat) (x : T) : T :=
+  Bool.rec (motive := fun _ => T) x
+    (Bool.rec (motive := fun _ => T) (getOr xs (Nat.sub j lo) x) x (Nat.ble hi j))
+    (Nat.ble lo j)
+
+noncomputable def splice {T : Type} (l : PList T) (lo hi : Nat) (xs : PList T) : PList T :=
+  mapIndex l (inRange lo hi xs)
+
+theorem length_splice {T : Type} (l : PList T) (lo hi : Nat) (xs : PList T) :
+    length (splice l lo hi xs) = length l :=
+  length_mapIndex l (inRange lo hi xs)
+
+theorem splice_keeps (T : Type) (P : Nat → Prop) (l : PList T) (lo hi : Nat) (xs : PList T)
+    (h : P (length l)) : P (length (splice l lo hi xs)) :=
+  Eq.rec (motive := fun n _ => P n) h (length_splice l lo hi xs).symm
+
+theorem before_splice (T : Type) (l : PList T) (lo hi : Nat) (xs : PList T) (j : Nat)
+    (h : j < length (splice l lo hi xs)) : j < length l :=
+  Eq.rec (motive := fun n _ => Nat.le (Nat.succ j) n) h (length_splice l lo hi xs)
+
+theorem get_splice (T : Type) (l : PList T) (lo hi : Nat) (xs : PList T) (j : Nat)
+    (h : j < length (splice l lo hi xs)) (old : j < length l) :
+    get (splice l lo hi xs) j h = inRange lo hi xs j (get l j old) :=
+  get_mapIndex l (inRange lo hi xs) j h old
+
+theorem ble_of_le (a b : Nat) (h : a ≤ b) : Nat.ble a b = true := by
+  cases hb : Nat.ble a b with
+  | true => rfl
+  | false => exact False.elim (not_succ_le_self' b (le_trans _ _ _ (ble_false_lt a b hb) h))
+
+theorem ble_of_gt (a b : Nat) (h : b < a) : Nat.ble a b = false := by
+  cases hb : Nat.ble a b with
+  | false => rfl
+  | true => exact False.elim (not_succ_le_self' b (le_trans _ _ _ h (ble_true_le a b hb)))
+
+theorem get_splice_inside (T : Type) (l : PList T) (lo hi : Nat) (xs : PList T) (j : Nat)
+    (h : j < length (splice l lo hi xs)) (old : j < length l)
+    (left : lo ≤ j) (right : j < hi) (k : Nat.sub j lo < length xs) :
+    get (splice l lo hi xs) j h = get xs (Nat.sub j lo) k := by
+  refine (get_splice T l lo hi xs j h old).trans ?_
+  unfold inRange
+  rw [ble_of_le lo j left, ble_of_gt hi j right]
+  exact getOr_eq xs _ _ k
+
+theorem get_splice_left (T : Type) (l : PList T) (lo hi : Nat) (xs : PList T) (j : Nat)
+    (h : j < length (splice l lo hi xs)) (old : j < length l)
+    (apart : j < lo) :
+    get (splice l lo hi xs) j h = get l j old := by
+  refine (get_splice T l lo hi xs j h old).trans ?_
+  unfold inRange
+  rw [ble_of_gt lo j apart]
+
+theorem get_splice_right (T : Type) (l : PList T) (lo hi : Nat) (xs : PList T) (j : Nat)
+    (h : j < length (splice l lo hi xs)) (old : j < length l)
+    (apart : hi ≤ j) :
+    get (splice l lo hi xs) j h = get l j old := by
+  refine (get_splice T l lo hi xs j h old).trans ?_
+  unfold inRange
+  rw [ble_of_le hi j apart]
+  cases Nat.ble lo j <;> rfl
+
 #export_definitions exported [
   "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
   "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate;
   "List.get_replicate", get_replicate; "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le; "List.index_lt", index_lt;
   "List.atIndex", atIndex; "List.before_modify", before_modify; "List.get_modify", get_modify;
-  "List.at_same", at_same; "List.at_other", at_other; "List.get_same", get_same; "List.get_other", get_other]
+  "List.at_same", at_same; "List.at_other", at_other; "List.get_same", get_same; "List.get_other", get_other;
+  "List.mapIndex", mapIndex; "List.length_mapIndex", length_mapIndex; "List.get_mapIndex", get_mapIndex;
+  "List.getOr", getOr; "List.getOr_eq", getOr_eq; "List.inRange", inRange; "List.splice", splice;
+  "List.length_splice", length_splice; "List.splice_keeps", splice_keeps; "List.before_splice", before_splice;
+  "List.get_splice", get_splice; "List.get_splice_inside", get_splice_inside; "List.get_splice_left", get_splice_left;
+  "List.get_splice_right", get_splice_right]
 
 /-- The exported operations and lemmas, each after the library constants
 it uses. -/

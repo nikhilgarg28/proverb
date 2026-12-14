@@ -7137,6 +7137,54 @@ fn main() -> u32 {
 }
 
 #[test]
+fn partial_values_full_views_preserve_both_sides_of_a_mutable_range() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::{Slot, get_mut};
+fn main() -> u32 {
+    let mut s = [Slot::Full(3u32), Slot::Full(4u32), Slot::Full(6u32), Slot::Full(2u32)];
+    { let a = &mut get_mut<[Slot<u32>], [u32]>(&mut s[1..3]); a[0] = 7; }
+    let _p0: @(s[0] === Slot::Full(3)) = _;
+    let _p1: @(s[1] === Slot::Full(7)) = _;
+    let _p3: @(s[3] === Slot::Full(2)) = _;
+    s[0].get().wrapping_add(s[1].get()).wrapping_add(s[3].get())
+}
+"#;
+    w.write("splice.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "splice.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "splice",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("splice")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    for (old, wrong) in [
+        ("s[1] === Slot::Full(7)", "s[1] === Slot::Full(4)"),
+        ("s[0] === Slot::Full(3)", "s[0] === Slot::Full(7)"),
+        ("s[3] === Slot::Full(2)", "s[3] === Slot::Full(7)"),
+    ] {
+        assert!(program.contains(old));
+        w.write("splice.prvb", program.replace(old, wrong));
+        let out = w.run(&["check", "splice.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
 fn partial_values_full_views_require_the_right_pair_mode_and_snapshot() {
     let w = Workspace::new();
     for (program, code, detail) in [

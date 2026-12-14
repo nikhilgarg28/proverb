@@ -91,18 +91,14 @@ pub(super) fn slice_length(
             return Some((size, proof));
         }
     }
-    let [e, old, i, f] = parts[..] else {
-        return None;
+    let (lemma, old) = match parts[..] {
+        [e, old, _, _] if e == m && is_const(op, "List.modify") => ("List.length_modify", old),
+        [e, old, _, _, _] if e == m && is_const(op, "List.splice") => ("List.length_splice", old),
+        _ => return None,
     };
-    if !is_const(op, "List.modify") || e != m {
-        return None;
-    }
     Some((
-        t_::list_len(e.clone(), old.clone()),
-        t_::apps(
-            t_::c("List.length_modify", &[]),
-            [e.clone(), old.clone(), i.clone(), f.clone()],
-        ),
+        t_::list_len(m.clone(), old.clone()),
+        t_::apps(t_::c(lemma, &[]), parts.into_iter().cloned()),
     ))
 }
 
@@ -519,6 +515,58 @@ pub(super) fn after_write(
         return Some(transport(e, target, v, &equation, body, proof));
     }
     let (modify, args) = spine(list);
+    if is_const(modify, "List.splice")
+        && let [_, parent, lo, hi, replacement] = args[..]
+    {
+        // Read in the parent's coordinate system. Inside the interval
+        // both bounds and the translated index into the final slice
+        // must be proved. Outside, a proof on either side suffices.
+        let args = [
+            e.clone(),
+            parent.clone(),
+            lo.clone(),
+            hi.clone(),
+            replacement.clone(),
+            j.clone(),
+            h.clone(),
+        ];
+        let old_bound = t_::apps(t_::c("List.before_splice", &[]), args.clone());
+        let before = || {
+            t_::apps(
+                t_::c("List.get", &[]),
+                [e.clone(), parent.clone(), j.clone(), old_bound.clone()],
+            )
+        };
+        let (lemma, evidence, value) = if let Some(p) = prove(t_::nat_lt(j.clone(), lo.clone())) {
+            ("List.get_splice_left", vec![p], before())
+        } else if let Some(p) = prove(t_::nat_le(hi.clone(), j.clone())) {
+            ("List.get_splice_right", vec![p], before())
+        } else {
+            let above = prove(t_::nat_le(lo.clone(), j.clone()))?;
+            let below = prove(t_::nat_lt(j.clone(), hi.clone()))?;
+            let offset = match (projected(j), projected(lo)) {
+                (T::Nat { n: j }, T::Nat { n: lo }) => {
+                    t_::nat(j.parse::<u128>().ok()?.checked_sub(lo.parse().ok()?)?)
+                }
+                _ => t_::apps(t_::c("Nat.sub", &[]), [j.clone(), lo.clone()]),
+            };
+            let length = t_::list_len(e.clone(), replacement.clone());
+            let bound = prove(t_::nat_lt(offset.clone(), length))?;
+            let updated = t_::apps(
+                t_::c("List.get", &[]),
+                [e.clone(), replacement.clone(), offset, bound.clone()],
+            );
+            ("List.get_splice_inside", vec![above, below, bound], updated)
+        };
+        let equation = t_::apps(
+            t_::app(t_::apps(t_::c(lemma, &[]), args), old_bound),
+            evidence,
+        );
+        let body = abstract_term(&shift(goal, 2), target, 1)?;
+        let open = abstract_term(&shift(goal, 1), target, 0)?;
+        let proof = prove(super::holes::instantiate(&open, &value))?;
+        return Some(transport(e, target, &value, &equation, body, proof));
+    }
     let [_, xs, i, f] = args[..] else { return None };
     if !is_const(modify, "List.modify") {
         return None;
