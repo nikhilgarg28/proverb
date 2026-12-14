@@ -59,8 +59,11 @@ the current definition by identity, so a change in that definition can
 invalidate the signature even when the caller's types are reused.
 
 With a checked standard library, `check_for_export` exports each client
-function on the worker that checked or replayed it. `ExportRequests::check`
-also lets a consumer receive the provisional typed tree there. The
+declaration on its worker. An implementation checks and exports its
+associated type values together. Each method has its own job. An aggregate
+checks its fields before exporting their logical evidence. Statics, traits,
+propositions and opaque permissions can proceed from sealed signatures.
+`ExportRequests::check` lets a consumer receive each provisional tree there. The
 `indexed` callback sees the revision's declaration identities before
 dispatch. A consumer can request a declaration by its RFC 0056 identity
 and pass the same `proverb_work::Requests` to elaboration and Core
@@ -77,13 +80,17 @@ unique in the module.
 
 Callbacks can enqueue more work. Waiting for that work inside a callback
 could block the only worker. The ordered collector still checks the whole
-target and reports errors in source order. The provisional tree carries
-no proof of acceptance. Elaboration waits for the declaration environment,
-and only Core can admit the result.
+target and reports errors in source order. The collector publishes trees in
+batch order and clears the entire export on a typing error, including one
+found after dispatch. A provisional tree carries no proof of acceptance.
+Workers can prepare cached elaboration products. The reducer still validates
+the declaration environment and term store before accepting them. Only
+Core can admit the result.
 
 Direct export releases each function's expression types, local maps and
 implementation evidence once the worker has built its tree. The tree
-itself retains the evidence for elaboration. Call sites and selected
+itself retains the evidence for elaboration. Struct fields and associated
+type values also release their temporary maps before delivery. Call sites and selected
 callees still feed the checks for unused imports and calls to foreign
 functions without a trust reason. Clients that need the original maps
 can request a batch check with locals.

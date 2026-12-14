@@ -26,7 +26,7 @@ impl ElaborationCache {
         self.streamed
     }
 
-    /// Compare exported functions with the last revision on their producing
+    /// Compare exported declarations with the last revision on their producing
     /// workers. No provisional result escapes the checked input that supplied it.
     pub fn export(
         &self,
@@ -205,14 +205,10 @@ pub(super) fn deliver(
             // The key only locates a candidate. Equality includes all
             // types, paths, evidence, syntax node IDs and file identity.
             let hit = old.items.remove(&key(i)).and_then(|mut entry| {
-                // Only function trees came through the worker callback.
+                // A prepared result belongs to this exact source occurrence.
                 let prepared = slots
                     .as_mut()
-                    .filter(|_| {
-                        entry.input.file == d.file
-                            && entry.input.node == d.node
-                            && matches!(d.kind, t::DeclKind::Fn(_) | t::DeclKind::LogicFn(_))
-                    })
+                    .filter(|_| entry.input.file == d.file && entry.input.node == d.node)
                     .and_then(|slots| slots[entry.slot].take());
                 entry.slot = i;
                 let output = match prepared {
@@ -323,7 +319,9 @@ mod tests {
         let std = StdPrefix::new(target, 1);
         let prefix = TypesPrefix::new(&std, 1);
         let resolve = |value| {
-            let text = format!("fn a() -> u32 {{ 1u32 }}\nfn b() -> u32 {{ {value}u32 }}");
+            let text = format!(
+                "struct Boxed {{ n: u32 }}\nfn a() -> u32 {{ 1u32 }}\nfn b() -> u32 {{ {value}u32 }}"
+            );
             let sources = PackageSource::from_example(&text);
             let parsed = parse_all(&sources, 1);
             let resolved = resolve_beside(&std, sources, parsed, 1);
@@ -377,7 +375,7 @@ mod tests {
                 Some(cache),
             )
             .unwrap();
-            assert_eq!(cache.counts(), (hits, 2 - hits));
+            assert_eq!(cache.counts(), (hits, 3 - hits));
             assert_eq!(cache.streamed(), streamed);
             let (fresh, _) = check_for_export(&prefix, resolved, 1, target, None);
             let control =
@@ -387,9 +385,9 @@ mod tests {
         };
         let cold = prepare(&cache, &original, 0);
         check(&mut cache, &mut st, &original, cold, 64, 0, 0);
-        let warm = prepare(&cache, &original, 2);
-        check(&mut cache, &mut st, &original, warm, 64, 2, 2);
-        let duplicate = prepare(&cache, &original, 2);
+        let warm = prepare(&cache, &original, 3);
+        check(&mut cache, &mut st, &original, warm, 64, 3, 3);
+        let duplicate = prepare(&cache, &original, 3);
         let old = cache.previous.as_ref().unwrap();
         let (&key, entry) = old.items.iter().next().unwrap();
         duplicate
@@ -397,16 +395,16 @@ mod tests {
             .as_ref()
             .unwrap()
             .prepare(old, key, &entry.input);
-        check(&mut cache, &mut st, &original, duplicate, 64, 2, 0);
-        let delayed = prepare(&cache, &original, 2);
-        let change = prepare(&cache, &edited, 1);
-        check(&mut cache, &mut st, &edited, change, 64, 1, 1);
+        check(&mut cache, &mut st, &original, duplicate, 64, 3, 0);
+        let delayed = prepare(&cache, &original, 3);
+        let change = prepare(&cache, &edited, 2);
+        check(&mut cache, &mut st, &edited, change, 64, 2, 2);
         // The slots of the two snapshots have the same numbers. Only
-        // the unchanged declaration is still reusable by comparison.
-        check(&mut cache, &mut st, &original, delayed, 64, 1, 0);
-        let retargeted = prepare(&cache, &original, 2);
+        // unchanged declarations are still reusable by comparison.
+        check(&mut cache, &mut st, &original, delayed, 64, 2, 0);
+        let retargeted = prepare(&cache, &original, 3);
         check(&mut cache, &mut st, &original, retargeted, 32, 0, 0);
-        let unrelated = prepare(&cache, &original, 2);
+        let unrelated = prepare(&cache, &original, 3);
         check(
             &mut cache,
             &mut c::new_store(),

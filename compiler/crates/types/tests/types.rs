@@ -657,6 +657,98 @@ fn a_typed_caller_can_pull_an_outstanding_body_by_identity() {
 }
 
 #[test]
+fn every_client_declaration_can_be_requested_before_function_typing_finishes() {
+    use proverb_types::{ExportRequests, typed_out};
+    use proverb_work::{Priority, Requests};
+    use std::sync::Mutex;
+
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(
+        "struct Pair { first: u32, second: u32, small: @(first < 100) }
+         enum Choice { One, Two }
+         static NUMBER: u32 = 7u32;
+         trait Value { type T; fn value(&self) -> u32; }
+         impl Value for Pair { type T = u32; fn value(&self) -> u32 { self.first } }
+         prop Fact(n: Nat);
+         perm Token(n: Nat);
+         fn first() -> u32 { 1u32 }
+         fn last() -> u32 { 2u32 }",
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    let target = proverb_target::Target::host();
+    let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+    assert_eq!(batch.errors(), 0, "{}", batch.render(&resolved));
+    let expected = typed_out::emit_all(&resolved, &batch);
+    let typed: Vec<_> = expected
+        .iter()
+        .map(|(_, tree)| tree.as_ref().unwrap())
+        .collect();
+    assert_eq!(typed.len(), 11, "{typed:?}");
+    let identity = |tree: &proverb_typed::TypedDecl| {
+        batch
+            .sigs
+            .identities
+            .of(proverb_resolve::FileId(tree.file), tree.node.0)
+            .unwrap()
+    };
+    let keys: Vec<_> = typed.iter().map(|t| identity(t)).collect();
+    for workers in [1, 4] {
+        let requests = Requests::default();
+        let observed = Mutex::new(Vec::new());
+        // Pull the implementation first. It needs the associated value,
+        // but does not need the method bodies or the unrelated functions.
+        let _ticket = requests.request(keys[4], Priority::Blocking);
+        let stream = ExportRequests {
+            priorities: &requests,
+            indexed: None,
+            ready: &|key, tree| {
+                assert_eq!(key, identity(tree));
+                let i = keys.iter().position(|k| *k == key).unwrap();
+                assert_eq!(typed[i], tree);
+                observed.lock().unwrap().push(i);
+            },
+        };
+        let (checked, _) = stream.check(types, &resolved, workers, target, None);
+        let mut ids = observed.into_inner().unwrap();
+        if workers == 1 {
+            assert_eq!(ids.first(), Some(&4));
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, (0..typed.len()).collect::<Vec<_>>());
+        assert_eq!(checked.exported_functions(), 4);
+        assert!(checked.structs.is_empty() && checked.associated.is_empty());
+        assert_eq!(checked.render(&resolved), batch.render(&resolved));
+        assert_eq!(typed_out::emit_all(&resolved, &checked), expected);
+        assert_eq!(typed_out::into_trees(&resolved, checked), expected);
+    }
+}
+
+#[test]
+fn bad_declaration_never_publishes_a_partial_export() {
+    let (std, types) = prefix();
+    let target = proverb_target::Target::host();
+    for source in [
+        "struct Bad { s: Bad } fn ok() -> u32 { 1u32 }",
+        "struct Bad { n: u32, proof: @(n + 1) } fn ok() -> u32 { 4u32 }",
+        "struct Good { n: u32 } fn unused() -> u32 { true }",
+    ] {
+        let sources = PackageSource::from_example(source);
+        let parsed = parse_all(&sources, 1);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+        let batch = proverb_types::check_beside_prefix(types, &resolved, 1, true, target);
+        assert!(batch.errors() > 0, "{source}");
+        for workers in [1, 4] {
+            let (checked, _) =
+                proverb_types::check_for_export(types, &resolved, workers, target, None);
+            assert_eq!(checked.render(&resolved), batch.render(&resolved));
+            assert_eq!(checked.exported_functions(), 0);
+            assert!(proverb_types::typed_out::into_trees(&resolved, checked).is_empty());
+        }
+    }
+}
+
+#[test]
 fn receiving_a_tree_does_not_admit_a_target_with_a_bad_body() {
     let (std, types) = prefix();
     let sources =
