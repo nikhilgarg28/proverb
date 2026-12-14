@@ -1264,9 +1264,50 @@ struct PendingSig {
     holes: Vec<holes::Hole>,
 }
 
+/// The part of a function's elaboration that depends only on its owned
+/// typed tree. No term IDs or cross-declaration information enter it.
+struct Bindings {
+    names: Vec<String>,
+    contract: Vec<t::LocalId>,
+    unwritten: Vec<Unwritten>,
+}
+
+impl Bindings {
+    fn new(d: &t::TypedDecl, f: &t::FnDecl) -> Self {
+        let names = local_names(f);
+        let unwritten = f
+            .unwritten
+            .iter()
+            .map(|l| Unwritten {
+                core: names[l.0 as usize].clone(),
+                name: f.locals[l.0 as usize].name.clone(),
+                node: f.locals[l.0 as usize].node,
+                kind: if f.needs.iter().any(|n| n.local == *l) {
+                    UnwrittenKind::Need
+                } else if f.params.iter().any(|p| p.local == *l) {
+                    UnwrittenKind::Param
+                } else {
+                    UnwrittenKind::Local
+                },
+            })
+            .collect();
+
+        let contract = if f.attrs.erased {
+            Vec::new()
+        } else {
+            contract_locals(d, f)
+        };
+        Self {
+            names,
+            contract,
+            unwritten,
+        }
+    }
+}
+
 /// Elaborate one declaration.
 pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
-    elaborate_with_reads(st, env, d, None)
+    elaborate_with_reads(st, env, d, None, None)
 }
 
 fn elaborate_with_reads(
@@ -1274,6 +1315,7 @@ fn elaborate_with_reads(
     env: &Env,
     d: &t::TypedDecl,
     reads: Option<&live::Definitions>,
+    prepared: Option<Bindings>,
 ) -> R<Elaborated> {
     let tys = Types { env, d, reads };
     let name = d.path_of(d.path).to_string();
@@ -1307,24 +1349,12 @@ fn elaborate_with_reads(
             )]))
         }
         t::DeclKind::Fn(f) => {
-            let names = local_names(f);
-            let unwritten = f
-                .unwritten
-                .iter()
-                .map(|l| Unwritten {
-                    core: names[l.0 as usize].clone(),
-                    name: f.locals[l.0 as usize].name.clone(),
-                    node: f.locals[l.0 as usize].node,
-                    kind: if f.needs.iter().any(|n| n.local == *l) {
-                        UnwrittenKind::Need
-                    } else if f.params.iter().any(|p| p.local == *l) {
-                        UnwrittenKind::Param
-                    } else {
-                        UnwrittenKind::Local
-                    },
-                })
-                .collect();
-            let (mut sig, sig_holes) = tys.sig(st, f, &names)?;
+            let Bindings {
+                names,
+                contract,
+                unwritten,
+            } = prepared.unwrap_or_else(|| Bindings::new(d, f));
+            let (mut sig, sig_holes) = tys.sig(st, f, &names, &contract)?;
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
@@ -1335,7 +1365,7 @@ fn elaborate_with_reads(
                     BTreeMap::new(),
                 ),
                 Some(b) => {
-                    let body = Body::new(st, tys, f, names, &sig, d.node)?;
+                    let body = Body::new(st, tys, f, names, contract, &sig)?;
                     let ((s, chain), prims) = body.run(b)?;
                     (Some(s), Origins { chain }, prims)
                 }
@@ -3639,6 +3669,7 @@ impl Types<'_> {
         st: &mut Store,
         f: &t::FnDecl,
         names: &[String],
+        logical: &[t::LocalId],
     ) -> R<(c::FnSig, Vec<holes::Hole>)> {
         let node = self.d.node;
         if f.attrs.erased {
@@ -3684,7 +3715,6 @@ impl Types<'_> {
                 ))
             })
             .collect::<R<Vec<_>>>()?;
-        let logical = contract_locals(self.d, f);
         let mut modeled: Vec<t::LocalId> = runtime.iter().map(|p| p.local).collect();
         let result = match f.result {
             Some(l) => {
@@ -3714,7 +3744,7 @@ impl Types<'_> {
         for p in &proofs {
             let prop = self.proof_pattern(
                 p,
-                logic::Scope::new(&logical, params_only, names),
+                logic::Scope::new(logical, params_only, names),
                 &mut sig_holes,
             )?;
             needs.push(c::NeedsParam {
@@ -3731,7 +3761,7 @@ impl Types<'_> {
             if q.after.is_some() {
                 return unsupported(node, "a permission given back at another type");
             }
-            let mut s = logic::Scope::new(&logical, params_only, names);
+            let mut s = logic::Scope::new(logical, params_only, names);
             s.holes = Some(mem::take(&mut sig_holes));
             let (ty, perm) = self.entry_type(node, q.ty, &mut s)?;
             if matches!(ty, logic::Entry::Held(_)) {
@@ -3760,7 +3790,7 @@ impl Types<'_> {
             ));
         }
         for g in &f.gives {
-            let mut s = logic::Scope::new(&logical, &modeled, names);
+            let mut s = logic::Scope::new(logical, &modeled, names);
             s.parts = f
                 .result_parts
                 .iter()
@@ -4798,9 +4828,10 @@ impl<'a> Body<'a> {
         tys: Types<'a>,
         f: &'a t::FnDecl,
         names: Vec<String>,
+        contract: Vec<t::LocalId>,
         sig: &c::FnSig,
-        at: t::NodeId,
     ) -> R<Body<'a>> {
+        let at = tys.d.node;
         let scope = sig.type_params.clone();
         let drop_def = sig.drop_def;
         let result_gives = result_gives(st, sig);
@@ -4810,16 +4841,15 @@ impl<'a> Body<'a> {
         {
             return unsupported(at, "a function that gives a permission");
         }
-        let runtime = proof_params(tys.d, f).1;
-        let params: Vec<String> = runtime
-            .iter()
-            .map(|p| names[p.local.0 as usize].clone())
-            .collect();
+        // The signature already removed proof parameters and lowered each
+        // runtime type. Start the body from those exact modes and types.
+        let mut params = Vec::with_capacity(sig.params.len());
         let mut owned = BTreeMap::new();
-        for (k, (p, x)) in runtime.iter().zip(&params).enumerate() {
+        for (k, (x, (mode, ty))) in sig.params.iter().enumerate() {
+            params.push(x.clone());
             // A drop's `self` is owned: the drop ends what of it is left.
-            if p.mode == t::Mode::Val || (drop_def && k == 0) {
-                owned.insert(x.clone(), tys.ty(st, at, p.ty)?);
+            if *mode == c::Mode::Val || (drop_def && k == 0) {
+                owned.insert(x.clone(), ty.clone());
             }
         }
         let drop_self = if drop_def {
@@ -4847,7 +4877,7 @@ impl<'a> Body<'a> {
             doomed: BTreeMap::new(),
             match_depths: Vec::new(),
             prims: BTreeMap::new(),
-            contract: contract_locals(tys.d, f),
+            contract,
             perms: f
                 .needs
                 .iter()
