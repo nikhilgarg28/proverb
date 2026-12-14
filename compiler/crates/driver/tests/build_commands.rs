@@ -4655,6 +4655,19 @@ fn chapter13_constructor_facts_require_sameness_across_edits() {
 }
 
 #[test]
+fn chapter13_preserves_the_proved_operand_across_comparison_links() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::logical::pow2;
+         fn inside(lo: u32, i: u32, n: u32, h: @(i + 1 < pow2(32))) -> bool {
+             lo <= (i + 1 by h) < n
+         }",
+    );
+    success(w.run(&["check", "--chapter13", "--loose", "."]));
+}
+
+#[test]
 fn chapter13_model_comparisons_keep_selected_evidence() {
     let w = Workspace::new();
     w.write(
