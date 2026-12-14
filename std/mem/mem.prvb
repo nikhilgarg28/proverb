@@ -11,6 +11,9 @@
 // the compiler finds these names here with no declaration
 // (`issues/compiler-reads-std.md`).
 
+use std::perm::{Asset, Charter, Deed};
+use std::partial::Slot;
+
 // Logical observations of a pointer. Equality of addresses is
 // insufficient to identify a cell, for instance at stride zero.
 // The prelude checks both declarations and keeps both keys private.
@@ -58,4 +61,95 @@ impl Frac {
 #[attr(Lang { item: "mem.frac.one" })]
 logic fn whole_share() -> Frac {
     Frac { numerator: 1, denominator: 1 }
+}
+
+// The ledger operations of RFC 0076. The same description function
+// determines the stake before and after an update. These helpers
+// transform deeds only. The memory accessors need the particular
+// heap asset and charter, never an arbitrary caller's charter.
+#[derive(!Discard)]
+perm CellStorage<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, id: CellId, addr: Addr, share: Frac,
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C
+) {
+    state: Snap<Slot<T>>,
+    deed: Deed<C>(asset, cell(id, addr, share, state)),
+}
+
+logic fn valid_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: &CellStorage<C, T>(asset, id, addr, f, cell)
+) -> @(C::valid(cell(id, addr, f, s.state))) {
+    Deed<C>::validate(&s.deed)
+}
+
+logic fn update_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, 1, cell),
+    next: Snap<Slot<T>>,
+    frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.state), r))
+        ==> C::valid(C::join(cell(id, addr, 1, next), r)))
+) -> (out: CellStorage<C, T>(asset, id, addr, 1, cell), proof: @(out.state === next)) {
+    exchange_cell_stake(cell, cell, s, next, frame)
+}
+
+// Splitting and joining repackage the stake. Each direction requires
+// the charter proof for the exact two observations being transferred.
+logic fn split_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, 1, cell),
+    frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.state), r))
+        ==> C::valid(C::join(C::join(
+            cell(id, addr, Frac::half(), s.state), cell(id, addr, Frac::half(), s.state)), r)))
+) -> (
+    left: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),
+    right: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),
+    l: @(left.state === s.state), r: @(right.state === s.state)
+) {
+    let CellStorage { state, deed } = s;
+    let half = cell(id, addr, Frac::half(), state);
+    let combined = Deed<C>::update(deed, C::join(half, half), frame);
+    let (a, b) = Deed<C>::split(half, half, combined);
+    (CellStorage { state, deed: a }, CellStorage { state, deed: b }, _, _)
+}
+
+logic fn join_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    left: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),
+    right: CellStorage<C, T>(asset, id, addr, Frac::half(), cell),
+    same: @(left.state === right.state),
+    frame: @(forall |r: C| C::valid(C::join(C::join(
+            cell(id, addr, Frac::half(), left.state), cell(id, addr, Frac::half(), right.state)), r))
+        ==> C::valid(C::join(cell(id, addr, 1, left.state), r)))
+) -> (out: CellStorage<C, T>(asset, id, addr, 1, cell),
+    l: @(out.state === left.state), r: @(out.state === right.state)) {
+    let CellStorage { state, deed: a } = left;
+    let CellStorage { state: _other, deed: b } = right;
+    let combined = Deed<C>::join(a, b);
+    let whole = Deed<C>::update(combined, cell(id, addr, 1, state), frame);
+    (CellStorage { state, deed: whole }, _, _)
+}
+
+logic fn valid_cell_pair<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Frac, g: Frac>(
+    cell: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    l: &CellStorage<C, T>(asset, id, addr, f, cell),
+    r: &CellStorage<C, T>(asset, id, addr, g, cell),
+    different: @(cell(id, addr, f, l.state) !== cell(id, addr, g, r.state))
+) -> @(C::valid(C::join(cell(id, addr, f, l.state), cell(id, addr, g, r.state)))) {
+    Deed<C>::validate_two(&l.deed, &r.deed, different)
+}
+
+// This changes the ledger description only. A physical conversion
+// also needs the checked layout relation and a proof about the bytes.
+logic fn exchange_cell_stake<C: ?Discard + Charter, T: ?Discard, U: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    from: CellId -> Addr -> Frac -> Snap<Slot<T>> -> C,
+    to: CellId -> Addr -> Frac -> Snap<Slot<U>> -> C,
+    s: CellStorage<C, T>(asset, id, addr, 1, from),
+    next: Snap<Slot<U>>,
+    frame: @(forall |r: C| C::valid(C::join(from(id, addr, 1, s.state), r))
+        ==> C::valid(C::join(to(id, addr, 1, next), r)))
+) -> (out: CellStorage<C, U>(asset, id, addr, 1, to), proof: @(out.state === next)) {
+    let CellStorage { state: _old, deed } = s;
+    let updated = Deed<C>::update(deed, to(id, addr, 1, next), frame);
+    (CellStorage { state: next, deed: updated }, _)
 }

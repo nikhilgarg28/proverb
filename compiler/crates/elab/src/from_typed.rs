@@ -80,8 +80,9 @@ pub struct Env {
     pub structs: LayeredMap<String, StructFields>,
     /// Permission types, by path: values of these types are logical.
     pub perms: LayeredSet<String>,
-    /// Arity of the stable value indices of stateful permission records.
-    pub record_indices: LayeredMap<String, (usize, usize)>,
+    /// Per-parameter choice of a checked charter witness (true) or a
+    /// payload snapshot (false), followed by the number of written indices.
+    pub record_indices: LayeredMap<String, (Vec<bool>, usize)>,
     /// The same state and authority fields the kernel uses to
     /// generate checked constructors and destructors.
     pub records: LayeredMap<String, c::PermRecord>,
@@ -615,8 +616,9 @@ impl Env {
                 }
                 t::DeclKind::Perm(p) => {
                     if !p.fields.is_empty() {
+                        let carriers = p.type_params.iter().map(|q| !q.bounds.is_empty()).collect();
                         env.record_indices
-                            .insert(path.clone(), (p.type_params.len(), p.indices.len()));
+                            .insert(path.clone(), (carriers, p.indices.len()));
                     }
                     env.perms.insert(path);
                 }
@@ -1738,15 +1740,44 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             // not be interchangeable. No user expression supplies either.
             let mut indices = Vec::new();
             for q in &p.type_params {
-                if q.length_param || !q.bounds.is_empty() || q.copy {
+                if q.length_param || q.copy {
                     return unsupported(
                         d.node,
-                        "a permission parameter with a bound or a const length",
+                        "a permission parameter with a Copy bound or a const length",
                     );
                 }
                 let sort = c::tree::id(st, &c::TmTree::Sort { u: 1 });
-                indices.push((format!("{}::identity", q.name), sort));
-                indices.push((q.name.clone(), sort));
+                match q.bounds.as_slice() {
+                    [] => {
+                        indices.push((format!("{}::identity", q.name), sort));
+                        indices.push((q.name.clone(), sort));
+                    }
+                    [b] if b.args.is_empty()
+                        && b.bindings.is_empty()
+                        && env
+                            .bound
+                            .get(d.path_of(b.r#trait))
+                            .is_some_and(|name| name == "Charter") =>
+                    {
+                        // Use the same model and dictionary that index a
+                        // Deed. Neither is supplied as a source value.
+                        let iface = c::tree::apps(
+                            c::tree::c("Charter.interface", &[]),
+                            [c::tree::var(&q.name)],
+                        );
+                        indices.push((q.name.clone(), sort));
+                        indices.push((
+                            c::kernel::dict_name(&q.name, "Charter"),
+                            c::tree::id(st, &iface),
+                        ));
+                    }
+                    _ => {
+                        return unsupported(
+                            d.node,
+                            "a permission parameter with a non-charter bound",
+                        );
+                    }
+                }
             }
             for i in &p.indices {
                 indices.push((
@@ -3023,6 +3054,10 @@ impl Types<'_> {
                 f.type_params.iter().skip(own).any(|q| q.name == a)
             }
             t::DeclKind::Struct(_) | t::DeclKind::Enum(_) => true,
+            t::DeclKind::Perm(p) => p
+                .type_params
+                .iter()
+                .any(|q| q.name == a && !q.bounds.is_empty()),
             // a permission step is a logic fn: its type parameters are
             // logical types (`logic.fn.kinds`)
             t::DeclKind::Fn(f) if f.attrs.erased => f.type_params.iter().any(|q| q.name == a),

@@ -2770,7 +2770,30 @@ def certifiedBorrow (name field source index expect : String) (nested := false) 
       gives := [("same", .ty (eq boolTy (tag (.field (v source) "tag")) (v index)))] }
   {name, expect, impls := [], sig, body := retTrue [.term (.field (v "a") field)], records := [r]}
 
+/-- The exact charter implementation is part of a deed index even
+when another implementation has the same carrier. -/
+def borrowCarrier (name witness expect : String) : TraitCase :=
+  let C := v "C"
+  let w := v "w"
+  let r : PermRecord :=
+    { name := "Receipt", linear := true
+      indices := [("C", .sort 1), ("w", Deeds.charter C), ("id", Deeds.asset C)]
+      values := [("stake", C)]
+      fields := [("held", Deeds.deed C w (v "id") (v "stake"))] }
+  let sig : Sig :=
+    { generic := [("C", .ty (.sort 1)), ("w", .ty (Deeds.charter C)),
+                  ("other", .ty (Deeds.charter C)), ("id", .ty (Deeds.asset C))]
+      needs := [{name := "r1", mode := .shr, ty := r.type [C, w, v "id"], perm := true}]
+      ret := .owned .bool
+      gives := [("out", .ty (Deeds.valid C w (.field (v "r1") "stake")))] }
+  let body := Stmt.erasedCall ["valid"]
+    {callee := .fn "Deed::validate", indices := [C, v witness, v "id", .field (v "r1") "stake"]}
+    [.place (.field (.loc "r1") "held") false] (retTrue [.term (v "valid")])
+  {name, expect, impls := [], sig, body, records := [r]}
+
 def wrappedCases : List TraitCase := [
+  borrowCarrier "a borrowed deed keeps its generic charter witness" "w" "ok",
+  borrowCarrier "a borrowed deed rejects a different charter on the same carrier" "other" "core.check.call",
   certifiedBorrow "a borrowed proof can read a saved child" "evidence" "a" "tag" "ok" true,
   certifiedBorrow "a saved child proof cannot certify its sibling" "evidence" "b" "tag" "core.check.join" true,
   certifiedBorrow "a borrowed record carries evidence about its state" "evidence" "a" "tag" "ok",

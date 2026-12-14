@@ -1,0 +1,86 @@
+use std::perm::{Asset, Charter, Deed};
+use std::mem::{CellId, Addr};
+use std::partial::Slot;
+
+#[derive(!Discard)]
+perm Storage<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, id: CellId, addr: Addr, share: Nat,
+    cell: CellId -> Addr -> Nat -> Snap<Slot<T>> -> C
+) {
+    state: Snap<Slot<T>>,
+    deed: Deed<C>(asset, cell(id, addr, share, state)),
+}
+
+logic fn valid<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Nat>(
+    cell: CellId -> Addr -> Nat -> Snap<Slot<T>> -> C,
+    s: &Storage<C, T>(asset, id, addr, f, cell)
+) -> @(C::valid(cell(id, addr, f, s.state))) {
+    Deed<C>::validate(&s.deed)
+}
+
+logic fn change<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Nat -> Snap<Slot<T>> -> C,
+    s: Storage<C, T>(asset, id, addr, 1, cell),
+    next: Snap<Slot<T>>,
+    frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.state), r))
+        ==> C::valid(C::join(cell(id, addr, 1, next), r)))
+) -> (out: Storage<C, T>(asset, id, addr, 1, cell), proof: @(out.state === next)) {
+    change_type(cell, cell, s, next, frame)
+}
+
+logic fn split_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Nat -> Snap<Slot<T>> -> C,
+    s: Storage<C, T>(asset, id, addr, 1, cell),
+    frame: @(forall |r: C| C::valid(C::join(cell(id, addr, 1, s.state), r))
+        ==> C::valid(C::join(C::join(
+            cell(id, addr, 2, s.state), cell(id, addr, 2, s.state)), r)))
+) -> (
+    left: Storage<C, T>(asset, id, addr, 2, cell),
+    right: Storage<C, T>(asset, id, addr, 2, cell),
+    l: @(left.state === s.state), r: @(right.state === s.state)
+) {
+    let Storage { state, deed } = s;
+    let half = cell(id, addr, 2, state);
+    let combined = Deed<C>::update(deed, C::join(half, half), frame);
+    let (a, b) = Deed<C>::split(half, half, combined);
+    (Storage { state, deed: a }, Storage { state, deed: b }, _, _)
+}
+
+logic fn join_cell_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    cell: CellId -> Addr -> Nat -> Snap<Slot<T>> -> C,
+    left: Storage<C, T>(asset, id, addr, 2, cell),
+    right: Storage<C, T>(asset, id, addr, 2, cell),
+    same: @(left.state === right.state),
+    frame: @(forall |r: C| C::valid(C::join(C::join(
+            cell(id, addr, 2, left.state), cell(id, addr, 2, right.state)), r))
+        ==> C::valid(C::join(cell(id, addr, 1, left.state), r)))
+) -> (out: Storage<C, T>(asset, id, addr, 1, cell),
+    l: @(out.state === left.state), r: @(out.state === right.state)) {
+    let Storage { state, deed: a } = left;
+    let Storage { state: _other, deed: b } = right;
+    let combined = Deed<C>::join(a, b);
+    let whole = Deed<C>::update(combined, cell(id, addr, 1, state), frame);
+    (Storage { state, deed: whole }, _, _)
+}
+
+logic fn valid_pair<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id: CellId, addr: Addr, f: Nat, g: Nat>(
+    cell: CellId -> Addr -> Nat -> Snap<Slot<T>> -> C,
+    l: &Storage<C, T>(asset, id, addr, f, cell),
+    r: &Storage<C, T>(asset, id, addr, g, cell),
+    different: @(cell(id, addr, f, l.state) !== cell(id, addr, g, r.state))
+) -> @(C::valid(C::join(cell(id, addr, f, l.state), cell(id, addr, g, r.state)))) {
+    Deed<C>::validate_two(&l.deed, &r.deed, different)
+}
+
+logic fn change_type<C: ?Discard + Charter, T: ?Discard, U: ?Discard, asset: Asset<C>, id: CellId, addr: Addr>(
+    from: CellId -> Addr -> Nat -> Snap<Slot<T>> -> C,
+    to: CellId -> Addr -> Nat -> Snap<Slot<U>> -> C,
+    s: Storage<C, T>(asset, id, addr, 1, from),
+    next: Snap<Slot<U>>,
+    frame: @(forall |r: C| C::valid(C::join(from(id, addr, 1, s.state), r))
+        ==> C::valid(C::join(to(id, addr, 1, next), r)))
+) -> (out: Storage<C, U>(asset, id, addr, 1, to), proof: @(out.state === next)) {
+    let Storage { state: _old, deed } = s;
+    let updated = Deed<C>::update(deed, to(id, addr, 1, next), frame);
+    (Storage { state: next, deed: updated }, _)
+}

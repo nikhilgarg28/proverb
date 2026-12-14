@@ -851,17 +851,7 @@ impl StepBody<'_, '_> {
                         mode: c::Mode::Val,
                     },
                     None => {
-                        // An explicit proof hole in a step result gets
-                        // its goal from the checked return signature.
-                        let t = if matches!(p.kind, t::ExprKind::Hole)
-                            && matches!(self.tys.d.ty(p.ty), t::Ty::Proof(_))
-                        {
-                            let id = self.next_id;
-                            self.next_id += 1;
-                            c::TmTree::Hole { id }
-                        } else {
-                            self.term(p)?
-                        };
+                        let t = self.proof_or_term(p)?;
                         c::LArg::Term {
                             t: c::tree::id(self.st, &t),
                         }
@@ -879,6 +869,19 @@ impl StepBody<'_, '_> {
     /// A call of a step, its `gives` bound to `binds` where given: the
     /// call's statement is added, and what it gives is returned as
     /// arguments, in order.
+    /// Proof arguments and results both have a checked expected type.
+    /// Leave an explicit hole for the checker at this exact call or return.
+    /// Ordinary logical arguments must still be given before search.
+    fn proof_or_term(&mut self, p: &t::Expr) -> R<c::TmTree> {
+        if matches!(p.kind, t::ExprKind::Hole) && matches!(self.tys.d.ty(p.ty), t::Ty::Proof(_)) {
+            let id = self.next_id;
+            self.next_id += 1;
+            Ok(c::TmTree::Hole { id })
+        } else {
+            self.term(p)
+        }
+    }
+
     fn call(&mut self, e: &t::Expr, binds: Vec<Option<t::LocalId>>) -> R<Vec<c::LArg>> {
         let node = e.node;
         let t::ExprKind::Call {
@@ -956,7 +959,7 @@ impl StepBody<'_, '_> {
                         }
                         largs[*i] = Some(arg);
                     } else {
-                        let t = self.term(a)?;
+                        let t = self.proof_or_term(a)?;
                         largs[*i] = Some(c::LArg::Term {
                             t: c::tree::id(self.st, &t),
                         });
@@ -997,7 +1000,19 @@ impl StepBody<'_, '_> {
         let mut subst = vec![];
         for (x, v) in solved {
             let Some(v) = v else {
-                return unsupported(node, "a step call whose generic arguments are not found");
+                return Err(super::Unsupported {
+                    node,
+                    construct: "an undetermined argument to a permission step",
+                    diagnostic: Some(super::SourceError {
+                        file: self.tys.d.file,
+                        code: crate::codes::UNDETERMINED_NEED.0,
+                        message: "the inputs to this step do not determine all permission indices",
+                        help: format!(
+                            "Specify `{x}` explicitly or pass a permission that determines it."
+                        ),
+                    }),
+                    internal: false,
+                });
             };
             indices.push(c::tree::id(self.st, &v));
             subst.push((x, v));

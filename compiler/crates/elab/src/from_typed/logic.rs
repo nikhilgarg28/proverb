@@ -1739,6 +1739,7 @@ impl Types<'_> {
         let params: &[t::TyParam] = match &self.d.kind {
             t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f) => &f.type_params,
             t::DeclKind::Impl(i) => &i.type_params,
+            t::DeclKind::Perm(p) => &p.type_params,
             t::DeclKind::Trait(tr) => {
                 let args = tr
                     .type_params
@@ -2375,19 +2376,25 @@ impl Types<'_> {
                         let mut terms = Vec::new();
                         let mut written = indices.iter();
                         let record = self.d.path_of(*path);
-                        if let Some(&(types, count)) = self.env.record_indices.get(record) {
+                        if let Some((carriers, count)) = self.env.record_indices.get(record) {
+                            let count = *count;
                             let short = record.strip_prefix("std::mem::").is_some_and(|name| {
                                 proverb_types::items::short_cell_indices(name, count, indices.len())
                             });
-                            if types != args.len() || (count != indices.len() && !short) {
+                            if carriers.len() != args.len() || (count != indices.len() && !short) {
                                 return unsupported(
                                     node,
                                     "a permission record without its declared indices",
                                 );
                             }
-                            for &arg in args {
-                                terms.push(self.permission_identity(node, arg)?);
-                                terms.push(self.snapshot_type(node, arg)?);
+                            for (&arg, &carrier) in args.iter().zip(carriers) {
+                                if carrier {
+                                    terms.push(self.model_type(node, arg)?);
+                                    terms.push(self.charter_witness(node, arg)?);
+                                } else {
+                                    terms.push(self.permission_identity(node, arg)?);
+                                    terms.push(self.snapshot_type(node, arg)?);
+                                }
                             }
                             // `p.addr` in the short form supplies both observations
                             // of exactly one pointer snapshot. The address cannot

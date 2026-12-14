@@ -10059,6 +10059,131 @@ logic fn forward<T: ?Discard, id: CellId, addr: Addr>(w: Wrapper<T>(id, addr))
 }
 
 #[test]
+fn partial_values_storage_keeps_the_deed_and_both_shares_in_sync() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("stake.prvb", s);
+        w.run(&["check", "stake.prvb", "--chapter13"])
+    };
+    // The isolated elaboration fixture uses two different natural indices.
+    // Here use the real libstd shares and exercise the very same calls.
+    let src = include_str!("../../elab/tests/permission-charter.prvb")
+        .replace("CellId, Addr}", "CellId, Addr, Frac}")
+        .replace("Nat", "Frac")
+        .replace(", 2,", ", Frac::half(),");
+    for good in [
+        &src,
+        &src.replace("to(id, addr, 1, next), frame", "to(id, addr, 1, next), _"),
+    ] {
+        let out = check(good);
+        assert!(out.status.success(), "{}", text(&out));
+    }
+    for (bad, code) in [
+        (
+            src.replace("state, deed: a }, Storage", "state, deed: b }, Storage"),
+            "P0310",
+        ),
+        (
+            src.replace(
+                "==> C::valid(C::join(cell(id, addr, 1, next), r))",
+                "==> C::valid(C::join(cell(id, addr, 1, s.state), r))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "s: Storage<C, T>(asset, id, addr, 1, from)",
+                "s: Storage<C, T>(asset, id, addr, Frac::half(), from)",
+            ),
+            "P0224",
+        ),
+        (
+            src.replace(
+                "addr: Addr>(\n    from:",
+                "addr: Addr, other: CellId>(\n    from:",
+            )
+            .replace(
+                "out: Storage<C, U>(asset, id,",
+                "out: Storage<C, U>(asset, other,",
+            ),
+            "P0321",
+        ),
+        (
+            src.replace("state: next, deed: updated", "state: next, deed: deed"),
+            "P0310",
+        ),
+        (
+            src.replace(
+                "C::valid(cell(id, addr, f, s.state))",
+                "C::valid(cell(id, addr, 1, s.state))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "s: Storage<C, T>(asset, id, addr, 1, cell)",
+                "s: Storage<C, T>(asset, id, addr, Frac::half(), cell)",
+            ),
+            "P0224",
+        ),
+        (
+            src.replace(
+                "f, l.state) !== cell(id, addr, g, r.state)",
+                "f, l.state) !== cell(id, addr, g, l.state)",
+            ),
+            "two borrowed stakes differ",
+        ),
+        (
+            src.replace(
+                "same: @(left.state === right.state)",
+                "same: @(left.state === left.state)",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "id, addr, 1, to), proof",
+                "id, addr, Frac::half(), to), proof",
+            ),
+            "P0224",
+        ),
+        (
+            src.replace(
+                "C::valid(C::join(to(id, addr, 1, next), r))",
+                "C::valid(C::join(from(id, addr, 1, s.state), r))",
+            ),
+            "permission requirement at this call",
+        ),
+        (
+            src.replace(
+                "update(deed, C::join(half, half), frame)",
+                "update(deed, half, frame)",
+            ),
+            "change to the deed's stake",
+        ),
+        (
+            src.replace(
+                "update(deed, C::join(half, half), frame)",
+                "update(deed, half, _)",
+            ),
+            "P0312",
+        ),
+        (
+            "use std::mem::CellStorage;\nfn main() {}".to_owned(),
+            "P0103",
+        ),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} for {bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_projects_only_its_own_proof() {
     let w = Workspace::new();
     let check = |s: &str| {

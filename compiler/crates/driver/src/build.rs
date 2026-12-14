@@ -257,6 +257,8 @@ fn build(
 enum PermissionProof<'a> {
     Field(&'a str),
     Argument,
+    Frame,
+    Distinct,
 }
 
 /// Resolve a failed proof at the call. Generated record constructors
@@ -307,6 +309,15 @@ fn permission_proof<'a>(
             .iter()
             .any(|(name, ty)| name == field && matches!(ty, LogicalTy::Ty { .. }))
             .then(|| PermissionProof::Field(field.strip_prefix("$evidence:").unwrap_or(field)));
+    }
+    // These are proof parameters of bound deed rules. Distinguish
+    // them from ordinary functions with similarly named arguments.
+    if source.program.trusted.iter().any(|(name, _)| name == g) {
+        return match (g.as_str(), field) {
+            ("Deed::update", "frame") => Some(PermissionProof::Frame),
+            ("Deed::validate_two", "ne") => Some(PermissionProof::Distinct),
+            _ => None,
+        };
     }
     // The ordinary logical parameters of a source step are in its
     // generic arguments. Its non-permission needs are proofs, as are
@@ -389,6 +400,16 @@ fn build_chapter13(
                         proverb_elab::codes::PROOF_NOT_FOUND.0,
                         format!("the proof for `{field}` does not match the permission's state"),
                         "Provide a proof about the permission being transferred and its current state.",
+                    ),
+                    PermissionProof::Frame => Failure::new(
+                        proverb_elab::codes::PROOF_NOT_FOUND.0,
+                        "this proof does not justify the change to the deed's stake",
+                        "Show that every other stake compatible with the old stake remains compatible with the new one.",
+                    ),
+                    PermissionProof::Distinct => Failure::new(
+                        proverb_elab::codes::PROOF_NOT_FOUND.0,
+                        "this proof does not show that the two borrowed stakes differ",
+                        "Prove inequality for the exact stakes described by the two deeds.",
                     ),
                     PermissionProof::Argument => Failure::new(
                         proverb_elab::codes::PROOF_NOT_FOUND.0,

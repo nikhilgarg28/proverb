@@ -225,6 +225,9 @@ conversion. The caller cannot supply a representation witness.
 - [x] Project proofs about the state of a borrowed record, including
   nested full and empty slot evidence. Accept matching explicit and
   inferred proofs. Reject a sibling's evidence in both call modes.
+- [x] Carry the exact charter witness through generic storage records.
+  Check both directions of a share transfer, pair validation and the
+  frame condition for an exclusive change of observation.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1505,3 +1508,29 @@ They do not create heap cells or allow a snapshot to grant ownership.
 The 562 Lean behavior cases passed. All 26 selected driver and replay
 tests passed, including the whole-value diagnostic, and workspace
 Clippy passed.
+
+### 2026-12-14, a charter parameter on storage
+
+An indexed permission can now be generic over its charter as well as
+its runtime payload. Each use passes the carrier and its checked charter
+implementation. A runtime payload keeps its nominal identity and snapshot
+type separately. Two new Lean programs distinguish borrowing the exact
+deed from substituting a different charter on the same carrier.
+
+The private helpers in std::mem use this to check the ledger part of an
+exclusive update, a change of description, and splitting and joining
+shares. They require the charter's preservation proof for each change.
+Each result carries the exact updated state. A proof hole is checked at
+the call, after the indices are fixed. An undetermined index gets P0321.
+An invalid update or a proof about the wrong borrowed pair gets P0312.
+
+These helpers cannot grant access to memory. The concrete heap asset,
+the correspondence between its observations and physical storage,
+and the checked accessors are still required.
+
+The 20 Chapter 13 tests passed over 876 exported fixtures. All 18
+source groups and 27 selected driver and replay tests passed, including
+the whole-input check. Workspace Clippy passed. Both native backends
+passed the combined 3,200 placement calls and 48 isolated release
+comparisons. The extra instructions on Cranelift borrowed projections
+persist.

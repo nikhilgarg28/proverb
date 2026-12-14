@@ -2859,7 +2859,13 @@ impl<'a> Emit<'a> {
             // a call of a logic function in run-time code, a lemma's
             // included, is logical code: its value is a term or a proof
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
-            K::CallExpr | K::MethodCall if self.calls_logic_fn(n) => {
+            // A generic parameter of a logical function can still
+            // receive an application of a logical arrow. Its callee is
+            // a term, so there is no item in the runtime call table.
+            K::CallExpr | K::MethodCall
+                if self.calls_logic_fn(n)
+                    || (n.kind() == K::CallExpr && self.applies_function(n)) =>
+            {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;
