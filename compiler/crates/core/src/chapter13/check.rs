@@ -6378,11 +6378,17 @@ pub struct Session {
 pub struct Changes {
     pub bodies: std::collections::HashSet<String>,
     pub initializers: bool,
+    /// Declaration checks were retained after validating the complete
+    /// environment and the presence of ordinary definitions.
+    pub declarations_reused: bool,
 }
 
 struct Snapshot {
     lineage: Vec<proverb_store::terms::Layer>,
     environment: Program,
+    // Body presence matters to primitive signatures and logical results
+    // even when all declaration rows are identical.
+    defined: Vec<bool>,
     reads: Dependencies,
     bodies: crate::intern::FxMap<String, Stmt>,
     // Sparse. Store only solutions that escaped checking, keyed by
@@ -6442,8 +6448,8 @@ impl Session {
         self.changed.as_ref()
     }
 
-    /// Re-run global checks even when every body is unchanged. Only a
-    /// successful check replaces the previous snapshot. This entry has
+    /// Recheck the namespace, kernel admission and erased-call graph on
+    /// every revision. Only a successful check replaces the snapshot. This entry has
     /// neither an external library prefix nor a proof-search callback.
     pub fn check<'a>(
         &mut self,
@@ -6457,7 +6463,7 @@ impl Session {
 }
 
 impl Snapshot {
-    fn capture(st: &Store, p: &Program, prefix: usize) -> Self {
+    fn capture(st: &Store, p: &Program, prefix: usize, defined: Vec<bool>) -> Self {
         let mut environment = p.clone();
         let bodies = std::mem::take(&mut environment.bodies)
             .into_suffix(prefix)
@@ -6465,6 +6471,7 @@ impl Snapshot {
         Self {
             lineage: st.lineage(),
             environment,
+            defined,
             reads: Dependencies::default(),
             bodies,
             solutions: Default::default(),
@@ -6537,34 +6544,11 @@ impl Snapshot {
     }
 }
 
-fn check_program_bodies(
-    st: &mut Store,
-    p: &Program,
-    search: Option<&dyn Search>,
-    failed: Option<&mut Vec<CoreError>>,
-    library: Option<&super::kernel::LibraryKernel>,
-    plan: BodySchedule<'_>,
-    session: Option<&mut Session>,
-) -> Chk<Answers> {
-    let base = match library {
-        None => None,
-        Some(lib) => Some(lib.prefix(st, p).ok_or_else(|| {
-            CoreError::new(
-                Rule::SyntaxDecls,
-                "the program does not extend this checked library in its store",
-            )
-        })?),
-    };
-    let BodyIndex {
-        jobs: mut bodies,
-        defined,
-    } = function_bodies(st, p, base)?;
-    // `core.any.kernel`: the constants of the trait value types it writes
-    let p = &*super::any::with_any_types(st, p);
-    let k = Kernel::new_over(st, p, library);
-    if let Some((decl, why)) = k.admission_error() {
-        return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
-    }
+/// Checks decided by the declaration environment, initializers and
+/// body-presence bits. Ordinary body contents must never be consulted
+/// here: their judgments and the erased call graph have separate inputs.
+fn declaration_checks(k: &Kernel<'_>, st: &mut Store, defined: &[bool]) -> Chk<()> {
+    let p = k.program;
     // termination by form (RFC 0044) and finite types (RFC 0045)
     super::founded::founded_ok(p)?;
     super::founded::finite_ok(p)?;
@@ -6586,7 +6570,7 @@ fn check_program_bodies(
                 );
             }
             if i.proved() {
-                prim_bound_ok(&k, st, i, sig).map_err(|e| e.in_decl(name))?;
+                prim_bound_ok(k, st, i, sig).map_err(|e| e.in_decl(name))?;
             }
         }
     }
@@ -6658,6 +6642,49 @@ fn check_program_bodies(
             );
         }
     }
+    Ok(())
+}
+
+fn check_program_bodies(
+    st: &mut Store,
+    p: &Program,
+    search: Option<&dyn Search>,
+    failed: Option<&mut Vec<CoreError>>,
+    library: Option<&super::kernel::LibraryKernel>,
+    plan: BodySchedule<'_>,
+    session: Option<&mut Session>,
+) -> Chk<Answers> {
+    let base = match library {
+        None => None,
+        Some(lib) => Some(lib.prefix(st, p).ok_or_else(|| {
+            CoreError::new(
+                Rule::SyntaxDecls,
+                "the program does not extend this checked library in its store",
+            )
+        })?),
+    };
+    let BodyIndex {
+        jobs: mut bodies,
+        defined,
+    } = function_bodies(st, p, base)?;
+    // `core.any.kernel`: the constants of the trait value types it writes
+    let p = &*super::any::with_any_types(st, p);
+    let k = Kernel::new_over(st, p, library);
+    if let Some((decl, why)) = k.admission_error() {
+        return Err(CoreError::new(Rule::SyntaxDecls, why).in_decl(&decl));
+    }
+    // Match only after generating the trait-value declarations: a
+    // body edit can change that set without changing a written signature.
+    let changes = session.as_deref().and_then(|s| {
+        let old = s.previous.as_ref()?;
+        let data = old.modified_statics(st, p)?;
+        let reuse = data.is_empty() && old.defined == defined;
+        Some((data, reuse))
+    });
+    let declarations_reused = changes.as_ref().is_some_and(|(_, reuse)| *reuse);
+    if !declarations_reused {
+        declaration_checks(&k, st, &defined)?;
+    }
     // Check one graph, including erased permission steps stored in bodies.
     let erased_bodies: Vec<_> = bodies
         .iter()
@@ -6665,15 +6692,16 @@ fn check_program_bodies(
         .map(|b| (b.name, b.body))
         .collect();
     erase::erased_acyclic(&p.traits, &p.impls, &erased_bodies)?;
-    impls_ok(&k, st, base)?;
+    // Implementation checking reads signatures, witnesses and the
+    // pinned library prefix. Preserve its position after cycle diagnostics.
+    if !declarations_reused {
+        impls_ok(&k, st, base)?;
+    }
     if let Some(session) = session {
         // A partial, diagnostic-only pass must never publish judgments.
         assert!(failed.is_none());
         let prefix = base.map_or(0, |b| b.bodies.len());
-        let previous = session
-            .previous
-            .as_mut()
-            .and_then(|old| old.modified_statics(st, p).map(|data| (old, data)));
+        let previous = session.previous.as_mut().zip(changes.map(|(data, _)| data));
         let mut invalidated = Vec::new();
         let mut reads = Dependencies::default();
         let mut changed = Vec::new();
@@ -6711,6 +6739,7 @@ fn check_program_bodies(
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, data)) = previous {
+            old.defined = defined;
             let mut edits = std::collections::HashSet::new();
             if !data.is_empty() {
                 old.environment.statics = p.statics.clone();
@@ -6758,10 +6787,11 @@ fn check_program_bodies(
             session.changed = Some(Changes {
                 bodies: edits,
                 initializers: !data.is_empty(),
+                declarations_reused,
             });
         } else {
             session.changed = None;
-            session.previous = Some(Snapshot::capture(st, p, prefix));
+            session.previous = Some(Snapshot::capture(st, p, prefix, defined));
         }
         let snapshot = session.previous.as_mut().unwrap();
         snapshot.reads.extend(reads);

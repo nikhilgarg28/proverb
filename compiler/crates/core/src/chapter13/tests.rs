@@ -159,6 +159,12 @@ fn check_corpus(parallel: bool) {
                     );
                     if let Ok(reused) = outcome {
                         assert_eq!(reused > 0, threads == 1, "{}", fixture.name);
+                        assert_eq!(
+                            session.changes().is_some_and(|c| c.declarations_reused),
+                            threads == 1,
+                            "{}",
+                            fixture.name
+                        );
                     }
                     assert_eq!(live, expected, "{}", fixture.name);
                 }
@@ -180,6 +186,24 @@ fn check_corpus(parallel: bool) {
         } else {
             super::check::check_program(&mut st, &whole)
         };
+        if parallel && verdict.is_ok() {
+            // Replay all accepted ordinary cases as well as the hole
+            // fixtures above. Vary the worker count on the warm pass.
+            let mut session = super::check::Session::default();
+            assert_eq!(session.check(&mut st, &whole, 2), Ok(0), "{}", fixture.name);
+            let warm = session.check(&mut st, &whole, 1);
+            assert_eq!(
+                warm,
+                Ok(whole.bodies.len() + whole.erased_fns.len()),
+                "{}",
+                fixture.name
+            );
+            assert!(
+                session.changes().unwrap().declarations_reused,
+                "{}",
+                fixture.name
+            );
+        }
         if verdict.as_ref().err() != fixture.error.as_ref() {
             disagreements.push(format!(
                 "{}: model {:?}, compiler {:?}",
