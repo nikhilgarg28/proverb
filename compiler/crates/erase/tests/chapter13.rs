@@ -365,6 +365,16 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     assert_eq!(updated.retained_checks, judgments - 1);
     assert_ne!(updated.ir(), &pinned);
     assert_eq!(updated.linked_instances, 1);
+    let base = Arc::downgrade(&pinned);
+    let changed = updated.patched_functions_since(&base).unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(updated.ir().functions[changed[0]].name, "leaf");
+    let identical_copy = Arc::new((*pinned).clone());
+    assert!(
+        updated
+            .patched_functions_since(&Arc::downgrade(&identical_copy))
+            .is_none()
+    );
     assert_eq!(
         **updated.ir(),
         erase_with(updated.checked(), target, AlwaysSpecialize, 1).unwrap()
@@ -388,6 +398,11 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     assert_eq!(proof.retained_checks, judgments - 1);
     assert_eq!(proof.lowered_instances, 1);
     assert_eq!(proof.linked_instances, 0);
+    assert!(proof.patched_functions_since(&base).is_none());
+    assert_eq!(
+        proof.patched_functions_since(&Arc::downgrade(&specialized)),
+        Some(&[][..])
+    );
     assert!(Arc::ptr_eq(proof.ir(), &specialized));
     let last = proof.ir().clone();
 
@@ -456,12 +471,18 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
         erase_with(redirected.checked(), target, AlwaysShare, 1).unwrap()
     );
 
+    let redirected_base = Arc::downgrade(redirected.ir());
     // Replacing the root call by a generic import changes discovery.
     // Restore the full collector even if the old graph had another caller.
     let alternate = p.bodies.iter().position(|(n, _)| n == "alternate").unwrap();
     p.bodies[main].1 = p.bodies[alternate].1.clone();
     let generic_call = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(generic_call.lowered_instances, 1);
+    assert!(
+        generic_call
+            .patched_functions_since(&redirected_base)
+            .is_none()
+    );
     assert_eq!(
         generic_call.linked_instances,
         generic_call.ir().functions.len()
@@ -753,6 +774,10 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
         (total, 0)
     );
     assert_ne!(unused.ir(), &pinned);
+    assert_eq!(
+        unused.patched_functions_since(&Arc::downgrade(&pinned)),
+        Some(&[][..])
+    );
     assert_eq!(
         **unused.ir(),
         erase_with(unused.checked(), target, AlwaysSpecialize, 1).unwrap()
