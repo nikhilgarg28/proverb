@@ -248,9 +248,15 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
         let live = session.check(&mut st, &p, 2);
         if value == "True.intro" {
             assert_eq!(live.unwrap_err(), fresh.unwrap_err());
+            // A failed candidate never replaces the successful admission.
+            local.definitions[0].value = term("Bool.false");
+            let repaired = local.clone().after(c::prelude());
+            session.check(&mut st, &repaired, 1).unwrap();
+            assert!(session.admission_reused());
             continue;
         }
         fresh.unwrap();
+        assert!(!session.admission_reused());
         let total = p.bodies.len() + p.erased_fns.len();
         assert_eq!(live.unwrap(), if reuse { total } else { 0 });
         assert_eq!(
@@ -260,6 +266,29 @@ fn opaque_values_must_pass_admission_before_reusing_their_clients() {
             reuse
         );
     }
+}
+
+#[test]
+fn runtime_interfaces_and_reserved_logic_names_have_different_dependencies() {
+    let mut st = c::new_store();
+    let mut session = c::check::Session::default();
+    let mut p = read(&mut st, two_bool_functions()).after(c::prelude());
+    session.check(&mut st, &p, 1).unwrap();
+    assert!(!session.admission_reused());
+    p.fns.push((
+        "another".into(),
+        p.fns.iter().find(|(n, _)| n == "a").unwrap().1.clone(),
+    ));
+    c::check::check_program(&mut st, &p).unwrap();
+    assert_eq!(session.check(&mut st, &p, 2).unwrap(), 0);
+    assert!(session.changes().is_none());
+    assert!(session.admission_reused());
+    p.reserved.push("ExtraReservedName".into());
+    c::check::check_program(&mut st, &p).unwrap();
+    session.check(&mut st, &p, 1).unwrap();
+    assert!(!session.admission_reused());
+    session.check(&mut st, &p, 2).unwrap();
+    assert!(session.admission_reused());
 }
 
 #[test]
@@ -280,10 +309,12 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
         total - 1
     );
     assert!(session.changes().unwrap().declarations_reused);
+    assert!(session.admission_reused());
     let mut removed = p.clone();
     removed["bodies"].as_array_mut().unwrap().pop();
     assert_eq!(check(&mut st, &mut session, removed, 1).unwrap(), total - 1);
     assert!(!session.changes().unwrap().declarations_reused);
+    assert!(session.admission_reused());
     assert_eq!(
         check(&mut st, &mut session, p.clone(), 2).unwrap(),
         total - 1
@@ -312,6 +343,8 @@ fn live_reuse_requires_identical_interfaces_and_store_ancestry() {
     );
     assert_eq!(check(&mut left, &mut session, p.clone(), 1).unwrap(), total);
     assert_eq!(check(&mut right, &mut session, p.clone(), 1).unwrap(), 0);
+    assert!(session.changes().is_none());
+    assert!(!session.admission_reused());
     assert_eq!(check(&mut c::new_store(), &mut session, p, 2).unwrap(), 0);
 }
 
