@@ -282,24 +282,25 @@ pub struct Checker<'k, 'p, 'x> {
     /// With no search a program holding one is rejected.
     search: Option<&'k dyn Search>,
     fills: Vec<(u32, Tm)>,
-    reads: StaticReads,
+    reads: BodyReads,
 }
 
 #[derive(Default)]
-struct StaticReads {
+struct BodyReads {
     // Positions stay local to a checked environment. Reordering or
     // renaming any static invalidates the entire snapshot.
-    positions: Vec<usize>,
+    statics: Vec<usize>,
+    signatures: Vec<usize>,
 }
 
-impl StaticReads {
+impl BodyReads {
     fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
         // Even a lookup which misses is covered by the declaration
         // environment: changing the set of names invalidates all bodies.
         let index = k.immutable_position(name)?;
         let decl = &k.program.statics[index];
-        if !self.positions.contains(&index) {
-            self.positions.push(index);
+        if !self.statics.contains(&index) {
+            self.statics.push(index);
         }
         Some(decl)
     }
@@ -313,7 +314,7 @@ pub struct SearchContext<'a, 'p> {
     /// compound term, `complete` can inspect the holes in the term.
     pub hole: Option<u32>,
     pub kernel: &'a Kernel<'p>,
-    reads: &'a mut StaticReads,
+    reads: &'a mut BodyReads,
 }
 
 impl<'p> SearchContext<'_, 'p> {
@@ -322,11 +323,11 @@ impl<'p> SearchContext<'_, 'p> {
     }
 }
 
-type Dependencies = crate::intern::FxMap<String, StaticReads>;
+type Dependencies = crate::intern::FxMap<String, BodyReads>;
 
 struct BodyResult {
     fills: Vec<(u32, Tm)>,
-    reads: StaticReads,
+    reads: BodyReads,
 }
 
 /// Elaboration's search for the proofs it leaves as holes (`elab.hole`):
@@ -366,7 +367,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             diffs: vec![],
             search: None,
             fills: vec![],
-            reads: StaticReads::default(),
+            reads: BodyReads::default(),
         }
     }
 
@@ -6334,6 +6335,7 @@ fn held_rows_ok(st: &mut Store, sig: &FnSig) -> bool {
 /// Normalize the two serialized body representations before checking any
 /// calls. No declaration can shadow another source of callable signatures.
 struct Body<'a> {
+    signature: Option<usize>,
     slot: Slot,
     name: &'a str,
     sig: &'a FnSig,
@@ -6415,6 +6417,7 @@ fn function_bodies<'a>(
             .in_decl(name));
         };
         bodies.push(Body {
+            signature: None,
             slot: Slot::Erased(i),
             name,
             sig,
@@ -6435,6 +6438,7 @@ fn function_bodies<'a>(
         }
         let sig = &p.fns[slot].1;
         bodies.push(Body {
+            signature: Some(slot),
             slot: Slot::Ordinary(i),
             name,
             sig,
@@ -6476,13 +6480,28 @@ pub struct Changes {
 }
 
 struct EnvironmentChanges {
+    signatures: Vec<usize>,
     initializers: Vec<usize>,
     definitions: bool,
 }
 
 impl EnvironmentChanges {
     fn unchanged(&self) -> bool {
-        self.initializers.is_empty() && !self.definitions
+        self.signatures.is_empty() && self.initializers.is_empty() && !self.definitions
+    }
+
+    fn affects(&self, job: &Body<'_>, reads: &Dependencies) -> bool {
+        if self.definitions || (self.signatures.is_empty() && self.initializers.is_empty()) {
+            return self.definitions;
+        }
+        let changed = |i: &usize| self.signatures.binary_search(i).is_ok();
+        job.signature.as_ref().is_some_and(changed)
+            || reads.get(job.name).is_some_and(|r| {
+                r.signatures.iter().any(changed)
+                    || r.statics
+                        .iter()
+                        .any(|i| self.initializers.binary_search(i).is_ok())
+            })
     }
 }
 
@@ -6622,7 +6641,7 @@ impl Snapshot {
         // adding a Program field without deciding its role a build error.
         macro_rules! same_environment {
             ($($field:ident),+ $(,)?) => {{
-                let Program { bodies: _, statics: _, definitions: _, inductives: _, reserved: _, $($field),+ } = p;
+                let Program { bodies: _, fns: _, statics: _, definitions: _, inductives: _, reserved: _, $($field),+ } = p;
                 true $(&& $field == &self.environment.$field)+
             }};
         }
@@ -6634,13 +6653,30 @@ impl Snapshot {
             impls,
             perms,
             records,
-            fns,
             trusted,
             erased_fns,
             bound,
         ) || p.statics.len() != self.environment.statics.len()
         {
             return None;
+        }
+        // Ordinary signatures have stable positions only within matching
+        // namespaces. Every other callable table is compared above.
+        if p.fns.len() != self.environment.fns.len() {
+            return None;
+        }
+        let mut signatures = Vec::new();
+        if p.fns != self.environment.fns {
+            for (i, ((old_name, old), (name, new))) in
+                self.environment.fns.iter().zip(&p.fns).enumerate()
+            {
+                if old_name != name {
+                    return None;
+                }
+                if old != new {
+                    signatures.push(i);
+                }
+            }
         }
         let mut initializers = Vec::new();
         for (index, (old, new)) in self
@@ -6670,6 +6706,7 @@ impl Snapshot {
         // Logical equations affect admission, conversion and search. The
         // eraser sees only structural types, indices and the filled program.
         Some(EnvironmentChanges {
+            signatures,
             initializers,
             definitions: !admission_reused
                 && !self
@@ -6842,12 +6879,13 @@ fn check_program_bodies(
     let admission = (session.is_some() && !admission_reused).then(|| k.fork_logic());
     let changes = old.and_then(|old| {
         let delta = old.environment_changes(p, admission_reused)?;
-        // Matching covers traits, implementations, signatures and the
-        // entire erased_fns table. The bitmap also detects removals.
+        // A signature change can change erased status or call expansion.
+        // Recheck declarations and cycles even if no body reads the edit.
         let same_set = old.defined == defined;
         let declarations = same_set && delta.unchanged();
         // Permission steps can also live in ordinary body storage.
         let graph = same_set
+            && delta.signatures.is_empty()
             && bodies.iter().all(|b| {
                 b.checked
                     || !b.sig.erased
@@ -6898,14 +6936,7 @@ fn check_program_bodies(
                     || (erased_graph_reused && job.sig.erased)
                     || old.bodies.get(job.name) == Some(job.body)
                 {
-                    if delta.definitions
-                        || (!delta.initializers.is_empty()
-                            && old.reads.get(job.name).is_some_and(|r| {
-                                r.positions
-                                    .iter()
-                                    .any(|i| delta.initializers.binary_search(i).is_ok())
-                            }))
-                    {
+                    if delta.affects(job, &old.reads) {
                         invalidated.push(job.name);
                         continue;
                     }
@@ -6919,8 +6950,7 @@ fn check_program_bodies(
                 }
             }
         }
-        let track = (!p.statics.is_empty()).then_some(&mut reads);
-        let mut fills = check_local(st, k, bodies, search, None, plan, track)?;
+        let mut fills = check_local(st, k, bodies, search, None, plan, Some(&mut reads))?;
         // Commit only after success. A changed body can refer to a new
         // layer, so even partial updates must advance the store lineage.
         if let Some((old, delta)) = previous {
@@ -6929,6 +6959,9 @@ fn check_program_bodies(
             if let Some(logic) = admission {
                 old.admission = logic;
                 old.environment.definitions = p.definitions.clone();
+            }
+            if !delta.signatures.is_empty() {
+                old.environment.fns = p.fns.clone();
             }
             if !delta.initializers.is_empty() {
                 old.environment.statics = p.statics.clone();
@@ -6947,7 +6980,7 @@ fn check_program_bodies(
                     }
                 }
             }
-            if !admission_reused || !delta.initializers.is_empty() || !changed.is_empty() {
+            if !admission_reused || !delta.unchanged() || !changed.is_empty() {
                 old.lineage = st.lineage();
                 for (name, body) in changed {
                     edits.insert(name.to_owned());
@@ -6975,7 +7008,9 @@ fn check_program_bodies(
                 old.solutions.remove(name);
                 old.reads.remove(name);
             }
-            session.changed = Some(Changes {
+            // Signature readers suffice for checking. Erasure and linking
+            // also use the interface directly, so force their cold path.
+            session.changed = delta.signatures.is_empty().then_some(Changes {
                 bodies: edits,
                 initializers: delta.initializers,
                 declarations_reused,
@@ -7012,6 +7047,22 @@ fn check_program_bodies(
     check_local(st, k, bodies, search, failed, plan, None)
 }
 
+// Only the outer scheduled check owns the signature log. A search may
+// itself call check_fn_with on the same kernel or one of its scoped views.
+fn check_job(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    sig: &FnSig,
+    body: &Stmt,
+    search: Option<&dyn Search>,
+) -> Chk<BodyResult> {
+    let result = check_recorded(k, st, sig, body, search);
+    let signatures = k.take_signatures();
+    let mut result = result?;
+    result.reads.signatures = signatures;
+    Ok(result)
+}
+
 fn check_local(
     st: &mut Store,
     mut k: Kernel<'_>,
@@ -7021,8 +7072,9 @@ fn check_local(
     plan: BodySchedule<'_>,
     mut dependencies: Option<&mut Dependencies>,
 ) -> Chk<Answers> {
-    let mut record = |name: &str, reads: StaticReads| {
-        if !reads.positions.is_empty()
+    let tracking = dependencies.is_some();
+    let mut record = |name: &str, reads: BodyReads| {
+        if (!reads.statics.is_empty() || !reads.signatures.is_empty())
             && let Some(map) = &mut dependencies
         {
             map.insert(name.to_owned(), reads);
@@ -7078,12 +7130,15 @@ fn check_local(
                 let logic = k.worker();
                 move || {
                     let mut kernel = logic();
+                    if tracking {
+                        kernel.record_signatures();
+                    }
                     let mut local = Store::over_sealed(shared.clone());
                     move |i: usize| {
                         let job = &jobs[i];
                         kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
                         let BodyResult { mut fills, reads } =
-                            check_recorded(&kernel, &mut local, job.sig, job.body, search)?;
+                            check_job(&kernel, &mut local, job.sig, job.body, search)?;
                         if fills.is_empty() {
                             return Ok((reads, None));
                         }
@@ -7118,7 +7173,11 @@ fn check_local(
         )?;
         return Ok(out);
     }
+    if tracking {
+        k.record_signatures();
+    }
     for Body {
+        signature: _,
         slot,
         name,
         sig,
@@ -7130,7 +7189,7 @@ fn check_local(
             continue;
         }
         k.scope = super::any::fn_scope(st, sig, body);
-        match check_recorded(&k, st, sig, body, search) {
+        match check_job(&k, st, sig, body, search) {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);
                 if !fills.is_empty() {
