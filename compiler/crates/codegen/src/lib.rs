@@ -69,29 +69,36 @@ pub struct VerifiedProgram {
 }
 impl VerifiedProgram {
     pub fn new(program: Program, threads: usize) -> Result<Self> {
-        Interface::new(&program, threads)?;
-        Ok(Self {
-            program: program.into(),
-            plans: Default::default(),
-        })
+        Self::publish(program.into(), None, threads).map(|(verified, _)| verified)
     }
 
-    /// Share the previous interface check only for the very same
-    /// immutable arena. A changed link must pass verification in full.
+    /// Validate an immutable candidate and count retained function checks.
+    /// A new arena always gets fresh native plans and publication checks.
+    pub fn publish(
+        program: std::sync::Arc<Program>,
+        previous: Option<&Self>,
+        threads: usize,
+    ) -> Result<(Self, usize)> {
+        if let Some(old) = previous.filter(|p| std::sync::Arc::ptr_eq(&program, &p.program)) {
+            return Ok((old.clone(), program.functions.len()));
+        }
+        let retained = verify::verify_after(&program, previous, threads)?;
+        foreign::validate_interface(&program)?;
+        Ok((
+            Self {
+                program,
+                plans: Default::default(),
+            },
+            retained,
+        ))
+    }
+
     pub fn for_revision(
         revision: &proverb_erase::chapter13::Revision<'_>,
         previous: Option<&Self>,
         threads: usize,
     ) -> Result<Self> {
-        let ir = revision.ir();
-        if let Some(old) = previous.filter(|p| std::sync::Arc::ptr_eq(ir, &p.program)) {
-            return Ok(old.clone());
-        }
-        Interface::new(ir, threads)?;
-        Ok(Self {
-            program: ir.clone(),
-            plans: Default::default(),
-        })
+        Self::publish(revision.ir().clone(), previous, threads).map(|(verified, _)| verified)
     }
 
     pub fn interface(&self) -> Interface<'_> {
