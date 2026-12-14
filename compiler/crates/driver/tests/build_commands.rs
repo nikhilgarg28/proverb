@@ -4626,6 +4626,43 @@ fn chapter13_checks_unused_initializers() {
 }
 
 #[test]
+fn chapter13_constructor_facts_require_sameness_across_edits() {
+    let w = Workspace::new();
+    let run = |op: &str, cache: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "fn get(m: Option<u32>) -> u32 needs(@(matches!(m, Some(_)))) {{ 1 }}
+                 fn wrap(m: Option<u32>, x: u32) -> u32 needs(h: @(m {op} Some(x))) {{ get(m) }}"
+            ),
+        );
+        w.command(&["check", "--chapter13", "--loose", "."])
+            .env("PROVERB_KV_DIR", w.0.join(cache))
+            .output()
+            .unwrap()
+    };
+    success(run("===", "live"));
+    for cache in ["live", "cold"] {
+        let out = run("==", cache);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(text(&out).contains("cannot prove"), "{}", text(&out));
+    }
+    success(run("===", "live"));
+}
+
+#[test]
+fn chapter13_model_comparisons_keep_selected_evidence() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::logical::PartialEquiv;
+         logic fn mixed<T: Logical + Copy + PartialEquiv>(a:T, b:T, c:T) -> Prop { a === b == c }
+         fn array(a: &[u32; 2], b: &[u32; 2]) needs(h: @(a == b)) { prove!(a == b); }",
+    );
+    success(w.run(&["check", "--chapter13", "--loose", "."]));
+}
+
+#[test]
 fn chapter13_keeps_path_borrows_until_their_lexical_exit() {
     let w = Workspace::new();
     let pair = "struct Pair { x: u32, y: u32 }";

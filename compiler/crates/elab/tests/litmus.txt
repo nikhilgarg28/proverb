@@ -74,7 +74,6 @@ logic-facts/negated-condition-after-break.reject.prvb: 1 left out
 logic-facts/negated-condition-no-break.accept.prvb: core accepts
 logic-facts/short-circuit-fact.accept.prvb: core accepts
 logic-fn/create-is-not-a-term.reject.prvb: P0230
-logic-hole/constructor-facts.accept.prvb: 3 left out
 logic-hole/hole-does-not-instantiate.reject.prvb: 1 left out
 logic-hole/linear-combination.accept.prvb: P0312
 logic-hole/linear-implies-fact.reject.prvb: P0312
@@ -209,8 +208,8 @@ type-numeric/checked-shifts.accept.prvb: 7 left out
 type-numeric/explicit-proof-field.accept.prvb: 2 left out
 type-numeric/false-proof-hole.reject.prvb: 2 left out
 type-numeric/integer-bytes.accept.prvb: 3 left out
-type-numeric/lexicographic.accept.prvb: 8 left out
-type-numeric/lexicographic.reject.prvb: 8 left out
+type-numeric/lexicographic.accept.prvb: 10 left out
+type-numeric/lexicographic.reject.prvb: 10 left out
 type-numeric/logical-division.accept.prvb: 2 left out
 type-numeric/logical-division.reject.prvb: 1 left out
 type-numeric/logical-result.accept.prvb: 1 left out
@@ -254,10 +253,10 @@ type-numeric/truncate.accept.prvb: 3 left out
 type-numeric/truncate.reject.prvb: 1 left out
 type-numeric/tuple-accessor.accept.prvb: 2 left out
 type-numeric/tuple-accessor.reject.prvb: 1 left out
-type-numeric/tuple-arity.accept.prvb: 6 left out
-type-numeric/unreached-unordered.accept.prvb: 8 left out
+type-numeric/tuple-arity.accept.prvb: 8 left out
+type-numeric/unreached-unordered.accept.prvb: 9 left out
 type-numeric/unsigned-negation.accept.prvb: 1 left out
-type-numeric/variant-order.accept.prvb: 7 left out
+type-numeric/variant-order.accept.prvb: 9 left out
 type-numeric/zero-counts.accept.prvb: 3 left out
 type-numeric/zero-counts.reject.prvb: 1 left out
 types-class/not-discard-dropped.reject.prvb: core rejects
