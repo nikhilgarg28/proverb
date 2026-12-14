@@ -290,8 +290,10 @@ are outside this availability check.
 For an abstract type parameter, logical `==` and `!=` require comparison
 evidence even on an explicit `ModelOf<T>` or inside a chain. A standard
 `PartialEq` bound supplies that evidence, including through a supertrait.
-`===` and `!==` need no bound. This checks availability only. Elaboration
-still has to distinguish the relation from sameness on nonprimitive models.
+The check follows tuple and standard aggregate components, including
+the payload of an empty variant. Tuple models have equivalence only
+through arity 12. `===` and `!==` need no bound or arity limit.
+This checks availability only. Elaboration still has to distinguish the relation from sameness on nonprimitive models.
 
 Every struct-literal field is explicit, including logical values, proofs
 and permissions. This stage checks presence, duplicates and visibility;
