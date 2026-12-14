@@ -11,7 +11,7 @@ names need no import is the table of `mod.prelude`.
 | `option`, `result` | `Option` and `Result`, with the methods the specification uses |
 | `class` | `Drop`. `Copy`, `Discard` and `Logical` are declared by `mod.std.builtin` |
 | `cmp`, `clone` | The comparison traits and `Ordering`, and `Clone` (`gen.std`) |
-| `logical` | `Model`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
+| `logical` | `Model`, `PartialEquiv`, and the logic functions on `Nat` that the integer methods are stated with. `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and `final` are declared by `mod.std.builtin` |
 | `lifetime` | Opaque `Lifetime`, shared `Ref`, borrowed `Alive`, copy reads and shared accessors |
 | `ops` | `assert` |
 | `test` | Consuming test reports, unit and Result conversions, and the Boolean `expect` helper |
@@ -27,6 +27,47 @@ until it is written, the compiler finds those names in their modules with
 no declaration (`PLANNED` in `compiler/crates/resolve/src/names.rs`,
 [issues/compiler-reads-std.md](../issues/compiler-reads-std.md)), so that
 programs import them from where they will be.
+
+## Logical equality
+
+In logical code, `a == b` calls `std::logical::PartialEquiv::equiv` on
+the logical values. `a != b` negates that proposition. Use `===` for
+exact equality, including inside the definition of a relation.
+
+```proverb
+use std::logical::{ModelOf, PartialEquiv};
+
+struct Record { key: u32, ignored: u32 }
+
+impl PartialEquiv for ModelOf<Record> {
+    logic fn equiv(a: Self, b: Self) -> Prop { a.key === b.key }
+}
+
+logic fn same_key(a: ModelOf<Record>, b: ModelOf<Record>) -> Prop { a == b }
+```
+
+Runtime `PartialEq` requires `ModelOf<Self>: PartialEquiv`. A function
+with `T: PartialEq` can therefore compare two `ModelOf<T>` values.
+A generic logical value needs its own `PartialEquiv` bound.
+`Equiv` adds reflexivity. The runtime trait `Eq` requires that guarantee
+on the model. The proposed `ExactEquiv` also requires that equivalence
+imply sameness, so an implementation comparing only `key` cannot claim it.
+
+```proverb
+use std::logical::{PartialEquiv, Equiv, ExactEquiv};
+
+#[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+struct Point { x: Nat, y: Nat }
+
+#[derive(Model, PartialEq, Eq)]
+#[model(derive(PartialEquiv, Equiv, ExactEquiv))]
+struct Pixel { x: u32, y: u32 }
+```
+
+The model exists even without `derive(Model)`. Its comparisons are
+opt-in. List the laws you need along with their prerequisites. Each
+structural derive compares matching fields or matching variant payloads
+and requires its own guarantee on each component.
 
 ## How it is written
 

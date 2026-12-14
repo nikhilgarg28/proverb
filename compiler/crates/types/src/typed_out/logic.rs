@@ -938,6 +938,9 @@ impl<'a> Emit<'a> {
             Kind::Int(_) | Kind::Char => t::Ty::Nat,
             Kind::Bool => t::Ty::Bool,
             k if k.logical() => return Ok(None),
+            Kind::Param(i) if self.generics.get(i as usize).is_some_and(|g| g.logical) => {
+                return Ok(None);
+            }
             Kind::Adt(id, _) if self.sigs.adts.get(&id).is_some_and(|a| a.logical) => {
                 return Ok(None);
             }
@@ -1140,11 +1143,23 @@ impl<'a> Emit<'a> {
             let (sig, callee) = self.any_callee(n)?;
             let args = vec![self.term(a)?, self.term(b)?];
             let needs = self.call_needs(n, sig, &callee.types)?;
-            return Ok(t::ExprKind::Call {
+            let call = t::ExprKind::Call {
                 callee,
                 args,
                 needs,
-            });
+            };
+            if self.operator_token(n) == Some("!=") {
+                return Ok(t::ExprKind::LogicOp {
+                    op: L::Not,
+                    args: vec![t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty: self.intern(t::Ty::Prop),
+                        role: t::Role::Prop,
+                        kind: call,
+                    }],
+                });
+            }
+            return Ok(call);
         }
         let token = self.operator_token(n).unwrap_or("");
         if let Some(operands) = self.named_chain(n, token) {

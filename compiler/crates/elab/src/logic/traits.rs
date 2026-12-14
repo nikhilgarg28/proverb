@@ -68,7 +68,40 @@ pub(super) struct Task {
     pub file: FileId,
     pub name: String,
 }
+// Pure logical fields have no runtime layout. Use the same named product
+// encoding as structural models, with the actual logical field types.
+struct LogicalRecord {
+    tail: Term,
+    fields: Vec<Term>,
+    names: Vec<String>,
+}
+
+fn logical_fields(checked: &Checked, adt: &proverb_types::items::AdtSig) -> Option<Vec<Term>> {
+    use proverb_types::Kind;
+    if !adt.logical
+        || !adt.generics.is_empty()
+        || adt.kind != proverb_types::items::AdtKind::Struct
+        || !adt.fields.iter().any(|f| f.logical)
+    {
+        return None;
+    }
+    adt.fields
+        .iter()
+        .map(|f| match checked.sigs.interner.global_kind(f.ty) {
+            Kind::Nat => Some(c("Nat")),
+            Kind::LogicInt => Some(c("Int")),
+            Kind::Bool => Some(c("Bool")),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn pure_record(checked: &Checked, adt: &proverb_types::items::AdtSig) -> bool {
+    logical_fields(checked, adt).is_some()
+}
+
 pub(super) struct Traits {
+    records: crate::HashMap<ItemId, LogicalRecord>,
     /// One immutable ADT snapshot for the whole logical elaboration pass.
     /// Function bodies and certificates are not copied into this view.
     pub model_program: proverb_core::Program,
@@ -421,6 +454,12 @@ impl Traits {
         receiver: &Receiver,
         available: &[(Receiver, Term)],
     ) -> Option<Term> {
+        if let Receiver::Item(id) = receiver
+            && let Some(record) = self.records.get(id)
+        {
+            return proverb_core::runtime_model::product_type(&record.fields, record.tail.clone())
+                .ok();
+        }
         let ty = runtime_type(
             receiver,
             &self.model_names,
@@ -441,6 +480,18 @@ impl Traits {
         value: Term,
         field: &str,
     ) -> Option<Term> {
+        if let Receiver::Item(id) = receiver
+            && let Some(record) = self.records.get(id)
+        {
+            let index = record.names.iter().position(|n| n == field)?;
+            return proverb_core::runtime_model::project(
+                &record.fields,
+                &record.tail,
+                value,
+                index,
+            )
+            .ok();
+        }
         let ty = runtime_type(
             receiver,
             &self.model_names,
@@ -518,17 +569,37 @@ impl Traits {
     }
 }
 impl Receiver {
+    // The model of a nominal runtime type is indexed by that type's
+    // arguments. Keep the source receiver for field projection and for
+    // selecting its relation, even when the model's fields coincide.
+    fn model_carrier(
+        checked: &Checked,
+        view: proverb_types::View<'_>,
+        ty: proverb_types::Ty,
+    ) -> Option<proverb_types::Ty> {
+        use proverb_types::Kind;
+        if let Kind::Associated(tr, _, args) = view.kind(ty)
+            && Some(tr) == checked.sigs.model_trait
+            && let [carrier] = view.list(args)
+            && matches!(view.kind(*carrier), Kind::Adt(id, _) if !checked.sigs.adts.get(&id)?.logical)
+        {
+            return Some(*carrier);
+        }
+        None
+    }
+
     pub(super) fn from_type(
         checked: &Checked,
         ty: proverb_types::Ty,
         parameters: &[proverb_types::Generic],
     ) -> Option<Self> {
+        let view = proverb_types::View {
+            global: &checked.sigs.interner,
+            local: &checked.sigs.interner,
+        };
         Self::from_view(
-            proverb_types::View {
-                global: &checked.sigs.interner,
-                local: &checked.sigs.interner,
-            },
-            ty,
+            view,
+            Self::model_carrier(checked, view, ty).unwrap_or(ty),
             parameters,
         )
     }
@@ -630,7 +701,11 @@ impl Receiver {
             }
             Self::Builtin(i) => {
                 let name = proverb_resolve::names::BUILTIN[*i as usize].0;
-                store.mk(if name == "bool" {
+                store.mk(if name == "Nat" {
+                    proverb_types::Kind::Nat
+                } else if name == "Int" {
+                    proverb_types::Kind::LogicInt
+                } else if name == "bool" {
                     proverb_types::Kind::Bool
                 } else {
                     proverb_types::Kind::Int(
@@ -688,6 +763,27 @@ impl Traits {
                 scopes: vec![],
                 statics: vec![],
             },
+            records: checked
+                .sigs
+                .adts
+                .iter()
+                .filter_map(|(&id, adt)| {
+                    let fields = logical_fields(checked, adt)?;
+                    let origin = proverb_core::ModelOrigin {
+                        name: names.items.get(&id)?.clone(),
+                        arguments: vec![],
+                    };
+                    let (tail, _) = proverb_core::runtime_model::marker(&origin).ok()?;
+                    Some((
+                        id,
+                        LogicalRecord {
+                            tail,
+                            fields,
+                            names: adt.fields.iter().map(|f| f.name.clone()).collect(),
+                        },
+                    ))
+                })
+                .collect(),
             model_names: names.items.clone(),
             interfaces: Default::default(),
             implementations: vec![],
@@ -983,7 +1079,12 @@ impl Traits {
                 let decl = resolved.world.file(imp.file).parsed.tree.node(imp.node);
                 diags.push((
                     imp.file,
-                    *unsupported(decl, "a logical witness for this receiver type"),
+                    Diagnostic::new(
+                        codes::NOT_YET,
+                        "logical trait implementations for this type are not supported yet",
+                        decl.span(),
+                        "unsupported implementing type",
+                    ),
                 ));
                 continue;
             };
@@ -1003,6 +1104,11 @@ impl Traits {
             }
             if interface.logical_carrier
                 && !fungible_unit
+                && !(resolved.world.is_lang(*tr, "logic.partial_equiv")
+                    && matches!(
+                        checked.sigs.interner.global_kind(imp.self_ty),
+                        proverb_types::Kind::Associated(..)
+                    ))
                 && !matches!(&receiver, Receiver::Item(id) | Receiver::Applied(id, _)
                     if checked.sigs.adts.get(id).is_some_and(|d| d.logical))
             {
@@ -1044,7 +1150,8 @@ impl Traits {
             }
             let mut bounds = vec![];
             for bound in &imp.bounds {
-                if !result.interfaces.contains_key(&bound.interface) {
+                let required = crate::source_std::logical_bound(resolved, checked, bound.interface);
+                if !result.interfaces.contains_key(&required) {
                     continue;
                 }
                 let Some(receiver) = Receiver::from_type(checked, bound.receiver, &imp.generics)
@@ -1070,7 +1177,7 @@ impl Traits {
                 }
                 if result
                     .scoped_inputs(
-                        &result.interfaces[&bound.interface],
+                        &result.interfaces[&required],
                         &receiver,
                         &imp.generics,
                         imp.generics.len(),
@@ -1086,8 +1193,8 @@ impl Traits {
                     ));
                     continue 'implementations;
                 }
-                if !bounds.contains(&(receiver.clone(), bound.interface)) {
-                    bounds.push((receiver, bound.interface));
+                if !bounds.contains(&(receiver.clone(), required)) {
+                    bounds.push((receiver, required));
                 }
             }
             if let Some(member) = interface.members.iter().find(|m| {
@@ -1302,7 +1409,12 @@ impl Traits {
                 {
                     let imp = &cx.checked.sigs.impls[i];
                     Receiver::from_type(cx.checked, imp.self_ty, &imp.generics).ok_or_else(|| {
-                        unsupported(token, "logical evidence for this Self receiver")
+                        Box::new(Diagnostic::new(
+                            codes::NOT_YET,
+                            "the compiler cannot use this implementation of the logical trait yet",
+                            token.span(),
+                            "unsupported type for `Self`",
+                        ))
                     })
                 } else if cx.scope().is_some() {
                     Ok(Receiver::SelfType)
@@ -1471,6 +1583,43 @@ impl Traits {
         }
         Ok(())
     }
+    pub(super) fn has_law(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        tr: ItemId,
+        at: Node<'_>,
+    ) -> bool {
+        let Some(scope) = cx.scope() else {
+            return false;
+        };
+        let mut store = proverb_types::ty::Types::new(&cx.checked.sigs.interner);
+        let Ok(ty) = receiver.type_in(cx, &mut store, at) else {
+            return false;
+        };
+        proverb_types::has_model_relation(&cx.checked.sigs, &mut store, scope, ty, tr)
+    }
+
+    // Use one canonical operation at exact definitions, at their callers
+    // and when passing the relation to a weaker generic function.
+    fn exact_carrier(
+        &self,
+        cx: &Context<'_>,
+        receiver: &Receiver,
+        tr: ItemId,
+        at: Node<'_>,
+    ) -> Option<Term> {
+        let w = &cx.resolved.world;
+        if !w.is_lang(tr, "logic.partial_equiv")
+            || matches!(receiver, Receiver::SelfType | Receiver::Builtin(_))
+        {
+            return None;
+        }
+        let exact = w.lang_item("logic.exact_equiv")?;
+        self.has_law(cx, receiver, exact, at)
+            .then(|| cx.model(receiver))
+            .flatten()
+    }
     fn direct_witness(
         &self,
         cx: &Context<'_>,
@@ -1478,6 +1627,13 @@ impl Traits {
         tr: ItemId,
         at: Node<'_>,
     ) -> Result<Option<Term>> {
+        if let Some(ty) = self.exact_carrier(cx, receiver, tr, at) {
+            let relation = app(cu("Eq", vec![1]), ty.clone());
+            return Ok(Some(tuple_value(
+                &self.interfaces[&tr].members_at(&[ty]),
+                &[relation],
+            )));
+        }
         if let Some((_, _, position)) = cx
             .witness_parameters
             .iter()
@@ -1486,6 +1642,23 @@ impl Traits {
             return Ok(Some(Term::Bound {
                 index: (cx.parameters.len() - 1 - position) as u32,
             }));
+        }
+        // The scalar relation is kernel equality (logic.eq.equiv).
+        // Pass the same checked operation when a generic caller needs it.
+        if cx.resolved.world.is_lang(tr, "logic.partial_equiv")
+            && let Receiver::Builtin(index) = receiver
+            && let Some(ty) = match proverb_resolve::names::BUILTIN[*index as usize].0 {
+                "Nat" => Some(c("Nat")),
+                "Int" => Some(c("Int")),
+                _ => cx.model(receiver),
+            }
+            && [c("Nat"), c("Int"), c("Bool")].contains(&ty)
+        {
+            let relation = app(cu("Eq", vec![1]), ty.clone());
+            return Ok(Some(tuple_value(
+                &self.interfaces[&tr].members_at(&[ty]),
+                &[relation],
+            )));
         }
         if *receiver == Receiver::SelfType
             && cx.scope().and_then(|f| f.trait_owner) == Some(tr)
@@ -1811,10 +1984,25 @@ impl Traits {
             }
             return Ok(Some(c(&self.function_name(*fid, cx.names))));
         };
+        self.logical_member(cx, path, receiver, *tr, *fid).map(Some)
+    }
+
+    pub(super) fn logical_member(
+        &self,
+        cx: &Context<'_>,
+        path: Node<'_>,
+        receiver: Receiver,
+        owner: ItemId,
+        function: FnId,
+    ) -> Result<Term> {
+        if let Some(ty) = self.exact_carrier(cx, &receiver, owner, path) {
+            return Ok(app(cu("Eq", vec![1]), ty));
+        }
+        let tr = &owner;
         let member = self
             .interfaces
             .get(tr)
-            .and_then(|t| t.members.iter().position(|m| m.function == Some(*fid)))
+            .and_then(|t| t.members.iter().position(|m| m.function == Some(function)))
             .ok_or_else(|| {
                 unsupported(
                     path,
@@ -1828,9 +2016,9 @@ impl Traits {
                 .iter()
                 .find(|(t, m, _)| t == tr && m == member)
         {
-            return Ok(Some(Term::Bound {
+            return Ok(Term::Bound {
                 index: (cx.parameters.len() - 1 - position) as u32,
-            }));
+            });
         }
         if !cx
             .witness_parameters
@@ -1839,7 +2027,7 @@ impl Traits {
             && let Some(imp) = self.implementation(cx, &receiver, *tr)
         {
             let args = self.implementation_arguments(cx, imp, &receiver, path)?;
-            return Ok(Some(self.member_value(&imp.members[*member], &args)));
+            return Ok(self.member_value(&imp.members[*member], &args));
         }
         let value = self.witness(cx, &receiver, *tr, path)?;
         let interface = &self.interfaces[tr];
@@ -1847,11 +2035,11 @@ impl Traits {
             .inputs_at(cx, &receiver)
             .ok_or_else(|| unsupported(path, "this logical member's receiver snapshot or model"))?;
         let members = interface.members_at(&inputs);
-        Ok(Some(if interface.logical_carrier {
+        Ok(if interface.logical_carrier {
             dependent_projection(&members, *member, value)
         } else {
             projection(&members, *member, value)
-        }))
+        })
     }
     fn member_value(&self, member: &ImplementedMember, arguments: &[Term]) -> Term {
         match member {
@@ -2142,6 +2330,13 @@ impl Traits {
             names: &std::collections::HashMap<&str, u32>,
             out: &mut BTreeSet<u32>,
         ) {
+            // Operators can select a member without naming it. Derived
+            // implementations in particular follow their callers in the file.
+            if n.kind() == K::BinExpr
+                && let Ok(t) = cx.equivalence(n)
+            {
+                refs(&t, names, out);
+            }
             if matches!(n.kind(), K::PathExpr | K::PathType | K::QualifiedExpr)
                 && let Ok(t) = cx.expr(n)
             {

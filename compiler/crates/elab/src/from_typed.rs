@@ -1468,7 +1468,29 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     })
                     .collect::<R<_>>()?,
                 trait_indices: tys.index_ids(st, d.node, &tr.indices)?,
-                ty: tys.ty(st, d.node, i.self_ty)?,
+                // Structural models are nominal and indexed by the original
+                // type arguments. Keep that key for implementation lookup:
+                // a logical term would hide these parameters from the
+                // termination check. The witness still uses the model.
+                ty: match d.ty(i.self_ty) {
+                    t::Ty::Assoc {
+                        r#trait: owner,
+                        args,
+                        ..
+                    } if tys.path(*owner) == MODEL
+                        && args.len() == 1
+                        && matches!(d.ty(args[0]), t::Ty::Adt { .. })
+                        && matches!(
+                            path,
+                            "std::logical::PartialEquiv"
+                                | "std::logical::Equiv"
+                                | "std::logical::ExactEquiv"
+                        ) =>
+                    {
+                        tys.ty(st, d.node, args[0])?
+                    }
+                    _ => tys.ty(st, d.node, i.self_ty)?,
+                },
                 r#trait,
                 witness: c::tree::id(st, &witness),
                 args: tr

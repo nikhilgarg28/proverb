@@ -2181,8 +2181,15 @@ impl<'a> Emit<'a> {
 
     /// The variant a variant pattern names, and how many values it holds.
     fn variant_of(&mut self, p: Node<'a>, ty: Ty) -> R<(String, usize)> {
+        // Structural models have the variants of their runtime enum.
+        let carrier = match self.view.kind(ty) {
+            Kind::Associated(tr, _, args) if Some(tr) == self.sigs.model_trait => {
+                self.view.list(args)[0]
+            }
+            _ => ty,
+        };
         let (Some(Def::Variant(id, v)), Kind::Adt(of, _)) =
-            (self.variant_def(p), self.view.kind(ty))
+            (self.variant_def(p), self.view.kind(carrier))
         else {
             return unsupported(p, "a pattern of a variant this stage did not find");
         };

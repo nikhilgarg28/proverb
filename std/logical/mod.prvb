@@ -11,6 +11,32 @@ pub trait Model {
     logic fn model(s: Snap<Self>) -> M;
 }
 
+// Logical equality (logic.eq.equiv). Implementations must be symmetric
+// and transitive. Only exact equality (`===`) supports substitution.
+#[attr(Lang { item: "logic.partial_equiv" })]
+pub trait PartialEquiv: Logical {
+    logic fn equiv(a: Self, b: Self) -> Prop;
+}
+
+impl PartialEquiv for Nat { logic fn equiv(a: Nat, b: Nat) -> Prop { a === b } }
+impl PartialEquiv for Int { logic fn equiv(a: Int, b: Int) -> Prop { a === b } }
+impl PartialEquiv for bool { logic fn equiv(a: bool, b: bool) -> Prop { a === b } }
+
+// Reflexivity adds the direction from sameness to equivalence.
+#[attr(Lang { item: "logic.equiv" })]
+pub trait Equiv: PartialEquiv {}
+
+// The converse makes equivalence coincide with sameness.
+#[attr(Lang { item: "logic.exact_equiv" })]
+pub trait ExactEquiv: Equiv {}
+
+impl Equiv for Nat {}
+impl Equiv for Int {}
+impl Equiv for bool {}
+impl ExactEquiv for Nat {}
+impl ExactEquiv for Int {}
+impl ExactEquiv for bool {}
+
 // The logic functions on `Nat` that state the results of the bit
 // operators (`ops.int.bits`), and the powers of two the wrapping methods
 // are stated with (`ops.int.variants`).

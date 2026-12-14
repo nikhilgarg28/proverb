@@ -1,0 +1,31 @@
+error[P0225]: `Flag` does not satisfy `PartialEquiv` required by `equiv`
+  --> app/main.prvb:5:46
+   |
+ 5 | logic fn compare(a: Flag, b: Flag) -> Prop { a == b }
+   |                                              ^^^^^^ missing `Flag: PartialEquiv`
+  ::: std/logical/mod.prvb:18:14
+   |
+18 |     logic fn equiv(a: Self, b: Self) -> Prop;
+   |              ----- the signature requires `Flag: PartialEquiv`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0225]: `T` does not satisfy `PartialEquiv` required by `equiv`
+  --> app/main.prvb:7:59
+   |
+ 7 | logic fn missing<T: Logical + Copy>(a: T, b: T) -> Prop { a != b }
+   |                                                           ^^^^^^ missing `T: PartialEquiv`
+  ::: std/logical/mod.prvb:18:14
+   |
+18 |     logic fn equiv(a: Self, b: Self) -> Prop;
+   |              ----- the signature requires `T: PartialEquiv`
+help: provide an applicable implementation, or declare the required bound on the caller's type parameter
+
+error[P0225]: this implementation of `PartialEq` needs `<Record as Model>::M: PartialEquiv`, which no bound or implementation gives
+  --> app/main.prvb:10:1
+   |
+10 | impl PartialEq for Record {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ the requirement is not met here
+   |
+   = `PartialEq` requires `<Self as Model>::M: PartialEquiv` of every type that implements it
+help: implement that trait for the type, or bound the implementation's type parameters so that it holds
+

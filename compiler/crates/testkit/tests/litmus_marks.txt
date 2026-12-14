@@ -48,6 +48,7 @@ gen-param/field-of-parameter.reject.prvb:8 P0203: reported
 gen-recursion/growing-argument.reject.prvb:9 P0237: core rejects
 gen-recursion/interface-argument-grows.reject.prvb:13 P0237: core rejects
 gen-recursion/member-argument-grows.reject.prvb:16 P0237: core rejects
+gen-std/exact-key.reject.prvb:12 P0225: reported
 gen-trait/default-body-not-known.reject.prvb:10 P0312: reported
 gen-trait/interface-keyword.reject.prvb:4 P0017: reported
 life-lend/captured-model.reject.prvb:11 P0312: reported
@@ -159,7 +160,7 @@ type-numeric/cast-domain.reject.prvb:5 P0206: reported
 type-numeric/explicit-proof-field.reject.prvb:6 P0205: reported
 type-numeric/false-proof-hole.reject.prvb:6 P0312: not yet: proof or permission fields in a source struct
 type-numeric/integer-bytes.reject.prvb:5 P0200: reported
-type-numeric/lexicographic.reject.prvb:6 P0312: not yet: the declared equivalence of this logical type
+type-numeric/lexicographic.reject.prvb:6 P0312: not yet: this trait bound is not supported in executable code yet
 type-numeric/logical-division.reject.prvb:5 P0312: not yet: this logical expression
 type-numeric/logical-result.reject.prvb:5 P0200: reported
 type-numeric/logical-witness-field.reject.prvb:6 P0205: reported

@@ -11,6 +11,7 @@
 //! once, and files are then resolved in parallel against the tables.
 
 pub mod codes;
+mod comparison_derives;
 mod exposure;
 mod imports;
 pub mod names;
@@ -288,6 +289,7 @@ fn resolve_world(mut world: World, threads: usize, prefix: Option<&Resolved>) ->
     // what the prefix's files and modules already have
     let (done_files, done_modules) =
         prefix.map_or((0, 0), |p| (p.world.files.len(), p.world.modules.len()));
+    comparison_derives::expand(&mut world, done_files);
     let import_files = if world.organized_modules.is_empty() {
         Vec::new()
     } else {
