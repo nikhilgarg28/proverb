@@ -8208,11 +8208,9 @@ fn biconditional_checks_both_directions_and_boolean_results() {
 
 #[test]
 fn logical_equivalence_is_not_unconditionally_sameness() {
-    let (core, diagnostics) = elaborate("logic fn bad(p: Prop) -> @(p == p) { _ }");
-    assert_eq!(core.diags.len(), 1, "{diagnostics}");
-    assert_eq!(core.diags[0].1.code, proverb_elab::codes::NOT_YET);
+    let (_, diagnostics) = elaborate("logic fn bad(p: Prop) -> @(p == p) { _ }");
     assert!(
-        diagnostics.contains("declared equivalence"),
+        diagnostics.contains("missing `Prop: PartialEquiv`"),
         "{diagnostics}"
     );
     let (core, diagnostics) = elaborate("logic fn good(p: Prop) -> @(p === p) { _ }");
@@ -9508,7 +9506,7 @@ fn logical_equivalence_is_builtin_only_for_its_scalar_carriers() {
         ] {
             let (_, diagnostics) = elaborate(&source);
             assert!(
-                diagnostics.contains("declared equivalence"),
+                diagnostics.contains("PartialEquiv"),
                 "{source}: {diagnostics}"
             );
         }
@@ -12005,4 +12003,105 @@ fn a_typed_requirement_uses_the_actual_shared_field_argument() {
     let wrong = source.replace("demand(&a.important)", "demand(&a.ignored)");
     let (_, diagnostics) = elaborate(&wrong);
     assert!(diagnostics.contains("P0312"), "{diagnostics}");
+}
+
+#[test]
+fn logical_equivalence_calls_the_selected_relation() {
+    let source = r#"
+        use std::logical::PartialEquiv;
+        #[derive(Logical, Copy)]
+        enum Flag { On, Off }
+        impl PartialEquiv for Flag {
+            logic fn equiv(a: Self, b: Self) -> Prop { 0 === 0 }
+        }
+        logic fn same(a: Flag, b: Flag, h: @(a == b)) -> @(Flag::equiv(a,b)) { h }
+        logic fn apart(a: Flag, b: Flag, h: @(a != b)) -> @(!Flag::equiv(a,b)) { h }
+        logic fn generic<T: Logical + Copy + PartialEquiv>(a:T,b:T,h:@(a == b))->@(T::equiv(a,b)) { h }
+        logic fn related<T: Logical + Copy + PartialEquiv>(a:T,b:T)->Prop { a == b }
+        logic fn natural(a: Nat, b: Nat) -> Prop { related<Nat>(a,b) }
+        logic fn flags(a: Flag, b: Flag) -> Prop { related<Flag>(a,b) }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("@(Flag::equiv(a,b))", "@(a === b)"));
+    assert!(!diagnostics.is_empty());
+}
+
+#[test]
+fn logical_equivalence_on_a_structural_model() {
+    let source = r#"
+        use std::logical::{PartialEquiv, ModelOf};
+        struct Record { key: u32, ignored: u32 }
+        impl PartialEquiv for ModelOf<Record> {
+            logic fn equiv(a: Self, b: Self) -> Prop { a.key === b.key }
+        }
+        logic fn compare(a: ModelOf<Record>, b: ModelOf<Record>) -> Prop { a == b }
+        struct Pair<T> { key: T, ignored: u32 }
+        impl<T: PartialEq> PartialEquiv for ModelOf<Pair<T>> {
+            logic fn equiv(a: Self, b: Self) -> Prop { a.key == b.key }
+        }
+        logic fn pairs(a: ModelOf<Pair<u32>>, b: ModelOf<Pair<u32>>) -> Prop { a == b }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+}
+
+#[test]
+fn logical_equivalence_follows_partial_eq_on_the_model() {
+    let source = r#"
+        use std::logical::ModelOf;
+        logic fn same<T: PartialEq>(a: ModelOf<T>, b: ModelOf<T>) -> Prop { a == b }
+        logic fn ints(a: Nat, b: Nat) -> Prop { same<u32>(a, b) }
+        logic fn options(a: ModelOf<Option<u32>>, b: ModelOf<Option<u32>>) -> Prop { a == b }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("T: PartialEq", "T"));
+    assert!(diagnostics.contains("PartialEquiv"), "{diagnostics}");
+}
+
+#[test]
+fn logical_equivalence_exact_bound_permits_sameness() {
+    let source = r#"
+        use std::logical::{ExactEquiv, Equiv};
+        logic fn exact<T: Logical + Copy + ExactEquiv>(a:T,b:T,h:@(a == b))->@(a === b) { h }
+        logic fn converse<T: Logical + Copy + ExactEquiv>(a:T,b:T,h:@(a === b))->@(a == b) { h }
+    "#;
+    let (core, diagnostics) = elaborate(source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
+    let (_, diagnostics) = elaborate(&source.replace("+ ExactEquiv", "+ Equiv"));
+    assert!(!diagnostics.is_empty());
+    let bad = format!(
+        r#"{source}
+        use std::logical::PartialEquiv;
+        #[derive(Logical, Copy)]
+        enum Flag {{ On, Off }}
+        impl PartialEquiv for Flag {{
+            logic fn equiv(a: Self,b: Self) -> Prop {{ 0 === 0 }}
+        }}
+        impl Equiv for Flag {{}}
+        logic fn wrong(a:Flag,b:Flag,h:@(a == b))->@(a === b) {{ exact<Flag>(a,b,h) }}
+    "#
+    );
+    let (_, diagnostics) = elaborate(&bad);
+    assert!(diagnostics.contains("ExactEquiv"), "{diagnostics}");
+}
+
+#[test]
+fn logical_equivalence_derived_record() {
+    let source = include_str!("../../../../litmus/gen-std/exact-point.accept.prvb").to_owned()
+        + r#"
+        logic fn exact<T: Logical + Copy + ExactEquiv>(a:T,b:T,h:@(a == b))->@(a === b) { h }
+        logic fn recover(a:Point,b:Point,h:@(a == b))->@(a === b) { exact<Point>(a,b,h) }
+        #[derive(Logical, Copy, PartialEquiv)]
+        struct Pair { x: Nat, y: Nat }
+        logic fn pairs(a:Pair,b:Pair)->Prop { a == b }
+    "#;
+    let (core, diagnostics) = elaborate(&source);
+    assert!(diagnostics.is_empty(), "{diagnostics}");
+    proverb_core::check_program(&core.program).unwrap();
 }

@@ -2953,12 +2953,10 @@ def Program.implsOk (P : Program) : Chk Unit := do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
           let fs := { fs with typeParams := fs.typeParams.drop vars.length
                               generic := fs.generic.drop i.indices.length }
-          let exp := substSig P (("Self", i.ty) :: t.params.zip i.args) t.lead msig
-            ((t.indices.map (·.1)).zip i.traitIndices)
-          -- types are compared under the implementation's parameters and
-          -- bounds: an associated type at the receiver is the conditional
-          -- implementation's own (`core.ty.assoc`)
+          -- Substitution selects conditional witnesses under the implementation's bounds.
           let Pi := { P with scope := i.typeParams ++ fs.typeParams }
+          let exp := substSig Pi (("Self", i.ty) :: t.params.zip i.args) t.lead msig
+            ((t.indices.map (·.1)).zip i.traitIndices)
           let tys (sig : FnSig KTm KTy) := sig.params.map fun q => (q.2.1, normTy Pi q.2.2)
           let ret (sig : FnSig KTm KTy) : List (Bool × Ty) := match sig.ret with
             | .owned T => [(false, normTy Pi T)]

@@ -19,7 +19,15 @@ fn components_and_declaration_identity_control_comparisons() {
     );
     assert!(errors("fn f(a: Option<bool>, b: Option<bool>) -> bool { a < b }").is_empty());
     assert!(errors("trait PartialEq {} struct S {} impl PartialEq for S {} fn f(a: S, b: S) -> bool { a == b }").contains("P0206"));
-    assert!(errors("use std::cmp::PartialEq as Equal; struct S {} impl Equal for S { fn eq(&self, other: &Self) -> bool { true } } fn f(a: S, b: S) -> bool { a == b }").is_empty());
+    let source = "use std::cmp::PartialEq as Equal;
+        use std::logical::{ModelOf, PartialEquiv};
+        struct S {}
+        impl PartialEquiv for ModelOf<S> {
+            logic fn equiv(a: Self, b: Self) -> Prop { true }
+        }
+        impl Equal for S { fn eq(&self, other: &Self) -> bool { true } }
+        fn f(a: S, b: S) -> bool { a == b }";
+    assert!(errors(source).is_empty());
 }
 #[test]
 fn pointer_width_changes_bounds_without_changing_type_identity() {
@@ -53,6 +61,9 @@ fn integer_methods_use_declared_signatures() {
 #[test]
 fn operators_retain_only_their_selected_dictionaries() {
     let source = "use std::cmp::PartialEq as Equal;
+        use std::logical::{ModelOf, PartialEquiv};
+        impl<T> PartialEquiv for ModelOf<Inner<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } }
+        impl<T> PartialEquiv for ModelOf<Outer<T>> { logic fn equiv(a: Self, b: Self) -> Prop { true } }
         trait Eligible {}
         struct Yes {} struct Other {} struct No {}
         impl Eligible for Yes {} impl Eligible for Other {}
@@ -150,4 +161,122 @@ fn boolean_payload_coverage_matches_each_subset_of_the_product() {
             assert!(diagnostics.contains("P0214"), "{source}: {diagnostics}");
         }
     }
+}
+
+#[test]
+fn logical_comparisons_require_evidence_with_and_without_retained_bodies() {
+    let source = r#"
+        use std::logical::{ModelOf, PartialEquiv};
+        #[derive(Logical, Copy)]
+        enum Flag { On, Off }
+        logic fn equal(a: Flag, b: Flag) -> Prop { a == b }
+        logic fn different(a: Flag, b: Flag) -> Prop { a != b }
+        logic fn exact(a: Flag, b: Flag) -> Prop { a === b }
+        logic fn bounded<T: Logical + Copy + PartialEquiv>(a: T, b: T) -> Prop { a == b }
+        logic fn models<T: PartialEq>(a: ModelOf<T>, b: ModelOf<T>) -> Prop { a == b }
+    "#;
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    for locals in [false, true] {
+        let checked = check_for_target(&resolved, 1, locals, Target::host());
+        let diagnostics = checked.render(&resolved);
+        assert_eq!(checked.errors(), 2, "{diagnostics}");
+        assert_eq!(
+            diagnostics.matches("missing `Flag: PartialEquiv`").count(),
+            2,
+            "{diagnostics}"
+        );
+    }
+}
+
+#[test]
+fn comparison_derives() {
+    let source = r#"
+        use std::logical::{PartialEquiv, Equiv, ExactEquiv, ModelOf};
+        #[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+        struct Point { x: Nat, y: Nat }
+        #[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)]
+        enum Choice { Empty, Pair(Nat, Nat) }
+        #[derive(Model, PartialEq, Eq)]
+        #[model(derive(PartialEquiv, Equiv, ExactEquiv))]
+        struct Record { id: u32, flag: bool }
+        #[derive(Model, PartialEq, Eq)]
+        #[model(derive(PartialEquiv, Equiv))]
+        enum Maybe { Empty, Value(u32) }
+        #[derive(Model, PartialEq, Eq)]
+        #[model(derive(PartialEquiv, Equiv))]
+        struct Wrap<T> { x: T }
+        #[derive(Model(derive(PartialEquiv, Equiv)))]
+        struct Tagged { tag: u32 }
+        logic fn tags(a:ModelOf<Tagged>,b:ModelOf<Tagged>)->Prop {a == b}
+        logic fn points(a: Point,b: Point) -> Prop { a == b }
+        logic fn choices(a: Choice,b: Choice) -> Prop { a != b }
+        logic fn records(a: ModelOf<Record>,b: ModelOf<Record>) -> Prop { a == b }
+        logic fn generic<T: Logical + Copy + ExactEquiv>(a:T, b:T)->Prop { a == b }
+        fn records_eq(a: Record, b: Record) -> bool { a == b }
+        fn maybe(a: Maybe, b: Maybe) -> bool { a == b }
+        fn wrap(a: Wrap<u32>, b: Wrap<u32>) -> bool { a == b }
+    "#;
+    let d = errors(source);
+    assert!(d.is_empty(), "{d}");
+}
+
+#[test]
+fn comparison_laws_require_evidence() {
+    let cases = [
+        (
+            "struct Bare { value: u32 } logic fn compare(a: ModelOf<Bare>, b: ModelOf<Bare>) -> Prop { a == b }",
+            "PartialEquiv",
+        ),
+        (
+            "struct Bare {} impl PartialEq for Bare { fn eq(&self, other: &Self) -> bool { true } }",
+            "PartialEquiv",
+        ),
+        (
+            "#[derive(Model, PartialEq, Eq)] #[model(derive(PartialEquiv))] struct Bare { flag: bool }",
+            "Equiv",
+        ),
+        (
+            "#[derive(Logical, Copy)] enum Bare { A, B } impl Equiv for Bare {}",
+            "PartialEquiv",
+        ),
+        (
+            "#[derive(Logical, Copy, PartialEquiv)] enum Bare { A, B } impl ExactEquiv for Bare {}",
+            "Equiv",
+        ),
+        (
+            "#[derive(Logical, Copy)] enum Bare { A, B } #[derive(Logical, Copy, PartialEquiv)] struct Outer { inner: Bare }",
+            "PartialEquiv",
+        ),
+        (
+            "#[derive(Logical, Copy, PartialEquiv, Equiv)] enum Bare { A, B } #[derive(Logical, Copy, PartialEquiv, Equiv, ExactEquiv)] struct Outer { inner: Bare }",
+            "every compared component needs `ExactEquiv`",
+        ),
+        (
+            "#[derive(Logical, Copy)] enum Bare { A, B } impl PartialEquiv for Bare { logic fn equiv(a: Self, b: Self) -> Prop { 0 !== 0 } } impl Equiv for Bare {}",
+            "reflexive",
+        ),
+    ];
+    for (case, message) in cases {
+        let d = errors(&format!(
+            "use std::logical::{{PartialEquiv, Equiv, ExactEquiv, ModelOf}}; {case}"
+        ));
+        assert!(d.contains("P0225") && d.contains(message), "{case}: {d}");
+    }
+    let bad = include_str!("../../../../litmus/gen-std/exact-key.reject.prvb");
+    let asymmetric = bad
+        .split("impl Equiv")
+        .next()
+        .unwrap()
+        .replace("a.key === b.key", "a.key < b.key");
+    let d = errors(&asymmetric);
+    assert!(d.contains("symmetry and transitivity"), "{d}");
+    let d = errors(bad);
+    assert!(d.contains("equivalence must imply sameness"), "{d}");
+    let d = errors(&bad.replace("a.key === b.key", "a === b"));
+    assert!(d.is_empty(), "{d}");
+    let d = errors(include_str!(
+        "../../../../litmus/gen-std/exact-point.accept.prvb"
+    ));
+    assert!(d.is_empty(), "{d}");
 }

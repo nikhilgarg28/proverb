@@ -116,3 +116,26 @@ fn other_bound_nested<T: CanCompare>(a: OnEquality<Conditional<Good>>, b: OnEqua
 fn other_bound_missing<T: CanCompare>(a: Conditional<Missing>, b: Conditional<Missing>) -> bool { a == b }
 
 fn read_through(n: &mut u32, r: &u32) -> u32 { *n = *r + 1u32; *n }
+
+use std::logical::{ModelOf, PartialEquiv};
+impl<T> PartialEquiv for ModelOf<Pair<T, T>> {
+    logic fn equiv(a: Self, b: Self) -> Prop { true }
+}
+impl<T: Eligible> PartialEquiv for ModelOf<Conditional<T>> {
+    logic fn equiv(a: Self, b: Self) -> Prop { true }
+}
+impl<T: Copy> PartialEquiv for ModelOf<NeedsCopy<T>> {
+    logic fn equiv(a: Self, b: Self) -> Prop { true }
+}
+impl<U, T: Converts<U>> PartialEquiv for ModelOf<Conversion<T, U>> {
+    logic fn equiv(a: Self, b: Self) -> Prop { true }
+}
+impl<T: CanCompare> PartialEquiv for ModelOf<OnEquality<T>> {
+    logic fn equiv(a: Self, b: Self) -> Prop { true }
+}
+impl<T: Total> PartialEquiv for ModelOf<OnTotal<T>> {
+    logic fn equiv(a: Self, b: Self) -> Prop { true }
+}
+impl<T> PartialEquiv for ModelOf<Phantom<T>> {
+    logic fn equiv(a: Self, b: Self) -> Prop { true }
+}

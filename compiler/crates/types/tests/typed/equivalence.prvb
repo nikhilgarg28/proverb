@@ -1,0 +1,3 @@
+use std::logical::PartialEquiv;
+
+logic fn apart<T: Logical + Copy + PartialEquiv>(a: T, b: T) -> Prop { a != b }

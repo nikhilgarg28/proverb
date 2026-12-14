@@ -120,6 +120,9 @@ pub struct Env {
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
+    /// Supertraits without arguments bring their own where-bound witnesses.
+    #[serde(default)]
+    pub simple_supers: LayeredMap<String, Vec<String>>,
     /// The interface of each trait with logical members, by the trait's
     /// path (`core.check.trait`).
     pub interfaces: LayeredMap<String, Interface>,
@@ -206,6 +209,7 @@ impl Env {
         self.tuple_accessors.freeze();
         self.unreachable_fns.freeze();
         self.interfaces.freeze();
+        self.simple_supers.freeze();
         self.logic_decls.freeze();
         self.impl_members.freeze();
         self.witnesses.freeze();
@@ -402,6 +406,7 @@ impl Env {
             unreachable_fns: LayeredSet::new(),
             pow_fn: None,
             interfaces: LayeredMap::new(),
+            simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
             steps: LayeredMap::new(),
             logic_decls: LayeredSet::new(),
@@ -600,6 +605,18 @@ impl Env {
         // the trait's.
         for d in decls {
             if let t::DeclKind::Trait(tr) = &d.kind {
+                let parents: Vec<_> = tr
+                    .supertraits
+                    .iter()
+                    .filter(|b| {
+                        b.args.is_empty() && b.indices.is_empty() && d.path_of(b.r#trait) != MODEL
+                    })
+                    .map(|b| d.path_of(b.r#trait).to_string())
+                    .collect();
+                if !parents.is_empty() {
+                    env.simple_supers
+                        .insert(d.path_of(d.path).to_string(), parents);
+                }
                 for (name, m) in &tr.members {
                     env.members.insert(
                         d.path_of(*m).to_string(),
@@ -1468,7 +1485,29 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     })
                     .collect::<R<_>>()?,
                 trait_indices: tys.index_ids(st, d.node, &tr.indices)?,
-                ty: tys.ty(st, d.node, i.self_ty)?,
+                // Structural models are nominal and indexed by the original
+                // type arguments. Keep that key for implementation lookup:
+                // a logical term would hide these parameters from the
+                // termination check. The witness still uses the model.
+                ty: match d.ty(i.self_ty) {
+                    t::Ty::Assoc {
+                        r#trait: owner,
+                        args,
+                        ..
+                    } if tys.path(*owner) == MODEL
+                        && args.len() == 1
+                        && matches!(d.ty(args[0]), t::Ty::Adt { .. })
+                        && matches!(
+                            path,
+                            "std::logical::PartialEquiv"
+                                | "std::logical::Equiv"
+                                | "std::logical::ExactEquiv"
+                        ) =>
+                    {
+                        tys.ty(st, d.node, args[0])?
+                    }
+                    _ => tys.ty(st, d.node, i.self_ty)?,
+                },
                 r#trait,
                 witness: c::tree::id(st, &witness),
                 args: tr

@@ -1,0 +1,12 @@
+//~ question: Can a relation that ignores a field claim exactness?
+//~ spec: gen.std.exact-equiv
+//~ rfc: 0075
+
+use std::logical::{PartialEquiv, Equiv, ExactEquiv};
+#[derive(Logical, Copy)]
+struct Record { key: Nat, note: Nat }
+impl PartialEquiv for Record {
+    logic fn equiv(a: Self, b: Self) -> Prop { a.key === b.key }
+}
+impl Equiv for Record {}
+impl ExactEquiv for Record {} //~ error[P0225]: equivalence must imply sameness

@@ -41,6 +41,9 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
             format!("std:{s:?}"),
             (0..i.len(l)).map(|n| i.at(l, n)).collect(),
         ),
+        Kind::Associated(tr, _, l) if Some(tr) == sigs.model_trait && i.len(l) == 1 => {
+            ("structural model".into(), vec![i.at(l, 0)])
+        }
         Kind::Adt(id, l) => {
             let a = sigs.adts.get(&id)?;
             let args: Vec<_> = (0..i.len(l)).map(|n| i.at(l, n)).collect();

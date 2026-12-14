@@ -186,7 +186,7 @@ fn model_of(
 /// Whether some implementation of `Model` is written for the type's head:
 /// the same struct or enum, or the same built-in type. Its structural
 /// model then does not apply.
-fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
+pub(crate) fn replaced_model(sigs: &Sigs, store: &impl Store, t: Ty) -> bool {
     let Some(model) = sigs.model_trait else {
         return false;
     };

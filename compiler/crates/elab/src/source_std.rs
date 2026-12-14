@@ -22,6 +22,37 @@ enum Dependency {
     Implementation(ImplId),
 }
 
+/// Pure logic uses the relation supplied by PartialEq's model bound.
+/// The executable comparison methods are needed only in runtime code.
+pub(crate) fn logical_bound(resolved: &Resolved, checked: &Checked, id: ItemId) -> ItemId {
+    let w = &resolved.world;
+    if w.is_model_relation(id) || w.is_std_item(id, "cmp", "Eq") {
+        return w.lang_item("logic.partial_equiv").unwrap_or(id);
+    }
+    if !w.is_std_item(id, "cmp", "PartialEq") {
+        return id;
+    }
+    let Some(relation) = w.lang_item("logic.partial_equiv") else {
+        return id;
+    };
+    let types = &checked.sigs.interner;
+    let Some(decl) = checked.sigs.traits.get(&id) else {
+        return id;
+    };
+    for bound in &decl.bounds {
+        if bound.interface == relation
+            && let proverb_types::Kind::Associated(owner, _, args) =
+                types.global_kind(bound.receiver)
+            && Some(owner) == checked.sigs.model_trait
+            && let [receiver] = types.global_list(args)
+            && types.global_kind(*receiver) == proverb_types::Kind::Param(0)
+        {
+            return relation;
+        }
+    }
+    id
+}
+
 pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
     let sigs = &checked.sigs;
     let mut selected = Selection {
@@ -76,6 +107,14 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         }
         _ => {}
     };
+    let relation = w.lang_item("logic.partial_equiv");
+    let is_relation_impl = |imp: &proverb_types::items::ImplSig| matches!(imp.interface, Some((Def::Item(tr), _)) if Some(tr) == relation);
+    let logical_impls: HashSet<_> = sigs
+        .impls
+        .iter()
+        .filter(|imp| is_relation_impl(imp))
+        .map(|imp| (imp.file, imp.node))
+        .collect();
     let mut pending = Vec::new();
     for (i, file) in w.files.iter().enumerate() {
         if w.in_std(file.module) {
@@ -85,7 +124,15 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
         for n in file.parsed.tree.root().children() {
             while let Some(use_) = uses.next_if(|u| u.at < n.end_index()) {
                 if n.kind() != K::UseItem {
-                    observe(FileId(i as u32), use_.def, &mut pending);
+                    let mut def = use_.def;
+                    if (n.kind() == K::FnItem && n.child(K::Logic).is_some()
+                        || n.kind() == K::ImplItem
+                            && logical_impls.contains(&(FileId(i as u32), n.index())))
+                        && let Def::Item(id) = def
+                    {
+                        def = Def::Item(logical_bound(resolved, checked, id));
+                    }
+                    observe(FileId(i as u32), def, &mut pending);
                 }
             }
         }
@@ -114,6 +161,22 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             }
         }
     };
+    // An operator can select a library relation without any import.
+    // Pure logical code needs only the model witnesses, not the runtime
+    // comparison implementations used to establish their bounds.
+    if let Some(relation) = relation {
+        for (i, body) in checked.logical.iter().enumerate() {
+            let Some(body) = body else { continue };
+            if !w.in_std(w.file(sigs.fns[i].file).module) {
+                for &id in &body.implementations {
+                    if is_relation_impl(&sigs.impls[id.0 as usize]) {
+                        pending.push(Dependency::Trait(relation));
+                        pending.push(Dependency::Implementation(id));
+                    }
+                }
+            }
+        }
+    }
     for (i, body) in checked.bodies.iter().enumerate() {
         if !w.in_std(w.file(sigs.fns[i].file).module)
             && let Some(body) = body
@@ -159,6 +222,19 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             Dependency::Implementation(id) => {
                 let implementation = &sigs.impls[id.0 as usize];
                 let file = w.file(implementation.file);
+                // Scalar witnesses are constructed directly from Core Eq in
+                // logic::traits. They have no nominal source receiver.
+                if is_relation_impl(implementation)
+                    && matches!(
+                        sigs.interner.global_kind(implementation.self_ty),
+                        proverb_types::Kind::Nat
+                            | proverb_types::Kind::LogicInt
+                            | proverb_types::Kind::Bool
+                    )
+                {
+                    pending.push(Dependency::Trait(relation.unwrap()));
+                    continue;
+                }
                 if !selected.implementations.insert(id) {
                     continue;
                 }
@@ -186,6 +262,13 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
                 )
             }
             Dependency::Trait(id) => {
+                if w.is_model_relation(id) {
+                    selected.logical_traits.insert(id);
+                    selected
+                        .logical_traits
+                        .insert(logical_bound(resolved, checked, id));
+                    continue;
+                }
                 if w.is_std_item(id, "perm", "Fungible") && selected.logical_traits.insert(id) {
                     // Unit is a built-in instance, including in pure logical
                     // bodies that have no ordinary method call metadata.
@@ -317,7 +400,13 @@ pub(crate) fn select(resolved: &Resolved, checked: &Checked) -> Selection {
             .iter()
             .take_while(|u| u.at < declaration.end_index())
         {
-            observe(file_id, use_.def, &mut pending);
+            let def = match use_.def {
+                Def::Item(id) if logical_impls.contains(&(file_id, declaration.index())) => {
+                    Def::Item(logical_bound(resolved, checked, id))
+                }
+                def => def,
+            };
+            observe(file_id, def, &mut pending);
         }
     }
     selected

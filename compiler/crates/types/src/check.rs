@@ -2942,7 +2942,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             "==" | "!=" | "<" | "<=" | ">" | ">=" | "===" | "!==" => {
                 let lt = self.check(l, None);
-                self.logic_compare(l.span(), lt, r);
+                let rt = self.logic_compare(l.span(), lt, r);
+                // Sameness is intrinsic. Equivalence on a non-scalar
+                // logical carrier needs the same evidence as an explicit
+                // call to PartialEquiv::equiv (logic.eq.equiv).
+                if matches!(op, "==" | "!=")
+                    && self.number(lt).is_none()
+                    // Pointer equality has its own address semantics (gen.std.pointer).
+                    && !matches!(self.kind(lt), Kind::Bool | Kind::Std(Std::Ptr, _) | Kind::Unknown | Kind::Error)
+                    && !matches!(self.kind(rt), Kind::Unknown | Kind::Error)
+                {
+                    let ty = match self.kind(lt) {
+                        Kind::Adt(id, _)
+                            if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical) =>
+                        {
+                            self.model_projection(lt).unwrap_or(lt)
+                        }
+                        Kind::Tuple(..) if !self.f.logic => self.model_projection(lt).unwrap_or(lt),
+                        _ => lt,
+                    };
+                    if self
+                        .logic_member(n, "logic.partial_equiv", &[ty, ty])
+                        .is_none()
+                    {
+                        self.no_operator(
+                            op,
+                            span,
+                            ty,
+                            "logical equality requires `std::logical::PartialEquiv`",
+                        );
+                    }
+                }
                 prop
             }
             _ => self.runtime_binary(n, l, r, op, span),
@@ -3296,6 +3326,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
+            if let [goal] = required.as_slice()
+                && self
+                    .cx
+                    .reader
+                    .resolved()
+                    .world
+                    .is_lang(goal.interface, "logic.partial_equiv")
+                && callee.trait_owner == Some(goal.interface)
+            {
+                if let Some(found) =
+                    crate::founded::relation_evidence(self.cx.sigs, &mut self.tys, &self.f, goal)
+                {
+                    if self.cx.locals {
+                        let mut selected = Vec::new();
+                        found.collect_impls(&mut selected);
+                        retain_implementations(&mut implementations, selected);
+                        *call_impls.last_mut().unwrap() = Some(vec![found]);
+                    }
+                } else {
+                    self.missing_requirement(
+                        span,
+                        callee,
+                        arguments,
+                        &required,
+                        crate::queries::RequirementFailure::Bound(0),
+                    );
+                }
+                continue;
+            }
             match crate::queries::call_requirements(
                 &self.cx.reader,
                 self.cx.sigs,
@@ -8676,7 +8735,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Kind::Adt(id, _) = self.kind(t)
             && matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=")
         {
-            let iface = if matches!(op, "==" | "!=") {
+            let iface = if self.logic && matches!(op, "==" | "!=") {
+                "PartialEquiv"
+            } else if matches!(op, "==" | "!=") {
                 "PartialEq"
             } else {
                 "PartialOrd"

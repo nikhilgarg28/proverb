@@ -14,6 +14,7 @@ mod defaults;
 mod finite;
 mod foreign;
 mod founded;
+pub use founded::has_model_relation;
 pub mod identity;
 pub mod items;
 pub mod keys;

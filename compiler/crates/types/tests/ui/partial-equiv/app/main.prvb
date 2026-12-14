@@ -1,0 +1,12 @@
+#[derive(Logical, Copy)]
+enum Flag { On, Off }
+trait PartialEquiv { logic fn equiv(a: Self, b: Self) -> Prop; }
+impl PartialEquiv for Flag { logic fn equiv(a: Self, b: Self) -> Prop { true } }
+logic fn compare(a: Flag, b: Flag) -> Prop { a == b }
+logic fn exact(a: Flag, b: Flag) -> Prop { a === b }
+logic fn missing<T: Logical + Copy>(a: T, b: T) -> Prop { a != b }
+
+struct Record { key: u32 }
+impl PartialEq for Record {
+    fn eq(&self, other: &Self) -> bool { self.key == other.key }
+}
