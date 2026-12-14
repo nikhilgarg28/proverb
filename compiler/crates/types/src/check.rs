@@ -9759,6 +9759,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     // a proof field takes a proof
                     if adt.fields[i].logical
+                        && !self.cx.sigs.has_permission_indices(adt.item)
                         && !matches!(
                             self.tys.kind(adt.fields[i].ty),
                             Kind::Std(Std::Alive, _) | Kind::Proof
@@ -11856,6 +11857,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.field_not_visible(name_tok, adt, i);
                     }
                     let t = if adt.fields[i].logical
+                        && !self.cx.sigs.has_permission_indices(adt.item)
                         && !matches!(self.tys.kind(adt.fields[i].ty), Kind::Std(Std::Alive, _))
                     {
                         self.unknown()

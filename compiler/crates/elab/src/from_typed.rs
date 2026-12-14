@@ -81,6 +81,9 @@ pub struct Env {
     pub perms: LayeredSet<String>,
     /// Arity of the stable value indices of stateful permission records.
     pub record_indices: LayeredMap<String, (usize, usize)>,
+    /// The same state and authority fields the kernel uses to
+    /// generate checked constructors and destructors.
+    pub records: LayeredMap<String, c::PermRecord>,
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
     pub enums: LayeredMap<String, Vec<(String, usize)>>,
@@ -207,6 +210,7 @@ impl Env {
         self.structs.freeze();
         self.perms.freeze();
         self.record_indices.freeze();
+        self.records.freeze();
         self.enums.freeze();
         self.drop_fns.freeze();
         self.logical_adts.freeze();
@@ -239,6 +243,7 @@ impl Env {
     pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
         self.adts.0.iter_mut().for_each(|d| d.ids(m));
         self.adts.1.iter_mut().for_each(|d| d.ids(m));
+        self.records.values_mut().for_each(|r| r.ids(m));
         self.steps.values_mut().for_each(|s| s.sig.ids(m));
     }
 }
@@ -404,6 +409,7 @@ impl Env {
             structs: LayeredMap::new(),
             perms: LayeredSet::new(),
             record_indices: LayeredMap::new(),
+            records: LayeredMap::new(),
             enums: LayeredMap::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
@@ -856,6 +862,13 @@ impl Env {
             }
             if !added {
                 break;
+            }
+        }
+        for d in decls {
+            if matches!(&d.kind, t::DeclKind::Perm(p) if !p.fields.is_empty())
+                && let Ok(Elaborated::Record(record)) = elaborate(st, &env, d)
+            {
+                env.records.insert(record.name.clone(), record);
             }
         }
         // Count the same lowered propositions as core.check.accessor.
@@ -3110,8 +3123,8 @@ impl Types<'_> {
     /// each type parameter's model and its bounds' witnesses, then the
     /// logical generics and the logical parameters, each a generic;
     /// proofs and permissions taken are `needs`, the result's parts are
-    /// `gives`, and it returns nothing. A generic the signature never
-    /// names is left out: nothing at a call could give it.
+    /// `gives`, and it returns nothing. Omit unused inferred generics
+    /// while keeping the arguments supplied directly by the caller.
     fn step_sig(&self, st: &mut Store, f: &t::FnDecl, names: &[String]) -> R<c::FnSig> {
         Ok(self.step(st, f, names, String::new())?.sig)
     }
@@ -3157,6 +3170,21 @@ impl Types<'_> {
                     )),
                 ));
                 from.push(Gen::Type(from.len()));
+            }
+        }
+        // Erased permission steps are Core rules. They have no
+        // run-time type binders, so pass the extra payload arguments
+        // explicitly. The named-variable pass drops unused arguments.
+        for (i, q) in f.type_params.iter().enumerate() {
+            for (suffix, source) in [
+                ("identity", Gen::Identity(i)),
+                ("snapshot", Gen::Snapshot(i)),
+            ] {
+                generic.push((
+                    format!("{}::{suffix}", q.name),
+                    logic::Entry::Ty(c::TmTree::Sort { u: 1 }),
+                ));
+                from.push(source);
             }
         }
         let (proofs, values) = proof_params(self.d, f);
@@ -3244,8 +3272,7 @@ impl Types<'_> {
             let ty = self.entry_type(node, f.ret, &mut s)?.0;
             gives.push(("result".into(), ty));
         }
-        // a generic the signature never names is no parameter of the rule:
-        // nothing at a call could give it
+        // A call can only infer a generic mentioned in the signature.
         let named = |x: &str| {
             let tm = |t: &c::TmTree| t.any_var(&|y| y == x);
             let lt = |t: &logic::Entry| match t {
@@ -3257,7 +3284,14 @@ impl Types<'_> {
                 || needs.iter().any(|n| lt(&n.ty))
                 || gives.iter().any(|(_, t)| lt(t))
         };
-        let keep: Vec<bool> = generic.iter().map(|(x, _)| named(x)).collect();
+        // A written logical parameter is supplied at every call. The
+        // body can put it in record state without mentioning it in
+        // the result type. Bound prelude rules have no body.
+        let keep: Vec<bool> = generic
+            .iter()
+            .zip(&from)
+            .map(|((x, _), source)| (f.body.is_some() && matches!(source, Gen::Param)) || named(x))
+            .collect();
         let kept: Vec<(String, c::LogicalTy)> = generic
             .iter()
             .zip(&keep)

@@ -181,8 +181,10 @@ conversion. The caller cannot supply a representation witness.
   indices and missing authority.
 - [x] Instantiate storage records without conflating the identities
   of payload types with equal snapshot representations.
-- [ ] Pack, unpack and forward a generic permission record through
+- [x] Pack, unpack and forward a generic permission record through
   checked erased helpers while preserving the state-dependent deed.
+- [ ] Check pointer copies and separate cell identity from address
+  equality even for two pointers known to have the same address.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -971,3 +973,31 @@ The recorded type, typed tree and elaboration suites passed. Erasure
 matched Lean on 463 programs in each of the three modes. The separate
 Lean kernel executable from the preceding revision also completed,
 including all 122 deed cases and 611 JSON round trips.
+
+### 2026-12-14, checked permission steps
+
+A checked helper can return a record literal and take a record apart
+with a complete by-value pattern. Construction and opening invoke the
+two rules generated from the Core declaration. Opening substitutes
+the incoming record’s state in the types of its owned fields. A
+caller cannot extract those fields by projecting a snapshot. A
+logical parameter used only to initialize state must be kept even
+when the result type does not mention it.
+
+Generic helpers now carry distinct payload identities, snapshots and
+models where needed. Before the change a generic identity function
+failed to return its own argument. One intermediate version also lost
+an explicit logical parameter needed to initialize the slot. Both
+examples pass. The driver tests also check composition and different
+field order. Changing the asset, state or ownership fails with P0224.
+Reusing a moved permission fails with P0310 at its second use. These
+tests use a concrete test charter. No trusted heap call is involved.
+
+One negative test initially changed a callee to borrow its argument
+but still passed the argument by value at another call. Isolating the
+callee exposed the intended P0224. All eight storage and replay tests
+then passed, as did the three recorded suites and workspace Clippy.
+The preceding GitHub model job found a source comparison difference
+on the expressions for a deed field. The Lean source reference now
+checks those expressions in the scope of the indices and sibling
+state. No decided example changed.

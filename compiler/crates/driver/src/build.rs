@@ -327,8 +327,17 @@ fn build_chapter13(
             {
                 Failure::new(
                     proverb_elab::codes::PERMISSION_NOT_IN_SCOPE.0,
-                    e.detail.clone(),
-                    "Pass a permission with the required type and matching logical indices.",
+                    "this permission does not match the required type or state",
+                    "Pass a permission with the required type and matching logical indices. When constructing a record, use the deed for that state.",
+                )
+            } else if e.rule == proverb_core::chapter13::error::Rule::CheckCall
+                && e.detail.starts_with("the permission ")
+                && e.detail.ends_with(" is borrowed and is not passed by value")
+            {
+                Failure::new(
+                    proverb_elab::codes::PERMISSION_NOT_IN_SCOPE.0,
+                    "this step needs ownership of a borrowed permission",
+                    "Pass the permission by value to consume it, or borrow it for an operation that only inspects its state.",
                 )
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckReturn && e.detail.starts_with("a linear permission is left in L") {
                 Failure::new(

@@ -2184,15 +2184,20 @@ partial def proposition (n : Nat) : B Unit := do
     if let some (.item key) := declaration then
       if let some (pfi, decl) := cx.w.locate key then
         let src := cx.w.files[pfi]!.src
-        if src.kind decl == "PropItem" then
+        if src.kind decl == "PropItem" || src.isPermRecord decl then
+          let args := match readTy cx.w (← scope) n with
+            | .adt _ ts => ts.toArray
+            | _ => #[]
           let params : Array Ty := Id.run do
             let some ps := src.child decl "Params" | return #[]
-            if (src.child decl "Generics").isSome then return #[]
-            let sc : TyScope := {file := pfi, generics := #[], selfTy := none}
+            if (src.child decl "Generics").isSome && !src.isPermRecord decl then return #[]
+            let generics := (cx.w.adts[key]?.map (·.generics)).getD #[]
+            let sc : TyScope := {file := pfi, generics, selfTy := none}
             let mut out := #[]
             for p in (src.nodes ps).filter (src.kind · == "Param") do
               let some ty := (src.nodes p).find? (isType <| src.kind ·) | return #[]
-              out := out.push (readTy cx.w sc ty)
+              let t := readTy cx.w sc ty
+              out := out.push (if args.isEmpty then t else t.subst args)
             return out
           let terms := match f.child n "ValueArgs" with
             | some args => f.nodes args
@@ -4982,7 +4987,9 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
   let names := w.files[a.file]!.names
   let fields := namedFields f a.node
   let props := fields.flatMap fun (_, t) =>
-    if f.kind t == "ProofType" then #[t] else propositionsIn f names t
+    if f.kind t == "ProofType" || (f.isPermRecord a.node && valueIndexed f names t) then
+      #[t]
+    else propositionsIn f names t
   if props.isEmpty then none
   let some first := a.fields[0]? | none
   let sc : TyScope := {file := a.file, generics := a.generics, selfTy := none}
@@ -4991,6 +4998,15 @@ def checkStruct (w : World) (a : Adt) : Option (Except String BSt) := do
     generics := a.generics, receiver := none, params := #[], ret := first.ty,
     retMode := .val, logic := true, owner := none, bounds := boundsOf w sc }
   let run : B Unit := do
+    -- Both stable indices and sibling state are in scope in the
+    -- type of a record's deed (perm.state).
+    if f.isPermRecord a.node then
+      if let some ps := f.child a.node "Params" then
+        for p in (f.nodes ps).filter (f.kind · == "Param") do
+          let some name := f.child p "Ident" | continue
+          let some ty := (f.nodes p).find? (isType <| f.kind ·) | continue
+          let t := readTy w sc ty
+          modify fun st => { st with locals := st.locals.insert name { ty := t, mode := .val, mutable := false } }
     for ((name, _), fl) in fields.zip a.fields do
       modify fun st => { st with locals := st.locals.insert name { ty := fl.ty, mode := .val, mutable := false } }
     for p in props do proposition p

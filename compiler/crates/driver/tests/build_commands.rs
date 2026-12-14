@@ -9749,10 +9749,8 @@ fn twice(t: &mut Storage(2, 0))
     }
 }
 
-#[test]
-fn partial_values_storage_state_can_index_an_owned_deed() {
-    let w = Workspace::new();
-    let charter = include_str!("../../elab/tests/charter-laws.prvb")
+fn storage_charter() -> String {
+    include_str!("../../elab/tests/charter-laws.prvb")
         .split("logic fn empty_is_valid")
         .next()
         .unwrap()
@@ -9760,7 +9758,13 @@ fn partial_values_storage_state_can_index_an_owned_deed() {
             "use std::perm::Charter;",
             "use std::perm::{Asset, Charter, Deed};",
         )
-        .replace("Piece::Empty => _", "Piece::Empty => { _ }");
+        .replace("Piece::Empty => _", "Piece::Empty => { _ }")
+}
+
+#[test]
+fn partial_values_storage_state_can_index_an_owned_deed() {
+    let w = Workspace::new();
+    let charter = storage_charter();
     let source = format!(
         r#"{charter}
 #[derive(!Discard)]
@@ -9827,6 +9831,116 @@ fn relay(s: &Storage<u64>(1, 0)) -> u32
             !out.status.success() && text(&out).contains(code),
             "{bad}\n{}",
             text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_steps_transfer_the_deed_and_its_state_together() {
+    let w = Workspace::new();
+    let charter = storage_charter();
+    let check = |source: &str| {
+        w.write("authority.prvb", format!("{charter}\n{source}"));
+        w.run(&["check", "authority.prvb", "--chapter13"])
+    };
+    let stamp = r#"
+#[derive(!Discard)]
+perm Stamp(a: Asset<Piece>) { state: Piece, authority: Deed<Piece>(a, state) }
+logic fn wrap<a: Asset<Piece>>(state: Piece, d: Deed<Piece>(a, state)) -> Stamp(a) {
+    Stamp { state: state, authority: d }
+}
+logic fn unpack<a: Asset<Piece>>(s: Stamp(a)) -> (state: Piece, asset: Deed<Piece>(a, state)) {
+    let Stamp { state, authority } = s;
+    (state, authority)
+}
+logic fn round<a: Asset<Piece>>(s: Stamp(a)) -> Stamp(a) {
+    let (old, deed) = unpack(s);
+    wrap(old, deed)
+}
+logic fn reverse<a: Asset<Piece>>(s: Stamp(a)) -> Stamp(a) {
+    let Stamp { authority: deed, state: old } = s;
+    Stamp { authority: deed, state: old }
+}
+"#;
+    let generic = r#"
+#[derive(!Discard)]
+perm Stamp<T: ?Discard>(a: Asset<Piece>) {
+    slot: Snap<T>, state: Piece, authority: Deed<Piece>(a, state)
+}
+logic fn wrap<T: ?Discard, a: Asset<Piece>>(slot: Snap<T>, state: Piece, d: Deed<Piece>(a, state)) -> Stamp<T>(a) {
+    Stamp { slot: slot, state: state, authority: d }
+}
+logic fn relay<T: ?Discard, a: Asset<Piece>>(s: Stamp<T>(a)) -> Stamp<T>(a) { s }
+logic fn twice<T: ?Discard, a: Asset<Piece>>(s: Stamp<T>(a)) -> Stamp<T>(a) {
+    let t = relay(s);
+    relay(t)
+}
+logic fn forward<a: Asset<Piece>>(s: Stamp<u64>(a)) -> Stamp<u64>(a) { twice(s) }
+"#;
+    for source in [
+        stamp.to_owned(),
+        generic.to_owned(),
+        generic.replace("u64", "(u64, bool)"),
+    ] {
+        let out = check(&source);
+        assert!(out.status.success(), "{source}\n{}", text(&out));
+    }
+    let declaration = stamp.split("logic fn wrap").next().unwrap();
+    let wrap = stamp.split("logic fn unpack").next().unwrap();
+    for (bad, code, reason) in [
+        (
+            wrap.replace("wrap<a:", "wrap<b: Asset<Piece>, a:")
+                .replace("-> Stamp(a)", "-> Stamp(b)"),
+            "P0224",
+            "deed for that state",
+        ),
+        (
+            wrap.replace("(state: Piece, d:", "(other: Piece, state: Piece, d:")
+                .replace("state: state", "state: other"),
+            "P0224",
+            "deed for that state",
+        ),
+        (
+            stamp.split("logic fn round").next().unwrap().replacen(
+                "(s: Stamp(a))",
+                "(s: &Stamp(a))",
+                1,
+            ),
+            "P0224",
+            "ownership of a borrowed permission",
+        ),
+        (
+            generic.replace("relay(t)", "relay(s)"),
+            "P0310",
+            "already been moved",
+        ),
+        (
+            generic.replace("-> Stamp<u64>(a)", "-> Stamp<usize>(a)"),
+            "P0200",
+            "Stamp<usize>",
+        ),
+        (
+            generic
+                .replace("forward<a:", "forward<b: Asset<Piece>, a:")
+                .replace("-> Stamp<u64>(a)", "-> Stamp<u64>(b)"),
+            "P0224",
+            "matching logical indices",
+        ),
+        (
+            format!("{declaration}\nlogic fn missing<a: Asset<Piece>>(s: Stamp(a)) {{}}"),
+            "P0311",
+            "still needs to be consumed",
+        ),
+    ] {
+        let out = check(&bad);
+        let message = text(&out);
+        assert!(
+            !out.status.success()
+                && message.contains(code)
+                && message.contains(reason)
+                && !message.contains("$given")
+                && !message.contains("$record"),
+            "{code} for {bad}\n{message}"
         );
     }
 }

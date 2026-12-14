@@ -26,6 +26,10 @@ pub enum Gen {
     /// The `k`th of the call's type models and witnesses, in the order
     /// `generic_args` gives them.
     Type(usize),
+    /// A record payload's nominal type and snapshot are independent
+    /// of the model required by an ordinary logical argument.
+    Identity(usize),
+    Snapshot(usize),
     /// The `k`th generic logical argument, or, where the call leaves it to
     /// infer, the deeds passed.
     Logical(usize),
@@ -238,8 +242,142 @@ impl StepBody<'_, '_> {
             if self.tys.env.steps.contains_key(self.tys.d.path_of(callee.item)))
     }
 
+    fn permission(&mut self, a: &t::Expr, mode: c::Mode) -> R<(String, c::LogicalTy)> {
+        let Some(l) = Self::read_local(a) else {
+            return unsupported(a.node, "a permission argument that is not a local");
+        };
+        let held = if mode == c::Mode::Val {
+            self.deeds.remove(&l)
+        } else {
+            self.deeds.get(&l).cloned()
+        };
+        held.ok_or_else(|| super::Unsupported {
+            node: a.node,
+            construct: "a moved permission",
+            diagnostic: Some(super::SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::USED_MOVED.0,
+                message: "this permission has already been moved",
+                help: "Use the permission returned by the earlier step, or borrow it if that step only inspects it.".into(),
+            }),
+            internal: false,
+        })
+    }
+
+    /// Pass state terms before the owned fields, in declaration order.
+    /// The expected result type supplies the stable indices. Core checks
+    /// each authority against the supplied state, and returns an equation
+    /// for this construction only.
+    fn pack(&mut self, e: &t::Expr, expected: &c::LogicalTy) -> R<c::LArg> {
+        let (t::ExprKind::Struct { fields, base: None }, c::LogicalTy::Perm { name, indices }) =
+            (&e.kind, expected)
+        else {
+            return unsupported(e.node, "a permission literal without a result type");
+        };
+        let Some(r) = self.tys.env.records.get(name) else {
+            return unsupported(e.node, "a permission literal without a record declaration");
+        };
+        if !matches!(self.tys.d.ty(e.ty), t::Ty::Adt {path, ..} if self.tys.d.path_of(*path) == name)
+            || fields.len() != r.values.len() + r.fields.len()
+        {
+            return unsupported(e.node, "a permission literal with another layout");
+        }
+        let field = |x: &str| match fields.iter().find(|(f, _)| f == x) {
+            Some((_, v)) => Ok(v),
+            None => unsupported(e.node, "a missing permission field"),
+        };
+        let mut args = vec![];
+        for (x, _) in &r.values {
+            let v = self.term(field(x)?)?;
+            args.push(c::LArg::Term {
+                t: c::tree::id(self.st, &v),
+            });
+        }
+        for (x, _) in &r.fields {
+            let a = field(x)?;
+            let (k, _) = self.permission(a, c::Mode::Val)?;
+            args.push(c::LArg::Perm {
+                k,
+                mode: c::Mode::Val,
+            });
+        }
+        let k = self.fresh("record");
+        let eq = self.fresh("equation");
+        self.emit_call(
+            format!("{name}::new"),
+            indices.clone(),
+            args,
+            vec![k.clone(), eq],
+        );
+        Ok(c::LArg::Perm {
+            k,
+            mode: c::Mode::Val,
+        })
+    }
+
+    /// Opening consumes the record exactly once. The state is projected
+    /// from its snapshot, the deeds are new bindings of the generated
+    /// rule. In particular a projection on its own cannot create a deed.
+    fn open(&mut self, init: &t::Expr, fields: &[(String, t::Pat)]) -> R<()> {
+        let (k, c::LogicalTy::Perm { name, indices }) = self.permission(init, c::Mode::Val)? else {
+            return unsupported(init.node, "opening a non-record permission");
+        };
+        let Some(r) = self.tys.env.records.get(&name) else {
+            return unsupported(init.node, "opening an opaque permission");
+        };
+        let binding = |x: &str| match fields.iter().find(|(f, _)| f == x).map(|(_, p)| &p.kind) {
+            Some(t::PatKind::Bind {
+                local,
+                mode: t::BindMode::ByValue,
+                sub: None,
+            }) => Ok(*local),
+            _ => unsupported(init.node, "an unbound field in a permission pattern"),
+        };
+        let mut subst: Vec<_> = r
+            .indices
+            .iter()
+            .zip(&indices)
+            .map(|((x, _), i)| (x.clone(), c::tree::tree(self.st, *i)))
+            .collect();
+        for (x, _) in &r.values {
+            let local = binding(x)?;
+            let state = c::TmTree::Field {
+                t: Box::new(c::TmTree::Var { x: k.clone() }),
+                f: x.clone(),
+            };
+            subst.push((x.clone(), state.clone()));
+            self.logical.push(local);
+            self.lets
+                .push((self.names[local.0 as usize].clone(), state));
+        }
+        let mut binds = vec![];
+        for (x, ty) in &r.fields {
+            let local = binding(x)?;
+            let bound = self.names[local.0 as usize].clone();
+            let ty = subst_logical(self.st, ty, &subst);
+            self.deeds.insert(local, (bound.clone(), ty));
+            binds.push(bound);
+        }
+        self.emit_call(
+            format!("{name}::open"),
+            indices,
+            vec![c::LArg::Perm {
+                k,
+                mode: c::Mode::Val,
+            }],
+            binds,
+        );
+        Ok(())
+    }
+
     fn let_(&mut self, pat: &t::Pat, init: &t::Expr) -> R<()> {
         let binds: Vec<t::LocalId> = match &pat.kind {
+            t::PatKind::Struct {
+                fields,
+                rest: false,
+            } if self.tys.record_ty(init.ty) => {
+                return self.open(init, fields);
+            }
             t::PatKind::Bind {
                 local, sub: None, ..
             } => vec![*local],
@@ -317,7 +455,14 @@ impl StepBody<'_, '_> {
                 _ => vec![e],
             };
             let mut out = vec![];
-            for p in parts {
+            for (i, p) in parts.into_iter().enumerate() {
+                if matches!(p.kind, t::ExprKind::Struct { .. }) && self.tys.record_ty(p.ty) {
+                    let Some((_, ty)) = self.sig.gives.get(i) else {
+                        return unsupported(p.node, "an extra permission result");
+                    };
+                    out.push(self.pack(p, ty)?);
+                    continue;
+                }
                 out.push(
                     match Self::read_local(p).and_then(|l| self.deeds.remove(&l)) {
                         Some((k, _)) => c::LArg::Perm {
@@ -365,11 +510,25 @@ impl StepBody<'_, '_> {
             return unsupported(node, "a step call of another arity");
         }
         // the generic arguments the call states
-        let types = self.tys.generic_args(node, path, callee, None)?;
+        let types = if step.from.iter().any(|g| matches!(g, Gen::Type(_))) {
+            self.tys.generic_args(node, path, callee, None)?
+        } else {
+            vec![]
+        };
         let mut solved: Vec<(String, Option<c::TmTree>)> = Vec::new();
         for ((x, _), from) in step.sig.generic.iter().zip(&step.from) {
             let value = match from {
                 Gen::Type(k) => types.get(*k).cloned(),
+                Gen::Identity(k) | Gen::Snapshot(k) => {
+                    let Some(&arg) = callee.types.get(*k) else {
+                        return unsupported(node, "a step missing its payload type");
+                    };
+                    Some(if matches!(from, Gen::Identity(_)) {
+                        self.tys.permission_identity(node, arg)?
+                    } else {
+                        self.tys.snapshot_type(node, arg)?
+                    })
+                }
                 Gen::Logical(k) => match callee.logical.get(*k) {
                     Some(a) if !matches!(a.kind, t::ExprKind::Hole) => Some(self.term(a)?),
                     _ => None,
@@ -396,17 +555,7 @@ impl StepBody<'_, '_> {
                 Slot::Need(i) => {
                     let need = &step.sig.needs[*i];
                     if need.perm {
-                        let Some(l) = Self::read_local(a) else {
-                            return unsupported(a.node, "a deed passed that is not a local");
-                        };
-                        let held = if need.mode == c::Mode::Val {
-                            self.deeds.remove(&l)
-                        } else {
-                            self.deeds.get(&l).cloned()
-                        };
-                        let Some((k, ty)) = held else {
-                            return unsupported(a.node, "a deed the step does not hold");
-                        };
+                        let (k, ty) = self.permission(a, need.mode)?;
                         if let (
                             c::LogicalTy::Perm { indices: want, .. },
                             c::LogicalTy::Perm { indices: have, .. },
@@ -471,11 +620,20 @@ impl StepBody<'_, '_> {
             });
             bound.push(name);
         }
+        self.emit_call(step.callee.clone(), indices, largs, bound);
+        Ok(given)
+    }
+
+    fn emit_call(
+        &mut self,
+        callee: String,
+        indices: Vec<c::Tm>,
+        largs: Vec<c::LArg>,
+        bound: Vec<String>,
+    ) {
         let call = c::RVal::Call {
             f: c::Target {
-                callee: c::Callee::Fn {
-                    g: step.callee.clone(),
-                },
+                callee: c::Callee::Fn { g: callee },
                 types: vec![],
                 indices,
             },
@@ -486,6 +644,5 @@ impl StepBody<'_, '_> {
         };
         let tmp = self.fresh("step");
         self.frames.push(Frame::Call { tmp, call });
-        Ok(given)
     }
 }

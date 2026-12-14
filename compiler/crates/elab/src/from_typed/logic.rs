@@ -2334,19 +2334,9 @@ impl Types<'_> {
                                     "a permission record without its declared indices",
                                 );
                             }
-                            if !args.is_empty() {
-                                let st = &mut c::new_store();
-                                for &arg in args {
-                                    let payload = self.ty(st, node, arg)?;
-                                    let Some(id) = k::permission_identity(st, &payload) else {
-                                        return unsupported(
-                                            node,
-                                            "a permission with an unrepresented payload type",
-                                        );
-                                    };
-                                    terms.push(c::tree::tree(st, id));
-                                    terms.push(self.snapshot_type(node, arg)?);
-                                }
+                            for &arg in args {
+                                terms.push(self.permission_identity(node, arg)?);
+                                terms.push(self.snapshot_type(node, arg)?);
                             }
                         }
                         for i in indices {
@@ -2902,6 +2892,15 @@ impl Types<'_> {
         self.model_of(e.node, e.ty, at)
     }
 
+    pub(super) fn permission_identity(&self, node: t::NodeId, arg: t::TyId) -> R<c::TmTree> {
+        let st = &mut c::new_store();
+        let payload = self.ty(st, node, arg)?;
+        let Some(id) = k::permission_identity(st, &payload) else {
+            return unsupported(node, "a permission with an unrepresented payload type");
+        };
+        Ok(c::tree::tree(st, id))
+    }
+
     /// The snapshot type of a run-time type (`types.logical.snapshot`), as
     /// Core images it (`Kernel::image`): a bounded integer, `Bool`, the
     /// unit, a type parameter's snapshot type, which Core names by the
@@ -2917,6 +2916,14 @@ impl Types<'_> {
             // a `char`'s is its scalar value (`core.syntax.types`)
             t::Ty::Char => Ok(t_::c("Nat", &[])),
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
+            // A step already uses A for its logical model. A record
+            // over A also needs the snapshot type, even for a payload
+            // whose model is absent or forgets information.
+            t::Ty::Param(a) if matches!(&self.d.kind, t::DeclKind::Fn(f) if f.attrs.erased) => {
+                Ok(c::TmTree::Var {
+                    x: format!("{a}::snapshot"),
+                })
+            }
             t::Ty::Param(a) => Ok(c::TmTree::Var { x: a.clone() }),
             // RFC 0031: the list of the elements' snapshots, with the proof
             // of an array's length or that a slice's fits `usize`
