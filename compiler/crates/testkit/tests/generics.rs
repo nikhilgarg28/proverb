@@ -287,3 +287,27 @@ fn arguments_on_associated_paths_are_not_silently_erased() {
         rejected(source, "a type this");
     }
 }
+
+#[test]
+fn associated_type_trait_requirements_are_preserved() {
+    accepted(
+        r#"
+        trait Marker { }
+        trait Family { type Out: Marker; }
+        struct Number { }
+        impl Marker for u32 { }
+        impl Family for Number { type Out = u32; }
+        fn main() { }
+    "#,
+    );
+    rejected(
+        r#"
+        trait Marker { }
+        trait Family { type Out: Marker; }
+        struct Number { }
+        impl Family for Number { type Out = u32; }
+        fn main() { }
+    "#,
+        "P0225",
+    );
+}
