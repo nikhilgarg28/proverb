@@ -24,7 +24,6 @@ mod lower;
 mod permissions;
 mod replay;
 mod source_std;
-pub mod std_coverage;
 
 use proverb_core::{EnumDecl, Linkage, Program, StructDecl};
 use proverb_resolve::{FileId, ItemId, Resolved};
