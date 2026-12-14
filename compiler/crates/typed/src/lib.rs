@@ -943,6 +943,9 @@ pub enum ExprKind {
     /// `prove!(p) by procedure` requires that procedure's certificate.
     /// It cannot fall back to the search for an ordinary proof hole.
     ByProcedure(Procedure, Box<Expr>),
+    /// `prove!(P) by e`. The outer type requires P and the supplied
+    /// expression retains its own type, even for another proof request.
+    ByProof(Box<Expr>),
 }
 
 /// An entry of a loop's `gives` (`ops.loop.gives`): its proof's type,
