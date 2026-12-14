@@ -1106,3 +1106,65 @@ fn publication_recycles_only_unpinned_images_with_identical_exports() {
     exports("replacement").apply(&mut clean).unwrap();
     assert_eq!(changed.verified.interface().program(), &clean);
 }
+
+#[test]
+fn direct_publication_leaves_the_linker_as_sole_owner_until_a_reader_pins_it() {
+    use proverb_codegen::DirectPublication;
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize};
+    use proverb_target::Target;
+    use std::sync::Arc;
+    let mut st = c::new_store();
+    let fixture: Fixture = read(
+        &mut st,
+        &corpus().join("primitive-operations-little-endian-bytes-of-a-u32.accept.json"),
+    );
+    let mut p = fixture.whole(&mut st, c::prelude());
+    let mut session = LiveSession::default();
+    let mut live = DirectPublication::default();
+    let mut skipped = DirectPublication::default();
+    let main = p
+        .bodies
+        .iter()
+        .position(|(name, _)| name == "main")
+        .unwrap();
+    let original = p.bodies[main].1.clone();
+    let target = Target::LITTLE_64;
+    let cold = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    let count = cold.ir().functions.len();
+    assert_eq!(live.publish(&cold, 1).unwrap().0.retained_checks, 0);
+    assert!(live.publish(&cold, 1).unwrap().1);
+    skipped.publish(&cold, 1).unwrap();
+    // Only the session and the current revision hold the linked input.
+    assert_eq!(Arc::strong_count(cold.ir()), 2);
+    let storage = cold.ir().functions.as_ptr();
+    let prior = Arc::downgrade(cold.ir());
+    drop(cold);
+    p.bodies[main].1 = serde_json::from_value(serde_json::json!({
+        "ret":{"gives":[],"o":{"const":{"c":{"bool":{"value":false}}}}}
+    }))
+    .unwrap();
+    let edited = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert!(prior.upgrade().is_none());
+    assert_eq!(edited.ir().functions.as_ptr(), storage);
+    let (reader, hit) = live.publish(&edited, 2).unwrap();
+    assert!(!hit);
+    assert_eq!(reader.retained_checks, count - 1);
+    drop(edited);
+
+    p.bodies[main].1 = original;
+    let revert = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    assert_ne!(revert.ir().functions.as_ptr(), storage);
+    assert_ne!(reader.verified.interface().program(), revert.ir().as_ref());
+    assert_eq!(
+        live.publish(&revert, 2).unwrap().0.retained_checks,
+        count - 1
+    );
+    // Even a byte-identical revert cannot bridge an unobserved patch.
+    assert_eq!(skipped.publish(&revert, 1).unwrap().0.retained_checks, 0);
+}

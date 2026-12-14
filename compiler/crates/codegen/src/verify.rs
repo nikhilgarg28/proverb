@@ -11,14 +11,9 @@ pub fn verify(p: &Program, threads: usize) -> Result<()> {
 pub(super) fn verify_after(
     p: &Program,
     previous: Option<&VerifiedProgram>,
-    revision: Option<&proverb_erase::chapter13::Revision<'_>>,
+    patch: Option<&proverb_erase::chapter13::LinkedPatch>,
     threads: usize,
 ) -> Result<usize> {
-    let patch = previous.and_then(|old| {
-        revision?
-            .patch_since(&old.source)
-            .map(|p| p.functions.as_slice())
-    });
     verify_program(p, threads, false, previous, patch)
         .map_err(|e| format!("invalid runtime IR: {e}"))
 }
@@ -62,7 +57,7 @@ fn verify_program(
     threads: usize,
     imports: bool,
     previous: Option<&VerifiedProgram>,
-    patch: Option<&[usize]>,
+    patch: Option<&proverb_erase::chapter13::LinkedPatch>,
 ) -> Result<usize> {
     if p.generated_symbols
         .last_key_value()
@@ -190,8 +185,9 @@ fn verify_program(
     // Static method tables and calls both refer to parameter slots.
     // A local patch retains all other declarations against the same
     // type table. Check every new signature before looking up addresses.
-    for job in 0..patch.map_or(p.functions.len(), <[usize]>::len) {
-        let f = &p.functions[patch.map_or(job, |ids| ids[job])];
+    let slots = patch.map(|change| change.functions.as_slice());
+    for job in 0..slots.map_or(p.functions.len(), <[usize]>::len) {
+        let f = &p.functions[slots.map_or(job, |ids| ids[job])];
         valid_ty(f.result)?;
         for l in &f.locals {
             valid_ty(l.ty)?;
@@ -265,28 +261,28 @@ fn verify_program(
         }
     }
     // Keep the original diagnostic order. The cold path needs no index list.
-    let dirty = previous.and_then(|old| {
-        let old = &old.program;
-        if let Some(ids) = patch {
-            // Only these functions, scalar initializers and publication
-            // names can differ. The latter two are not body inputs.
-            // Validate the relocated signatures before skipping callers.
-            return ids
-                .iter()
-                .all(|&i| same_signature(&old.functions[i], &p.functions[i]))
-                .then_some(std::borrow::Cow::Borrowed(ids));
-        }
-        same_body_inputs(old, p).then(|| {
-            std::borrow::Cow::Owned(
-                old.functions
-                    .iter()
-                    .zip(&p.functions)
-                    .enumerate()
-                    .filter_map(|(i, (a, b))| (a != b).then_some(i))
-                    .collect::<Vec<_>>(),
-            )
-        })
-    });
+    let dirty = if let Some(change) = patch {
+        // The exact predecessor passed verification. A change to any
+        // relocated signature still requires checking all callers.
+        change
+            .replaced()
+            .all(|(i, old)| same_signature(old, &p.functions[i]))
+            .then_some(std::borrow::Cow::Borrowed(change.functions.as_slice()))
+    } else {
+        previous
+            .map(|v| &*v.program)
+            .filter(|old| same_body_inputs(old, p))
+            .map(|old| {
+                std::borrow::Cow::Owned(
+                    old.functions
+                        .iter()
+                        .zip(&p.functions)
+                        .enumerate()
+                        .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                        .collect::<Vec<_>>(),
+                )
+            })
+    };
     let jobs = dirty.as_ref().map_or(p.functions.len(), |ids| ids.len());
     for result in map_items(jobs, threads, |job| {
         let id = dirty.as_ref().map_or(job, |d| d[job]);

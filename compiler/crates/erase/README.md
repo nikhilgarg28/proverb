@@ -189,8 +189,10 @@ counts the functions relocated, independently of how many were lowered.
 For a successful local patch, `Revision::patch_since` supplies
 the ordered function and scalar initializer slots to a consumer holding
 a weak reference to the exact previous IR. A copied or unrelated
-base, or a full relink, gives no such list. An empty list means that the
-functions survived unchanged.
+base, or a full relink, gives no such list. An empty function list means
+that the functions survived unchanged. The patch owns the function rows
+displaced by relocation for the lifetime of the revision. This lets the
+verifier check old signatures even after the old arena has been released.
 
 All batch roots have fixed positions before discovery starts. A caller
 may add, remove or redirect calls to those roots if its remaining callees
