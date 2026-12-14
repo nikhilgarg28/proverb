@@ -29,7 +29,7 @@ separately. Add new rows here and append dated changes to the log.
 | M1-06 | Implicit opening of logical bodies in runtime tests. | 22b345b7 adds explicit proofs to four compiler fixtures with owner approval. Two related fixtures keep the selected Total operation explicit in their definitions and contracts. | Review the six fixture diffs. No implicit opening rule added. |
 | M1-07 | A branch moves a value on one path. An older test expected rejection at the join. | 476bbbba follows RFC 0074, drops only the retained value and rejects a subsequent use. | Check the drop and use controls when retiring old tests. |
 | M1-08 | Wrong proposition versus missing proof. | The nested proof regression expects P0200 for supplied evidence of a different proposition. Missing evidence remains P0312. | Diagnostic distinction only. |
-| M1-09 | Written logical arguments were treated as inference holes. The old default-member fixture also kept the override. | Preserve the explicit index and reject a deed for another asset. Exercise an actual empty implementation as well as an override. | Verify erasure and runtime results for both implementations. |
+| M1-09 | Written logical arguments were treated as inference holes. The old default-member fixture also kept the override. | Preserve the explicit index and reject a deed for another asset. Exercise an actual empty implementation as well as an override. | Verified in 36c06f3d. Both implementations erase and return 42 across all three backends. |
 | M1-10 | [Constructor facts](partial-equiv-constructor-facts.md). The example supplies runtime equality without model equivalence. | 9be68ff3 adapts PartialEquiv from #254 without ExactEquiv. The driver checks P0225 on the original and accepts a temporary copy with a model derive. | **Open decision.** Require a derive or a written relation for this example. |
 | M1-11 | [Borrowed patterns](borrowed-pattern-spelling.md). Chapter 31 uses an explicit star where the place rules omit it. | Retained ordinary place syntax and P0206 for dereferencing a scalar. Tried the four examples without stars in scratch files. Only the guard passed in that probe. | **Open decision.** Settle the spelling independently of slice and ownership support. |
 | M1-12 | [Source prelude](pow2-source-prelude.md). Proof examples use unqualified pow2, absent from the fixed source prelude. | Left the prelude and target discovery unchanged. Explicit targets and imports in scratch copies passed 28 positives and located all 18 negatives in the expected file. | **Open decision.** Choose imports or a prelude entry and align package roots separately. |
@@ -89,3 +89,10 @@ Indexed the remaining open decision issues from this PR as M1-10 through
 M1-12. Replaced the empty Alive consumers in M1-01 with calls to required
 trait methods. These tests no longer assume that losing an owned permission
 is allowed.
+
+### 2026-12-14, PR #242, erased member calls
+
+M1-09 passed both wrong-asset controls and all six runtime cases. The
+shared ABI originally tried to find the erased operation in a runtime
+table. 36c06f3d uses the declaration to erase the call first. 40981e5c
+reports the source of a cycle through a helper and an override as P0200.

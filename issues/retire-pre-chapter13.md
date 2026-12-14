@@ -409,3 +409,19 @@ recommendation to follow the Alive declaration. P0311 explicitly carries
 the obligation forward. Both empty-body probes in the [decision
 issue](alive-linearity.md) passed, confirming a real difference from the
 older compiler. Keep the old rejection pending resolution.
+
+### 2026-12-14, PR #242, permission regression suite
+
+- 638ee9d3 keeps a permission loan until its accessor releases the view.
+  9acd6e30 removes the assumption that an empty helper may discard Alive.
+- 36c06f3d covers the first two of the thirteen assembled charter sources.
+  Written logical arguments now reach checking. Both a bare key and a
+  braced one must match the deed. The negative test requires P0200 at
+  the call. Exercise a concrete call, a generic caller and a relay with
+  an override and a real default. Check that the member is absent after
+  erasure and that execution returns 42 with both representation choices,
+  both optimization settings and C, Cranelift and LLVM.
+- 40981e5c keeps the portable judgment unchanged for cycles among erased
+  helpers and attributes the error to a source helper reaching the cycle.
+  All 30 generic, five mark and 40 execution tests passed in release.
+  The eleven remaining assembled charter sources still require work.
