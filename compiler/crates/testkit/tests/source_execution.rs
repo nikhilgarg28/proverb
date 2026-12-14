@@ -1,0 +1,73 @@
+//! The same checked source program runs under both representation
+//! policies, with and without optimization, on each native backend.
+#[path = "common/source.rs"]
+mod source;
+
+fn assert_source_returns_42(text: &str) {
+    source::compare(text, "returns 42", false);
+}
+
+#[test]
+fn explicit_models_execute_in_both_profiles_and_all_backends() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-explicit-model.prvb"));
+}
+
+#[test]
+fn a_shared_accessor_yields_the_chosen_move_only_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
+}
+
+#[test]
+fn biconditional_contracts_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/biconditional-contract.prvb"));
+}
+
+#[test]
+fn nested_field_reborrows_update_the_original_storage_across_a_call() {
+    assert_source_returns_42(include_str!("../../elab/tests/projected-storage.prvb"));
+}
+
+#[test]
+fn kept_generic_proofs_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-kept-proofs.prvb"));
+}
+
+#[test]
+fn generic_kept_loops_execute_with_dictionary_and_specialized_calls() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-kept-loops.prvb"));
+}
+
+#[test]
+fn generic_field_write_preserves_a_linear_sibling_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-record-edit.prvb"));
+}
+
+#[test]
+fn using_blocks_keep_their_effects_and_return_values() {
+    assert_source_returns_42(include_str!("../../elab/tests/using-block-results.prvb"));
+}
+
+#[test]
+fn block_conditions_are_distinct_from_their_branches() {
+    assert_source_returns_42(include_str!("../../elab/tests/block-conditions.prvb"));
+}
+
+#[test]
+fn consuming_a_generic_record_proves_the_extracted_field() {
+    assert_source_returns_42(include_str!("../../elab/tests/typed-linear-destruct.prvb"));
+}
+
+#[test]
+fn sibling_tag_matches_keep_guard_order_across_payloads() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-tag-match.prvb"));
+}
+
+#[test]
+fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_parent() {
+    assert_source_returns_42(include_str!("../../elab/tests/sibling-bool-match.prvb"));
+}
+
+#[test]
+fn guarded_ticket_moves_only_on_success() {
+    assert_source_returns_42(include_str!("../../elab/tests/guarded-place-transfer.prvb"));
+}

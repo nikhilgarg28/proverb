@@ -842,26 +842,6 @@ fn declared_propositions_erase_in_both_profiles_and_all_backends() {
     }
 }
 
-#[test]
-fn explicit_models_execute_in_both_profiles_and_all_backends() {
-    let source = include_str!("../../elab/tests/generic-explicit-model.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
 fn assert_source_returns_42(source: &str) {
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -883,11 +863,6 @@ fn assert_source_returns_42(source: &str) {
 #[test]
 fn concrete_entry_snapshots_erase_in_each_compile_profile() {
     assert_source_returns_42(include_str!("../../elab/tests/scalar-entry-snapshot.prvb"));
-}
-
-#[test]
-fn a_shared_accessor_yields_the_chosen_move_only_field() {
-    assert_source_returns_42(include_str!("../../elab/tests/shared-accessor-field.prvb"));
 }
 
 #[test]
@@ -915,11 +890,6 @@ fn checked_snapshot_signatures_erase_in_both_profiles() {
 }
 
 #[test]
-fn biconditional_contracts_execute_in_both_profiles() {
-    assert_source_returns_42(include_str!("../../elab/tests/biconditional-contract.prvb"));
-}
-
-#[test]
 fn inherited_static_and_receiver_calls_execute_in_both_profiles() {
     assert_source_returns_42(include_str!(
         "../../types/tests/ui/inherited-qualifier/app/main.prvb"
@@ -938,11 +908,6 @@ fn a_failed_guard_keeps_outer_writes_and_discards_mutations_to_its_binding() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/guard-binding-isolation.prvb"
     ));
-}
-
-#[test]
-fn nested_field_reborrows_update_the_original_storage_across_a_call() {
-    assert_source_returns_42(include_str!("../../elab/tests/projected-storage.prvb"));
 }
 
 #[test]
@@ -2109,26 +2074,6 @@ fn nested_generic_proofs_execute_with_dictionary_and_specialized_calls() {
 }
 
 #[test]
-fn kept_generic_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-kept-proofs.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
 fn kept_generic_join_proofs_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-kept-joins.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
@@ -2151,26 +2096,6 @@ fn kept_generic_join_proofs_execute_with_dictionary_and_specialized_calls() {
 #[test]
 fn historical_generic_proofs_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-historical-proofs.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn generic_kept_loops_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-kept-loops.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);
@@ -2363,11 +2288,6 @@ fn ordered_match_arms_execute_the_first_successful_body() {
 }
 
 #[test]
-fn generic_field_write_preserves_a_linear_sibling_in_both_profiles() {
-    assert_source_returns_42(include_str!("../../elab/tests/generic-record-edit.prvb"));
-}
-
-#[test]
 fn shared_permission_tuples_erase_in_both_profiles() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/shared-permission-tuples.prvb"
@@ -2380,16 +2300,6 @@ fn character_models_and_arm_proofs_erase_in_both_profiles() {
 }
 
 #[test]
-fn using_blocks_keep_their_effects_and_return_values() {
-    assert_source_returns_42(include_str!("../../elab/tests/using-block-results.prvb"));
-}
-
-#[test]
-fn block_conditions_are_distinct_from_their_branches() {
-    assert_source_returns_42(include_str!("../../elab/tests/block-conditions.prvb"));
-}
-
-#[test]
 fn comparisons_and_guarded_matches_run_while_record_fields_are_held() {
     assert_source_returns_42(include_str!("../../elab/tests/open-record-comparison.prvb"));
 }
@@ -2399,16 +2309,6 @@ fn generic_exchange_and_swap_restore_linear_places() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/generic-linear-exchange.prvb"
     ));
-}
-
-#[test]
-fn consuming_a_generic_record_proves_the_extracted_field() {
-    assert_source_returns_42(include_str!("../../elab/tests/typed-linear-destruct.prvb"));
-}
-
-#[test]
-fn sibling_tag_matches_keep_guard_order_across_payloads() {
-    assert_source_returns_42(include_str!("../../elab/tests/sibling-tag-match.prvb"));
 }
 
 #[test]
@@ -2445,16 +2345,6 @@ fn conditional_accessor_retains_or_inserts_the_payload() {
     assert_source_returns_42(include_str!(
         "../../elab/tests/accessor-conditional-initialization.prvb"
     ));
-}
-
-#[test]
-fn boolean_payload_patterns_capture_both_fields_before_a_guard_changes_the_parent() {
-    assert_source_returns_42(include_str!("../../elab/tests/sibling-bool-match.prvb"));
-}
-
-#[test]
-fn guarded_ticket_moves_only_on_success() {
-    assert_source_returns_42(include_str!("../../elab/tests/guarded-place-transfer.prvb"));
 }
 
 #[test]
