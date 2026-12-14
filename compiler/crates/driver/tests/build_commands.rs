@@ -2217,7 +2217,8 @@ fn warm_signature_edits_recheck_callers_without_rechecking_unrelated_bodies() {
     let rejected = check();
     assert!(!rejected.status.success(), "{}", text(&rejected));
     assert!(
-        text(&rejected).contains("error[P0312]") && text(&rejected).contains("dependency::value(1u32)"),
+        text(&rejected).contains("error[P0312]")
+            && text(&rejected).contains("dependency::value(1u32)"),
         "{}",
         text(&rejected)
     );
@@ -2542,7 +2543,10 @@ fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"replay\"\n");
-    w.write("src/lib.prvb", "mod laws; mod edits;");
+    w.write(
+        "src/lib.prvb",
+        "mod laws; mod edits; #[test] fn report() {}",
+    );
     w.write("src/edits.prvb", "pub fn value() -> u32 { 1u32 }");
     let law = |definition: &str| {
         w.write(
@@ -2556,23 +2560,39 @@ fn warm_source_proofs_replay_after_runtime_edits_and_observe_opened_bodies() {
             ),
         );
     };
-    let check = || w.run(&["check", "--timings"]);
+    let command = w.command(&["test", "--session", "--timings", "--verify-incremental"]);
+    let (mut child, mut request) = live_session(command, w.0.join("log"));
     law("n");
-    let cold = success(check());
-    assert_reuse(&cold, "source-proofs", 0, 4);
+    let (events, cold) = request();
+    assert_eq!(cold["success"], true, "{events:?}");
     w.write("src/edits.prvb", "pub fn value() -> u32 { 2u32 }");
-    assert_reuse(&success(check()), "source-proofs", 4, 0);
-
+    let (events, warm) = request();
+    assert_eq!(warm["success"], true, "{events:?}");
+    let stages = warm["stages"].as_array().unwrap();
+    assert_eq!(revision_counts(stages, "admitted-logic"), [(1, 0); 2]);
+    for stage in ["elaborated-decl", "checked-body"] {
+        let counts = revision_counts(stages, stage);
+        assert_eq!(counts.len(), 2);
+        assert!(
+            counts.iter().all(|&(hits, work)| hits > 0 && work == 1),
+            "{stage} {counts:?}"
+        );
+    }
     law("n + 1");
-    let stale = check();
-    assert!(!stale.status.success(), "{}", text(&stale));
-    assert!(text(&stale).contains("laws.prvb"), "{}", text(&stale));
-    assert_eq!(
-        reuse_counts(&stale, "source-proofs").0,
-        0,
-        "{}",
-        text(&stale)
+    let (events, stale) = request();
+    assert_eq!(stale["success"], false, "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|e| e["file"].as_str().is_some_and(|f| f.ends_with("laws.prvb"))),
+        "{events:?}"
     );
+    assert!(revision_counts(stale["stages"].as_array().unwrap(), "erased-instance").is_empty());
+    law("n");
+    let (events, repaired) = request();
+    assert_eq!(repaired["success"], true, "{events:?}");
+    drop(request);
+    assert!(child.wait().unwrap().success());
 }
 
 #[test]
@@ -6213,9 +6233,53 @@ fn chapter13_live_jitter_keeps_memory_artifacts_across_images() {
     exercise_live_requests(true, false);
 }
 
-fn exercise_live_requests(jitter: bool, persistent: bool) {
+fn live_session(
+    mut command: Command,
+    log: PathBuf,
+) -> (std::process::Child, impl FnMut() -> (Vec<Value>, Value)) {
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let request = move || {
+        writeln!(input, "run").unwrap();
+        let mut events = Vec::new();
+        let done = loop {
+            let line = lines
+                .next()
+                .unwrap_or_else(|| panic!("{}", fs::read_to_string(&log).unwrap()))
+                .unwrap();
+            let row: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("{line}"));
+            if row["event"] == "revision-complete" {
+                break row;
+            }
+            events.push(row);
+        };
+        (events, done)
+    };
+    (child, request)
+}
+
+fn revision_counts(stages: &[Value], name: &str) -> Vec<(u64, u64)> {
+    stages
+        .iter()
+        .filter(|s| s["stage"] == name)
+        .map(|s| {
+            (
+                s["reused"].as_u64().unwrap(),
+                s["recomputed"].as_u64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>()
+}
+
+fn exercise_live_requests(jitter: bool, persistent: bool) {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"suite\"\n");
@@ -6253,42 +6317,8 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
     } else {
         command.env_remove("PROVERB_KV_DIR");
     }
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(fs::File::create(&log).unwrap())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    let mut request = || {
-        writeln!(input, "run").unwrap();
-        let mut events = Vec::new();
-        let done = loop {
-            let line = lines
-                .next()
-                .unwrap_or_else(|| panic!("{}", fs::read_to_string(&log).unwrap()))
-                .unwrap();
-            let row: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("{line}"));
-            if row["event"] == "revision-complete" {
-                break row;
-            }
-            events.push(row);
-        };
-        (events, done)
-    };
-    let counts = |stages: &[Value], name: &str| {
-        stages
-            .iter()
-            .filter(|s| s["stage"] == name)
-            .map(|s| {
-                (
-                    s["reused"].as_u64().unwrap(),
-                    s["recomputed"].as_u64().unwrap(),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
+    let (mut child, mut request) = live_session(command, log);
+    let counts = revision_counts;
     let mut objects = 0;
     // A changed signature invalidates the proof in an uncalled function.
     // A repair by revert should see the last good judgments, even though
@@ -6621,7 +6651,7 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
             }
         }
     }
-    drop(input);
+    drop(request);
     assert!(child.wait().unwrap().success());
 }
 
