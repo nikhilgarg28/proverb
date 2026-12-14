@@ -671,6 +671,13 @@ impl<'r> Reader<'r> {
         &self.resolved.world
     }
 
+    /// Both the identity being tested (possibly a user declaration)
+    /// and the standard library determine this answer.
+    pub fn is_std_item(&self, id: ItemId, module: &str, name: &str) -> bool {
+        crate::record::record(crate::record::Dep::Item(id));
+        self.std().is_std_item(id, module, name)
+    }
+
     /// Whether a trait is in scope at a place of a file.
     pub fn trait_in_scope(&self, file: FileId, at: Span, id: ItemId) -> bool {
         // the block imports around `at` are in the body's own text

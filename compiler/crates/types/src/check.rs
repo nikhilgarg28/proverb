@@ -8483,7 +8483,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Option<ImplId> {
         let actual = self.zonk(actual);
         let sigs = self.cx.sigs;
-        let world = &self.cx.reader.resolved().world;
+        let reader = self.cx.reader;
         sigs.impls_of
             .get(&adt)
             .into_iter()
@@ -8494,7 +8494,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let Some((Def::Item(tr), _)) = &implementation.interface else {
                     return false;
                 };
-                if !world.is_std_item(*tr, "cmp", interface) {
+                if !reader.is_std_item(*tr, "cmp", interface) {
                     return false;
                 }
                 // T1/T2 specify component-wise availability for the two std enums.
@@ -8539,7 +8539,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     // the nominal receiver. Recursing on it inspects a proper subterm.
                     if let Some(name) = ["Eq", "PartialEq", "Ord", "PartialOrd"]
                         .into_iter()
-                        .find(|name| world.is_std_item(goal.interface, "cmp", name))
+                        .find(|name| reader.is_std_item(goal.interface, "cmp", name))
                     {
                         if !goal.arguments.is_empty()
                             || !self.comparable_as(goal.receiver, &[name], &mut prerequisites)
@@ -8581,9 +8581,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         interfaces: &[&str],
         selected: &mut Vec<ImplId>,
     ) -> Option<ImplId> {
-        let world = &self.cx.reader.resolved().world;
-        let standard_aggregate =
-            world.is_std_item(id, "option", "Option") || world.is_std_item(id, "result", "Result");
+        let reader = self.cx.reader;
+        let standard_aggregate = reader.is_std_item(id, "option", "Option")
+            || reader.is_std_item(id, "result", "Result");
         if standard_aggregate
             && !(0..self.tys.list(args).len())
                 .all(|i| self.comparable_as(self.tys.at(args, i), interfaces, selected))
@@ -8634,7 +8634,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Option<ImplId> {
         let actual = self.zonk(actual);
         let sigs = self.cx.sigs;
-        let world = &self.cx.reader.resolved().world;
+        let world = self.cx.reader.std();
         for interface in interfaces {
             let Some(candidates) = world
                 .std_item("cmp", interface)
@@ -8676,11 +8676,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Std(_, _) => false,
             Kind::Param(_) | Kind::Associated(..) => {
                 let bounds = self.available_method_bounds(t);
-                let world = &self.cx.reader.resolved().world;
+                let reader = self.cx.reader;
                 bounds.iter().any(|b| {
                     interfaces
                         .iter()
-                        .any(|n| world.is_std_item(b.interface, "cmp", n))
+                        .any(|n| reader.is_std_item(b.interface, "cmp", n))
                 })
             }
             // logical values are compared in the logic, not at run time
@@ -8749,12 +8749,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some((Def::Item(trait_id), _)) = header.interface else {
             return None;
         };
-        if !self
-            .cx
-            .reader
-            .resolved()
-            .world
-            .is_std_item(trait_id, "cmp", interface)
+        if !self.cx.reader.is_std_item(trait_id, "cmp", interface)
             || !header.interface_args.as_ref().is_some_and(Vec::is_empty)
         {
             return None;
@@ -8774,12 +8769,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
             return None;
         }
-        let world = self.cx.reader.std();
+        let reader = self.cx.reader;
         self.bound_methods(ty, name)
             .into_iter()
             .find(|(id, bound)| {
                 bound.arguments.is_empty()
-                    && world.is_std_item(bound.interface, "cmp", interface)
+                    && reader.is_std_item(bound.interface, "cmp", interface)
                     && self.cx.sigs.fns[id.0 as usize].generics.len() == 1
             })
             .map(|(id, _)| id)
@@ -8803,9 +8798,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "PartialOrd"
             };
             let name = &self.cx.sigs.adts[&id].name;
-            let world = &self.cx.reader.resolved().world;
-            if world.is_std_item(id, "option", "Option")
-                || world.is_std_item(id, "result", "Result")
+            let reader = self.cx.reader;
+            if reader.is_std_item(id, "option", "Option")
+                || reader.is_std_item(id, "result", "Result")
             {
                 d = d.help(format!(
                     "each component type of `{shown}` must support `{iface}`"
