@@ -5,8 +5,8 @@
 //! `litmus-chapter13/` and prints it in the canonical form that file
 //! describes: the runtime IR as trees, types and functions by name, a place
 //! as a local and a path. The compiler's IR is put in the same form here and
-//! the two compared as JSON values; where both fail, their messages must
-//! agree.
+//! the two compared as JSON values. Even identical errors mean an accepted
+//! program never got IR, and fail the gate.
 
 use crate::chapter13_corpus::Model;
 use proverb_erase::chapter13::Specialization;
@@ -384,11 +384,11 @@ pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
         .output(root, &corpus)
         .and_then(|bytes| compare_rows(&corpus, &bytes, only, verbose))
     {
-        Ok((n, bad)) => {
+        Ok((n, bad, blocked)) => {
             println!(
-                "erase: {n} programs compared with the Lean model, each specialized, through shared bodies and under a size threshold, {bad} disagreements"
+                "erase: {n} programs compared with the Lean model, each specialized, through shared bodies and under a size threshold, {blocked} policies blocked, {bad} disagreements"
             );
-            bad == 0
+            bad == 0 && blocked == 0
         }
         Err(e) => {
             eprintln!("error: {e}");
@@ -411,43 +411,60 @@ fn outcome<'a>(row: &'a J, ok: &str, error: &str) -> Result<Result<&'a J, String
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Comparison {
+    Equal,
+    Blocked,
+    Different,
+}
+
+fn compare_policy(want: &Result<&J, String>, got: &Result<J, String>) -> Comparison {
+    match (want, got) {
+        (Ok(w), Ok(g)) if *w == g => Comparison::Equal,
+        (Err(w), Err(g)) if w == g => Comparison::Blocked,
+        _ => Comparison::Different,
+    }
+}
+
 fn compare_rows(
     corpus: &Path,
     bytes: &[u8],
     only: Option<&str>,
     verbose: bool,
-) -> Result<(usize, usize), String> {
+) -> Result<(usize, usize, usize), String> {
     let mut bad = 0;
+    let mut blocked = 0;
     let n = Model::Erase.visit(corpus, bytes, only, |_, name, row, checked| {
         for (policy, ok, error, what) in compared_policies() {
             let want = outcome(row, ok, error)?;
             let got = canonical(checked, policy);
-            let agree = match (&want, &got) {
-                (Ok(w), Ok(g)) => *w == g,
-                (Err(w), Err(g)) => w == g,
-                _ => false,
-            };
-            if !agree {
-                bad += 1;
-                match (&want, &got) {
-                    (Ok(_), Ok(_)) => eprintln!("{name}{what}: the erased programs differ"),
-                    (Ok(_), Err(g)) => eprintln!("{name}{what}: Lean erases it, the compiler: {g}"),
-                    (Err(w), Ok(_)) => eprintln!("{name}{what}: the compiler erases it, Lean: {w}"),
-                    (Err(w), Err(g)) => eprintln!("{name}{what}: Lean: {w}; the compiler: {g}"),
+            match compare_policy(&want, &got) {
+                Comparison::Equal => continue,
+                Comparison::Blocked => {
+                    blocked += 1;
+                    eprintln!("{name}{what}: both erasers refused: {}", got.unwrap_err());
+                    continue;
                 }
-                if verbose {
-                    if let Ok(w) = &want {
-                        eprintln!("  Lean:     {w}");
-                    }
-                    if let Ok(g) = &got {
-                        eprintln!("  compiler: {g}");
-                    }
+                Comparison::Different => bad += 1,
+            }
+            match (&want, &got) {
+                (Ok(_), Ok(_)) => eprintln!("{name}{what}: the erased programs differ"),
+                (Ok(_), Err(g)) => eprintln!("{name}{what}: Lean erases it, the compiler: {g}"),
+                (Err(w), Ok(_)) => eprintln!("{name}{what}: the compiler erases it, Lean: {w}"),
+                (Err(w), Err(g)) => eprintln!("{name}{what}: Lean: {w}; the compiler: {g}"),
+            }
+            if verbose {
+                if let Ok(w) = &want {
+                    eprintln!("  Lean:     {w}");
+                }
+                if let Ok(g) = &got {
+                    eprintln!("  compiler: {g}");
                 }
             }
         }
         Ok(())
     })?;
-    Ok((n, bad))
+    Ok((n, bad, blocked))
 }
 
 #[cfg(test)]
@@ -474,8 +491,8 @@ mod tests {
         let compare = |rows: &str, filter| compare_rows(&dir, rows.as_bytes(), filter, false);
         let first = answer("first");
         let both = format!("{}\n{first}", answer("second"));
-        assert_eq!(compare(&both, None), Ok((2, 0)));
-        assert_eq!(compare(&first, Some("first")), Ok((1, 0)));
+        assert_eq!(compare(&both, None), Ok((2, 0, 0)));
+        assert_eq!(compare(&first, Some("first")), Ok((1, 0, 0)));
         assert!(compare(&first, None).unwrap_err().contains("second"));
         assert!(
             compare(&format!("{both}\n{first}"), None)
@@ -489,6 +506,18 @@ mod tests {
         );
         assert!(compare(&both, Some("absent")).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn matching_refusals_are_never_successes() {
+        let refusal = "unsupported at [1]".to_owned();
+        let want = Err(refusal.clone());
+        assert_eq!(compare_policy(&want, &Err(refusal)), Comparison::Blocked);
+        assert_eq!(
+            compare_policy(&want, &Err("unsupported at [2]".into())),
+            Comparison::Different
+        );
+        assert_eq!(compare_policy(&want, &Ok(json!({}))), Comparison::Different);
     }
 
     #[test]

@@ -281,7 +281,9 @@ Build `core-erase` with Lake in `lean/`, then run `cargo xtask lean-compare eras
 in `compiler/`. Use `--only <substring>` to select program names or `--verbose`
 to show both results on disagreement. Each selected accepted fixture must
 have exactly one model answer. The compiler admits it once and compares
-canonical IR or an exact error and statement path under all three policies.
+canonical IR under all three policies. Equal errors with the same statement
+path count as blocked policies. Different errors count as disagreements.
+Either fails the command.
 Duplicate, missing and unexpected results fail the comparison, as does an
 empty selection. The fixtures share a sealed prelude. Each gets its own
 term store, released after its three comparisons.
