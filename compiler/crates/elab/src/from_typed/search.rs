@@ -887,6 +887,48 @@ fn join_comparisons(
     }
 }
 
+/// Project just the requested conjunct of the innermost assumption,
+/// in the same leaf order as `join_comparisons`. Report whether it is
+/// the last one. Building projections for every leaf repeatedly copies
+/// whole subproofs, even for a comparison that stops at the first field.
+fn comparison_field(t: &c::TmTree, mut index: usize) -> Option<(c::TmTree, bool)> {
+    use c::TmTree as T;
+    fn path<'a>(
+        t: &'a T,
+        index: &mut usize,
+        steps: &mut Vec<(&'static str, &'a T, &'a T)>,
+    ) -> bool {
+        if let Some(("And", _, args)) = spine(t)
+            && let &[a, b] = args.as_slice()
+        {
+            if path(a, index, steps) {
+                steps.push(("And.left", a, b));
+            } else if path(b, index, steps) {
+                steps.push(("And.right", a, b));
+            } else {
+                return false;
+            }
+            true
+        } else if *index == 0 {
+            true
+        } else {
+            *index -= 1;
+            false
+        }
+    }
+    let mut steps = Vec::new();
+    if !path(t, &mut index, &mut steps) {
+        return None;
+    }
+    let mut proof = T::Bound { i: 0 };
+    let mut last = true;
+    for (side, a, b) in steps.into_iter().rev() {
+        last &= side == "And.right";
+        proof = apps(konst(side), [a.clone(), b.clone(), proof]);
+    }
+    Some((proof, last))
+}
+
 /// Lift the last component's ordering through an equal prefix. Eliminate
 /// the ordering once with motive `component z -> tuple z`. On Equal we
 /// join the prefix proofs. On Less or Greater we project the last field
@@ -929,21 +971,12 @@ fn ordering_prefix(
             domain: Box::new(domain.clone()),
             body: Box::new(body),
         };
-        let motive = lam(
-            &konst("std::cmp::Ordering.model"),
-            T::Pi {
-                domain: Box::new(abstract_term(f, d, 0)?),
-                body: Box::new(abstract_term(goal, d, 1)?),
-            },
-        );
-        let mut parts = vec![];
-        split_and(bound(0), both, &mut parts);
+        let (field, last) = comparison_field(both, prefix.len())?;
         // A non-equal ordering returns immediately. Transport the
         // refutation of that field along the branch's constructor fact.
-        if prefix.len() + 1 < parts.len() {
+        if !last {
             let T::Model { t, .. } = *d else { return None };
             let (deny, _) = case_value_of(&known, h, f)?;
-            let field = parts.swap_remove(prefix.len()).0;
             let no = lam(both, c::tree::app(deny, field));
             for (proof, fact) in &known {
                 if let Some(("Eq", [1], args)) = spine(fact)
@@ -956,12 +989,20 @@ fn ordering_prefix(
             }
             return None;
         }
-        let last = parts.pop()?.0;
-        let no = |arm: &T| lam(arm, lam(both, c::tree::app(bound(1), last.clone())));
+        let motive = lam(
+            &konst("std::cmp::Ordering.model"),
+            T::Pi {
+                domain: Box::new(abstract_term(f, d, 0)?),
+                body: Box::new(abstract_term(goal, d, 1)?),
+            },
+        );
+        let no = |arm: &T| lam(arm, lam(both, c::tree::app(bound(1), field.clone())));
         prefix.push(bound(0));
         let yes = lam(equal, join_comparisons(both, &mut prefix.into_iter())?);
         return Some(apps(
-            c::tree::c(rec, &[1]),
+            // The contract returns a proposition (level 1). Here the
+            // motive returns an implication between proofs (level 0).
+            c::tree::c(rec, &[0]),
             [motive, no(less), yes, no(greater), (*d).clone(), h.clone()],
         ));
     }
@@ -999,13 +1040,11 @@ fn comparison_iff(st: &Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) ->
         return None;
     }
     let known = facts(st, l);
-    let mut fields = vec![];
-    split_and(T::Bound { i: 0 }, both, &mut fields);
     let mut yes = vec![];
     let mut reverse = None;
     let mut forward = None;
     // Facts are newest first. Components are compared in field order.
-    let mut components = known.iter().rev().filter_map(|(h, f)| {
+    let components = known.iter().rev().filter_map(|(h, f)| {
         let T::Pi { domain, body } = f else {
             return None;
         };
@@ -1025,12 +1064,10 @@ fn comparison_iff(st: &Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) ->
         let inv = known.iter().find(|(_, t)| t == &back)?.0.clone();
         Some((h, inv, *b, domain))
     });
-    for (part, _) in fields {
-        let (h, inv, b, premise) = components.next()?;
-        let backward = c::tree::app(inv, part);
+    for (index, (h, inv, b, premise)) in components.enumerate() {
         if b == *result {
             yes.push(c::tree::app(h.clone(), T::Bound { i: 0 }));
-            reverse = Some(backward);
+            reverse = Some(c::tree::app(inv, comparison_field(both, index)?.0));
             break;
         }
         if let Some((value, _)) = known.iter().find(|(_, t)| t == &**premise) {
@@ -1046,6 +1083,7 @@ fn comparison_iff(st: &Store, l: &[(String, c::LogicalTy)], goal: &c::TmTree) ->
             (**both).clone(),
             deny(bool_const(false), refl, T::Bound { i: 0 }),
         ));
+        let backward = c::tree::app(inv, comparison_field(both, index)?.0);
         reverse = Some(absurd(
             (**test).clone(),
             deny(b.clone(), value.clone(), backward),
@@ -1082,6 +1120,15 @@ pub(super) fn solve(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<c::TmTree> {
+    // A join often asks for precisely the guarantee just established
+    // by its predecessor. Compare the interned propositions before
+    // unfolding models or materializing the context as trees.
+    if let Some(goal) = prop_id(a)
+        && let Some((x, ty)) = l.iter().rev().find_map(|(x, b)| Some((x, prop_id(b)?)))
+        && ty == goal
+    {
+        return Some(c::tree::var(x));
+    }
     // A field of a record value written out is that value (iota, no
     // unfolding): a tuple result's parts read where the result is known.
     // A goal is read through the definitions of the variables it names.
@@ -4373,4 +4420,100 @@ fn absurd(
         ));
     }
     None
+}
+
+#[cfg(test)]
+mod comparison_tests {
+    use super::*;
+    use c::TmTree as T;
+    use c::tree::{and_prop, eq, id, lam, not_prop, var};
+    use proverb_core::proof_kernel::{Ctor, Inductive, Term};
+
+    /// Check the direct candidate itself. A failed candidate otherwise
+    /// disappears into general case search and the same verdict is very
+    /// expensive for long tuples.
+    #[test]
+    fn final_ordering_after_equal_prefix_is_a_proof() {
+        let name = "std::cmp::Ordering.model";
+        let mut program = c::prelude().clone();
+        program.inductives.push(Inductive {
+            name: name.into(),
+            params: 0,
+            r#type: Term::Sort { level: 1 },
+            ctors: ["Less", "Equal", "Greater"]
+                .map(|arm| Ctor {
+                    name: format!("{name}.{arm}"),
+                    r#type: Term::Constant {
+                        name: name.into(),
+                        levels: vec![],
+                    },
+                })
+                .into(),
+        });
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, &program);
+        assert!(k.admission_error().is_none());
+        let order = konst(name);
+        let snap = id(st, &order);
+        let x = c::LogicalTy::Snap {
+            s: c::terms::mk::scalar(st, snap),
+        };
+        let contract = |p: T, at: T| {
+            apps(
+                c::tree::c("std::cmp::Ordering.model.rec", &[1]),
+                [
+                    lam(order.clone(), T::Sort { u: 0 }),
+                    not_prop(p.clone()),
+                    p.clone(),
+                    not_prop(p),
+                    at,
+                ],
+            )
+        };
+        let first = T::Model {
+            t: Box::new(var("x")),
+            r: Box::new(order.clone()),
+        };
+        let locals = vec![
+            ("P".into(), prop(st, &T::Sort { u: 0 })),
+            ("Q".into(), prop(st, &T::Sort { u: 0 })),
+            ("x".into(), x),
+            ("hx".into(), prop(st, &contract(var("P"), first))),
+            (
+                "matched".into(),
+                prop(
+                    st,
+                    &eq(
+                        T::ShapeTy {
+                            s: c::ShapeTree::Scalar {
+                                r#type: Box::new(order.clone()),
+                            },
+                        },
+                        var("x"),
+                        konst(&format!("{name}.Equal")),
+                    ),
+                ),
+            ),
+            ("y".into(), prop(st, &order)),
+            ("hy".into(), prop(st, &contract(var("Q"), var("y")))),
+        ];
+        let goal = contract(and_prop(var("P"), var("Q")), var("y"));
+        let proof = ordering_prefix(st, &locals, &goal).expect("direct candidate");
+        let t = id(st, &proof);
+        let a = prop(st, &goal);
+        k.check(st, &locals, &t, &a).unwrap();
+    }
+
+    #[test]
+    fn projecting_a_single_component_matches_the_full_split() {
+        let both = and_prop(and_prop(var("a"), var("b")), and_prop(var("c"), var("d")));
+        let mut fields = vec![];
+        split_and(T::Bound { i: 0 }, &both, &mut fields);
+        for (i, (expected, _)) in fields.iter().enumerate() {
+            let (actual, last) = comparison_field(&both, i).unwrap();
+            assert_eq!(&actual, expected);
+            assert_eq!(last, i + 1 == fields.len());
+        }
+        assert_eq!(comparison_field(&both, fields.len()), None);
+    }
 }
