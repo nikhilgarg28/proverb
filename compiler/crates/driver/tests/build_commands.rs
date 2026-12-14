@@ -4772,6 +4772,40 @@ fn chapter13_pointer_width_proofs_are_target_independent() {
 }
 
 #[test]
+fn chapter13_linear_uses_asserted_and_returned_decisions() {
+    let w = Workspace::new();
+    let check = |condition: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "fn require(c: bool) needs(&Abort) gives(@c) {{ if !c {{ abort!() }} }}
+             fn total(a: u32, b: u32) -> u32 needs(&Abort) {{
+                 assert({condition});
+                 a + b
+             }}
+             fn difference(a: u32, b: u32) -> u32 needs(&Abort) {{
+                 let ok = a < b;
+                 require(ok);
+                 b - a
+             }}
+             fn increment(a: u32) -> u32 needs(&Abort) {{
+                 assert(a == 3u32);
+                 a + 1u32
+             }}"
+            ),
+        );
+        w.run(&["check", "--chapter13", "--loose", "main.prvb"])
+    };
+    success(check("a <= 4294967295u32 - b"));
+    let wrong = check("a <= 4294967295u32");
+    assert!(
+        !wrong.status.success() && text(&wrong).contains("P0312") && text(&wrong).contains("a + b"),
+        "{}",
+        text(&wrong)
+    );
+}
+
+#[test]
 fn chapter13_linear_uses_the_library_power_at_a_numeral() {
     let w = Workspace::new();
     let check = |bits| {
