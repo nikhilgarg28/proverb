@@ -752,10 +752,30 @@ and an unconsumed ticket are all rejected.
 
 [linear-loop.prvb](linear-loop.prvb) builds the tickets directly in a
 loop. Its `push` writes through `self.data[i]`. The caller carries the
-cursor bound and both quantified facts. Use `j < len && j < 2` in the
-prefix throughout this example. The second conjunct makes the subscript
-bound explicit when the proof passes through a loop and a concrete
-payload type. The check currently fails at the loop update if all the
-prefixes omit it. The two release backends both returned 12, the
-ordered checksum of 1 and 2. The driver rejects extending the loop
-past capacity and attempting the first take twice.
+cursor bound and both quantified facts. The prefix needs only `j < len`.
+The suffix still needs `len <= j && j < 2` to stay inside the array.
+Both native release builds returned 12, the ordered checksum of 1 and
+2. The driver rejects a write at the wrong index, an extra iteration,
+an out-of-bounds read and an attempt to take the same ticket twice.
+
+To put the loop invariants on the builder itself, use the declarations
+of `Filling` and `Ticket` from [linear-pair.prvb](linear-pair.prvb) with
+the following caller. The three proof fields are restored when `push`
+replaces the whole receiver. The caller has no local proof bindings.
+
+```proverb
+fn main() -> u32 {
+    let mut b: Filling<Ticket> = Filling::new();
+    while b.len < 2usize gives(@(b.len === 2usize)) {
+        let i = b.len as u32;
+        b.push(Ticket { x: i.wrapping_add(1) });
+    }
+    let a = b.complete();
+    let mut slots = std::partial::open<[Slot<Ticket>; 2], [Ticket; 2]>(a);
+    let Ticket { x: first } = slots[0].take();
+    let Ticket { x: second } = slots[1].take();
+    first.wrapping_mul(10).wrapping_add(second)
+}
+```
+
+This caller also returned 12 on LLVM and Cranelift in release mode.

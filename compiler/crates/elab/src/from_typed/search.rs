@@ -1127,7 +1127,18 @@ fn bounded_read(
         else {
             continue;
         };
-        if candidate != arms {
+        // A generic payload binder may now contain a substituted
+        // snapshot type where the concrete caller names the record.
+        // Keep the tag filter, comparing the binder domains by conversion.
+        // The full predicate still has to match at the actual index.
+        if candidate.len() != arms.len()
+            || !candidate.iter().zip(arms).all(|(a, b)| {
+                a == b
+                    || matches!((a, b),
+                    (T::Lam { domain: d, body: x }, T::Lam { domain: e, body: y })
+                        if x == y && same(k, st, l, d, e))
+            })
+        {
             continue;
         }
         let Some(h) = bound_proof(k, st, l, &domain).or_else(|| solve_t(k, st, l, &domain)) else {

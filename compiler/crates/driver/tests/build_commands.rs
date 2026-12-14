@@ -6291,6 +6291,13 @@ fn partial_values_linear_loop_checks_the_cursor_and_each_take() {
     let src = include_str!("../../../../perf/partial/linear-loop.prvb");
     w.write("tickets.prvb", src);
     success(w.run(&["check", "tickets.prvb", "--chapter13"]));
+    // The same prefix should work with a copyable record. In both
+    // cases the domain of the tag test comes from generic substitution.
+    w.write(
+        "tickets.prvb",
+        src.replace("!Discard", "Copy").replace("?Discard", "Copy"),
+    );
+    success(w.run(&["check", "tickets.prvb", "--chapter13"]));
     for (bad, site) in [
         (
             src.replace("while b.len < 2usize", "while b.len <= 2usize"),
@@ -6299,6 +6306,14 @@ fn partial_values_linear_loop_checks_the_cursor_and_each_take() {
         (
             src.replace("slots[1].take()", "slots[0].take()"),
             "second } = slots[0].take()",
+        ),
+        (
+            src.replace("slots[1].take()", "slots[2].take()"),
+            "slots[2].take()",
+        ),
+        (
+            src.replace("self.data[i].write(x);", "self.data[0].write(x);"),
+            "self.data[0].write(x)",
         ),
     ] {
         w.write("tickets.prvb", bad);

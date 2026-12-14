@@ -7,16 +7,16 @@ pub struct Filling<T: ?Discard> { data: [Slot<T>; 2], len: usize }
 impl<T: ?Discard> Filling<T> {
     pub fn new() -> (b: Filling<T>)
         gives(@(b.len === 0usize),
-              @(forall |j: Nat| j < b.len && j < 2 ==> matches!(b.data[j], Slot::Full(_))),
+              @(forall |j: Nat| j < b.len ==> matches!(b.data[j], Slot::Full(_))),
               @(forall |j: Nat| b.len <= j && j < 2 ==> matches!(b.data[j], Slot::Empty)))
     { Filling { data: [Slot::Empty; 2], len: 0 } }
 
     pub fn push(&mut self, x: T)
         needs(@(self.len < 2usize),
-              @(forall |j: Nat| j < self.len && j < 2 ==> matches!(self.data[j], Slot::Full(_))),
+              @(forall |j: Nat| j < self.len ==> matches!(self.data[j], Slot::Full(_))),
               @(forall |j: Nat| self.len <= j && j < 2 ==> matches!(self.data[j], Slot::Empty)))
         gives(@(final!(self).len === self.len + 1),
-              @(forall |j: Nat| j < self.len + 1 && j < 2 ==> matches!(final!(self).data[j], Slot::Full(_))),
+              @(forall |j: Nat| j < self.len + 1 ==> matches!(final!(self).data[j], Slot::Full(_))),
               @(forall |j: Nat| self.len < j && j < 2 ==> matches!(final!(self).data[j], Slot::Empty)),
               @(final!(self).data[self.len] === Slot::Full(x)))
     {
@@ -27,7 +27,7 @@ impl<T: ?Discard> Filling<T> {
 
     pub fn complete(self) -> [T; 2]
         needs(@(self.len === 2usize),
-              @(forall |j: Nat| j < self.len && j < 2 ==> matches!(self.data[j], Slot::Full(_))))
+              @(forall |j: Nat| j < self.len ==> matches!(self.data[j], Slot::Full(_))))
     { finish<[Slot<T>; 2], [T; 2]>(self.data) }
 }
 
@@ -37,7 +37,7 @@ pub struct Ticket { pub x: u32 }
 fn main() -> u32 {
     let mut b: Filling<Ticket> = Filling::new();
     let mut limit: @(b.len <= 2usize) = _;
-    let mut full: @(forall |j: Nat| j < b.len && j < 2 ==> matches!(b.data[j], Slot::Full(_))) = _;
+    let mut full: @(forall |j: Nat| j < b.len ==> matches!(b.data[j], Slot::Full(_))) = _;
     let mut empty: @(forall |j: Nat| b.len <= j && j < 2 ==> matches!(b.data[j], Slot::Empty)) = _;
     while b.len < 2usize gives(@(b.len === 2usize)) {
         let value = b.len as u32;

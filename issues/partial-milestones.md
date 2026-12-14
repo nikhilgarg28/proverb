@@ -84,8 +84,8 @@ conversion. The caller cannot supply a representation witness.
 - [x] Check an in-place loop with linear tickets and an explicit
   capacity bound in the prefix. Reject a push past capacity and a
   second take from the same slot.
-- [ ] Infer the subscript bound from the cursor invariant when the
-  linear loop carries a prefix written with just `j < len`.
+- [x] Check the linear loop with only `j < len` in the prefix.
+  Check the stored-proof variant without local proof bindings.
 - [ ] Support repairing individual proof fields after a dependent
   assignment. Recheck the enclosing value before its next whole use.
 - [ ] Check a single in-place Filling implementation with a quantified
@@ -307,3 +307,16 @@ explicit bound `j < len && j < 2` throughout. Changing only the caller
 or only the postcondition was insufficient. Both native release builds
 returned 12. The tests exercise the two different mistakes of an extra
 iteration and a second take from an already empty slot.
+
+### 2026-12-13, a prefix stated once
+
+The shorter prefix already worked for `u32`. Both a Copy record and a
+linear one failed. Proof search filtered out a quantified postcondition
+before trying to prove the index bound. The tag test on a generic slot
+and its concrete instantiation used different syntax for the same
+payload type. Compare the binder domains by kernel conversion when
+the tag bodies agree. The checker still tests the full predicate at
+the selected index. The loop now works with just `j < len` in the
+prefix. A wrong write index, a second take, an out-of-bounds read and
+an extra iteration are rejected. The [caller with stored proofs](../perf/partial/README.md#building-with-linear-payloads)
+also ran on both native release backends.
