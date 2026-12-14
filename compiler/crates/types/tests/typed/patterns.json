@@ -1240,17 +1240,7 @@
                 "ty": 1,
                 "role": "runtime",
                 "kind": {
-                  "use": {
-                    "mode": "move",
-                    "place": {
-                      "node": 452,
-                      "ty": 1,
-                      "role": "runtime",
-                      "kind": {
-                        "local": 0
-                      }
-                    }
-                  }
+                  "local": 0
                 }
               },
               "els": {
