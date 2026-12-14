@@ -4557,10 +4557,26 @@ impl Seg {
     }
 }
 
+/// Leave a branch's tail open until we know which proofs its siblings
+/// reassigned. Only paths that reach the join contribute arguments.
+struct Arm {
+    frames: Vec<(t::NodeId, Frame)>,
+    tail: Closed,
+    changed: BTreeMap<t::LocalId, String>,
+}
+
+impl Arm {
+    fn close(self) -> Closed {
+        close(self.frames, self.tail)
+    }
+}
+
 /// Where a value goes.
 #[derive(Clone)]
 enum Dest {
     Discard,
+    /// A proof produced by an expression with runtime control flow.
+    Proof(t::LocalId),
     /// The place an accessor yields: its body's result
     /// (`core.check.accessor-def`).
     Yield,
@@ -4690,6 +4706,9 @@ struct Body<'a> {
     /// declared in: one assigned in a loop it is declared outside of is
     /// carried by that loop (`logic.kept.loop`).
     kept: BTreeMap<t::LocalId, usize>,
+    /// For an unannotated proof conditional the typed tree leaves the
+    /// proposition open. Its first producing arm supplies the template.
+    inferred_proofs: BTreeMap<t::LocalId, t::TyId>,
     /// The permissions of the function's `needs`, with their types.
     perms: Vec<(t::LocalId, t::TyId)>,
     /// In the `drop` of a `Drop` implementation, `self`, whose remaining
@@ -4889,7 +4908,12 @@ impl<'a> Body<'a> {
     /// read at their current values: for a kept binding, its template
     /// (`logic.kept`).
     fn declared_prop(&mut self, h: t::LocalId) -> R<c::TmTree> {
-        let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h)) else {
+        let ty = self
+            .inferred_proofs
+            .get(&h)
+            .copied()
+            .unwrap_or_else(|| self.f_local_ty(h));
+        let t::Ty::Proof(p) = self.tys.d.ty(ty) else {
             return unsupported(self.at, "a proof binding of this type");
         };
         self.logic_term(self.tys.d.term(*p))
@@ -4909,6 +4933,20 @@ impl<'a> Body<'a> {
                 };
                 this.kept_assign(h, tail)
             });
+        }
+        if let t::ExprKind::If {
+            cond,
+            then,
+            els,
+            name,
+        } = &value.kind
+        {
+            return self.if_(cond, then, els.as_deref(), *name, Dest::Proof(h));
+        }
+        if let t::Ty::Proof(p) = self.tys.d.ty(self.f_local_ty(h))
+            && matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
+        {
+            self.inferred_proofs.entry(h).or_insert(value.ty);
         }
         let prop = self.declared_prop(h)?;
         let value = match value.kind {
@@ -5046,6 +5084,7 @@ impl<'a> Body<'a> {
             scoped_facts: vec![],
             join_proofs: BTreeMap::new(),
             kept: BTreeMap::new(),
+            inferred_proofs: BTreeMap::new(),
         })
     }
 
@@ -6097,6 +6136,7 @@ impl<'a> Body<'a> {
                 }
                 Ok(())
             })?;
+            let s = s.close();
             // Every arm has a binder list, so every arm moves the value
             // (RFC 0034), `V()` included.
             let binds = xs.into_iter().map(|(x, _)| x).collect();
@@ -6164,7 +6204,7 @@ impl<'a> Body<'a> {
         depth: usize,
         exit: Exit,
         f: impl FnOnce(&mut Self) -> R<()>,
-    ) -> R<(Closed, Option<Flow>, BTreeSet<String>)> {
+    ) -> R<(Arm, Option<Flow>, BTreeSet<String>)> {
         let child = Seg::new(self.seg.flow.clone());
         let parent = mem::replace(&mut self.seg, child);
         // a kept binding assigned on the path is a proof the path's own
@@ -6175,9 +6215,6 @@ impl<'a> Body<'a> {
                 return Ok(None);
             }
             if let Exit::Jump(j) = &exit {
-                if self.kept_now() != kept {
-                    return unsupported(self.at, "a kept binding assigned on some paths to a join");
-                }
                 self.drop_doomed(j)?;
             }
             self.end_to(depth)?;
@@ -6192,13 +6229,28 @@ impl<'a> Body<'a> {
             self.end_with(s, vec![]);
             Ok(Some(flow))
         });
+        let mut changed = BTreeMap::new();
         for (h, x) in kept {
-            self.names[h.0 as usize] = x;
+            let current = mem::replace(&mut self.names[h.0 as usize], x);
+            if current != self.local(h) {
+                changed.insert(h, current);
+            }
         }
         let mut child = mem::replace(&mut self.seg, parent);
         let arrives = r?;
+        if arrives.is_none() {
+            changed.clear();
+        }
         let tail = child.tail.take().expect("an arm ends");
-        Ok((close(child.frames, tail), arrives, child.written))
+        Ok((
+            Arm {
+                frames: child.frames,
+                tail,
+                changed,
+            },
+            arrives,
+            child.written,
+        ))
     }
 
     /// The owned locals of `scope`, not plain, that some of `arrivals` have
@@ -6493,11 +6545,17 @@ impl<'a> Body<'a> {
                 els: None,
                 name: None,
             } if e.role == t::Role::Proof
-                || (matches!(e.kind, t::ExprKind::Block(_))
+                || (matches!(e.kind, t::ExprKind::Block(_) | t::ExprKind::If { .. })
                     && matches!(self.tys.d.ty(*written), t::Ty::Proof(_))) =>
             {
                 let x = self.local(*local);
-                self.fact(x, e, Some(*written))?;
+                if matches!(e.kind, t::ExprKind::If { .. }) {
+                    self.kept.insert(*local, self.loops.len());
+                    self.kept_assign(*local, e)?;
+                    self.scoped_facts.push(self.local(*local));
+                } else {
+                    self.fact(x, e, Some(*written))?;
+                }
                 // a logical local of the body from here on
                 self.contract.push(*local);
                 self.kept.insert(*local, self.loops.len());
@@ -6710,6 +6768,11 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         use t::ExprKind as K;
+        if let Dest::Proof(h) = dest
+            && !matches!(e.kind, K::Return(_) | K::Break { .. } | K::Continue { .. })
+        {
+            return self.kept_assign(h, e);
+        }
         // `h = e` for a kept proof binding `h` (`logic.kept`)
         if let K::Assign { place, value } = &e.kind
             && let K::Local(h) = place.kind
@@ -7070,6 +7133,7 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 match dest {
+                    Dest::Proof(_) => return unsupported(e.node, "a runtime value as evidence"),
                     Dest::Yield => return unsupported(e.node, "a value where a place is yielded"),
                     Dest::Place(p, at) => self.write_at(at, p, r),
                     Dest::Discard => {
@@ -7261,7 +7325,37 @@ impl<'a> Body<'a> {
                 ))
             })?;
         self.seg.written.extend(w1.union(&w2).cloned());
-        let params = self.join_proofs.remove(&j).unwrap_or_default();
+        let mut params = self.join_proofs.remove(&j).unwrap_or_default();
+        let mut arms = [s1, s2];
+        let updates: BTreeSet<_> = arms
+            .iter()
+            .flat_map(|a| a.changed.keys().copied())
+            .collect();
+        for local in updates {
+            // A path with no assignment passes the incoming proof. Core
+            // checks each argument at that edge's versions of the places.
+            let before = self.local(local);
+            for arm in &mut arms {
+                if let c::Stmt::Jump { j: target, args } = &mut arm.tail.0
+                    && *target == j
+                {
+                    let x = arm.changed.remove(&local).unwrap_or_else(|| before.clone());
+                    args.push(c::LArg::Term {
+                        t: self.id(&c::TmTree::Var { x }),
+                    });
+                }
+            }
+            let prop = self.declared_prop(local)?;
+            let x = self.fresh(&before);
+            params.push((
+                x.clone(),
+                c::LogicalTy::Ty {
+                    r#type: self.id(&prop),
+                },
+            ));
+            self.names[local.0 as usize] = x;
+        }
+        let [s1, s2] = arms.map(Arm::close);
         let (rest, written) = if let [arrival] = arrivals.as_slice() {
             // A join outside the case forgets the guard. Keep the join
             // inside the surviving arm, so the checker's existing case
@@ -7739,7 +7833,7 @@ impl<'a> Body<'a> {
         let tail = exit.tail.take().expect("a loop's exit ends");
         let s2 = close(exit.frames, tail);
         let h = self.fresh("h");
-        let (case, children) = bool_case(o, h, s1, s2);
+        let (case, children) = bool_case(o, h, s1.close(), s2);
         self.end_with(case, children);
         Ok(())
     }

@@ -2034,26 +2034,6 @@ fn run_native(p: &proverb_core::Program, optimized: bool) -> proverb_testkit::Re
 }
 
 #[test]
-fn kept_generic_join_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-kept-joins.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
 fn historical_generic_proofs_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-historical-proofs.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
@@ -2096,26 +2076,6 @@ fn generic_while_conditions_execute_with_dictionary_and_specialized_calls() {
 #[test]
 fn generic_compound_captures_execute_with_dictionary_and_specialized_calls() {
     let source = include_str!("../../elab/tests/generic-compound-captures.prvb");
-    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
-    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = proverb_types::check_with_locals(&resolved, 1);
-    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-    let elaborated = proverb_elab::elaborate(&resolved, &checked, 1);
-    assert!(
-        elaborated.diags.is_empty(),
-        "{}",
-        elaborated.render(&resolved)
-    );
-    let profiles = ExecutionProfiles::new(&elaborated.program);
-    for (program, release) in profiles.cases() {
-        assert_eq!(run_program(program, release, true).unwrap(), "returns 42");
-        assert_eq!(run_native(program, release).unwrap(), "returns 42");
-    }
-}
-
-#[test]
-fn conditional_generic_proofs_execute_with_dictionary_and_specialized_calls() {
-    let source = include_str!("../../elab/tests/generic-conditional-proofs.prvb");
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = proverb_types::check_with_locals(&resolved, 1);

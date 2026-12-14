@@ -625,6 +625,23 @@ mod tests {
     }
 
     #[test]
+    fn proof_branches() {
+        let text = "fn update(mut n: u32, b: bool) needs(@(n === 0)) {
+            let mut p: @(n === 0) = _;
+            if b { n = 0; p = _; } else { n = 1; }
+            prove!(n === 0) by p;
+        }";
+        assert!(check_example(text).is_err());
+        check_example(&text.replace("n = 1;", "n = 0; p = _;")).unwrap();
+        for text in [
+            include_str!("../tests/generic-kept-joins.prvb"),
+            include_str!("../tests/generic-conditional-proofs.prvb"),
+        ] {
+            check_example(text).unwrap();
+        }
+    }
+
+    #[test]
     fn proof_blocks_check_their_result_before_ending_local_facts() {
         let text = "fn check(n: u32) {
             let h: @(n === n) = { prove!(n === n); _ };
