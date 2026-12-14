@@ -980,7 +980,13 @@ def logicWitnessOk (S : State Tm LT) (t : Tm) : Bool :=
 /-! ## Right-hand sides -/
 
 /-- `RValOk`. -/
-def rval (S : State Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
+def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm LT × Tm × State Tm LT)
+  | .term t => do
+    let .logical A := dest | throw (err "core.check.assign" "a term requires a logical destination")
+    need (!K.isPerm A) (err "core.check.put" "a place of permission type is not assigned")
+    let t ← termHere O S t A
+    need (O.hasType S.logic t A) (err "core.check.construct" "the logical field does not check")
+    pure (dest, t, S)
   | .use o => operand K D O S o
   | .call f as ls binds us => do
     let some fs := D.sig f.callee | throw (noSig f.callee)
@@ -1331,8 +1337,10 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     let (rp, T, c) ← place K D O S p
     let .moved := c | throw (err "core.check.assign" "the place is not moved-out")
     need (canWrite K S rp) (err "core.check.hold" "the place assigned is held, or is not exclusive")
-    need (!T.isLogical) (err "core.check.put" "a place of permission type is not assigned")
-    let (T', t, S1) ← rval K D O S r
+    -- Only checked pure terms can initialize logical fields. A permission
+    -- still has to move from the permission context through put.
+    need (!T.isLogical || ((p, r) matches (.field .., .term _))) (err "core.check.put" "a place of permission type is not assigned")
+    let (T', t, S1) ← rval K D O S T r
     need (O.convTy S1.logic [] T' T) (err "core.check.assign" "the value has another type")
     let S2 ← writes K D O S1 rp (.whole t)
     inRest <| checkStmt sig J S2 s
@@ -1759,6 +1767,7 @@ def noStatic (b : Bool) : Chk Unit :=
 
 /-- `ErasedRVal`. -/
 def erasedRVal : RVal Tm LT → Chk Unit
+  | .term _ => pure ()
   | .use o => noStatic o.noStatic
   | .call f as ls _ _ => do
     let some fs := D.sig f.callee | throw (noSig f.callee)

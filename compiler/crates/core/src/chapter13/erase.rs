@@ -106,6 +106,7 @@ pub fn erased_sig(k: &Kernel<'_>, fs: &FnSig) -> Chk<()> {
 /// `ErasedRVal`.
 fn erased_rval(k: &Kernel<'_>, st: &mut Store, r: &RVal) -> Chk<()> {
     match r {
+        RVal::Term { .. } => Ok(()),
         RVal::Use { o } => no_static(operand_ok(o)),
         RVal::Call { f, args, largs, .. } => {
             let Some(fs) = k.sig(st, &f.callee) else {

@@ -1138,6 +1138,7 @@ impl Fx<'_, '_> {
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
             c::RVal::AnyMk { witnesses, o, .. } => return self.package(t, witnesses, o),
+            c::RVal::Term { .. } => None,
             c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {
                 Some(v) => Some(v),

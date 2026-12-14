@@ -224,6 +224,7 @@ def call (f : CoreSpec.Target KTm KTy) (args : List (Arg KTm KTy)) (largs : List
   target f ++ groups (args.map arg) (largs.map larg) ++ binds bs ++ apart ap
 
 def rval : RVal KTm KTy → String
+  | .term t => "term " ++ term t
   | .use o => operand o
   | .call f args largs bs ap => call f args largs bs ap
   | .callPtr o args => "call " ++ operand o ++ "(" ++ commas (args.map arg) ++ ")"
