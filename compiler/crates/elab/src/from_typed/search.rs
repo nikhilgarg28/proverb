@@ -1204,7 +1204,43 @@ pub(super) fn solve(
     {
         return p;
     }
-    derive(k, st, l, a).or_else(|| forward_step(k, st, l, a))
+    derive(k, st, l, a)
+        .or_else(|| forward_step(k, st, l, a))
+        .or_else(|| equality_step(k, st, l, goal.as_ref()?))
+}
+
+/// Compose two equality facts when a model projection and the
+/// instantiated model function are convertible but spelled differently.
+/// Syntactic rewriting alone cannot see that occurrence. Look up the
+/// second fact directly, without recursively invoking proof search.
+fn equality_step(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+) -> Option<c::TmTree> {
+    let ("Eq", [1], args) = spine(goal)? else {
+        return None;
+    };
+    let &[ty, left, right] = args.as_slice() else {
+        return None;
+    };
+    for (h, equation) in facts(st, l) {
+        let Some(("Eq", [1], args)) = spine(&equation) else {
+            continue;
+        };
+        let &[at, x, y] = args.as_slice() else {
+            continue;
+        };
+        if !same(k, st, l, x, left) || !same(k, st, l, at, ty) {
+            continue;
+        }
+        let eq = |t| c::tree::eq(ty.clone(), t, right.clone());
+        if let Some(p) = fact_t(k, st, l, &eq(y.clone())) {
+            return Some(transport(ty, x, y, &h, eq(c::TmTree::Bound { i: 1 }), p));
+        }
+    }
+    None
 }
 
 /// The bounded integer type `PSigma.{1,0} A B`, over `Nat` or `Int`, as

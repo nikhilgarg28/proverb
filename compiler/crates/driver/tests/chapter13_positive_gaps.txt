@@ -7,9 +7,7 @@ fn-accessor/accessor-write-updates-model.accept.prvb P0900
 fn-closure/closure-consumes-once.accept.prvb P0900
 fn-closure/for-filter-captures-ref.accept.prvb P0900
 fn-closure/move-closure-stored.accept.prvb P0900
-gen-instance/same-key-meets-bound.accept.prvb P0900
 gen-instance/two-keys-one-instance.accept.prvb P0900
-life-lend/captured-model.accept.prvb P0900
 life-lend/using-lend-mut.accept.prvb P0900
 logic-facts/negated-condition-no-break.accept.prvb P0312
 logic-hole/constructor-facts.accept.prvb P0225
