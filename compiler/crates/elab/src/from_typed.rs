@@ -762,22 +762,35 @@ impl Env {
             let t::DeclKind::Fn(f) = &d.kind else {
                 continue;
             };
-            let proofs = proof_params(d, f).0.len();
-            if proofs == 0 {
+            // Erased calls use the step's explicit slot map above.
+            // Ordinary callers need just the generic binders and proof
+            // patterns. Leave the signature and all its holes to the owner.
+            if f.attrs.erased
+                || !f
+                    .params
+                    .iter()
+                    .any(|p| matches!(d.ty(p.ty), t::Ty::Proof(_)))
+            {
                 continue;
             }
             let names = local_names(f);
-            if let Ok((sig, _)) = (Types::new(&env, d)).sig(st, f, &names) {
-                let props = sig.needs[..proofs]
+            let (proofs, runtime) = proof_params(d, f);
+            let logical = contract_locals(d, f);
+            let modeled: Vec<_> = runtime.iter().map(|p| p.local).collect();
+            let tys = Types::new(&env, d);
+            let mut holes = vec![];
+            let props = proofs
+                .into_iter()
+                .map(|p| {
+                    tys.proof_pattern(p, logic::Scope::new(&logical, &modeled, &names), &mut holes)
+                })
+                .collect::<R<Vec<_>>>();
+            if let Ok(props) = props {
+                let generics = f
+                    .generic
                     .iter()
-                    .map(|q| match &q.ty {
-                        c::LogicalTy::Ty { r#type } => c::tree::tree(st, *r#type),
-                        _ => c::TmTree::Unrepresented {
-                            what: "a proof parameter's proposition".into(),
-                        },
-                    })
+                    .map(|(x, _)| names[x.0 as usize].clone())
                     .collect();
-                let generics = sig.generic.iter().map(|(x, _)| x.clone()).collect();
                 fn_proofs.insert(d.path_of(d.path).to_string(), (generics, props));
             }
         }
@@ -3482,6 +3495,24 @@ impl Types<'_> {
         })
     }
 
+    /// A proof parameter has the same proposition in a caller's
+    /// inference pattern and in the owner's leading Core needs entry.
+    /// Carry the hole numbering across parameters in source order.
+    fn proof_pattern(
+        &self,
+        p: &t::Param,
+        mut scope: logic::Scope<'_>,
+        holes: &mut Vec<holes::Hole>,
+    ) -> R<c::TmTree> {
+        scope.holes = Some(mem::take(holes));
+        let (logic::Entry::Ty(prop), false) = self.entry_type(self.d.node, p.ty, &mut scope)?
+        else {
+            unreachable!("proof_params selects only proofs");
+        };
+        *holes = scope.holes.take().unwrap_or_default();
+        Ok(prop)
+    }
+
     fn sig(
         &self,
         st: &mut Store,
@@ -3560,16 +3591,18 @@ impl Types<'_> {
         let mut held = vec![];
         let mut sig_holes = vec![];
         for p in &proofs {
-            let mut s = logic::Scope::new(&logical, params_only, names);
-            s.holes = Some(mem::take(&mut sig_holes));
-            let (ty, perm) = self.entry_type(node, p.ty, &mut s)?;
-            let ty = ty.core(st);
-            sig_holes = s.holes.take().unwrap_or_default();
+            let prop = self.proof_pattern(
+                p,
+                logic::Scope::new(&logical, params_only, names),
+                &mut sig_holes,
+            )?;
             needs.push(c::NeedsParam {
                 name: names[p.local.0 as usize].clone(),
                 mode: mode(p.mode),
-                ty,
-                perm,
+                ty: c::LogicalTy::Ty {
+                    r#type: c::tree::id(st, &prop),
+                },
+                perm: false,
                 after: None,
             });
         }
@@ -3822,7 +3855,12 @@ fn contract_locals(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<t::LocalId> {
     f.generic
         .iter()
         .map(|g| g.0)
-        .chain(proof_params(d, f).0.iter().map(|p| p.local))
+        .chain(
+            f.params
+                .iter()
+                .filter(|p| matches!(d.ty(p.ty), t::Ty::Proof(_)))
+                .map(|p| p.local),
+        )
         .chain(f.needs.iter().map(|q| q.local))
         .chain(f.logical_results.iter().copied())
         .chain(f.gives.iter().map(|g| g.local))
