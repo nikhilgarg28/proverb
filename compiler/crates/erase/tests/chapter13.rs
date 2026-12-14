@@ -537,3 +537,36 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
         erase_with(changed.checked(), target, AlwaysSpecialize, 1).unwrap()
     );
 }
+
+#[test]
+fn fixed_projections_use_the_same_shared_abi_as_their_bound_type() {
+    use proverb_erase::chapter13::{Specialization, erase_with};
+    for case in [
+        "trait-members-a-call-where-the-implementation-gives-the-type-the-bound-fixes",
+        "trait-members-an-associated-type-a-supertrait-s-bound-fixes",
+    ] {
+        let mut st = c::new_store();
+        let fixture: Fixture = read(&mut st, &corpus().join(format!("{case}.accept.json")));
+        let program = fixture.whole(&mut st, c::prelude());
+        let checked = Checked13::new(&mut st, &program).unwrap();
+        let ir = erase_with(
+            &checked,
+            proverb_target::Target::LITTLE_64,
+            Specialization::AlwaysShare,
+            1,
+        )
+        .unwrap();
+        proverb_codegen::verify(&ir, 1).unwrap();
+        let body = ir
+            .functions
+            .iter()
+            .find(|f| f.name == "fixed<shared>")
+            .unwrap();
+        let arg = body.params.last().unwrap();
+        assert_eq!(
+            ir.types[body.locals[arg.local.0].ty.0],
+            proverb_erase::Type::Bool
+        );
+        assert_eq!(ir.types[body.result.0], proverb_erase::Type::Bool);
+    }
+}
