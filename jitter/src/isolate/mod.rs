@@ -198,7 +198,7 @@ impl Pool {
                     (
                         crate::Zeroed {
                             name: name.clone(),
-                            bytes: init.bytes.len(),
+                            bytes: init.size,
                             align: init.align,
                         },
                         &init.functions,
@@ -211,7 +211,7 @@ impl Pool {
                 .values()
                 .filter(|i| !i.functions.is_empty())
             {
-                control.write_all(&init.bytes).await?;
+                control.write_all(init.bytes()?).await?;
             }
             let (_, linked, timings) = self
                 .serve(&program, &mut control, Operation::Prelink)
@@ -264,8 +264,9 @@ impl Pool {
                         .get(&name)
                         .filter(|i| i.functions.is_empty())
                         .context("unknown plain image data")?;
-                    wire::write(socket, &(data.bytes.len(), data.align)).await?;
-                    socket.write_all(&data.bytes).await?;
+                    let bytes = data.bytes()?;
+                    wire::write(socket, &(bytes.len(), data.align)).await?;
+                    socket.write_all(bytes).await?;
                 }
                 Event::Need(name) => {
                     let result = async {

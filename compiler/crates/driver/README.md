@@ -289,9 +289,10 @@ integers through 128 bits, and struct and enum values are supported
 for a subset of operations. Internal callbacks can also take or return
 these values. Jitter can read and borrow immutable statics, including
 method tables with size, alignment and function entries. Each nonempty
-static has one address across readers in a process. The driver prepares
-the selected initializers up front. Workers fetch plain bytes on first link
-and install tables with lazy call gates before prelinking. The image provides the
+static has one address across readers in a process. The driver validates
+the selected initializers up front. A plain initializer retains the verified
+program and shared layouts. Its first reader triggers the AOT byte writer.
+Tables with function pointers install lazy call gates before prelinking. The image provides the
 three [memory helpers](../../../jitter/README.md#embedding) used for bulk
 operations. The isolated image also supplies the slot stack and abort
 handler. A target with an external runtime binding or an unsupported
