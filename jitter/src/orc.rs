@@ -220,6 +220,9 @@ pub(crate) struct Session {
     stubs: LLVMOrcIndirectStubsManagerRef,
     lazy: LLVMOrcLazyCallThroughManagerRef,
     log: Shared,
+    // Allocations keep their addresses through moves of Session. They
+    // are released only after Drop has disposed the JIT and its objects.
+    data: Vec<Vec<u8>>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -264,6 +267,7 @@ impl Session {
                 stubs: null_mut(),
                 lazy: null_mut(),
                 log: Shared::default(),
+                data: Vec::new(),
             };
             let triple = LLVMOrcLLJITGetTripleString(jit);
             let es = LLVMOrcLLJITGetExecutionSession(jit);
@@ -386,6 +390,19 @@ pub(crate) fn is_runtime_helper(name: &str) -> bool {
     name == ABORT || MEMORY_HELPERS.iter().any(|&(helper, _)| name == helper)
 }
 
+fn intern(jit: LLVMOrcLLJITRef, name: &str) -> LLVMOrcSymbolStringPoolEntryRef {
+    let name = CString::new(name).expect("validated name");
+    unsafe { LLVMOrcLLJITMangleAndIntern(jit, name.as_ptr()) }
+}
+fn define(jit: LLVMOrcLLJITRef, mu: LLVMOrcMaterializationUnitRef) -> Result<()> {
+    unsafe {
+        let err = LLVMOrcJITDylibDefine(LLVMOrcLLJITGetMainJITDylib(jit), mu);
+        if !err.is_null() {
+            LLVMOrcDisposeMaterializationUnit(mu);
+        }
+        check(err)
+    }
+}
 impl Generator {
     // Only an isolated image provides the non-returning abort ABI.
     // Direct execution must never terminate the embedding process.
@@ -394,7 +411,7 @@ impl Generator {
             .into_iter()
             .chain(abort.map(|f| (ABORT, f as *const ())))
             .map(|(name, address)| LLVMOrcCSymbolMapPair {
-                Name: self.intern(name),
+                Name: intern(self.jit, name),
                 Sym: LLVMJITEvaluatedSymbol {
                     Address: address as u64,
                     Flags: flags(),
@@ -402,22 +419,11 @@ impl Generator {
             })
             .collect();
         // LLVM takes ownership of the interned names and copies the array.
-        self.define(unsafe { LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len()) })
+        define(self.jit, unsafe {
+            LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len())
+        })
     }
 
-    fn intern(&self, name: &str) -> LLVMOrcSymbolStringPoolEntryRef {
-        let name = CString::new(name).expect("validated name");
-        unsafe { LLVMOrcLLJITMangleAndIntern(self.jit, name.as_ptr()) }
-    }
-    fn define(&self, mu: LLVMOrcMaterializationUnitRef) -> Result<()> {
-        unsafe {
-            let err = LLVMOrcJITDylibDefine(LLVMOrcLLJITGetMainJITDylib(self.jit), mu);
-            if !err.is_null() {
-                LLVMOrcDisposeMaterializationUnit(mu);
-            }
-            check(err)
-        }
-    }
     fn register(&self, name: &str) -> Result<()> {
         unsafe {
             let req = Box::new(Request {
@@ -427,7 +433,7 @@ impl Generator {
                 jit: self.jit,
             });
             let mut symbol = LLVMOrcCSymbolFlagsMapPair {
-                Name: self.intern(&format!("jitter_body_{name}")),
+                Name: intern(self.jit, &format!("jitter_body_{name}")),
                 Flags: flags(),
             };
             let mu = LLVMOrcCreateCustomMaterializationUnit(
@@ -440,25 +446,77 @@ impl Generator {
                 discard,
                 destroy,
             );
-            self.define(mu)?;
+            define(self.jit, mu)?;
             let mut pair = LLVMOrcCSymbolAliasMapPair {
-                Name: self.intern(&format!("jitter_call_{name}")),
+                Name: intern(self.jit, &format!("jitter_call_{name}")),
                 Entry: LLVMOrcCSymbolAliasMapEntry {
-                    Name: self.intern(&format!("jitter_body_{name}")),
+                    Name: intern(self.jit, &format!("jitter_body_{name}")),
                     Flags: flags(),
                 },
             };
-            self.define(LLVMOrcLazyReexports(
-                self.lazy,
-                self.stubs,
-                LLVMOrcLLJITGetMainJITDylib(self.jit),
-                &mut pair,
-                1,
-            ))
+            define(
+                self.jit,
+                LLVMOrcLazyReexports(
+                    self.lazy,
+                    self.stubs,
+                    LLVMOrcLLJITGetMainJITDylib(self.jit),
+                    &mut pair,
+                    1,
+                ),
+            )
         }
     }
 }
 impl Session {
+    pub(crate) fn define_data(&mut self, globals: &[crate::Zeroed]) -> Result<()> {
+        use LLVMJITSymbolGenericFlags::LLVMJITSymbolGenericFlagsExported;
+        let mut names = std::collections::HashSet::new();
+        let mut addresses = Vec::with_capacity(globals.len());
+        for d in globals {
+            ensure!(
+                crate::valid_name(&d.name) && names.insert(&d.name),
+                "invalid or duplicate image data name"
+            );
+            ensure!(
+                d.bytes > 0 && d.align.is_power_of_two(),
+                "invalid image data layout"
+            );
+            let len = d
+                .bytes
+                .checked_add(d.align - 1)
+                .context("image data too large")?;
+            let mut bytes = Vec::<u8>::new();
+            bytes.try_reserve_exact(len)?;
+            bytes.resize(len, 0);
+            let base = bytes.as_mut_ptr();
+            let offset = base.align_offset(d.align);
+            ensure!(offset < d.align, "cannot align image data");
+            addresses.push(base.wrapping_add(offset) as u64);
+            self.data.push(bytes);
+        }
+        if globals.is_empty() {
+            return Ok(());
+        }
+        // Intern only after every allocation has succeeded. LLVM takes
+        // ownership of these names when creating the materialization unit.
+        let mut pairs: Vec<_> = globals
+            .iter()
+            .zip(addresses)
+            .map(|(d, address)| LLVMOrcCSymbolMapPair {
+                Name: intern(self.jit, &format!("jitter_data_{}", d.name)),
+                Sym: LLVMJITEvaluatedSymbol {
+                    Address: address,
+                    Flags: LLVMJITSymbolFlags {
+                        GenericFlags: LLVMJITSymbolGenericFlagsExported as u8,
+                        TargetFlags: 0,
+                    },
+                },
+            })
+            .collect();
+        define(self.jit, unsafe {
+            LLVMOrcAbsoluteSymbols(pairs.as_mut_ptr(), pairs.len())
+        })
+    }
     fn lookup(&self, symbol: &str) -> Result<u64> {
         let name = CString::new(symbol)?;
         let mut addr = 0;
@@ -557,6 +615,47 @@ mod tests {
                 .emit(&self.program.get(name)?, ir.as_bytes())?
                 .into())
         }
+    }
+
+    #[test]
+    fn image_storage_has_one_aligned_address_per_name_and_image() -> Result<()> {
+        let resolver = Arc::new(RecordingResolver {
+            program: demo::program(demo::EXAMPLE)?,
+            queries: Mutex::default(),
+        });
+        let mut a = Session::new(resolver.clone(), failed)?;
+        let mut b = Session::new(resolver.clone(), failed)?;
+        let region = crate::Zeroed {
+            name: "state".into(),
+            bytes: 65,
+            align: 64,
+        };
+        for globals in [
+            vec![region.clone(), region.clone()],
+            vec![crate::Zeroed {
+                align: 3,
+                ..region.clone()
+            }],
+            vec![crate::Zeroed {
+                bytes: usize::MAX,
+                ..region.clone()
+            }],
+            vec![crate::Zeroed {
+                name: "invalid-name".into(),
+                ..region.clone()
+            }],
+        ] {
+            assert!(a.define_data(&globals).is_err());
+        }
+        a.define_data(std::slice::from_ref(&region))?;
+        b.define_data(&[region])?;
+        let addr = a.lookup("jitter_data_state")?;
+        assert_ne!(addr, 0);
+        assert_eq!(addr % 64, 0);
+        assert_eq!(a.lookup("jitter_data_state")?, addr);
+        assert_ne!(b.lookup("jitter_data_state")?, addr);
+        assert!(resolver.queries.lock().unwrap().is_empty());
+        Ok(())
     }
 
     #[test]

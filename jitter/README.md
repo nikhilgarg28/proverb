@@ -41,6 +41,13 @@ The optional `demo` feature provides the example compiler.
    then aborts. `Image::run` returns a `TestAbort` error after child exit.
    The embedding compiler interprets the payload. This symbol is absent
    from in-process execution.
+   An isolated revision can also declare aligned zero-initialized storage
+   through `Revision::zeroed`. Objects import these regions by name as
+   `jitter_data_NAME`. Import checking uses the pinned declarations even
+   on native cache hits. The image defines each address once before
+   prelinking, after the optional factory fork. Tests see the same
+   addresses in different copy-on-write processes. The revision identity
+   and the inputs of dependent objects must cover each region's layout.
    Host entries take and return a single
    unsigned 64-bit value. The embedding compiler owns signature agreement
    for internal calls and must validate the revision before execution.
