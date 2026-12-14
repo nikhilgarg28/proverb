@@ -4870,6 +4870,20 @@ fn chapter13_derived_records_use_only_the_selected_component_contracts() {
 }
 
 #[test]
+fn chapter13_generic_comparisons_receive_inherited_evidence() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::logical::{PartialEquiv, Equiv};
+         logic fn generic<T: Logical + Copy + Equiv>(a:T,b:T) -> Prop { a == b }
+         logic fn through<T: Logical + Copy + Equiv>(a:T,b:T) -> Prop { generic(a,b) }
+         logic fn direct<T: Logical + Copy + Equiv + PartialEquiv>(a:T,b:T) -> Prop { generic(a,b) }
+         logic fn concrete(a:Nat,b:Nat) -> Prop { through(a,b) }",
+    );
+    success(w.run(&["check", "--chapter13", "--loose", "main.prvb"]));
+}
+
+#[test]
 fn chapter13_checks_the_implementation_of_a_derived_relation() {
     let w = Workspace::new();
     let source = "use std::logical::{PartialEquiv, ModelOf};

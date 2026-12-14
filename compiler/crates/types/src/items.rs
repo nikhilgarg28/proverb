@@ -3038,6 +3038,39 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
             || !f.record_needs.is_empty()
             || !f.record_gives.is_empty()
             || f.params.iter().any(|p| has_deed_record(p.ty));
+        // A standalone logic definition is a closed kernel term. Unlike a
+        // runtime body it has no Core scope to supply the dictionaries of
+        // supertraits. Make simple inherited bounds explicit here, after
+        // merging shards, so calls and definitions agree on the binders.
+        if !f.permission_step && f.owner.is_none() && f.trait_owner.is_none() {
+            let mut i = 0;
+            while i < f.bounds.len() {
+                let b = &f.bounds[i];
+                i += 1;
+                let receiver = b.receiver;
+                if !matches!(sigs.interner.global_kind(receiver), Kind::Param(_)) {
+                    continue;
+                }
+                let Some(tr) = sigs.traits.get(&b.interface) else {
+                    continue;
+                };
+                for parent in &tr.bounds {
+                    if !parent.arguments.is_empty()
+                        || !matches!(sigs.interner.global_kind(parent.receiver), Kind::Param(0))
+                        || Some(parent.interface) == resolved.world.lang_item("model")
+                    {
+                        continue;
+                    }
+                    let bound = TraitApplication {
+                        receiver,
+                        ..parent.clone()
+                    };
+                    if !f.bounds.contains(&bound) {
+                        f.bounds.insert(i, bound);
+                    }
+                }
+            }
+        }
     }
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.list_adt = resolved.world.lang_item("list");
