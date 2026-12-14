@@ -43,7 +43,8 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn refresh_scalars(&mut self, program: &c::Program, changed: &[usize]) -> Result<()> {
+    fn refresh_scalars(&mut self, program: &c::Program, changed: &[usize]) -> Result<Vec<usize>> {
+        let mut written = Vec::new();
         // Checking established unchanged positions, types and string lengths.
         // make_mut preserves pinned revisions and invalidates weak handles.
         for &src in changed {
@@ -57,8 +58,9 @@ impl Snapshot {
             let decl = &program.statics[src];
             debug_assert_eq!(ir.statics[dst].name, decl.name);
             ir.statics[dst].init[0] = super::body::constant(&decl.init)?;
+            written.push(dst);
         }
-        Ok(())
+        Ok(written)
     }
 
     /// With the same roots and environment, unchanged ordered imports
@@ -71,7 +73,7 @@ impl Snapshot {
         cx: &Cx<'_>,
         edits: &c::check::Changes,
         plan: c::check::BodySchedule<'_>,
-    ) -> Result<Option<(usize, Vec<usize>)>> {
+    ) -> Result<Option<(usize, LinkedPatch)>> {
         let mut dirty: Vec<_> = edits
             .bodies
             .iter()
@@ -132,9 +134,22 @@ impl Snapshot {
         if !stable {
             return Ok(None);
         }
-        self.refresh_scalars(cx.p, &edits.initializers)?;
-        Ok(Some((lowered, linked)))
+        let statics = self.refresh_scalars(cx.p, &edits.initializers)?;
+        Ok(Some((
+            lowered,
+            LinkedPatch {
+                functions: linked,
+                statics,
+            },
+        )))
     }
+}
+
+/// Ordered slots written by a local link, in the same dense space as
+/// the exact preceding program. Only scalar static initializers can change.
+pub struct LinkedPatch {
+    pub functions: Vec<usize>,
+    pub statics: Vec<usize>,
 }
 
 /// Checked Core and linked runtime IR. Backend interface, binding and
@@ -144,7 +159,7 @@ pub struct Revision<'p> {
     ir: Arc<Program>,
     // Only a successful local patch has a predecessor. A weak handle
     // distinguishes allocation identity without keeping the old IR alive.
-    patch: Option<(Weak<Program>, Vec<usize>)>,
+    patch: Option<(Weak<Program>, LinkedPatch)>,
     pub retained_checks: usize,
     pub retained_instances: usize,
     pub lowered_instances: usize,
@@ -153,12 +168,11 @@ pub struct Revision<'p> {
 }
 
 impl<'p> Revision<'p> {
-    /// Sorted function slots written by a local patch, only relative to
-    /// the exact input allocation. Apart from those functions only scalar
-    /// initializers may differ. A full link never carries this evidence.
-    pub fn patched_functions_since(&self, previous: &Weak<Program>) -> Option<&[usize]> {
-        let (base, functions) = self.patch.as_ref()?;
-        base.ptr_eq(previous).then_some(functions)
+    /// Function and data slots written by a local patch, only relative to
+    /// the exact input allocation. A full link never carries this evidence.
+    pub fn patch_since(&self, previous: &Weak<Program>) -> Option<&LinkedPatch> {
+        let (base, patch) = self.patch.as_ref()?;
+        base.ptr_eq(previous).then_some(patch)
     }
 
     pub fn checked(&self) -> &Checked13<'p> {
@@ -295,7 +309,7 @@ impl<'p> PendingRevision<'_, 'p> {
             && delta.bodies.is_empty()
         {
             let base = Arc::downgrade(&old.ir);
-            old.refresh_scalars(checked.program, &delta.initializers)?;
+            let statics = old.refresh_scalars(checked.program, &delta.initializers)?;
             let revision = Revision {
                 checked,
                 ir: old.ir.clone(),
@@ -303,7 +317,13 @@ impl<'p> PendingRevision<'_, 'p> {
                 retained_instances: old.slots.len(),
                 lowered_instances: 0,
                 linked_instances: 0,
-                patch: Some((base, vec![])),
+                patch: Some((
+                    base,
+                    LinkedPatch {
+                        functions: vec![],
+                        statics,
+                    },
+                )),
             };
             *publish = last;
             return Ok(revision);
@@ -331,7 +351,7 @@ impl<'p> PendingRevision<'_, 'p> {
                         retained_checks,
                         retained_instances: old.slots.len() - lowered,
                         lowered_instances: lowered,
-                        linked_instances: linked.len(),
+                        linked_instances: linked.functions.len(),
                         patch: Some((base, linked)),
                     };
                     old.constraints = plan.cx.constraints;

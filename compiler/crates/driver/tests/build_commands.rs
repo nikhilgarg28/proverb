@@ -6232,6 +6232,17 @@ fn exercise_live_requests(jitter: bool, persistent: bool) {
         // Both independent sessions keep their admitted logic across it.
         let admission = if i == 0 { (0, 1) } else { (1, 0) };
         assert_eq!(counts("admitted-logic"), [admission; 2], "revision {i}");
+        // Production publishes the linked IR directly. Test publication
+        // exports a bridge but can recycle the previous unpinned image.
+        let copies = counts("published-function");
+        assert_eq!(copies.len(), 2);
+        assert_eq!(copies[0].1, 0);
+        match i {
+            0 | 6 => assert_eq!(copies[1].0, 0),
+            1 | 4 => assert_eq!(copies[1].1, 0),
+            2 | 5 => assert_eq!(copies[1].1, 1, "revision {i}"),
+            _ => unreachable!(),
+        }
         let bodies = counts("verified-ir-body");
         assert_eq!(bodies.len(), 2);
         for (hits, work) in bodies {
