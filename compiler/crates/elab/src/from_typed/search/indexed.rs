@@ -157,6 +157,76 @@ fn observation(
     Some((instantiate(&body, &h), apps(proof, [index.clone(), h])))
 }
 
+// Specialize a bounded equality about the current read. A fact about
+// a different array must not start a search for its index bound.
+fn specialize(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    id: c::Tm,
+    fact: T,
+    read: &Read<'_>,
+) -> Option<(T, T)> {
+    let (domain, body) = bounded(st, id, read.index)?;
+    let [_, from, _] = sides(&body)?;
+    if Read::of(from)?.list != read.list {
+        return None;
+    }
+    let h = bound_proof(k, st, l, &domain)?;
+    let equation = instantiate(&body, &h);
+    let [_, from, _] = sides(&equation)?;
+    if !same(k, st, l, from, read.model) {
+        return None;
+    }
+    Some((equation, apps(fact, [read.index.clone(), h])))
+}
+
+/// An invariant may state a payload equation throughout an interval.
+/// It still holds at an index that a later frame preserved. Each
+/// premise must cover that very index in its own snapshot.
+pub(super) fn preserved(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &T,
+) -> Option<T> {
+    let [ty, latest, want] = sides(goal)?;
+    let mut current = latest.clone();
+    let mut evidence = None;
+    for (x, a) in l.iter().rev() {
+        let Some(id) = prop_id(a) else { continue };
+        let read = Read::of(&current)?;
+        let Some((equation, at)) = specialize(k, st, l, id, c::tree::var(x), &read) else {
+            continue;
+        };
+        let [old_ty, from, to] = sides(&equation)?;
+        if old_ty != ty {
+            continue;
+        }
+        let matches = same(k, st, l, to, want);
+        if !matches && Read::of(to).is_none() {
+            continue;
+        }
+        let chain = match evidence {
+            None => at,
+            Some(previous) => forward(
+                ty,
+                from,
+                to,
+                &at,
+                eq(ty.clone(), latest.clone(), bound(1)),
+                previous,
+            ),
+        };
+        if matches {
+            return Some(chain);
+        }
+        current = to.clone();
+        evidence = Some(chain);
+    }
+    None
+}
+
 /// Follow frame equalities backwards in context order. Each step
 /// consumes one earlier fact. No recursive search for array equations.
 pub(super) fn payload(
@@ -189,66 +259,60 @@ pub(super) fn payload(
             let Some(id) = prop_id(a) else { continue };
             let read = Read::of(&current)?;
             let fact = c::tree::var(name);
-            if let Some((domain, body)) = bounded(st, id, read.index) {
-                let Some([_, from, to]) = sides(&body) else {
-                    continue;
-                };
-                if Read::of(to).is_none() || Read::of(from).is_none_or(|r| r.list != read.list) {
-                    continue;
-                }
-                let Some(h) = bound_proof(k, st, l, &domain) else {
-                    continue;
-                };
-                let frame = instantiate(&body, &h);
-                let [_, from, to] = sides(&frame)?;
-                if !same(k, st, l, from, &current) {
-                    continue;
-                }
-                let at = apps(fact, [read.index.clone(), h]);
+            // Earlier facts can describe a whole interval of payloads
+            // just as the frame can describe an interval of equal reads.
+            let (earlier, fact) = if observes_read(st, id) {
+                (c::tree::tree(st, id), fact)
+            } else if let Some(known) = specialize(k, st, l, id, fact, &read) {
+                known
+            } else {
+                continue;
+            };
+            let [old_ty, before, old] = sides(&earlier)?;
+            let prior = Read::of(before)?;
+            if ty != old_ty || prior.list != read.list {
+                continue;
+            }
+            if Read::of(old).is_some() && same(k, st, l, before, &current) {
                 evidence = forward(
                     ty,
-                    from,
-                    to,
-                    &at,
+                    before,
+                    old,
+                    &fact,
                     eq(ty.clone(), bound(1), value.clone()),
                     evidence,
                 );
-                current = to.clone();
-            } else if observes_read(st, id) {
-                let earlier = c::tree::tree(st, id);
-                let [old_ty, before, old] = sides(&earlier)?;
-                let prior = Read::of(before)?;
-                if ty != old_ty
-                    || prior.list != read.list
-                    || CtorValue::of(k, st, l, old)
-                        .is_none_or(|c| !c.fields.iter().any(|f| same(k, st, l, rhs, f)))
-                {
+                current = old.clone();
+                continue;
+            }
+            if CtorValue::of(k, st, l, old)
+                .is_none_or(|c| !c.fields.iter().any(|f| same(k, st, l, rhs, f)))
+            {
+                continue;
+            }
+            let at = if same(k, st, l, before, &current) {
+                fact
+            } else {
+                let indices = eq(konst("Nat"), prior.index.clone(), read.index.clone());
+                let Some(h) = counter_bound(k, st, l, &indices)
+                    .or_else(|| linear::prove(k, st, l, &indices).ok())
+                else {
                     continue;
-                }
-                let at = if same(k, st, l, before, &current) {
-                    fact
-                } else {
-                    let indices = eq(konst("Nat"), prior.index.clone(), read.index.clone());
-                    let Some(h) = counter_bound(k, st, l, &indices)
-                        .or_else(|| linear::prove(k, st, l, &indices).ok())
-                    else {
-                        continue;
-                    };
-                    prior.at(ty, old, &fact, &read, &h)
                 };
-                let proof = forward(
-                    ty,
-                    &current,
-                    value,
-                    &evidence,
-                    eq(ty.clone(), bound(1), old.clone()),
-                    at,
-                );
-                let equation = eq(ty.clone(), value.clone(), old.clone());
-                for (p, field) in injections_of(k, st, l, vec![(proof, equation)]) {
-                    if same(k, st, l, &field, goal) {
-                        return Some(p);
-                    }
+                prior.at(ty, old, &fact, &read, &h)
+            };
+            let proof = forward(
+                ty,
+                &current,
+                value,
+                &evidence,
+                eq(ty.clone(), bound(1), old.clone()),
+                at,
+            );
+            let equation = eq(ty.clone(), value.clone(), old.clone());
+            for (p, field) in injections_of(k, st, l, vec![(proof, equation)]) {
+                if same(k, st, l, &field, goal) {
+                    return Some(p);
                 }
             }
         }

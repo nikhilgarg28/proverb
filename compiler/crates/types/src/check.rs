@@ -5101,6 +5101,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 t
             }
+            // An explicit model capture is a logical value, even when
+            // its binding appears in the body of a runtime function.
+            K::ModelExpr => match first_expr(n) {
+                Some(e) => {
+                    let ty = self.logical(|cx| cx.check(e, None));
+                    if let Kind::Array(t, _) | Kind::Slice(t) = self.kind(ty)
+                        && let Some(list) = self.cx.reader.std().lang_item("list")
+                    {
+                        let elem = self.model_projection(t).unwrap_or(t);
+                        let args = self.tys.mk_list(&[elem]);
+                        self.mk(Kind::Adt(list, args))
+                    } else {
+                        self.scalar_model(ty, true)
+                            .or_else(|| self.model_projection(ty))
+                            .unwrap_or(ty)
+                    }
+                }
+                None => self.unknown(),
+            },
             // `snap!(x)`: the snapshot of the place's value, a `Snap<T>`
             // (`logic.capture`)
             K::SnapExpr => match first_expr(n) {

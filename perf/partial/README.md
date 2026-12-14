@@ -958,3 +958,19 @@ using 16 bytes. With the optimization enabled the push uses 48 bytes
 and makes no call. The 8,256-byte caller and the LLVM identity result
 are unchanged. The two-push release benchmark still makes two calls to
 push and one to complete on Cranelift.
+
+### Saving an input before consumption
+
+The `saved_model` case of [forward.prvb](forward.prvb) reads an element
+and proves agreement with a model captured before the read. Its control
+omits the logical binding and proof. The two exports matched on x86-64
+ELF. LLVM emitted 8 bytes each. Cranelift emitted 32 bytes in each ABI
+wrapper and 65 bytes in each implementation, with matching relocations.
+These sizes include the array construction and read. The snapshot used
+for the proof added no instructions in this example.
+
+The driver tests also open a symbolic array of owned inputs after
+saving its model. Each output slot can be related to the corresponding
+original value. A second example mutates an element and checks the
+previous value against the saved model. Referring to the new element,
+another array or an out-of-range index fails.

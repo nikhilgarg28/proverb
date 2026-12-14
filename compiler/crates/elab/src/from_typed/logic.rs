@@ -303,7 +303,7 @@ fn match_under(
 }
 
 /// The local an expression names, read in place or moved out.
-fn named_local(a: &t::Expr) -> Option<t::LocalId> {
+pub(super) fn named_local(a: &t::Expr) -> Option<t::LocalId> {
     match &a.kind {
         t::ExprKind::Local(x) => Some(*x),
         t::ExprKind::Use { place, .. } => match &place.kind {

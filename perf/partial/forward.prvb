@@ -306,3 +306,18 @@ pub extern fn finish_only_symbolic_direct(x: u32) -> u32 {
     let b = [x; 2];
     b[0].wrapping_add(b[1])
 }
+
+// The assertion uses the saved array model at the source level. Both the
+// saved list and the evidence for the index must disappear at erasure.
+pub extern fn saved_model(x: u32, y: u32) -> u32 {
+    let a: [u32; 2] = [x, y];
+    let before = model!(a);
+    let out = a[0];
+    let _same: @(before[0] === out) = _;
+    out
+}
+pub extern fn saved_model_direct(x: u32, y: u32) -> u32 {
+    let a: [u32; 2] = [x, y];
+    let out = a[0];
+    out
+}

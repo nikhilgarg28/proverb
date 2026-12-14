@@ -6210,6 +6210,222 @@ fn main() -> u32 { check(12, 17) }
 }
 
 #[test]
+fn partial_values_saved_models_survive_moves_and_keep_their_version() {
+    let w = Workspace::new();
+    // Check the public model at every index while the supplying array
+    // has already been moved into its partial representation.
+    w.write(
+        "snapshot.prvb",
+        r#"use std::partial::{open, Slot};
+pub fn slot<T: ?Discard, const N: usize>(values: [T; N]) -> [Slot<T>; N] {
+    let before = model!(values);
+    let a = open<[Slot<T>; N], [T; N]>(values);
+    let _r: @(forall |j: Nat| j < N ==> a[j] === Slot::Full(before[j])) = _;
+    a
+}
+fn main() -> u32 { 12 }
+"#,
+    );
+    success(w.run(&["check", "snapshot.prvb", "--chapter13"]));
+    let swap = r#"pub fn swap(a: &mut [u32; 2], x: u32) -> (out: u32)
+    gives(@(out === a[0]), @(final!(a)[0] === x))
+{
+    let before = model!(a);
+    let v = a[0];
+    a[0] = x;
+    let _correct: @(v === before[0]) = _;
+    v
+}
+fn main() -> u32 {
+    let mut a: [u32;2] = [12, 14];
+    swap(&mut a, 8)
+}
+"#;
+    w.write("snapshot.prvb", swap);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "snapshot.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "snapshot",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("snapshot")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    for bad in [
+        swap.replace("v === before", "a[0] === before"),
+        swap.replace("before[0]", "before[2]"),
+        r#"pub fn wrong(a: [u32; 2], b: [u32; 2]) {
+    let first = model!(a);
+    let second = model!(b);
+    let _eq: @(first[0] === second[0]) = _;
+}
+fn main() -> u32 { 0 }
+"#
+        .to_string(),
+    ] {
+        w.write("snapshot.prvb", bad);
+        let out = w.run(&["check", "snapshot.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_model_capture_requires_a_whole_value() {
+    let w = Workspace::new();
+    for (bad, code) in [
+        (
+            r#"pub struct Item { pub n: u32 }
+pub struct Pair { pub l: Item, pub r: Item }
+fn main() -> u32 {
+    let mut p = Pair { l: Item { n: 12 }, r: Item { n: 5 } };
+    let x = p.l;
+    let _before = model!(p);
+    p.l = x;
+    p.l.n
+}
+"#,
+            "P0304",
+        ),
+        (
+            r#"pub struct Item { pub n: u32 }
+fn main() -> u32 {
+    let x = Item { n: 12 };
+    let y = x;
+    let _before = model!(x);
+    y.n
+}
+"#,
+            "P0310",
+        ),
+    ] {
+        w.write("late.prvb", bad);
+        let out = w.run(&["check", "late.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_saved_models_keep_dynamic_indices() {
+    let w = Workspace::new();
+    let source = r#"pub fn read(a: &[u32; 4], i: usize) -> u32
+    needs(@(i < 4usize))
+{
+    let before = model!(a);
+    let out = a[i];
+    let _p: @(out === before[i]) = _;
+    out
+}
+fn main() -> u32 { let a: [u32;4] = [1, 12, 3, 4]; read(&a, 1) }
+"#;
+    w.write("index.prvb", source);
+    success(w.run(&["check", "index.prvb", "--chapter13"]));
+    w.write("index.prvb", source.replace("before[i]", "before[0]"));
+    let out = w.run(&["check", "index.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_frame_requires_coverage_at_the_read_index() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+pub fn read<T: ?Discard, const N: usize>(a: &[Slot<T>;N], b: &[Slot<T>;N], i: usize, n: usize, x: &T)
+    needs(@(i < n), @(i < N),
+          @(forall |j: Nat| j < n && j < N ==> a[j] === Slot::Full(x)),
+          @(forall |j: Nat| j < n && j < N ==> b[j] === a[j]))
+    gives(@(b[i] === Slot::Full(x)))
+{}
+fn main() -> u32 { 0 }
+"#;
+    w.write("frame.prvb", source);
+    success(w.run(&["check", "frame.prvb", "--chapter13"]));
+    for bad in [
+        source.replace("b[j] === a[j]", "b[j] === b[j]"),
+        source.replace("j < n && j < N ==> b[j]", "j < i && j < N ==> b[j]"),
+    ] {
+        w.write("frame.prvb", bad);
+        let out = w.run(&["check", "frame.prvb", "--chapter13"]);
+        assert!(
+            !out.status.success() && text(&out).contains("P0312"),
+            "{}",
+            text(&out)
+        );
+    }
+}
+
+#[test]
+fn partial_values_empty_prefix_requires_an_impossible_index() {
+    let w = Workspace::new();
+    let program = r#"use std::partial::Slot;
+pub fn prefix<T: ?Discard, const N: usize>(a: &[Slot<T>; N], i: usize, x: &T)
+    needs(@(i === 0usize))
+    gives(@(forall |j: Nat| j < i && j < N ==> a[j] === Slot::Full(x)))
+{}
+fn main() -> u32 { 0 }
+"#;
+    w.write("empty.prvb", program);
+    success(w.run(&["check", "empty.prvb", "--chapter13"]));
+    w.write(
+        "empty.prvb",
+        program.replace("i === 0usize", "i === 1usize"),
+    );
+    let out = w.run(&["check", "empty.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn partial_values_indexed_take_retains_its_payload_model() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+
+pub fn extract<T: ?Discard, const N: usize>(values: &[T; N], a: &mut [Slot<T>; N], i: usize) -> (v: T)
+    needs(@(i < N),
+          @(forall |j: Nat| i <= j && j < N ==> matches!(a[j], Slot::Full(_))),
+          @(forall |j: Nat| i <= j && j < N ==> a[j] === Slot::Full(values[j])))
+    gives(@(v === values[i]))
+{
+    a[i].take()
+}
+"#;
+    w.write("read.prvb", source);
+    success(w.run(&["check", "read.prvb", "--chapter13"]));
+    // Knowing the tag alone never implies a payload equation.
+    w.write("read.prvb",source.replace(
+        "Slot::Full(_))),\n          @(forall |j: Nat| i <= j && j < N ==> a[j] === Slot::Full(values[j]))",
+        "Slot::Full(_)))"));
+    let out = w.run(&["check", "read.prvb", "--chapter13"]);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn partial_values_const_slot_arrays_preserve_exact_elements() {
     let w = Workspace::new();
     let symbolic = r#"use std::partial::{Slot, open, finish};
@@ -6387,7 +6603,9 @@ fn main() -> u32 {
         let out = w.run(&["check", "pair.prvb", "--chapter13"]);
         let why = text(&out);
         assert!(
-            !out.status.success() && why.contains("P0304") && why.contains(field),
+            !out.status.success()
+                && why.contains("P0304")
+                && why.contains(&format!("Restore `{field}` before using the whole value")),
             "{why}"
         );
     }

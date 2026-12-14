@@ -924,7 +924,7 @@ fn bounded_read_goal(goal: &c::TmTree) -> bool {
     };
     numeric_bound(bound)
         && matches!(spine(result), Some(("Eq", _, args))
-            if matches!(args.as_slice(), [_, T::Cases { t, .. }, _]
+            if matches!(args.as_slice(), [_, T::Cases { t, .. } | T::Model { t, .. }, _]
                 if matches!(spine(t), Some(("List.get", _, _)))))
 }
 
@@ -1104,6 +1104,9 @@ fn bounded_payload(
     let [_, _, index, _] = args.as_slice() else {
         return None;
     };
+    if let Some(p) = indexed::preserved(k, st, l, goal) {
+        return Some(p);
+    }
     for (x, ty) in l.iter().rev() {
         let Some(id) = prop_id(ty).filter(|t| matches!(st.tm_view(*t), View::Pi { .. })) else {
             continue;
@@ -1142,7 +1145,7 @@ fn bounded_payload(
             return Some(transport(ty, t, rhs, &fact, abstract_term(goal, t, 1)?, p));
         }
     }
-    None
+    empty_index(k, st, l, goal, index)
 }
 
 /// Specialize a bounded universal fact about an array at the index we
@@ -1225,6 +1228,19 @@ fn bounded_read(
             return Some(apps(proof, [(*index).clone(), h]));
         }
     }
+    empty_index(k, st, l, goal, index)
+}
+
+/// Handle an empty quantified range equally for an occupancy test
+/// and a statement about the model of each payload.
+fn empty_index(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    index: &c::TmTree,
+) -> Option<c::TmTree> {
+    use c::TmTree as T;
     // An empty prefix has no valid index. Ask the arithmetic prover
     // for an actual contradiction, e.g. j < 0, before eliminating False.
     // Avoid a linear search on ordinary, non-quantified tag tests.

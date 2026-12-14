@@ -294,6 +294,14 @@ fn build_chapter13(
                     "no fact in scope proves what this needs",
                     "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
                 )
+            } else if e.rule == proverb_core::chapter13::error::Rule::SyntaxTerms
+                && e.detail.ends_with(" is not whole where its value is read")
+            {
+                Failure::new(
+                    proverb_elab::codes::USED_OPEN.0,
+                    "reading the model or snapshot requires the whole value",
+                    "Save it before moving or destructuring the value, or restore the missing fields first.",
+                )
             } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckCallPart
                 | proverb_core::chapter13::error::Rule::CheckConstruct)
             {

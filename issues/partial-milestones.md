@@ -130,6 +130,9 @@ conversion. The caller cannot supply a representation witness.
   so callers can prove an entire sequence across successive pushes.
 - [x] Consume a generic array in order in a checked example with a
   function pointer. Include zero length and reject a duplicate take.
+- [x] Preserve a logical model before consuming the source and
+  specialize a quantified payload equation through a take. Check
+  independent saved models, stale writes, and out-of-bounds indices.
 - [ ] Prove a map's input-output relation for a step with its own
   contract and expose the checked library operation.
 
@@ -538,3 +541,26 @@ still shows one large buffer on Cranelift and a direct return on LLVM.
 The helper added 32 bytes to the Cranelift text section including unreachable
 code. It adds no call to the reachable push path. The public benchmark
 still pays for the push and complete calls on Cranelift.
+
+### 2026-12-13, preserving the model of an owned input
+
+`let before = model!(values);` in a runtime function saves a logical
+value before the array moves. For an immutable saved array the checker
+keeps a private logical snapshot behind the list model. A subscript
+still needs an in-bounds proof. No caller can use the model to recover
+ownership or prove an active tag.
+
+The indexed read proof now handles bounded payload equations, including
+a chain through a second array when the contract states elementwise
+equality. A shorter interval that excludes the read index fails. An
+empty interval supports a claim about its payloads only when a proof of
+contradiction rules out every index in the interval.
+
+Tests cover the original array after a move, a runtime subscript of a
+four-element array, two independent captures and a stale write. A late
+capture is rejected. P0304 now documents that conversion consumes a
+whole value. Its driver test checks that the repair advice names the
+missing field, including a nested path. See [the release comparison](../perf/partial/README.md#saving-an-input-before-consumption).
+
+The map with a stated step contract still needs a proof that writing
+the step's result maintains the output relation at every index.

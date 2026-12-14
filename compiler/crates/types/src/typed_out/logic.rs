@@ -402,8 +402,25 @@ impl<'a> Emit<'a> {
         });
         // Sibling snapshots in a proof field have the same slot tags
         // as parameters of a run-time function.
-        if (self.returning.is_some() || slots)
-            && let Some(array) = self.indexed_snapshot(base, &list)?
+        let mut at = &list;
+        while let t::ExprKind::Use { place, .. } = &at.kind {
+            at = place;
+        }
+        let captured = if let t::ExprKind::Local(x) = &at.kind {
+            self.captured_arrays.get(x).map(|&(saved, ty)| {
+                Box::new(t::Expr {
+                    node: at.node,
+                    ty,
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Local(saved),
+                })
+            })
+        } else {
+            None
+        };
+        let saved = captured.is_some();
+        if (saved || self.returning.is_some() || slots)
+            && let Some(array) = captured.or(self.indexed_snapshot(base, &list)?)
             && let t::Ty::Array {
                 elem: element,
                 ref len,
@@ -412,7 +429,7 @@ impl<'a> Emit<'a> {
                 (t::ExprKind::Lit(t::Lit::Int(raw)), t::LenKey::Lit(n_elems)) => {
                     raw.parse::<u128>().is_ok_and(|i| i < u128::from(*n_elems))
                 }
-                _ => slots || matches!(len, t::LenKey::Param(_)),
+                _ => saved || slots || matches!(len, t::LenKey::Param(_)),
             }
         {
             let node = t::NodeId(n.index());
@@ -530,6 +547,12 @@ impl<'a> Emit<'a> {
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::UnfoldExpr => return self.unfold(n),
             K::FinalExpr => return self.final_value(n),
+            K::ModelExpr => {
+                let Some(place) = n.children().find(|c| !c.is_token()) else {
+                    return unsupported(n, "a model capture with no place");
+                };
+                return self.term(place);
+            }
             K::SnapExpr => return self.snap_value(n),
             K::Hole => return self.hole(n),
             K::IndexExpr => return self.logic_index(n),

@@ -6044,6 +6044,27 @@ impl<'a> Body<'a> {
                 els: None,
                 name: None,
             } if e.role == t::Role::Term => {
+                // A saved model or snapshot is a read at this point in
+                // the body. Distinguish an unavailable owned local from
+                // a local that still has present fields.
+                if let t::ExprKind::Model(place) | t::ExprKind::Snap(place) = &e.kind
+                    && let Some(x) = logic::named_local(place).map(|id| self.local(id))
+                    && self.owned.contains_key(&x)
+                    && !self.seg.flow.whole.contains(&x)
+                    && !self.seg.flow.open.contains_key(&x)
+                {
+                    return Err(Unsupported {
+                        node: place.node,
+                        construct: "capturing an unavailable value",
+                        diagnostic: Some(SourceError {
+                            file: self.tys.d.file,
+                            code: crate::codes::USED_MOVED.0,
+                            message: "this value is no longer available to read",
+                            help: "Save its model or snapshot while it still holds a value.".into(),
+                        }),
+                        internal: false,
+                    });
+                }
                 let c::Ty::Logical { ty } = self.tys.ty(self.st, *node, *ty)? else {
                     return unsupported(e.node, "a logical value of a run-time type");
                 };

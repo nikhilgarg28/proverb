@@ -378,6 +378,8 @@ struct Emit<'a> {
     locals: Vec<t::LocalDecl>,
     /// by the token that declares the local
     local_index: HashMap<u32, t::LocalId>,
+    /// The snapshot behind a saved array model, for indexed reads.
+    captured_arrays: HashMap<t::LocalId, (t::LocalId, t::TyId)>,
     /// whether a pattern emitted since this was last cleared binds a part
     /// that is not `Copy` by value: one that moves out of what it matches
     moves: bool,
@@ -502,6 +504,7 @@ impl<'a> Emit<'a> {
             terms: Vec::new(),
             locals: Vec::new(),
             local_index: HashMap::new(),
+            captured_arrays: HashMap::new(),
             moves: false,
             logic: false,
             givens: None,
@@ -1653,7 +1656,11 @@ impl<'a> Emit<'a> {
         for (i, s) in parts.iter().enumerate() {
             let last = i + 1 == parts.len();
             match s.kind() {
-                K::LetStmt => stmts.push(self.let_stmt(*s)?),
+                K::LetStmt => {
+                    let mut statement = self.let_stmt(*s)?;
+                    self.capture_array(&mut statement, &mut stmts);
+                    stmts.push(statement);
+                }
                 K::ExprStmt => {
                     let Some(inner) = s.children().find(|c| !c.is_token()) else {
                         continue;
@@ -1727,6 +1734,81 @@ impl<'a> Emit<'a> {
         })();
         self.logic = was;
         out
+    }
+
+    // Keep the exact array snapshot behind an immutable captured model.
+    // Projecting a saved element before taking its model must agree with
+    // projecting the original element, even at a symbolic index. The
+    // snapshot binding is private and logical. No source expression can
+    // recover a payload from a model or read the original place again.
+    fn capture_array(&mut self, statement: &mut t::Stmt, out: &mut Vec<t::Stmt>) {
+        let t::Stmt::Let {
+            pat:
+                t::Pat {
+                    kind:
+                        t::PatKind::Bind {
+                            local,
+                            mode: t::BindMode::ByValue,
+                            sub: None,
+                        },
+                    ..
+                },
+            init:
+                Some(t::Expr {
+                    kind: t::ExprKind::Model(source),
+                    role: t::Role::Term,
+                    ..
+                }),
+            els: None,
+            name: None,
+        } = statement
+        else {
+            return;
+        };
+        let array = source.ty;
+        if self.locals[local.0 as usize].mutable
+            || !matches!(self.tys[array.0 as usize], t::Ty::Array { .. })
+        {
+            return;
+        }
+        let saved = t::LocalId(self.locals.len() as u32);
+        let node = source.node;
+        let ty = self.intern(t::Ty::Snap(array));
+        self.locals.push(t::LocalDecl {
+            name: "$capture".into(),
+            ty,
+            mutable: false,
+            node,
+        });
+        self.captured_arrays.insert(*local, (saved, array));
+        let place = std::mem::replace(
+            source,
+            Box::new(t::Expr {
+                node,
+                ty: array,
+                role: t::Role::Term,
+                kind: t::ExprKind::Local(saved),
+            }),
+        );
+        out.push(t::Stmt::Let {
+            name: None,
+            els: None,
+            pat: t::Pat {
+                node,
+                ty,
+                kind: t::PatKind::Bind {
+                    local: saved,
+                    mode: t::BindMode::ByValue,
+                    sub: None,
+                },
+            },
+            init: Some(t::Expr {
+                node,
+                ty,
+                role: t::Role::Term,
+                kind: t::ExprKind::Snap(place),
+            }),
+        });
     }
 
     fn let_stmt(&mut self, s: Node<'a>) -> R<t::Stmt> {
@@ -2642,9 +2724,9 @@ impl<'a> Emit<'a> {
                 self.logic = was;
                 return e;
             }
-            // `snap!(x)` in run-time code is logical: its value is a term
+            // `snap!(x)` and `model!(x)` in run-time code bind a logical term
             // (`logic.capture`)
-            K::SnapExpr => {
+            K::SnapExpr | K::ModelExpr => {
                 let was = std::mem::replace(&mut self.logic, true);
                 let e = self.term(n);
                 self.logic = was;
