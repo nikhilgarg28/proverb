@@ -740,7 +740,12 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 header(reader,imp.file,imp.node),"the relation needs both laws")
                 .help("derive the relation, or compare corresponding fields on both operands")));
         }
-        if (tr.bounds.is_empty() && tr.equalities.is_empty())
+        let mut requirements = tr
+            .bounds
+            .iter()
+            .chain(tr.associated.iter().flat_map(|a| &a.bounds))
+            .peekable();
+        if (requirements.peek().is_none() && tr.equalities.is_empty())
             || tr.generics.len() != app.arguments.len()
         {
             continue;
@@ -755,13 +760,16 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
             assumed: Vec::new(),
         };
         solver.assume(&mut store, &imp.bounds);
-        for r in &tr.bounds {
+        // An associated bound has the projection as its receiver.
+        // Substitution followed by normalization in the implementation's
+        // scope checks its actual output, even if the trait is never used.
+        for r in requirements {
             let goal = TraitApplication {
                 interface: r.interface,
                 receiver: store.subst(r.receiver, &head),
                 arguments: r.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
             };
-            if solver.holds(&mut store, &goal, 0) {
+            if solver.requirement(reader, &mut store, &goal) {
                 continue;
             }
             let trait_name = &reader.resolved().world.item(app.interface).name;
@@ -978,6 +986,82 @@ impl Solver<'_> {
         }
     }
 
+    fn requirement(
+        &mut self,
+        reader: &Reader<'_>,
+        store: &mut crate::ty::Types<'_>,
+        goal: &TraitApplication,
+    ) -> bool {
+        use crate::ty::Std;
+        if self.holds(store, goal, 0) {
+            return true;
+        }
+        // Compiler-provided permissions have no source impl to select.
+        if !goal.arguments.is_empty()
+            || !reader
+                .resolved()
+                .world
+                .is_std_item(goal.interface, "perm", "Fungible")
+        {
+            return false;
+        }
+        let goal = self.normal(store, goal);
+        match store.kind(goal.receiver) {
+            Kind::Proof | Kind::Std(Std::Abort | Std::Globals | Std::Heap | Std::Deed, _) => true,
+            Kind::Tuple(parts) => (0..store.len(parts)).all(|i| {
+                let receiver = store.at(parts, i);
+                self.requirement(
+                    reader,
+                    store,
+                    &TraitApplication {
+                        receiver,
+                        ..goal.clone()
+                    },
+                )
+            }),
+            _ => false,
+        }
+    }
+
+    // Follow only the projections in the requested type. Eagerly extending
+    // assumptions would diverge on a declaration like `type Next: Chain`.
+    fn assumed_bound(&self, store: &mut crate::ty::Types<'_>, goal: &TraitApplication) -> bool {
+        if self.assumed.contains(goal) {
+            return true;
+        }
+        let Kind::Associated(owner, token, parts) = store.kind(goal.receiver) else {
+            return false;
+        };
+        let Some(member) = self
+            .sigs
+            .traits
+            .get(&owner)
+            .and_then(|tr| tr.associated.iter().find(|a| a.token == token))
+        else {
+            return false;
+        };
+        let args: Vec<_> = (0..store.len(parts)).map(|i| store.at(parts, i)).collect();
+        let Some((&receiver, arguments)) = args.split_first() else {
+            return false;
+        };
+        let parent = TraitApplication {
+            interface: owner,
+            receiver,
+            arguments: arguments.to_vec(),
+        };
+        self.assumed_bound(store, &parent)
+            && member.bounds.iter().any(|b| {
+                b.interface == goal.interface && {
+                    let bound = TraitApplication {
+                        interface: b.interface,
+                        receiver: store.subst(b.receiver, &args),
+                        arguments: b.arguments.iter().map(|&t| store.subst(t, &args)).collect(),
+                    };
+                    self.normal(store, &bound) == *goal
+                }
+            })
+    }
+
     fn holds(
         &mut self,
         store: &mut crate::ty::Types<'_>,
@@ -1002,7 +1086,7 @@ impl Solver<'_> {
         }
         let goal = self.normal(store, goal);
         // every type has a model (`types.logical.model.structural`)
-        if Some(goal.interface) == self.sigs.model_trait || self.assumed.contains(&goal) {
+        if Some(goal.interface) == self.sigs.model_trait || self.assumed_bound(store, &goal) {
             return Some(CallImpl::Bound(goal));
         }
         let actual: Vec<Ty> = std::iter::once(goal.receiver)
