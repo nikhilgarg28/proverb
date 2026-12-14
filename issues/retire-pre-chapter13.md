@@ -1,0 +1,85 @@
+# Retire the pre-Chapter 13 compiler
+
+- **Kind:** task
+- **Status:** open
+- **Blocks:** a single source compiler for check, build, run and test
+- **Rules:** `core.syntax.decls`, `elab.hole`, `fn.entry.roots`, `trust.import.roots`, `logic.facts.loop-exit`
+
+## Goal
+
+Have one source elaborator, one Core admission and checking path and one
+erasure implementation. Keep the command line, model comparisons and
+regression suite usable as each old consumer is removed. New execution
+policies, storage engines and scheduling experiments are out of scope.
+
+## Required behavior
+
+- [x] Give the runtime suite independent expected exits. Keep separate
+  coverage for programs outside the executable entry ABI.
+- [x] Run production and test declarations through Chapter 13 before
+  selecting tests. Check report bridges as ordinary callers before
+  publishing their external names.
+- [x] Check the entire standard library, including its definitions, and
+  keep libraries for different widths and byte orders distinct.
+- [x] Track source verdicts and diagnostic locations independently of the
+  old compiler. The [positive gap list](../compiler/crates/driver/tests/chapter13_positive_gaps.txt)
+  records current failures. A listed rejection is work to do.
+- [ ] Complete source parity for lending and the trust report, Charter
+  steps, records with dependent permission fields and float bit conversion.
+  Exercise both accepted and rejected programs, including ordinary calls
+  to functions that need permissions.
+- [x] Allow source checking of imported signatures. Check the caller's
+  permissions before requiring a runtime binding for code generation.
+- [ ] Test cache behavior by stage. Reuse of typed bodies alone does not
+  establish reuse of lowering or proof checking. Check changes to headers,
+  unfolded bodies, shifted source locations, configuration, dependencies
+  and incomplete modules. Compare with a fresh check and executable.
+- [ ] Switch all source commands together. Remove the legacy whole-program
+  cache reader and writer, the source selector and its test flags. No
+  fallback on failure.
+- [ ] Migrate developer commands and direct Core inputs. Preserve
+  rejection tests that bypass the source compiler, including invalid
+  entries, proofs and permission flows.
+- [ ] Remove obsolete implementations, fixtures generated solely for the
+  former model after their coverage has moved, and their build dependencies.
+  Keep decided inputs intact. Resolve [conflicting precedents](chapter13-migration-expectations.md)
+  and [model derivation](partial-equiv-constructor-facts.md) separately.
+
+## Verification
+
+Run the release driver tests with Jitter enabled, including
+`build_commands`, `chapter13_rejections` and `chapter13_runs`. Check loose
+files, packages, explicit standard-library overrides and all four target
+layouts. Repeat the workspace tests and the Lean check, erasure and run
+comparisons. Verify the final source tree has no selectable old compiler
+or hidden references to its outputs. A successful comparison of programs
+accepted by both compilers cannot detect a newly rejected source program.
+
+## Log
+
+### 2026-12-14, PR #242
+
+The initial source-default experiment at 2faa275cf passed 94 of 132
+driver command tests. A later build with C publication and the complete
+standard library passed 112 of 137. An external test harness selecting
+Chapter 13 for source commands at 0ffdc1927 passed 124 of 137. The
+remaining failures comprised seven cache tests, two lending tests, two
+Charter and record tests, one float conversion and one imported-signature
+regression. These are measurements of specific revisions. The default
+was unchanged in those commits.
+
+### 2026-12-14, source contracts and replay
+
+The seven focused entry, import, trust and publication tests passed.
+The driver checks permission obligations at a call even when a trusted
+foreign declaration has no runtime binding. Producing an artifact still
+requires that binding. The source acceptance and rejection suite passed
+all three gates with runtime permission steps. The Charter worker returned
+42 in both Cranelift profiles. Crossing two assets was rejected by Core,
+but originally misreported as a compiler bug.
+
+The cache regressions now exercise real typed archives across processes,
+including corruption, and live proof checking with serial comparisons.
+The native object test exposed missing file origins. After restoring
+them, changing one module retained two objects and rebuilt one. Persistent
+reuse of the old compiler's proof receipts is not available in Chapter 13.
