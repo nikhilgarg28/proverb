@@ -79,6 +79,8 @@ struct Fx<'a, 'p> {
     next_label: usize,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
+    /// Witnesses are local to an open, never hoisted to the prologue.
+    opened: Vec<shared::Opened>,
     /// The type parameters a shared body keeps, whose bounds may fix their
     /// associated types; none in a body at closed types.
     scope: Vec<c::TyParam>,
@@ -175,7 +177,12 @@ impl Fx<'_, '_> {
 
     fn place(&mut self, p: &c::Place) -> Result<PlaceL> {
         Ok(match p {
-            c::Place::AnyPayload { .. } => return Err(unsupported("a trait value")),
+            c::Place::AnyPayload { p } => {
+                let PlaceL::Whole(path, Ty::Any { body, .. }) = self.place(p)? else {
+                    return Err(unsupported("a trait value"));
+                };
+                PlaceL::Whole(path.field(0), *body)
+            }
             c::Place::Loc { x } => match self.names.get(x) {
                 Some(Bind::Place(path, t)) => PlaceL::Whole(path.clone(), t.clone()),
                 Some(Bind::Split(parts, t)) => PlaceL::Split(parts.clone(), t.clone()),
@@ -747,6 +754,9 @@ impl Fx<'_, '_> {
         }
         let calls = match t {
             Ty::Tuple { elems } => parts(self, &p, elems, &Proj::Field)?,
+            Ty::Any { body, .. } => {
+                parts(self, &p, std::slice::from_ref(body.as_ref()), &Proj::Field)?
+            }
             Ty::Named { .. } if self.cx.structs.contains_key(named(t)) => {
                 let fs: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 parts(self, &p, &fs, &Proj::Field)?
@@ -1112,7 +1122,7 @@ impl Fx<'_, '_> {
 
     fn value(&mut self, r: &c::RVal, t: &Ty) -> Result<Option<Value>> {
         Ok(match r {
-            c::RVal::AnyMk { .. } => return Err(unsupported("a trait value")),
+            c::RVal::AnyMk { witnesses, o, .. } => return self.package(t, witnesses, o),
             c::RVal::Use { o } => self.operand(o)?.map(Value::Use),
             c::RVal::Call { f, args, .. } => match self.call(f, args)? {
                 Some(v) => Some(v),
@@ -1299,6 +1309,7 @@ impl Fx<'_, '_> {
     /// (`CoreError.path`): `[n]` is the `n`th statement of the chain, and a
     /// statement's nested chains are its children (see [`Error::child`]).
     fn block(&mut self, mut s: &c::Stmt) -> Result<StmtId> {
+        let opened = self.opened.len();
         let mut out: Vec<StmtId> = vec![];
         let mut n = 0;
         loop {
@@ -1312,6 +1323,7 @@ impl Fx<'_, '_> {
                 }
             }
         }
+        self.opened.truncate(opened);
         Ok(self.emit(Stmt::Block(out)))
     }
 
@@ -1338,7 +1350,11 @@ impl Fx<'_, '_> {
                 // Opening a logical value introduces no runtime tables.
                 // Keep the computation in its continuation.
                 c::Stmt::OpenAny { ty, body, .. } if ty.is_logical() => body,
-                c::Stmt::OpenAny { .. } => return Err(unsupported("a trait value")),
+                c::Stmt::OpenAny { p, types, body, .. } => {
+                    self.open_package(p, types)?;
+                    self.flush(start, out);
+                    body
+                }
                 // a step: nothing at run time
                 c::Stmt::AnyHold { rest, .. }
                 | c::Stmt::LetE { rest, .. }
@@ -1890,6 +1906,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             labels: FxMap::default(),
             next_label: 0,
             shared: None,
+            opened: vec![],
             scope: vec![],
             tables: vec![],
             data: vec![],
