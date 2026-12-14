@@ -327,7 +327,6 @@ change in this PR.
 | `ops.try.cleanup` | `litmus-packages/try-blocks/inner-using-cleanup.accept.json`, `litmus-packages/try-blocks/outer-using-remains.reject.json` |
 | `ops.try.join` | `litmus-packages/try-blocks/outer-linear.accept.json`, `litmus-packages/try-blocks/outer-state-mismatch.reject.json` |
 | `elab.table` | `litmus-packages/try-blocks/inner-linear-leak.reject.json`, `litmus-packages/try-blocks/outer-linear.accept.json` |
-| `syntax.lex.names` | `litmus-packages/try-blocks/reserved-keyword.reject.json` |
 
 All rows have acceptance/rejection boundaries. Pending syntax and expected
 semantic diagnostics are different things; a parse error does not satisfy
