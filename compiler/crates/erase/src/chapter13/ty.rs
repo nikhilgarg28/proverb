@@ -51,6 +51,8 @@ pub enum RTy {
     /// its alignment, its drop `fn(*u8 record, *u8 value)` and the records
     /// of `n` type arguments (issues/witness-table-dictionaries.md, R1).
     Record(usize),
+    /// Concrete payload and the ordered member tables per hidden type.
+    Package(Box<RTy>, Vec<Vec<String>>),
 }
 
 impl RTy {
@@ -120,6 +122,13 @@ impl fmt::Display for RTy {
             RTy::Erased => f.write_str("_"),
             RTy::Table(t) => write!(f, "table {t}"),
             RTy::Record(n) => write!(f, "record {n}"),
+            RTy::Package(payload, groups) => {
+                let bounds = groups
+                    .iter()
+                    .map(|group| group.join("+"))
+                    .collect::<Vec<_>>();
+                write!(f, "Any<|{}| {payload}>", bounds.join(", "))
+            }
         }
     }
 }
@@ -282,6 +291,25 @@ impl Cx<'_> {
         }
     }
 
+    /// In the order of the shared ABI, including supertraits. Table
+    /// names suffice only where the bounds have no type arguments.
+    pub(super) fn package_groups(&self, binders: &[c::AnyBinder]) -> Result<Vec<Vec<String>>> {
+        c::any::in_any(&[], binders)
+            .iter()
+            .map(|p| {
+                super::bound_refs(self, p)
+                    .into_iter()
+                    .map(|bound| {
+                        if !bound.args.is_empty() {
+                            return Err(unsupported("a trait value"));
+                        }
+                        Ok(bound.r#trait)
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// The runtime type of a closed, normalized core type.
     pub(crate) fn rty(&self, t: &Ty) -> Result<RTy> {
         let all = |ts: &[Ty]| ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>();
@@ -338,9 +366,9 @@ impl Cx<'_> {
             Ty::Param { .. } => return Err(unsupported("an unsubstituted type parameter")),
             // Logical trait values carry permissions only (core.any.held).
             Ty::Any { .. } if t.is_logical() => RTy::Erased,
-            // Erasure with member tables (`core.any.dyn`, `gen.any.compile`)
-            // is a later slice.
-            Ty::Any { .. } => return Err(unsupported("a trait value")),
+            Ty::Any { binders, body, .. } => {
+                RTy::Package(Box::new(self.rty(body)?), self.package_groups(binders)?)
+            }
             Ty::Logical { .. } => RTy::Erased,
         })
     }

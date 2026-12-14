@@ -35,6 +35,99 @@ fn shared_sig(cx: &Cx<'_>, name: &str) -> Result<c::FnSig> {
     Ok(close_sig_in(cx, sig, &Subst::new(), &sig.type_params))
 }
 
+/// Each open snapshots the package's static addresses at that program
+/// point. Nested opens can still use earlier witnesses.
+pub(super) struct Opened {
+    name: String,
+    record: LocalId,
+    tables: Vec<(String, LocalId)>,
+}
+
+impl Fx<'_, '_> {
+    fn opened_witness(&self, name: &str) -> Option<&Opened> {
+        self.opened.iter().rev().find(|w| w.name == name)
+    }
+
+    fn bound_table(&self, name: &str, family: &str) -> Option<LocalId> {
+        if let Some(w) = self.opened_witness(name) {
+            return w
+                .tables
+                .iter()
+                .find(|(i, _)| i == family)
+                .map(|(_, id)| *id);
+        }
+        self.shared
+            .as_ref()?
+            .tables
+            .get(&(name.to_owned(), family.to_owned()))
+            .copied()
+    }
+
+    pub(super) fn package(
+        &mut self,
+        t: &Ty,
+        witnesses: &[Ty],
+        o: &c::Operand,
+    ) -> Result<Option<Value>> {
+        if t.is_logical() {
+            return Ok(None);
+        }
+        let rt = self.rty(t)?;
+        let RTy::Package(_, groups) = &rt else {
+            return Err(unsupported("a trait value"));
+        };
+        let payload = self
+            .operand(o)?
+            .ok_or_else(|| unsupported("a trait value"))?;
+        let mut fields = vec![payload];
+        for (w, group) in witnesses.iter().zip(groups) {
+            let u = self.close(w);
+            fields.push(if let Ty::Param { name } = &u {
+                let opened = self
+                    .opened_witness(name)
+                    .ok_or_else(|| unsupported("a trait value"))?;
+                Operand::Read(Place::local(opened.record))
+            } else {
+                self.static_record(&u)
+            });
+            for family in group {
+                fields.push(self.table_of(&c::Bound::new(family), &u)?);
+            }
+        }
+        Ok(Some(Value::Struct(self.type_id(rt).0, fields)))
+    }
+
+    pub(super) fn open_package(&mut self, p: &c::Place, names: &[String]) -> Result<()> {
+        let PlaceL::Whole(path, Ty::Any { binders, .. }) = self.place(p)? else {
+            return Err(unsupported("a trait value"));
+        };
+        let mut offset = 1;
+        let mut load = |fx: &mut Self, rt| {
+            let dst = fx.temp(rt);
+            fx.emit(Stmt::Assign(
+                Place::local(dst),
+                Value::Use(Operand::Read(path.clone().field(offset))),
+            ));
+            offset += 1;
+            dst
+        };
+        for (name, group) in names.iter().zip(self.cx.package_groups(&binders)?) {
+            let record = load(self, byte_ptr());
+            let mut tables = Vec::with_capacity(group.len());
+            for family in group {
+                let id = load(self, RTy::Ptr(Box::new(RTy::Table(family.clone()))));
+                tables.push((family, id));
+            }
+            self.opened.push(Opened {
+                name: name.clone(),
+                record,
+                tables,
+            });
+        }
+        Ok(())
+    }
+}
+
 /// The state of a shared body.
 pub(super) struct Shared {
     /// The size and alignment of each type parameter, loaded from its
@@ -717,10 +810,8 @@ impl Fx<'_, '_> {
     fn table_of(&mut self, b: &c::Bound, u: &Ty) -> Result<Operand> {
         match u {
             Ty::Param { name } => {
-                let table = *self
-                    .sh()
-                    .tables
-                    .get(&(name.clone(), b.r#trait.clone()))
+                let table = self
+                    .bound_table(name, &b.r#trait)
                     .ok_or_else(|| unsupported("a bound the caller does not have"))?;
                 Ok(Operand::Read(Place::local(table)))
             }
@@ -777,7 +868,7 @@ impl Fx<'_, '_> {
         args: &[CArg],
         dest: Option<Operand>,
     ) -> Result<Option<Value>> {
-        if self.shared.is_none() {
+        if self.shared.is_none() && self.opened.is_empty() {
             return Ok(None);
         }
         let types: Vec<Ty> = f.types.iter().map(|t| self.close(t)).collect();
@@ -792,10 +883,11 @@ impl Fx<'_, '_> {
                 let Some(Ty::Param { name }) = targs.first() else {
                     return Ok(None);
                 };
-                let table = *self
-                    .sh()
-                    .tables
-                    .get(&(name.clone(), r#trait.clone()))
+                if self.shared.is_none() && !types.is_empty() {
+                    return Err(unsupported("a trait value"));
+                }
+                let table = self
+                    .bound_table(name, r#trait)
                     .ok_or_else(|| unsupported("a member call through a bound not declared"))?;
                 let members = runtime_members(self.cx, r#trait)?;
                 let k = members
@@ -835,6 +927,9 @@ impl Fx<'_, '_> {
             Callee::Fn { g } => {
                 if !types.iter().any(mentions_param) {
                     return Ok(None);
+                }
+                if self.shared.is_none() {
+                    return Err(unsupported("a trait value"));
                 }
                 let sig = &shared_sig(self.cx, g)?;
                 if sig.intrinsic == Some(c::Intrinsic::Drop) {
