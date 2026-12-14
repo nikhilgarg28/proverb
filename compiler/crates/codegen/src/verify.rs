@@ -14,7 +14,11 @@ pub(super) fn verify_after(
     revision: Option<&proverb_erase::chapter13::Revision<'_>>,
     threads: usize,
 ) -> Result<usize> {
-    let patch = previous.and_then(|old| revision?.patched_functions_since(&old.source));
+    let patch = previous.and_then(|old| {
+        revision?
+            .patch_since(&old.source)
+            .map(|p| p.functions.as_slice())
+    });
     verify_program(p, threads, false, previous, patch)
         .map_err(|e| format!("invalid runtime IR: {e}"))
 }

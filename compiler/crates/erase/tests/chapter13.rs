@@ -366,13 +366,13 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     assert_ne!(updated.ir(), &pinned);
     assert_eq!(updated.linked_instances, 1);
     let base = Arc::downgrade(&pinned);
-    let changed = updated.patched_functions_since(&base).unwrap();
+    let changed = &updated.patch_since(&base).unwrap().functions;
     assert_eq!(changed.len(), 1);
     assert_eq!(updated.ir().functions[changed[0]].name, "leaf");
     let identical_copy = Arc::new((*pinned).clone());
     assert!(
         updated
-            .patched_functions_since(&Arc::downgrade(&identical_copy))
+            .patch_since(&Arc::downgrade(&identical_copy))
             .is_none()
     );
     assert_eq!(
@@ -398,11 +398,10 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     assert_eq!(proof.retained_checks, judgments - 1);
     assert_eq!(proof.lowered_instances, 1);
     assert_eq!(proof.linked_instances, 0);
-    assert!(proof.patched_functions_since(&base).is_none());
-    assert_eq!(
-        proof.patched_functions_since(&Arc::downgrade(&specialized)),
-        Some(&[][..])
-    );
+    assert!(proof.patch_since(&base).is_none());
+    let patch = proof.patch_since(&Arc::downgrade(&specialized)).unwrap();
+    assert!(patch.functions.is_empty());
+    assert!(patch.statics.is_empty());
     assert!(Arc::ptr_eq(proof.ir(), &specialized));
     let last = proof.ir().clone();
 
@@ -478,11 +477,7 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
     p.bodies[main].1 = p.bodies[alternate].1.clone();
     let generic_call = session.update(&mut st, &p, target, AlwaysShare, 2).unwrap();
     assert_eq!(generic_call.lowered_instances, 1);
-    assert!(
-        generic_call
-            .patched_functions_since(&redirected_base)
-            .is_none()
-    );
+    assert!(generic_call.patch_since(&redirected_base).is_none());
     assert_eq!(
         generic_call.linked_instances,
         generic_call.ir().functions.len()
@@ -774,10 +769,10 @@ fn live_static_edits_recheck_readers_and_refresh_linked_data() {
         (total, 0)
     );
     assert_ne!(unused.ir(), &pinned);
-    assert_eq!(
-        unused.patched_functions_since(&Arc::downgrade(&pinned)),
-        Some(&[][..])
-    );
+    let patch = unused.patch_since(&Arc::downgrade(&pinned)).unwrap();
+    assert!(patch.functions.is_empty());
+    assert_eq!(patch.statics.len(), 1);
+    assert_eq!(unused.ir().statics[patch.statics[0]].name, "OTHER");
     assert_eq!(
         **unused.ir(),
         erase_with(unused.checked(), target, AlwaysSpecialize, 1).unwrap()
@@ -1045,4 +1040,69 @@ fn changing_the_shared_call_graph_retains_unrelated_instances() {
         **rev.ir(),
         erase_with(rev.checked(), target, AlwaysShare, 1).unwrap()
     );
+}
+
+#[test]
+fn publication_recycles_only_unpinned_images_with_identical_exports() {
+    use proverb_codegen::{Exports, VerifiedProgram};
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysSpecialize};
+    use proverb_target::Target;
+    let mut st = c::new_store();
+    let fixture: Fixture = read(
+        &mut st,
+        &corpus().join("primitive-operations-little-endian-bytes-of-a-u32.accept.json"),
+    );
+    let mut p = fixture.whole(&mut st, c::prelude());
+    let mut session = LiveSession::default();
+    let target = Target::LITTLE_64;
+    let cold = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 1)
+        .unwrap();
+    let n = cold.ir().functions.len();
+    let main = cold
+        .ir()
+        .functions
+        .iter()
+        .position(|f| f.name == "main")
+        .unwrap();
+    let exports = |name: &str| Exports {
+        functions: vec![(main, name.into())],
+        ..Exports::default()
+    };
+    let first = || VerifiedProgram::publish_revision(&cold, exports("report"), None, 1).unwrap();
+    let old = first();
+    let renamed = first();
+    assert_eq!(old.copied_functions, n);
+    let original = old.verified.interface().program().clone();
+    let (_, body) = p
+        .bodies
+        .make_mut()
+        .iter_mut()
+        .find(|(name, _)| name == "main")
+        .unwrap();
+    *body = serde_json::from_value(serde_json::json!({
+        "ret":{"gives":[],"o":{"const":{"c":{"bool":{"value":false}}}}}
+    }))
+    .unwrap();
+    let edited = session
+        .update(&mut st, &p, target, AlwaysSpecialize, 2)
+        .unwrap();
+    let publish = |previous, name| {
+        VerifiedProgram::publish_revision(&edited, exports(name), Some(previous), 2).unwrap()
+    };
+    let pinned = publish(old.verified.clone(), "report");
+    assert_eq!(pinned.copied_functions, n);
+    assert_eq!(old.verified.interface().program(), &original);
+    let recycled = publish(old.verified, "report");
+    assert_eq!(recycled.copied_functions, 1);
+    assert_eq!(recycled.retained_checks, n - 1);
+    let mut clean = edited.ir().as_ref().clone();
+    exports("report").apply(&mut clean).unwrap();
+    assert_ne!(original, clean);
+    assert_eq!(pinned.verified.interface().program(), &clean);
+    assert_eq!(recycled.verified.interface().program(), &clean);
+    let changed = publish(renamed.verified, "replacement");
+    assert_eq!(changed.copied_functions, n);
+    exports("replacement").apply(&mut clean).unwrap();
+    assert_eq!(changed.verified.interface().program(), &clean);
 }

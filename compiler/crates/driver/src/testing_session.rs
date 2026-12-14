@@ -2,7 +2,7 @@
 //! goes through normal package resolution, diagnostics and launch checks.
 use super::{HarnessOptions, Options, Test, Timings, backend_error, publish_reports};
 use crate::pipeline::{self, Chapter13, Metadata, Result};
-use proverb_codegen::VerifiedProgram;
+use proverb_codegen::{Publication, VerifiedProgram};
 use proverb_core::chapter13::{self as core13, check::FillingSession};
 use proverb_elab::from_typed::FactSearch;
 use proverb_erase::chapter13::{LiveSession, Revision};
@@ -245,7 +245,7 @@ impl Target<'_> {
             revision.ir().functions.len() - revision.linked_instances,
             revision.linked_instances,
         );
-        let (verified, hit, retained) = timings.measure("test-verify-interface", || {
+        let (publication, hit) = timings.measure("test-verify-interface", || {
             publish(
                 &mut self.published,
                 &revision,
@@ -253,6 +253,16 @@ impl Target<'_> {
                 options.threads,
             )
         })?;
+        let Publication {
+            verified,
+            retained_checks: retained,
+            copied_functions,
+        } = publication;
+        timings.reuse(
+            "published-function",
+            revision.ir().functions.len() - copied_functions,
+            copied_functions,
+        );
         timings.reuse(
             "verified-ir-body",
             retained,
@@ -279,7 +289,7 @@ fn publish(
     revision: &Revision<'_>,
     tests: &[Test],
     threads: usize,
-) -> Result<(VerifiedProgram, bool, usize)> {
+) -> Result<(Publication, bool)> {
     // Publication changes linkage. Reuse only if both the immutable
     // linked input and the entire mapping of declared reports match.
     let source = Arc::downgrade(revision.ir());
@@ -291,13 +301,20 @@ fn publish(
             .map(|(p, b)| (p, b))
             .eq(tests.iter().map(|t| (&t.path, &t.bridge)))
     {
-        return Ok((old.verified.clone(), true, revision.ir().functions.len()));
+        return Ok((
+            Publication {
+                verified: old.verified.clone(),
+                retained_checks: revision.ir().functions.len(),
+                copied_functions: 0,
+            },
+            true,
+        ));
     }
     let exports = super::report_exports(revision.ir(), tests)?;
-    let (verified, retained) = VerifiedProgram::publish_revision(
+    let publication = VerifiedProgram::publish_revision(
         revision,
         exports,
-        previous.as_ref().map(|p| &p.verified),
+        previous.take().map(|p| p.verified),
         threads,
     )
     .map_err(backend_error)?;
@@ -307,7 +324,7 @@ fn publish(
             .iter()
             .map(|t| (t.path.clone(), t.bridge.clone()))
             .collect(),
-        verified: verified.clone(),
+        verified: publication.verified.clone(),
     });
-    Ok((verified, false, retained))
+    Ok((publication, false))
 }
