@@ -414,9 +414,6 @@ structure Decls (Tm LT : Type) where
   /-- A static that is not `static mut`: its type and the term of its
   initializer (`core.check.static`). -/
   statics : String → Option (CTy Tm LT × Tm)
-  /-- For a function implementing `Scope::enter`, the function the same
-  implementation names for `exit` (`core.check.enter.pinned`). -/
-  exitOf : Target Tm LT → Option (Target Tm LT)
   /-- The width of `usize` on the target (`core.syntax.types`). -/
   usize : Nat
   /-- A complete type for the C ABI (`core.check.foreign`). -/

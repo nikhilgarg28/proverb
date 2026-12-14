@@ -292,7 +292,7 @@ inductive Stmt (Tm LT : Type) where
   /-- `release x -> (z..); s` -/
   | release (x : String) (binds : List String) (rest : Stmt Tm LT)
   /-- `enter v := f(&x) -> (key, pin); s` -/
-  | enter (v : String) (f : Target Tm LT) (x : String) (key pin : String) (rest : Stmt Tm LT)
+  | enter (v : String) (f : Target Tm LT) (x : String) (key pin : String) (facts : List String) (rest : Stmt Tm LT)
 
 /-- A parameter of a `needs` block: a pure logical parameter, or a
 permission with its mode (`core.syntax.functions`). A function that takes a
@@ -417,7 +417,9 @@ structure FnSig (Tm LT : Type) where
   them before the result, whose type may name them
   (`core.check.call`). Only a function with no body has any. -/
   results : Nat := 0
-  scopeEnter : Bool := false
+  /-- An entry names its matching exit. The exit is instantiated with
+  the entry's arguments and the freshly bound key. -/
+  scopeEnter : Option String := none
   scopeExit : Bool := false
   cAbi : Bool := false
   /-- The `drop` of a `Drop` implementation (`core.check.drop-def`). -/

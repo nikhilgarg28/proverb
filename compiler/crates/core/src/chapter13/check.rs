@@ -2334,7 +2334,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.sig(self.st, &f.callee) else {
                     return Err(no_sig(&f.callee));
                 };
-                if fs.scope_exit {
+                let mut unpinned;
+                let s = if fs.scope_exit {
                     // `RValOk.exitCall`
                     let [
                         Arg::Shr {
@@ -2359,14 +2360,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             "exit takes the pinned permission by value"
                         )
                     };
-                    need!(
-                        binds.is_empty() && apart.is_empty(),
-                        Rule::CheckEnterPinned,
-                        "exit binds nothing"
-                    );
-                    let FnResult::Owned { ty: r } = &fs.ret else {
-                        fail!(Rule::CheckEnterPinned, "exit yields places")
-                    };
                     let Some(h) = s.holds.iter().find(|h| h.name == *x) else {
                         fail!(Rule::CheckEnterPinned, "{x} is not a hold")
                     };
@@ -2382,47 +2375,47 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Rule::CheckCall,
                         "no permission {pin} in L"
                     );
-                    let res = self.fresh(s)?;
-                    let mut s1 = s.clone();
-                    s1.logic.push((res.clone(), k.snap(self.st, r)));
-                    s1.perms.retain(|e| e.0 != *pin);
-                    for h in &mut s1.holds {
+                    // Only this call may consume the pin. Its signature and
+                    // logical obligations still check like any other call.
+                    unpinned = s.clone();
+                    for h in &mut unpinned.holds {
                         if h.name == *x {
                             h.pinned = None;
                             h.exited = true;
                         }
                     }
-                    Ok((r.clone(), var(self.st, &res), s1))
+                    &unpinned
                 } else {
-                    let (fs, inst, s2, ws, _, _) = self.passes(s, f, args, largs, apart)?;
-                    need!(
-                        !fs.scope_enter,
-                        Rule::CheckEnter,
-                        "a function implementing Scope::enter is called only by enter"
-                    );
-                    let FnResult::Owned { ty: r } = &fs.ret else {
-                        fail!(Rule::CheckAccessor, "an accessor is called only by hold")
-                    };
-                    let s3 = self.writes_all(s2, &ws)?;
-                    // the logical results first, which the result's type may
-                    // name (`core.check.call`)
-                    let n = fs.results.min(fs.gives.len());
-                    let bn = n.min(binds.len());
-                    let (s3, inst) = self.gives(s3, inst, &binds[..bn], &fs.gives[..n])?;
-                    let res = self.fresh(&s3)?;
-                    let r = k.subst_ty(self.st, &inst, r);
-                    let s3 = s3.add_logic([(res.clone(), self.result_ty(&fs, &inst, &r))]);
-                    let v = var(self.st, &res);
-                    let (s4, _) =
-                        self.gives(s3, inst.bind(&fs.result, v), &binds[bn..], &fs.gives[n..])?;
-                    // the names bound to results declared `Closed`
-                    let closed = binds
-                        .iter()
-                        .zip(&fs.gives)
-                        .filter(|(_, g)| fs.closed.contains(&g.0))
-                        .map(|(x, _)| x.clone());
-                    Ok((r, v, s4.close(closed)))
-                }
+                    s
+                };
+                let (fs, inst, s2, ws, _, _) = self.passes(s, f, args, largs, apart)?;
+                need!(
+                    fs.scope_enter.is_none(),
+                    Rule::CheckEnter,
+                    "a function implementing Scope::enter is called only by enter"
+                );
+                let FnResult::Owned { ty: r } = &fs.ret else {
+                    fail!(Rule::CheckAccessor, "an accessor is called only by hold")
+                };
+                let s3 = self.writes_all(s2, &ws)?;
+                // the logical results first, which the result's type may
+                // name (`core.check.call`)
+                let n = fs.results.min(fs.gives.len());
+                let bn = n.min(binds.len());
+                let (s3, inst) = self.gives(s3, inst, &binds[..bn], &fs.gives[..n])?;
+                let res = self.fresh(&s3)?;
+                let r = k.subst_ty(self.st, &inst, r);
+                let s3 = s3.add_logic([(res.clone(), self.result_ty(&fs, &inst, &r))]);
+                let v = var(self.st, &res);
+                let (s4, _) =
+                    self.gives(s3, inst.bind(&fs.result, v), &binds[bn..], &fs.gives[n..])?;
+                // the names bound to results declared `Closed`
+                let closed = binds
+                    .iter()
+                    .zip(&fs.gives)
+                    .filter(|(_, g)| fs.closed.contains(&g.0))
+                    .map(|(x, _)| x.clone());
+                Ok((r, v, s4.close(closed)))
             }
             RVal::CallPtr { o, args } => {
                 let (t, _, s1) = self.operand(s, o)?;
@@ -4158,7 +4151,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             } => {
                 let (fs, inst, s2, ws, used, pu) = self.passes(&s, f, args, largs, apart)?;
                 need!(
-                    !fs.scope_enter && !fs.scope_exit,
+                    fs.scope_enter.is_none() && !fs.scope_exit,
                     Rule::CheckEnter,
                     "a scope function is not called as an accessor"
                 );
@@ -4226,15 +4219,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 x,
                 key,
                 pin,
+                facts,
                 rest,
             } => {
                 let Some(fs) = k.sig(self.st, &f.callee) else {
                     fail!(Rule::CheckEnter, "no such function")
                 };
+                let Some(exit) = &fs.scope_enter else {
+                    fail!(
+                        Rule::CheckEnter,
+                        "the function does not implement Scope::enter"
+                    )
+                };
                 need!(
-                    fs.scope_enter,
+                    !fs.scope_exit && fs.results == 1,
                     Rule::CheckEnter,
-                    "the function does not implement Scope::enter"
+                    "enter returns one logical key"
                 );
                 let inst0 = self.instantiate(&s.logic, &fs.type_params, &fs.generic, f)?;
                 self.closed_args(&s, &fs, f)?;
@@ -4272,14 +4272,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &fs.ret else {
                     fail!(Rule::CheckEnter, "enter yields places")
                 };
+                let n = fs.gives.len().min(1);
+                let (mut s0, inst) = self.gives(
+                    s.clone(),
+                    inst0.bind(this, *t),
+                    std::slice::from_ref(key),
+                    &fs.gives[..n],
+                )?;
                 need!(
-                    !s.has_name(v),
+                    lookup(&s0.perms, key.as_str()).is_none(),
+                    Rule::CheckEnter,
+                    "the key is a logical value"
+                );
+                need!(
+                    !s0.has_name(v),
                     Rule::CheckEnter,
                     "the name {v} is not fresh"
                 );
-                let r = k.subst_ty(self.st, &inst0, r);
-                let inst = inst0.bind(this, *t).bind(&fs.result, var(self.st, v));
-                let mut s0 = s.clone();
+                let r = k.subst_ty(self.st, &inst, r);
+                let inst = inst.bind(&fs.result, var(self.st, v));
                 s0.locals.push((
                     v.clone(),
                     Local {
@@ -4289,18 +4300,24 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     },
                 ));
                 s0.logic.push((v.clone(), k.snap(self.st, &r)));
-                let (mut s1, _) = self.gives(s0, inst, &[key.clone(), pin.clone()], &fs.gives)?;
+                let names = std::iter::once(pin)
+                    .chain(facts)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let (mut s1, _) = self.gives(s0, inst, &names, &fs.gives[n..])?;
                 need!(
                     lookup(&s1.perms, pin.as_str()).is_some(),
                     Rule::CheckEnter,
                     "enter does not give a permission"
                 );
-                let exit = k.exit_of(f);
+                let mut target = f.clone();
+                target.callee = super::Callee::Fn { g: exit.clone() };
+                target.indices.push(var(self.st, key));
                 for h in &mut s1.holds {
                     if h.name == *x {
                         h.entered = true;
                         h.pinned = Some(pin.clone());
-                        h.exit_fn = exit.clone();
+                        h.exit_fn = Some(target.clone());
                     }
                 }
                 Ok(Some((s1, rest)))
