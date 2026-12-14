@@ -107,6 +107,8 @@ conversion. The caller cannot supply a representation witness.
   Check the stored-proof variant without local proof bindings.
 - [x] Repair individual proof fields after adjacent dependent writes.
   Recheck preserved and replacement evidence before the next whole use.
+- [x] Check the final slot tag and exact linear payload after a repair
+  through a mutable record parameter.
 - [ ] Extend repair across intervening statements and to records with
   their own linear or destruction obligation.
 - [ ] Check a single in-place Filling implementation with a quantified

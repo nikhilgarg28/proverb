@@ -6418,6 +6418,69 @@ pub fn set(b: &mut Bounded) { b.spare = 5; }
 }
 
 #[test]
+fn partial_values_repaired_field_preserves_final_tag_and_linear_payload() {
+    let w = Workspace::new();
+    let program = r#"
+use std::partial::Slot;
+pub struct Boxed<T: ?Discard> { slot: Slot<T>, x: usize, small: @(x <= 4usize) }
+pub fn put<T: ?Discard>(b: &mut Boxed<T>, t: T)
+    needs(@(matches!(b.slot, Slot::Empty)))
+    gives(@(matches!(final!(b).slot, Slot::Full(_))), @(final!(b).slot === Slot::Full(t)))
+{
+    b.slot.write(t);
+    b.x = 1;
+    b.small = _;
+}
+#[derive(!Discard)]
+pub struct Ticket { pub n: u32 }
+fn main() -> u32 {
+    let mut b: Boxed<Ticket> = Boxed { slot: Slot::Empty, x: 0, small: _ };
+    put(&mut b, Ticket { n: 12 });
+    let Ticket { n: x } = b.slot.take();
+    x
+}
+"#;
+    w.write("ticket.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "ticket.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "ticket",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("ticket")).status().unwrap().code(),
+            Some(12),
+            "{backend}"
+        );
+    }
+    for (bad, code) in [
+        (
+            program.replace(
+                "matches!(final!(b).slot, Slot::Full(_))",
+                "matches!(final!(b).slot, Slot::Empty)",
+            ),
+            "P0312",
+        ),
+        (program.replace("b.x = 1;", "b.x = 5;"), "P0312"),
+        (
+            program.replace("    let Ticket { n: x } = b.slot.take();\n    x", "    12"),
+            "P0311",
+        ),
+    ] {
+        w.write("ticket.prvb", bad);
+        let out = w.run(&["check", "ticket.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(!out.status.success() && why.contains(code), "{why}");
+    }
+}
+
+#[test]
 fn partial_values_repair_checks_the_new_values_and_preserves_independent_proofs() {
     let w = Workspace::new();
     let program = r#"

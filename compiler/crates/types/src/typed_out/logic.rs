@@ -1090,23 +1090,28 @@ impl<'a> Emit<'a> {
         let model = self.model_ty(n, checked)?;
         let node = t::NodeId(n.index());
         let field = field.text(self.text).to_string();
-        // For a structural record with fixed arrays, project a scalar
-        // before computing its model. Modeling the entire record would
-        // have to turn even the unrelated arrays into lists.
+        // Project a final slot before computing its model, just like a
+        // subscript into an array of slots. This exposes its actual tag.
+        // Scalar fields of records containing arrays also use this path
+        // to avoid modeling every unrelated array.
+        let slot = matches!(self.view.kind(checked), Kind::Adt(id, _)
+            if self.resolved.world.is_lang(id, "slot"));
+        let scalar = matches!(
+            self.view.kind(checked),
+            Kind::Int(_) | Kind::Bool | Kind::Char
+        );
         if let Some(ty) = model
-            && matches!(
-                self.view.kind(checked),
-                Kind::Int(_) | Kind::Bool | Kind::Char
-            )
+            && (slot || scalar)
             && self.final_path(&base)
             && let Some(&parent) = self.body.exprs.get(&base.node.0)
             && let Kind::Adt(id, _) = self.view.kind(parent)
             && !crate::projection::replaced_model(self.sigs, self.view.kind(parent))
-            && self.sigs.adts.get(&id).is_some_and(|adt| {
-                adt.fields
-                    .iter()
-                    .any(|f| matches!(self.view.kind(f.ty), Kind::Array(..)))
-            })
+            && (slot
+                || self.sigs.adts.get(&id).is_some_and(|adt| {
+                    adt.fields
+                        .iter()
+                        .any(|f| matches!(self.view.kind(f.ty), Kind::Array(..)))
+                }))
         {
             return Ok(t::Expr {
                 node,
