@@ -214,10 +214,18 @@ impl fmt::Display for Rule {
     }
 }
 
+/// Which index of a permission field disagrees at pack time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldIndex {
+    pub field: String,
+    pub permission: String,
+    pub index: usize,
+}
+
 /// Extra context for source diagnostics. This is attached only when a
 /// particular premise fails. The portable judgment shared with Lean
 /// consists of the declaration, rule, path and detail alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cause {
     UnavailableCopy,
     UnavailableMove,
@@ -228,6 +236,7 @@ pub enum Cause {
     OverlappingResults,
     BindingType,
     PermissionType,
+    FieldIndex(Box<FieldIndex>),
     IndexProof,
     RangeProof,
     ArithmeticProof {
