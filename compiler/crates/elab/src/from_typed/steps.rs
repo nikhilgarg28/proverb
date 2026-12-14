@@ -101,7 +101,7 @@ struct StepBody<'t, 'a> {
     /// logical values its calls give.
     logical: Vec<t::LocalId>,
     /// The deeds held, each with its Core name and type.
-    deeds: BTreeMap<t::LocalId, (String, c::LogicalTy)>,
+    deeds: Deeds,
     frames: Vec<Frame>,
     fresh: u32,
     /// The logical values the body names by `let`, each its Core name
@@ -112,6 +112,10 @@ struct StepBody<'t, 'a> {
 }
 
 impl Types<'_> {
+    pub(super) fn is_step_call(&self, e: &t::Expr) -> bool {
+        matches!(&e.kind,t::ExprKind::Call{callee,..} if self.env.steps.contains_key(self.d.path_of(callee.item)))
+    }
+
     /// The body of the permission step `f`, whose Core signature is `sig`.
     pub(super) fn step_body(
         &self,
@@ -165,12 +169,7 @@ impl StepBody<'_, '_> {
     }
 
     fn term(&self, e: &t::Expr) -> R<c::TmTree> {
-        let mut s = logic::Scope::new(&self.logical, &[], &self.names);
-        let t = self.tys.term(e, &mut s)?;
-        Ok(match self.lets.is_empty() {
-            true => t,
-            false => holes::subst_under(&t, &self.lets),
-        })
+        logical_term(self.tys, &self.logical, &self.names, &self.lets, e)
     }
 
     /// The statements so far around `last`.
@@ -236,12 +235,7 @@ impl StepBody<'_, '_> {
         }
     }
 
-    fn is_step_call(&self, e: &t::Expr) -> bool {
-        matches!(&e.kind, t::ExprKind::Call { callee, .. }
-            if self.tys.env.steps.contains_key(self.tys.d.path_of(callee.item)))
-    }
-
-    fn let_(&mut self, pat: &t::Pat, init: &t::Expr) -> R<()> {
+    fn bindings(pat: &t::Pat) -> R<Vec<t::LocalId>> {
         let binds: Vec<t::LocalId> = match &pat.kind {
             t::PatKind::Bind {
                 local, sub: None, ..
@@ -257,7 +251,12 @@ impl StepBody<'_, '_> {
                 .collect::<R<_>>()?,
             _ => return unsupported(pat.node, "this pattern in a permission step"),
         };
-        if self.is_step_call(init) {
+        Ok(binds)
+    }
+
+    fn let_(&mut self, pat: &t::Pat, init: &t::Expr) -> R<()> {
+        let binds = Self::bindings(pat)?;
+        if self.tys.is_step_call(init) {
             let given = self.call(init, binds.iter().map(|l| Some(*l)).collect())?;
             debug_assert_eq!(given.len(), binds.len());
             return Ok(());
@@ -311,7 +310,7 @@ impl StepBody<'_, '_> {
 
     /// The step's result: what `e` gives, each part as the step's `gives`.
     fn give(&mut self, e: &t::Expr) -> R<c::Stmt> {
-        let gives = if self.is_step_call(e) {
+        let gives = if self.tys.is_step_call(e) {
             let parts = self.sig.gives.len();
             self.call(e, vec![None; parts])?
         } else {
@@ -348,6 +347,42 @@ impl StepBody<'_, '_> {
     /// call's statement is added, and what it gives is returned as
     /// arguments, in order.
     fn call(&mut self, e: &t::Expr, binds: Vec<Option<t::LocalId>>) -> R<Vec<c::LArg>> {
+        let (call, given) = Call {
+            tys: self.tys,
+            st: self.st,
+            names: &self.names,
+            logical: &mut self.logical,
+            deeds: &mut self.deeds,
+            lets: &self.lets,
+            fresh: &mut self.fresh,
+        }
+        .lower(e, binds)?;
+        let tmp = self.fresh("step");
+        self.frames.push(Frame::Call { tmp, call });
+        Ok(given)
+    }
+}
+
+/// A step has the same arguments and results in a runtime function as
+/// in another step. Keep the caller's control flow outside this operation.
+struct Call<'t, 'a> {
+    tys: &'t Types<'a>,
+    st: &'t mut Store,
+    names: &'t [String],
+    logical: &'t mut Vec<t::LocalId>,
+    deeds: &'t mut Deeds,
+    lets: &'t [(String, c::TmTree)],
+    fresh: &'t mut u32,
+}
+
+pub(super) type Deeds = BTreeMap<t::LocalId, (String, c::LogicalTy)>;
+
+impl Call<'_, '_> {
+    fn term(&self, e: &t::Expr) -> R<c::TmTree> {
+        logical_term(self.tys, self.logical, self.names, self.lets, e)
+    }
+
+    fn lower(&mut self, e: &t::Expr, binds: Vec<Option<t::LocalId>>) -> R<(c::RVal, Vec<c::LArg>)> {
         let node = e.node;
         let t::ExprKind::Call {
             callee,
@@ -399,7 +434,7 @@ impl StepBody<'_, '_> {
                 Slot::Need(i) => {
                     let need = &step.sig.needs[*i];
                     if need.perm {
-                        let Some(l) = Self::read_local(a) else {
+                        let Some(l) = StepBody::read_local(a) else {
                             return unsupported(a.node, "a deed passed that is not a local");
                         };
                         let held = if need.mode == c::Mode::Val {
@@ -451,7 +486,10 @@ impl StepBody<'_, '_> {
         for ((g, ty), b) in step.sig.gives.iter().zip(&binds) {
             let name = match b {
                 Some(l) => self.names[l.0 as usize].clone(),
-                None => self.fresh("given"),
+                None => {
+                    *self.fresh += 1;
+                    format!("$given{}", self.fresh)
+                }
             };
             subst.push((g.clone(), c::TmTree::Var { x: name.clone() }));
             let ty = subst_logical(self.st, ty, &subst);
@@ -487,8 +525,43 @@ impl StepBody<'_, '_> {
             binds: bound,
             apart: vec![],
         };
-        let tmp = self.fresh("step");
-        self.frames.push(Frame::Call { tmp, call });
-        Ok(given)
+        Ok((call, given))
     }
+}
+
+impl super::Body<'_> {
+    pub(super) fn step_call(&mut self, e: &t::Expr, pat: Option<&t::Pat>) -> R<()> {
+        let binds = match pat {
+            Some(p) => StepBody::bindings(p)?.into_iter().map(Some).collect(),
+            None => vec![],
+        };
+        let (r, _) = Call {
+            tys: &self.tys,
+            st: self.st,
+            names: &self.names,
+            logical: &mut self.contract,
+            deeds: &mut self.seg.flow.deeds,
+            lets: &[],
+            fresh: &mut self.fresh,
+        }
+        .lower(e, binds)?;
+        let x = self.temp(c::Ty::Tuple { elems: vec![] });
+        self.write_at(e.node, c::Place::Loc { x }, r);
+        Ok(())
+    }
+}
+
+fn logical_term(
+    tys: &Types<'_>,
+    logical: &[t::LocalId],
+    names: &[String],
+    lets: &[(String, c::TmTree)],
+    e: &t::Expr,
+) -> R<c::TmTree> {
+    let mut s = logic::Scope::new(logical, &[], names);
+    let t = tys.term(e, &mut s)?;
+    Ok(match lets.is_empty() {
+        true => t,
+        false => holes::subst_under(&t, lets),
+    })
 }

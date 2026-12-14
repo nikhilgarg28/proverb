@@ -227,6 +227,7 @@ pub enum Cause {
     DependentField,
     OverlappingResults,
     BindingType,
+    PermissionType,
     IndexProof,
     RangeProof,
     ArithmeticProof {
