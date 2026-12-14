@@ -164,6 +164,7 @@ impl B {
             ret,
             K::Call {
                 callee: t::Callee {
+                    permissions: vec![],
                     item,
                     types: vec![],
                     logical: vec![],
@@ -2339,6 +2340,7 @@ fn a_written_proof_and_a_root_pass_to_the_callee() {
     let mut stop = b.call("app::stop", u32, vec![tail]);
     if let K::Call { needs, .. } = &mut stop.kind {
         *needs = vec![t::Entry::Perm {
+            explicit: None,
             ty: abort,
             mode: t::Mode::Shr,
         }];
@@ -2794,6 +2796,7 @@ fn calls_in_contract(f: &str) -> t::TypedDecl {
         Role::Term,
         K::Call {
             callee: t::Callee {
+                permissions: vec![],
                 item,
                 types: vec![],
                 logical: vec![],
@@ -3250,6 +3253,7 @@ fn a_logical_field_is_its_recursors_projection() {
         Role::Term,
         K::Call {
             callee: t::Callee {
+                permissions: vec![],
                 item,
                 types: vec![],
                 logical: vec![],
@@ -3621,6 +3625,7 @@ fn a_structural_recursive_call_is_the_induction_hypothesis() {
         Role::Term,
         K::Call {
             callee: t::Callee {
+                permissions: vec![],
                 item,
                 types: vec![],
                 logical: vec![],
@@ -3886,6 +3891,7 @@ fn explicit_usize_bounds_are_checked_before_specialization() {
                 Role::Term,
                 K::Call {
                     callee: t::Callee {
+                        permissions: vec![],
                         item,
                         types: vec![],
                         logical: vec![],

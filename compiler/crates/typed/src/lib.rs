@@ -516,6 +516,10 @@ pub enum ImplRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Callee {
     pub item: PathId,
+    /// Permission outputs by position in `gives`, at the types inferred
+    /// for this call. Even an unnamed output introduces a new local.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permissions: Vec<(usize, Give)>,
     pub types: Vec<TyId>,
     pub logical: Vec<Expr>,
     /// One per bound of the callee and of its trait, in declaration order.
@@ -971,9 +975,14 @@ pub enum Entry {
     Hole,
     /// A proof written at the call (role `Proof`).
     Given(Box<Expr>),
-    /// A permission, with its exact type at this call: the value consumed
-    /// or borrowed is chosen from what is in scope.
-    Perm { ty: TyId, mode: Mode },
+    /// A permission, with its exact type at this call.
+    Perm {
+        ty: TyId,
+        mode: Mode,
+        /// A written `#` argument reserves its local before implicit lookup.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        explicit: Option<LocalId>,
+    },
 }
 
 /// A primitive operator (`ops.split`): binary `+ - * / % << >> & | ^`

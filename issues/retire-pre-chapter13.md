@@ -386,3 +386,17 @@ combined revision before retiring those implementations.
   pages without the old elaborator (790 rules, 498 examples, 195 issues,
   zero errors, two existing coverage warnings). This removes the
   diagnostic runner's fallback, not the other legacy test consumers.
+- The final three message leaks were a repeated label about the other
+  operand and an internal rule reference. With the same banned words,
+  the release message audit now reports zero leaks, and the four
+  comparison snapshots and the class diagnostic were updated.
+- Contract calls reserve written permission arguments before implicit
+  choices. Step and runtime outputs get distinct locals, even without
+  names. A cached call carries declaring tokens relative to its body,
+  tested by inserting another function before it and changing worker
+  count. A name after `#` has no `mut` syntax. An owned contract
+  permission can be borrowed exclusively by name as well as implicitly,
+  without making its binding assignable. Shared inputs stay shared.
+  The 27 release generic tests, five mark tests, UI and replay checks,
+  workspace Clippy, and diagnostic examples passed. The older composed
+  test also covers an accessor holding a loan, still to migrate.

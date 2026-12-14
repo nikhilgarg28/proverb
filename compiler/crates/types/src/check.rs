@@ -179,6 +179,8 @@ enum Origin {
     Receiver,
     /// a `needs` entry
     Need,
+    /// A permission bound by the contract, without a `let mut` slot.
+    ContractPermission,
     /// a named result
     Result,
     /// `let x = e;` or a pattern of one
@@ -430,6 +432,8 @@ pub struct BodyCall {
     /// call, in signature slot order: its type at the call's arguments, with
     /// the projections known here replaced by their values.
     pub contract: Vec<Ty>,
+    /// Written output names, by position in `gives` and declaring token.
+    pub output_names: Vec<(usize, u32)>,
     /// What meets each bound of the callee, in the order of its
     /// `bounds`; `None` when this stage could not find it.
     pub impls: Option<Vec<CallImpl>>,
@@ -546,6 +550,7 @@ struct Fcx<'c, 'r> {
     /// body's tail and a `return`'s value (`fn.contract.return`)
     return_tails: Vec<u32>,
     call_input_indices: FastMap<u32, Vec<usize>>,
+    call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     conversion_operands: FastMap<u32, u32>,
     lends: FastMap<u32, Lending>,
     /// where a `bool` stands for a proposition
@@ -824,6 +829,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
             call_input_indices: FastMap::default(),
+            call_output_names: FastMap::default(),
             conversion_operands: FastMap::default(),
             lends: FastMap::default(),
             props: Vec::new(),
@@ -2181,7 +2187,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mode,
                     span: name.span(),
                     deferred: false,
-                    origin: Origin::Need,
+                    origin: if entry.child(K::ProofType).is_none()
+                        && crate::items::unit_need(entry).is_none()
+                    {
+                        Origin::ContractPermission
+                    } else {
+                        Origin::Need
+                    },
                 },
             );
         }
@@ -3597,6 +3609,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             function,
                             arguments,
                             contract,
+                            output_names: self.call_output_names.remove(&node).unwrap_or_default(),
                             impls,
                         },
                     )
@@ -4565,7 +4578,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else if let Some(list) = s.child(K::PermBinds)
             && let Some(init) = init
         {
-            self.bind_given_records(list, init);
+            self.bind_given_permissions(list, init);
         }
         // `h: let p = e else { .. };` (`ops.match.named.let`)
         if let Some(h) = s.child(K::Ident) {
@@ -4578,7 +4591,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if diverges { self.never() } else { self.unit() }
     }
 
-    fn bind_given_records(&mut self, list: Node<'r>, init: Node<'r>) {
+    fn bind_given_permissions(&mut self, list: Node<'r>, init: Node<'r>) {
         let call = if init.kind() == K::WithPerms {
             first_expr(init).unwrap_or(init)
         } else {
@@ -4593,7 +4606,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         };
         let function = &self.cx.sigs.fns[target.0 as usize];
-        if function.record_gives.is_empty() {
+        if function.permission_outputs().next().is_none() {
             return;
         }
         let declaration = self.cx.reader.node(function.file, function.node);
@@ -4621,17 +4634,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .collect()
         };
         let locals = function
-            .record_gives
-            .iter()
-            .filter_map(|entry| {
+            .permission_outputs()
+            .filter_map(|(_, entry)| {
                 Some((
+                    entry.position,
                     bindings.get(entry.position).copied().flatten()?,
                     self.tys.subst(entry.ty, types),
                 ))
             })
             .collect::<Vec<_>>();
-        for (name, ty) in locals {
+        for (position, name, ty) in locals {
+            self.call_output_names
+                .entry(call.index())
+                .or_default()
+                .push((position, name.index()));
             self.bind(name, ty, false, Mode::Val);
+            if let Some(local) = self.locals.get_mut(&name.index()) {
+                local.origin = Origin::ContractPermission;
+            }
         }
     }
 
@@ -4855,7 +4875,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             format!("{doing} here"),
         );
         d = match (mode, origin) {
-            (Mode::Shr, Origin::Param | Origin::Need) => d
+            (Mode::Shr, Origin::Param | Origin::Need | Origin::ContractPermission) => d
                 .also(span, "taken by `&`")
                 .help(format!("take `{name}` by `&mut` to change it")),
             (Mode::Shr, Origin::Receiver) => d
@@ -5505,6 +5525,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         if !signature.needs.is_empty() {
                             let types = types.clone();
                             self.check_contract_arguments(n, *target, &types);
+                            self.record_input_indices(e, signature, &types);
                         }
                     }
                     if n.kind() != K::TryExpr {
@@ -7370,18 +7391,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.check_parameter_argument(argument, &f.name, (name, mode, ty, span, file));
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
-        if self.cx.locals {
-            for (i, (parameter, &ty)) in f.generics.iter().zip(&targs).enumerate() {
-                if parameter.opaque_index.is_some()
-                    && matches!(self.kind(ty), Kind::Param(_) | Kind::ScopedIndex(..))
-                {
-                    self.call_input_indices
-                        .entry(n.index())
-                        .or_default()
-                        .push(i);
-                }
-            }
-        }
+        self.record_input_indices(n, f, &targs);
         if self.cx.locals
             || self.logic
             || !f.generics.is_empty()
@@ -7399,6 +7409,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.calls.push((n.index(), fid, targs.clone()));
         }
         self.tys.subst(f.ret, &targs)
+    }
+
+    fn record_input_indices(&mut self, n: Node<'r>, f: &FnSig, types: &[Ty]) {
+        if self.cx.locals {
+            let mut fixed = Vec::new();
+            for (i, (parameter, &ty)) in f.generics.iter().zip(types).enumerate() {
+                if parameter.opaque_index.is_some()
+                    && matches!(self.kind(ty), Kind::Param(_) | Kind::ScopedIndex(..))
+                {
+                    fixed.push(i);
+                }
+            }
+            if !fixed.is_empty() {
+                self.call_input_indices.insert(n.index(), fixed);
+            }
+        }
     }
 
     fn check_contract_arguments(&mut self, call: Node<'r>, target: FnId, types: &[Ty]) {
@@ -7457,8 +7483,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 (label, need.mode, self.common.unit, entry.span, f.file),
             );
         }
-        for need in &f.record_needs {
-            let Some(arg) = arguments[need.position] else {
+        for need in f
+            .needs
+            .iter()
+            .filter_map(|q| q.permission.map(|i| &f.contract_tys[i]))
+        {
+            let Some(arg) = arguments[need.position].filter(|a| a.kind() != K::Hole) else {
                 continue;
             };
             let entry = &f.needs[need.position];
@@ -7513,7 +7543,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
             }
             self.check(e, Some(&exp));
-            if written == Mode::Mut && mode == Mode::Mut {
+            // Contract names have no `mut` syntax. An owned permission
+            // may be lent exclusively, just as in implicit lookup. This
+            // does not allow reassignment or upgrading a shared loan.
+            if written == Mode::Mut
+                && mode == Mode::Mut
+                && !(e.kind() == K::PathExpr
+                    && self.root(e).is_some_and(|(_, local)| {
+                        local.origin == Origin::ContractPermission && local.mode == Mode::Val
+                    }))
+            {
                 self.require_mutable(e, "borrowed by `&mut`");
             }
         }
@@ -8985,7 +9024,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match op.as_str() {
             "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 let lt = self.check(l, None);
-                if self.operands(&op, span, (l.span(), "this side determines the expected type"), lt, r) {
+                if self.operands(
+                    &op,
+                    span,
+                    (l.span(), "this side determines the expected type"),
+                    lt,
+                    r,
+                ) {
                     // the difference of two naturals can be negative
                     if op == "-" && self.kind(lt) == Kind::Nat {
                         self.mk(Kind::LogicInt)
@@ -9017,7 +9062,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let lt = self.check(l, None);
                 let exp = Exp {
                     ty: lt,
-                    why: self.why(l.span(), Reason::Said("this side determines the expected type")),
+                    why: self.why(
+                        l.span(),
+                        Reason::Said("this side determines the expected type"),
+                    ),
                 };
                 self.check(r, Some(&exp));
                 self.comparisons.push((n.index(), n.index(), span, lt));

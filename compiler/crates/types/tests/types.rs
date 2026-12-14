@@ -1528,3 +1528,50 @@ fn a_trait_parameter_requirement_is_checked_on_unused_implementations() {
         }
     }
 }
+
+#[test]
+fn replay_relocates_a_named_permission_output_with_its_call() {
+    let (std, types) = prefix();
+    let cache = Memory::default();
+    let mut previous = None;
+    for (workers, extra) in [(1, ""), (4, "fn extra() {}")] {
+        let source = format!(
+            "use std::lifetime::{{Alive, Lifetime}};
+            {extra}
+            fn pass<k: Lifetime>() needs(Alive(k)) gives(Alive(k)) {{}}
+            fn caller<k: Lifetime>() needs(own: Alive(k)) gives(Alive(k)) {{
+                let _ # returned = pass<k>() # (own);
+                pass<k>() # (returned);
+            }}"
+        );
+        let sources = PackageSource::from_example(&source);
+        let parsed = parse_all(&sources, workers);
+        let resolved = proverb_resolve::resolve_beside(std, sources, parsed, workers);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let (checked, reuse) = proverb_types::check_with_cache(
+            &resolved,
+            workers,
+            proverb_target::Target::host(),
+            &cache,
+            true,
+            Some(types),
+        );
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        assert!(reuse.differs.is_empty() && reuse.signatures_differ.is_empty());
+        let names: Vec<_> = checked
+            .bodies
+            .iter()
+            .flatten()
+            .flat_map(|body| body.calls.values())
+            .flat_map(|call| call.output_names.iter().copied())
+            .collect();
+        let [(0, token)] = names[..] else {
+            panic!("{names:?}")
+        };
+        if let Some(old) = previous {
+            assert!(reuse.bodies.reused >= 2);
+            assert_ne!(old, token);
+        }
+        previous = Some(token);
+    }
+}
