@@ -82,6 +82,22 @@ pub struct Image {
     pub linked: Vec<String>,
     pub timings: Vec<Timing>,
 }
+/// The admitted test exhausted its budget. Distinct from image startup,
+/// linking and compiler failures so an embedding harness can report the
+/// same test outcome as an eager child.
+#[derive(Debug)]
+pub struct TestTimeout {
+    entry: String,
+    budget: Duration,
+}
+
+impl std::fmt::Display for TestTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "test {} timed out after {:?}", self.entry, self.budget)
+    }
+}
+impl std::error::Error for TestTimeout {}
+
 #[derive(Debug, serde::Serialize)]
 pub struct TestRun {
     pub value: u64,
@@ -350,7 +366,11 @@ impl Image {
         .await;
         match result {
             Ok(run) => run,
-            Err(_) => bail!("test {entry} timed out after {budget:?}"),
+            Err(_) => Err(TestTimeout {
+                entry: entry.into(),
+                budget,
+            }
+            .into()),
         }
     }
 }
