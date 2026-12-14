@@ -301,7 +301,7 @@ unfold-term/open-wrong-application.reject.prvb: P0200
 unfold-term/restate-wrong-application.reject.prvb: P0200
 unfold-term/signature-lemma.accept.prvb: P0200
 unfold-term/signature-one-layer.reject.prvb: P0200
-unfold-term/signature-restated.accept.prvb: 6 left out
+unfold-term/signature-restated.accept.prvb: 7 left out
 values-alias/alias-as-accessor-result.accept.prvb: 3 left out
 values-alias/alias-index-frozen.accept.prvb: core accepts
 values-alias/alias-left-moved-out.reject.prvb: P0309

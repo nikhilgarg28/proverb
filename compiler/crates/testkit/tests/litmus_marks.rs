@@ -107,7 +107,7 @@ fn status(code: &str, line: usize, r: &Report) -> String {
         let what = e
             .message
             .strip_prefix("the compiler cannot translate ")
-            .and_then(|m| m.strip_suffix(" to the core yet"))
+            .and_then(|m| m.strip_suffix(" yet"))
             .unwrap_or(&e.message);
         return format!("not yet: {what}");
     }
@@ -180,7 +180,7 @@ fn a_status_names_what_stops_the_mark() {
     let at = |code: &str, line: usize| Error {
         code: code.into(),
         line: Some(line),
-        message: "the compiler cannot translate generic functions to the core yet".into(),
+        message: "the compiler cannot translate generic functions yet".into(),
         prose: String::new(),
         rendered: String::new(),
     };
