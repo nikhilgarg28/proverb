@@ -345,11 +345,11 @@ fn mode(m: proverb_erase::Mode) -> &'static str {
 fn canonical(
     checked: &proverb_erase::chapter13::Checked13<'_>,
     policy: Specialization,
-) -> Result<J, String> {
+) -> Result<(J, Program), String> {
     use proverb_erase::chapter13::erase_with;
     let located = |e: proverb_erase::Error| format!("{e} at {:?}", e.path);
     let ir = erase_with(checked, proverb_target::Target::LITTLE_64, policy, 1).map_err(located)?;
-    Canon { p: &ir }.program()
+    Ok((Canon { p: &ir }.program()?, ir))
 }
 
 /// The statement count under which the comparisons' threshold policy
@@ -378,11 +378,11 @@ pub fn compared_policies() -> [(Specialization, &'static str, &'static str, &'st
     ]
 }
 
-pub fn compare(root: &Path, only: Option<&str>, verbose: bool) -> bool {
+pub fn compare(root: &Path, only: Option<&str>, units: bool, verbose: bool) -> bool {
     let corpus = root.join("litmus-chapter13");
     match Model::Erase
         .output(root, &corpus)
-        .and_then(|bytes| compare_rows(&corpus, &bytes, only, verbose))
+        .and_then(|bytes| compare_rows(&corpus, &bytes, only, verbose, units))
     {
         Ok((n, bad, blocked)) => {
             println!(
@@ -426,18 +426,112 @@ fn compare_policy(want: &Result<&J, String>, got: &Result<J, String>) -> Compari
     }
 }
 
+/// Exercise the publication boundary on the very same erasure as the
+/// comparison. A missing binding or unsupported closure stays on AOT.
+/// Once selected, even an untaken function must produce a real object.
+struct Objects {
+    backends: [proverb_backend_cranelift::UnitBackend; 2],
+    closures: usize,
+    units: usize,
+    unbound: usize,
+    outside: usize,
+    no_entry: usize,
+}
+
+impl Objects {
+    fn new() -> Result<Self, String> {
+        use proverb_backend_cranelift::{NativeOptions, UnitBackend};
+        let backend = |optimize| {
+            UnitBackend::new(&NativeOptions {
+                optimize,
+                retain_ir: false,
+            })
+        };
+        Ok(Self {
+            backends: [backend(false)?, backend(true)?],
+            closures: 0,
+            units: 0,
+            unbound: 0,
+            outside: 0,
+            no_entry: 0,
+        })
+    }
+
+    fn emit(&mut self, ir: Program) -> Result<(), String> {
+        use proverb_codegen::{Options, PreparationError, Prepared, UnitRequest, VerifiedProgram};
+        let Some(main) = ir
+            .functions
+            .iter()
+            .position(|f| f.name == "main" && f.params.is_empty() && f.body.is_some())
+        else {
+            self.no_entry += 1;
+            return Ok(());
+        };
+        let verified = VerifiedProgram::new(ir, 1)?;
+        let options = Options::model_memory();
+        let input = match Prepared::for_roots(verified.interface(), &options, &[main]) {
+            Ok(input) => input,
+            Err(PreparationError::MissingBinding(_)) => {
+                self.unbound += 1;
+                return Ok(());
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let Some(requests) = UnitRequest::selected(&verified, &input) else {
+            self.outside += 1;
+            return Ok(());
+        };
+        self.closures += 1;
+        for request in requests {
+            let name = &request.function().name;
+            let plan = request
+                .plan()
+                .ok_or_else(|| format!("cannot localize {name}"))?;
+            let unit = plan.unpack(&plan.pack()?)?;
+            let p = unit.program();
+            let symbols: Vec<_> = (0..p.functions.len())
+                .map(|i| format!("item_{i}"))
+                .collect();
+            for backend in &self.backends {
+                let out = backend
+                    .emit_unit(&unit, &symbols, false)
+                    .map_err(|e| format!("{name}: {e}"))?;
+                if out.object.is_empty() || out.compiled_functions != 1 {
+                    return Err(format!(
+                        "expected one independently compiled body for {name}"
+                    ));
+                }
+            }
+            self.units += 1;
+        }
+        Ok(())
+    }
+}
+
 fn compare_rows(
     corpus: &Path,
     bytes: &[u8],
     only: Option<&str>,
     verbose: bool,
+    units: bool,
 ) -> Result<(usize, usize, usize), String> {
+    let mut objects = units.then(Objects::new).transpose()?;
     let mut bad = 0;
     let mut blocked = 0;
     let n = Model::Erase.visit(corpus, bytes, only, |_, name, row, checked| {
         for (policy, ok, error, what) in compared_policies() {
             let want = outcome(row, ok, error)?;
-            let got = canonical(checked, policy);
+            let got = match canonical(checked, policy) {
+                Ok((tree, ir)) => {
+                    if let Some(objects) = &mut objects {
+                        objects
+                            .emit(ir)
+                            .map_err(|e| format!("{name}{what}: packed emission: {e}"))?;
+                    }
+                    Ok(tree)
+                }
+                Err(e) => Err(e),
+            };
             match compare_policy(&want, &got) {
                 Comparison::Equal => continue,
                 Comparison::Blocked => {
@@ -464,6 +558,17 @@ fn compare_rows(
         }
         Ok(())
     })?;
+    if let Some(o) = objects {
+        println!(
+            "packed emission: {} closures, {} units, {} native objects, {} missing bindings, {} outside subset, {} without entry",
+            o.closures,
+            o.units,
+            o.units * o.backends.len(),
+            o.unbound,
+            o.outside,
+            o.no_entry
+        );
+    }
     Ok((n, bad, blocked))
 }
 
@@ -488,7 +593,8 @@ mod tests {
             let fixture = json!({"name":name, "accept":true, "program":empty});
             fs::write(dir.join(format!("{name}.accept.json")), fixture.to_string()).unwrap();
         }
-        let compare = |rows: &str, filter| compare_rows(&dir, rows.as_bytes(), filter, false);
+        let compare =
+            |rows: &str, filter| compare_rows(&dir, rows.as_bytes(), filter, false, false);
         let first = answer("first");
         let both = format!("{}\n{first}", answer("second"));
         assert_eq!(compare(&both, None), Ok((2, 0, 0)));

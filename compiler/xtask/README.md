@@ -284,6 +284,13 @@ have exactly one model answer. The compiler admits it once and compares
 canonical IR under all three policies. Equal errors with the same statement
 path count as blocked policies. Different errors count as disagreements.
 Either fails the command.
+
+Add `--units` to pack and decode every function selected by an eligible
+`main` and emit one Cranelift object per unit in each optimization mode.
+The command reports missing bindings, unsupported closures and programs
+without an entry separately. This checks emission even on untaken paths.
+It does not run these objects or compare their behavior with Lean.
+
 Duplicate, missing and unexpected results fail the comparison, as does an
 empty selection. The fixtures share a sealed prelude. Each gets its own
 term store, released after its three comparisons.
