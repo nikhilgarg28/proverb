@@ -20,6 +20,17 @@ use proverb_typed as t;
 
 use super::{R, Types, holes, logic, unsupported};
 
+// These are private Core fields. Neither name is a source identifier.
+const SAVED: &str = "$snapshot:";
+const EQUATION: &str = "$equation:";
+
+pub(super) fn saved_name(field: &str) -> String {
+    format!("{SAVED}{field}")
+}
+pub(super) fn equation_name(field: &str) -> String {
+    format!("{EQUATION}{field}")
+}
+
 /// Where a call finds one generic argument of a step.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Gen {
@@ -629,7 +640,15 @@ impl StepBody<'_, '_> {
             return unsupported(e.node, "a permission literal without a record declaration");
         };
         if !matches!(self.tys.d.ty(e.ty), t::Ty::Adt {path, ..} if self.tys.d.path_of(*path) == name)
-            || fields.len() != r.values.len() + r.fields.len()
+            || fields.len()
+                != r.values
+                    .iter()
+                    .filter(|(x, _)| !x.starts_with(SAVED))
+                    .count()
+                    + r.fields
+                        .iter()
+                        .filter(|(x, _)| !x.starts_with(EQUATION))
+                        .count()
         {
             return unsupported(e.node, "a permission literal with another layout");
         }
@@ -639,13 +658,26 @@ impl StepBody<'_, '_> {
         };
         let mut args = vec![];
         for (x, _) in &r.values {
-            let v = self.term(field(x)?)?;
+            let v = if let Some(child) = x.strip_prefix(SAVED) {
+                let (k, _) = self.permission(field(child)?, c::Mode::Shr)?;
+                c::tree::var(&k)
+            } else {
+                self.term(field(x)?)?
+            };
             args.push(c::LArg::Term {
                 t: c::tree::id(self.st, &v),
             });
         }
         let logical = self.visible();
         for (x, ty) in &r.fields {
+            if x.starts_with(EQUATION) {
+                let id = self.next_id;
+                self.next_id += 1;
+                args.push(c::LArg::Term {
+                    t: c::tree::id(self.st, &c::TmTree::Hole { id }),
+                });
+                continue;
+            }
             let a = field(x)?;
             if matches!(ty, c::LogicalTy::Ty { .. }) {
                 let mut scope = logic::Scope::in_body(&logical, &self.names, self.next_id);
@@ -703,18 +735,25 @@ impl StepBody<'_, '_> {
             .map(|((x, _), i)| (x.clone(), c::tree::tree(self.st, *i)))
             .collect();
         for (x, _) in &r.values {
-            let local = binding(x)?;
             let state = c::TmTree::Field {
                 t: Box::new(c::TmTree::Var { x: k.clone() }),
                 f: x.clone(),
             };
             subst.push((x.clone(), state.clone()));
+            if x.starts_with(SAVED) {
+                continue;
+            }
+            let local = binding(x)?;
             self.logical.push(local);
             self.lets
                 .push((self.names[local.0 as usize].clone(), state));
         }
         let mut binds = vec![];
         for (x, ty) in &r.fields {
+            if x.starts_with(EQUATION) {
+                binds.push(self.fresh("snapshot"));
+                continue;
+            }
             let local = binding(x)?;
             let bound = self.names[local.0 as usize].clone();
             let ty = subst_logical(self.st, ty, &subst);

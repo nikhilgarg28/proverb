@@ -903,10 +903,18 @@ impl Env {
                 break;
             }
         }
-        for d in decls {
-            if matches!(&d.kind, t::DeclKind::Perm(p) if !p.fields.is_empty())
-                && let Ok(Elaborated::Record(record)) = elaborate(st, &env, d)
-            {
+        // A wrapper's shape depends on its nested permissions. Resolve
+        // forward references without making the declaration order matter.
+        let mut pending: Vec<_> = decls
+            .iter()
+            .filter(|d| matches!(&d.kind, t::DeclKind::Perm(p) if !p.fields.is_empty()))
+            .collect();
+        loop {
+            let before = pending.len();
+            pending.retain(|d| {
+                let Ok(Elaborated::Record(record)) = elaborate(st, &env, d) else {
+                    return true;
+                };
                 // Match PermRecord.shape. Only the value fields
                 // participate in snapshot equality, in declaration order.
                 let fields = record
@@ -928,6 +936,10 @@ impl Env {
                 env.record_snapshots
                     .insert(record.name.clone(), c::TmTree::ShapeTy { s });
                 env.records.insert(record.name.clone(), record);
+                false
+            });
+            if pending.is_empty() || pending.len() == before {
+                break;
             }
         }
         // What a call of each permission step passes.
@@ -1762,8 +1774,47 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                     (logic::Entry::Ty(t), false) if !matches!(d.ty(f.ty), t::Ty::Proof(_)) => {
                         values.push((f.name.clone(), c::tree::id(st, &t)))
                     }
-                    // A proof of the state of an owned permission is
-                    // checked at construction and recovered at opening.
+                    // Save the state of each owned record. Check the
+                    // equation at construction and recover it at opening.
+                    (
+                        logic::Entry::Perm {
+                            name: child,
+                            indices: args,
+                        },
+                        true,
+                    ) if env.record_indices.contains_key(&child) => {
+                        let (Some(r), Some(template)) =
+                            (env.records.get(&child), env.record_snapshots.get(&child))
+                        else {
+                            return unsupported(
+                                d.node,
+                                "a nested permission without its record shape",
+                            );
+                        };
+                        let subst = r
+                            .indices
+                            .iter()
+                            .map(|(x, _)| x.clone())
+                            .zip(args.iter().cloned())
+                            .collect::<Vec<_>>();
+                        let shape = holes::subst_under(template, &subst);
+                        let saved = steps::saved_name(&f.name);
+                        values.push((saved.clone(), c::tree::id(st, &shape)));
+                        let child_ty = logic::Entry::Perm {
+                            name: child,
+                            indices: args,
+                        };
+                        fields.push((f.name.clone(), child_ty.core(st)));
+                        // The child is the only authority. The ordinary
+                        // proof field ties its snapshot to the saved value.
+                        let same = c::tree::eq(shape, c::tree::var(&f.name), c::tree::var(&saved));
+                        fields.push((
+                            steps::equation_name(&f.name),
+                            c::LogicalTy::Ty {
+                                r#type: c::tree::id(st, &same),
+                            },
+                        ));
+                    }
                     (ty, _) => fields.push((f.name.clone(), ty.core(st))),
                 }
             }

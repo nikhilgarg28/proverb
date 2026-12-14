@@ -2699,6 +2699,9 @@ impl Types<'_> {
             }
             // a field of a snapshot is that field's snapshot: the shape's
             // field (`types.logical.snapshot`)
+            K::Field { base, field } if self.record_ty(base.ty) => {
+                self.record_field(e, base, field, s)
+            }
             K::Field { base, field }
                 if matches!(self.d.ty(base.ty), t::Ty::Snap(_)) || self.perm_ty(base.ty) =>
             {
@@ -3628,6 +3631,9 @@ impl Types<'_> {
                         self.snapshot(base, s)?,
                     ],
                 ))
+            }
+            K::Field { base, field } if self.record_ty(base.ty) => {
+                self.record_field(e, base, field, s)
             }
             K::Field { base, field } => Ok(c::TmTree::Field {
                 t: Box::new(self.snapshot(base, s)?),
@@ -4974,18 +4980,73 @@ impl Types<'_> {
         let t::ExprKind::Snap(place) = &a.kind else {
             return unsupported(a.node, "a bare permission as a logical operand");
         };
+        self.record_place_type(place, s)
+    }
+
+    /// Only the saved description can be projected. Ownership of the
+    /// child remains with the parent until its checked open step.
+    fn record_field(
+        &self,
+        e: &t::Expr,
+        base: &t::Expr,
+        field: &str,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let f = if self.record_ty(e.ty) {
+            super::steps::saved_name(field)
+        } else {
+            field.to_string()
+        };
+        let value = self.snapshot(base, s)?;
+        if matches!(base.kind, t::ExprKind::Field { .. }) {
+            // A nested snapshot is itself a logical value. Give its
+            // projection a typed binder so Core checks the inner shape.
+            let (_, ty) = self.record_place_type(base, s)?;
+            return Ok(c::TmTree::LetE {
+                ty: Box::new(ty),
+                value: Box::new(value),
+                body: Box::new(c::TmTree::Field {
+                    t: Box::new(c::TmTree::Bound { i: 0 }),
+                    f,
+                }),
+            });
+        }
+        Ok(c::TmTree::Field {
+            t: Box::new(value),
+            f,
+        })
+    }
+
+    fn record_place_type(&self, place: &t::Expr, s: &mut Scope) -> R<(&c::PermRecord, c::TmTree)> {
+        if let t::ExprKind::Field { base, field } = &place.kind {
+            let (_, shape) = self.record_place_type(base, s)?;
+            let saved = super::steps::saved_name(field);
+            if let c::TmTree::ShapeTy {
+                s: c::ShapeTree::Record { fields, .. },
+            } = shape
+                && let Some((_, c::ShapeTree::Scalar { r#type })) =
+                    fields.into_iter().find(|(x, _)| x == &saved)
+                && let c::TmTree::ShapeTy {
+                    s: c::ShapeTree::Record { name, .. },
+                } = &*r#type
+                && let Some(inner) = self.env.records.get(name)
+            {
+                return Ok((inner, *r#type));
+            }
+            return unsupported(place.node, "a field without a permission snapshot");
+        }
         let (t::ExprKind::Local(x), t::DeclKind::Fn(f)) = (&place.kind, &self.d.kind) else {
-            return unsupported(a.node, "a nonlocal permission snapshot");
+            return unsupported(place.node, "a nonlocal permission snapshot");
         };
         let ty = f.locals[x.0 as usize].ty;
-        let (Entry::Perm { name, indices }, true) = self.entry_type(a.node, ty, s)? else {
-            return unsupported(a.node, "a non-record permission snapshot");
+        let (Entry::Perm { name, indices }, true) = self.entry_type(place.node, ty, s)? else {
+            return unsupported(place.node, "a non-record permission snapshot");
         };
         let (Some(r), Some(shape)) = (
             self.env.records.get(&name),
             self.env.record_snapshots.get(&name),
         ) else {
-            return unsupported(a.node, "a permission without a record declaration");
+            return unsupported(place.node, "a permission without a record declaration");
         };
         let args = r
             .indices

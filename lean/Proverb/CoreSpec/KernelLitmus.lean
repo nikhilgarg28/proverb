@@ -2693,7 +2693,38 @@ def deedAndParent (name : String) (mode : Mode) (expect : String) : TraitCase :=
   { name, expect, impls := [], sig, body, fns := [("useBoth", loan)]
     bodies := [("useBoth", retUnit [])] }
 
+/-- A stored snapshot is duplicable and the owned field is linear.
+The equation checked at construction comes back with the field.
+A different receipt at the same index cannot supply that equation. -/
+def savedInner (name : String) (opening stale : Bool) (expect : String) : TraitCase :=
+  let ty := KTm.shapeTy (box.shape [v "x"])
+  let agree (a b : KTm) := KTy.ty (eq ty a b)
+  let r : PermRecord :=
+    { name := "Envelope", linear := true, indices := [("x", Deeds.asset U)]
+      values := [("saved", ty)]
+      fields := [("held", boxTy), ("same", agree (v "held") (v "saved"))] }
+  let wrapper := r.type [v "x"]
+  let shared : NeedsParam KTy := { name := "other", ty := boxTy, mode := .shr, perm := true }
+  let owned : NeedsParam KTy := { name := "owned", ty := if opening then wrapper else boxTy, perm := true }
+  let saved := KTm.field (v "owned") "saved"
+  let sig : Sig :=
+    { generic := [("x", .ty (Deeds.asset U))]
+      needs := [owned, shared], ret := .owned .bool
+      gives := if opening then [("child", boxTy),
+        ("proof", agree (v "child") (if stale then v "other" else saved))] else [("out", wrapper)] }
+  let body := if opening then
+      Stmt.erasedCall ["child", "h"] {callee := .fn "Envelope::open", indices := [v "x"]}
+        [k "owned"] (retTrue [k "child", .term (v "h")])
+    else Stmt.erasedCall ["out", "state"] {callee := .fn "Envelope::new", indices := [v "x"]}
+        [.term (v (if stale then "other" else "owned")), k "owned", .term (refl ty (v "owned"))]
+        (retTrue [k "out"])
+  {name, expect, impls := [], sig, body, records := [r]}
+
 def wrappedCases : List TraitCase := [
+  savedInner "a wrapper records its owned child snapshot" false false "ok",
+  savedInner "a wrapper cannot record a different child" false true "core.check.call",
+  savedInner "an opened child retains its own snapshot" true false "ok",
+  savedInner "an opened child is not a different receipt" true true "core.check.join",
   deedAndParent "a deed and its parent can both be read" .shr "ok",
   deedAndParent "a deed loan blocks moving its parent" .val "core.check.call",
   deedAndParent "a deed loan blocks exclusive access to its parent" .mut "core.check.call",

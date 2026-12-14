@@ -10068,11 +10068,26 @@ logic fn unwrap<T: ?Discard, id: CellId, addr: Addr>(s: Wrapper<T>(id,addr)) -> 
     storage
 }
 "#;
-    for good in [source.as_str(), storage] {
+    let recovery = format!(
+        "{storage}{}",
+        r#"
+logic fn recover<T: ?Discard, id: CellId, addr: Addr>(
+    s: Wrapper<T>(id,addr), other: &Wrapper<T>(id,addr)
+) -> (p: Storage<T>(id,addr), saved: @(snap!(p) === snap!(s.storage))) {
+    let Wrapper { storage } = s;
+    (storage, _)
+}
+"#
+    );
+    for good in [source.as_str(), storage, &recovery] {
         let out = check(good);
         assert!(out.status.success(), "{good}\n{}", text(&out));
     }
     for (bad, code) in [
+        (
+            recovery.replace("snap!(s.storage)", "snap!(other.storage)"),
+            "P0312",
+        ),
         (
             source
                 .replace(

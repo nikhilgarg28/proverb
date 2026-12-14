@@ -216,6 +216,8 @@ conversion. The caller cannot supply a representation witness.
   their effect on later runtime calls. Verify the steps erase.
 - [x] Lend the primitive deed stored in a live permission record for
   validation. Keep the loan on the parent until the call returns.
+- [x] Include nested permission state in the parent snapshot. Recover
+  the exact equation when opening without duplicating the authority.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1385,3 +1387,23 @@ tests and 24 selected driver and replay tests passed, including the
 whole-input diagnostic, shared validation, subsequent consumption and
 a rejected use after transfer. Workspace Clippy passed. The source
 test uses a small storage charter and does not read heap bytes.
+
+### 2026-12-14, nested permission snapshots
+
+A nested record contributes its snapshot to its owner's state. The
+ordinary generated constructor takes the owned field and evidence that
+this description is its actual snapshot. Opening recovers both. The
+equation is checked like any other proof. These generated fields have
+no source identifiers and carry no runtime data. The declaration can
+precede the nested type.
+
+A proof hole in a step's tuple result previously lost its expected
+type. Propagating the proof component lets the step return an owned
+child and evidence of its state. Substituting an unrelated wrapper with
+the same type, address and cell identity fails with P0312. The test
+uses generic snapshots of slots and does not assume agreement.
+
+All 549 Lean behavior examples passed. The 20 Rust Core tests covered
+861 exported cases. All 15 source test groups and 24 selected driver
+and replay tests passed, including ordinary moves followed by conversion
+after repair. Workspace Clippy passed.

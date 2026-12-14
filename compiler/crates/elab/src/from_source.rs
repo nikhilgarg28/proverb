@@ -1226,6 +1226,26 @@ fn relay() -> u32 needs(Seat(1), Seat(2)) gives(Seat(1), Seat(2)) {
     }
 
     #[test]
+    fn nested_permission_recovers_the_exact_saved_snapshot() {
+        let program = r#"
+#[derive(!Discard)]
+perm Wrapper(id: Nat) { inner: Ticket(id) }
+#[derive(!Discard)]
+perm Ticket(id: Nat) { state: Nat }
+logic fn save<id: Nat>(t: Ticket(id)) -> Wrapper(id) {
+    Wrapper { inner: t }
+}
+logic fn recover<id: Nat>(w: Wrapper(id)) -> (t: Ticket(id), same: @(snap!(t) === snap!(w.inner))) {
+    let Wrapper { inner } = w;
+    (inner, _)
+}
+fn observe<id: Nat>(w: &Wrapper(id))
+    needs(@(w.inner.state === id)) gives(@(w.inner.state === id)) {}
+"#;
+        check_record_call(program, true);
+    }
+
+    #[test]
     fn permission_state_has_an_indexed_record_snapshot() {
         let text = r#"
 #[derive(!Discard)]

@@ -4940,6 +4940,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.expect(n, t, exp);
                 t
             }
+            // A permission step can return a permission and a proof
+            // together. Supply the expected proof type to an explicit
+            // hole just as for a single proof result. The proposition
+            // comes from the corresponding dependent result in Core.
+            K::TupleExpr
+                if result
+                    && self.f.logic
+                    && n.child(K::Hole).is_some()
+                    && let Some(e) = exp
+                    && let Kind::Tuple(l) = self.kind(self.shallow(e.ty))
+                    && self.tys.list(l).len() == exprs(n).len() =>
+            {
+                let parts = self.tys.list(l).to_vec();
+                let mut tys = Vec::with_capacity(parts.len());
+                for (part, ty) in exprs(n).into_iter().zip(parts) {
+                    let expected =
+                        (part.kind() == K::Hole && self.kind(ty) == Kind::Proof).then(|| Exp {
+                            ty,
+                            why: e.why.clone(),
+                        });
+                    tys.push(self.check(part, expected.as_ref()));
+                }
+                let parts = self.tys.mk_list(&tys);
+                let t = self.mk(Kind::Tuple(parts));
+                self.expect(n, t, exp);
+                t
+            }
             // `[a, b]` where an array is expected: each element where its
             // element type is expected
             K::ArrayExpr
