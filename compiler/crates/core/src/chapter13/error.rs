@@ -97,8 +97,9 @@ pub enum Rule {
     CheckReturn,
     #[serde(rename = "core.check.select")]
     CheckSelect,
-    #[serde(rename = "core.check.static")]
+    #[serde(rename = "core.check.foreign")]
     CheckForeign,
+    #[serde(rename = "core.check.static")]
     CheckStatic,
     #[serde(rename = "core.check.take")]
     CheckTake,
