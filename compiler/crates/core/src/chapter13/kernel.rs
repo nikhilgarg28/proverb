@@ -861,6 +861,80 @@ pub fn model_fn_name(a: &str) -> String {
     format!("{a}::model_of")
 }
 
+/// The identity of a payload in a parameterized permission, as in
+/// `Kernel.permissionIdentity`. A snapshot type alone would identify
+/// usize with a fixed-width integer on the matching target.
+pub fn permission_identity(st: &mut Store, ty: &Ty) -> Option<Tm> {
+    fn node(st: &mut Store, name: &str, args: Vec<Tm>) -> Tm {
+        let fields = args.into_iter().map(|arg| mk::scalar(st, arg)).collect();
+        let shape = positional(st, &format!("permission/{name}"), fields);
+        mk::shape_ty(st, shape)
+    }
+    let children = |st: &mut Store, ts: &[Ty]| {
+        ts.iter()
+            .map(|t| permission_identity(st, t))
+            .collect::<Option<Vec<_>>>()
+    };
+    Some(match ty {
+        Ty::Param { name } => mk::var(st, &format!("{name}::identity")),
+        Ty::Int {
+            width,
+            signed,
+            size,
+        } => node(st, &format!("int/{width}/{signed}/{size}"), vec![]),
+        Ty::Bool => node(st, "bool", vec![]),
+        Ty::Char => node(st, "char", vec![]),
+        Ty::Float { width } => node(st, &format!("float/{width}"), vec![]),
+        Ty::Str => node(st, "str", vec![]),
+        Ty::Never => node(st, "never", vec![]),
+        Ty::Ptr { target } | Ty::Slice { elem: target } => {
+            let target = permission_identity(st, target)?;
+            node(
+                st,
+                if matches!(ty, Ty::Ptr { .. }) {
+                    "ptr"
+                } else {
+                    "slice"
+                },
+                vec![target],
+            )
+        }
+        Ty::Tuple { elems } => {
+            let args = children(st, elems)?;
+            node(st, "tuple", args)
+        }
+        Ty::Named {
+            name,
+            args,
+            indices,
+        } if indices.is_empty() => {
+            let args = children(st, args)?;
+            node(st, &format!("named/{name}"), args)
+        }
+        Ty::Array { elem, len } => {
+            let elem = permission_identity(st, elem)?;
+            let n = match len {
+                Len::Lit { n } => mk::nat(st, n),
+                Len::Param { name } => mk::var(st, name),
+            };
+            let nat = c(st, "Nat", &[]);
+            let same = eq(st, nat, n, n);
+            let unit = unit_ty(st);
+            let length = mk::pi(st, same, unit);
+            node(st, "array", vec![elem, length])
+        }
+        _ => return None,
+    })
+}
+
+fn uses_permission_identity(p: &Program) -> bool {
+    p.records.iter().any(|r| {
+        r.indices
+            .iter()
+            .any(|(name, _)| name.ends_with("::identity"))
+    })
+}
+
 /// A type variable's snapshot type, model type and model function
 /// (`Kernel.typeVarContext`).
 fn type_var_context(st: &mut Store, v: &str) -> [(String, LogicalTy); 3] {
@@ -2379,6 +2453,11 @@ impl<'p> Kernel<'p> {
             if models {
                 out.push((model_name(&v), self.model_image(st, t)));
                 out.push((model_fn_name(&v), self.model_fn(st, t)));
+                if uses_permission_identity(self.program) {
+                    let id = permission_identity(st, t)
+                        .unwrap_or_else(|| mk::unrepresented(st, "a permission type argument"));
+                    out.push((format!("{v}::identity"), id));
+                }
                 if let Some(predicate) = self.full_predicate(st, t) {
                     out.push((format!("{v}::full"), predicate));
                 }
@@ -2918,6 +2997,9 @@ impl<'p> Kernel<'p> {
                 continue;
             }
             out.extend(type_var_context(st, &a.name));
+            if uses_permission_identity(self.program) {
+                out.push((format!("{}::identity", a.name), prop(mk::sort(st, 1))));
+            }
             let me = Ty::Param {
                 name: a.name.clone(),
             };

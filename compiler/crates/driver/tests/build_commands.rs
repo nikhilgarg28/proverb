@@ -9735,8 +9735,14 @@ fn twice(t: &mut Storage(2, 0))
         ),
     ] {
         let out = check(&bad);
+        let required = match error {
+            "P0224" => "matching logical indices",
+            "P0311" => "a linear permission still needs to be consumed",
+            "P0201" => "missing logical indices for `Storage`",
+            _ => error,
+        };
         assert!(
-            !out.status.success() && text(&out).contains(error),
+            !out.status.success() && text(&out).contains(error) && text(&out).contains(required),
             "{error} for {bad}\n{}",
             text(&out)
         );
@@ -9777,4 +9783,50 @@ fn inspect<a: Asset<Piece>>(s: &Stamp(a))
         "{}",
         text(&bad)
     );
+}
+
+#[test]
+fn partial_values_storage_forwards_payload_identity_and_the_slot_tag() {
+    let w = Workspace::new();
+    let source = r#"use std::partial::Slot;
+#[derive(!Discard)]
+perm Storage<T: ?Discard>(id: Nat, addr: Nat) { value: Snap<Slot<T>> }
+fn inspect<T: ?Discard>(s: &Storage<T>(1, 0)) -> u32
+    needs(@(matches!(s.value, Slot::Full(_))))
+{ 12 }
+fn relay(s: &Storage<u64>(1, 0)) -> u32
+    needs(@(matches!(s.value, Slot::Full(_))))
+{ inspect<u64>(&s) }
+"#;
+    let check = |source: &str| {
+        w.write("payload.prvb", source);
+        w.run(&["check", "payload.prvb", "--chapter13"])
+    };
+    for good in [
+        source.to_owned(),
+        source.replace("inspect<u64>", "inspect"),
+        source
+            .replace("relay(", "relay<U: ?Discard>(")
+            .replace("u64", "U"),
+        source
+            .replace("relay(", "relay<U: ?Discard>(")
+            .replace("u64", "[U; 2]"),
+        source.replace("u64", "(u32, bool)"),
+        source.replace("u64", "Ticket") + "\n#[derive(!Discard)]\nstruct Ticket { id: u32 }\n",
+    ] {
+        let out = check(&good);
+        assert!(out.status.success(), "{good}\n{}", text(&out));
+    }
+    for (bad, code) in [
+        (source.replace("inspect<u64>", "inspect<usize>"), "P0200"),
+        (source.replace("Storage<u64>(1", "Storage<u64>(2"), "P0224"),
+        (source.replacen("Slot::Full(_)", "Slot::Empty", 1), "P0312"),
+    ] {
+        let out = check(&bad);
+        assert!(
+            !out.status.success() && text(&out).contains(code),
+            "{bad}\n{}",
+            text(&out)
+        );
+    }
 }

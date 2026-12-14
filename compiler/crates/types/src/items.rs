@@ -2449,7 +2449,7 @@ pub(crate) fn index_parameters<S: Store>(
 /// parameters, or a parameter with no type, has none here: its arguments
 /// are not checked yet.
 pub(crate) fn prop_parameters(decl: Node<'_>) -> Option<Vec<(Node<'_>, Node<'_>)>> {
-    if decl.child(K::Generics).is_some() {
+    if decl.child(K::Generics).is_some() && !proverb_resolve::package::is_perm_record(decl) {
         return None;
     }
     let Some(params) = decl.child(K::Params) else {
@@ -3530,7 +3530,7 @@ fn collect_file(
             reader: &reader,
             interner: &mut sigs.interner,
             file: item.file,
-            generics: &[],
+            generics: sigs.adts.get(&id).map_or(&[], |adt| &adt.generics),
             scoped_indices: None,
             self_ty: None,
             diags: &mut sigs.diags,

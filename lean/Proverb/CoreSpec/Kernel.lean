@@ -1883,13 +1883,46 @@ def partibleContext (a I : String) : List (String × KTy) :=
    (p ++ "::full", .ty (.pi (.var p) (.sort 0))),
    (p ++ "::fin", .ty (.pi (.var p) (.var a)))]
 
+/-- Permission indices name a source type, which is finer than its
+snapshot. For example u64 and usize can have the same bounded model.
+Use the existing nominal product markers for the head and each argument.
+A parameter is replaced at the same time as its snapshot type, including
+under constructors. Unsupported types have no identifier. -/
+def identityName (a : String) := a ++ "::identity"
+
+def identityNode (head : String) (args : List KTm := []) : KTm :=
+  .shapeTy (positional ("permission/" ++ head) (args.map .scalar))
+
+partial def permissionIdentity : Ty → Option KTm
+  | .param x => some (.var (identityName x))
+  | .int w s size => some (identityNode s!"int/{w}/{s}/{size}")
+  | .char => some (identityNode "char")
+  | .bool => some (identityNode "bool")
+  | .float w => some (identityNode s!"float/{w}")
+  | .str => some (identityNode "str")
+  | .never => some (identityNode "never")
+  | .ptr t => do return identityNode "ptr" [← permissionIdentity t]
+  | .slice t => do return identityNode "slice" [← permissionIdentity t]
+  | .tuple ts => do return identityNode "tuple" (← ts.mapM permissionIdentity)
+  | .named n ts [] => do return identityNode ("named/" ++ n) (← ts.mapM permissionIdentity)
+  | .array t n => do
+    let length := KTm.pi (apps (c "Eq" [1]) [c "Nat", lenTm n, lenTm n]) unitTy
+    return identityNode "array" [← permissionIdentity t, length]
+  | _ => none
+
+/-- Only a parameterized permission record needs these additional indices. -/
+def usesPermissionIdentity (P : Program) : Bool :=
+  P.records.any fun r => r.indices.any fun i => i.1.endsWith "::identity"
+
 /-- The logical variables of the type parameters in scope. -/
 def scopeContext (P : Program) : List (String × KTy) :=
   P.scope.flatMap fun a =>
     if a.lengthParam then
       [(a.name, .ty (c "Nat")), (a.name ++ "::fits", .ty (natLe (.var a.name) (.nat (2^P.usize - 1))))]
     else
-    typeVarContext a.name ++ (broughtAt P a [] (.param a.name)).flatMap fun b =>
+    typeVarContext a.name ++
+    (if usesPermissionIdentity P then [(identityName a.name, .ty (.sort 1))] else []) ++
+    (broughtAt P a [] (.param a.name)).flatMap fun b =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
         let assocs := t.assocs.map (assocName a.name b.trait)
@@ -2369,7 +2402,10 @@ def fullPredicate (P : Program) (T : Ty) : Option KTm := do
 type, model type and model function. -/
 def typeVarTerms (P : Program) (image : Ty → KTm) (v : String) (T : Ty) : List (String × KTm) :=
   [(v, image T), (modelName v, modelImage P T), (modelFnName v, modelFn P T)] ++
-  ((fullPredicate P T).map fun f => (v ++ "::full", f)).toList
+  ((fullPredicate P T).map fun f => (v ++ "::full", f)).toList ++
+  (if usesPermissionIdentity P then
+    [(identityName v, (permissionIdentity T).getD (.unrepresented "a permission type argument"))]
+   else [])
 
 /-- Type arguments as terms for every logical variable of the type
 parameters `params`: snapshot types, model types and model functions,

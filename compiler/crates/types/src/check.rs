@@ -2384,6 +2384,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let item = self.cx.reader.item(prop);
         let file = item.file;
         let decl = self.cx.reader.tree(file).node(item.node);
+        let type_args = if proverb_resolve::package::is_perm_record(decl)
+            && decl.child(K::Generics).is_some()
+        {
+            let mut scratch = Vec::new();
+            let mut lower = self.type_lowerer();
+            lower.diags = &mut scratch;
+            let ty = lower.ty(path);
+            match lower.interner.kind(ty) {
+                Kind::Adt(_, args) => lower.interner.list(args).to_vec(),
+                _ => return,
+            }
+        } else {
+            vec![]
+        };
         let params: Vec<(Span, Ty)> = match (
             crate::items::prop_parameters(decl),
             self.cx.sigs.props.get(&prop),
@@ -2391,7 +2405,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Some(names), Some(tys)) => names
                 .iter()
                 .zip(tys)
-                .map(|(&(name, _), &ty)| (name.span(), ty))
+                .map(|(&(name, _), &ty)| {
+                    (
+                        name.span(),
+                        if type_args.is_empty() {
+                            ty
+                        } else {
+                            self.tys.subst(ty, &type_args)
+                        },
+                    )
+                })
                 .collect(),
             _ => Vec::new(),
         };

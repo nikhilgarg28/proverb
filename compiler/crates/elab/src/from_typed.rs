@@ -80,7 +80,7 @@ pub struct Env {
     /// Permission types, by path: values of these types are logical.
     pub perms: LayeredSet<String>,
     /// Arity of the stable value indices of stateful permission records.
-    pub record_indices: LayeredMap<String, usize>,
+    pub record_indices: LayeredMap<String, (usize, usize)>,
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
     pub enums: LayeredMap<String, Vec<(String, usize)>>,
@@ -550,7 +550,8 @@ impl Env {
                 }
                 t::DeclKind::Perm(p) => {
                     if !p.fields.is_empty() {
-                        env.record_indices.insert(path.clone(), p.indices.len());
+                        env.record_indices
+                            .insert(path.clone(), (p.type_params.len(), p.indices.len()));
                     }
                     env.perms.insert(path);
                 }
@@ -1602,7 +1603,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
         t::DeclKind::Perm(p) if p.fields.is_empty() && p.type_params.is_empty() => {
             Ok(Elaborated::Perm(name, p.linear))
         }
-        t::DeclKind::Perm(p) if p.type_params.is_empty() => {
+        t::DeclKind::Perm(p) if !p.fields.is_empty() => {
             // A permission's shape contains its state. Its owned fields
             // are transferred by the generated steps, never by projection.
             let names: Vec<_> = p
@@ -1613,16 +1614,27 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                 .collect();
             let logical: Vec<_> = (0..names.len() as u32).map(t::LocalId).collect();
             let mut scope = logic::Scope::new(&logical, &[], &names);
-            let indices = p
-                .indices
-                .iter()
-                .map(|i| {
-                    Ok((
-                        i.name.clone(),
-                        c::tree::id(st, &tys.logical_type(d.node, i.ty)?),
-                    ))
-                })
-                .collect::<R<_>>()?;
+            // Keep nominal identity separate from the snapshot type.
+            // State can use Snap<T> while two equal-width payloads need
+            // not be interchangeable. No user expression supplies either.
+            let mut indices = Vec::new();
+            for q in &p.type_params {
+                if q.length_param || !q.bounds.is_empty() || q.copy {
+                    return unsupported(
+                        d.node,
+                        "a permission parameter with a bound or a const length",
+                    );
+                }
+                let sort = c::tree::id(st, &c::TmTree::Sort { u: 1 });
+                indices.push((format!("{}::identity", q.name), sort));
+                indices.push((q.name.clone(), sort));
+            }
+            for i in &p.indices {
+                indices.push((
+                    i.name.clone(),
+                    c::tree::id(st, &tys.logical_type(d.node, i.ty)?),
+                ));
+            }
             let mut fields = Vec::new();
             let mut values = Vec::new();
             for f in &p.fields {

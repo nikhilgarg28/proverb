@@ -179,8 +179,10 @@ conversion. The caller cannot supply a representation witness.
   Keep a slot snapshot in state and a deed in a separate owned field.
   Preserve the final state through a mutable call. Reject mismatched
   indices and missing authority.
-- [ ] Instantiate storage records without conflating the identities
+- [x] Instantiate storage records without conflating the identities
   of payload types with equal snapshot representations.
+- [ ] Pack, unpack and forward a generic permission record through
+  checked erased helpers while preserving the state-dependent deed.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -937,3 +939,35 @@ On CPU 4, five alternating warm development checks had median process
 CPU times of 1.32 and 1.27 seconds on a range write, before and after.
 The ticket and record program measured 2.21 and 1.79 seconds. The
 overlapping ranges and other concurrent tests preclude a speed claim.
+
+### 2026-12-14, payload identity
+
+A generic storage permission carries the payload's nominal identity
+and its snapshot type as separate erased indices. Lean and the Rust
+kernel distinguish fixed-width integers from pointer-sized integers
+even on a target where their snapshots agree. In a separate Lean run
+I replaced the identity with the snapshot type. The wrong call then
+passed while the same-type control still passed.
+
+The 19 Chapter 13 tests passed, as did a separate comparison of 192
+pairs of nested type arguments. The new runnable Core case matched
+Lean with and without shared generic bodies. Source calls accepted
+explicit and inferred type arguments, abstract parameters, a nested
+array, a tuple and a linear product. Substitution of usize for u64
+failed with P0200. A different cell identity failed with P0224.
+An empty state did not satisfy a full-state reader (P0312).
+
+Five alternating warm development checks measured median process CPU
+times of 1.52 and 1.44 seconds on the range program and 2.06 and
+2.12 seconds on the record program, before and after. Both samples
+overlapped under concurrent load. These checks exercise explicit
+parameters of runtime functions. A separate erased generic helper
+still failed when returning its own permission. Bounds beyond
+`?Discard` on the permission declaration, const parameters on that
+declaration and payloads with unrepresented indices remain unsupported.
+
+All seven focused driver tests passed, including the four replay tests.
+The recorded type, typed tree and elaboration suites passed. Erasure
+matched Lean on 463 programs in each of the three modes. The separate
+Lean kernel executable from the preceding revision also completed,
+including all 122 deed cases and 611 JSON round trips.

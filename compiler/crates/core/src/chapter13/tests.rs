@@ -15,7 +15,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 820;
+const CORPUS_SIZE: usize = 822;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -752,4 +752,59 @@ fn lengths_have_a_kind_and_use_the_targets_usize_range() {
         )
         .is_none()
     );
+}
+
+#[test]
+fn permission_indices_keep_nested_payload_identity() {
+    use super::{
+        Len, LogicalTy, Ty,
+        kernel::{Kernel, permission_identity},
+    };
+    let mut st = super::new_store();
+    let k = Kernel::new(&mut st, super::prelude());
+    let payload = |seed: u32| {
+        let word = Ty::Int {
+            width: 64,
+            signed: seed & 1 != 0,
+            size: seed & 2 != 0,
+        };
+        let inner = Ty::Named {
+            name: if seed & 4 != 0 {
+                "left::Item"
+            } else {
+                "right::Item"
+            }
+            .into(),
+            args: vec![word],
+            indices: vec![],
+        };
+        let elem = if seed & 8 == 0 {
+            inner
+        } else {
+            Ty::Tuple { elems: vec![inner] }
+        };
+        Ty::Array {
+            elem: Box::new(elem),
+            len: Len::Lit {
+                n: (seed >> 4).into(),
+            },
+        }
+    };
+    let mut seed = 17_u32;
+    for _ in 0..32 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let index = |st: &mut Store, n| LogicalTy::Perm {
+            name: "Storage".into(),
+            indices: vec![permission_identity(st, &payload(n)).unwrap()],
+        };
+        let cell = index(&mut st, seed);
+        for bit in [0, 1, 2, 4, 8, 16] {
+            let other = index(&mut st, seed ^ bit);
+            assert_eq!(
+                k.conv(&mut st, &[], &cell, &other),
+                bit == 0,
+                "seed {seed} bit {bit}"
+            );
+        }
+    }
 }

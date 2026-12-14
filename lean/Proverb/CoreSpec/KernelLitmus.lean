@@ -418,6 +418,7 @@ structure TraitCase where
   impls : List Impl := [flagImpl]
   fns : List (String × Sig) := [("pair_get", pairGetSig)]
   bodies : List (String × S) := [("pair_get", pairGetBody)]
+  records : List PermRecord := []
   statics : List StaticDecl := []
   /-- Traits after `Flag`. -/
   traits : List TraitDecl := []
@@ -962,6 +963,7 @@ def traitProgram (P : Program) (t : TraitCase) : Program :=
   { P with
     traits := P.traits ++ [flagTrait] ++ t.traits, impls := P.impls ++ t.impls
     fns := P.fns ++ t.fns ++ [("main", t.sig)], bodies := t.bodies ++ [("main", t.body)]
+    records := P.records ++ t.records
     statics := P.statics ++ t.statics
     definitions := P.definitions ++ t.definitions
     inductives := P.inductives ++ t.inductives, bound := t.bound
@@ -2517,6 +2519,25 @@ def slotIs (A : KTm) (s : KTm) (want : String) (name := "Slot") : KTy :=
   .ty (eq (c "Bool") (.cases shape s (c "Bool") (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
     (c "Bool.true"))
 
+/-- A record carries both type identity and snapshot. Substituting
+only the latter would authorize an unrelated cell of the same width. -/
+def storageArgument (name : String) (received wanted : Ty) (expect : String) : TraitCase :=
+  let r : PermRecord :=
+    { name := "Storage", linear := true
+      indices := [(identityName "A", .sort 1), ("A", .sort 1), ("id", c "Nat")]
+      values := [("value", v "A")] }
+  let need (t : Ty) (snap : KTm) : NeedsParam KTy :=
+    { name := "s", mode := .shr, perm := true
+      ty := r.type [(permissionIdentity t).getD (.unrepresented "identity"), snap, .nat 1] }
+  let sig : Sig := { typeParams := [{ name := "T", maybeLinear := true }]
+                     needs := [need (.param "T") (v "T")], ret := .owned .bool }
+  let me : Sig := { needs := [need received (intTy 64 false)], ret := .owned .bool }
+  let body : S := .var "x" .bool (.assign (loc "x")
+    (.call {callee := .fn "read", types := [wanted]} [] [.perm "s" .shr] [] [])
+    (.ret (.copy (loc "x")) []))
+  { name, expect, records := [r], impls := [], sig := me, body, fns := [("read", sig)]
+    bodies := [("read", retTrue [])] }
+
 /-- The same abstract function runs in the source interpreter and after
 both shared and specialized erasure. The second proof names an equation
 about the payload, which cannot establish fullness. -/
@@ -2683,7 +2704,9 @@ def unionCases : List TraitCase :=
       (.assign (loc "s") (.slotArray (.copy (loc "a")) slots none)
         (.view "b" ex (loc "s") a (v h) [] body)))
     case_ name (slotDecl true) { ret := .owned u32 } prog expect
-  [ abstractFull "full contract accepts the matching tag" true "ok",
+  [ storageArgument "storage accepts its exact integer type" (.int 64 false false) (.int 64 false false) "ok",
+    storageArgument "storage rejects same width usize" (.int 64 false false) (.int 64 false true) "core.check.call",
+    abstractFull "full contract accepts the matching tag" true "ok",
     abstractFull "full contract rejects an empty argument" false "core.check.call",
     abstractEmpty "empty companion may end" false false "ok",
     abstractEmpty "empty companion cannot construct a payload" true false "core.check.trait",

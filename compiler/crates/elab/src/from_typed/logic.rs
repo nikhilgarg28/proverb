@@ -2325,25 +2325,37 @@ impl Types<'_> {
                 match root_perm(self.d.path_of(*path)) {
                     Some(r) if args.is_empty() && indices.is_empty() => Ok((Entry::Root(r), true)),
                     Some(_) => unsupported(node, "a permission in a contract"),
-                    // a declared opaque permission at its indices
-                    // (`perm Alive(k: Lifetime);`)
-                    None if args.is_empty() => {
-                        if let Some(arity) = self.env.record_indices.get(self.d.path_of(*path))
-                            && *arity != indices.len()
-                        {
-                            return unsupported(
-                                node,
-                                "a permission record without its declared indices",
-                            );
+                    None if args.is_empty() || self.record_ty(ty) => {
+                        let mut terms = Vec::new();
+                        if let Some(&arity) = self.env.record_indices.get(self.d.path_of(*path)) {
+                            if arity != (args.len(), indices.len()) {
+                                return unsupported(
+                                    node,
+                                    "a permission record without its declared indices",
+                                );
+                            }
+                            if !args.is_empty() {
+                                let st = &mut c::new_store();
+                                for &arg in args {
+                                    let payload = self.ty(st, node, arg)?;
+                                    let Some(id) = k::permission_identity(st, &payload) else {
+                                        return unsupported(
+                                            node,
+                                            "a permission with an unrepresented payload type",
+                                        );
+                                    };
+                                    terms.push(c::tree::tree(st, id));
+                                    terms.push(self.snapshot_type(node, arg)?);
+                                }
+                            }
                         }
-                        let indices = indices
-                            .iter()
-                            .map(|i| self.term(self.d.term(*i), s))
-                            .collect::<R<Vec<_>>>()?;
+                        for i in indices {
+                            terms.push(self.term(self.d.term(*i), s)?);
+                        }
                         Ok((
                             Entry::Perm {
                                 name: self.path(*path),
-                                indices,
+                                indices: terms,
                             },
                             true,
                         ))
