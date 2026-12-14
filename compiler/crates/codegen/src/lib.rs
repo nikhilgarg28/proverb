@@ -7,6 +7,7 @@ mod unit;
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 pub use unit::{ImageData, Unit, UnitPlan, UnitRequest, image_symbol};
 pub use verify::verify;
 
@@ -62,27 +63,27 @@ impl<'p> Interface<'p> {
 
 /// Publication can assign external names without changing any code or
 /// runtime type. Keeping this operation closed preserves linker evidence.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Exports {
     pub functions: Vec<(usize, String)>,
     pub structs: Vec<(usize, String)>,
 }
 
 impl Exports {
-    pub fn apply(self, program: &mut Program) -> Result<()> {
-        for (slot, name) in self.functions {
+    pub fn apply(&self, program: &mut Program) -> Result<()> {
+        for (slot, name) in &self.functions {
             program
                 .functions
-                .get_mut(slot)
+                .get_mut(*slot)
                 .ok_or("unknown exported function")?
-                .linkage = Linkage::Export(name);
+                .linkage = Linkage::Export(name.clone());
         }
-        for (slot, name) in self.structs {
+        for (slot, name) in &self.structs {
             program
                 .structs
-                .get_mut(slot)
+                .get_mut(*slot)
                 .ok_or("unknown exported struct")?
-                .linkage = Linkage::Export(name);
+                .linkage = Linkage::Export(name.clone());
         }
         Ok(())
     }
@@ -95,9 +96,17 @@ pub struct VerifiedProgram {
     // Before any linkage overrides. Never derived from a caller-supplied
     // change list or from the contents of the artifact store.
     source: std::sync::Weak<Program>,
-    program: std::sync::Arc<Program>,
-    plans: std::sync::Arc<unit::Plans>,
+    exports: Option<Arc<Exports>>,
+    program: Arc<Program>,
+    plans: Arc<unit::Plans>,
 }
+pub struct Publication {
+    pub verified: VerifiedProgram,
+    pub retained_checks: usize,
+    /// Functions copied to apply linkage overrides, independent of checks.
+    pub copied_functions: usize,
+}
+
 impl VerifiedProgram {
     pub fn new(program: Program, threads: usize) -> Result<Self> {
         Self::publish(program.into(), None, threads).map(|(verified, _)| verified)
@@ -106,41 +115,83 @@ impl VerifiedProgram {
     /// Validate an immutable candidate and count retained function checks.
     /// A new arena always gets fresh native plans and publication checks.
     pub fn publish(
-        program: std::sync::Arc<Program>,
+        program: Arc<Program>,
         previous: Option<&Self>,
         threads: usize,
     ) -> Result<(Self, usize)> {
         Self::validate(program, previous, None, threads)
     }
 
+    /// Consume the last publication so its storage can be reused after
+    /// all readers release it. A pinned reader always keeps its old image.
     pub fn publish_revision(
         revision: &proverb_erase::chapter13::Revision<'_>,
         exports: Exports,
-        previous: Option<&Self>,
+        previous: Option<Self>,
         threads: usize,
-    ) -> Result<(Self, usize)> {
-        let mut program = revision.ir().clone();
-        if !exports.functions.is_empty() || !exports.structs.is_empty() {
-            exports.apply(std::sync::Arc::make_mut(&mut program))?;
+    ) -> Result<Publication> {
+        let ir = revision.ir();
+        if exports.functions.is_empty() && exports.structs.is_empty() {
+            let (verified, retained_checks) =
+                Self::validate(ir.clone(), previous.as_ref(), Some(revision), threads)?;
+            return Ok(Publication {
+                verified,
+                retained_checks,
+                copied_functions: 0,
+            });
         }
-        Self::validate(program, previous, Some(revision), threads)
+        // The verifier reads no publication names. Preserve the old
+        // signatures until the new bodies pass, then release cached plans
+        // before testing whether any outstanding request pins the image.
+        let retained_checks = verify::verify_after(ir, previous.as_ref(), Some(revision), threads)?;
+        let reuse = previous.and_then(|old| {
+            let patch = revision.patch_since(&old.source)?;
+            if old.exports.as_deref() != Some(&exports) {
+                return None;
+            }
+            drop(old.plans);
+            let mut program = Arc::try_unwrap(old.program).ok()?;
+            for &i in &patch.functions {
+                program.functions[i].clone_from(&ir.functions[i]);
+            }
+            for &i in &patch.statics {
+                program.statics[i].clone_from(&ir.statics[i]);
+            }
+            Some((program, patch.functions.len()))
+        });
+        let (mut program, copied_functions) =
+            reuse.unwrap_or_else(|| (ir.as_ref().clone(), ir.functions.len()));
+        // A changed bridge body may have restored internal linkage.
+        exports.apply(&mut program)?;
+        foreign::validate_interface(&program)?;
+        Ok(Publication {
+            verified: Self {
+                source: Arc::downgrade(ir),
+                exports: Some(Arc::new(exports)),
+                program: Arc::new(program),
+                plans: Default::default(),
+            },
+            retained_checks,
+            copied_functions,
+        })
     }
 
     fn validate(
-        program: std::sync::Arc<Program>,
+        program: Arc<Program>,
         previous: Option<&Self>,
         revision: Option<&proverb_erase::chapter13::Revision<'_>>,
         threads: usize,
     ) -> Result<(Self, usize)> {
-        if let Some(old) = previous.filter(|p| std::sync::Arc::ptr_eq(&program, &p.program)) {
+        if let Some(old) = previous.filter(|p| Arc::ptr_eq(&program, &p.program)) {
             return Ok((old.clone(), program.functions.len()));
         }
-        let source = std::sync::Arc::downgrade(revision.map_or(&program, |r| r.ir()));
+        let source = Arc::downgrade(revision.map_or(&program, |r| r.ir()));
         let retained = verify::verify_after(&program, previous, revision, threads)?;
         foreign::validate_interface(&program)?;
         Ok((
             Self {
                 source,
+                exports: None,
                 program,
                 plans: Default::default(),
             },
@@ -153,7 +204,7 @@ impl VerifiedProgram {
         previous: Option<&Self>,
         threads: usize,
     ) -> Result<Self> {
-        Self::publish_revision(revision, Exports::default(), previous, threads)
+        Self::validate(revision.ir().clone(), previous, Some(revision), threads)
             .map(|(verified, _)| verified)
     }
 

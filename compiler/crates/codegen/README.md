@@ -161,6 +161,16 @@ and keeps a weak reference to the original arena. Each new publication
 validates types, initializers and the foreign interface and starts with
 fresh native plans. Each launch checks its own bindings and entry ABI.
 
+The live driver hands the previous publication back to the compiler.
+With identical exports and an exact link patch, the compiler can reuse
+its storage. It drops cached unit plans before trying to take ownership.
+If any reader still owns the arena, publication copies the current linked
+program and leaves the old one intact. Otherwise it copies just the
+relocated functions and updated scalar statics. Both paths reapply the
+exports and check the foreign interface. The `published-function` counter
+reports function copies for publication only. A target without exports
+shares the linked program directly.
+
 When the linker identifies the exact predecessor, check the local indices
 and signatures of the relocated functions. If the modes and types of their
 actual parameter locals and result types match, check only those bodies.
