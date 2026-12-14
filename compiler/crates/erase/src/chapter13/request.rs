@@ -35,6 +35,19 @@ pub enum DataRef<'a> {
     Record(&'a c::Ty),
 }
 
+impl Instance {
+    pub(super) fn root(name: &str, sig: &c::FnSig) -> Option<Self> {
+        if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
+            return None;
+        }
+        Some(Self {
+            name: name.into(),
+            types: vec![],
+            key: InstanceKey::root(name),
+        })
+    }
+}
+
 impl<'p> Erasure<'p> {
     pub fn new(
         checked: &Checked13<'p>,
@@ -77,16 +90,9 @@ impl<'p> Erasure<'p> {
 
     pub fn root(&self, name: &str) -> Option<Request<'_, 'p>> {
         let sig = self.cx.fns.get(name)?;
-        if sig.erased || sig.intrinsic.is_some() || !sig.type_params.is_empty() {
-            return None;
-        }
         Some(Request {
             plan: self,
-            instance: Instance {
-                name: name.into(),
-                types: vec![],
-                key: InstanceKey::root(name),
-            },
+            instance: Instance::root(name, sig)?,
         })
     }
 
@@ -102,6 +108,20 @@ impl<'e, 'p> Request<'e, 'p> {
     pub fn identity(&self) -> &InstanceKey {
         &self.instance.key
     }
+    /// Link this instance at slot zero with just its transitive imports.
+    /// This is a projection of a checked revision, not the batch erasure
+    /// validation gate. Consumers must still verify the resulting IR.
+    pub fn collect(&self, threads: usize) -> Result<Program> {
+        let plan = self.plan;
+        link::link_with(
+            &plan.cx,
+            link::Roots::One(&self.instance),
+            threads.into(),
+            |inst| link::lower_one(&plan.cx, plan.policy, &inst).map(|l| (l, ())),
+            |_, _| {},
+        )
+    }
+
     pub fn lower(&self) -> Result<LocalBody<'e, 'p>> {
         let body = link::lower_one(&self.plan.cx, self.plan.policy, &self.instance)?;
         Ok(LocalBody {

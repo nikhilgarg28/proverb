@@ -319,6 +319,7 @@ impl<'p> PendingRevision<'_, 'p> {
         let mut retained_instances = 0;
         let ir = link::link_with(
             cx,
+            link::Roots::All,
             schedule,
             |input| {
                 if let Some(&old) = prior.get(&input.key)

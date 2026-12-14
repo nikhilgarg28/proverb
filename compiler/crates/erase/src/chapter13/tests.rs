@@ -135,6 +135,10 @@ fn a_request_can_follow_a_generic_edge_without_collecting_the_program() {
     let main = plan.root("main").unwrap().lower().unwrap();
     let callee = main.callees().find(|r| matches!(r.identity(), InstanceKey::Function { name, arguments } if name == "get_or" && !arguments.is_empty())).unwrap();
     let single = callee.lower().unwrap();
+    let projected = callee.collect(3).unwrap();
+    assert_eq!(projected, callee.collect(1).unwrap());
+    assert_eq!(projected.function_symbol(0), callee.identity().symbol());
+    assert!(!projected.functions.iter().any(|f| f.name == "main"));
     let linked = plan.collect(2).unwrap();
     let f = linked
         .functions
@@ -216,7 +220,17 @@ fn data_imports_can_be_requested_before_linking() {
     assert!(records > 0);
     let linked = plan.collect(3).unwrap();
     assert_eq!(linked, plan.collect(1).unwrap());
+    let projected = plan.root("main").unwrap().collect(3).unwrap();
     for (name, offset, target, symbol) in targets {
+        let slot = projected
+            .statics
+            .iter()
+            .position(|s| s.name == name)
+            .unwrap();
+        let Operand::Function(j) = projected.statics[slot].init[offset] else {
+            panic!("missing projected address")
+        };
+        assert_eq!(projected.function_symbol(j), symbol);
         let item = linked.statics.iter().find(|s| s.name == name).unwrap();
         let Operand::Function(i) = item.init[offset] else {
             panic!("missing function address")
@@ -229,10 +243,13 @@ fn data_imports_can_be_requested_before_linking() {
 #[test]
 fn a_named_static_can_be_requested_without_any_table() {
     let mut st = c::new_store();
-    let p = corpus_program(
+    let mut p = corpus_program(
         &mut st,
         "statics-a-string-literal-s-static-held-shared.accept.json",
     );
+    let mut other = p.statics[0].clone();
+    other.name = "unrelated".into();
+    p.statics.make_mut().insert(0, other);
     let checked = Checked13::new(&mut st, &p).unwrap();
     let plan = Erasure::new(
         &checked,
@@ -241,6 +258,9 @@ fn a_named_static_can_be_requested_without_any_table() {
     )
     .unwrap();
     let main = plan.root("main").unwrap().lower().unwrap();
+    let projected = plan.root("main").unwrap().collect(2).unwrap();
+    assert_eq!(projected.statics.len(), 1);
+    assert_eq!(projected.statics[0].name, "%str0");
     let request = main.data_requests().next().unwrap();
     assert_eq!(request.identity().unwrap(), DataKey::Static("%str0".into()));
     let data = request.lower().unwrap();
