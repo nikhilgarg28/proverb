@@ -455,7 +455,12 @@ impl Env {
     /// whose definitions also implement the compiler's primitive reductions.
     pub(crate) fn source(mut self, decls: &[t::TypedDecl]) -> Self {
         for d in decls {
-            if matches!(d.kind, t::DeclKind::LogicFn(_)) {
+            // A derived structural relation is the model's field-wise
+            // definition (gen.derive.model.relations). A handwritten
+            // implementation with the same name remains opaque.
+            if let t::DeclKind::LogicFn(f) = &d.kind
+                && !f.attrs.structural_comparison
+            {
                 self.source_logic
                     .insert(d.path_of(d.path).to_string(), false);
             }
