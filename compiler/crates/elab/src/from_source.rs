@@ -677,15 +677,13 @@ impl Test for S {
     fn read(&mut self) -> (n: ResultValue) gives(@(unfold!(Self::pred(n.value)))) { ResultValue { value: 7 } }
 }
  "#;
-        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
-        let checked = proverb_types::check_with_locals(&resolved, 1);
-        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
-        let own = own_trees(&resolved, &checked).expect("typed trees");
-        let st = &mut c::new_store();
-        let env = Env::empty(64).source(&own).with(st, &own);
-        let (p, _) = elaborate_program_with_origins(st, &env, &own).expect("restated contract");
-        crate::from_typed::fill_holes(st, &mut p.after(c::prelude())).unwrap();
+        check_example(text).unwrap();
+        let written = text.replace("unfold!(Self::pred(n))", "n === 7");
+        check_example(&written).unwrap();
+        let different = written
+            .replace("n === 7", "n === 8")
+            .replace("Prop { n === 8 }", "Prop { n === 7 }");
+        assert!(check_example(&different).is_err());
     }
 
     #[test]

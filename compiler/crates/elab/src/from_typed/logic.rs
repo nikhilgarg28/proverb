@@ -4746,6 +4746,17 @@ impl Types<'_> {
             _ => self.logical_type(node, f.ret)?,
         };
         let path = self.d.path_of(self.d.path);
+        if with_body && let Some(calls) = self.env.law_calls.get(path) {
+            let props = domains.iter().chain([&ret]);
+            let sites = opened.iter_mut().chain([&mut return_openings]);
+            for ((prop, sites), call) in props.zip(sites).zip(calls) {
+                if let Some((pred, args)) = call
+                    && let Some(site) = super::restate::written(self.env, node, pred, args, prop)?
+                {
+                    sites.push(site);
+                }
+            }
+        }
         let mut adapter = (with_body && self.env.restated.contains(path)).then(|| {
             Box::new(super::restate::logical(
                 path,
