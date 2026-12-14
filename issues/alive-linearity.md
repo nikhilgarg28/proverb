@@ -47,3 +47,13 @@ Reopened after owner review. The migration left the library declaration
 unchanged. The typed declaration takes its linearity from `adt.not_discard`.
 The translator passes that bit to Core, where `is_linear` and `no_linear`
 control leftover permissions. The old negative test remains in place.
+
+### 2026-12-14, PR #242, lowering and tests
+
+More precisely, opaque permissions go through `typed_out::emit_perm`,
+which reads `declared_class` directly. Permission records use
+`adt.not_discard` from that same query. No name-specific linearity
+override exists. Three compiler tests for argument reservation and
+control flow used empty functions that swallowed owned Alive inputs.
+Replace those functions with required trait methods. The caller must
+transfer the permission without assuming how an implementation ends it.
