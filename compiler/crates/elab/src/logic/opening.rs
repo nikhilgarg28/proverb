@@ -424,11 +424,7 @@ impl Context<'_> {
             ));
         }
         let world = &self.resolved.world;
-        if !crate::logical_access::descendant(
-            world,
-            world.file(f.file).module,
-            world.file(self.file).module,
-        ) {
+        if !world.is_descendant(world.file(f.file).module, world.file(self.file).module) {
             return Err(self.denied(
                 at,
                 "the proof's module is neither the defining module nor a descendant",
@@ -437,26 +433,27 @@ impl Context<'_> {
         }
         if let Some(owner) = f.owner
             && !self.scope().and_then(|f| f.owner).is_some_and(|i| {
-                let caller = crate::logical_access::constructor(
+                let caller = proverb_types::logical_access::constructor(
                     self.checked,
                     self.checked.sigs.impls[i.0 as usize].self_ty,
                 );
-                let owner = crate::logical_access::constructor(
+                let owner = proverb_types::logical_access::constructor(
                     self.checked,
                     self.checked.sigs.impls[owner.0 as usize].self_ty,
                 );
                 owner.is_some()
-                    && crate::logical_access::permits(
+                    && proverb_types::logical_access::access(
                         world,
-                        crate::logical_access::Context {
+                        proverb_types::logical_access::Context {
                             module: world.file(self.file).module,
                             receiver: caller,
                         },
-                        crate::logical_access::Context {
+                        proverb_types::logical_access::Context {
                             module: world.file(f.file).module,
                             receiver: owner,
                         },
                     )
+                    .is_ok()
             })
         {
             return Err(self.denied(
