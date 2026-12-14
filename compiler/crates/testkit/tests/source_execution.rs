@@ -185,6 +185,7 @@ fn erase_concrete_and_recursive_trait_evidence() {
         include_str!("../../elab/tests/generic-member-certificates.prvb"),
         include_str!("../../elab/tests/generic-own-operation-contracts.prvb"),
         include_str!("../../elab/tests/generic-implementation-laws.prvb"),
+        include_str!("../../elab/tests/generic-implementation-defaults.prvb"),
         include_str!("../../elab/tests/generic-implementation-contracts.prvb"),
         include_str!("../../elab/tests/generic-recursive-contracts.prvb"),
         include_str!("../../elab/tests/generic-recursive-member.prvb"),
@@ -243,4 +244,64 @@ fn main() -> u32 needs(Abort) {
 }
 "#,
     );
+}
+
+#[test]
+fn logical_associated_types_erase_after_source_witnesses_are_checked() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/logical-associated-witness.prvb"
+    ));
+}
+
+#[test]
+fn scalar_receiver_snapshots_survive_source_checking_and_erase() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-self-witness.prvb"));
+}
+
+#[test]
+fn record_snapshots_and_enum_snapshot_signatures_erase() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/aggregate-snapshot-witness.prvb"
+    ));
+}
+
+#[test]
+fn concrete_entry_snapshots_erase_in_each_compile_profile() {
+    assert_source_returns_42(include_str!("../../elab/tests/scalar-entry-snapshot.prvb"));
+}
+
+#[test]
+fn aggregate_generic_models_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-struct-models.prvb"));
+}
+
+#[test]
+fn enum_generic_models_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/generic-enum-models.prvb"));
+}
+
+#[test]
+fn signed_generic_models_execute_in_both_profiles_and_all_backends() {
+    source::compare(
+        include_str!("../../elab/tests/generic-signed-models.prvb"),
+        "returns -42",
+        false,
+    );
+}
+
+#[test]
+fn checked_snapshot_signatures_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-signatures.prvb"));
+}
+
+#[test]
+fn checked_scalar_snapshot_reads_erase_in_both_profiles() {
+    assert_source_returns_42(include_str!("../../elab/tests/snapshot-reads.prvb"));
+}
+
+#[test]
+fn generic_while_conditions_execute_in_both_profiles() {
+    assert_source_returns_42(include_str!(
+        "../../elab/tests/generic-while-conditions.prvb"
+    ));
 }
