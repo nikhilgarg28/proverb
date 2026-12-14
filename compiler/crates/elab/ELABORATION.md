@@ -59,6 +59,18 @@ driver loads the checked program and its elaboration environment as a
 prefix. The type worker exports each client function before releasing
 its expression tables.
 
+The client environment indexes runtime structs and logical functions
+separately. Model lookup uses both namespaces. Trait member lookup and
+the dependency walk reuse the logical index. During a retry, only
+functions missing a type or definition need another visit.
+
+For a runtime function with proof parameters, the environment exports
+the logical binder names and proposition patterns used for argument
+inference and proof folding. The same routine builds the leading
+`needs` entries when the function elaborates. Only the owner interns
+its full signature and publishes its proof holes. Erased steps use
+their own parameter slots because permissions can precede proofs.
+
 In a live target with launch requests, that worker also compares the
 typed tree against the previous input and prepares the matching raw
 declaration. The result

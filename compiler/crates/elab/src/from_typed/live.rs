@@ -381,7 +381,8 @@ mod tests {
         let target = proverb_target::Target::host();
         let std = StdPrefix::new(target, 1);
         let prefix = TypesPrefix::new(&std, 1);
-        let source = "fn value() -> (r: u32) gives(@(r === 12345)) { 12345u32 }";
+        let source =
+            "fn value(x: u32, h: @(x < 10)) -> (r: u32) gives(@(r === 12345)) { 12345u32 }";
         let sources = PackageSource::from_example(source);
         let parsed = parse_all(&sources, 1);
         let resolved = resolve_beside(&std, sources, parsed, 1);
@@ -399,7 +400,15 @@ mod tests {
         let env = Env::of(&mut st, 64, &decls);
         let header = st.len();
         assert_eq!(env.gives["example::value"], 1);
-        elaborate(&mut st, &env, &decls[0]).unwrap();
+        let (_, patterns) = &env.fn_proofs["example::value"];
+        assert_eq!(patterns.len(), 1);
+        let Elaborated::Fn(item) = elaborate(&mut st, &env, &decls[0]).unwrap() else {
+            unreachable!();
+        };
+        let c::LogicalTy::Ty { r#type } = &item.sig.needs[0].ty else {
+            unreachable!();
+        };
+        assert_eq!(patterns[0], c::tree::tree(&st, *r#type));
         assert_eq!(header, initial);
         assert!(st.len() > initial);
     }
