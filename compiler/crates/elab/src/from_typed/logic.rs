@@ -565,6 +565,20 @@ impl Types<'_> {
     /// The sort of a value's model: a run-time integer's is `Nat` or `Int`,
     /// a `bool`'s `Bool` (`logic.model`).
     fn model_sort(&self, node: t::NodeId, ty: t::TyId) -> R<Sort> {
+        // A custom model can project a type argument's model, as
+        // Ref<k, T> does. Compare the instantiated model, not the
+        // nominal carrier or its runtime representation.
+        let carrier = self.concrete_model(ty).unwrap_or(ty);
+        if let t::Ty::Adt { path, args, .. } = self.d.ty(carrier)
+            && self.env.own_models.contains_key(self.d.path_of(*path))
+        {
+            let model = self.own_model_type(node, self.d.path_of(*path), args)?;
+            for sort in [Sort::Nat, Sort::Int, Sort::Bool, Sort::Prop] {
+                if model == sort_type(sort) {
+                    return Ok(sort);
+                }
+            }
+        }
         Ok(match self.d.ty(ty) {
             t::Ty::Int(i) if self.int(*i).1 => Sort::Int,
             t::Ty::Int(_) | t::Ty::Char => Sort::Nat,
@@ -4363,7 +4377,10 @@ impl Types<'_> {
         let [x, y] = &args[..] else {
             return unsupported(node, "an operator with this many operands");
         };
-        let (sx, sy) = (self.sort(x.node, x.ty)?, self.sort(y.node, y.ty)?);
+        let (sx, sy) = (
+            self.model_sort(x.node, x.ty)?,
+            self.model_sort(y.node, y.ty)?,
+        );
         let common = if sx == Sort::Int || sy == Sort::Int {
             Sort::Int
         } else {
@@ -4943,10 +4960,13 @@ impl Types<'_> {
         // reference to a field of Self would require the very witness
         // being constructed (possibly through another default).
         if let Some(m) = default
-            && self.env.interfaces[&m.r#trait].members.iter().any(|(name, _)| {
-                let field = field_var(name);
-                value.any_var(&|x| x == field)
-            })
+            && self.env.interfaces[&m.r#trait]
+                .members
+                .iter()
+                .any(|(name, _)| {
+                    let field = field_var(name);
+                    value.any_var(&|x| x == field)
+                })
         {
             return Err(super::Unsupported {
                 node,
@@ -4954,7 +4974,9 @@ impl Types<'_> {
                 diagnostic: Some(super::SourceError {
                     file: self.d.file,
                     code: crate::codes::PROOF_NOT_FOUND.0,
-                    message: super::SourceMessage::Plain("this logical default depends on its own witness"),
+                    message: super::SourceMessage::Plain(
+                        "this logical default depends on its own witness",
+                    ),
                     help: "Establish the law independently of the default being defined.".into(),
                 }),
                 internal: false,
@@ -5018,7 +5040,7 @@ impl Types<'_> {
         let node = e.node;
         let sorts = args
             .iter()
-            .map(|a| self.sort(a.node, a.ty))
+            .map(|a| self.model_sort(a.node, a.ty))
             .collect::<R<Vec<_>>>()?;
         // The sort the operands meet at: `Int` when one of them is.
         let common = if sorts.contains(&Sort::Int) {

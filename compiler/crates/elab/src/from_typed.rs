@@ -2011,7 +2011,9 @@ fn build_interface(
                 iface.laws.insert(m.clone());
             }
             if f.body.is_some() {
-                iface.defaults.insert(m.clone(), md.path_of(md.path).to_string());
+                iface
+                    .defaults
+                    .insert(m.clone(), md.path_of(md.path).to_string());
             }
             iface.members.push((m.clone(), ty));
             // later members' types may call it through `Self`'s bound
@@ -2065,6 +2067,8 @@ pub struct FnOrigins {
     pub unwritten: Vec<Unwritten>,
     computations: Option<ComputationSites>,
     proof_result: Option<t::NodeId>,
+    /// Initial simple lets correspond in order to kernel LetE nodes.
+    pub(crate) logical_bindings: Vec<t::NodeId>,
 }
 
 impl FnOrigins {
@@ -2237,7 +2241,17 @@ fn elaborate_program_over(
                 .and_then(|body| body.tail.as_deref())
                 .filter(|_| matches!(d.ty(f.ret), t::Ty::Proof(_)))
                 .map(|tail| tail.node);
-            if def.computations.is_some() || proof_result.is_some() {
+            let logical_bindings: Vec<_> = f
+                .body
+                .iter()
+                .flat_map(|b| &b.stmts)
+                .map_while(|stmt| match stmt {
+                    t::Stmt::Let { init: Some(e), .. } => Some(e.node),
+                    _ => None,
+                })
+                .collect();
+            if def.computations.is_some() || proof_result.is_some() || !logical_bindings.is_empty()
+            {
                 origins.push(FnOrigins {
                     identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
                     name: path,
@@ -2246,6 +2260,7 @@ fn elaborate_program_over(
                     origins: Origins::default(),
                     computations: def.computations.clone(),
                     proof_result,
+                    logical_bindings,
                     unwritten: vec![],
                 });
             }
@@ -2287,6 +2302,7 @@ fn elaborate_program_over(
                     origins: o,
                     computations: None,
                     proof_result: None,
+                    logical_bindings: vec![],
                     unwritten,
                 });
                 if let Some(b) = body {
