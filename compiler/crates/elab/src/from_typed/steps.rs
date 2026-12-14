@@ -20,9 +20,14 @@ use proverb_typed as t;
 
 use super::{R, Types, holes, logic, unsupported};
 
-// These are private Core fields. Neither name is a source identifier.
+// These are private Core fields. Their names are not source identifiers.
 const SAVED: &str = "$snapshot:";
 const EQUATION: &str = "$equation:";
+const EVIDENCE: &str = "$evidence:";
+
+pub(super) fn evidence_name(field: &str) -> String {
+    format!("{EVIDENCE}{field}")
+}
 
 pub(super) fn saved_name(field: &str) -> String {
     format!("{SAVED}{field}")
@@ -611,7 +616,7 @@ impl StepBody<'_, '_> {
                     .count()
                     + r.fields
                         .iter()
-                        .filter(|(x, _)| !x.starts_with(EQUATION))
+                        .filter(|(x, _)| !x.starts_with(EQUATION) && !x.starts_with(EVIDENCE))
                         .count()
         {
             return unsupported(e.node, "a permission literal with another layout");
@@ -642,7 +647,7 @@ impl StepBody<'_, '_> {
                 });
                 continue;
             }
-            let a = field(x)?;
+            let a = field(x.strip_prefix(EVIDENCE).unwrap_or(x))?;
             if matches!(ty, c::LogicalTy::Ty { .. }) {
                 let mut scope = logic::Scope::in_body(&logical, &self.names, self.next_id);
                 let value = self.tys.term(a, &mut scope)?;
@@ -714,7 +719,7 @@ impl StepBody<'_, '_> {
         }
         let mut binds = vec![];
         for (x, ty) in &r.fields {
-            if x.starts_with(EQUATION) {
+            if x.starts_with(EQUATION) || x.starts_with(EVIDENCE) {
                 binds.push(self.fresh("snapshot"));
                 continue;
             }

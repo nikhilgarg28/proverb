@@ -254,12 +254,17 @@ fn build(
     emit(ir, entry, loaded, options, timings, toolchain)
 }
 
-/// Resolve a failed proof to the actual permission literal. Other
-/// steps can use the same parameter name for an ordinary argument.
-fn record_proof_field<'a>(
+enum PermissionProof<'a> {
+    Field(&'a str),
+    Argument,
+}
+
+/// Resolve a failed proof at the call. Generated record constructors
+/// also have ordinary data arguments, which are not proof obligations.
+fn permission_proof<'a>(
     source: &Chapter13,
     error: &'a proverb_core::chapter13::error::CoreError,
-) -> Option<&'a str> {
+) -> Option<PermissionProof<'a>> {
     use proverb_core::chapter13::{Callee, LogicalTy, RVal, Stmt, error::Rule};
     if error.rule != Rule::CheckCall {
         return None;
@@ -294,13 +299,21 @@ fn record_proof_field<'a>(
     let Callee::Fn { g } = &f.callee else {
         return None;
     };
-    let record = g.strip_suffix("::new")?;
-    let definition = source.program.records.iter().find(|r| r.name == record)?;
-    definition
-        .fields
-        .iter()
-        .any(|(name, ty)| name == field && matches!(ty, LogicalTy::Ty { .. }))
-        .then_some(field)
+    if let Some(record) = g.strip_suffix("::new")
+        && let Some(definition) = source.program.records.iter().find(|r| r.name == record)
+    {
+        return definition
+            .fields
+            .iter()
+            .any(|(name, ty)| name == field && matches!(ty, LogicalTy::Ty { .. }))
+            .then(|| PermissionProof::Field(field.strip_prefix("$evidence:").unwrap_or(field)));
+    }
+    // The ordinary logical parameters of a source step are in its
+    // generic arguments. Its non-permission needs are proofs, as are
+    // the corresponding needs of a runtime source function.
+    let (_, sig) = source.program.fns.iter().find(|(name, _)| name == g)?;
+    (sig.needs.iter().any(|q| q.perm) && sig.needs.iter().any(|q| !q.perm && q.name == field))
+        .then_some(PermissionProof::Argument)
 }
 
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
@@ -370,12 +383,19 @@ fn build_chapter13(
                 )
             } else if matches!(e.rule, proverb_core::chapter13::error::Rule::CheckHold | proverb_core::chapter13::error::Rule::CheckApart) {
                 Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
-            } else if let Some(field) = record_proof_field(source, &e) {
-                Failure::new(
-                    proverb_elab::codes::PROOF_NOT_FOUND.0,
-                    format!("the proof for `{field}` does not match the permission's state"),
-                    "Provide a proof about the permission being transferred and the values stored with it.",
-                )
+            } else if let Some(proof) = permission_proof(source, &e) {
+                match proof {
+                    PermissionProof::Field(field) => Failure::new(
+                        proverb_elab::codes::PROOF_NOT_FOUND.0,
+                        format!("the proof for `{field}` does not match the permission's state"),
+                        "Provide a proof about the permission being transferred and its current state.",
+                    ),
+                    PermissionProof::Argument => Failure::new(
+                        proverb_elab::codes::PROOF_NOT_FOUND.0,
+                        "this proof does not establish the permission requirement at this call",
+                        "Pass a proof about the same permission and its current state.",
+                    ),
+                }
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckJoin
                 && e.detail.starts_with("the proof for ") && e.detail.ends_with(" does not check")
                 && source.program.fns.iter().any(|(name, sig)| *name == e.decl && sig.erased)

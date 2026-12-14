@@ -2753,7 +2753,30 @@ def borrowInner (name expect : String) (field : String := "held")
   { name, expect, impls := [], sig, body, records := [r], fns := [("read", loan)]
     bodies := [("read", if runtime then retTrue give else retUnit give)] }
 
+/-- A borrowed record carries its proof about its own stored state.
+The caller deliberately uses the field name as an index variable. -/
+def certifiedBorrow (name field source index expect : String) (nested := false) : TraitCase :=
+  let ty := if nested then KTm.shapeTy (.record "Child" (.ofList [("live", .scalar boolTy)])) else boolTy
+  let tag (t : KTm) := if nested then KTm.field t "live" else t
+  let r : PermRecord :=
+    { name := "Certified", linear := true, indices := [("wanted", boolTy)]
+      values := [("tag", ty)]
+      fields := [("evidence", .ty (eq boolTy (tag (v "tag")) (v "wanted")))] }
+  let sig : Sig :=
+    { generic := [("tag", .ty boolTy), ("other", .ty boolTy)]
+      needs := [{name := "a", mode := .shr, ty := r.type [v "tag"], perm := true},
+                {name := "b", mode := .shr, ty := r.type [v "tag"], perm := true}]
+      ret := .owned .bool
+      gives := [("same", .ty (eq boolTy (tag (.field (v source) "tag")) (v index)))] }
+  {name, expect, impls := [], sig, body := retTrue [.term (.field (v "a") field)], records := [r]}
+
 def wrappedCases : List TraitCase := [
+  certifiedBorrow "a borrowed proof can read a saved child" "evidence" "a" "tag" "ok" true,
+  certifiedBorrow "a saved child proof cannot certify its sibling" "evidence" "b" "tag" "core.check.join" true,
+  certifiedBorrow "a borrowed record carries evidence about its state" "evidence" "a" "tag" "ok",
+  certifiedBorrow "borrowed evidence belongs to its own state" "evidence" "b" "tag" "core.check.join",
+  certifiedBorrow "borrowed evidence keeps the supplied index" "evidence" "a" "other" "core.check.join",
+  certifiedBorrow "a borrowed value cannot serve as evidence" "tag" "a" "tag" "core.check.join",
   borrowInner "a runtime call reads the owned child" "ok" (runtime := true),
   borrowInner "a runtime call rejects a sibling equation" "core.check.call" (field := "second") (runtime := true),
   borrowInner "a borrowed child exposes its saved snapshot" "ok",

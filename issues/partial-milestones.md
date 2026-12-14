@@ -222,6 +222,9 @@ conversion. The caller cannot supply a representation witness.
   calls. Preserve the exact saved state through the return proof.
 - [x] Prove storage agreement for two possibly aliased borrows in
   the heap model without assuming joint ownership of two fractions.
+- [x] Project proofs about the state of a borrowed record, including
+  nested full and empty slot evidence. Accept matching explicit and
+  inferred proofs. Reject a sibling's evidence in both call modes.
 - [ ] Connect these steps to source permissions and checked storage
   accessors under RFC 0076. Test init, take and retyping under
   exclusive ownership, including failure with an outstanding share.
@@ -1477,3 +1480,28 @@ had Cranelift medians of 42.2 and 60.8 ms. A repeat with 12 pairs gave
 time 4.18 and 4.15 s. Other builds overlapped the end of the second
 run too. The direction changed between runs and the ranges overlap.
 These measurements cannot resolve a small change in compile time.
+
+### 2026-12-14, evidence on a borrowed permission
+
+The old compiler rejected a direct empty proof and a nested full proof
+with P0312. The new snapshot stores a dependent proof over its own
+data, using the existing record proof representation. The constructor
+must supply it. A proof referring to the owned child is checked both
+at that child and at its saved description, whose equality the
+constructor must already establish. Opening still yields the original
+proof about the owned field. The child stays with the parent on reads.
+
+The first version lost the shape of a saved snapshot bound inside the
+proof family. Both checkers now recover the declared shape. Six focused
+Lean exports cover a borrowed state, a nested child, a substituted
+index with the same name as a field, and attempts to use another
+record or the data itself. All 20 Core tests passed over 874 exported
+programs and 17 source test groups passed. A mismatched proof at
+a runtime or erased call previously produced an internal error. It
+now produces P0312 at the call. The new tests also exercise inferred
+evidence and an explicit proof argument. These are permission checks.
+They do not create heap cells or allow a snapshot to grant ownership.
+
+The 562 Lean behavior cases passed. All 26 selected driver and replay
+tests passed, including the whole-value diagnostic, and workspace
+Clippy passed.

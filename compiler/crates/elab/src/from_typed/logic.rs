@@ -4994,6 +4994,13 @@ impl Types<'_> {
     ) -> R<c::TmTree> {
         let f = if self.record_ty(e.ty) {
             super::steps::saved_name(field)
+        } else if matches!(self.d.ty(e.ty), t::Ty::Proof(_))
+            && let t::Ty::Adt { path, .. } = self.d.ty(base.ty)
+            && let Some(r) = self.env.records.get(self.d.path_of(*path))
+            && let evidence = super::steps::evidence_name(field)
+            && r.fields.iter().any(|(f, _)| *f == evidence)
+        {
+            evidence
         } else {
             field.to_string()
         };

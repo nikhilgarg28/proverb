@@ -915,20 +915,7 @@ impl Env {
                 let Ok(Elaborated::Record(record)) = elaborate(st, &env, d) else {
                     return true;
                 };
-                // Match PermRecord.shape. Only the value fields
-                // participate in snapshot equality, in declaration order.
-                let fields = record
-                    .values
-                    .iter()
-                    .map(|(field, ty)| {
-                        (
-                            field.clone(),
-                            c::ShapeTree::Scalar {
-                                r#type: Box::new(c::tree::tree(st, *ty)),
-                            },
-                        )
-                    })
-                    .collect();
+                let fields = record.snapshot_fields(st);
                 let s = c::ShapeTree::Record {
                     name: record.name.clone(),
                     fields,
@@ -1769,6 +1756,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
             }
             let mut fields = Vec::new();
             let mut values = Vec::new();
+            let mut saved_children = Vec::new();
             for f in &p.fields {
                 match tys.entry_type(d.node, f.ty, &mut scope)? {
                     (logic::Entry::Ty(t), false) if !matches!(d.ty(f.ty), t::Ty::Proof(_)) => {
@@ -1799,6 +1787,7 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                             .collect::<Vec<_>>();
                         let shape = holes::subst_under(template, &subst);
                         let saved = steps::saved_name(&f.name);
+                        saved_children.push((f.name.clone(), c::tree::var(&saved)));
                         values.push((saved.clone(), c::tree::id(st, &shape)));
                         let child_ty = logic::Entry::Perm {
                             name: child,
@@ -1814,6 +1803,20 @@ pub fn elaborate(st: &mut Store, env: &Env, d: &t::TypedDecl) -> R<Elaborated> {
                                 r#type: c::tree::id(st, &same),
                             },
                         ));
+                    }
+                    (logic::Entry::Ty(prop), false) => {
+                        // A constructor already passes the actual child's
+                        // snapshot as the saved state. Have Core check the
+                        // same proof at both terms. The saved version is
+                        // readable even while the child remains owned.
+                        if prop.any_var(&|x| saved_children.iter().any(|(f, _)| x == f)) {
+                            let saved = holes::subst_under(&prop, &saved_children);
+                            fields.push((
+                                steps::evidence_name(&f.name),
+                                logic::Entry::Ty(saved).core(st),
+                            ));
+                        }
+                        fields.push((f.name.clone(), logic::Entry::Ty(prop).core(st)));
                     }
                     (ty, _) => fields.push((f.name.clone(), ty.core(st))),
                 }

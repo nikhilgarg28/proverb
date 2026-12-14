@@ -4738,21 +4738,51 @@ impl PermRecord {
     }
 }
 
-/// The snapshot type of a permission record at the given indices: its
-/// logical values.
+impl PermRecord {
+    /// Data and the proof fields depending only on that data and the
+    /// indices. A dependency on an owned field or another proof requires
+    /// opening the permission. Close sibling names before substituting
+    /// caller indices to keep equally named caller variables free.
+    pub fn snapshot_fields(&self, st: &Store) -> Vec<(String, super::ShapeTree)> {
+        use super::tree::{proof_shape, tree};
+        let mut fields: Vec<_> = self
+            .values
+            .iter()
+            .map(|(name, t)| {
+                (
+                    name.clone(),
+                    super::ShapeTree::Scalar {
+                        r#type: Box::new(tree(st, *t)),
+                    },
+                )
+            })
+            .collect();
+        let data = fields.len();
+        for (name, ty) in &self.fields {
+            if let LogicalTy::Ty { r#type } = ty
+                && !ty.any_var(st, &|x| self.fields.iter().any(|(f, _)| x == f))
+                && let Some(proof) = proof_shape(&fields[..data], &tree(st, *r#type))
+            {
+                fields.push((name.clone(), proof));
+            }
+        }
+        fields
+    }
+}
+
 fn record_shape(st: &mut Store, r: &PermRecord, indices: &[Tm]) -> Shape {
-    let s: Vec<(String, Tm)> = r
+    let s: Vec<_> = r
         .indices
         .iter()
         .map(|e| e.0.clone())
-        .zip(indices.iter().cloned())
+        .zip(indices.iter().copied())
         .collect();
-    let fields: Vec<(String, Shape)> = r
-        .values
-        .iter()
-        .map(|(f, t)| {
-            let t = t.subst(st, &s);
-            (f.clone(), mk::scalar(st, t))
+    let fields: Vec<_> = r
+        .snapshot_fields(st)
+        .into_iter()
+        .map(|(f, ty)| {
+            let shape = super::tree::shape_id(st, &ty);
+            (f, shape.subst(st, &s))
         })
         .collect();
     mk::record_shape(st, &r.name, &fields)
@@ -4821,7 +4851,13 @@ pub(super) fn record_fns(st: &mut Store, r: &PermRecord) -> Vec<(String, super::
         perm: true,
         after: None,
     };
-    let values: Vec<Tm> = r.values.iter().map(|e| mk::var(st, &e.0)).collect();
+    let ShapeView::Record { fields, .. } = st.shape_view(shape) else {
+        unreachable!()
+    };
+    let values: Vec<Tm> = mk::parts_named(st, fields)
+        .into_iter()
+        .map(|(name, _)| mk::var(st, &name))
+        .collect();
     let snapshot = mk::record(st, shape, &values);
     let shape_ty = mk::shape_ty(st, shape);
     let eq_ty = c(st, "Eq", &[1]);
@@ -5194,14 +5230,31 @@ impl Lo<'_> {
                 .checked_add(1)
                 .and_then(|j| bound.len().checked_sub(j))
                 .and_then(|j| bound[j])
-                .map(|s| (s, i + 1))
+                .map(|s| {
+                    // A proof family binds a saved logical snapshot as a
+                    // scalar whose declared type carries its own shape.
+                    let shape = if let ShapeView::Scalar { r#type } = self.st.shape_view(s)
+                        && let View::ShapeTy { s: inner } = self.st.tm_view(r#type)
+                    {
+                        inner
+                    } else {
+                        s
+                    };
+                    (shape, i + 1)
+                })
                 .ok_or_else(|| {
                     "a bound variable that is not a described runtime value".to_string()
                 }),
             View::Var { x } => {
                 let x = self.name(x);
                 lookup(self.l, x)
-                    .and_then(LogicalTy::shape)
+                    .and_then(|ty| match ty {
+                        LogicalTy::Ty { r#type } => match self.st.tm_view(*r#type) {
+                            View::ShapeTy { s } => Some(s),
+                            _ => None,
+                        },
+                        _ => ty.shape(),
+                    })
                     .map(|s| (s, 0))
                     .ok_or_else(|| format!("{x} is not a described runtime value"))
             }

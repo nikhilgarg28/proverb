@@ -1937,11 +1937,25 @@ def scopeContext (P : Program) : List (String × KTy) :=
 def PermRecord.type (r : PermRecord) (indices : List KTm) : KTy :=
   .perm r.name (.ofList indices)
 
-/-- The snapshot type of a permission record at the given indices: its
-logical values. -/
+/-- Close a proof about the stored values over those values, just as
+for runtime records. A proof mentioning an owned permission or an
+earlier proof is available only on open. Bind data before substituting
+indices so a caller variable cannot become a sibling projection. -/
+def PermRecord.snapshotProofs (r : PermRecord) : List (String × Shape) :=
+  r.fields.filterMap fun (f, t) => do
+    let .ty prop := t | none
+    guard (prop.anyVar (fun x => r.values.any (·.1 == x)))
+    guard (!prop.anyVar (fun x => r.fields.any (·.1 == x)))
+    let body := prop.bindData (r.values.map Prod.fst) 0
+    let family := r.values.foldr (fun (_, ty) b => KTm.lam (.shapeTy (.scalar ty)) b) body
+    return (f, .proof family)
+
+/-- State and its dependent evidence describe the permission.
+Projecting that evidence never returns an owned field. -/
 def PermRecord.shape (r : PermRecord) (indices : List KTm) : Shape :=
   let σ := (r.indices.map Prod.fst).zip indices
-  .record r.name (.ofList (r.values.map fun e => (e.1, .scalar (e.2.subst σ))))
+  let data := r.values.map fun e => (e.1, Shape.scalar e.2)
+  (Shape.record r.name (.ofList (data ++ r.snapshotProofs))).subst σ
 
 /-- The two erased functions a permission record's declaration gives
 (`fn.erase.generated`). `Name::new<; indices>(values; fields) -> (r, is)`
@@ -1959,7 +1973,7 @@ def PermRecord.fns (r : PermRecord) : List (String × FnSig KTm KTy) :=
         r.fields.map fun e => { name := e.1, ty := e.2, perm := !(e.2 matches .ty _) }
       gives := [("r", r.type indices),
         ("is", .ty (apps (.const "Eq" [1]) [.shapeTy shape, .var "r",
-          .record shape (.ofList (r.values.map fun e => .var e.1))]))] }),
+          .record shape (.ofList ((r.values.map Prod.fst ++ r.snapshotProofs.map Prod.fst).map KTm.var))]))] }),
    (r.name ++ "::open",
     { generic := r.indices.map fun e => (e.1, .ty e.2)
       erased := true
@@ -1982,11 +1996,14 @@ partial def shapeOf (L : List (String × KTy)) (bound : List (Option Shape) := [
   -- where the variable stands
   | .bound i =>
     match bound.reverse[i]? with
+    -- A proof family binds each scalar data component at its
+    -- declared type. A saved snapshot is itself such a component.
+    | some (some (.scalar (.shapeTy s))) => pure (s.lift (i + 1) 0)
     | some (some s) => pure (s.lift (i + 1) 0)
     | _ => throw "a bound variable that is not a described runtime value"
   | .var x =>
     match L.lookup x with
-    | some (.snap s) | some (.defined (.snap s) _) => pure s
+    | some (.snap s) | some (.defined (.snap s) _) | some (.ty (.shapeTy s)) => pure s
     | _ => throw s!"{x} is not a described runtime value"
   | .field t f => do
     let .record _ fs ← shapeOf L bound t | throw s!"a field {f} of a value that is not a struct"

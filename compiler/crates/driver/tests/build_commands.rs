@@ -10059,6 +10059,59 @@ logic fn forward<T: ?Discard, id: CellId, addr: Addr>(w: Wrapper<T>(id, addr))
 }
 
 #[test]
+fn partial_values_storage_projects_only_its_own_proof() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("evidence.prvb", s);
+        w.run(&["check", "evidence.prvb", "--chapter13"])
+    };
+    let source = include_str!("../../elab/tests/borrowed-evidence.prvb");
+    let out = check(source);
+    assert!(out.status.success(), "{}", text(&out));
+    let two = source.replace(
+        "(w: &Live<T>(id, addr))",
+        "(w: &Live<T>(id, addr), other: &Live<T>(id, addr))",
+    );
+    let siblings = source.replace(
+        "(w: &Vacant<T>(id, addr))",
+        "(w: &Vacant<T>(id, addr), other: &Vacant<T>(id, addr))",
+    );
+    for bad in [
+        siblings.replace("# (w.tag)", "# (other.tag)"),
+        siblings.replace(
+            "read_empty(&w.storage, w.tag)",
+            "read_empty(&w.storage, other.tag)",
+        ),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success()
+                && msg.contains("P0312")
+                && msg.contains("same permission")
+                && !msg.contains("P0900"),
+            "{bad}\n{msg}"
+        );
+    }
+    for bad in [
+        two.replace("    w.full", "    other.full"),
+        two.replace("Slot::Full(w.value)", "Slot::Full(other.value)"),
+        source.replace("Slot::Full(w.value)", "Slot::Empty"),
+        source.replace(
+            "matches!(s.state, Slot::Empty)",
+            "matches!(s.state, Slot::Full(_))",
+        ),
+    ] {
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && msg.contains("P0312") && !msg.contains("P0900"),
+            "{bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_wrappers_keep_the_inner_permission() {
     let w = Workspace::new();
     let check = |s: &str| {

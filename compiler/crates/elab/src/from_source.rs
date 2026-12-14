@@ -1270,6 +1270,11 @@ fn observe<id: Nat>(w: &Wrapper(id))
     }
 
     #[test]
+    fn permission_borrow_projects_dependent_evidence_without_opening() {
+        check_borrowed_source(include_str!("../tests/borrowed-evidence.prvb"));
+    }
+
+    #[test]
     fn permission_state_has_an_indexed_record_snapshot() {
         let text = r#"
 #[derive(!Discard)]
