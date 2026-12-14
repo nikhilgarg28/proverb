@@ -56,6 +56,7 @@ fn main() -> ExitCode {
             Some(stage) if stage == "erase" => lean_erase::compare(
                 &root,
                 flag(&args, "--only").as_deref(),
+                args.iter().any(|a| a == "--units"),
                 args.iter().any(|a| a == "--verbose"),
             ),
             Some(stage) => reference::compare(
