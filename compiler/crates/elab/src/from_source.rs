@@ -741,7 +741,7 @@ mod tests {
         let mut cache = crate::from_typed::ElaborationCache::default();
         let st = &mut c::new_store();
         let mut checker = c::check::FillingSession::new(FactSearch, None);
-        for (post, bound, misses) in [
+        for (revision, (post, bound, misses)) in [
             ("", 10, 4),
             ("gives(@(r === n))", 10, 2),
             // Same binder count, only the leaf needs new lowering.
@@ -752,7 +752,10 @@ mod tests {
             ("", 11, 2),
             ("", 11, 0),
             ("", 10, 2),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let text = format!(
                 "fn root(n: u32, h: @(n < 10)) -> u32 {{ caller(n, h) }}
                  fn caller(n: u32, h: @(n < 10)) -> u32 {{ leaf(n, h) }}
@@ -785,6 +788,20 @@ mod tests {
             assert_eq!(expected.is_ok(), bound == 10, "{text}: {expected:?}");
             let result = checker.check_and_fill(st, &mut program, 3);
             assert_eq!(result.as_ref().err(), expected.as_ref().err(), "{text}");
+            // A different guarantee with the same binder count can reuse
+            // raw lowering, but the direct caller needs a fresh judgment.
+            if let Ok(reused) = result {
+                let total = program.bodies.len() + program.erased_fns.len();
+                match revision {
+                    0 => assert_eq!(reused, 0),
+                    1 | 2 | 4 => {
+                        assert_eq!(reused, total - 2);
+                        assert!(checker.changes().is_none());
+                    }
+                    3 | 7 => assert_eq!(reused, total),
+                    _ => unreachable!(),
+                }
+            }
             assert_eq!(program, control);
         }
     }
@@ -1022,7 +1039,13 @@ mod tests {
                 1 => assert_eq!(result.unwrap(), total - 1),
                 2 => assert_eq!(result.unwrap_err().rule, c::error::Rule::ElabHole),
                 3 => assert_eq!(result.unwrap(), total),
-                4 => assert_eq!(result.unwrap(), 0),
+                4 => {
+                    assert_eq!(result.unwrap(), total - 2);
+                    assert!(
+                        live.changes().is_none(),
+                        "signature edit must invalidate erasure"
+                    );
+                }
                 _ => unreachable!(),
             }
         }

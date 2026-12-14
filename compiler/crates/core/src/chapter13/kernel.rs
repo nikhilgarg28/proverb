@@ -938,7 +938,7 @@ impl LibraryKernel {
 
 #[derive(Default)]
 struct Declarations<'p> {
-    functions: crate::intern::FxMap<&'p str, &'p super::FnSig>,
+    functions: crate::intern::FxMap<&'p str, (usize, &'p super::FnSig)>,
     immutable: crate::intern::FxMap<&'p str, usize>,
 }
 
@@ -949,6 +949,8 @@ pub struct Kernel<'p> {
     // initializer must pass through SearchContext's dependency recorder.
     pub(super) program: &'p Program,
     declarations: std::sync::Arc<Declarations<'p>>,
+    // Local to a checking worker, shared with scoped views used by search.
+    signature_reads: Option<Rc<RefCell<Vec<usize>>>>,
     /// Shared by the kernels [`Kernel::scoped`] makes: the program's
     /// definitions are admitted once.
     env: Rc<RefCell<Result<CheckedLogicEnv, Unadmitted>>>,
@@ -1973,9 +1975,12 @@ impl<'p> Kernel<'p> {
         env: Result<CheckedLogicEnv, Unadmitted>,
     ) -> Kernel<'p> {
         let mut declarations = Declarations::default();
-        for (name, sig) in program.fns.iter().chain(&program.trusted) {
+        for (index, (name, sig)) in program.fns.iter().chain(&program.trusted).enumerate() {
             // Preserve first-match behavior during provisional search.
-            declarations.functions.entry(name.as_str()).or_insert(sig);
+            declarations
+                .functions
+                .entry(name.as_str())
+                .or_insert((index, sig));
         }
         for (i, item) in program.statics.iter().enumerate() {
             if !item.mutable {
@@ -1986,6 +1991,7 @@ impl<'p> Kernel<'p> {
             program,
             declarations: std::sync::Arc::new(declarations),
             env: Rc::new(RefCell::new(env)),
+            signature_reads: None,
             held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
@@ -2039,6 +2045,7 @@ impl<'p> Kernel<'p> {
             program,
             declarations,
             env: Rc::new(RefCell::new(Ok(logic))),
+            signature_reads: None,
             held: Rc::default(),
             tele: Rc::default(),
             scope: vec![],
@@ -2052,6 +2059,7 @@ impl<'p> Kernel<'p> {
             program: self.program,
             declarations: self.declarations.clone(),
             env: Rc::clone(&self.env),
+            signature_reads: self.signature_reads.clone(),
             held: Rc::clone(&self.held),
             tele: Rc::clone(&self.tele),
             scope,
@@ -3696,6 +3704,22 @@ impl<'p> Kernel<'p> {
 
     // -- `Decls` ----------------------------------------------------------
 
+    /// Begin recording only after global checks. The caller drains the
+    /// worker's buffer at each body boundary, including on failure.
+    pub(super) fn record_signatures(&mut self) {
+        self.signature_reads = Some(Rc::default());
+    }
+
+    pub(super) fn take_signatures(&self) -> Vec<usize> {
+        let Some(reads) = &self.signature_reads else {
+            return vec![];
+        };
+        let mut indices = reads.take();
+        indices.sort_unstable();
+        indices.dedup();
+        indices
+    }
+
     /// Every signature of the program: its functions, the trusted erased
     /// functions, the functions permission records declare, and the erased
     /// functions with bodies (`Kernel.Program.sigs`).
@@ -3709,7 +3733,18 @@ impl<'p> Kernel<'p> {
                 indices,
             } => return self.member_sig(st, r#trait, args, m, indices),
         };
-        if let Some(&s) = self.declarations.functions.get(g.as_str()) {
+        if let Some(&(index, s)) = self.declarations.functions.get(g.as_str()) {
+            // The ordinary namespace and its order must match for replay.
+            // Trusted signatures and every other lookup source still have
+            // to agree in full, which also covers unsuccessful lookups.
+            if let Some(reads) = &self.signature_reads
+                && index < self.program.fns.len()
+            {
+                let mut reads = reads.borrow_mut();
+                if reads.last() != Some(&index) {
+                    reads.push(index);
+                }
+            }
             return Some(s.clone());
         }
         for r in &self.program.records {
