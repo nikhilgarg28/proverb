@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "fn f(a: Result<u32, u32>, b: Result<bool, u32>) -> Result<(u32, bool), u32> {\n    try { (a?, b?) }\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
   }
 }

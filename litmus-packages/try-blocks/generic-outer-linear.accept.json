@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "fn f<T: ?Discard>(value: T, input: Option<u32>) -> (T, Option<u32>) {\n    let result: Option<u32> = try { input? };\n    (value, result)\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0002 try-block grammar is not implemented; this is paper source."
   }
 }

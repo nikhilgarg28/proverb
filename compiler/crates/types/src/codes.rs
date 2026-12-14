@@ -135,4 +135,5 @@ pub const ALL: &[Code] = &[
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,
     TRAIT_VALUE_TYPE,
+    TRY_CARRIER,
 ];
