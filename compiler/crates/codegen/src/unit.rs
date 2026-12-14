@@ -19,11 +19,12 @@ fn symbol(p: &Program, id: usize) -> String {
 /// Stable within and across images, regardless of either the global or
 /// localized static number. Tables with code relocations still belong to
 /// their object and use its lazy gates.
-pub fn image_symbol(data: &Static) -> Option<String> {
+pub fn image_symbol(p: &Program, id: usize) -> Option<String> {
+    let data = &p.statics[id];
     if data.init.iter().any(|o| matches!(o, Operand::Function(_))) {
         return None;
     }
-    let key = blake3::derive_key("proverb image data v1", data.name.as_bytes());
+    let key = p.data_symbol(id);
     Some(format!("static_{}", blake3::Hash::from(key).to_hex()))
 }
 
@@ -131,7 +132,7 @@ impl UnitRequest {
                 }
             }
             if layouts[data.ty.0].as_ref()?.size != 0
-                && let Some(name) = image_symbol(data)
+                && let Some(name) = image_symbol(p, id)
             {
                 provision(name, data, &layouts)?;
             }
@@ -516,7 +517,7 @@ impl UnitPlan {
     }
 }
 
-const MAGIC: &[u8] = b"PVIR\x02";
+const MAGIC: &[u8] = b"PVIR\x03";
 fn fingerprint(
     header: &Program,
     statements: impl ExactSizeIterator<Item = impl std::borrow::Borrow<Stmt>>,
@@ -588,6 +589,9 @@ impl Localize<'_> {
             }
         }
         let index = self.output.statics.len();
+        if let Some(&key) = self.source.generated_data.get(&id) {
+            self.output.generated_data.insert(index, key);
+        }
         self.output.statics.push(data);
         self.statics.insert(id, index);
         Some(index)
@@ -1134,6 +1138,7 @@ mod tests {
             Program {
                 types: vec![Type::U32, Type::Bool, Type::Unit],
                 functions: vec![f],
+                generated_data: [(usize::from(shift) + 1, [19; 32])].into(),
                 statics,
                 ..Default::default()
             },
@@ -1164,6 +1169,8 @@ mod tests {
         let unit = plan.unpack(&bytes).unwrap();
         let p = unit.program();
         assert_eq!(p.statics.len(), 2);
+        assert_eq!(p.data_symbol(0), [19; 32]);
+        assert_ne!(p.data_symbol(1), [19; 32]);
         assert_eq!(p.statics[0].name, "right");
         assert_eq!(p.statics[1].name, "left");
         // Editing the initializer changes the packed reader but the
@@ -1173,7 +1180,8 @@ mod tests {
             u.program()
                 .statics
                 .iter()
-                .map(image_symbol)
+                .enumerate()
+                .map(|(i, _)| image_symbol(u.program(), i))
                 .collect::<Option<Vec<_>>>()
                 .unwrap()
         };

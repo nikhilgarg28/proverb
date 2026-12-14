@@ -14,6 +14,12 @@ fn verify_program(p: &Program, threads: usize) -> Result<()> {
     {
         return Err("generated symbol without a function".into());
     }
+    if p.generated_data
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.statics.len())
+    {
+        return Err("generated symbol without a static".into());
+    }
     let mut types = HashMap::with_capacity(p.types.len());
     for (i, t) in p.types.iter().enumerate() {
         if types.insert(t, TypeId(i)).is_some() {

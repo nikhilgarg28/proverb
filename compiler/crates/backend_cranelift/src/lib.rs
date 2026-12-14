@@ -646,7 +646,7 @@ fn emit_input(
             continue;
         }
         if lazy.is_some()
-            && let Some(name) = proverb_codegen::image_symbol(s)
+            && let Some(name) = proverb_codegen::image_symbol(p, index)
         {
             let id = module
                 .declare_data(

@@ -134,7 +134,7 @@ invalidate the reader. Method tables with function relocations remain
 private to each reader. Their address identity must stay unobservable
 until those relocations can target a shared image definition.
 
-Each packed record starts with the bytes `PVIR` and version byte `2`.
+Each packed record starts with the bytes `PVIR` and version byte `3`.
 The localized header carries the generated symbols for its own body and
 imports. Ordinary declarations use their qualified path. Specializations,
 adapters, glue and thunks use a separate digest of their structured key.
