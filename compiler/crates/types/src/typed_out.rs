@@ -2609,6 +2609,21 @@ impl<'a> Emit<'a> {
         if self.logic && !matches!(n.kind(), K::MatchExpr | K::IfExpr | K::Block) {
             return self.term(n);
         }
+        // A step is erased, but its body also moves permission records.
+        // Only its purely logical arithmetic goes through term lowering.
+        if self.step_body
+            && matches!(n.kind(), K::BinExpr | K::PrefixExpr)
+            && self
+                .body
+                .exprs
+                .get(&n.index())
+                .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Nat | Kind::LogicInt))
+        {
+            let was = std::mem::replace(&mut self.logic, true);
+            let e = self.term(n);
+            self.logic = was;
+            return e;
+        }
         if n.kind() == K::WithPerms {
             return self.with_givens(n);
         }

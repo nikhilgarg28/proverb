@@ -256,3 +256,57 @@ pub logic fn len_append<A>(l: List<A>, r: List<A>)
         }
     }
 }
+
+// A length-preserving map over logical values.
+pub logic fn map_list<A, B>(f: A -> B, xs: List<A>) -> List<B> {
+    match xs {
+        List::Nil => List::Nil,
+        List::Cons(v, vs) => List::Cons(f(v), map_list(f, vs))
+    }
+}
+
+logic fn len_cons<A>(x: A, xs: List<A>) -> @(len(List::Cons(x, xs)) === len(xs) + 1) {
+    _
+}
+
+logic fn map_cons<A, B>(f: A -> B, x: A, xs: List<A>, rec: @(len(map_list(f, xs)) === len(xs)))
+    -> @(len(map_list(f, List::Cons(x, xs))) === len(List::Cons(x, xs))) {
+    let step = prove!(map_list(f, List::Cons(x, xs)) === unfold!(map_list(f, List::Cons(x, xs))));
+    let one = len_cons(x, xs);
+    let two = len_cons(f(x), map_list(f, xs));
+    _
+}
+
+pub logic fn len_map<A, B>(f: A -> B, xs: List<A>) -> @(len(map_list(f, xs)) === len(xs)) {
+    match xs {
+        List::Nil => {
+            let e = prove!(map_list(f, xs) === unfold!(map_list(f, xs)));
+            _
+        }
+        List::Cons(x, rest) => map_cons(f, x, rest, len_map(f, rest))
+    }
+}
+
+logic fn map_append_cons<A, B>(f: A -> B, x: A, xs: List<A>, ys: List<A>,
+    rec: @(map_list(f, append(xs, ys)) === append(map_list(f, xs), map_list(f, ys))))
+    -> @(map_list(f, append(List::Cons(x, xs), ys)) === append(map_list(f, List::Cons(x, xs)), map_list(f, ys))) {
+    let left = prove!(append(List::Cons(x, xs), ys) === unfold!(append(List::Cons(x, xs), ys)));
+    let step = prove!(map_list(f, List::Cons(x, append(xs, ys))) === unfold!(map_list(f, List::Cons(x, append(xs, ys)))));
+    let mapped = prove!(map_list(f, List::Cons(x, xs)) === unfold!(map_list(f, List::Cons(x, xs))));
+    let right = prove!(append(List::Cons(f(x), map_list(f, xs)), map_list(f, ys)) === unfold!(append(List::Cons(f(x), map_list(f, xs)), map_list(f, ys))));
+    _
+}
+
+// Appending before or after the map gives the same ordered result.
+pub logic fn map_append<A, B>(f: A -> B, xs: List<A>, ys: List<A>)
+    -> @(map_list(f, append(xs, ys)) === append(map_list(f, xs), map_list(f, ys))) {
+    match xs {
+        List::Nil => {
+            let left = prove!(append(xs, ys) === unfold!(append(xs, ys)));
+            let mapped = prove!(map_list(f, xs) === unfold!(map_list(f, xs)));
+            let right = prove!(append(map_list(f, xs), map_list(f, ys)) === unfold!(append(map_list(f, xs), map_list(f, ys))));
+            _
+        }
+        List::Cons(x, rest) => map_append_cons(f, x, rest, ys, map_append(f, rest, ys))
+    }
+}

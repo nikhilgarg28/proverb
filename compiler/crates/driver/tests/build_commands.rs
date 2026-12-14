@@ -10383,6 +10383,149 @@ perm RangeStake<{body}logic fn join_range_stake{join}
 }
 
 #[test]
+fn partial_values_storage_commit_accounts_for_the_entire_spare_range() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("commit.prvb", s);
+        w.run(&["check", "commit.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let (_, range) = library.split_once("perm RangeStake<").unwrap();
+    let (range, _) = range.split_once("logic fn full_append").unwrap();
+    let src = format!(
+        r#"use std::logical::{{List, len, append, len_append, map_list, len_map}};
+use std::perm::{{Charter, Asset, Deed}};
+use std::partial::Slot;
+use std::mem::{{Addr, CellId, Frac}};
+
+#[derive(!Discard)]
+perm RangeStake<{range}"#
+    );
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    for (before, after, code) in [
+        (
+            "clear: @(vacant<T>(tail))",
+            "clear: @(vacant<T>(occupied<T>(values)))",
+            "P0312",
+        ),
+        (
+            "ready: @(r.state === append(occupied<T>(values), tail))",
+            "ready: @(r.state === append(tail, occupied<T>(values)))",
+            "P0312",
+        ),
+        (
+            "r: RangeStake<C, T>(asset, origin, base, lo, hi, 1, region)",
+            "r: RangeStake<C, T>(asset, origin, base, lo, hi, Frac::half(), region)",
+            "P0312",
+        ),
+        (
+            "let mid = lo + len(values);",
+            "let mid = lo + len(values) + 1;",
+            "P0312",
+        ),
+        (
+            "let before = occupied<T>(values);",
+            "let before = tail;",
+            "P0312",
+        ),
+        (
+            "let spare = mark_vacant_range(region, h, _);",
+            "let spare = mark_vacant_range(region, l, _);",
+            "P0310",
+        ),
+        (
+            "let occupied_len = full_length<T>(values);",
+            "let occupied_len = len_append(tail, tail);",
+            "P0312",
+        ),
+        (
+            "exact: @(added.values === values)",
+            "exact: @(added.values === append(values, values))",
+            "P0312",
+        ),
+        (
+            "empty: @(vacant<T>(storage.state))\n) -> VacantRangeStake",
+            "empty: @(0 === 0)\n) -> VacantRangeStake",
+            "P0312",
+        ),
+    ] {
+        let bad = src.replace(before, after);
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        if before.starts_with("let occupied_len") || before.starts_with("let before") {
+            assert!(msg.contains("the proof bound to `cut`"), "{msg}");
+        } else if before.starts_with("ready:") {
+            assert!(msg.contains("the proof bound to `end`"), "{msg}");
+        }
+
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} after changing {before} to {after}\n{msg}"
+        );
+    }
+}
+
+#[test]
+fn partial_values_storage_spare_suffix_checks_every_outer_slot() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("suffix.prvb", s);
+        w.run(&["check", "suffix.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let (_, body) = library.split_once("logic fn vacant<T:").unwrap();
+    let (body, _) = body.split_once("\n}\n").unwrap();
+    let cases = r#"
+logic fn vacant_nil<T: ?Discard>() -> @(vacant<T>(List::Nil)) {
+    let end = prove!(vacant<T>(List::Nil) <==> unfold!(vacant<T>(List::Nil)));
+    _
+}
+
+logic fn unused<T: ?Discard>(slot: Snap<Slot<Slot<T>>>, payload: Snap<Slot<T>>,
+    empty: @(matches!(slot, Slot::Empty)), nested: @(matches!(payload, Slot::Empty)))
+    -> @(vacant<Slot<T>>(List::Cons(slot, List::Nil))) {
+    let rest = vacant_nil<Slot<T>>();
+    let step = prove!(vacant<Slot<T>>(List::Cons(slot, List::Nil)) <==>
+        unfold!(vacant<Slot<T>>(List::Cons(slot, List::Nil))));
+    _
+}
+
+logic fn suffix<T: ?Discard>(slot: Snap<Slot<T>>, tail: List<Snap<Slot<T>>>,
+    empty: @(matches!(slot, Slot::Empty)), rest: @(vacant<T>(tail)))
+    -> @(vacant<T>(List::Cons(slot, tail))) {
+    let step = prove!(vacant<T>(List::Cons(slot, tail)) <==> unfold!(vacant<T>(List::Cons(slot, tail))));
+    _
+}
+"#;
+    let src = format!(
+        r#"use std::logical::List;
+use std::partial::Slot;
+logic fn vacant<T:{body}
+}}
+{cases}"#
+    );
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    for bad in [
+        src.replace(
+            "empty: @(matches!(slot, Slot::Empty)), nested:",
+            "live: @(slot === Slot::Full(payload)), nested:",
+        ),
+        src.replace(", rest: @(vacant<T>(tail))", ""),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains("P0312"),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_projects_only_its_own_proof() {
     let w = Workspace::new();
     let check = |s: &str| {

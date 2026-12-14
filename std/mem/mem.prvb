@@ -13,7 +13,7 @@
 
 use std::perm::{Asset, Charter, Deed};
 use std::partial::Slot;
-use std::logical::{List, len, append, len_append};
+use std::logical::{List, len, append, len_append, map_list, len_map, map_append};
 
 // Logical observations of a pointer. Equality of addresses is
 // insufficient to identify a cell, for instance at stride zero.
@@ -326,4 +326,131 @@ logic fn join_range_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, o
     let parts = Deed<C>::join(a, b);
     let deed = Deed<C>::update(parts, region(origin, base, lo, hi, f, state), frame);
     (RangeStake { state, span: joined_span(lo, mid, hi, before, after, _ls, _hs), deed }, _)
+}
+
+// Only the outer tag decides whether a slot is vacant. In particular,
+// a live element may itself be an empty Slot.
+logic fn snap_full<T: ?Discard>(v: Snap<T>) -> Snap<Slot<T>> { Slot::Full(v) }
+
+logic fn occupied<T: ?Discard>(values: List<Snap<T>>) -> List<Snap<Slot<T>>> {
+    map_list(|v: Snap<T>| snap_full<T>(v), values)
+}
+
+logic fn full_length<T: ?Discard>(values: List<Snap<T>>) -> @(len(occupied<T>(values)) === len(values)) {
+    let same = prove!(occupied<T>(values) === unfold!(occupied<T>(values)));
+    let lengths = len_map(|v: Snap<T>| snap_full<T>(v), values);
+    _
+}
+
+logic fn vacant<T: ?Discard>(slots: List<Snap<Slot<T>>>) -> Prop {
+    match slots {
+        List::Nil => 0 === 0,
+        List::Cons(s, ss) => matches!(s, Slot::Empty) && vacant<T>(ss)
+    }
+}
+
+#[derive(!Discard)]
+perm LiveRangeStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    values: List<Snap<T>>,
+    storage: RangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    full: @(storage.state === occupied<T>(values))
+}
+
+#[derive(!Discard)]
+perm VacantRangeStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    storage: RangeStake<C, T>(asset, origin, base, lo, hi, 1, region),
+    empty: @(vacant<T>(storage.state))
+}
+
+logic fn mark_live_range<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    storage: RangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    values: List<Snap<T>>, full: @(storage.state === occupied<T>(values))
+) -> (out: LiveRangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    same: @(out.values === values)) {
+    (LiveRangeStake { values, storage, full }, _)
+}
+
+logic fn mark_vacant_range<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    storage: RangeStake<C, T>(asset, origin, base, lo, hi, 1, region),
+    empty: @(vacant<T>(storage.state))
+) -> VacantRangeStake<C, T>(asset, origin, base, lo, hi, region) {
+    VacantRangeStake { storage, empty }
+}
+
+logic fn cut_size<A>(lo: Nat, n: Nat, xs: List<A>, size: @(len(xs) === n))
+    -> @(lo + len(xs) === lo + n) {
+    _
+}
+
+logic fn suffix_size<A>(lo: Nat, hi: Nat, n: Nat, left: List<A>, right: List<A>, state: List<A>,
+    span: @(lo + len(state) === hi), ready: @(state === append(left, right)), size: @(len(left) === n))
+    -> @(lo + n + len(right) === hi) {
+    let same = prove!(len(state) === len(append(left, right)));
+    let total = len_append(left, right);
+    let size_left = prove!(lo + (len(left) + len(right)) === hi);
+    _
+}
+
+// Partition the spare storage at the number of payloads supplied.
+// The two lengths and the upper bound follow from the original extent
+// and the equation for the entire list. Even a zero-length commit
+// accounts for every slot of the remaining tail.
+logic fn commit_parts<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: RangeStake<C, T>(asset, origin, base, lo, hi, 1, region),
+    values: List<Snap<T>>, tail: List<Snap<Slot<T>>>,
+    ready: @(r.state === append(occupied<T>(values), tail)), clear: @(vacant<T>(tail)),
+    frame: @(forall |x: C| C::valid(C::join(region(origin, base, lo, hi, 1, r.state), x))
+        ==> C::valid(C::join(C::join(region(origin, base, lo, lo + len(values), 1, occupied<T>(values)),
+            region(origin, base, lo + len(values), hi, 1, tail)), x)))
+) -> (
+    added: LiveRangeStake<C, T>(asset, origin, base, lo, lo + len(values), 1, region),
+    spare: VacantRangeStake<C, T>(asset, origin, base, lo + len(values), hi, region),
+    exact: @(added.values === values)
+) {
+    let mid = lo + len(values);
+    let before = occupied<T>(values);
+    let span = range_extent(region, &r);
+    let occupied_len = full_length<T>(values);
+    let cut = cut_size(lo, len(values), before, occupied_len);
+    let end = suffix_size(lo, hi, len(values), before, tail, r.state, span, ready, occupied_len);
+    let (l, h, a, _b, _order) = split_range_stake(region, r, mid, before, tail, cut, end, ready, frame);
+    let (added, exact) = mark_live_range(region, l, values, a);
+    let spare = mark_vacant_range(region, h, _);
+    (added, spare, exact)
+}
+
+logic fn full_append<T: ?Discard>(xs: List<Snap<T>>, ys: List<Snap<T>>)
+    -> @(occupied<T>(append(xs, ys)) === append(occupied<T>(xs), occupied<T>(ys))) {
+    let before = prove!(occupied<T>(xs) === unfold!(occupied<T>(xs)));
+    let after = prove!(occupied<T>(ys) === unfold!(occupied<T>(ys)));
+    let combined = prove!(occupied<T>(append(xs, ys)) === unfold!(occupied<T>(append(xs, ys))));
+    let mapped = map_append(|v: Snap<T>| snap_full<T>(v), xs, ys);
+    _
+}
+
+// Extend the live prefix with the newly committed payloads in order.
+logic fn append_live_range<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, mid: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    first: LiveRangeStake<C, T>(asset, origin, base, lo, mid, f, region),
+    second: LiveRangeStake<C, T>(asset, origin, base, mid, hi, f, region),
+    _frame: @(forall |x: C| C::valid(C::join(C::join(
+        region(origin, base, lo, mid, f, first.storage.state), region(origin, base, mid, hi, f, second.storage.state)), x))
+        ==> C::valid(C::join(region(origin, base, lo, hi, f, append(first.storage.state, second.storage.state)), x)))
+) -> (out: LiveRangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    ordered: @(out.values === append(first.values, second.values))) {
+    let LiveRangeStake { values: xs, storage: l, full: _left } = first;
+    let LiveRangeStake { values: ys, storage: h, full: _right } = second;
+    let (storage, _order) = join_range_stake(region, l, h, _);
+    let _both = full_append<T>(xs, ys);
+    let (out, exact) = mark_live_range(region, storage, append(xs, ys), _);
+    (out, exact)
 }

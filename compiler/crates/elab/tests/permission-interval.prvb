@@ -10,13 +10,24 @@ logic fn count<A>(l: List<A>) -> Nat {
     }
 }
 
+logic fn snap_full<T: ?Discard>(v: Snap<T>) -> Snap<Slot<T>> { Slot::Full(v) }
+
+logic fn occupied<T: ?Discard>(values: List<Snap<T>>) -> List<Snap<Slot<T>>> {
+    match values {
+        List::Nil => List::Nil,
+        List::Cons(v, vs) => List::Cons(snap_full<T>(v), occupied<T>(vs))
+    }
+}
+
 #[derive(!Discard)]
 perm Interval<C: ?Discard + Charter, T: ?Discard>(
     asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Nat,
     region: CellId -> Addr -> Nat -> Nat -> Nat -> List<Snap<Slot<T>>> -> C
 ) {
     state: List<Snap<Slot<T>>>,
+    values: List<Snap<T>>,
     span: @(lo + count(state) === hi),
+    full: @(state === occupied<T>(values)),
     deed: Deed<C>(asset, region(origin, base, lo, hi, f, state))
 }
 
@@ -25,4 +36,27 @@ logic fn extent<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: Cel
     r: &Interval<C, T>(asset, origin, base, lo, hi, f, region)
 ) -> @(lo + count(r.state) === hi) {
     r.span
+}
+
+// The model of u32 is Nat. The exact snapshot in the same call is
+// bounded and cannot be replaced by the model.
+logic fn mixed<A>(x: A, y: Snap<A>) -> Snap<A> { y }
+logic fn preserve<T: ?Discard>(s: Snap<T>) -> Snap<T> { s }
+
+logic fn exact_value(n: Nat, v: Snap<u32>) -> Snap<u32> {
+    preserve<u32>(mixed<u32>(n, v))
+}
+
+logic fn end_index<A>(a: Nat, b: Nat, v: List<A>, eq: @(b === count(v)))
+    -> @(a + b === a + count(v)) { _ }
+
+#[derive(!Discard)]
+perm Marker(n: Nat) { slot: Nat, right: @(slot === n) }
+
+logic fn mark<T: ?Discard, lo: Nat>(values: List<Snap<T>>, w: Marker(lo)) -> Marker(lo + count(values)) {
+    let Marker { slot: _v, right: _eq } = w;
+    let size = count(values);
+    let n = lo + size;
+    let proof = end_index(lo, size, values, _);
+    Marker { slot: n, right: proof }
 }

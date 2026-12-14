@@ -13,6 +13,7 @@ import Proverb.AuthSet
 import Proverb.Memory
 import Proverb.Partial
 import Proverb.HeapCharter
+import Proverb.Allocation
 import Proverb.Fuzz
 import Proverb.MemSound
 

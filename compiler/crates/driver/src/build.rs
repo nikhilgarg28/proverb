@@ -255,6 +255,7 @@ fn build(
 }
 
 enum PermissionProof<'a> {
+    Child(&'a str),
     Field(&'a str),
     Argument,
     Frame,
@@ -304,6 +305,14 @@ fn permission_proof<'a>(
     if let Some(record) = g.strip_suffix("::new")
         && let Some(definition) = source.program.records.iter().find(|r| r.name == record)
     {
+        // A child permission transfers its saved snapshot before its
+        // authority. Changing an index can already fail at that snapshot.
+        if let Some(child) = field.strip_prefix("$snapshot:")
+            && definition.values.iter().any(|(name, _)| name == field)
+            && definition.fields.iter().any(|(name, _)| name == child)
+        {
+            return Some(PermissionProof::Child(child));
+        }
         return definition
             .fields
             .iter()
@@ -396,6 +405,11 @@ fn build_chapter13(
                 Failure::new(307, e.detail.clone(), "Use the alias, or end its block before accessing an overlapping place.")
             } else if let Some(proof) = permission_proof(source, &e) {
                 match proof {
+                    PermissionProof::Child(field) => Failure::new(
+                        proverb_elab::codes::PERMISSION_NOT_IN_SCOPE.0,
+                        format!("the permission for `{field}` does not match the record's indices"),
+                        "Check the indices of this field against those of the record you are constructing.",
+                    ),
                     PermissionProof::Field(field) => Failure::new(
                         proverb_elab::codes::PROOF_NOT_FOUND.0,
                         format!("the proof for `{field}` does not match the permission's state"),
@@ -417,6 +431,18 @@ fn build_chapter13(
                         "Pass a proof about the same permission and its current state.",
                     ),
                 }
+            } else if e.rule == proverb_core::chapter13::error::Rule::SyntaxTerms
+                && let Some(binding) = e.detail.strip_prefix("the term bound to ")
+                    .and_then(|s| s.strip_suffix(" does not check"))
+                && source.program.fns.iter().any(|(name, sig)| *name == e.decl && sig.erased)
+            {
+                // Of a permission step's lets, only named proofs use
+                // LetE. Logical values are substituted at their uses.
+                Failure::new(
+                    proverb_elab::codes::PROOF_NOT_FOUND.0,
+                    format!("the proof bound to `{binding}` does not match the lemma's arguments"),
+                    "Check that each proof is about the same values as the arguments to the lemma.",
+                )
             } else if e.rule == proverb_core::chapter13::error::Rule::CheckJoin
                 && e.detail.starts_with("the proof for ") && e.detail.ends_with(" does not check")
                 && source.program.fns.iter().any(|(name, sig)| *name == e.decl && sig.erased)

@@ -2883,6 +2883,30 @@ impl Types<'_> {
                 if name != path && self.env.logic_types.contains_key(name))
     }
 
+    /// At a lemma call the type checker can leave the proposition open.
+    /// Read it from the actual application, including a known trait
+    /// implementation's restated contract (RFC 0041). Both permission
+    /// steps and runtime bodies must bind this same proof.
+    pub(super) fn lemma_statement(
+        &self,
+        e: &t::Expr,
+        prop: t::TermId,
+        value: &c::TmTree,
+    ) -> R<Option<c::TmTree>> {
+        if let t::ExprKind::Call { callee, .. } = &e.kind {
+            let path = self.d.path_of(callee.item);
+            if matches!(self.d.term(prop).kind, t::ExprKind::Hole)
+                || self.member_at_impl(path, value)
+            {
+                return match self.call_result(path, value) {
+                    Some(statement) => Ok(Some(statement)),
+                    None => unsupported(e.node, "a call of this lemma"),
+                };
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) fn call_result(&self, path: &str, value: &c::TmTree) -> Option<c::TmTree> {
         let mut spine = vec![];
         let mut head = value;
@@ -3048,7 +3072,7 @@ impl Types<'_> {
                 if matches!(&self.d.kind, t::DeclKind::Fn(f) if f.attrs.erased)
                     || matches!(&self.d.kind, t::DeclKind::Impl(i) if self.record_ty(i.self_ty))
                     || matches!(&self.d.kind, t::DeclKind::LogicFn(f) if
-                    self.env.pointer_snapshots.get(self.d.path_of(self.d.path))
+                    self.env.logic_snapshots.get(self.d.path_of(self.d.path)).map(|s| &s.extra)
                     .is_some_and(|indices| indices.iter().any(|&i| f.type_params[i].name == *a))) =>
             {
                 Ok(c::TmTree::Var {
@@ -4143,6 +4167,7 @@ impl Types<'_> {
         }
         // a type argument only proofs fix is found with the logical
         // arguments (`logical_args`)
+        let snapshots = self.env.logic_snapshots.get(path);
         let mut out = callee
             .types
             .iter()
@@ -4151,6 +4176,9 @@ impl Types<'_> {
                 t::Ty::Infer => Ok(c::TmTree::Var {
                     x: format!("{OPEN_TYPE}{i}"),
                 }),
+                _ if snapshots.is_some_and(|s| s.direct.contains(&i)) => {
+                    self.snapshot_type(node, *u)
+                }
                 _ => self.image(node, *u),
             })
             .collect::<R<Vec<_>>>()?;
@@ -4205,7 +4233,7 @@ impl Types<'_> {
                 }
             }
         }
-        if let Some(indices) = self.env.pointer_snapshots.get(path) {
+        if let Some(indices) = snapshots.map(|s| &s.extra) {
             for &i in indices {
                 out.push(self.snapshot_type(node, callee.types[i])?);
             }
@@ -4269,7 +4297,12 @@ impl Types<'_> {
                 ));
             }
         }
-        if let Some(indices) = self.env.pointer_snapshots.get(self.d.path_of(self.d.path)) {
+        if let Some(indices) = self
+            .env
+            .logic_snapshots
+            .get(self.d.path_of(self.d.path))
+            .map(|s| &s.extra)
+        {
             for &i in indices {
                 out.push((
                     format!("{}::snapshot", params[i].name),

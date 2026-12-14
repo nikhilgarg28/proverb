@@ -163,10 +163,9 @@ pub struct Env {
     /// associated types each bound fixes (`T: Tr<N = U>`), in order, by its
     /// path: what a call passes before its arguments.
     pub logic_generics: LayeredMap<String, Vec<LogicGeneric>>,
-    /// Additional snapshot binders for the pointees in a pure function's
-    /// signature. A model such as Nat cannot identify the target of Ptr.
+    /// How each pure function receives the snapshots in its signature.
     #[serde(default)]
-    pub pointer_snapshots: LayeredMap<String, Vec<usize>>,
+    pub logic_snapshots: LayeredMap<String, LogicSnapshots>,
     /// Each trait's associated types, by its path: what a `where` bound
     /// naming it hides (`gen.trait.where`).
     pub trait_assocs: LayeredMap<String, Vec<String>>,
@@ -245,7 +244,7 @@ impl Env {
         self.witnesses.freeze();
         self.fn_proofs.freeze();
         self.logic_generics.freeze();
-        self.pointer_snapshots.freeze();
+        self.logic_snapshots.freeze();
         self.trait_assocs.freeze();
         self.bound.freeze();
         self.steps.freeze();
@@ -284,36 +283,69 @@ pub(crate) fn bound_name(lang: &str) -> Option<String> {
 /// associated types that bound fixes.
 pub type LogicGeneric = (String, Vec<(String, Vec<String>)>);
 
-/// Only the signature determines the extra binders. A pointer observes
-/// the target's snapshot type, including inside a composite target.
-fn pointer_snapshots(d: &t::TypedDecl, f: &t::FnDecl) -> Vec<usize> {
-    fn visit<'a>(d: &'a t::TypedDecl, ty: t::TyId, inside: bool, used: &mut BTreeSet<&'a str>) {
+/// A snapshot-only payload needs no model. Its existing type binder
+/// denotes the exact snapshot, including when a record cannot supply a
+/// model at all. Pointees and parameters used both ways have a separate
+/// snapshot binder so the model and snapshot can differ.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LogicSnapshots {
+    direct: Vec<usize>,
+    extra: Vec<usize>,
+}
+
+fn logic_snapshots(d: &t::TypedDecl, f: &t::FnDecl) -> LogicSnapshots {
+    #[derive(Default)]
+    struct Uses<'a> {
+        snapshots: BTreeSet<&'a str>,
+        models: BTreeSet<&'a str>,
+        pointees: BTreeSet<&'a str>,
+    }
+    fn visit<'a>(d: &'a t::TypedDecl, ty: t::TyId, snap: bool, ptr: bool, used: &mut Uses<'a>) {
+        let mut child = |ty| visit(d, ty, snap, ptr, used);
         match d.ty(ty) {
-            t::Ty::Param(name) if inside => {
-                used.insert(name);
+            t::Ty::Param(name) => {
+                if ptr {
+                    used.pointees.insert(name);
+                } else if snap {
+                    used.snapshots.insert(name);
+                } else {
+                    used.models.insert(name);
+                }
             }
-            t::Ty::Ptr(target) => visit(d, *target, true, used),
-            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) | t::Ty::Snap(elem) => {
-                visit(d, *elem, inside, used)
+            t::Ty::Ptr(target) => visit(d, *target, true, true, used),
+            t::Ty::Snap(elem) => visit(d, *elem, true, ptr, used),
+            t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => child(*elem),
+            t::Ty::Arrow { param, ret } => {
+                child(*param);
+                child(*ret);
             }
-            t::Ty::Tuple(args) | t::Ty::Adt { args, .. } => {
+            t::Ty::Tuple(args) | t::Ty::Adt { args, .. } | t::Ty::Assoc { args, .. } => {
                 for arg in args {
-                    visit(d, *arg, inside, used);
+                    child(*arg);
                 }
             }
             _ => {}
         }
     }
-    let mut used = BTreeSet::new();
+    let mut used = Uses::default();
     for p in &f.params {
-        visit(d, p.ty, false, &mut used);
+        visit(d, p.ty, false, false, &mut used);
     }
-    visit(d, f.ret, false, &mut used);
-    f.type_params
-        .iter()
-        .enumerate()
-        .filter_map(|(i, q)| used.contains(q.name.as_str()).then_some(i))
-        .collect()
+    visit(d, f.ret, false, false, &mut used);
+    let mut out = LogicSnapshots::default();
+    for (i, q) in f.type_params.iter().enumerate() {
+        let name = q.name.as_str();
+        if used.pointees.contains(name) {
+            out.extra.push(i);
+        } else if used.snapshots.contains(name) {
+            if used.models.contains(name) || !q.bounds.is_empty() {
+                out.extra.push(i);
+            } else {
+                out.direct.push(i);
+            }
+        }
+    }
+    out
 }
 
 /// A trait's logical members as Core's interface (`TraitDecl.dictTy`): a
@@ -488,7 +520,7 @@ impl Env {
             witnesses: LayeredMap::new(),
             fn_proofs: LayeredMap::new(),
             logic_generics: LayeredMap::new(),
-            pointer_snapshots: LayeredMap::new(),
+            logic_snapshots: LayeredMap::new(),
             trait_assocs: LayeredMap::new(),
             logical_fields: LayeredMap::new(),
             own_models: LayeredMap::new(),
@@ -583,9 +615,9 @@ impl Env {
                         .collect();
                     env.logic_generics.insert(path.clone(), generics);
                     if !f.type_params.is_empty() {
-                        let indices = pointer_snapshots(d, f);
-                        if !indices.is_empty() {
-                            env.pointer_snapshots.insert(path.clone(), indices);
+                        let indices = logic_snapshots(d, f);
+                        if !indices.extra.is_empty() || !indices.direct.is_empty() {
+                            env.logic_snapshots.insert(path.clone(), indices);
                         }
                     }
                     env.logic_decls.insert(path);
@@ -691,6 +723,10 @@ impl Env {
             };
             if let Some((target, own)) = tys.own_model(i, &params_of) {
                 env.models.remove(&target);
+                // Custom Model definitions already bind the snapshot, model
+                // and model function for each payload.
+                env.logic_snapshots
+                    .insert(own.r#fn.clone(), LogicSnapshots::default());
                 env.own_model_fns.insert(own.r#fn.clone());
                 env.own_models.insert(target, own);
             }
@@ -8399,22 +8435,9 @@ impl<'a> Body<'a> {
                     return unsupported(e.node, "a proof of this type");
                 };
                 let value = self.logic_term(e)?;
-                // A lemma's call is typed with its proposition left open:
-                // the callee's result at the arguments. A trait member's
-                // call at a known implementation states the
-                // implementation's own restated contract (RFC 0041).
-                let at_impl = matches!(&e.kind, t::ExprKind::Call { callee, .. }
-                    if self.tys.member_at_impl(self.tys.d.path_of(callee.item), &value));
-                let open = matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole);
-                let prop = match &e.kind {
-                    t::ExprKind::Call { callee, .. } if open || at_impl => {
-                        let path = self.tys.d.path_of(callee.item);
-                        match self.tys.call_result(path, &value) {
-                            Some(prop) => prop,
-                            None => return unsupported(e.node, "a call of this lemma"),
-                        }
-                    }
-                    _ => self.logic_term(self.tys.d.term(*p))?,
+                let prop = match self.tys.lemma_statement(e, *p, &value)? {
+                    Some(statement) => statement,
+                    None => self.logic_term(self.tys.d.term(*p))?,
                 };
                 (prop, value)
             }

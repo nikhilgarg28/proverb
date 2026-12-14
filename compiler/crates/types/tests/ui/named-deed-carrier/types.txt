@@ -210,6 +210,41 @@ std/logical/mod.prvb:
   251:17 empty: @(..)
   254:20 x: A
   254:23 xs: List<A>
+  261:29 f: A -> B
+  261:40 xs: List<A>
+  264:20 v: A
+  264:23 vs: List<A>
+  268:22 x: A
+  268:28 xs: List<A>
+  272:25 f: A -> B
+  272:36 x: A
+  272:42 xs: List<A>
+  272:55 rec: @(..)
+  274:9 step: @(..)
+  275:9 one: @(..)
+  276:9 two: @(..)
+  280:28 f: A -> B
+  280:39 xs: List<A>
+  283:17 e: @(..)
+  286:20 x: A
+  286:23 rest: List<A>
+  290:32 f: A -> B
+  290:43 x: A
+  290:49 xs: List<A>
+  290:62 ys: List<A>
+  291:5 rec: @(..)
+  293:9 left: @(..)
+  294:9 step: @(..)
+  295:9 mapped: @(..)
+  296:9 right: @(..)
+  301:31 f: A -> B
+  301:42 xs: List<A>
+  301:55 ys: List<A>
+  305:17 left: @(..)
+  306:17 mapped: @(..)
+  307:17 right: @(..)
+  310:20 x: A
+  310:23 rest: List<A>
 std/mem/mem.prvb:
   34:29 dest: T, held by `&mut`
   34:43 value: T
@@ -385,6 +420,91 @@ std/mem/mem.prvb:
   325:9 state: List<Snap<Slot<T>>>
   326:9 parts: Deed<C>
   327:9 deed: Deed<C>
+  333:33 v: Snap<T>
+  335:32 values: List<Snap<T>>
+  336:15 v: Snap<T>
+  339:35 values: List<Snap<T>>
+  340:9 same: @(..)
+  341:9 lengths: @(..)
+  341:28 v: Snap<T>
+  345:30 slots: List<Snap<Slot<T>>>
+  348:20 s: Snap<Slot<T>>
+  348:23 ss: List<Snap<Slot<T>>>
+  372:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  373:5 storage: RangeStake<C, T>
+  374:5 values: List<Snap<T>>
+  374:28 full: @(..)
+  375:7 out: LiveRangeStake<C, T>
+  376:5 same: @(..)
+  381:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  382:5 storage: RangeStake<C, T>
+  383:5 empty: @(..)
+  388:22 lo: Nat
+  388:31 n: Nat
+  388:39 xs: List<A>
+  388:52 size: @(..)
+  393:25 lo: Nat
+  393:34 hi: Nat
+  393:43 n: Nat
+  393:51 left: List<A>
+  393:66 right: List<A>
+  393:82 state: List<A>
+  394:5 span: @(..)
+  394:38 ready: @(..)
+  394:79 size: @(..)
+  396:9 same: @(..)
+  397:9 total: @(..)
+  398:9 size_left: @(..)
+  407:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  408:5 r: RangeStake<C, T>
+  409:5 values: List<Snap<T>>
+  409:28 tail: List<Snap<Slot<T>>>
+  410:5 ready: @(..)
+  410:62 clear: @(..)
+  411:5 frame: @(..)
+  411:22 x: C
+  415:5 added: LiveRangeStake<C, T>
+  416:5 spare: VacantRangeStake<C, T>
+  417:5 exact: @(..)
+  419:9 mid: Nat
+  420:9 before: List<Snap<Slot<T>>>
+  421:9 span: @(..)
+  422:9 occupied_len: @(..)
+  423:9 cut: @(..)
+  424:9 end: @(..)
+  425:10 l: RangeStake<C, T>
+  425:13 h: RangeStake<C, T>
+  425:16 a: @(..)
+  425:19 _b: @(..)
+  425:23 _order: @(..)
+  426:10 added: LiveRangeStake<C, T>
+  426:17 exact: @(..)
+  427:9 spare: VacantRangeStake<C, T>
+  431:35 xs: List<Snap<T>>
+  431:54 ys: List<Snap<T>>
+  433:9 before: @(..)
+  434:9 after: @(..)
+  435:9 combined: @(..)
+  436:9 mapped: @(..)
+  436:30 v: Snap<T>
+  442:5 region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+  443:5 first: LiveRangeStake<C, T>
+  444:5 second: LiveRangeStake<C, T>
+  445:5 _frame: @(..)
+  445:23 x: C
+  448:7 out: LiveRangeStake<C, T>
+  449:5 ordered: @(..)
+  450:34 xs: List<Snap<T>>
+  450:47 l: RangeStake<C, T>
+  450:56 _left: @(..)
+  451:34 ys: List<Snap<T>>
+  451:47 h: RangeStake<C, T>
+  451:56 _right: @(..)
+  452:10 storage: RangeStake<C, T>
+  452:19 _order: @(..)
+  453:9 _both: @(..)
+  454:10 out: LiveRangeStake<C, T>
+  454:15 exact: @(..)
 std/ops/ops.prvb:
   9:20 p: @(..)
   18:15 c: bool

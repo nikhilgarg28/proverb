@@ -402,6 +402,29 @@ structure Reserve (α : Type) where
 def Ready (r : Reserve α) (xs : List α) : Prop :=
   r.spare = xs.map some ++ List.replicate (r.spare.length - xs.length) none
 
+/-- The checked source step takes an explicit suffix and a proof that
+    every slot in it is empty. Its length follows from the partition. -/
+theorem ready_iff_partition (r : Reserve α) (xs : List α) :
+    Ready r xs ↔ ∃ tail, r.spare = xs.map some ++ tail ∧ ∀ slot ∈ tail, slot = none := by
+  constructor
+  · intro h
+    exact ⟨_, h, fun _ m => List.eq_of_mem_replicate m⟩
+  · rintro ⟨tail, parts, empty⟩
+    have size := congrArg List.length parts
+    simp only [List.length_append, List.length_map] at size
+    have suffix : tail = List.replicate (r.spare.length - xs.length) none :=
+      List.eq_replicate_iff.mpr ⟨by omega, empty⟩
+    exact parts.trans (congrArg (xs.map some ++ ·) suffix)
+
+/-- A live cell containing an empty Slot still belongs to the prefix. -/
+example : Ready (α := Option Nat) ⟨0, 0, [], [some none, none]⟩ [none] := by
+  unfold Ready
+  decide
+
+example : ¬ Ready (α := Option Nat) ⟨0, 0, [], [some none, none]⟩ [] := by
+  unfold Ready
+  decide
+
 def commit (r : Reserve α) (xs : List α) (_ : Ready r xs) : Reserve α :=
   { r with live := r.live ++ xs, spare := List.replicate (r.spare.length - xs.length) none }
 

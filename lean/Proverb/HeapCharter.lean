@@ -477,6 +477,45 @@ theorem different_share (layout : Layout α) (l : StorageRange α m) (r : Storag
     (mismatch : r.units ≠ l.units) : ¬ Adjacent layout l r :=
   fun h => mismatch h.2
 
+/-- A one-element interval holds precisely the deed for its first
+cell. This uses the logical path even when all addresses coincide. -/
+theorem singleton_region (r : StorageRange (s.Snap t) 1) :
+    region (den := den) t a r = deed t (r.cell a 0) := by
+  change Stake.mk (region (den := den) t a r).units = Stake.mk (deed (den := den) t (r.cell a 0)).units
+  congr 1
+  funext id
+  by_cases h : id = key (r.cell a 0)
+  · subst id
+    exact region_cell r 0
+  · have absent : position r.base 1 id = none := by
+      rcases id with ⟨origin, _ | ⟨k, _ | ⟨j, path⟩⟩⟩
+      · rfl
+      · simp [key, StorageRange.cell] at h
+        have outside : ¬ (origin = r.base.origin ∧ r.base.index ≤ k ∧ k < r.base.index + 1) := by
+          rintro ⟨e, lo, hi⟩
+          exact h e (by omega)
+        simp [position, outside]
+      · rfl
+    funext obs
+    simp [region, absent, deed, one, Ne.symm h]
+
+theorem split_first (r : StorageRange (s.Snap t) (1+n))
+    (owned : (w.ledger s.asset).Perm (region t a r :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set s.asset
+        (deed t (r.cell a (Fin.castAdd n (0 : Fin 1))) :: region t a (rangeTail a r) :: rest) } := by
+  have step := split_range w rest r owned
+  rwa [singleton_region, prefix_cell] at step
+
+theorem split_last (r : StorageRange (s.Snap t) (n+1))
+    (owned : (w.ledger s.asset).Perm (region t a r :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set s.asset
+        (region t a (rangeHead r) :: deed t (r.cell a (Fin.last n)) :: rest) } := by
+  have step := split_range w rest r owned
+  rw [singleton_region, suffix_cell] at step
+  exact step
+
 end Partition
 
 private theorem replace_range (r : StorageRange (s.Snap t) n)

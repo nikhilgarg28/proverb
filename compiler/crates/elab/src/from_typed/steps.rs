@@ -786,27 +786,26 @@ impl StepBody<'_, '_> {
         }
         // a proof named: a `let` of Core, its proof found by the search
         // where it is left to it
-        if let ([to], t::Ty::Proof(_)) = (binds.as_slice(), self.tys.d.ty(init.ty)) {
+        if let ([to], t::Ty::Proof(prop)) = (binds.as_slice(), self.tys.d.ty(init.ty)) {
             let logical = self.visible();
             let mut scope = logic::Scope::in_body(&logical, &self.names, self.next_id);
-            let (goal, perm) = self.tys.entry_type(init.node, init.ty, &mut scope)?;
             let value = self.tys.term(init, &mut scope)?;
+            let goal = match self.tys.lemma_statement(init, *prop, &value)? {
+                Some(statement) => statement,
+                None => self.tys.term(self.tys.d.term(*prop), &mut scope)?,
+            };
             self.next_id = scope.next_id.unwrap_or(self.next_id);
-            if perm {
-                return unsupported(
-                    init.node,
-                    "a permission named by `let` in a permission step",
-                );
-            }
-            let (goal, value) = match self.lets.is_empty() {
-                true => (goal.core(self.st), value),
-                false => {
-                    let v = holes::subst_under(&value, &self.lets);
-                    let g = goal.core(self.st);
-                    (subst_logical(self.st, &g, &self.lets), v)
+            let bind = |term: c::TmTree| {
+                if self.lets.is_empty() {
+                    term
+                } else {
+                    holes::subst_under(&term, &self.lets)
                 }
             };
-            let value = c::tree::id(self.st, &value);
+            let goal = c::LogicalTy::Ty {
+                r#type: c::tree::id(self.st, &bind(goal)),
+            };
+            let value = c::tree::id(self.st, &bind(value));
             let x = self.names[to.0 as usize].clone();
             self.frames
                 .push((init.node, Frame::Let { x, ty: goal, value }));

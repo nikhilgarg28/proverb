@@ -241,6 +241,13 @@ conversion. The caller cannot supply a representation witness.
 - [x] Prove the ordered partition of the heap stake and its inverse
   for arbitrary starting indices and strides. Check private range
   records, their lengths and both transfers in source.
+- [x] Prove the heap transitions for removing the first and last
+  cells, using the exact one-element stake at either end.
+- [x] Separate the exclusive spare range into an ordered, full prefix
+  and an all-empty suffix, and extend the existing live prefix.
+- [x] Model a linear allocator block with a charter per allocator.
+  Prove allocation, return, uniqueness at the base address and
+  preservation of the exact block over commit, including stride zero.
 - [ ] Preserve identities, exact snapshots, cleanup and allocator
   obligations across range operations and erased cell conversions.
 - [ ] Implement RFC 0077 with ordered commit, correct cleanup and
@@ -1601,3 +1608,38 @@ interval, different fractions, reversed payloads, a reused deed and
 a private import. The elab test separately checks the model of a
 borrowed list of logical slot snapshots. Updated the recorded standard
 library types through the test harness and reran both snapshot tests.
+
+### 2026-12-14, the two parts of a reservation
+
+The source library proves length and append laws for mapping logical
+lists. It uses these laws to describe live ranges by their ordered
+payload snapshots. A vacant range requires exclusive ownership and
+evidence for every outer tag. The private commit step derives the
+cut and the remaining extent from the full list, the payloads and
+the empty suffix. The separate live join appends the payloads in
+order. Lean proves the source predicate equivalent to Ready. Both
+layers distinguish an empty outer slot from a live empty inner slot.
+
+A pure helper using only snapshots receives the exact snapshot type.
+A helper taking both the model and the snapshot has separate binders.
+Custom Model definitions retain their existing calling convention.
+Named lemma results in a permission step now use the proposition at
+the actual arguments, as they already do in executable bodies. The
+driver reports a failed proof at the binding that introduced it.
+The two focused driver tests check the positive steps and eleven
+rejections. All 19 source test groups, the type snapshots, workspace
+Clippy and the Lean library passed. The allocator model proves
+uniqueness, exact size, allocation and free using ordinary ledger
+updates. Zero bytes contribute an empty stake and cannot be freed.
+
+The borrowed release controls passed 3,200 calls and 48 identical
+bodies on the compiler with these changes. The direct and public
+Filling body hashes on both backends are unchanged. In ten alternating
+warm pairs on one worker, rebuilding 225 functions, median total CPU
+was 4.71 s with the earlier placement compiler and 4.87 s with these
+changes. Wall times were 5.84 s and 5.59 s and median Cranelift times
+were 48.3 ms and 45.5 ms. Other tests ran concurrently. This does
+not exclude a small checking regression, and the cold standard
+library incurs extra proof work. These are debug compiler samples
+for release code. The private steps still require a concrete heap and
+allocator implementation before they can provide runtime access.
