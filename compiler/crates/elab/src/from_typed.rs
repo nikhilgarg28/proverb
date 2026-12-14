@@ -142,6 +142,10 @@ pub struct Env {
     /// The logic fn that is the language item "logic.pow": the power Core
     /// states shifts with (`Lang.pow`).
     pub pow_fn: Option<String>,
+    /// Logical indexing of an array or slice model uses the same element
+    /// snapshot as an indexed place.
+    #[serde(default)]
+    pub list_get: Option<String>,
     /// Supertraits without arguments bring their own where-bound witnesses.
     #[serde(default)]
     pub simple_supers: LayeredMap<String, Vec<String>>,
@@ -467,6 +471,7 @@ impl Env {
             tuple_accessors: LayeredSet::new(),
             unreachable_fns: LayeredSet::new(),
             pow_fn: None,
+            list_get: None,
             interfaces: LayeredMap::new(),
             simple_supers: LayeredMap::new(),
             bound: LayeredMap::new(),
@@ -560,6 +565,8 @@ impl Env {
                 t::DeclKind::LogicFn(f) => {
                     if f.attrs.lang.as_deref() == Some(POW) {
                         env.pow_fn = Some(path.clone());
+                    } else if f.attrs.lang.as_deref() == Some("list.get") {
+                        env.list_get = Some(path.clone());
                     }
                     let generics = f
                         .type_params
@@ -2944,6 +2951,48 @@ struct Element {
     len: Option<c::TmTree>,
     /// the model of the frozen index, its current value numbered 0
     i: c::TmTree,
+}
+
+impl Element {
+    /// Read the snapshot before applying the element's model. Contracts
+    /// and body aliases differ only in how they discharge the index bound.
+    fn read(
+        self,
+        width: u32,
+        base: c::TmTree,
+        hole: impl FnOnce(c::TmTree) -> R<c::TmTree>,
+    ) -> R<c::TmTree> {
+        use c::tree as tr;
+        let Self { snapshot, len, i } = self;
+        // as Core reads an element (`Kernel::elem`): an array's
+        // bound is its type's length, which its proof equates
+        // with its list's
+        let (xs, h) = match len {
+            Some(n) => {
+                let xs = tr::array_list(snapshot.clone(), n.clone(), base.clone());
+                let pf = tr::apps(
+                    tr::c("PSigma.snd", &[1, 0]),
+                    [
+                        tr::list_ty(snapshot.clone()),
+                        tr::array_range(snapshot.clone(), n.clone()),
+                        base,
+                    ],
+                );
+                let h = hole(tr::nat_lt(i.clone(), n.clone()))?;
+                let h = tr::apps(
+                    tr::c("List.index_lt", &[]),
+                    [snapshot.clone(), xs.clone(), i.clone(), n, h, pf],
+                );
+                (xs, h)
+            }
+            None => {
+                let xs = tr::slice_list(width, snapshot.clone(), base);
+                let len = tr::list_len(snapshot.clone(), xs.clone());
+                (xs.clone(), hole(tr::nat_lt(i.clone(), len))?)
+            }
+        };
+        Ok(tr::apps(tr::c("List.get", &[]), [snapshot, xs, i, h]))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -5350,52 +5399,9 @@ impl<'a> Body<'a> {
                     value: Box::new(c::TmTree::Hole { id }),
                     body: Box::new(c::TmTree::Bound { i: 0 }),
                 };
-                // as Core reads an element (`Kernel::elem`): an array's
-                // bound is its type's length, which its proof equates
-                // with its list's
-                let (xs, h) = match len {
-                    Some(n) => {
-                        let xs = proverb_core::chapter13::tree::array_list(
-                            snapshot.clone(),
-                            n.clone(),
-                            base.clone(),
-                        );
-                        let pf = proverb_core::chapter13::tree::apps(
-                            proverb_core::chapter13::tree::c("PSigma.snd", &[1, 0]),
-                            [
-                                proverb_core::chapter13::tree::list_ty(snapshot.clone()),
-                                proverb_core::chapter13::tree::array_range(
-                                    snapshot.clone(),
-                                    n.clone(),
-                                ),
-                                base,
-                            ],
-                        );
-                        let h = hole(proverb_core::chapter13::tree::nat_lt(i.clone(), n.clone()));
-                        let h = proverb_core::chapter13::tree::apps(
-                            proverb_core::chapter13::tree::c("List.index_lt", &[]),
-                            [snapshot.clone(), xs.clone(), i.clone(), n, h, pf],
-                        );
-                        (xs, h)
-                    }
-                    None => {
-                        let xs = proverb_core::chapter13::tree::slice_list(
-                            self.tys.env.pointer_width,
-                            snapshot.clone(),
-                            base,
-                        );
-                        let len =
-                            proverb_core::chapter13::tree::list_len(snapshot.clone(), xs.clone());
-                        (
-                            xs.clone(),
-                            hole(proverb_core::chapter13::tree::nat_lt(i.clone(), len)),
-                        )
-                    }
-                };
-                Some(proverb_core::chapter13::tree::apps(
-                    proverb_core::chapter13::tree::c("List.get", &[]),
-                    [snapshot, xs, i, h],
-                ))
+                Element { snapshot, len, i }
+                    .read(self.tys.env.pointer_width, base, |g| Ok(hole(g)))
+                    .ok()
             }
             _ => None,
         }

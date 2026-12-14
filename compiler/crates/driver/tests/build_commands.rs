@@ -4788,6 +4788,25 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
 }
 
 #[test]
+fn chapter13_compound_assignment_uses_the_proved_element_snapshot() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "main.prvb"];
+    let src = "use std::logical::pow2;
+        fn bump(xs: &mut [u32], i: usize, hi: @(i < xs.len()), ha: @(xs[i] + 1 < pow2(32))) {
+            (xs[i] by hi) += 1 by ha;
+        }";
+    w.write("main.prvb", src);
+    success(w.run(&args));
+    w.write("main.prvb", src.replace("xs[i] + 1", "xs[i] + 2"));
+    let out = w.run(&args);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn chapter13_compound_assignment_evaluates_the_place_once() {
     let w = Workspace::new();
     w.write(
