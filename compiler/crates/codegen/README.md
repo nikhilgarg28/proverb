@@ -66,7 +66,7 @@ A packed unit retains integer widths through 64 bits, including types
 used only by literals. For example, a comparison of two `i16` constants
 can return a Boolean without any `i16` local, argument or result.
 
-A unit can read immutable scalar data or a record of up to eight bytes
+A unit can read immutable scalar data or a record of up to 16 bytes
 by value. Its header includes only the data it reads, in first-use order,
 with local type IDs. The initializer participates in the reader's key.
 The same walk of instruction references drives reachability, erasure
@@ -81,7 +81,7 @@ all addresses are relocated when the table enters the unit. Editing a
 callee body preserves both the reader and the dispatcher. Indirect calls
 use the same size and type checks as direct calls, including records
 that contain their own callback. Borrowing a static or copying a whole
-table larger than eight bytes still requires AOT.
+table larger than 16 bytes still requires AOT.
 
 Each packed record starts with the bytes `PVIR` and version byte `1`.
 Postcard encodes the header, instruction count and instruction sequence.

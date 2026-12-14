@@ -104,7 +104,7 @@ fn eligible_type(
     layouts: &mut [Option<native_layout::Layout>],
 ) -> Option<()> {
     qualify_layout(t, p, layouts)?;
-    (layouts[t.0].as_ref()?.size <= 8).then_some(())
+    (layouts[t.0].as_ref()?.size <= native_layout::MAX_INLINE_BYTES).then_some(())
 }
 
 fn qualify_layout(
@@ -908,10 +908,10 @@ mod tests {
                 ty: signature,
             }];
             if extra {
-                fields.push(Field {
-                    name: "extra".into(),
+                fields.extend((0..3).map(|i| Field {
+                    name: format!("extra{i}"),
                     ty: TypeId(0),
-                });
+                }));
             }
             p.structs.push(Struct {
                 name: "Recursive".into(),
