@@ -1124,11 +1124,41 @@ fn reports(
 
 fn implied_equalities(sigs: &mut items::Sigs) {
     use ty::Store;
+    // Only instantiate bounds that can contribute an associated equality.
+    // Interning temporary receivers (e.g. ModelOf<T>: PartialEquiv) here
+    // otherwise changes every later client type ID when std is reused.
+    let mut pending: Vec<_> = sigs
+        .traits
+        .iter()
+        .filter_map(|(&id, tr)| (!tr.equalities.is_empty()).then_some(id))
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    let mut users: FastMap<ItemId, Vec<ItemId>> = FastMap::default();
+    for (&id, tr) in &sigs.traits {
+        for bound in &tr.bounds {
+            users.entry(bound.interface).or_default().push(id);
+        }
+    }
+    let mut relevant = std::collections::HashSet::new();
+    while let Some(id) = pending.pop() {
+        if relevant.insert(id)
+            && let Some(next) = users.get(&id)
+        {
+            pending.extend_from_slice(next);
+        }
+    }
     for f in 0..sigs.fns.len() {
         if sigs.done(sigs.fns[f].file) {
             continue;
         }
-        let mut todo: Vec<items::TraitApplication> = sigs.fns[f].bounds.clone();
+        let mut todo: Vec<_> = sigs.fns[f]
+            .bounds
+            .iter()
+            .filter(|b| relevant.contains(&b.interface))
+            .cloned()
+            .collect();
         let mut seen: Vec<items::TraitApplication> = Vec::new();
         let mut found = Vec::new();
         while let Some(b) = todo.pop() {
@@ -1153,7 +1183,7 @@ fn implied_equalities(sigs: &mut items::Sigs) {
                     node: e.node,
                 });
             }
-            for r in &tr.bounds {
+            for r in tr.bounds.iter().filter(|b| relevant.contains(&b.interface)) {
                 let receiver = sigs.interner.subst(r.receiver, &head);
                 let arguments = r
                     .arguments
