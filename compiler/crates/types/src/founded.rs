@@ -150,7 +150,7 @@ fn below(
 }
 
 /// The span of an implementation's header, from `impl` to its body.
-fn header(reader: &Reader<'_>, file: FileId, node: u32) -> Span {
+pub(super) fn header(reader: &Reader<'_>, file: FileId, node: u32) -> Span {
     let decl = reader.node(file, node);
     let span = decl.span();
     match decl.child(K::ItemList) {

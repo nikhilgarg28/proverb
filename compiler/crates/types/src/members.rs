@@ -4,10 +4,10 @@
 //! renamed in order. Propositions are compared by the core.
 
 use crate::codes;
-use crate::items::{FnSig, GenericKind, ImplId, Reader, Sigs};
+use crate::items::{FnSig, GenericKind, ImplId, ImplSig, Reader, Sigs, TraitSig};
 use crate::ty::{Kind, Store, Ty, Types};
 use proverb_resolve::{Def, FileId};
-use proverb_syntax::{Diagnostic, Source, Span};
+use proverb_syntax::{Diagnostic, Kind as K, Source, Span};
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
@@ -18,7 +18,14 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let Some((Def::Item(interface), _)) = &imp.interface else {
             continue;
         };
-        let (Some(tr), Some(arguments)) = (sigs.traits.get(interface), &imp.interface_args) else {
+        let Some(tr) = sigs.traits.get(interface) else {
+            continue;
+        };
+        let trait_name = &reader.resolved().world.item(*interface).name;
+        if let Some(d) = required(reader, sigs, imp, tr, trait_name) {
+            out.push((imp.file, d));
+        }
+        let Some(arguments) = &imp.interface_args else {
             continue;
         };
         if tr.generics.iter().any(|g| g.kind != GenericKind::Type)
@@ -26,7 +33,6 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         {
             continue;
         }
-        let trait_name = &reader.resolved().world.item(*interface).name;
         for &f in &imp.methods {
             let own = &sigs.fns[f.0 as usize];
             let Some(declared) = tr
@@ -59,6 +65,84 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         }
     }
     out
+}
+
+/// Presence depends only on the declarations, even for an unused
+/// implementation or a head whose arguments we cannot yet substitute.
+/// Report the missing members together at the implementation header.
+fn required(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    imp: &ImplSig,
+    tr: &TraitSig,
+    trait_name: &str,
+) -> Option<Diagnostic> {
+    let mut missing = Vec::new();
+    for a in &tr.associated {
+        let provided = match imp.associated.iter().find(|own| own.name == a.name) {
+            Some(own) => own.value.is_some(),
+            None => a.value.is_some(),
+        };
+        if !provided {
+            missing.push((
+                "associated type",
+                &a.name,
+                tr.file,
+                reader.node(tr.file, a.node).span(),
+            ));
+        }
+    }
+    for &id in &tr.methods {
+        let m = &sigs.fns[id.0 as usize];
+        if m.restated_by.is_none()
+            && !imp
+                .methods
+                .iter()
+                .any(|id| sigs.fns[id.0 as usize].name == m.name)
+            && reader.node(m.file, m.node).child(K::Block).is_none()
+        {
+            missing.push(("function", &m.name, m.file, m.name_span));
+        }
+    }
+    // In an example `..` explicitly stands for unlisted declarations.
+    // The independent Core check still requires a complete implementation.
+    if missing.is_empty()
+        || reader
+            .node(imp.file, imp.node)
+            .child(K::ItemList)?
+            .child(K::Elided)
+            .is_some()
+    {
+        return None;
+    }
+    let names = missing
+        .iter()
+        .map(|(_, name, _, _)| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let what = if missing.len() == 1 {
+        missing[0].0
+    } else {
+        "members"
+    };
+    let mut d = Diagnostic::new(
+        codes::GENERIC_REQUIREMENT,
+        format!("this implementation of `{trait_name}` is missing {names}"),
+        crate::founded::header(reader, imp.file, imp.node),
+        format!("define the missing {what} here"),
+    );
+    for (kind, name, file, there) in missing {
+        let label = format!("`{trait_name}` requires the {kind} `{name}`");
+        d = if file == imp.file {
+            d.also(there, label)
+        } else {
+            let f = reader.resolved().world.file(file);
+            d.related(&Source::new(&f.path, &f.text), there, label)
+        };
+    }
+    Some(d.help(format!(
+        "provide a definition for {names} in this implementation"
+    )))
 }
 
 struct Member<'a, 'r> {
