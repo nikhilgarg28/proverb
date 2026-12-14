@@ -1809,9 +1809,9 @@ impl<'a> Emit<'a> {
             .skip_while(|c| c.index() != pattern.index())
             .skip(1)
             .take_while(|c| c.kind() != K::Eq)
-            .find(|c| c.kind() == K::ProofType);
+            .find(|c| c.kind().is_type_node());
         let mut init = init;
-        let proof = match written {
+        let proof = match written.filter(|w| w.kind() == K::ProofType) {
             Some(pt)
                 if init
                     .as_ref()
@@ -1829,10 +1829,20 @@ impl<'a> Emit<'a> {
                 .map(|e| e.ty),
         };
         let outer = std::mem::take(&mut self.moves);
-        let pat = match proof {
+        let mut pat = match proof {
             Some(ty) => self.proof_pattern(pattern, ty)?,
             None => self.pattern(pattern)?,
         };
+        // A written permission retains its indices. A binding without an
+        // annotation gets them from the checked source of the permission.
+        if let Some(w) = written
+            && let Some(&raw) = self.body.pats.get(&pattern.index())
+            && matches!(self.view.kind(raw), Kind::Std(Std::Deed, _))
+            && let t::PatKind::Bind { local, .. } = pat.kind
+        {
+            pat.ty = self.written_ty(w, raw)?;
+            self.locals[local.0 as usize].ty = pat.ty;
+        }
         self.moves = outer;
         Ok((pat, init))
     }
@@ -4880,9 +4890,12 @@ pub fn emit_adt(
             for (i, f) in adt.fields.iter().enumerate() {
                 let written = named.get(i).map(|&(_, ty)| ty);
                 let value = sigs.logical_value(e.view.kind(f.ty));
-                if f.logical && !f.proof && !value {
-                    let at = written.unwrap_or(decl);
-                    return unsupported(at, "a permission field");
+                let permission = f.logical && !f.proof && !value;
+                if permission && (!dependent || written.is_none()) {
+                    return unsupported(
+                        written.unwrap_or(decl),
+                        "a permission field without checked indices",
+                    );
                 }
                 let ty = match written {
                     Some(w) if dependent => e.written_ty(w, f.ty)?,
@@ -4897,7 +4910,7 @@ pub fn emit_adt(
             }
             if dependent {
                 for (i, f) in adt.fields.iter().enumerate() {
-                    if f.proof {
+                    if f.logical {
                         e.locals[indices.len() + i].ty = out[i].ty;
                     }
                 }
