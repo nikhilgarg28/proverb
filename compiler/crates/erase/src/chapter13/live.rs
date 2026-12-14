@@ -64,7 +64,7 @@ impl Snapshot {
         &mut self,
         cx: &Cx<'_>,
         edits: &c::check::Changes,
-        threads: usize,
+        plan: c::check::BodySchedule<'_>,
     ) -> Result<Option<(usize, usize)>> {
         let mut dirty: Vec<_> = edits
             .bodies
@@ -77,10 +77,10 @@ impl Snapshot {
         let mut updates = Vec::with_capacity(dirty.len());
         let mut stable = true;
         let slots = &self.slots;
-        proverb_work::discover(
+        plan.schedule.discover(
             dirty.into_iter(),
-            threads,
             |&i| link::shard(&slots[i].entry.input),
+            |&i| plan.key(&slots[i].entry.input.name),
             |i| link::lower_one(cx, self.policy, &slots[i].entry.input).map(|body| (i, body)),
             |_, result, _| {
                 let (i, body) = result?;
@@ -237,12 +237,13 @@ impl<'p> PendingRevision<'_, 'p> {
         &self.checked
     }
 
-    pub fn erase(
+    pub fn erase<'a>(
         self,
         target: Target,
         policy: Specialization,
-        threads: usize,
+        schedule: impl Into<c::check::BodySchedule<'a>>,
     ) -> Result<Revision<'p>> {
+        let schedule = schedule.into();
         let Self {
             checked,
             retained_checks,
@@ -278,7 +279,7 @@ impl<'p> PendingRevision<'_, 'p> {
         // summary on edits, and reset if its membership changed.
         let mut previous = last.filter(|old| old.forced == cx.forced);
         if let (Some(old), Some(delta)) = (previous.as_mut(), edits) {
-            match old.patch(cx, delta, threads) {
+            match old.patch(cx, delta, schedule) {
                 Ok(Some((lowered, linked))) => {
                     let revision = Revision {
                         checked,
@@ -307,7 +308,7 @@ impl<'p> PendingRevision<'_, 'p> {
         let mut retained_instances = 0;
         let ir = link::link_with(
             cx,
-            threads,
+            schedule,
             |input| {
                 if let Some(&old) = prior.get(&input.key)
                     && old.input == input

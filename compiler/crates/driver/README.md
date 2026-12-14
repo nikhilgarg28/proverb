@@ -324,11 +324,12 @@ targets and tests. A failed check or test leaves the process ready for the
 next request. Closing standard input exits with the last request's status.
 
 A name filter such as `proverb test --session --timings parse` gives
-matching test declarations priority during typing, elaboration and
-Core checking. The driver uses the current declaration identities on
-each request. The `priority-dispatch` timing entry counts jobs dispatched
-with this priority across the three passes. A reused elaboration or
-proof needs no dispatch. The filter cannot remove a checking obligation
+matching test declarations priority during typing, elaboration, Core
+checking and erasure. The driver uses the current declaration identities
+on each request. The `priority-dispatch` timing entry counts jobs dispatched
+with this priority across the four passes. Its `erasure` field counts
+the subset in erasure, including instances discovered while lowering.
+A reused proof or an unchanged linked image needs no dispatch. The filter cannot remove a checking obligation
 or change which diagnostic appears first.
 
 Each request reads the manifests and sources again. Separate sessions
