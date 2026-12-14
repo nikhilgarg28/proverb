@@ -56,7 +56,26 @@ def main : IO UInt32 := do
     (⟨s!"overwrite an open pair, transfer {take}, clear {clear}", sig, body, expect⟩ : KernelLitmus.Case)
   let replacements := [overwrite true true "ok", overwrite false true "core.check.clear",
     overwrite true false "core.check.assign"]
-  for t in replacements ++ snapshots ++ cases ++ arithCases ++ elemCases do
+  -- A repair is an ordinary checked reconstruction over the current
+  -- fields. Opening does not change the proposition of the old proof.
+  let repair := fun (fresh : Bool) (expect : String) =>
+    let ty : Ty := .named "Same" [] []
+    let sig : KernelLitmus.Sig :=
+      { params := [("t", .mut, ty)], ret := .owned .bool }
+    let field := fun f => Place.field (loc "t") f
+    let proof := if fresh then refl boolTy (.field (v "t") "c") else .field (v "t") "same"
+    let newValue := RVal.struct ty [("a", .copy (field "a")), ("b", .copy (field "b")),
+      ("c", .copy (field "c"))] [("same", proof)]
+    let store : S := .clear (loc "t")
+      (.assign (loc "t") (.use (.move (loc "new"))) (retBool true))
+    let body : S := .var "old" .bool (.var "new" ty (.unpack (loc "t")
+      (.assign (loc "old") (.replace (field "a") (.copy (field "c")))
+        (.assign (loc "old2") (.replace (field "b") (.copy (field "c")))
+          (.assign (loc "new") newValue store)))))
+    (⟨s!"repair a dependent proof with fresh evidence {fresh}", sig, .var "old2" .bool body, expect⟩ :
+      KernelLitmus.Case)
+  let repairs := [repair true "ok", repair false "core.check.construct"]
+  for t in repairs ++ replacements ++ snapshots ++ cases ++ arithCases ++ elemCases do
     let (got, rule) := match checkFn P t.sig t.body with
       | .ok _ => ("ok", "ok")
       | .error e => (toString e, e.rule)

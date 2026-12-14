@@ -830,3 +830,27 @@ fn main() -> u32 {
 ```
 
 This caller also returned 12 on LLVM and Cranelift in release mode.
+
+
+## Repairing proof fields after a write
+
+[The two-ticket builder](repaired-linear.prvb) writes through
+`self.data[i]`, advances the cursor and assigns three proof fields.
+The caller carries the invariants in the builder and takes the two
+tickets in order. The expected exit code is 12.
+
+```sh
+for backend in llvm cranelift c
+do
+    compiler/target/release/proverb build perf/partial/repaired-linear.prvb \
+        --chapter13 --profile release --backend "$backend" -o "/tmp/repair-$backend" || exit 1
+    code=0
+    "/tmp/repair-$backend" || code=$?
+    test "$code" = 12 || exit 1
+done
+```
+
+The source no longer needs to move the whole builder out of the mutable
+parameter. Elaboration still reconstructs a checked record and can
+introduce a temporary. This example tests correctness at capacity two.
+It does not establish constant work per push at arbitrary capacities.

@@ -105,8 +105,10 @@ conversion. The caller cannot supply a representation witness.
   second take from the same slot.
 - [x] Check the linear loop with only `j < len` in the prefix.
   Check the stored-proof variant without local proof bindings.
-- [ ] Support repairing individual proof fields after a dependent
-  assignment. Recheck the enclosing value before its next whole use.
+- [x] Repair individual proof fields after adjacent dependent writes.
+  Recheck preserved and replacement evidence before the next whole use.
+- [ ] Extend repair across intervening statements and to records with
+  their own linear or destruction obligation.
 - [ ] Check a single in-place Filling implementation with a quantified
   full prefix and empty suffix across lengths, including zero.
 
@@ -397,3 +399,18 @@ or both under an associated equality matches the corresponding direct
 consumer on LLVM and Cranelift. A separate unused array of 2,048
 empty slots has no initialization loop on either backend. Cranelift
 still reserves stack space for that array. LLVM removes the allocation.
+
+### 2026-12-14, dependent proof repair
+
+The [linear builder](../perf/partial/repaired-linear.prvb) updates the
+slot and the cursor of a borrowed value, then assigns its three proof
+fields. It returns 12 on LLVM, Cranelift and C in release mode. Each
+assignment is checked against the new data. Changing an unmentioned
+proof's subject fails with P0313. Leaving that subject alone keeps the
+old evidence usable. A false replacement goal fails with P0312.
+
+This path uses the existing open, construct and clear rules. It
+supports adjacent writes on a local or parameter followed by explicit
+proof assignments. The source has no whole-record replacement. The
+compiler still introduces a temporary, and neither a constant-time
+push nor general const lengths follow from this test.

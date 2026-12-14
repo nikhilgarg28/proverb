@@ -36,6 +36,7 @@ mod linear;
 mod logic;
 mod opening;
 mod ranges;
+mod repair;
 mod search;
 mod steps;
 pub use steps::PermStep;
@@ -4481,7 +4482,16 @@ impl<'a> Body<'a> {
     /// A join cannot carry that fact. Keep the continuation inside the
     /// successful arm of the equivalent match (ops.match.let-else).
     fn statements<'b>(&mut self, b: &'b t::Block) -> R<Option<std::borrow::Cow<'b, t::Expr>>> {
+        let mut resume = 0;
         for (i, stmt) in b.stmts.iter().enumerate() {
+            if i < resume {
+                continue;
+            }
+            let count = self.repair_fields(&b.stmts[i..])?;
+            if count != 0 {
+                resume = i + count;
+                continue;
+            }
             if let t::Stmt::Let {
                 pat,
                 init: Some(init),

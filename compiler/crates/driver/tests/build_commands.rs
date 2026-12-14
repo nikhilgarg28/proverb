@@ -6418,6 +6418,78 @@ pub fn set(b: &mut Bounded) { b.spare = 5; }
 }
 
 #[test]
+fn partial_values_repair_checks_the_new_values_and_preserves_independent_proofs() {
+    let w = Workspace::new();
+    let program = r#"
+pub struct Bounds {
+    pub a: usize,
+    pub b: usize,
+    pub small: @(a <= 4usize),
+    pub big: @(b >= 2usize),
+}
+pub fn set(x: &mut Bounds) { x.a = 3; x.small = _; }
+fn main() -> u32 {
+    let mut x = Bounds { a: 0, b: 4, small: _, big: _ };
+    set(&mut x);
+    x.b = 2;
+    x.big = _;
+    (x.a as u32).wrapping_add(x.b as u32)
+}
+"#;
+    w.write("repair.prvb", program);
+    for backend in ["llvm", "cranelift", "c"] {
+        success(w.run(&[
+            "build",
+            "repair.prvb",
+            "--chapter13",
+            "--profile",
+            "release",
+            "--backend",
+            backend,
+            "-o",
+            "repair",
+        ]));
+        assert_eq!(
+            Command::new(w.0.join("repair")).status().unwrap().code(),
+            Some(5),
+            "{backend}"
+        );
+    }
+    for (bad, code, message) in [
+        (
+            program.replace("x.a = 3;", "x.a = 5;"),
+            "P0312",
+            "no fact in scope",
+        ),
+        (
+            program.replace("x.a = 3;", "x.a = 3; x.b = 0;"),
+            "P0313",
+            "stale",
+        ),
+        (program.replace("x.small = _;", ""), "P0313", "stale"),
+        // A whole use cannot observe the original proof after a write.
+        (
+            program
+                .replace(
+                    "pub fn set",
+                    "fn read(x: &Bounds) -> usize { x.a }\npub fn set",
+                )
+                .replace("x.a = 3;", "x.a = 3; let _n = read(&x);"),
+            "P0313",
+            "stale",
+        ),
+    ] {
+        w.write("repair.prvb", bad);
+        let out = w.run(&["check", "repair.prvb", "--chapter13"]);
+        let why = text(&out);
+        assert!(
+            !out.status.success() && why.contains(code) && why.contains(message),
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_builder_carries_its_own_prefix() {
     let w = Workspace::new();
     let source = include_str!("../../../../perf/partial/stored-prefix.prvb");
