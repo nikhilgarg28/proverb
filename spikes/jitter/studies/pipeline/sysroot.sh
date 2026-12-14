@@ -10,4 +10,4 @@ for name in proverb_store proverb_core proverb_sysroot proverb_elab postcard; do
 done
 rustc --edition 2024 -O sysroot.rs "${args[@]}" -o loadbench
 echo terms,prelude,extends,decode,before_freeze,freeze,layer,admission,kernel_ok
-for i in {1..11}; do ./loadbench "$1/proverb-sysroot/std-64.core"; done
+for i in {1..11}; do ./loadbench "$1/proverb-sysroot/std-64-le.core"; done
