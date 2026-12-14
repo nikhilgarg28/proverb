@@ -1625,6 +1625,23 @@ pub(crate) fn parameter_requirements(
         // An unrelated assumed trait can have implementations outside the
         // source query fragment. An independent proof still holds in the
         // caller's stronger scope. Failure in a weaker scope proves nothing.
+        // A parameter bound can imply facts about a projection, e.g.
+        // T: PartialEq implies ModelOf<T>: PartialEquiv. The latter may
+        // need logical witnesses the private solver cannot represent.
+        // Keep the parameter bounds for nested requirements such as
+        // Option<T>: PartialEq before trying a proof without assumptions.
+        let parameters: Vec<_> = scope
+            .bounds
+            .iter()
+            .filter(|b| matches!(store.kind(b.receiver), Kind::Param(_)))
+            .cloned()
+            .collect();
+        if !parameters.is_empty()
+            && parameters.len() < scope.bounds.len()
+            && let Ok(evidence @ CallEvidence::Satisfied(..)) = check(&parameters)
+        {
+            return Ok(evidence);
+        }
         if let Ok(evidence @ CallEvidence::Satisfied(..)) = check(&[]) {
             return Ok(evidence);
         }
