@@ -143,3 +143,36 @@ combined tree. Float bit patterns now run through checked erasure under
 both sharing policies on C, Cranelift and LLVM. Three derived-class tests
 passed. Remaining migration work includes generic slices, text, character
 conversion, older proof and generic tests, tooling and generic queries.
+
+### 2026-12-14, closing dependencies and testing the replacement
+
+- `proverb-types` no longer imports `proverb-core`. Trait queries use
+  declaration data and a shared first-order unifier. The 79 type tests
+  and two unifier tests passed. The old solver still has other callers.
+- Chapter 13 now runs the array/slice, borrowed text, name binding, float
+  bits and native ABI tests. The two ABI tests include generated aggregate
+  layouts and a trusted import. All passed, along with seven focused driver
+  tests. Parallel source elaboration and C output determinism passed on
+  the revisions where those tests moved.
+- A character snapshot carries evidence of both the upper bound and
+  exclusion of the surrogate interval. The runtime representation is
+  unchanged. The checker, printer and round trip matched all 820 Lean
+  programs through 40cb42b6. Source boundary tests and the C, Cranelift
+  and LLVM character runs passed under both specialization policies and
+  both optimization settings.
+- Preserve the requested access even when a match binds no names. A
+  conflicting shared alias is rejected. Assignment through the original
+  place remains possible in an arm without pattern bindings. The four
+  typed-tree and coverage tests passed again.
+- Source opacity exposed a problem with trait restatement. The decided
+  explicit-opening case passes. The negative source suite passed, and
+  the positive sweep at 40cb42b6 differed from the recorded gaps only on
+  `range-loops/within-kept` (P0900 instead of P0312). Keep it visible.
+  Direct written-out laws and postconditions now use checked equations
+  at the interface. This covers direct applications on concrete
+  implementations. Nested and generic cases need further work.
+- Contract comparison must align binders by position. Otherwise exchanging
+  the two argument names can make an implementation that returns the
+  second argument satisfy a trait that promised the first. The two new
+  Lean fixtures exercise both directions. Five focused source tests passed
+  through 88027b38, including renamed inputs and a wrong postcondition.
