@@ -7181,7 +7181,7 @@ impl<'a> Body<'a> {
                         let effect = !matches!(
                             r,
                             c::RVal::Use {
-                                o: c::Operand::Const { .. } | c::Operand::Copy { .. }
+                                o: c::Operand::Const { .. }
                             }
                         );
                         if effect {
