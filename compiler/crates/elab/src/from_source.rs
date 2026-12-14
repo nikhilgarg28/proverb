@@ -10,6 +10,128 @@ use proverb_types::typed_out;
 
 use crate::from_typed::{Env, FnOrigins, after_with_workers, elaborate_program_with_origins};
 
+/// A checked source declaration for the target's C interface. Layouts
+/// can be required by a public signature even without a public name.
+pub enum ForeignDecl {
+    Function(String, String),
+    Struct(String, Option<String>),
+    Alias(String, c::Ty),
+}
+
+/// Keep publication outside Core. Type checking already establishes the
+/// permitted C value shapes. Diagnose backend limitations at the declaring
+/// source, including unused layouts and transparent aliases.
+pub fn foreign_declarations(
+    resolved: &Resolved,
+    sigs: &proverb_types::Sigs,
+    mut emit: impl FnMut(ForeignDecl),
+) -> Result<(), Box<(proverb_resolve::FileId, proverb_syntax::Diagnostic)>> {
+    use proverb_core::chapter13::Ty;
+    use proverb_resolve::{ItemId, ItemKind, Vis};
+    use proverb_syntax::Diagnostic;
+    use proverb_types::{IntTy, Kind, typed_out::item_path};
+    let kind = |ty| sigs.interner.global_kind(ty);
+    for (n, item) in resolved.world.items.iter().enumerate() {
+        if resolved.world.in_std(item.module) {
+            continue;
+        }
+        let id = ItemId(n as u32);
+        let public = item.vis == Vis::Public;
+        let unsupported = |at, label| {
+            let d = Diagnostic::new(
+                crate::codes::NOT_YET,
+                "the compiler cannot translate the floating-point C ABI yet",
+                at,
+                label,
+            );
+            Box::new((item.file, d))
+        };
+        match item.kind {
+            ItemKind::Fn => {
+                let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
+                if decl.child(proverb_syntax::Kind::Extern).is_none() {
+                    continue;
+                }
+                let Some(fid) = sigs.fn_of_item.get(&id) else {
+                    continue;
+                };
+                let f = &sigs.fns[fid.0 as usize];
+                if std::iter::once(f.ret)
+                    .chain(f.params.iter().map(|p| p.ty))
+                    .any(|ty| matches!(kind(ty), Kind::Float(_)))
+                {
+                    return Err(unsupported(item.name_span, "extern signature"));
+                }
+                if public {
+                    emit(ForeignDecl::Function(
+                        item_path(resolved, id),
+                        item.name.clone(),
+                    ));
+                }
+            }
+            ItemKind::Struct => {
+                let Some(adt) = sigs.adts.get(&id).filter(|a| a.foreign) else {
+                    continue;
+                };
+                if let Some(f) = adt
+                    .fields
+                    .iter()
+                    .find(|f| matches!(kind(f.ty), Kind::Float(_)))
+                {
+                    return Err(unsupported(
+                        f.span,
+                        "this field uses a float in an extern layout",
+                    ));
+                }
+                emit(ForeignDecl::Struct(
+                    item_path(resolved, id),
+                    public.then(|| item.name.clone()),
+                ));
+            }
+            ItemKind::Type => {
+                let Some(ty) = sigs.foreign_aliases.get(&id) else {
+                    continue;
+                };
+                let ty = match kind(*ty) {
+                    Kind::Float(_) => {
+                        return Err(unsupported(
+                            item.name_span,
+                            "this extern alias names a float",
+                        ));
+                    }
+                    Kind::Bool => Ty::Bool,
+                    Kind::Int(i) => Ty::Int {
+                        width: i.bits(sigs.target),
+                        signed: i.signed(),
+                        size: matches!(i, IntTy::Isize | IntTy::Usize),
+                    },
+                    Kind::Adt(a, _) => Ty::Named {
+                        name: item_path(resolved, a),
+                        args: vec![],
+                        indices: vec![],
+                    },
+                    _ => {
+                        return Err(Box::new((
+                            item.file,
+                            Diagnostic::new(
+                                proverb_syntax::Code(900),
+                                "unsupported extern alias",
+                                item.name_span,
+                                "Use a C-compatible type.",
+                            ),
+                        )));
+                    }
+                };
+                if public {
+                    emit(ForeignDecl::Alias(item.name.clone(), ty));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Where a program stops before it is one chapter 13 program, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stop {
