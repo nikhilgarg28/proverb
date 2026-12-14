@@ -224,3 +224,35 @@ pub logic fn get<T>(l: List<T>, i: Nat) -> T
         }
     }
 }
+
+// Concatenation preserves the order of both inputs. Expose the length
+// equation so other modules need not open either recursive definition.
+pub logic fn append<A>(l: List<A>, r: List<A>) -> List<A> {
+    match l {
+        List::Nil => r,
+        List::Cons(x, xs) => List::Cons(x, append(xs, r))
+    }
+}
+
+logic fn len_append_cons<A>(x: A, xs: List<A>, r: List<A>, rec: @(len(append(xs, r)) === len(xs) + len(r)))
+    -> @(len(append(List::Cons(x, xs), r)) === len(List::Cons(x, xs)) + len(r)) {
+    let one = prove!(len(List::Cons(x, xs)) === unfold!(len(List::Cons(x, xs))));
+    let step = prove!(append(List::Cons(x, xs), r) === unfold!(append(List::Cons(x, xs), r)));
+    let two = prove!(len(List::Cons(x, append(xs, r))) === unfold!(len(List::Cons(x, append(xs, r)))));
+    _
+}
+
+pub logic fn len_append<A>(l: List<A>, r: List<A>)
+    -> @(len(append(l, r)) === len(l) + len(r))
+{
+    match l {
+        List::Nil => {
+            let zero = prove!(len(l) === unfold!(len(l)));
+            let empty = prove!(append(l, r) === unfold!(append(l, r)));
+            _
+        }
+        List::Cons(x, xs) => {
+            len_append_cons(x, xs, r, len_append(xs, r))
+        }
+    }
+}

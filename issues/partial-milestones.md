@@ -238,6 +238,9 @@ conversion. The caller cannot supply a representation witness.
   including zero stride. Prove that restoring the spare slice updates
   only that region and that committing a ready prefix preserves
   the stake for the whole block.
+- [x] Prove the ordered partition of the heap stake and its inverse
+  for arbitrary starting indices and strides. Check private range
+  records, their lengths and both transfers in source.
 - [ ] Preserve identities, exact snapshots, cleanup and allocator
   obligations across range operations and erased cell conversions.
 - [ ] Implement RFC 0077 with ordered commit, correct cleanup and
@@ -1574,3 +1577,27 @@ total CPU time went from 4.10 to 3.92 s. An earlier eight pairs during
 concurrent testing had higher times in both builds. These controls
 show no compile slowdown on this sample. They do not measure a cold
 standard library build or establish end-to-end compiler speedups.
+
+### 2026-12-14, ordered range transfers
+
+The heap model now proves that splitting one region yields exactly
+the two stakes for its prefix and suffix. This holds for an empty
+piece, a nonzero starting index and zero stride. Reassembling the
+parts recovers every original state. Joining independently updated
+parts requires matching origins, adjacent indices and addresses,
+and the same share.
+
+The private RangeStake records the ordered list of slot snapshots
+and evidence that its extent matches the endpoints. The standard
+library proves the length of list concatenation by induction. Splitting
+checks the cut and the content of both pieces. Joining derives the
+extent of the result and returns the concatenated observations.
+The two operations require the charter proof for the exact transfer.
+They do not authorize a pointer dereference.
+
+The driver checks the library definitions in isolation. Negative
+cases cover the wrong length, changed origin or address, an overlapping
+interval, different fractions, reversed payloads, a reused deed and
+a private import. The elab test separately checks the model of a
+borrowed list of logical slot snapshots. Updated the recorded standard
+library types through the test harness and reran both snapshot tests.

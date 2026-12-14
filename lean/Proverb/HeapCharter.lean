@@ -363,6 +363,122 @@ theorem zero_region (r : StorageRange (s.Snap t) 0) :
     | some i => exact Fin.elim0 i
   simp [region, no, Charter.empty]
 
+section Partition
+
+variable {m : Nat}
+
+/-- Partition a range at any element boundary. The offset of the
+suffix changes both the logical index and the physical address. -/
+def rangeHead (r : StorageRange α (m+n)) : StorageRange α m :=
+  ⟨r.base, r.units, fun i => r.state (Fin.castAdd n i)⟩
+
+def rangeTail (l : Layout α) (r : StorageRange α (m+n)) : StorageRange α n :=
+  ⟨⟨r.base.origin, r.base.index + m, r.base.address + l.size * m⟩,
+    r.units, fun i => r.state (Fin.natAdd m i)⟩
+
+theorem prefix_cell (l : Layout α) (r : StorageRange α (m+n)) (i : Fin m) :
+    (rangeHead r).cell l i = r.cell l (Fin.castAdd n i) := rfl
+
+theorem suffix_cell (l : Layout α) (r : StorageRange α (m+n)) (i : Fin n) :
+    (rangeTail l r).cell l i = r.cell l (Fin.natAdd m i) := by
+  simp [rangeTail, StorageRange.cell, Nat.mul_add, Nat.add_assoc]
+
+/-- A split is disjoint even for a zero-sized payload and for a range
+whose first logical index is nonzero. Empty pieces contribute no stake. -/
+theorem partition (r : StorageRange (s.Snap t) (m+n)) :
+    region (den := den) t a r = join (region t a (rangeHead r)) (region t a (rangeTail a r)) := by
+  change Stake.mk (region (den := den) t a r).units = Stake.mk (fun i o =>
+    (region (den := den) t a (rangeHead r)).units i o + (region (den := den) t a (rangeTail a r)).units i o)
+  congr 1
+  funext id obs
+  rcases id with ⟨origin, _ | ⟨k, _ | ⟨j, path⟩⟩⟩
+  · simp [region, position]
+  · by_cases left : origin = r.base.origin ∧ r.base.index ≤ k ∧ k < r.base.index + m
+    · have whole : origin = r.base.origin ∧ r.base.index ≤ k ∧ k < r.base.index + (m+n) := by omega
+      have right : ¬(origin = r.base.origin ∧ r.base.index+m ≤ k ∧ k < r.base.index+m+n) := by omega
+      simp only [region, position, show (rangeHead r).base = r.base from rfl,
+        show (rangeTail a r).base = ⟨r.base.origin, r.base.index+m, r.base.address+a.size*m⟩ from rfl,
+        dite_eq_left whole, dite_eq_left left, dite_eq_right right, Nat.add_zero, prefix_cell]
+      rfl
+    · by_cases right : origin = r.base.origin ∧ r.base.index+m ≤ k ∧ k < r.base.index+m+n
+      · have whole : origin = r.base.origin ∧ r.base.index ≤ k ∧ k < r.base.index + (m+n) := by omega
+        have eq : (⟨k - r.base.index, by omega⟩ : Fin (m+n)) =
+            Fin.natAdd m (⟨k - (r.base.index+m), by omega⟩ : Fin n) := by
+          apply Fin.ext
+          simp only [Fin.val_natAdd]
+          omega
+        simp only [region, position, show (rangeHead r).base = r.base from rfl,
+          show (rangeTail a r).base = ⟨r.base.origin, r.base.index+m, r.base.address+a.size*m⟩ from rfl,
+          dite_eq_left whole, dite_eq_right left, dite_eq_left right, Nat.zero_add, suffix_cell, eq]
+        rfl
+      · have whole : ¬(origin = r.base.origin ∧ r.base.index ≤ k ∧ k < r.base.index + (m+n)) := by omega
+        simp [region, position, rangeHead, rangeTail, left, whole, right]
+  · simp [region, position]
+
+theorem split_range (r : StorageRange (s.Snap t) (m+n))
+    (owned : (w.ledger s.asset).Perm (region t a r :: rest)) :
+    WorldStep w { w with
+      ledger := w.ledger.set s.asset
+        (region t a (rangeHead r) :: region t a (rangeTail a r) :: rest) } := by
+  apply WorldStep.split
+  rwa [← partition r]
+
+theorem join_range (r : StorageRange (s.Snap t) (m+n))
+    (owned : (w.ledger s.asset).Perm (region t a (rangeHead r) :: region t a (rangeTail a r) :: rest)) :
+    WorldStep w { w with ledger := w.ledger.set s.asset (region t a r :: rest) } := by
+  have step := WorldStep.merge w s.asset _ _ rest owned
+  rwa [← partition r] at step
+
+/-- Reassemble ranges after the pieces were independently changed.
+Address adjacency alone cannot authorize this operation. -/
+def appendStates (l : StorageRange α m) (r : StorageRange α n) : StorageRange α (m+n) :=
+  ⟨l.base, l.units, Fin.addCases l.state r.state⟩
+
+def Adjacent (layout : Layout α) (l : StorageRange α m) (r : StorageRange α n) : Prop :=
+  r.base = ⟨l.base.origin, l.base.index + m, l.base.address + layout.size * m⟩ ∧
+  r.units = l.units
+
+theorem partition_roundtrip (layout : Layout α) (r : StorageRange α (m+n)) :
+    appendStates (rangeHead r) (rangeTail layout r) = r := by
+  change StorageRange.mk r.base r.units _ = StorageRange.mk r.base r.units r.state
+  congr 1
+  funext i
+  induction i using Fin.addCases with
+  | left i => simp [rangeHead]
+  | right i => simp [rangeTail]
+
+theorem append_head (l : StorageRange α m) (r : StorageRange α n) :
+    rangeHead (appendStates l r) = l := by
+  simp [appendStates, rangeHead]
+
+theorem append_tail (layout : Layout α) (l : StorageRange α m) (r : StorageRange α n)
+    (ok : Adjacent layout l r) : rangeTail layout (appendStates l r) = r := by
+  simp [appendStates, rangeTail, ← ok.1, ← ok.2]
+
+theorem append_range (l : StorageRange (s.Snap t) m) (r : StorageRange (s.Snap t) n)
+    (ok : Adjacent a l r)
+    (owned : (w.ledger s.asset).Perm (region t a l :: region t a r :: rest)) :
+    WorldStep w { w with ledger := w.ledger.set s.asset (region t a (appendStates l r) :: rest) } := by
+  apply join_range
+  rwa [append_head, append_tail _ _ _ ok]
+
+theorem different_index (layout : Layout α) (l : StorageRange α m) (r : StorageRange α n)
+    (notNext : r.base.index ≠ l.base.index + m) : ¬ Adjacent layout l r := by
+  intro h
+  exact notNext (congrArg Site.index h.1)
+
+theorem different_origin (layout : Layout α) (l : StorageRange α m) (r : StorageRange α n)
+    (mismatch : r.base.origin ≠ l.base.origin) : ¬ Adjacent layout l r := by
+  intro h
+  have same := congrArg Site.origin h.1
+  exact mismatch same
+
+theorem different_share (layout : Layout α) (l : StorageRange α m) (r : StorageRange α n)
+    (mismatch : r.units ≠ l.units) : ¬ Adjacent layout l r :=
+  fun h => mismatch h.2
+
+end Partition
+
 private theorem replace_range (r : StorageRange (s.Snap t) n)
     (q : StorageRange (s.Snap u) n) (ex : r.Owned den) (ey : q.Owned den)
     (same : r.base = q.base) (_ : a.size = b.size)

@@ -1270,6 +1270,11 @@ fn observe<id: Nat>(w: &Wrapper(id))
     }
 
     #[test]
+    fn permission_keeps_its_interval_and_contents() {
+        check_borrowed_source(include_str!("../tests/permission-interval.prvb"));
+    }
+
+    #[test]
     fn permission_keeps_its_charter() {
         check_borrowed_source(include_str!("../tests/permission-charter.prvb"));
     }

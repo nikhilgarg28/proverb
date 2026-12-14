@@ -10288,6 +10288,101 @@ perm VacantStake<{wrappers}
 }
 
 #[test]
+fn partial_values_storage_intervals_preserve_origin_and_order() {
+    let w = Workspace::new();
+    let check = |s: &str| {
+        w.write("interval.prvb", s);
+        w.run(&["check", "interval.prvb", "--chapter13"])
+    };
+    let library = include_str!("../../../../std/mem/mem.prvb");
+    let (_, interval) = library.split_once("perm RangeStake<").unwrap();
+    let (body, join) = interval.split_once("logic fn join_range_stake").unwrap();
+    let (join, _) = join.split_once("\n}\n").unwrap();
+    let src = format!(
+        r#"use std::logical::{{List, len, append, len_append}};
+use std::perm::{{Charter, Asset, Deed}};
+use std::partial::Slot;
+use std::mem::{{Addr, CellId, Frac}};
+
+#[derive(!Discard)]
+perm RangeStake<{body}logic fn join_range_stake{join}
+}}
+"#
+    );
+    let ok = check(&src);
+    assert!(ok.status.success(), "{}", text(&ok));
+    // Change one of the two input deeds, keeping the justification
+    // for their original combination. Address alone is insufficient.
+    let right = |params: &str| {
+        src.replace(
+            "h: RangeStake<C, T>(asset, origin, base, mid, hi, f, region),\n    frame",
+            &format!("{params},\n    frame"),
+        )
+    };
+    for (bad, code) in [
+        (src.replace("span: cut", "span: end"), "P0312"),
+        (
+            src.replace(
+                "in_order: @(r.state === append(l.state, h.state))",
+                "in_order: @(r.state === append(h.state, l.state))",
+            ),
+            "P0312",
+        ),
+        (
+            src.replace("a: @(l.state === before)", "a: @(l.state === after)"),
+            "P0312",
+        ),
+        (
+            src.replace(
+                "let state = append(before, after)",
+                "let state = append(after, before)",
+            ),
+            "P0312",
+        ),
+        (
+            right("h: RangeStake<C, T>(asset, origin, base, lo, hi, f, region)"),
+            "P0312",
+        ),
+        (
+            right("h: RangeStake<C, T>(asset, origin, base, mid, hi, Frac::half(), region)"),
+            "P0312",
+        ),
+        (
+            right("other: CellId, h: RangeStake<C, T>(asset, other, base, mid, hi, f, region)"),
+            "P0312",
+        ),
+        (
+            right("other: Addr, h: RangeStake<C, T>(asset, origin, other, mid, hi, f, region)"),
+            "P0312",
+        ),
+        (
+            src.replace("Deed<C>::join(a, b)", "Deed<C>::join(b, a)"),
+            "P0312",
+        ),
+        (
+            src.replace("Deed<C>::join(a, b)", "Deed<C>::join(a, a)"),
+            "P0310",
+        ),
+        (
+            src.replace(
+                "order: @(out.state === append(l.state, h.state))",
+                "order: @(out.state === append(h.state, l.state))",
+            ),
+            "P0312",
+        ),
+        ("use std::mem::RangeStake;\nfn main() {}\n".into(), "P0103"),
+    ] {
+        assert_ne!(bad, src);
+        let out = check(&bad);
+        let msg = text(&out);
+        assert!(
+            !out.status.success() && !msg.contains("P0900") && msg.contains(code),
+            "wanted {code} for {bad}\n{msg}"
+        );
+    }
+}
+
+#[test]
 fn partial_values_storage_projects_only_its_own_proof() {
     let w = Workspace::new();
     let check = |s: &str| {

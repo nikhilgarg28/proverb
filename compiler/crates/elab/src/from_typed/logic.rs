@@ -3398,6 +3398,18 @@ impl Types<'_> {
             // a `char` is seen as its snapshot, its scalar value
             // (`types.logical.model.structural`)
             t::Ty::Bool | t::Ty::Char | t::Ty::Float { .. } | t::Ty::Ptr(_) => at,
+            // The prelude List already contains logical elements. In
+            // particular, a permission's list of slot snapshots must
+            // keep its elements, without applying a runtime model.
+            t::Ty::Adt { path, .. }
+                if self
+                    .env
+                    .bound
+                    .get(self.d.path_of(*path))
+                    .is_some_and(|n| n == "List") =>
+            {
+                at
+            }
             // a logic fn's own type parameter is a logical type, its own
             // model; a run-time one's model is its model function at the
             // snapshot, which instantiating `a` at `u32` makes the

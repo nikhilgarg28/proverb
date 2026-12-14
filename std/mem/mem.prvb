@@ -13,6 +13,7 @@
 
 use std::perm::{Asset, Charter, Deed};
 use std::partial::Slot;
+use std::logical::{List, len, append, len_append};
 
 // Logical observations of a pointer. Equality of addresses is
 // insufficient to identify a cell, for instance at stride zero.
@@ -257,4 +258,72 @@ logic fn join_live_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, id
     let (s, _a, _b) = join_cell_stake(cell, x, y, _, _);
     let (out, _v) = mark_live_stake(cell, s, value, _);
     (out, _, _)
+}
+
+// RangeStake uses block-relative indices. A cut splits the ordered
+// observations at the same index as the stake. Both pieces keep the
+// original base and origin, including at zero stride.
+#[derive(!Discard)]
+perm RangeStake<C: ?Discard + Charter, T: ?Discard>(
+    asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac,
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C
+) {
+    state: List<Snap<Slot<T>>>,
+    span: @(lo + len(state) === hi),
+    deed: Deed<C>(asset, region(origin, base, lo, hi, f, state))
+}
+
+logic fn range_extent<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: &RangeStake<C, T>(asset, origin, base, lo, hi, f, region)
+) -> @(lo + len(r.state) === hi) {
+    r.span
+}
+
+logic fn joined_span<A>(lo: Nat, mid: Nat, hi: Nat, l: List<A>, h: List<A>,
+    first: @(lo + len(l) === mid), second: @(mid + len(h) === hi))
+    -> @(lo + len(append(l, h)) === hi) {
+    let total = len_append(l, h);
+    _
+}
+
+// The caller supplies the two sublists and a proof of their order.
+// The result exposes the exact partition, including when one is empty.
+logic fn split_range_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    r: RangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    mid: Nat, before: List<Snap<Slot<T>>>, after: List<Snap<Slot<T>>>,
+    cut: @(lo + len(before) === mid), end: @(mid + len(after) === hi),
+    ordered: @(r.state === append(before, after)),
+    frame: @(forall |x: C| C::valid(C::join(region(origin, base, lo, hi, f, r.state), x))
+        ==> C::valid(C::join(C::join(region(origin, base, lo, mid, f, before), region(origin, base, mid, hi, f, after)), x)))
+) -> (
+    l: RangeStake<C, T>(asset, origin, base, lo, mid, f, region),
+    h: RangeStake<C, T>(asset, origin, base, mid, hi, f, region),
+    a: @(l.state === before), b: @(h.state === after),
+    in_order: @(r.state === append(l.state, h.state))
+) {
+    let RangeStake { state: _saved, span: _span, deed } = r;
+    let first = region(origin, base, lo, mid, f, before);
+    let second = region(origin, base, mid, hi, f, after);
+    let both = Deed<C>::update(deed, C::join(first, second), frame);
+    let (a, b) = Deed<C>::split(first, second, both);
+    (RangeStake { state: before, span: cut, deed: a }, RangeStake { state: after, span: end, deed: b }, _, _, _)
+}
+
+logic fn join_range_stake<C: ?Discard + Charter, T: ?Discard, asset: Asset<C>, origin: CellId, base: Addr, lo: Nat, mid: Nat, hi: Nat, f: Frac>(
+    region: CellId -> Addr -> Nat -> Nat -> Frac -> List<Snap<Slot<T>>> -> C,
+    l: RangeStake<C, T>(asset, origin, base, lo, mid, f, region),
+    h: RangeStake<C, T>(asset, origin, base, mid, hi, f, region),
+    frame: @(forall |x: C| C::valid(C::join(C::join(
+        region(origin, base, lo, mid, f, l.state), region(origin, base, mid, hi, f, h.state)), x))
+        ==> C::valid(C::join(region(origin, base, lo, hi, f, append(l.state, h.state)), x)))
+) -> (out: RangeStake<C, T>(asset, origin, base, lo, hi, f, region),
+    order: @(out.state === append(l.state, h.state))) {
+    let RangeStake { state: before, span: _ls, deed: a } = l;
+    let RangeStake { state: after, span: _hs, deed: b } = h;
+    let state = append(before, after);
+    let parts = Deed<C>::join(a, b);
+    let deed = Deed<C>::update(parts, region(origin, base, lo, hi, f, state), frame);
+    (RangeStake { state, span: joined_span(lo, mid, hi, before, after, _ls, _hs), deed }, _)
 }
