@@ -689,3 +689,89 @@ fn opened_witnesses_reuse_static_data_when_hidden_again() {
         assert_eq!(plan.collect(1).unwrap(), plan.collect(4).unwrap());
     }
 }
+
+#[test]
+fn changing_the_shared_call_graph_retains_unrelated_instances() {
+    use proverb_erase::chapter13::{LiveSession, Specialization::AlwaysShare, erase_with};
+    use proverb_target::Target;
+
+    let mut st = c::new_store();
+    let fixture: Fixture = read(&mut st, &corpus().join(
+        "generic-runs-a-generic-body-calling-a-function-bounded-at-a-compound-type-of-its-own-parameter.accept.json"
+    ));
+    let mut p = fixture.whole(&mut st, c::prelude());
+    // Insert an unchanged caller between main and the edited generic.
+    // A dynamic call to sum<GPair<T>> needs a concrete table. The
+    // alternate implementation needs only T's own member table.
+    let body = |n: &str| p.bodies.iter().position(|(name, _)| name == n).unwrap();
+    let wrapper = body("pair_sum");
+    let dormant = body("gval");
+    let shareable = p.bodies[dormant].1.clone();
+    let concrete = p.bodies[wrapper].1.clone();
+    let signature = p
+        .fns
+        .iter()
+        .find(|(n, _)| n == "pair_sum")
+        .unwrap()
+        .1
+        .clone();
+    p.fns.push(("inner".into(), signature));
+    let inner = p.bodies.len();
+    p.bodies.push(("inner".into(), concrete.clone()));
+    let c::Stmt::Var { rest, .. } = &mut p.bodies[wrapper].1 else {
+        panic!()
+    };
+    let c::Stmt::Assign {
+        r: c::RVal::Call { f, args, .. },
+        ..
+    } = rest.as_mut()
+    else {
+        panic!()
+    };
+    f.callee = c::Callee::Fn { g: "inner".into() };
+    f.types = vec![c::Ty::Param { name: "T".into() }];
+    args.truncate(1);
+
+    let mut session = LiveSession::default();
+    let target = Target::LITTLE_64;
+    for (i, (body, shared)) in [(&concrete, false), (&shareable, true), (&concrete, false)]
+        .into_iter()
+        .enumerate()
+    {
+        p.bodies[inner].1 = body.clone();
+        let rev = session.update(&mut st, &p, target, AlwaysShare, 3).unwrap();
+        let clean = erase_with(rev.checked(), target, AlwaysShare, 1).unwrap();
+        assert_eq!(**rev.ir(), clean);
+        for name in ["inner<shared>", "pair_sum<shared>"] {
+            assert_eq!(
+                clean.functions.iter().any(|f| f.name == name),
+                shared,
+                "{name}"
+            );
+        }
+        if i != 0 {
+            // main, mk<u64> and its shared body all survive.
+            assert!(
+                rev.retained_instances >= 3,
+                "retained {} on transition {i}",
+                rev.retained_instances
+            );
+        }
+    }
+
+    // gval has no reachable instance. Changing its sharing constraints
+    // must not force even a relocation pass over the pinned image.
+    let pinned = session
+        .update(&mut st, &p, target, AlwaysShare, 1)
+        .unwrap()
+        .ir()
+        .clone();
+    p.bodies[dormant].1 = concrete;
+    let rev = session.update(&mut st, &p, target, AlwaysShare, 4).unwrap();
+    assert_eq!((rev.lowered_instances, rev.linked_instances), (0, 0));
+    assert!(std::sync::Arc::ptr_eq(&pinned, rev.ir()));
+    assert_eq!(
+        **rev.ir(),
+        erase_with(rev.checked(), target, AlwaysShare, 1).unwrap()
+    );
+}
