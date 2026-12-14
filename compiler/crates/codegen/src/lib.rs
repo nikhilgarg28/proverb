@@ -7,7 +7,7 @@ mod unit;
 mod verify;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
-pub use unit::{Unit, UnitPlan, UnitRequest};
+pub use unit::{Unit, UnitPlan, UnitRequest, image_symbol};
 pub use verify::verify;
 
 #[derive(Clone, Debug)]

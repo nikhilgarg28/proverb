@@ -285,13 +285,16 @@ proverb test --jitter --release --timings
 policy and requests optimized code. An existing matching executable takes
 precedence. Otherwise the driver checks the selected closure before it
 creates an image. Direct calls, unit, boolean, character, signed and unsigned
-integers through 64 bits, and struct and enum values are supported
+integers through 128 bits, and struct and enum values are supported
 for a subset of operations. Internal callbacks can also take or return
 these values. Jitter can read and borrow immutable statics, including
-method tables with size, alignment and function entries. The image provides the
+method tables with size, alignment and function entries. Relocation-free
+statics share an address across readers. Tables containing function
+addresses are still local to each reader. The image provides the
 three [memory helpers](../../../jitter/README.md#embedding) used for bulk
-operations. A target with a runtime binding, pointer cast, slot stack,
-explicit abort, assertion or other unsupported instruction uses AOT. So does
+operations. The isolated image also supplies the slot stack and abort
+handler. A target with an external runtime binding or an unsupported
+instruction uses AOT. So does
 `--no-run`. A failure after launch never causes an AOT retry.
 
 Look for `jitter-object` and `jitter-ir` in the timing report.

@@ -103,7 +103,7 @@ struct Shared<'a> {
     wide_div_rem: Option<[Decl; 4]>,
     messages: &'a [(DataId, usize)],
     stderr: Option<DataId>,
-    statics: &'a [Option<DataId>],
+    statics: &'a [Option<(DataId, bool)>],
     /// The slot stack's base and top, when the program uses it.
     slot_stack: Option<(DataId, DataId)>,
     bindings: &'a BTreeMap<String, Binding>,
@@ -349,6 +349,57 @@ impl UnitBackend {
         )
     }
 }
+/// Shared initializers are encoded by the same layout and byte writer
+/// as AOT. Tables requiring code relocations stay in their object.
+pub fn image_bytes(
+    p: &Program,
+    s: &proverb_erase::Static,
+    layouts: &[Option<Layout>],
+) -> Result<Vec<u8>> {
+    static_bytes(
+        p,
+        s,
+        |ty| layouts.get(ty.0).and_then(Option::as_ref),
+        |_, _| Err("image initializer has a function relocation".into()),
+    )
+}
+
+fn static_bytes<'a>(
+    p: &Program,
+    s: &proverb_erase::Static,
+    lookup: impl Fn(TypeId) -> Option<&'a Layout>,
+    mut relocate: impl FnMut(u32, usize) -> Result<()>,
+) -> Result<Vec<u8>> {
+    let layout_of = |ty| lookup(ty).ok_or("missing native static layout");
+    let layout = layout_of(s.ty)?;
+    let mut bytes = vec![0u8; layout.size as usize];
+    for (i, value) in s.init.iter().enumerate() {
+        let (at, ty) = match p.types[s.ty.0] {
+            Type::Array(t, _) => (i * layout_of(t)?.size as usize, t),
+            Type::Struct(id) => (layout.fields[i] as usize, p.structs[id].fields[i].ty),
+            _ => (0, s.ty),
+        };
+        let size = layout_of(ty)?.size as usize;
+        if let proverb_erase::Operand::Function(callee) = value {
+            relocate(at as u32, *callee)?;
+            continue;
+        }
+        let bits = match value {
+            proverb_erase::Operand::U32(n) => u128::from(*n),
+            proverb_erase::Operand::Integer { value, .. } => value.bits(),
+            proverb_erase::Operand::Bool(b) => u128::from(*b),
+            proverb_erase::Operand::Char(n) => u128::from(*n),
+            proverb_erase::Operand::Unit => 0,
+            // A witness in a member table.
+            proverb_erase::Operand::SizeOf(t) => u128::from(layout_of(*t)?.size),
+            proverb_erase::Operand::AlignOf(t) => u128::from(layout_of(*t)?.align),
+            _ => return Err("unsupported native static initializer".into()),
+        };
+        bytes[at..at + size].copy_from_slice(&bits.to_le_bytes()[..size]);
+    }
+    Ok(bytes)
+}
+
 enum Input<'a> {
     Aot(&'a Prepared<'a>),
     Unit(&'a proverb_codegen::Unit, &'a [String], bool),
@@ -594,6 +645,21 @@ fn emit_input(
             statics.push(None);
             continue;
         }
+        if lazy.is_some()
+            && let Some(name) = proverb_codegen::image_symbol(s)
+        {
+            let id = module
+                .declare_data(
+                    &format!("jitter_data_{name}"),
+                    NativeLinkage::Import,
+                    false,
+                    false,
+                )
+                .map_err(|e| e.to_string())?;
+            // Image storage may be outside the PC-relative addressing range.
+            statics.push(Some((id, false)));
+            continue;
+        }
         let id = if part.is_some() {
             let linkage = if defines_statics {
                 NativeLinkage::Hidden
@@ -605,49 +671,24 @@ fn emit_input(
             module.declare_anonymous_data(false, false)
         }
         .map_err(|e| e.to_string())?;
-        statics.push(Some(id));
+        statics.push(Some((id, defines_statics)));
         if !defines_statics {
             continue;
         }
-        let mut bytes = vec![0u8; layout.size as usize];
         let mut data = DataDescription::new();
-        // Where each operand goes, and its size: the elements of an array,
-        // the fields of a struct, or one constant.
-        let parts: Vec<(usize, TypeId)> = match p.types[s.ty.0] {
-            Type::Array(t, n) => (0..n as usize)
-                .map(|i| (i * layouts[t.0].size as usize, t))
-                .collect(),
-            Type::Struct(id) => p.structs[id]
-                .fields
-                .iter()
-                .zip(&layout.fields)
-                .map(|(f, off)| (*off as usize, f.ty))
-                .collect(),
-            _ => vec![(0, s.ty)],
-        };
-        for (value, &(at, ty)) in s.init.iter().zip(&parts) {
-            let size = layouts[ty.0].size as usize;
-            if let proverb_erase::Operand::Function(callee) = value {
-                let decl = functions[*callee]
+        let bytes = static_bytes(
+            p,
+            s,
+            |ty| layouts.get(ty.0),
+            |at, callee| {
+                let decl = functions[callee]
                     .as_ref()
                     .ok_or("a static refers to a function that is not compiled")?;
                 let func = module.declare_func_in_data(decl.id, &mut data);
-                data.write_function_addr(at as u32, func);
-                continue;
-            }
-            let bits = match value {
-                proverb_erase::Operand::U32(n) => u128::from(*n),
-                proverb_erase::Operand::Integer { value, .. } => value.bits(),
-                proverb_erase::Operand::Bool(b) => u128::from(*b),
-                proverb_erase::Operand::Char(n) => u128::from(*n),
-                proverb_erase::Operand::Unit => 0,
-                // A witness in a member table.
-                proverb_erase::Operand::SizeOf(t) => u128::from(layouts[t.0].size),
-                proverb_erase::Operand::AlignOf(t) => u128::from(layouts[t.0].align),
-                _ => return Err("unsupported native static initializer".into()),
-            };
-            bytes[at..at + size].copy_from_slice(&bits.to_le_bytes()[..size]);
-        }
+                data.write_function_addr(at, func);
+                Ok(())
+            },
+        )?;
         data.define(bytes.into_boxed_slice());
         data.set_align(u64::from(layout.align));
         module.define_data(id, &data).map_err(|e| e.to_string())?;
