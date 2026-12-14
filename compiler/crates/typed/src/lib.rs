@@ -641,7 +641,7 @@ pub enum ExprKind {
         mode: UseMode,
         place: Box<Expr>,
     },
-    /// `&p` or `&mut p`, written or automatic, as an argument: the
+    /// `&p` or `&mut p`, written or automatic, as an argument or match scrutinee: the
     /// language has no reference types, so its type is the place's.
     Borrow {
         mode: Mode,
