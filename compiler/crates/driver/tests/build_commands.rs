@@ -3,45 +3,12 @@ use std::{
     fs,
     path::PathBuf,
     process::{Command, Output},
-    sync::atomic::{AtomicUsize, Ordering},
 };
 
-struct Workspace(PathBuf);
-impl Workspace {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let p = std::env::temp_dir().join(format!(
-            "proverb-cli-test-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&p).unwrap();
-        Self(p)
-    }
-    fn write(&self, name: &str, contents: impl AsRef<[u8]>) {
-        fs::write(self.0.join(name), contents).unwrap();
-    }
-    fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().unwrap()
-    }
-    fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_proverb"));
-        // Scripts keep their lock and build output in this per-user cache.
-        c.current_dir(&self.0)
-            .env("PROVERB_CACHE_DIR", self.cache())
-            .args(args);
-        c
-    }
-    fn cache(&self) -> PathBuf {
-        self.0.with_extension("cache")
-    }
-}
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-        let _ = fs::remove_dir_all(self.cache());
-    }
-}
+#[path = "common/workspace.rs"]
+mod workspace;
+use workspace::Workspace;
+
 fn success(out: Output) -> Output {
     assert!(
         out.status.success(),
@@ -491,18 +458,18 @@ fn rendered_entry_error_in_core_and_source() {
     let w = Workspace::new();
     w.write(
         "program.json",
-        r#"{"structs":[],"enums":[],"perms":[],"fns":[]}"#,
+        serde_json::to_vec(&proverb_core::chapter13::Program::default()).unwrap(),
     );
     let out = w.run(&["check", "--core", "--executable", "program.json"]);
     assert_eq!(
         text(&out),
-        "error[P0902]: an executable needs a defined main function at the package root\n  --> program.json\nhelp: Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations.\n"
+        "error[P0902]: an executable needs a defined main function at the package root\n  --> program.json\nhelp: Define `fn main()` at the package root.\n"
     );
     let out = w.run(&["check", "--core", "--executable", "--json", "program.json"]);
     let d: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
         d,
-        json!({"code":"P0902","file":"program.json","message":"an executable needs a defined main function at the package root","help":"Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."})
+        json!({"code":"P0902","file":"program.json","message":"an executable needs a defined main function at the package root","help":"Define `fn main()` at the package root."})
     );
     w.write("main.prvb", "fn main() needs(@(true)) {}\n");
     let out = w.run(&["check", "--executable", "main.prvb"]);
@@ -606,21 +573,34 @@ fn tool_failure_keeps_previous_artifact_and_records_failed_stage() {
 #[test]
 fn abort_and_overflow_remain_failures_in_every_profile() {
     let w = Workspace::new();
-    // This fixture is accepted by the Lean checker and aborts at runtime.
-    let fixture = root().join("litmus-core/multiplication-overflow-aborts.accept.json");
-    for backend in backends() {
-        for profile in ["dev", "release"] {
-            let out = w.run(&[
-                "run",
-                "--core",
-                fixture.to_str().unwrap(),
-                "--backend",
-                backend,
-                "--profile",
-                profile,
-            ]);
-            assert_eq!(out.status.code(), Some(134), "{}", text(&out));
-            assert!(text(&out).contains("overflow"), "{}", text(&out));
+    // Check both sides of the overflow branch after a portable round trip.
+    for (factor, exit) in [(1, 42), (u32::MAX, 134)] {
+        w.write(
+            "main.prvb",
+            format!(
+                "use std::perm::Abort;
+            fn main() -> u32 needs(Abort) {{
+                let (value, overflow) = 42u32.overflowing_mul({factor}u32);
+                if overflow {{ abort!() }}
+                value
+            }}"
+            ),
+        );
+        let core = success(w.run(&["elab", "--core", "main.prvb"]));
+        w.write("multiply.json", core.stdout);
+        for backend in backends() {
+            for profile in ["dev", "release"] {
+                let out = w.run(&[
+                    "run",
+                    "--core",
+                    "multiply.json",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ]);
+                assert_eq!(out.status.code(), Some(exit), "{}", text(&out));
+            }
         }
     }
 }
@@ -1160,17 +1140,30 @@ fn standard_unreachable_checks_the_call_and_erases_the_proof() {
     ws.write("sample.prvb", source);
     let accepted = success(ws.run(&["elab", "--core", "sample.prvb"]));
     let mut program: Value = serde_json::from_slice(&accepted.stdout).unwrap();
-    let functions = program["fns"].as_array_mut().unwrap();
-    let library = functions
+    ws.write("checked.json", &accepted.stdout);
+    success(ws.run(&["check", "--core", "checked.json"]));
+    let functions = program["program"]["fns"].as_array().unwrap();
+    let impossible = functions
         .iter()
-        .find(|f| f["name"] == "std::ops::unreachable")
+        .find(|f| {
+            f[0].as_str()
+                .is_some_and(|n| n.ends_with("::impossible") || n == "impossible")
+        })
         .unwrap();
-    assert_eq!(library["body"]["Block"], json!(["EliminateFalse"]));
-    assert_eq!(library["params"], json!([]));
-    let main = functions.iter_mut().find(|f| f["name"] == "main").unwrap();
-    main["body"] = json!({"Block": ["EliminateFalse"]});
+    assert_eq!(impossible[1]["params"], json!([]));
+    assert_eq!(impossible[1]["needs"].as_array().unwrap().len(), 1);
+    let entry = program["main"].clone();
+    let bodies = program["program"]["bodies"].as_array_mut().unwrap();
+    let main = bodies.iter_mut().find(|f| f[0] == entry).unwrap();
+    main[1] = json!({"absurd":{"t":{"var":{"x":"p"}}}});
     ws.write("forged.json", serde_json::to_vec(&program).unwrap());
-    assert!(!ws.run(&["check", "--core", "forged.json"]).status.success());
+    let rejected = ws.run(&["check", "--core", "forged.json"]);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(
+        text(&rejected).contains("the term does not prove False"),
+        "{}",
+        text(&rejected)
+    );
     ws.write(
         "sample.prvb",
         source.replace("{ 42 }", "{ unreachable(_) }"),

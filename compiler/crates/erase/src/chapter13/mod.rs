@@ -87,6 +87,18 @@ impl<'p> Checked13<'p> {
         Ok(Checked13 { st, program })
     }
 
+    /// Recheck a serialized program. Supplied proofs must stand on
+    /// their own, without elaboration or a search for missing terms.
+    pub fn verifying_parallel(
+        st: &'p mut proverb_store::terms::Store,
+        program: &'p c::Program,
+        library: Option<&c::kernel::LibraryKernel>,
+        threads: usize,
+    ) -> std::result::Result<Self, c::error::CoreError> {
+        c::check::check_parallel(st, program, None, library, threads)?;
+        Ok(Self { st, program })
+    }
+
     /// Check a program whose holes elaboration's `search` fills, in one
     /// pass, and write what each resolved to in (`elab.hole`): the program
     /// left is the one that pass checked.
@@ -501,7 +513,8 @@ pub fn erase_with(
 
 /// Source publication is a link decision. Neither the kernel nor an
 /// independently lowered body needs the public name of a declaration.
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Foreign {
     /// Canonical names of C functions and their external spellings.
     pub functions: std::collections::BTreeMap<String, String>,

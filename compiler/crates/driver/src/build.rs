@@ -2,7 +2,7 @@ use crate::{
     build_options::{Backend, Emit, HELP, Mode, Options},
     manifest::Resolution,
     package_graph::PackageGraph,
-    pipeline::{self, Chapter13, Chapter13Source, Core, Failure, Metadata, PackageInput, Result},
+    pipeline::{self, Chapter13, Chapter13Source, Failure, Metadata, PackageInput, Result},
     timings::Timings,
     toolchain::Toolchain,
 };
@@ -263,127 +263,6 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
     }
     Ok(())
 }
-fn build(
-    core: &mut Core,
-    loaded: &Metadata,
-    options: &Options,
-    timings: &mut Timings,
-    toolchain: Option<&Toolchain>,
-) -> Result<Option<PathBuf>> {
-    let program = match core {
-        Core::Legacy(program) => &**program,
-        Core::Chapter13(source) => {
-            return build_chapter13(source, loaded, options, timings, toolchain);
-        }
-    };
-    let specialized = if options.release && !program.generics.is_empty() {
-        Some(
-            timings
-                .measure("generic-specialize", || {
-                    proverb_core::generics::specialize::Specialized::new(program)
-                })
-                .map_err(|error| {
-                    loaded
-                        .report_index_obligation(&error, options.json)
-                        .or_else(|| loaded.report_missing_scalar(&error, options.json))
-                        .unwrap_or_else(|| backend_error(error))
-                })?,
-        )
-    } else {
-        None
-    };
-    let runtime_source = specialized.as_ref().map_or(program, |p| p.program());
-    let check_result = match specialized.as_ref() {
-        Some(specialized) if specialized.retains_charter_proofs() => timings
-            .measure("erase-prepare-specialized", || {
-                proverb_erase::Checked::from_specialized(specialized)
-            }),
-        _ => loaded.checked(runtime_source, options.threads, timings),
-    };
-    let checked = check_result.map_err(|e| {
-        if e.kind==proverb_erase::ErrorKind::Rejected {
-            if let Some(failure) = loaded.report_index_obligation(&e.message, options.json)
-                .or_else(|| loaded.report_missing_scalar(&e.message, options.json)) {
-                return failure;
-            }
-            let mut failure = Failure::new(900,e.to_string(),"The checked-core boundary rejected this program. If it came from source, report this compiler bug with the saved core.");
-            if !options.core {
-                let path = PathBuf::from("target/proverb-bugs").join(format!("core-{}.json",std::process::id()));
-                if fs::create_dir_all(path.parent().unwrap()).is_ok()
-                    && serde_json::to_vec_pretty(program).is_ok_and(|bytes|fs::write(&path,bytes).is_ok()) {
-                    failure.help.push_str(&format!(" Saved core: {}",path.display()));
-                }
-            }
-            failure
-        } else { backend_error(e.to_string()) }
-    })?;
-    if let Some(path) = &options.trust_report {
-        let admitted = |f: &proverb_core::FnDecl| {
-            f.body.is_none() && (f.trusted.is_some() || f.linkage == proverb_core::Linkage::C)
-        };
-        let mut assumptions: Vec<_> = program
-            .fns
-            .iter()
-            .filter(|f| admitted(f))
-            .map(|f| serde_json::json!(f))
-            .collect();
-        let generic = |f: &proverb_core::GenericFnDecl| {
-            let mut entry = serde_json::json!(f.definition);
-            entry["type_parameters"] = serde_json::json!(f.parameters);
-            entry["bounds"] = serde_json::json!(f.bounds);
-            entry["equalities"] = serde_json::json!(f.equalities);
-            entry
-        };
-        assumptions.extend(
-            program
-                .generics
-                .functions
-                .iter()
-                .filter(|f| admitted(&f.definition))
-                .map(generic),
-        );
-        assumptions.extend(program.generics.impls.iter().flat_map(|owner| {
-            owner
-                .members
-                .iter()
-                .filter(|f| admitted(&f.definition))
-                .map(|f| {
-                    let mut entry = generic(f);
-                    entry["implementation"] = serde_json::json!(owner.name);
-                    entry["implementation_parameters"] = serde_json::json!(owner.parameters);
-                    entry["implementation_bounds"] = serde_json::json!(owner.bounds);
-                    entry["trait_application"] = serde_json::json!(owner.application);
-                    entry
-                })
-        }));
-        let report = serde_json::json!({ "assumptions": assumptions });
-        timings.measure("write-trust-report", || save_report(&report, path))?;
-    }
-    let executable;
-    let ordinary;
-    let erase_stage = if runtime_source.generics.is_empty() {
-        "erase"
-    } else {
-        "generic-dictionary+erase"
-    };
-    let (ir, entry) = if options.needs_entry() {
-        let source = timings.measure("entry-check",||proverb_codegen::EntrySource::new(&checked))
-            .map_err(|e|Failure::new(902,e,"Use a defined, ordinary main returning unit or u32, with no arguments or caller obligations."))?;
-        executable = timings
-            .measure(erase_stage, || source.erase(options.threads))
-            .map_err(backend_error)?;
-        (executable.program(), Some(executable.entry()))
-    } else {
-        ordinary = timings
-            .measure(erase_stage, || {
-                proverb_erase::erase(&checked, options.threads)
-            })
-            .map_err(|e| backend_error(e.to_string()))?;
-        (&ordinary, None)
-    };
-    emit(ir, entry, loaded, options, timings, toolchain)
-}
-
 /// Builds and test targets use the same admission, filling, diagnostic and warning path.
 pub(crate) fn check_chapter13<'p>(
     source: &Chapter13Source,
@@ -400,6 +279,14 @@ pub(crate) fn check_chapter13<'p>(
     // (`core.syntax.decls`).
     let checked = timings
         .measure("chapter13-check", || {
+            if options.core {
+                return Checked13::verifying_parallel(
+                    st,
+                    joined,
+                    source.library_kernel.as_deref(),
+                    options.threads,
+                );
+            }
             Checked13::filling_parallel(
                 st,
                 joined,
@@ -419,6 +306,13 @@ pub(crate) fn chapter13_rejection(
     options: &Options,
     e: &proverb_core::chapter13::error::CoreError,
 ) -> Failure {
+    if options.core {
+        return Failure::new(
+            900,
+            format!("core rejected the program: {e}"),
+            "Supply complete checked Core, including all proof terms.",
+        );
+    }
     if e.rule == proverb_core::chapter13::error::Rule::SyntaxDecls
         && let Some(f) = source.origins.iter().find(|f| f.name == e.decl)
         && let Some((error, node)) = f.rejected_proof()
@@ -476,7 +370,7 @@ pub(crate) fn finish_chapter13_check(
 
 /// Build from a chapter 13 program: the chapter 13 checker, erasure, then
 /// the same backends as the old path.
-fn build_chapter13(
+fn build(
     input: &mut Chapter13,
     loaded: &Metadata,
     options: &Options,
@@ -484,9 +378,18 @@ fn build_chapter13(
     toolchain: Option<&Toolchain>,
 ) -> Result<Option<PathBuf>> {
     use proverb_erase::chapter13::Erasure;
-    // The program follows the toolchain's checked standard library and the
-    // prelude already.
+    let adjusted;
+    let options = if options.target != input.target {
+        adjusted = Options {
+            target: input.target,
+            ..options.clone()
+        };
+        &adjusted
+    } else {
+        options
+    };
     let Chapter13 {
+        target: _,
         store: st,
         program: joined,
         source,

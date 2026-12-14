@@ -1,6 +1,7 @@
 mod build;
 mod build_options;
 mod cache;
+mod core_io;
 mod dependency_trust;
 mod feature_report;
 #[cfg(feature = "jitter")]
@@ -134,20 +135,7 @@ fn core_output(args: &[String], stage: &str) -> ExitCode {
     let result = (|| -> Result<String, (&str, String)> {
         let text = std::fs::read_to_string(file)
             .map_err(|e| ("P0900", format!("cannot read core: {e}")))?;
-        let value: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|e| ("P0900", format!("invalid core JSON: {e}")))?;
-        let program: proverb_core::Program =
-            serde_json::from_value(value.get("program").unwrap_or(&value).clone())
-                .map_err(|e| ("P0900", format!("invalid core JSON: {e}")))?;
-        let checked = proverb_erase::Checked::new(&program).map_err(|e| {
-            let code = if e.kind == proverb_erase::ErrorKind::Rejected {
-                "P0900"
-            } else {
-                "P0901"
-            };
-            (code, e.to_string())
-        })?;
-        let ir = proverb_erase::erase(&checked, threads).map_err(|e| ("P0901", e.to_string()))?;
+        let ir = core_io::erase(&text, threads)?;
         if stage == "emit-header" {
             proverb_backend_c::header(&ir).map_err(|e| ("P0901", e))
         } else if stage == "emit-c" {
@@ -407,6 +395,10 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
                 graph: &graph,
                 root,
             };
+            if matches!(stage, SourceStage::Elaborate) {
+                core_io::elaborate(options, Some(input), detail)?;
+                continue;
+            }
             let resolved = pipeline::resolve_manifest(options, input)?;
             if examine(&resolved, stage, detail, options) != ExitCode::SUCCESS {
                 status = ExitCode::FAILURE;
@@ -416,6 +408,15 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
     })();
     match result {
         Ok(Some(status)) => status,
+        Ok(None) if matches!(stage, SourceStage::Elaborate) => {
+            match core_io::elaborate(&options, None, detail) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    pipeline::render_failure(&e, &options);
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(None) => match packages(&options) {
             Ok(sources) => examine(&proverb_resolve::resolve(sources), stage, detail, &options),
             Err(error) => {
@@ -457,30 +458,7 @@ fn examine(
         let warnings = resolved.warnings() + checked.warnings();
         return outcome(checked.errors(), warnings, options);
     }
-    let checked = proverb_types::check_for_target(resolved, options.threads, true, options.target);
-    report_types(resolved, &checked, options.json);
-    let warnings = resolved.warnings() + checked.warnings();
-    if checked.errors() > 0 || options.deny_warnings && warnings > 0 {
-        return outcome(checked.errors(), warnings, options);
-    }
-    let elaborated = proverb_elab::elaborate(resolved, &checked, options.threads);
-    if detail {
-        match serde_json::to_string_pretty(&elaborated.program) {
-            Ok(json) => println!("{json}"),
-            Err(e) => eprintln!("error: {e}"),
-        }
-    }
-    for (file, diagnostic) in &elaborated.diags {
-        pipeline::report_source(resolved, file.0 as usize, diagnostic, options.json);
-    }
-    let mut n = elaborated.diags.len();
-    if n == 0
-        && let Some((file, d)) = proverb_elab::check_core(resolved, &elaborated)
-    {
-        pipeline::report_source(resolved, file.0 as usize, &d, options.json);
-        n += 1;
-    }
-    self::errors(n)
+    unreachable!("elaboration uses the source pipeline")
 }
 
 fn explain(code: Option<&String>) -> ExitCode {
