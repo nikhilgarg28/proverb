@@ -494,6 +494,10 @@ fn abstract_model_equivalence_requires_comparison_evidence() {
             "trait PartialEq {} fn f<T: PartialEq>(a: &T, b: &T) needs(@(a == b)) {}",
             "P0206",
         ),
+        (
+            "trait PEq { fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)); }",
+            "P0206",
+        ),
         ("fn f<T>(a: &T) needs(@(a == true)) {}", "P0200"),
     ] {
         let (resolved, checked) = after_prefix(PackageSource::from_example(src));
@@ -501,6 +505,41 @@ fn abstract_model_equivalence_requires_comparison_evidence() {
         let shown = checked.render(&resolved);
         assert_eq!(checked.errors(), 1, "{shown}");
         assert!(shown.contains(code), "{shown}");
+    }
+}
+
+#[test]
+fn aggregate_model_equivalence_requires_component_evidence() {
+    let source = "use std::cmp::PartialEq;
+        use std::logical::ModelOf;
+        type Limit = (u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32);
+        fn limit(a: &Limit, b: &Limit) needs(@(a == b)) {}
+        type Wide = (u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32);
+        fn wide(a: &Wide, b: &Wide) needs(@(a == b)) {}
+        fn strict(a: &Wide, b: &Wide) needs(@(a === b), @(a !== b)) {}
+        fn nested<T>(a: &(bool,(T,u32)), b: &(bool,(T,u32))) needs(@(a != b)) {}
+        fn empty<T>(a: &[T; 0], b: &[T; 0]) needs(@(a == b)) {}
+        fn payload<T>(a: &Option<T>, b: &Option<T>) needs(@(a == b)) {}
+        fn result<T>(a: &Result<u32,T>, b: &Result<u32,T>) needs(@(a == b)) {}
+        logic fn projected<T>(a: ModelOf<(u32,T)>, b: ModelOf<(u32,T)>) -> Prop { a == b }
+        fn supported<T: PartialEq>(a: &(Option<T>,[T; 0]), b: &(Option<T>,[T; 0])) needs(@(a == b)) {}
+        fn strict_generic<T>(a: &(Option<T>,[T; 0]), b: &(Option<T>,[T; 0])) needs(@(a !== b)) {}";
+    let resolved = resolve(PackageSource::from_example(source));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    for checked in [check(&resolved, 1), check_with_locals(&resolved, 4)] {
+        let shown = checked.render(&resolved);
+        assert_eq!(checked.errors(), 6, "{shown}");
+        assert_eq!(shown.matches("error[P0206]").count(), 6, "{shown}");
+        for site in [
+            "fn wide(",
+            "fn nested<",
+            "fn empty<",
+            "fn payload<",
+            "fn result<",
+            "fn projected<",
+        ] {
+            assert!(shown.contains(site), "{shown}");
+        }
     }
 }
 

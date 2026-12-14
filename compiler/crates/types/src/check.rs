@@ -3063,8 +3063,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             let before = self.diags.len();
             let rt = self.check(r, Some(&exp));
-            if matches!(op, "==" | "!=") && !self.errors_since(before) {
-                self.require_model_comparison(lt, op, span);
+            if matches!(op, "==" | "!=")
+                && !self.errors_since(before)
+                && let Some((part, reason)) = self.missing_model_comparison(lt)
+            {
+                self.no_operator(op, span, part, reason);
             }
             rt
         }
@@ -3077,27 +3080,40 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     /// A parameter and its explicit `ModelOf<T>` projection have the
-    /// same abstract model. Only sameness is available without a bound
-    /// (types.logical.model.structural, logic.eq.equiv).
-    fn require_model_comparison(&mut self, ty: Ty, op: &str, span: Span) {
-        let parameter = match self.kind(ty) {
+    /// same abstract model. For the standard aggregates this obligation
+    /// applies recursively, even to absent payloads (gen.std.equality).
+    /// A user-defined model need not compare its type arguments.
+    fn missing_model_comparison(&mut self, ty: Ty) -> Option<(Ty, &'static str)> {
+        let parts = match self.kind(ty) {
             Kind::Associated(id, _, args)
-                if Some(id) == self.cx.sigs.model_trait && self.tys.list(args).len() == 1 =>
+                if Some(id) == self.cx.sigs.model_trait && self.tys.len(args) == 1 =>
             {
-                self.tys.at(args, 0)
+                return self.missing_model_comparison(self.tys.at(args, 0));
             }
-            _ => ty,
+            Kind::Param(_) => {
+                return (!self.comparable(ty, false, &mut Vec::new()).0).then_some((
+                    ty,
+                    "this comparison needs a bound such as `PartialEq`. Use `===` or `!==` for sameness",
+                ));
+            }
+            Kind::Tuple(parts) if self.tys.len(parts) > MAX_COMPARABLE_TUPLE => {
+                return Some((
+                    ty,
+                    "tuple equivalence is available up to 12 components. Use `===` or `!==` for sameness",
+                ));
+            }
+            Kind::Tuple(parts) => parts,
+            Kind::Array(element, _) | Kind::Slice(element) => {
+                return self.missing_model_comparison(element);
+            }
+            Kind::Adt(id, args)
+                if self.standard_comparison_enum(id) || Some(id) == self.cx.sigs.list_adt =>
+            {
+                args
+            }
+            _ => return None,
         };
-        if matches!(self.kind(parameter), Kind::Param(_))
-            && !self.comparable(parameter, false, &mut Vec::new()).0
-        {
-            self.no_operator(
-                op,
-                span,
-                parameter,
-                "this comparison needs a bound such as `PartialEq`. Use `===` or `!==` for sameness",
-            );
-        }
+        (0..self.tys.len(parts)).find_map(|i| self.missing_model_comparison(self.tys.at(parts, i)))
     }
 
     /// A function's body against its result.
@@ -8573,6 +8589,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
     }
 
+    fn standard_comparison_enum(&self, id: ItemId) -> bool {
+        self.cx.reader.is_std_item(id, "option", "Option")
+            || self.cx.reader.is_std_item(id, "result", "Result")
+    }
+
     fn nominal_comparison(
         &mut self,
         id: ItemId,
@@ -8581,9 +8602,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         interfaces: &[&str],
         selected: &mut Vec<ImplId>,
     ) -> Option<ImplId> {
-        let reader = self.cx.reader;
-        let standard_aggregate = reader.is_std_item(id, "option", "Option")
-            || reader.is_std_item(id, "result", "Result");
+        let standard_aggregate = self.standard_comparison_enum(id);
         if standard_aggregate
             && !(0..self.tys.list(args).len())
                 .all(|i| self.comparable_as(self.tys.at(args, i), interfaces, selected))
@@ -8798,10 +8817,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "PartialOrd"
             };
             let name = &self.cx.sigs.adts[&id].name;
-            let reader = self.cx.reader;
-            if reader.is_std_item(id, "option", "Option")
-                || reader.is_std_item(id, "result", "Result")
-            {
+            if self.standard_comparison_enum(id) {
                 d = d.help(format!(
                     "each component type of `{shown}` must support `{iface}`"
                 ));
