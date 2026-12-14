@@ -1230,6 +1230,8 @@ pub struct ElabFn {
     /// The primitive operations the body calls, by name, with their
     /// signatures (`core.check.prim`).
     pub prims: BTreeMap<String, c::FnSig>,
+    /// Keep text places with their body so replay restores their initializers.
+    pub strings: BTreeMap<String, String>,
     /// The proofs its contract leaves to the search (`elab.hole`), found
     /// once the logic fns it may unfold are admitted.
     pub sig_holes: Vec<holes::Hole>,
@@ -1358,6 +1360,7 @@ fn elaborate_with_reads(
             // `fn drop(self: &mut T)` of a `Drop` implementation, checked as
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
+            let mut strings = BTreeMap::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) if f.attrs.erased => (
                     Some(tys.step_body(st, f, &names, &sig, b)?),
@@ -1365,8 +1368,10 @@ fn elaborate_with_reads(
                     BTreeMap::new(),
                 ),
                 Some(b) => {
-                    let body = Body::new(st, tys, f, names, contract, &sig)?;
-                    let ((s, chain), prims) = body.run(b)?;
+                    let mut body = Body::new(st, tys, f, names, contract, &sig)?;
+                    let (s, chain) = body.run(b)?;
+                    strings = body.strings;
+                    let prims = body.prims;
                     (Some(s), Origins { chain }, prims)
                 }
                 // The language item "abort" is Core's `abort &k`, `k` its
@@ -1394,6 +1399,7 @@ fn elaborate_with_reads(
                 body,
                 origins,
                 prims,
+                strings,
                 sig_holes,
                 unwritten,
             })))
@@ -2059,6 +2065,7 @@ fn elaborate_program_over(
                     body,
                     origins: o,
                     prims: ps,
+                    strings,
                     sig_holes,
                     unwritten,
                 } = *f;
@@ -2070,6 +2077,14 @@ fn elaborate_program_over(
                     });
                 }
                 prims.extend(ps);
+                for (name, value) in strings {
+                    p.statics.push(c::StaticDecl {
+                        name,
+                        ty: c::Ty::Str,
+                        mutable: false,
+                        init: c::Const::Str { value },
+                    });
+                }
                 origins.push(FnOrigins {
                     identity: ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0)),
                     name: name.clone(),
@@ -4584,6 +4599,7 @@ struct Body<'a> {
     match_depths: Vec<usize>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, c::FnSig>,
+    strings: BTreeMap<String, String>,
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
     contract: Vec<t::LocalId>,
@@ -4899,6 +4915,7 @@ impl<'a> Body<'a> {
             doomed: BTreeMap::new(),
             match_depths: Vec::new(),
             prims: BTreeMap::new(),
+            strings: BTreeMap::new(),
             contract,
             perms: f
                 .needs
@@ -5008,7 +5025,7 @@ impl<'a> Body<'a> {
         Ok(b.tail.as_deref().map(std::borrow::Cow::Borrowed))
     }
 
-    fn run(mut self, b: &t::Block) -> R<(Closed, BTreeMap<String, c::FnSig>)> {
+    fn run(&mut self, b: &t::Block) -> R<Closed> {
         let tail = self.statements(b)?;
         if self.accessor && self.seg.tail.is_none() {
             match &tail {
@@ -5052,7 +5069,7 @@ impl<'a> Body<'a> {
             );
         }
         let tail = self.seg.tail.take().expect("a body ends");
-        Ok((close(mem::take(&mut self.seg.frames), tail), self.prims))
+        Ok(close(mem::take(&mut self.seg.frames), tail))
     }
 
     /// Return `o`, of type `ty`, after dropping every owned local in scope.
@@ -7609,6 +7626,16 @@ impl<'a> Body<'a> {
                 Some(p) => self.fresh_bounds(p),
                 None => c::Place::Loc { x: self.local(*l) },
             }),
+            // A text literal is an unsized constant place (text.lit.str).
+            // Scope it to its owner, independently of worker or visit order.
+            K::Lit(t::Lit::Str(value)) => {
+                let owner = self.tys.path(self.tys.d.path);
+                let x = format!("{owner}::$str${}", blake3::hash(value.as_bytes()));
+                self.strings
+                    .entry(x.clone())
+                    .or_insert_with(|| value.clone());
+                Ok(c::Place::Stat { x })
+            }
             K::Static(p) => Ok(c::Place::Stat {
                 x: self.tys.path(*p),
             }),
