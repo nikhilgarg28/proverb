@@ -314,6 +314,34 @@ mod tests {
     use proverb_types::{ExportRequests, TypesPrefix, check_for_export};
 
     #[test]
+    fn building_the_environment_does_not_elaborate_runtime_functions() {
+        let target = proverb_target::Target::host();
+        let std = StdPrefix::new(target, 1);
+        let prefix = TypesPrefix::new(&std, 1);
+        let source = "fn value() -> (r: u32) gives(@(r === 12345)) { 12345u32 }";
+        let sources = PackageSource::from_example(source);
+        let parsed = parse_all(&sources, 1);
+        let resolved = resolve_beside(&std, sources, parsed, 1);
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let (checked, _) = check_for_export(&prefix, &resolved, 1, target, None);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let decls: Vec<_> = proverb_types::typed_out::into_trees(&resolved, checked)
+            .into_iter()
+            .map(|(_, d)| d.unwrap())
+            .collect();
+        let mut st = c::new_store();
+        // The header needs the number of results in the contract. The
+        // equation itself only belongs to the function's own elaboration.
+        let initial = st.len();
+        let env = Env::of(&mut st, 64, &decls);
+        let header = st.len();
+        assert_eq!(env.gives["example::value"], 1);
+        elaborate(&mut st, &env, &decls[0]).unwrap();
+        assert_eq!(header, initial);
+        assert!(st.len() > initial);
+    }
+
+    #[test]
     fn provisional_worker_hits_require_the_same_snapshot_environment_and_store() {
         let target = proverb_target::Target::host();
         let std = StdPrefix::new(target, 1);
