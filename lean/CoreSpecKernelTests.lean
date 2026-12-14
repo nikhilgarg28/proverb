@@ -9,6 +9,18 @@ model's own checker on the same programs in its own syntax.
 import Proverb
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
 
+-- Only a length bound by this signature defers automatic root selection.
+-- An unbound name must still reach layout validation.
+private def lengthSig : FnSig KTm KTy :=
+  { generic := [("N", .ty (.const "Nat" []))], ret := .owned .bool }
+
+#guard !Erase.hasOpenLength lengthSig
+#guard Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.param "N"))] }
+#guard !Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.lit 3))] }
+#guard !Erase.hasOpenLength { lengthSig with params := [("xs", .val, .array .bool (.param "M"))] }
+#guard Erase.hasOpenLength
+  { lengthSig with ret := .places [(false, .tuple [.array .bool (.param "N")])] }
+
 /-- A partial instantiation that still names a type parameter agrees
 with applying both substitutions at once, for every final subject,
 including a permission. Both stages use the model's substitution. -/
