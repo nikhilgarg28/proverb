@@ -620,6 +620,8 @@ pub enum ExprKind {
         base: Box<Expr>,
         start: Option<Box<Expr>>,
         end: Option<Box<Expr>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proof: Option<PrimProof>,
     },
     /// `base.len()` on a built-in array, slice or `str`: its length, a
     /// `usize`.

@@ -1624,7 +1624,9 @@ impl<'a> Emit<'a> {
                         stmts.push(t::Stmt::Expr(self.expr(inner)?));
                     }
                 }
-                k if is_expr(k) && last => tail = Some(Box::new(self.value(*s)?)),
+                k if (is_expr(k) || k == K::RefExpr) && last => {
+                    tail = Some(Box::new(self.value(*s)?))
+                }
                 k if is_expr(k) => stmts.push(t::Stmt::Expr(self.expr(*s)?)),
                 K::RewriteStmt => stmts.push(self.rewrite_stmt(*s)?),
                 // a declaration in a block is a declaration of its own, with
@@ -2230,6 +2232,14 @@ impl<'a> Emit<'a> {
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
+        // The accessor result already carries the borrow mode. Export
+        // the yielded place, as for an accessor without an explicit &.
+        if n.kind() == K::RefExpr
+            && self.yields.contains(&n.index())
+            && let Some(inner) = n.children().find(|c| !c.is_token())
+        {
+            return self.expr(inner);
+        }
         if crate::check::is_entries_after_value(n) && self.returns(n) {
             return self.giving(n);
         }
@@ -2811,6 +2821,7 @@ impl<'a> Emit<'a> {
         let (t::ExprKind::Prim { proof, .. }
         | t::ExprKind::CompoundAssign { proof, .. }
         | t::ExprKind::Cast { proof, .. }
+        | t::ExprKind::IndexRange { proof, .. }
         | t::ExprKind::Index {
             proof, via: None, ..
         }) = &mut target.kind
@@ -4276,6 +4287,7 @@ impl<'a> Emit<'a> {
             base: Box::new(self.expr(base)?),
             start: start.map(|e| self.value(e).map(Box::new)).transpose()?,
             end: end.map(|e| self.value(e).map(Box::new)).transpose()?,
+            proof: None,
         })
     }
 
@@ -5187,7 +5199,7 @@ fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
                         yielded(e, places, out);
                     }
                 }
-                k if is_expr(k) => yielded(last, places, out),
+                k if is_expr(k) || k == K::RefExpr => yielded(last, places, out),
                 _ => {}
             }
         }
@@ -5212,7 +5224,10 @@ fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
         }
         K::TupleExpr if places => {
             out.insert(n.index());
-            for c in n.children().filter(|c| is_expr(c.kind())) {
+            for c in n
+                .children()
+                .filter(|c| is_expr(c.kind()) || c.kind() == K::RefExpr)
+            {
                 out.insert(c.index());
             }
         }

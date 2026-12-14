@@ -4788,6 +4788,29 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
 }
 
 #[test]
+fn chapter13_slice_ranges_check_the_written_bounds() {
+    let w = Workspace::new();
+    let args = ["check", "--chapter13", "--loose", "main.prvb"];
+    let src = "fn middle(xs: &[u32], a: usize, b: usize, h: @(a <= b && b <= xs.len())) -> &[u32] {
+            &(xs[a..b] by h)
+        }
+        fn ends(xs: &[u32], a: usize, b: usize, ha: @(a <= xs.len()), hb: @(b <= xs.len())) -> (&[u32], &[u32]) {
+            (&(xs[..b] by hb), &(xs[a..] by ha))
+        }";
+    w.write("main.prvb", src);
+    success(w.run(&args));
+    for wrong in [
+        src.replace("..b] by hb", "..b] by ha"),
+        src.replace("a..] by ha", "a..] by hb"),
+        src.replace("a..b]", "b..a]"),
+    ] {
+        w.write("main.prvb", wrong);
+        let out = w.run(&args);
+        assert!(!out.status.success(), "{}", text(&out));
+    }
+}
+
+#[test]
 fn chapter13_proof_tuple_projection_uses_the_selected_component() {
     let w = Workspace::new();
     let args = ["check", "--chapter13", "--loose", "main.prvb"];
