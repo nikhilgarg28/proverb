@@ -687,6 +687,23 @@ impl Test for S {
     }
 
     #[test]
+    fn a_written_postcondition_is_checked_at_the_trait_arguments() {
+        let text = r#"
+trait Get {
+    logic fn read(n: Nat, r: Nat) -> Prop;
+    fn get(&self, n: u32) -> (r: u32) gives(@(Self::read(n, r)));
+}
+struct S {}
+impl Get for S {
+    logic fn read(n: Nat, r: Nat) -> Prop { r === n }
+    fn get(&self, x: u32) -> (v: u32) gives(@(v === x)) { x }
+}
+"#;
+        check_example(text).unwrap();
+        assert!(check_example(&text.replace("v === x", "v === v")).is_err());
+    }
+
+    #[test]
     fn selecting_a_trait_member_does_not_open_its_body() {
         let source = "trait Value { logic fn value() -> Nat; }
             struct S {}
