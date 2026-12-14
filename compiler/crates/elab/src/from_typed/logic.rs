@@ -2588,6 +2588,19 @@ impl Types<'_> {
             // parameter) is its content, which is its own snapshot and
             // model (`types.logical.snapshot`): logic moves nothing.
             K::Use { place, .. } if self.logical_value(e.ty) => self.snapshot(place, s),
+            K::ByProof(proof) => {
+                let t::Ty::Proof(p) = self.d.ty(e.ty) else {
+                    return unsupported(e.node, "an explicit proof without its proposition");
+                };
+                let expected = self.term(self.d.term(*p), s)?;
+                s.goal = Some(expected.clone());
+                let value = self.term(proof, s)?;
+                Ok(c::TmTree::LetE {
+                    ty: Box::new(expected),
+                    value: Box::new(value),
+                    body: Box::new(c::TmTree::Bound { i: 0 }),
+                })
+            }
             K::ByProcedure(t::Procedure::Linear, p) => {
                 let goal = self.term(p, s)?;
                 self.proof_request(e.node, goal, "", Some(t::Procedure::Linear), s)
