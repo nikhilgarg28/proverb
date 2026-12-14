@@ -440,6 +440,39 @@ fn comparison_member(op: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// The operator trait of `std::ops` and its member that an operator calls
+/// on a type that is not built in (`ops.trait`, `ops.trait.assign`):
+/// `op` is a binary or compound assignment operator, or, with `prefix`, a
+/// prefix one.
+pub(crate) fn operator_member(op: &str, prefix: bool) -> Option<(&'static str, &'static str)> {
+    Some(match (op, prefix) {
+        ("-", true) => ("Neg", "neg"),
+        ("!", true) => ("Not", "not"),
+        (_, true) => return None,
+        ("+", _) => ("Add", "add"),
+        ("-", _) => ("Sub", "sub"),
+        ("*", _) => ("Mul", "mul"),
+        ("/", _) => ("Div", "div"),
+        ("%", _) => ("Rem", "rem"),
+        ("&", _) => ("BitAnd", "bitand"),
+        ("|", _) => ("BitOr", "bitor"),
+        ("^", _) => ("BitXor", "bitxor"),
+        ("<<", _) => ("Shl", "shl"),
+        (">>", _) => ("Shr", "shr"),
+        ("+=", _) => ("AddAssign", "add_assign"),
+        ("-=", _) => ("SubAssign", "sub_assign"),
+        ("*=", _) => ("MulAssign", "mul_assign"),
+        ("/=", _) => ("DivAssign", "div_assign"),
+        ("%=", _) => ("RemAssign", "rem_assign"),
+        ("&=", _) => ("BitAndAssign", "bitand_assign"),
+        ("|=", _) => ("BitOrAssign", "bitor_assign"),
+        ("^=", _) => ("BitXorAssign", "bitxor_assign"),
+        ("<<=", _) => ("ShlAssign", "shl_assign"),
+        (">>=", _) => ("ShrAssign", "shr_assign"),
+        _ => return None,
+    })
+}
+
 /// Whether every implementation named is one of `count`.
 fn retain_implementations(into: &mut Vec<ImplId>, selected: impl IntoIterator<Item = ImplId>) {
     for id in selected {
@@ -9506,6 +9539,60 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .map(|(id, _)| id)
     }
 
+    /// An operator on a value of a type parameter or an associated type: a
+    /// call of its operator trait's member (`ops.trait`), found through the
+    /// bounds in scope as a method is (`gen.bound.method`), with `operand`
+    /// as the receiver and `args` as the other operands. The call is
+    /// recorded at `n`, the operator's expression; its type is the
+    /// member's result. `None` where `operand` is of another type.
+    fn bounded_operator(
+        &mut self,
+        n: Node<'r>,
+        op: &str,
+        prefix: bool,
+        span: Span,
+        operand: (Ty, Node<'r>),
+        args: &[Node<'r>],
+    ) -> Option<Ty> {
+        let (interface, name) = operator_member(op, prefix)?;
+        let ty = self.resolved_type(operand.0);
+        if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
+            return None;
+        }
+        let world = self.cx.reader.std();
+        let found: Vec<(FnId, TraitApplication)> = self
+            .bound_methods(ty, name)
+            .into_iter()
+            .filter(|(_, bound)| world.is_std_item(bound.interface, "ops", interface))
+            .collect();
+        let [(member, bound)] = found.as_slice() else {
+            let shown = self.show(ty);
+            let message = if found.is_empty() {
+                format!("no declared bound of `{shown}` is `{interface}`, which `{op}` needs")
+            } else {
+                format!("more than one declared bound of `{shown}` supplies `{op}`")
+            };
+            self.report(
+                Diagnostic::new(codes::NO_OPERATOR, message, span, format!("`{op}` on `{shown}`"))
+                    .note(format!(
+                        "`{op}` on a value of a generic type calls `{name}` of `std::ops::{interface}`"
+                    ))
+                    .help(if found.is_empty() {
+                        format!("add the bound `{shown}: {interface}`")
+                    } else {
+                        format!("call the member with a qualified path, as `<{shown} as {interface}<..>>::{name}`")
+                    }),
+            );
+            self.unchecked_args(args);
+            return Some(self.error_ty());
+        };
+        let application = std::iter::once(bound.receiver)
+            .chain(bound.arguments.iter().copied())
+            .collect::<Vec<_>>();
+        let member = *member;
+        Some(self.call_signature(n, member, n, args, Some(operand), Some(&application)))
+    }
+
     fn no_operator(&mut self, op: &str, span: Span, t: Ty, what: &str) {
         let shown = self.show(t);
         let mut d = Diagnostic::new(
@@ -9566,6 +9653,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         match op.as_str() {
             "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 let lt = self.check(l, None);
+                if let Some(t) = self.bounded_operator(n, &op, false, span, (lt, l), &[r]) {
+                    return t;
+                }
                 if self.operands(
                     &op,
                     span,
@@ -9741,6 +9831,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     return self.int_lit(tok, Some((span, n.span())));
                 }
                 let t = self.check(e, None);
+                if let Some(t) = self.bounded_operator(n, "-", true, span, (t, e), &[]) {
+                    return t;
+                }
                 if !self.numeric(t, false) && self.kind(t) != Kind::LogicInt {
                     self.no_operator(
                         "-",
@@ -9755,6 +9848,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::Bang => {
                 let t = self.check(e, None);
+                if let Some(t) = self.bounded_operator(n, "!", true, span, (t, e), &[]) {
+                    return t;
+                }
                 match self.kind(t) {
                     Kind::Bool
                     | Kind::Int(_)
@@ -9897,7 +9993,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.reject_escaping_index(assigned, destination, false, r.span());
                 }
             }
-        } else {
+        } else if self
+            .bounded_operator(n, &op, false, span, (lt, l), &[r])
+            .is_none()
+        {
             // `a op= b` is defined where `a op b` is
             self.operands(&op, span, (l.span(), "the place assigned"), lt, r);
         }

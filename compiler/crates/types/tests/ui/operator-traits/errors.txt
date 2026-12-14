@@ -1,0 +1,27 @@
+error[P0206]: no declared bound of `T` is `Add`, which `+` needs
+  --> app/main.prvb:31:38
+   |
+31 | fn unbounded<T: Copy>(x: T) -> T { x + x }
+   |                                      ^ `+` on `T`
+   |
+   = `+` on a value of a generic type calls `add` of `std::ops::Add`
+help: add the bound `T: Add`
+
+error[P0206]: no declared bound of `T` is `AddAssign`, which `+=` needs
+  --> app/main.prvb:33:51
+   |
+33 | fn unbounded_assign<T: Copy>(x: &mut T, y: T) { x += y; }
+   |                                                   ^^ `+=` on `T`
+   |
+   = `+=` on a value of a generic type calls `add_assign` of `std::ops::AddAssign`
+help: add the bound `T: AddAssign`
+
+error[P0323]: `x + x` is a call of a library member, which takes its proof in the call
+  --> app/main.prvb:37:5
+   |
+37 |     (x + x) by h
+   |     ^^^^^^^^^^^^ `by` after it
+   |
+   = `by` gives the proof of a built-in operation on built-in types
+help: write the member call and pass the proof by name, as `x.add(x) # {bound: h}`
+
