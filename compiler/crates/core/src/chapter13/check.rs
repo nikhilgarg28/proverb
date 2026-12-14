@@ -6921,12 +6921,33 @@ fn check_local(
         let shared = Arc::new(std::mem::take(st));
         *st = Store::over_sealed(shared.clone());
         let mut jobs = bodies;
-        jobs.retain(|b| !b.checked);
+        // Record dense pending positions during compaction. Library and
+        // replayed judgments own no work. A declaration with multiple
+        // pending bodies still needs the general multi-job picker.
+        let mut positions = crate::intern::FxMap::default();
+        let mut keys = Vec::new();
+        jobs.retain(|b| {
+            if b.checked {
+                return false;
+            }
+            if schedule.requests.is_some() {
+                let key = plan.key(b.name);
+                positions.insert(key, keys.len());
+                keys.push(key);
+            }
+            true
+        });
+        let locate = |key: &[u8; 32]| positions.get(key).copied();
         let jobs = &jobs;
         let shared = &shared;
-        schedule.ordered_with(
+        schedule.ordered_with_index(
             jobs.len(),
-            |i| plan.key(jobs[i].name),
+            |i| {
+                keys.get(i)
+                    .copied()
+                    .unwrap_or_else(|| plan.key(jobs[i].name))
+            },
+            (positions.len() == jobs.len()).then_some(&locate),
             || {
                 // Fork the admitted logic once per worker. Its cached
                 // judgments and telescope never leave its own term store.

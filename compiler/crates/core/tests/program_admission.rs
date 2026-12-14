@@ -431,20 +431,36 @@ fn requested_body_runs_first_but_cannot_change_the_first_rejection() {
     let _ticket = requests.request([7; 32], Priority::Blocking);
     for threads in [1, 4] {
         let search = Observe::default();
+        let looked_up = std::cell::RefCell::new(Vec::new());
         let plan = c::check::BodySchedule {
             schedule: Schedule {
                 threads,
                 requests: Some(&requests),
             },
-            identity: &|name| (name == "second").then_some([7; 32]),
+            identity: &|name| {
+                looked_up.borrow_mut().push(name.to_owned());
+                (name == "second").then_some([7; 32])
+            },
         };
         let error = c::check::check_parallel(&mut st, &p, Some(&search), None, plan).unwrap_err();
         assert_eq!(error, serial);
+        assert_eq!(looked_up.borrow().as_slice(), ["first", "second"]);
         let mut visits = search.0.into_inner().unwrap();
         if threads > 1 {
             visits.sort();
         }
         assert_eq!(visits, [false, true]);
+
+        // A single source identity can route multiple Core jobs. The
+        // one-to-one shortcut must not drop the second priority hint.
+        let before = requests.dispatched();
+        let shared = c::check::BodySchedule {
+            schedule: plan.schedule,
+            identity: &|_| Some([7; 32]),
+        };
+        let error = c::check::check_parallel(&mut st, &p, Some(&Intro), None, shared).unwrap_err();
+        assert_eq!(error.decl, "second");
+        assert_eq!(requests.dispatched() - before, 2);
     }
 }
 

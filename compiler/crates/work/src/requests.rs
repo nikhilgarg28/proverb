@@ -122,7 +122,7 @@ impl Schedule<'_> {
         work: impl Fn(usize) -> T + Sync,
         publish: impl FnMut(usize, T) -> Result<(), E>,
     ) -> Result<(), E> {
-        self.fixed(count, key, locate, || || &work, publish)
+        self.ordered_with_index(count, key, locate, || || &work, publish)
     }
 
     /// As [`Self::ordered`], with one private worker per active lane. The
@@ -138,10 +138,12 @@ impl Schedule<'_> {
         Init: FnOnce() -> Worker + Send,
         Worker: FnMut(usize) -> T,
     {
-        self.fixed(count, key, None, fork, publish)
+        self.ordered_with_index(count, key, None, fork, publish)
     }
 
-    fn fixed<T: Send, E, Init, Worker>(
+    /// Like [`Self::ordered_with`] with the reverse lookup contract of
+    /// [`Self::ordered_indexed`]. Only the dispatcher consults the index.
+    pub fn ordered_with_index<T: Send, E, Init, Worker>(
         self,
         count: usize,
         key: impl Fn(usize) -> Key,
