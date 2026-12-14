@@ -2774,26 +2774,39 @@ fn intrinsic_sig(
 /// read from the locals before it alone.
 fn local_name(f: &t::FnDecl, i: usize) -> String {
     let name = &f.locals[i].name;
-    match f.locals[..i].iter().filter(|l| l.name == *name).count() {
-        0 => name.clone(),
-        n => format!("{name}'{n}"),
+    lexical_name(
+        name,
+        f.locals[..i].iter().filter(|l| l.name == *name).count(),
+    )
+}
+
+/// A typed binding has lexical scope even when the exporter synthesized
+/// it (for example, the shared operand of a comparison chain). Reserve
+/// leading `$` for elaboration temporaries ended by `end_temps`.
+fn lexical_name(name: &str, shadow: usize) -> String {
+    let mut out = if name.starts_with('$') {
+        format!("local{name}")
+    } else {
+        name.to_owned()
+    };
+    if shadow != 0 {
+        out.push('\'');
+        out.push_str(&shadow.to_string());
     }
+    out
 }
 
 /// Core names for the locals of a function: a source name stays as it is
 /// where one local has it, and shadowed names are numbered after it.
 fn local_names(f: &t::FnDecl) -> Vec<String> {
-    let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     f.locals
         .iter()
         .map(|l| {
             let n = seen.entry(l.name.as_str()).or_insert(0);
+            let name = lexical_name(&l.name, *n);
             *n += 1;
-            if *n == 1 {
-                l.name.clone()
-            } else {
-                format!("{}'{}", l.name, *n - 1)
-            }
+            name
         })
         .collect()
 }

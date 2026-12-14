@@ -840,6 +840,25 @@ mod tests {
     }
 
     #[test]
+    fn comparison_operands_live_until_the_last_link() {
+        use crate::from_typed::FactSearch;
+        let text = "
+            fn inside(lo: u32, i: u32, n: u32) -> bool needs(@(i < 100)) {
+                lo <= (i + 1 by linear) < n
+            }
+            fn id(x: u32) -> u32 { x }
+            fn nested(a: u32, b: u32) -> bool { 0 <= id(a) < id(b) <= 100 }";
+        let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(text));
+        let checked = proverb_types::check_with_locals(&resolved, 1);
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let own = own_trees(&resolved, &checked).unwrap();
+        let st = &mut c::new_store();
+        let env = Env::empty(64).source(&own).with(st, &own);
+        let (p, _) = elaborate_program_with_origins(st, &env, &own).unwrap();
+        c::check::check_and_fill(st, &mut p.after(c::prelude()), &FactSearch, None, 1).unwrap();
+    }
+
+    #[test]
     fn live_search_tracks_procedure_changes_on_the_same_obligation() {
         use crate::from_typed::FactSearch;
         let st = &mut c::new_store();
