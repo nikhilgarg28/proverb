@@ -625,6 +625,21 @@ mod tests {
     }
 
     #[test]
+    fn proof_blocks_check_their_result_before_ending_local_facts() {
+        let text = "fn check(n: u32) {
+            let h: @(n === n) = { prove!(n === n); _ };
+            prove!(n === n) by h;
+        }";
+        check_example(text).unwrap();
+        assert!(check_example(&text.replace("@(n === n)", "@(n === 0)")).is_err());
+    }
+
+    #[test]
+    fn character_patterns_compare_the_code_point() {
+        check_example(include_str!("../tests/character-match-proofs.prvb")).unwrap();
+    }
+
+    #[test]
     fn character_construction_requires_both_scalar_bounds() {
         for (expression, valid) in [
             ("0xD7FF", true),
