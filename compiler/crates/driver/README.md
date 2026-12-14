@@ -286,10 +286,11 @@ policy and requests optimized code. An existing matching executable takes
 precedence. Otherwise the driver checks the selected closure before it
 creates an image. Direct calls, unit, boolean, character, signed and unsigned
 integers through 64 bits, and small struct and enum values are supported
-for a subset of operations. Jitter can read immutable scalar statics by
-value and call internal function pointers with scalar signatures. A
-target with a runtime binding, borrowed static, large witness table,
-aggregate callback signature, slot stack, explicit abort, assertion
+for a subset of operations. Internal callbacks can also take or return
+these values. Jitter can read immutable statics by value, including
+individual fields of larger method tables. A target with a runtime
+binding, borrowed static, whole value larger than eight bytes, slot
+stack, explicit abort, assertion
 or other unsupported instruction uses AOT. So does
 `--no-run`. A failure after launch never causes an AOT retry.
 
