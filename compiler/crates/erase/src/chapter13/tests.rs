@@ -264,13 +264,19 @@ fn concrete_abi_requirements_propagate_and_retract_across_dynamic_edges() {
     // nest<T> calls id<GPair<T>>. Change only id's availability in the
     // index, keeping the original caller summary across both transitions.
     let body = cx.bodies.remove("id").unwrap();
-    assert!(constraints.update(&cx, std::iter::once("id")));
+    assert_eq!(
+        constraints.update(&cx, std::iter::once("id")),
+        ["id".to_string(), "nest".to_string()].into()
+    );
     assert!(constraints.contains("id"));
     assert!(constraints.contains("nest"));
     assert!(!constraints.contains("mk"));
-    assert!(!constraints.update(&cx, std::iter::once("id")));
+    assert!(constraints.update(&cx, std::iter::once("id")).is_empty());
     cx.bodies.insert("id", body);
-    assert!(constraints.update(&cx, std::iter::once("id")));
+    assert_eq!(
+        constraints.update(&cx, std::iter::once("id")),
+        ["id".to_string(), "nest".to_string()].into()
+    );
     assert!(!constraints.contains("id"));
     assert!(!constraints.contains("nest"));
     assert!(constraints.contains("wrap"));

@@ -277,8 +277,13 @@ impl<'p> PendingRevision<'_, 'p> {
             .map(|(old, delta)| (std::mem::take(&mut old.constraints), delta));
         let (plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
         let cx = &plan.cx;
-        let mut previous = last.filter(|_| !changed);
-        if let (Some(old), Some(delta)) = (previous.as_mut(), edits) {
+        // An adapter may become a direct implementation or vice versa.
+        // Rediscover the graph in that case, without trying obsolete
+        // shared instances. An unreachable change needs no rediscovery.
+        let mut patched = false;
+        if let (Some(old), Some(delta)) = (last.as_mut(), edits)
+            && !changed.iter().any(|name| old.by_name.contains_key(name))
+        {
             match old.patch(cx, delta, schedule) {
                 Ok(Some((lowered, linked))) => {
                     let revision = Revision {
@@ -290,16 +295,19 @@ impl<'p> PendingRevision<'_, 'p> {
                         linked_instances: linked,
                     };
                     old.constraints = plan.cx.constraints;
-                    *publish = previous;
+                    *publish = last;
                     return Ok(revision);
                 }
-                Ok(None) => {}
-                Err(_) => previous = None,
+                Ok(None) => patched = true,
+                // Discard speculative work. The collector will diagnose
+                // a failure if the edited instance is still reachable.
+                Err(_) => {}
             }
         }
-        // All entries in a surviving snapshot are current. Discovery can
-        // still supply different logical arguments at the same runtime key.
-        let prior: FxMap<_, _> = previous
+        // Only a completed patch refreshed the edited entries. In every
+        // case check the full input too: the same runtime key may now
+        // carry different logical arguments.
+        let prior: FxMap<_, _> = last
             .iter()
             .flat_map(|p| &p.slots)
             .map(|slot| (&slot.entry.input.key, &slot.entry))
@@ -313,9 +321,12 @@ impl<'p> PendingRevision<'_, 'p> {
             |input| {
                 if let Some(&old) = prior.get(&input.key)
                     && old.input == input
+                    && !changed.contains(&input.name)
                 {
                     let hit = edits.is_some_and(|c| !c.bodies.contains(&input.name));
-                    return Ok((old.body.clone(), (old.clone(), hit)));
+                    if hit || patched {
+                        return Ok((old.body.clone(), (old.clone(), hit)));
+                    }
                 }
                 let body = link::lower_one(cx, policy, &input)?;
                 let entry = Arc::new(Entry {
