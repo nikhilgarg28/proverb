@@ -74,6 +74,27 @@ fn statement(s: Stmt, expected: &str) {
     rejected(|p| p.functions[0].statements[0] = s, expected);
 }
 #[test]
+fn validates_parameter_slots_before_reading_a_static_method_signature() {
+    rejected(
+        |p| {
+            p.functions[0].params.push(Param {
+                local: LocalId(99),
+                mode: Mode::Value,
+            });
+            let ty = TypeId(p.types.len());
+            p.types
+                .push(Type::FnPtr(vec![(Mode::Value, TypeId(0))], TypeId(0)));
+            p.statics.push(Static {
+                name: "method".into(),
+                ty,
+                init: vec![Operand::Function(0)],
+            });
+        },
+        "parameter has unknown local",
+    );
+}
+
+#[test]
 fn diagnoses_type_tables_and_layout_cycles() {
     verify(&program(), 4).unwrap();
     rejected(|p| p.types.push(Type::U32), "duplicate interned type");
