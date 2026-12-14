@@ -73,16 +73,16 @@ impl usize {
 
     pub fn wrapping_neg(self) -> (r: usize)
         gives(@(r === (pow(2, 64) - self) % pow(2, 64)))
-    { .. }
+    { 0usize.wrapping_sub(self) }
     pub fn checked_neg(self) -> (r: Option<usize>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
-    { .. }
+    { if self == 0usize { Some(0usize) } else { None } }
     pub fn overflowing_neg(self) -> (r: usize, o: bool)
         gives(@(r === (pow(2, 64) - self) % pow(2, 64) && (o <==> self > 0)))
-    { .. }
+    { 0usize.overflowing_sub(self) }
     pub fn saturating_neg(self) -> (r: usize)
         gives(@(r === 0))
-    { .. }
+    { 0usize }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right

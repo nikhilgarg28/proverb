@@ -3226,16 +3226,16 @@ impl u128 {
 
     pub fn wrapping_neg(self) -> (r: u128)
         gives(@(r === (pow(2, 128) - self) % pow(2, 128)))
-    { .. }
+    { 0u128.wrapping_sub(self) }
     pub fn checked_neg(self) -> (r: Option<u128>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
-    { .. }
+    { if self == 0u128 { Some(0u128) } else { None } }
     pub fn overflowing_neg(self) -> (r: u128, o: bool)
         gives(@(r === (pow(2, 128) - self) % pow(2, 128) && (o <==> self > 0)))
-    { .. }
+    { 0u128.overflowing_sub(self) }
     pub fn saturating_neg(self) -> (r: u128)
         gives(@(r === 0))
-    { .. }
+    { 0u128 }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
@@ -3713,16 +3713,16 @@ impl u16 {
 
     pub fn wrapping_neg(self) -> (r: u16)
         gives(@(r === (pow(2, 16) - self) % pow(2, 16)))
-    { .. }
+    { 0u16.wrapping_sub(self) }
     pub fn checked_neg(self) -> (r: Option<u16>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
-    { .. }
+    { if self == 0u16 { Some(0u16) } else { None } }
     pub fn overflowing_neg(self) -> (r: u16, o: bool)
         gives(@(r === (pow(2, 16) - self) % pow(2, 16) && (o <==> self > 0)))
-    { .. }
+    { 0u16.overflowing_sub(self) }
     pub fn saturating_neg(self) -> (r: u16)
         gives(@(r === 0))
-    { .. }
+    { 0u16 }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
@@ -4200,16 +4200,16 @@ impl u32 {
 
     pub fn wrapping_neg(self) -> (r: u32)
         gives(@(r === (pow(2, 32) - self) % pow(2, 32)))
-    { .. }
+    { 0u32.wrapping_sub(self) }
     pub fn checked_neg(self) -> (r: Option<u32>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
-    { .. }
+    { if self == 0u32 { Some(0u32) } else { None } }
     pub fn overflowing_neg(self) -> (r: u32, o: bool)
         gives(@(r === (pow(2, 32) - self) % pow(2, 32) && (o <==> self > 0)))
-    { .. }
+    { 0u32.overflowing_sub(self) }
     pub fn saturating_neg(self) -> (r: u32)
         gives(@(r === 0))
-    { .. }
+    { 0u32 }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
@@ -4687,16 +4687,16 @@ impl u64 {
 
     pub fn wrapping_neg(self) -> (r: u64)
         gives(@(r === (pow(2, 64) - self) % pow(2, 64)))
-    { .. }
+    { 0u64.wrapping_sub(self) }
     pub fn checked_neg(self) -> (r: Option<u64>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
-    { .. }
+    { if self == 0u64 { Some(0u64) } else { None } }
     pub fn overflowing_neg(self) -> (r: u64, o: bool)
         gives(@(r === (pow(2, 64) - self) % pow(2, 64) && (o <==> self > 0)))
-    { .. }
+    { 0u64.overflowing_sub(self) }
     pub fn saturating_neg(self) -> (r: u64)
         gives(@(r === 0))
-    { .. }
+    { 0u64 }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
@@ -5174,16 +5174,16 @@ impl u8 {
 
     pub fn wrapping_neg(self) -> (r: u8)
         gives(@(r === (pow(2, 8) - self) % pow(2, 8)))
-    { .. }
+    { 0u8.wrapping_sub(self) }
     pub fn checked_neg(self) -> (r: Option<u8>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
-    { .. }
+    { if self == 0u8 { Some(0u8) } else { None } }
     pub fn overflowing_neg(self) -> (r: u8, o: bool)
         gives(@(r === (pow(2, 8) - self) % pow(2, 8) && (o <==> self > 0)))
-    { .. }
+    { 0u8.overflowing_sub(self) }
     pub fn saturating_neg(self) -> (r: u8)
         gives(@(r === 0))
-    { .. }
+    { 0u8 }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
@@ -5661,16 +5661,16 @@ impl usize {
 
     pub fn wrapping_neg(self) -> (r: usize)
         gives(@(r === (pow(2, 64) - self) % pow(2, 64)))
-    { .. }
+    { 0usize.wrapping_sub(self) }
     pub fn checked_neg(self) -> (r: Option<usize>)
         gives(@(match r { Some(v) => self === 0 && v === 0, None => self > 0 }))
-    { .. }
+    { if self == 0usize { Some(0usize) } else { None } }
     pub fn overflowing_neg(self) -> (r: usize, o: bool)
         gives(@(r === (pow(2, 64) - self) % pow(2, 64) && (o <==> self > 0)))
-    { .. }
+    { 0usize.overflowing_sub(self) }
     pub fn saturating_neg(self) -> (r: usize)
         gives(@(r === 0))
-    { .. }
+    { 0usize }
 
     // Shifts by a `u32` that do not abort (`ops.int.variants`,
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
